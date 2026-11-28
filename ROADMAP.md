@@ -648,8 +648,8 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
 
 ### Proposed work
 
-1. Start with verified, read-only instruction queries. Reuse the effect classes, ModRef and capture types. Model pointer-based access locations, exact and bounded byte extents, directional unknown sizes, scalable sizes and AA tags. Keep ordering on the instruction.
-2. Integrate function AA through typed requirements and the existing managers. Establish fresh-query boundaries for edited and reverified IR before caching. Port BasicAA, capture tracking and metadata providers in tested slices.
+1. Start with verified, read-only instruction queries. Use `MemoryClass` for the existing effect categories and `MemoryLocation` for the pointer-based descriptor. Reuse ModRef and capture types. Model exact and bounded byte extents, directional unknown sizes, scalable sizes and AA tags. Keep ordering on the instruction.
+2. Integrate function AA through typed requirements and the existing managers. Establish fresh-query boundaries for edited and reverified IR before caching. Evaluate typed read-handler inputs and a two-phase read/edit adaptor against the existing pass context. Port BasicAA, capture tracking and metadata providers in tested slices.
 3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
 4. Build and verify MemorySSA from function AA, CFG and dominance. Start with recomputation. An updater and MemoryDependenceAnalysis are separate, consumer-driven additions.
 5. Track PostDominatorTree independently for ADCE and control-dependence consumers.

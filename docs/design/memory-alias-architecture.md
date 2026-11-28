@@ -4,13 +4,13 @@ Design for review, consolidated 2026-11-28 from the 2026-11-26 source audit. Bas
 
 llvmkit aims to replace LLVM in pure Rust. This proposal covers the IR and middle end. A pass deciding whether it can move a load and a tool asking which globals a function might modify should be able to ask the same memory questions. Each consumer still has to establish the conditions specific to its operation.
 
-The review decisions are the names and semantics of access locations, the boundary that makes a cached answer safe after mutation, and the treatment of incomplete call graphs. [Query vocabulary](#proposed-query-vocabulary) · [Freshness model](#analysis-management-and-freshness) · [Consumer counterexamples](#consumer-review-and-counterexamples) · [Implementation gates](#implementation-sequence-and-acceptance-gates) · [Upstream mapping](memory-alias-upstream-map.md)
+The review decisions are the names and semantics of access locations, the boundary that makes a cached answer safe after mutation, and the treatment of incomplete call graphs. [Query vocabulary](#proposed-query-vocabulary) · [Freshness model](#analysis-management-and-freshness) · [Pass authoring](#pass-authoring-with-extractors-and-layers) · [Consumer counterexamples](#consumer-review-and-counterexamples) · [Implementation gates](#implementation-sequence-and-acceptance-gates) · [Upstream mapping](memory-alias-upstream-map.md)
 
 ## Decisions requested
 
 | Verified from the pinned sources | Proposed decision | Acceptance example |
 |---|---|---|
-| llvmkit already uses `MemoryLocation` for LLVM's effect classes. Upstream AA also uses the name for a pointer, extent and metadata. | Keep the existing enum and call the AA descriptor `AccessLocation<A, B>`. Reuse `ModRefInfo` and `MemoryEffects`. | A call restricted to argument memory can still modify a global passed as an argument. A transfer can have two locations. |
+| llvmkit already uses `MemoryLocation` for LLVM's effect classes. Upstream AA also uses the name for a pointer, extent and metadata. | Rename the effect-class enum to `MemoryClass` and give the AA descriptor the name `MemoryLocation<A, B>`. Reuse `ModRefInfo` and `MemoryEffects`. | A call restricted to argument memory can still modify a global passed as an argument. A transfer can have two locations. |
 | A fixed upper bound in LLVM describes how much an access **may** touch. Scalable and directionally unknown extents have distinct behavior. | Give `LocationSize` canonicalizing constructors and exhaustive inspection. Preserve a signed offset only on an alias result for which the provider proves it. | A four-byte store can have the same starting address as an earlier eight-byte store and overwrite only half of it. |
 | Function and module managers already cache results and propagate invalidation. A mutator can retain a prefetched result while editing the IR. | Use the existing managers. Start with verified, uncached reads. Require a driver-lent read phase before a cached memory result can serve a query. | Updating a store operand without changing any CFG edge must change the next memory answer. |
 | GlobalsAA traverses call-graph components. Capture tracking examines individual operand uses. A function's attribute-level effect mask cannot enumerate the globals it writes. | Build a conservative use-role traversal and an eager module call graph. Represent incomplete write coverage explicitly. | An unresolved call in a recursive component widens the result for its callers even if a direct store already identified one global. |
@@ -64,7 +64,7 @@ The following sketches describe contracts for review. Names without an existing 
 
 ### Locations, extents and alias answers
 
-Keep `attributes::MemoryLocation` and its public re-export for effect classes. Call the pointer/extent/tags descriptor **`AccessLocation`**. This avoids a breaking rename for the attribute parser, printer and downstream users. Retain the established LLVM name `LocationSize` for the extent. Model its semantic cases as a closed enum behind canonicalizing constructors.
+Rename the current effect-class enum to **`MemoryClass`** (LLVM `IRMemLocation`). Use **`MemoryLocation<A, B>`** for the branded AA descriptor (LLVM `MemoryLocation`). The call site then reads `effects.mod_ref(MemoryClass::ArgMem)`, while `query.alias(&left, &right)` takes locations. Migrate the crate-root export, parser, printer, tests and Rust examples together. The old class name is available for the descriptor immediately. LLVM IR spellings, per-class effects and their encoding are semantic compatibility requirements. Rust source compatibility is unnecessary. Retain the established LLVM name `LocationSize` for the extent. Model its semantic cases as a closed enum behind canonicalizing constructors.
 
 ```rust
 pub enum LocationExtent {
@@ -90,7 +90,7 @@ pub enum AliasResult {
     MustAlias,
 }
 
-pub struct AccessLocation<A: AddrSpace, B: ModuleBrand> {
+pub struct MemoryLocation<A: AddrSpace, B: ModuleBrand> {
     origin: LocationOrigin,
     pointer: PointerValueId<A, B>,
     size: LocationSize,
@@ -121,8 +121,8 @@ Reuse `Callee` for transient operand inspection. A graph stores a `FunctionId<Dy
 impl<'read, B: ModuleBrand> MemoryQuery<'read, B> {
     pub fn alias<L: AddrSpace, R: AddrSpace>(
         &mut self,
-        left: &AccessLocation<L, B>,
-        right: &AccessLocation<R, B>,
+        left: &MemoryLocation<L, B>,
+        right: &MemoryLocation<R, B>,
     ) -> Result<AliasResult, MemoryQueryError> { /* admit operands, query */ }
 
     pub fn call_effects<R: ReturnMarker>(
@@ -135,7 +135,7 @@ impl<'read, B: ModuleBrand> MemoryQuery<'read, B> {
 
     pub fn mod_ref_at<A: AddrSpace>(
         &mut self, instruction: InstructionView<'read, B, ReadOnly>,
-        location: &AccessLocation<A, B>,
+        location: &MemoryLocation<A, B>,
     ) -> Result<ModRefInfo, MemoryQueryError> { /* checked location query */ }
 }
 ```
@@ -184,6 +184,38 @@ pub enum GlobalWrites<B: ModuleBrand> {
 For local AA with optional GlobalsAA, first combine results in a read-only module consumer that can see both. Later mirror upstream `AAManager::getModuleAAResultImpl`'s cached-only outer lookup and explicit dependent invalidation. Missing outer analysis supplies neutral precision. Invalidate dependent FAM entries across functions on outer eviction, even if those functions were preserved by the adaptor. The existing module-to-function clearing proxy is a starting point, not proof of that reverse dependency. Broad eviction or omission of the provider is acceptable until that path has tests.
 
 **Text and future CGSCC.** Use typed analysis requirements in consumers. Register a read-only evaluator/printer at its true layer using the existing closed registry, then test the typed and text paths against the same result. `aa-eval` is a pass, `basic-aa` is an AA provider, and upstream `-aa-pipeline=` selects provider order independently of `-passes=`. Introduce provider-list parsing and `require<…>` support for actual registered analyses as needed. Preserve the existing typed error for an unsupported layer or spelling. For CGSCC, keep site, function, call versus reference edge, and graph version distinguishable. A bottom-up read-only traversal doesn't need a pass scheduler, proxies for mutable SCCs, or incremental split/merge APIs.
+
+## Pass authoring with extractors and layers
+
+**Recommendation.** Keep the existing function and module runners as the authority for verification, caching, mutation and invalidation. Let an ordinary synchronous function declare its read inputs as parameters. Make the author-facing trait and attribute macro replaceable if the new signature is clearer. Rust API compatibility carries no weight in this decision. The criterion is whether a pass writer can express what they need and the driver can still enforce the resulting contract.
+
+**Prior art.** Axum derives handler requirements from parameter types, extracts arguments in order, and permits the body-consuming extractor in the final position. Tower's `Layer` wraps an inner service. With `ServiceBuilder`, the first layer added is the first to see a request. Tower's `Service` also models asynchronous readiness and execution. llvmkit can use typed inputs and explicit wrapper order in a synchronous runner. [Axum handlers](https://docs.rs/axum/0.8.6/axum/handler/trait.Handler.html) · [Axum extractor ordering](https://docs.rs/axum/0.8.6/axum/extract/index.html) · [Tower layers](https://docs.rs/tower/0.5.2/tower/trait.Layer.html) · [Tower builder order](https://docs.rs/tower/0.5.2/tower/builder/struct.ServiceBuilder.html) · [Tower services](https://docs.rs/tower/0.5.2/tower/trait.Service.html)
+
+**Read handlers.** Today a `#[function_pass]` names its `requires` list and calls `cx.analysis::<A, _>()`. In the proposed form, a `FunctionView` parameter requests the current function and a `MemoryQuery` parameter requests its fresh AA facade. The adapter derives one typed requirement list from the parameter types, prefetches through the existing manager, then lends the arguments for this invocation. A missing registration for a parameterized provider remains a typed setup error before the handler runs. A MayAlias answer is a successful query. Function and module handlers have distinct input sets. Define the initial extractor set in the crate so a new extractor cannot silently introduce mutation or unchecked cached access.
+
+**Transform handlers.** Putting an editor last in a parameter list would still let the function *use* a previously extracted query after its first edit. Instead, the proposed `inspect_then_patch` adaptor invokes two handlers in sequence. Here is the author-facing shape, with proposed names and the bodies elided. `Replacement<B>` is this pass's own plan holding branded IDs. `BodyEditor` denotes the body-patching capability.
+
+```rust
+fn find_redundant_load<B: ModuleBrand>(
+    function: FunctionView<'_, B>,
+    memory: MemoryQuery<'_, B>,
+) -> Result<Option<Replacement<B>>, MemoryQueryError> { /* read phase */ }
+
+fn replace_load<B: ModuleBrand>(
+    editor: &mut BodyEditor<'_, B>,
+    candidate: Replacement<B>,
+) -> IrResult<()> { /* apply one justified replacement */ }
+
+// At pipeline construction, with B fixed by the enclosing pipeline:
+let eliminate_load = inspect_then_patch(find_redundant_load::<B>, replace_load::<B>);
+let pipeline = function_pipeline((eliminate_load, DcePass));
+```
+
+The adapter's plan type is independent of the read invocation lifetime. The driver ends the higher-ranked read borrow before issuing the editor. `Ok(None)` skips the edit phase. `Ok(Some(plan))` transfers the plan once, with no intervening pass or layer allowed to mutate IR. The decision still requires dominance, a compatible value and extent, and absence of intervening clobbers or ordering constraints. A sequence of dependent replacements must revalidate after its first edit. The driver derives the report from witnessed edits, expires affected data on an error after mutation, and derives pipeline output typestate from the declared maximal rung. The two handlers can have different typed errors; the adapter must preserve the failing phase and cause. `Inspect` handlers need only the read half. Transforms needing iterative read/edit cycles can use a lower-level capability context with the same freshness rules until there is a demonstrated need for a richer adaptor.
+
+**Layers.** Start with observation of pass execution, using the existing `PassInstrumentationCallbacks` and typed pipeline. In the inspected base its analysis callbacks fire and pass callbacks are registerable but are not yet fired by the drivers. A proposed observer receives a pass name, scope and outcome. Given observers A then B around a pass P, specify entry order A, B, P and exit order B, A after the driver finishes invalidation or error cleanup. The execution sequence of `function_pipeline((P, Q))` stays P then Q. Observers receive an outcome after the driver commits the report. They never hold an editor, a live query, or a callable continuation that can retry, reorder or skip a mutating pass. A first implementation can wire the existing callbacks directly. Introduce a public layer trait only if composing actual observers improves on that surface. This design needs neither an HTTP runtime nor a Tower dependency.
+
+**Decision gate for Stage B.** Compare the extracted read handler and one two-phase transform against the existing `FnCx` form. Require compile-fail examples for a query escaping in the plan, an editor requested in the read handler, and a function handler requesting a module-only input. Exercise the same registered pass through a typed tuple and a textual pipeline. Check one prefetch per requirement, observer nesting, clean skips, and recomputation after an editor fails partway through. The unresolved question is whether inference and diagnostics are clearer with an ordinary function adaptor or a proc macro that generates the same typed pass. Prototype both spellings against these examples before choosing. Stage A's memory vocabulary is independent of that choice.
 
 ## Consumer review and counterexamples
 
@@ -239,6 +271,8 @@ Implementation is safe Rust throughout. The reference checkout and differential 
 | D11 | Use exact upstream sources and registry entries, including the closest reference for a Rust-only law. Neither an API sketch nor a fixture inventory confers port status. |
 
 ### Review decisions still open
+
+The proposed breaking rename is the preferred vocabulary. For pass authoring, review the extracted read handler and split read/edit phases above. A full middleware framework is optional.
 
 1. **Scope of the first query facade.** Prefer standalone, uncached verified queries for Stage A. Validate the lending API with an external typed pass and a compile-fail stale-read example in B before stabilizing aggregate results. A public provider plugin trait would expose recursion and cache rules prematurely.
 2. **Session clearing or module revision.** Clearing is easy to audit and costs recomputation. A revision can retain more work but must cover interior mutation, raw editors, errors, re-verification and escaped tokens. Measure recomputation before accepting that additional contract.
