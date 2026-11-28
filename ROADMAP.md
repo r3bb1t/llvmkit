@@ -1,6 +1,6 @@
 # llvmkit Roadmap
 
-This roadmap is focused on making `llvmkit` a practical pure-Rust replacement for common `inkwell` usage in IR construction, binary-lifting-oriented IR cleanup, analysis-heavy deobfuscation, and controlled obfuscation pipelines. It is intentionally biased toward optimizations, value tracking, and pass infrastructure rather than code generation.
+llvmkit's long-term goal is a complete, independent LLVM replacement in pure Rust. The current roadmap schedules IR construction and analysis, transformations, and pass infrastructure. Common inkwell usage and lifting workloads help exercise that infrastructure. Code generation, target backends and object emission have no scheduled milestone here.
 
 ## Current baseline
 
@@ -644,33 +644,22 @@ Implement passes equivalent in spirit to the Mergen custom cleanup loop while ke
 
 ### Goal
 
-Make memory transforms safe enough for optimization and lifting cleanup.
+Give LLVM-compatible analyses and transforms a shared, conservative account of which memory an instruction or function may access. The proposed sequence and its upstream evidence are in the [architecture review](docs/design/memory-alias-architecture.md).
 
-### Analyses
+### Proposed work
 
-1. **BasicAliasAnalysis**
-   - Distinguish allocas, globals, function arguments, GEP-derived locations, disjoint stack slots.
-   - DataLayout-aware offset reasoning.
-
-2. **MemoryLocation model**
-   - Pointer value, size, alignment, volatility/atomic flags, invariant groups when modeled.
-
-3. **MemorySSA**
-   - Track memory definitions/uses for loads/stores/calls.
-   - Enable load CSE, DSE, and memory-aware GVN.
-
-4. **Dependence / ModRef basics**
-   - Classify calls and memory ops conservatively.
-   - Add attributes and function effects into the model.
-
-5. **PostDominatorTree**
-   - Needed for ADCE, control dependence, and some obfuscation/deobfuscation transforms.
+1. Start with verified, read-only instruction queries. Reuse the effect classes, ModRef and capture types. Model pointer-based access locations, exact and bounded byte extents, directional unknown sizes, scalable sizes and AA tags. Keep ordering on the instruction.
+2. Integrate function AA through typed requirements and the existing managers. Establish fresh-query boundaries for edited and reverified IR before caching. Port BasicAA, capture tracking and metadata providers in tested slices.
+3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
+4. Build and verify MemorySSA from function AA, CFG and dominance. Start with recomputation. An updater and MemoryDependenceAnalysis are separate, consumer-driven additions.
+5. Track PostDominatorTree independently for ADCE and control-dependence consumers.
 
 ### Acceptance criteria
 
-- No memory optimization runs without an alias result or explicit conservative fallback.
-- Volatile/atomic operations block unsafe rewrites.
-- Load/store simplifications have negative tests for aliasing hazards.
+- A pointer, call or single access that cannot be resolved retains its possible effects. An upper-bound size cannot justify a full overwrite.
+- The same typed and textual pipeline consumer observes fresh answers after body, CFG, attribute and module edits. A batch cannot carry facts across mutation.
+- Pinned upstream fixtures cover interposition, recursion, partial aliasing, scalable sizes and ordering. Negative consumer tests retain observable loads and stores.
+- A module consumer can distinguish a bounded set of possibly written globals from an incomplete enumeration.
 
 ---
 
@@ -1026,8 +1015,8 @@ because every later stage is worth more once real-world IR can get in.
 
 ### Stage 4: Memory and SSA promotion
 
+- Shared access-location and effect queries (Milestone 5).
 - BasicAA.
-- MemoryLocation.
 - Mem2Reg.
 - SROA subset.
 - EarlyCSE.
@@ -1161,10 +1150,7 @@ Keep the vendored `.td` tree and the build script.
 Planned, not written. They were blocked on exactly one thing: an API not stable
 enough to wrap, since wrapping a moving surface means rewriting the wrapper on
 every break. 0.0.4 is where that surface stops moving week to week — settled,
-not frozen, since the crate is pre-1.0. Bindings are **not**
-out of scope — what is out of scope for the project is code generation, target
-backends, linking / object emission, and any dependency on `llvm-sys`,
-`inkwell`, or `libLLVM`.
+not frozen, since the crate is pre-1.0. The planned bindings will expose llvmkit itself. Its build and runtime remain independent of `llvm-sys`, `inkwell` and `libLLVM`.
 
 Keeping the surface wrappable was a standing constraint on the 0.0.4 redesign,
 which is why the shape already fits: nothing is reachable only from inside a

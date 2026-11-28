@@ -32,16 +32,11 @@ not user guides, but they are where a specific kind of question is answered:
 
 ## Design records
 
-[`design/`](design/) holds the specs for subsystems that have shipped — with one
-exception noted in the table. They are kept because they record **why the code
-looks the way it does**, and a shipped one carries a dated *Shipped as* note
-wherever the implementation diverged from the design, which is the part you
-cannot reconstruct from the code.
-
-Read them as history. Where one describes an API, the source is the authority.
+[`design/`](design/) holds proposals under review and dated decisions behind shipped subsystems. The source is authoritative for implemented APIs.
 
 | Record | Subsystem |
 |---|---|
+| [Memory and alias analysis architecture](design/memory-alias-architecture.md) | Proposal under review. Shared memory semantics, query freshness, module summaries, upstream dependencies and implementation gates. |
 | [Pass-facing type safety](design/pass-facing-type-safety.md) | The four capability rungs, the pattern-matcher DSL, pass ergonomics, and framework-witnessed analysis preservation. Also the index for the three below. |
 | [Phi type-level guarantees](design/phi-type-guarantees-design.md) | Block arguments as the public phi-authoring surface, and the raw phi builders going internal. |
 | [Unforgeable markers](design/unforgeable-markers-design.md) | The sanctioned-constructor family, and why the seal shipped *audited* rather than compiler-enforced. |
