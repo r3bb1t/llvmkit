@@ -128,7 +128,7 @@ fn verify_all_fixed_signature_intrinsic_declarations() -> Result<(), IrError> {
 
 /// Pins llvmkit's own rule that a generated intrinsic declaration retains its
 /// TableGen-emitted function attributes such as `nounwind`, `willreturn`,
-/// `speculatable`, and `memory(none)`. No upstream counterpart:
+/// and `speculatable`. No upstream counterpart:
 /// `llvm/lib/IR/Verifier.cpp::visitFunction` never consults
 /// `Intrinsic::getAttributes`, so upstream accepts this module
 /// (`docs/divergences.md`, the intrinsic declaration attributes entry).

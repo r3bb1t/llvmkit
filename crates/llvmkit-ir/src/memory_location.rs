@@ -1,5 +1,6 @@
 //! Memory access extents from LLVM's `Analysis/MemoryLocation.h`.
 
+use crate::MemoryEffects;
 use core::marker::PhantomData;
 
 use crate::{
@@ -196,6 +197,13 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
+    /// Per-class effect bound for a call, invoke or callbr.
+    ///
+    /// A call with no applicable bound returns `Some(MemoryEffects::unknown())`.
+    pub fn call_effects(&self) -> Option<MemoryEffects> {
+        self.inst.call_memory_effects()
+    }
+
     /// Project an access for the five cases in LLVM's `MemoryLocation::getOrNone`.
     ///
     /// A missing location places no bound on the instruction's memory effects.

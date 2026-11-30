@@ -123,3 +123,92 @@ define i32 @tagged(ptr %p) {
         assert_eq!(observed, attachments.get(&kind));
     }
 }
+
+/// llvmkit-specific regression anchored at `llvm/lib/IR/Instructions.cpp::CallBase::getMemoryEffects`
+/// and `llvm/lib/IR/AutoUpgrade.cpp::UpgradeIntrinsicFunction`.
+#[test]
+fn intrinsic_call_effects_follow_declaration_attributes() {
+    use llvmkit_ir::{AttrIndex, AttrKind, IntrinsicId, MemoryEffects};
+
+    let body = r#"
+define i32 @f(i32 %x) {
+  %result = call i32 @llvm.bswap.i32(i32 %x)
+  ret i32 %result
+}
+"#;
+    let effects = |module: &Module<DynBrand, Verified>| {
+        let call = instructions(module).next().unwrap();
+        module.memory_instruction(call).unwrap().call_effects()
+    };
+    let bare = verified(&format!("declare i32 @llvm.bswap.i32(i32)\n{body}"));
+    let annotated = verified(&format!(
+        "declare i32 @llvm.bswap.i32(i32) memory(none)\n{body}"
+    ));
+
+    let generated = Module::dynamic("generated");
+    let declaration = generated
+        .get_or_insert_intrinsic_declaration_by_id(
+            IntrinsicId::BSWAP,
+            [generated.i32_type().as_type()],
+        )
+        .unwrap();
+    let generated = llvmkit_asmparser::parse_into(generated, body)
+        .unwrap()
+        .verify()
+        .unwrap();
+
+    assert_eq!(effects(&bare), Some(MemoryEffects::none()));
+    assert_eq!(effects(&annotated), Some(MemoryEffects::none()));
+    assert_eq!(effects(&generated), Some(MemoryEffects::none()));
+
+    let generated = generated.unverify();
+    let callee = generated.view(declaration);
+    let mut attrs = callee
+        .intrinsic_descriptor()
+        .unwrap()
+        .declaration_attributes(callee.signature())
+        .unwrap();
+    attrs.remove(AttrIndex::Function, AttrKind::Memory);
+    callee.set_attributes(&generated, attrs);
+    let stripped = generated.verify().expect("memory attribute is optional");
+    assert_eq!(effects(&stripped), Some(MemoryEffects::unknown()));
+}
+
+/// llvmkit-specific check of `llvm/lib/IR/Instructions.cpp::CallBase::getMemoryEffects`.
+#[test]
+fn call_effects_respect_site_groups_bundles_and_volatility() {
+    use llvmkit_ir::MemoryEffects;
+
+    let module = verified(
+        r#"
+declare i32 @pure() memory(readwrite) #0
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg) memory(argmem: readwrite)
+define void @f(ptr %callee, ptr %dst, ptr %src) {
+  %plain = call i32 @pure() #1
+  %bundle = call i32 @pure() [ "unknown"() ]
+  call void %callee() #1
+  call void %callee()
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 8, i1 true)
+  ret void
+}
+attributes #0 = { memory(none) }
+attributes #1 = { memory(read) }
+"#,
+    );
+    let effects: Vec<_> = instructions(&module)
+        .map(|inst| module.memory_instruction(inst).unwrap().call_effects())
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            Some(MemoryEffects::none()),
+            Some(MemoryEffects::unknown()),
+            Some(MemoryEffects::read_only()),
+            Some(MemoryEffects::unknown()),
+            Some(MemoryEffects::arg_mem_only()),
+            Some(MemoryEffects::inaccessible_or_arg_mem_only()),
+            None,
+        ],
+    );
+}

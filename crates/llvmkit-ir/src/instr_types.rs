@@ -2868,17 +2868,8 @@ impl<'a> CallBaseParts<'a> {
     /// `dyn_cast<Function>` takes no function-type test, and reads through the
     /// wrapper as [`Self::intrinsic_id`] does.
     ///
-    /// One arm is not upstream's: a callee that is an intrinsic and carries no
-    /// `memory(...)` attribute of its own answers its intrinsic table's
-    /// effects ([`IntrinsicId::memory_effects`]) where upstream's
-    /// `Fn->getMemoryEffects()` answers `unknown()`. `parseFunctionHeader`'s
-    /// `Fn->setAttributes(PAL)` replaces the table attributes
-    /// `Function::Function` gave a parsed intrinsic with the ones the `.ll`
-    /// wrote, so upstream sees no `memory(...)` on a bare `declare`.
-    /// Recorded as `docs/divergences.md` D38; kept because llvmkit's own
-    /// declarations and fixtures rely on the table, and the difference only
-    /// ever narrows what the call is said to touch to what the intrinsic
-    /// table says it touches.
+    /// Generated and parsed intrinsic declarations receive canonical attributes.
+    /// A subsequent attribute edit can remove the memory contract.
     pub(crate) fn memory_effects<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
@@ -2894,18 +2885,12 @@ impl<'a> CallBaseParts<'a> {
         let callee = module.context().use_edge_target(self.callee);
         if let ValueKindData::Function(data) = &module.value_data(callee).kind {
             // `MemoryEffects FnME = Fn->getMemoryEffects();`
-            let declared = merged_function_memory_effects(
+            let mut function_effects = merged_function_memory_effects(
                 module.module(),
                 &data.attributes.borrow(),
                 &data.function_attr_groups.borrow(),
-            );
-            let mut function_effects = match declared {
-                Some(declared) => declared,
-                // The intrinsic-table stand-in described above (D38).
-                None => FunctionValue::<Dyn, B, C>::from_parts_unchecked(callee, module)
-                    .intrinsic_id()
-                    .map_or_else(MemoryEffects::unknown, IntrinsicId::memory_effects),
-            };
+            )
+            .unwrap_or_else(MemoryEffects::unknown);
             // `if (hasOperandBundles()) { ... }`
             if !self.operand_bundles.is_empty() {
                 if self.has_reading_operand_bundles(module) {

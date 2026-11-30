@@ -38,8 +38,8 @@ use super::instr_types::{
     SelectInstData, ShuffleVectorInstData, StoreInstData, SwitchInstData, VaArgInstData,
 };
 use super::instr_types::{
-    BinaryOpData, BinaryOpcode, BranchInstData, BranchKind, CastOpData, CastOpcode, CmpInstData,
-    FcmpInstData, Opcode, PhiData, ReturnOpData, UnreachableInstData,
+    BinaryOpData, BinaryOpcode, BranchInstData, BranchKind, CallBaseParts, CastOpData, CastOpcode,
+    CmpInstData, FcmpInstData, Opcode, PhiData, ReturnOpData, UnreachableInstData,
 };
 use super::instructions::{
     AddInst, AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst,
@@ -69,7 +69,7 @@ use super::value::{
     ValueSlot, ValueSlotAccess, ValueUse, sealed,
 };
 use super::value_id::BlockId;
-use super::{DebugLoc, IrError, IrResult, Type, TypeKind};
+use super::{DebugLoc, IrError, IrResult, MemoryEffects, Type, TypeKind};
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -162,6 +162,13 @@ pub(super) enum InstructionKindData {
 }
 
 impl InstructionKindData {
+    pub(crate) fn call_memory_effects<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &'ctx self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<MemoryEffects> {
+        CallBaseParts::of(module.context(), self).map(|call| call.memory_effects(module))
+    }
+
     /// Operand `ValueSlot`s in declaration order. Mirrors
     /// `User::operands`. Block references in branch terminators and
     /// phi incoming pairs are NOT SSA operands at this layer; they
@@ -957,6 +964,10 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     pub fn placed(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
         self.parent()
             .map(|block| PlacedInstruction::in_block(*self, block))
+    }
+
+    pub(crate) fn call_memory_effects(&self) -> Option<MemoryEffects> {
+        self.data().kind.call_memory_effects(self.module)
     }
 
     /// This instruction's opcode. Ports `Instruction::getOpcode`.

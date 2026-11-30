@@ -1248,7 +1248,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // never consults `Intrinsic::getAttributes`, so it accepts an
         // intrinsic declaration without them (`docs/divergences.md`, the
         // intrinsic declaration attributes entry).
-        let expected_attrs = descriptor.declaration_attributes(f.signature())?;
+        // A missing memory contract means unknown effects. Upstream permits
+        // changing this attribute after creating or parsing the declaration.
+        let mut expected_attrs = descriptor.declaration_attributes(f.signature())?;
+        expected_attrs.remove(AttrIndex::Function, AttrKind::Memory);
         let Some(actual_attrs) = self.function_attrs_with_groups(f) else {
             return Err(IrError::InvalidOperation {
                 message: "intrinsic declaration modifier",
@@ -7551,8 +7554,8 @@ mod tests {
     }
 
     /// Pins llvmkit's own rule that a generated intrinsic declaration carries
-    /// its generated declaration attributes, not a subset with silently
-    /// missing `immarg` / memory attributes. No upstream counterpart:
+    /// its generated declaration attributes such as `immarg`. The optional
+    /// memory contract has its own test. No upstream counterpart:
     /// `Verifier::visitFunction` never consults `Intrinsic::getAttributes`, so
     /// upstream accepts this module (`docs/divergences.md`, the intrinsic
     /// declaration attributes entry).

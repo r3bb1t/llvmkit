@@ -2016,13 +2016,17 @@ impl AttributeStorage {
         })
     }
 
-    /// Drop every attribute of `kind` at `index`.
+    /// Drop every attribute of `kind` at `index`, removing an empty set.
     ///
-    /// Ports `AttrBuilder::removeAttribute(Attribute::AttrKind)`, whose one
-    /// in-tree caller is the same alignment move.
+    /// Ports `AttrBuilder::removeAttribute(Attribute::AttrKind)` and the empty
+    /// slot handling in `AttributeList::removeAttributeAtIndex`.
     pub fn remove(&mut self, index: AttrIndex, kind: AttrKind) {
         if let Some(pos) = self.entries.iter().position(|(i, _)| *i == index) {
-            self.entries[pos].1.retain(|attr| attr.kind() != Some(kind));
+            let attrs = &mut self.entries[pos].1;
+            attrs.retain(|attr| attr.kind() != Some(kind));
+            if attrs.is_empty() {
+                self.entries.remove(pos);
+            }
         }
     }
 }

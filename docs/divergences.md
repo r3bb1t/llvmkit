@@ -1173,36 +1173,23 @@ entry's.
 **Guarded by:** nothing. The `extractvalue` side is pinned by
 `crates/llvmkit-ir/tests/constant_aggregate_zero.rs::extractvalue_reads_one_element_of_a_long_array`.
 
-### D38 — An intrinsic declared with no `memory(...)` reads its table's effects
+### D38 — An intrinsic with no `memory(...)` reads its table's effects — **FIXED**
 
-**Severity:** model-gap (narrower than upstream: a call is said to touch what the intrinsic
-table says, where upstream says it may touch anything).
-**Where:** `crates/llvmkit-ir/src/instr_types.rs` — `CallBaseParts::memory_effects`, its
-`Fn->getMemoryEffects()` half.
+**LLVM:** `CallBase::getMemoryEffects` (`llvm/lib/IR/Instructions.cpp`) intersects
+the call-site bound with the direct callee's declared bound after accounting
+for operand bundles and volatility. A missing declaration bound means unknown.
+`LLParser::validateEndOfModule` invokes `UpgradeCallsToIntrinsic`, and
+`UpgradeIntrinsicFunction` (`llvm/lib/IR/AutoUpgrade.cpp`) installs the
+generated attributes for a valid intrinsic signature. This includes a bare
+declaration written in text. Later in-memory edits can remove the bound.
 
-**LLVM:** `CallBase::getMemoryEffects` (`Instructions.cpp`) reads `Fn->getMemoryEffects()`,
-which is the callee's `memory(...)` attribute or `MemoryEffects::unknown()`
-(`AttributeSetNode::getMemoryEffects`, `Attributes.cpp`). `Function::Function` (`Function.cpp`)
-gives an intrinsic its table attributes (`setAttributes(Intrinsic::getAttributes(...))`), but
-`LLParser::parseFunctionHeader` then calls `Fn->setAttributes(PAL)` with the attributes the
-`.ll` wrote, so a parsed `declare void @llvm.memcpy...(...)` with no attributes has no
-`memory(...)`, and its calls have unknown effects. (Read from the three sites, not run.)
+**Resolution:** `CallBaseParts::memory_effects` uses effective attributes and
+widens a missing bound to unknown. The verifier allows an intrinsic's memory
+contract to be removed. Other generated attributes remain subject to entry 139.
 
-**llvmkit:** a callee that is an intrinsic and carries no `memory(...)` of its own (inline or
-through an `#N` group) answers `IntrinsicId::memory_effects`, the effects its table gives.
-
-**Why:** the fallback predates this entry (it was `speculation.rs::call_site_memory_effects`'s
-last arm). Removing it moves every analysis that asks a hand-written intrinsic declaration
-what it touches: dead-code elimination, `mayHaveNonDefUseDependency` and the assumption scan
-among them. llvmkit's own tests and fixtures write many intrinsic declarations bare. Before this
-entry, `rg -n -i "intrinsic table|descriptor.*memory|bare .declare|getMemoryEffects" docs/divergences.md docs/future-work.md`
-printed only D9's bullet on `call_site_memory_effects`, which was about attribute groups.
-
-**Fix:** drop the fallback, which makes a bare declaration's calls unknown as upstream's are, and
-re-bless what moves. Each moved answer is then a fixture that should carry the intrinsic's
-attributes, as `llvm-dis` output does.
-
-**Guarded by:** nothing pins the fallback's answer on its own.
+**Guarded by:** `intrinsic_call_effects_follow_declaration_attributes` checks
+a bare parsed declaration, an explicitly annotated declaration, a generated
+declaration, and an in-memory declaration after removing `memory(...)`.
 
 ### D39 — A fixed splat of a value with a use list is one use of it, not one per lane
 
@@ -1791,7 +1778,10 @@ hypothesis until one does)
   intrinsic, as upstream — or with `IntrinsicCallBuilder::build` checking its
   callee before it emits.
 
-### 139. The verifier requires an intrinsic declaration to carry the intrinsic's attributes
+### 139. The verifier requires an intrinsic declaration to carry the intrinsic's attributes — **NARROWED**
+
+Stage A resolved the check for memory contracts in D38. The requirement for
+other generated attributes remains.
 
 **Severity:** rejects-valid (exhibited by a probe; evidence below)
 **Where:** `crates/llvmkit-ir/src/verifier.rs` —

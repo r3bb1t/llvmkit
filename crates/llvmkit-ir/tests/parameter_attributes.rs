@@ -146,3 +146,17 @@ fn memory_class_encoding() {
     assert_eq!(MemoryEffects::none().to_int_value(), 0);
     assert_eq!(MemoryEffects::unknown().to_int_value(), 0xfff);
 }
+
+/// llvmkit-specific check of `llvm/lib/IR/Attributes.cpp::AttributeList::removeAttributeAtIndex`.
+#[test]
+fn removing_the_only_memory_attribute_leaves_no_required_index() {
+    use llvmkit_ir::{AttributeStorage, DynBrand, MemoryEffects};
+
+    let mut expected = AttributeStorage::new();
+    expected.add(
+        AttrIndex::Function,
+        Attribute::<DynBrand>::memory(MemoryEffects::none()),
+    );
+    expected.remove(AttrIndex::Function, AttrKind::Memory);
+    assert!(expected.is_subset_of(&AttributeStorage::new()));
+}
