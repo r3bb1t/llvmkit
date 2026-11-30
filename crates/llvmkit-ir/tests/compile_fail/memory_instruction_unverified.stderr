@@ -1,0 +1,5 @@
+error[E0599]: no method named `memory_instruction` found for reference `&'a Module<DynBrand>` in the current scope
+  --> tests/compile_fail/memory_instruction_unverified.rs:10:19
+   |
+10 |     let _ = owner.memory_instruction(inst);
+   |                   ^^^^^^^^^^^^^^^^^^ method not found in `&'a Module<DynBrand>`

@@ -400,7 +400,9 @@ pub use pass_pipeline::{
 // Internal contract for llvmkit-asmparser; not public API, may change
 // without notice. The parser runs the verifier's phi-coherence algorithm
 // via this shared helper so the two cannot drift.
-pub use memory_location::{LocationExtent, LocationSize};
+pub use memory_location::{
+    AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation,
+};
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
 pub use ssa_builder::{

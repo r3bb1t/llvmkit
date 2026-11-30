@@ -373,3 +373,13 @@ fn typestate_compile_fail() {
     // impl, a macro's handle standing for every handle the macro declares.
     t.compile_fail("tests/compile_fail/verified_value_set_name_trait_is_read_only.rs");
 }
+
+/// llvmkit-specific ownership and lifetime checks for
+/// `llvm/lib/Analysis/MemoryLocation.cpp::MemoryLocation::getOrNone`.
+#[test]
+fn memory_read_compile_fail() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile_fail/memory_instruction_wrong_brand.rs");
+    t.compile_fail("tests/compile_fail/memory_instruction_unverified.rs");
+    t.compile_fail("tests/compile_fail/memory_location_across_unverify.rs");
+}

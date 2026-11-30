@@ -1,6 +1,12 @@
 //! Memory access extents from LLVM's `Analysis/MemoryLocation.h`.
 
-use crate::TypeSize;
+use core::marker::PhantomData;
+
+use crate::{
+    AddrSpace, Branded, InstructionKind, InstructionView, IrError, IrResult,
+    MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, Module, ModuleBrand, PointerValueId,
+    ReadOnly, SizedType, SpaceDyn, TypeSize, Verified,
+};
 
 /// An access extent in bytes. The unbounded cases stay within the underlying object.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -79,5 +85,141 @@ impl LocationSize {
                 _ => Self::after_pointer(),
             },
         }
+    }
+}
+
+/// The five metadata roles in LLVM's `AAMDNodes`.
+///
+/// IDs name the original attachments. Their presence alone is no alias proof.
+#[derive(Branded)]
+pub struct AliasMetadata<B: ModuleBrand> {
+    tbaa: Option<MetadataId<B>>,
+    tbaa_struct: Option<MetadataId<B>>,
+    alias_scope: Option<MetadataId<B>>,
+    no_alias: Option<MetadataId<B>>,
+    no_alias_addr_space: Option<MetadataId<B>>,
+}
+
+impl<B: ModuleBrand> AliasMetadata<B> {
+    fn from_attachments(attachments: &MetadataAttachmentSet<B>) -> Self {
+        use MetadataAttachmentKind::{AliasScope, NoAlias, NoAliasAddrspace, Tbaa, TbaaStruct};
+
+        Self {
+            tbaa: attachments.get(&Tbaa),
+            tbaa_struct: attachments.get(&TbaaStruct),
+            alias_scope: attachments.get(&AliasScope),
+            no_alias: attachments.get(&NoAlias),
+            no_alias_addr_space: attachments.get(&NoAliasAddrspace),
+        }
+    }
+
+    /// The `!tbaa` attachment.
+    pub fn tbaa(&self) -> Option<MetadataId<B>> {
+        self.tbaa
+    }
+
+    /// The `!tbaa.struct` attachment.
+    pub fn tbaa_struct(&self) -> Option<MetadataId<B>> {
+        self.tbaa_struct
+    }
+
+    /// The `!alias.scope` attachment.
+    pub fn alias_scope(&self) -> Option<MetadataId<B>> {
+        self.alias_scope
+    }
+
+    /// The `!noalias` attachment.
+    pub fn no_alias(&self) -> Option<MetadataId<B>> {
+        self.no_alias
+    }
+
+    /// The `!noalias.addrspace` attachment.
+    pub fn no_alias_addr_space(&self) -> Option<MetadataId<B>> {
+        self.no_alias_addr_space
+    }
+}
+
+/// A single access observed in a verified module.
+///
+/// The borrow keeps the observation within the verified read. Independently
+/// retained IDs and sizes describe what the query observed at that time.
+#[derive(Branded)]
+pub struct MemoryLocation<'read, A: AddrSpace, B: ModuleBrand> {
+    pointer: PointerValueId<A, B>,
+    size: LocationSize,
+    alias_metadata: AliasMetadata<B>,
+    read: PhantomData<&'read ()>,
+}
+
+impl<A: AddrSpace, B: ModuleBrand> MemoryLocation<'_, A, B> {
+    /// Pointer operand of the observed access.
+    pub fn pointer(&self) -> PointerValueId<A, B> {
+        self.pointer
+    }
+
+    /// Extent of the observed access.
+    pub fn size(&self) -> LocationSize {
+        self.size
+    }
+
+    /// Metadata attached to the observed instruction.
+    pub fn alias_metadata(&self) -> &AliasMetadata<B> {
+        &self.alias_metadata
+    }
+}
+
+/// Read-only memory queries for an attached instruction in a verified module.
+#[derive(Branded)]
+pub struct MemoryInstruction<'read, B: ModuleBrand> {
+    inst: InstructionView<'read, B, ReadOnly>,
+}
+
+impl<B: ModuleBrand> Module<B, Verified> {
+    /// Admit an instruction to the memory query API for this verified read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::ForeignValueId`] for a different owning module or
+    /// [`IrError::InstructionHasNoParent`] for a detached instruction.
+    pub fn memory_instruction<'read>(
+        &'read self,
+        inst: InstructionView<'read, B, ReadOnly>,
+    ) -> IrResult<MemoryInstruction<'read, B>> {
+        if self.id() != inst.module().id() {
+            return Err(IrError::ForeignValueId);
+        }
+        if inst.parent().is_none() {
+            return Err(IrError::InstructionHasNoParent);
+        }
+        Ok(MemoryInstruction { inst })
+    }
+}
+
+impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
+    /// Project an access for the five cases in LLVM's `MemoryLocation::getOrNone`.
+    ///
+    /// A missing location places no bound on the instruction's memory effects.
+    pub fn single_access_location(&self) -> Option<MemoryLocation<'read, SpaceDyn, B>> {
+        let (pointer, access_type) = match self.inst.kind()? {
+            InstructionKind::Load(load) => (load.pointer(), Some(load.loaded_ty())),
+            InstructionKind::Store(store) => (store.pointer(), Some(store.value_operand().ty())),
+            InstructionKind::AtomicCmpXchg(cmpxchg) => {
+                (cmpxchg.pointer(), Some(cmpxchg.compare_value().ty()))
+            }
+            InstructionKind::AtomicRmw(rmw) => (rmw.pointer(), Some(rmw.value_operand().ty())),
+            InstructionKind::VaArg(va_arg) => (va_arg.pointer(), None),
+            _ => return None,
+        };
+        let size = access_type
+            .and_then(|ty| SizedType::try_from(ty).ok())
+            .map_or_else(LocationSize::after_pointer, |ty| {
+                LocationSize::precise(self.inst.module().data_layout().type_store_size(ty))
+            });
+        Some(MemoryLocation {
+            pointer: pointer.id(),
+            size,
+            alias_metadata: AliasMetadata::from_attachments(&self.inst.metadata()),
+            read: PhantomData,
+        })
     }
 }
