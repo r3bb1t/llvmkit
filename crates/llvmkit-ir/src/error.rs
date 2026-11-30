@@ -1897,6 +1897,9 @@ pub enum IrError {
     /// A typed handler must be run through a pass driver.
     #[error("typed handler requires the pass driver")]
     PassRequiresManagedExecution,
+    /// The module's cache generation counter has no successor.
+    #[error("module verification generation is exhausted")]
+    VerificationGenerationExhausted,
     /// An analysis result was requested before its analysis pass was registered.
     #[error("analysis {name} is not registered")]
     AnalysisNotRegistered {
@@ -2413,6 +2416,7 @@ impl IrError {
             // cycle. The manager's own read-back straight after caching is
             // `AnalysisResultMissingAfterCaching`, above.
             Self::PassRequiresManagedExecution
+            | Self::VerificationGenerationExhausted
             | Self::AnalysisNotRegistered { .. }
             | Self::AnalysisNotCached { .. }
             | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,

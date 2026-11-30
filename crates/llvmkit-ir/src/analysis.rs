@@ -9,10 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use super::module::{Module, Verified};
+use super::module::{Module, ModuleBrand, ModuleId, ModuleView, VerificationGeneration, Verified};
 use crate::cfg_update::CfgUpdate;
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
-use crate::module::{ModuleBrand, ModuleId, ModuleView};
 use crate::pass_context::FunctionView;
 use crate::pass_instrumentation::PassInstrumentationCallbacks;
 use crate::value::{ValueSlot, ValueSlotAccess};
@@ -680,13 +679,13 @@ type FunctionOps<'ctx, B> = Rc<dyn FunctionAnalysisOps<'ctx, B> + 'ctx>;
 type ModuleOps<'ctx, B> = Rc<dyn ModuleAnalysisOps<'ctx, B> + 'ctx>;
 
 struct CachedFunctionResult<'ctx, B: ModuleBrand + 'ctx> {
-    verification: std::sync::Weak<()>,
+    verification: VerificationGeneration,
     result: Box<dyn Any>,
     ops: FunctionOps<'ctx, B>,
 }
 
 struct CachedModuleResult<'ctx, B: ModuleBrand + 'ctx> {
-    verification: std::sync::Weak<()>,
+    verification: VerificationGeneration,
     result: Box<dyn Any>,
     ops: ModuleOps<'ctx, B>,
 }
@@ -924,6 +923,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         self.instrumentation.clone()
     }
 
+    pub(crate) fn clear_module(&mut self, module: ModuleId) {
+        self.results.retain(|key, _| key.0 != module);
+    }
+
     pub(crate) fn clear_function(&mut self, function: FunctionView<'_, B>) {
         let handle = function.as_function();
         let module = handle.module().id();
@@ -1006,7 +1009,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         for (key, cached) in &mut self.results {
             if key.0 != module_id
                 || key.2 != function_id
-                || !is_current(&cached.verification, function.module())
+                || cached.verification != function.module().verification_generation()
             {
                 continue;
             }
@@ -1031,11 +1034,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     {
         let function = function.into();
         let key = function_key::<A, B>(function);
-        let verification = std::sync::Arc::downgrade(function.module().verification());
+        let verification = function.module().verification_generation();
         if self
             .results
             .get(&key)
-            .is_none_or(|entry| !entry.verification.ptr_eq(&verification))
+            .is_none_or(|entry| entry.verification != verification)
         {
             self.results.remove(&key);
             let Some(ops) = self.analyses.get(&key.1).cloned() else {
@@ -1087,7 +1090,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         let function = function.into();
         self.results
             .get(&function_key::<A, B>(function))
-            .filter(|entry| is_current(&entry.verification, function.module()))?
+            .filter(|entry| entry.verification == function.module().verification_generation())?
             .result
             .downcast_ref::<R>()
     }
@@ -1119,7 +1122,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         self.results.retain(|key, entry| {
             key.0 != module_id
                 || key.2 != function_slot
-                || is_current(&entry.verification, function.module())
+                || entry.verification == function.module().verification_generation()
         });
         // `AnalysisResultLists[&IR]`: this function's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
@@ -1244,6 +1247,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         self.instrumentation = Some(callbacks);
     }
 
+    pub(crate) fn instrumentation(&self) -> Option<PassInstrumentationCallbacks> {
+        self.instrumentation.clone()
+    }
+
     /// Register a module-analysis pass instance, keyed by its type, so its
     /// result can be computed on demand by [`Self::result`].
     pub fn register_pass<A>(&mut self, analysis: A)
@@ -1294,11 +1301,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         'ctx: 'v,
     {
         let key = module_key::<A, B>(module);
-        let verification = std::sync::Arc::downgrade(module.verification());
+        let verification = module.verification_generation();
         if self
             .results
             .get(&key)
-            .is_none_or(|entry| !entry.verification.ptr_eq(&verification))
+            .is_none_or(|entry| entry.verification != verification)
         {
             self.results.remove(&key);
             let Some(ops) = self.analyses.get(&key.0).cloned() else {
@@ -1349,7 +1356,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         let module = module.into();
         self.results
             .get(&module_key::<A, B>(module))
-            .filter(|entry| is_current(&entry.verification, module))?
+            .filter(|entry| entry.verification == module.verification_generation())?
             .result
             .downcast_ref::<A::Result>()
     }
@@ -1371,8 +1378,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         }
         let module = module.into();
         let module_id = module.id();
-        self.results
-            .retain(|key, entry| key.1 != module_id || is_current(&entry.verification, module));
+        self.results.retain(|key, entry| {
+            key.1 != module_id || entry.verification == module.verification_generation()
+        });
         // `AnalysisResultLists[&IR]`: this module's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
             .results
@@ -1507,16 +1515,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Default for Analyses<'ctx, B> {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn is_current<B: ModuleBrand>(
-    verification: &std::sync::Weak<()>,
-    module: ModuleView<'_, B>,
-) -> bool {
-    std::ptr::eq(
-        verification.as_ptr(),
-        std::sync::Arc::as_ptr(module.verification()),
-    )
 }
 
 fn function_key<'ctx, A, B>(function: FunctionView<'ctx, B>) -> (ModuleId, TypeId, ValueSlot)

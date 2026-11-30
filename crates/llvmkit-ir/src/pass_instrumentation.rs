@@ -1,6 +1,6 @@
 //! Pass and analysis instrumentation callbacks. This is the minimal
 //! callback surface the analysis managers fire (`before_analysis` /
-//! `after_analysis`). The function pass runner also fires pass callbacks.
+//! `after_analysis`). The function and module runners also fire leaf pass callbacks.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -75,7 +75,7 @@ impl PassInstrumentationCallbacks {
             .push(Box::new(callback));
     }
 
-    /// Observe a function pass error after its local analysis cache is cleared.
+    /// Observe a pass error after the runner clears affected analysis entries.
     pub fn register_failed_pass_callback<F>(&self, callback: F)
     where
         F: FnMut(&str, &IrError) + 'static,

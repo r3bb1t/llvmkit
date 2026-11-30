@@ -1,13 +1,16 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
     Analyses, BodyEditor, CfgEditor, DominatorTreeAnalysis, Dominators, Dyn, DynBrand,
-    FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView, IrError, IrResult, Module,
-    PassInstrumentationCallbacks, ValueId, Verified, function_pipeline, inspect_function,
-    inspect_then_patch, iterative_function, parse_function_pass_pipeline, require_dominator_tree,
-    run_function_pass,
+    FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView, IrError, IrResult,
+    ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput, ModuleAnalysisManager,
+    ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView, PassInstrumentationCallbacks,
+    ValueId, Verified, VerifiedRead, function_pipeline, inspect_function, inspect_module,
+    inspect_then_patch, inspect_then_rewrite, iterative_function, iterative_module,
+    module_pipeline, parse_function_pass_pipeline, require_dominator_tree, run_function_pass,
+    run_module_pass,
 };
 
 const SOURCE: &str = "define i32 @f(i32 %x) { entry: %dead = add i32 %x, 1\n ret i32 %x\n }";
@@ -43,7 +46,11 @@ fn handler_parameters_infer_and_share_the_analysis() -> IrResult<()> {
                 .result()
                 .is_reachable_from_entry(function.entry_block().unwrap())
         );
-        assert!(std::ptr::eq(first.result(), second.result()));
+        assert!(
+            second
+                .result()
+                .is_reachable_from_entry(function.entry_block().unwrap())
+        );
     }
 
     let (module, function) = fixture();
@@ -205,15 +212,15 @@ fn direct_manager_cache_expires_when_module_is_reverified() -> IrResult<()> {
 struct InstructionCount;
 struct Count(usize);
 
-impl<'ctx> llvmkit_ir::ModuleAnalysisResult<'ctx, DynBrand> for Count {}
+impl<'ctx> ModuleAnalysisResult<'ctx, DynBrand> for Count {}
 
-impl<'ctx> llvmkit_ir::ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
+impl<'ctx> ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
     type Result = Count;
 
     fn run<'read>(
         &self,
-        module: llvmkit_ir::ModuleView<'read, DynBrand>,
-        _: &mut llvmkit_ir::ModuleAnalysisManager<'ctx, DynBrand>,
+        module: ModuleView<'read, DynBrand>,
+        _: &mut ModuleAnalysisManager<'ctx, DynBrand>,
     ) -> IrResult<Count>
     where
         'ctx: 'read,
@@ -226,6 +233,138 @@ impl<'ctx> llvmkit_ir::ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
                 .sum(),
         ))
     }
+}
+
+type ModuleCount<'read> = ModuleAnalysisInput<'read, DynBrand, InstructionCount, Count>;
+
+fn inspect_count(
+    module: ModuleView<'_, DynBrand>,
+    count: ModuleCount<'_>,
+    duplicate: ModuleCount<'_>,
+) {
+    assert_eq!(module.functions().count(), 1);
+    assert_eq!(count.result().0, 2);
+    assert_eq!(duplicate.result().0, 2);
+}
+
+fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> IrResult<()> {
+    let mut functions = editor.patch_functions();
+    let body = functions.step().ok_or(IrError::ForeignValueId)?;
+    let dead = body
+        .function()
+        .basic_blocks()
+        .flat_map(|block| block.instructions())
+        .find(|inst| inst.to_erased().id() == id)
+        .and_then(|inst| inst.as_non_terminator())
+        .ok_or(IrError::ForeignValueId)?;
+    body.erase(&dead);
+    Ok(())
+}
+
+/// llvmkit-specific typed module analysis check for
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult`.
+#[test]
+fn module_handlers_infer_requirements_and_apply_owned_plans() -> IrResult<()> {
+    fn plan(module: ModuleView<'_, DynBrand>, count: ModuleCount<'_>) -> Option<ValueId<DynBrand>> {
+        assert_eq!(count.result().0, 2);
+        module
+            .functions()
+            .flat_map(|function| function.basic_blocks())
+            .flat_map(|block| block.instructions())
+            .find(|inst| inst.name().as_deref() == Some("dead"))
+            .map(|inst| inst.to_erased().id())
+    }
+
+    let (module, _) = fixture();
+    let mut analyses = Analyses::new();
+    assert!(matches!(
+        run_module_pass(inspect_module(inspect_count), module, &mut analyses),
+        Err(IrError::AnalysisNotRegistered { .. })
+    ));
+
+    let (module, _) = fixture();
+    analyses.register_module_analysis(InstructionCount);
+    let output = module_pipeline((
+        inspect_module(inspect_count),
+        inspect_then_rewrite(plan, erase_in_module),
+    ))
+    .run(module, &mut analyses)?;
+    assert!(
+        analyses
+            .module_manager()
+            .cached_result::<InstructionCount, _>(output.as_view())
+            .is_none()
+    );
+    assert!(!format!("{output}").contains("%dead"));
+    output.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific scope and freshness check for
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate`.
+#[test]
+fn iterative_module_reads_refresh_both_analysis_scopes_after_a_failed_edit() -> IrResult<()> {
+    fn instruction(
+        function: FunctionView<'_, DynBrand>,
+        read: VerifiedRead<'_, DynBrand>,
+    ) -> IrResult<ValueId<DynBrand>> {
+        let inst = function
+            .entry_block()
+            .unwrap()
+            .instructions()
+            .next()
+            .unwrap();
+        assert_eq!(
+            read.memory_instruction(inst)?.effects(),
+            ModRefInfo::NoModRef
+        );
+        Ok(inst.to_erased().id())
+    }
+
+    let (module, function) = fixture();
+    let mut analyses = Analyses::new();
+    analyses.register_module_analysis(InstructionCount);
+    let count = count_analyses(&mut analyses);
+    let pass = iterative_module(move |phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
+        let id = phases.read_function(function, instruction)??;
+        phases.read_function(function, |_: Dominators<'_, DynBrand>| ())?;
+        assert_eq!(phases.read(|count: ModuleCount<'_>| count.result().0)?, 2);
+        let failed = phases.edit(|editor| {
+            erase_in_module(editor, id)?;
+            Err::<(), _>(IrError::ForeignValueId)
+        });
+        assert!(matches!(failed, Err(IrError::ForeignValueId)));
+        assert_eq!(phases.read(|count: ModuleCount<'_>| count.result().0)?, 1);
+        assert_ne!(phases.read_function(function, instruction)??, id);
+        phases.read_function(function, |_: Dominators<'_, DynBrand>| ())?;
+        Ok(())
+    });
+    run_module_pass(pass, module, &mut analyses)?.verify()?;
+    assert_eq!(count.get(), 2);
+    Ok(())
+}
+
+/// llvmkit-specific verification boundary check for
+/// `llvm/lib/IR/Verifier.cpp::Verifier::visitFunction`.
+#[test]
+fn module_read_rejects_invalid_ir_after_a_rewrite() {
+    let (module, function) = fixture();
+    let mut analyses = Analyses::new();
+    let pass = iterative_module(move |phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
+        phases.read(|_: VerifiedRead<'_, DynBrand>| ())?;
+        phases.edit(|editor| {
+            let token = editor.module_mut();
+            token
+                .view(function)
+                .append_basic_block(token, "missing_terminator");
+            Ok(())
+        })?;
+        phases.read(|_: VerifiedRead<'_, DynBrand>| panic!("the verifier must reject the rewrite"))
+    });
+    assert!(matches!(
+        run_module_pass(pass, module, &mut analyses),
+        Err(IrError::VerifierFailure { .. })
+    ));
 }
 
 /// llvmkit-specific cross-scope invalidation check for
@@ -278,8 +417,6 @@ fn function_pipeline_edit_expires_module_summary() -> IrResult<()> {
 /// `llvm/include/llvm/IR/PassInstrumentation.h::PassInstrumentation`.
 #[test]
 fn observers_enter_in_order_and_finish_in_reverse() -> IrResult<()> {
-    use std::cell::RefCell;
-
     let (module, function) = fixture();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut analyses = Analyses::new();

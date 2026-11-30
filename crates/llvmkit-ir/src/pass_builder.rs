@@ -28,33 +28,15 @@ use super::error::{IrError, IrResult};
 use super::inst_simplify::InstSimplifyPass;
 use super::module::ModuleBrand;
 use super::pass_access::Inspect;
-use super::pass_context::{FnCx, FnReport, ModCx, ModReport};
+use super::pass_context::{FnCx, FnReport};
+use super::pass_handler::{no_op_module, require_dominator_tree};
 use super::pass_manager::{
-    DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation, FunctionPass, ModulePass,
+    DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation, FunctionPass,
 };
 use super::pass_pipeline::{
     DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE, PassName,
     PassPipelineElement, REQUIRE_DOMTREE, parse_pass_pipeline_text,
 };
-
-/// Mirrors `NoOpModulePass` (`PassBuilder.h`): runs, changes nothing, and
-/// preserves every analysis. Registered as `no-op-module`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct NoOpModulePass;
-
-impl<B: ModuleBrand> ModulePass<B> for NoOpModulePass {
-    type Access = Inspect;
-    type Requires = ();
-    const NAME: &'static str = NO_OP_MODULE.as_str();
-
-    fn run<'m, 'ctx>(&mut self, cx: ModCx<'m, '_, '_, 'ctx, B, Inspect, ()>) -> IrResult<ModReport>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        Ok(cx.done())
-    }
-}
 
 /// Mirrors `NoOpFunctionPass` (`PassBuilder.h`): runs, changes nothing, and
 /// preserves every analysis. Registered as `no-op-function`.
@@ -146,7 +128,7 @@ name_table! {
     /// A module pass a textual pipeline can name: the `MODULE_PASS` rows of
     /// upstream's `PassRegistry.def` that llvmkit ports, in that file's order.
     pub enum RegisteredModulePass {
-        /// `no-op-module`: [`NoOpModulePass`].
+        /// `no-op-module`: [`no_op_module`].
         NoOp => NO_OP_MODULE,
     }
     /// The name a textual pipeline spells this pass with.
@@ -157,7 +139,7 @@ impl RegisteredModulePass {
     /// Appends a new instance of this pass: the row's `CREATE_PASS`.
     pub fn push_into<'ctx, B: ModuleBrand + 'ctx>(self, pipeline: &mut DynModulePipeline<'ctx, B>) {
         match self {
-            Self::NoOp => pipeline.push(NoOpModulePass),
+            Self::NoOp => pipeline.push(no_op_module::<B>()),
         }
     }
 }
@@ -190,7 +172,7 @@ impl RegisteredFunctionPass {
             Self::Dce => pipeline.push(DcePass),
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
             Self::NoOp => pipeline.push(NoOpFunctionPass),
-            Self::RequireDomtree => pipeline.push(crate::require_dominator_tree::<B>()),
+            Self::RequireDomtree => pipeline.push(require_dominator_tree::<B>()),
         }
     }
 }

@@ -335,7 +335,7 @@ pub use known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
 pub use layout_token::LayoutToken;
 pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use memory_location::{
-    AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation,
+    AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation, VerifiedRead,
 };
 pub use metadata::{
     DwarfExpressionOperand, MetadataAttachmentKind, MetadataAttachmentSet, MetadataField,
@@ -361,19 +361,19 @@ pub use pass_access::{
     PipelineVerdict, ReshapeCfg, RewriteModule, StaysVerified, VerdictFold,
 };
 pub use pass_builder::{
-    NoOpFunctionPass, NoOpModulePass, PassLayer, PipelineEntryKind, RegisteredFunctionPass,
-    RegisteredModulePass, UnmodeledPassManager, parse_function_pass_pipeline,
-    parse_module_pass_pipeline,
+    NoOpFunctionPass, PassLayer, PipelineEntryKind, RegisteredFunctionPass, RegisteredModulePass,
+    UnmodeledPassManager, parse_function_pass_pipeline, parse_module_pass_pipeline,
 };
 pub use pass_context::{
     BasicBlockView, BlockInstructionViews, BrEdit, CallBrEdit, CondBrEdit, FnCx, FnPatch, FnReport,
     FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView, IntoFunctionId, InvokeEdit,
-    ModCx, ModReport, ModRewrite, ModuleFunctionViews, PatchFunctions, ReshapeFunctions,
+    ModCx, ModReport, ModuleEditor, ModuleFunctionViews, PatchFunctions, ReshapeFunctions,
     SwitchEdit, TermEdit,
 };
 pub use pass_handler::{
-    BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, inspect_function,
-    inspect_then_patch, iterative_function, require_dominator_tree,
+    BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
+    ModulePhases, inspect_function, inspect_module, inspect_then_patch, inspect_then_rewrite,
+    iterative_function, iterative_module, no_op_module, require_dominator_tree,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::{

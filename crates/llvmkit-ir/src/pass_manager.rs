@@ -105,7 +105,7 @@ use crate::analysis::{
 };
 use crate::capability::ModuleState;
 use crate::marker::Dyn;
-use crate::module::{Module, ModuleBrand, ModuleView, Unverified, Verified};
+use crate::module::{Module, ModuleBrand, ModuleId, ModuleView, Unverified, Verified};
 use crate::pass_access::{
     Downgrades, FnAccess, Inspect, ModAccess, PatchBody, PipelineVerdict, ReshapeCfg,
     RewriteModule, StaysVerified, VerdictFold,
@@ -113,7 +113,7 @@ use crate::pass_access::{
 use crate::pass_context::{FnCx, FnReport, FunctionView, IntoFunctionId, ModCx, ModReport};
 use crate::pass_pipeline::{MAX_COMPOSED_PASS_PIPELINE_NESTING, PipelineNestingBound};
 use crate::value_id::FunctionId;
-use crate::{IrError, IrResult};
+use crate::{CrateOnly, IrError, IrResult};
 
 /// A pass over one function body at capability rung [`Self::Access`].
 ///
@@ -201,7 +201,7 @@ pub trait FunctionPass<B: ModuleBrand> {
     #[doc(hidden)]
     fn run_managed<'m, 'ctx>(
         &mut self,
-        _: crate::CrateOnly,
+        _: CrateOnly,
         token: <Self::Access as FnAccess>::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -245,6 +245,26 @@ pub trait ModulePass<B: ModuleBrand> {
         'ctx: 'm,
         Self: 'ctx,
         Self::Requires: ModuleAnalysisList<'ctx, B>;
+
+    /// Driver entry for multiple module read and edit phases.
+    #[doc(hidden)]
+    fn run_managed<'m, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        token: <Self::Access as ModAccess>::Token<'m, B>,
+        module: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<ModReport>
+    where
+        'ctx: 'm,
+        Self: 'ctx,
+        Self::Requires: ModuleAnalysisList<'ctx, B>,
+    {
+        Self::Requires::prefetch(mam, module)?;
+        let results = Self::Requires::collect(mam, module)?;
+        self.run(ModCx::new(module, token, results, mam, fam))
+    }
 }
 
 mod pass_execution_sealed {
@@ -266,39 +286,14 @@ mod pass_execution_sealed {
 pub trait PassExecution: PipelineVerdict + pass_execution_sealed::Sealed {
     /// Module typestate produced by a run whose derived verdict is `Self`.
     type OutModule<'ctx, B: ModuleBrand + 'ctx>;
-
-    /// Read-only view of the module a run produced.
-    ///
-    /// A driver hands its `Module` to the rung seam **by value** — the typestate
-    /// transition is a move, and a `Module` owns its storage — so any view the
-    /// driver minted beforehand is dead by the time the report comes back.
-    /// Post-run invalidation needs a fresh one, and only a concrete `OutModule`
-    /// can mint it, so the verdict marker supplies this accessor. Hidden
-    /// plumbing on a sealed trait.
-    #[doc(hidden)]
-    fn out_module_view<'a, 'ctx, B: ModuleBrand + 'ctx>(
-        out: &'a Self::OutModule<'ctx, B>,
-    ) -> ModuleView<'a, B>;
 }
 
 impl PassExecution for StaysVerified {
     type OutModule<'ctx, B: ModuleBrand + 'ctx> = Module<B, Verified>;
-
-    fn out_module_view<'a, 'ctx, B: ModuleBrand + 'ctx>(
-        out: &'a Module<B, Verified>,
-    ) -> ModuleView<'a, B> {
-        out.as_view()
-    }
 }
 
 impl PassExecution for Downgrades {
     type OutModule<'ctx, B: ModuleBrand + 'ctx> = Module<B, Unverified>;
-
-    fn out_module_view<'a, 'ctx, B: ModuleBrand + 'ctx>(
-        out: &'a Module<B, Unverified>,
-    ) -> ModuleView<'a, B> {
-        out.as_view()
-    }
 }
 
 /// Mint a function view against a live module token.
@@ -343,7 +338,7 @@ type FnRungOutcome<'ctx, B, Verdict> = (
 /// This lives on the rung (not on [`PassExecution`]) because only in a concrete
 /// rung impl is [`FnAccess::Token`] a nameable type: the read-only rung's token
 /// is `()` (no unverify), and the mutating rungs' token is the
-/// `&Module<Unverified>` obtained from `module.unverify()`. A verdict-keyed
+/// `&Module<Unverified>` obtained from `module.into_pass_token()`. A verdict-keyed
 /// method could not construct that token generically. Sealed to the three
 /// function rungs; hidden plumbing.
 #[doc(hidden)]
@@ -397,7 +392,7 @@ impl FnRungExecute for PatchBody {
         R: FunctionAnalysisList<'ctx, B>,
         P: FunctionPass<B, Access = PatchBody, Requires = R> + 'ctx,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let report = run_function_member::<B, Self, R, P>(
             pass,
             &unverified,
@@ -420,7 +415,7 @@ impl FnRungExecute for ReshapeCfg {
         R: FunctionAnalysisList<'ctx, B>,
         P: FunctionPass<B, Access = ReshapeCfg, Requires = R> + 'ctx,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let report = run_function_member::<B, Self, R, P>(
             pass,
             &unverified,
@@ -442,14 +437,13 @@ mod mod_rung_sealed {
 #[doc(hidden)]
 pub trait ModRungExecute: ModAccess + mod_rung_sealed::Sealed {
     /// Run `pass` over `module` at this rung, given the prefetched `results`.
-    fn execute<'ctx, 'r, B, R, P>(
+    fn execute<'ctx, B, R, P>(
         pass: &mut P,
         module: Module<B, Verified>,
-        mam: &'r ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        results: R::ResultRefs<'r>,
     ) -> IrResult<(
-        ModReport,
+        PreservedAnalyses,
         <Self::Verdict as PassExecution>::OutModule<'ctx, B>,
     )>
     where
@@ -460,42 +454,38 @@ pub trait ModRungExecute: ModAccess + mod_rung_sealed::Sealed {
 }
 
 impl ModRungExecute for Inspect {
-    fn execute<'ctx, 'r, B, R, P>(
+    fn execute<'ctx, B, R, P>(
         pass: &mut P,
         module: Module<B, Verified>,
-        mam: &'r ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        results: R::ResultRefs<'r>,
-    ) -> IrResult<(ModReport, Module<B, Verified>)>
+    ) -> IrResult<(PreservedAnalyses, Module<B, Verified>)>
     where
         B: ModuleBrand + 'ctx,
         R: ModuleAnalysisList<'ctx, B>,
         P: ModulePass<B, Access = Inspect, Requires = R> + 'ctx,
     {
         let view = module.as_view();
-        let cx = ModCx::new(view, (), results, mam, fam);
-        let report = pass.run(cx)?;
+        let report = run_module_member::<B, Self, R, P>(pass, (), view, mam, fam)?;
         Ok((report, module))
     }
 }
 
 impl ModRungExecute for RewriteModule {
-    fn execute<'ctx, 'r, B, R, P>(
+    fn execute<'ctx, B, R, P>(
         pass: &mut P,
         module: Module<B, Verified>,
-        mam: &'r ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        results: R::ResultRefs<'r>,
-    ) -> IrResult<(ModReport, Module<B, Unverified>)>
+    ) -> IrResult<(PreservedAnalyses, Module<B, Unverified>)>
     where
         B: ModuleBrand + 'ctx,
         R: ModuleAnalysisList<'ctx, B>,
         P: ModulePass<B, Access = RewriteModule, Requires = R> + 'ctx,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
-        let cx = ModCx::new(view, &unverified, results, mam, fam);
-        let report = pass.run(cx)?;
+        let report = run_module_member::<B, Self, R, P>(pass, &unverified, view, mam, fam)?;
         Ok((report, unverified))
     }
 }
@@ -538,7 +528,7 @@ where
 // the module's summaries whenever its report records a possible edit.
 fn finish_function_run<'ctx, B: ModuleBrand, Output>(
     result: IrResult<(PreservedAnalyses, Output)>,
-    module: crate::ModuleId,
+    module: ModuleId,
     analyses: &mut Analyses<'ctx, B>,
 ) -> IrResult<Output> {
     if !matches!(&result, Ok((pa, _)) if pa.are_all_preserved()) {
@@ -564,19 +554,8 @@ where
     <P::Access as ModAccess>::Verdict: PassExecution,
 {
     let (mam, fam) = analyses.managers_mut();
-    P::Requires::prefetch(mam, module.as_view())?;
-    let (report, out) = {
-        let results = P::Requires::collect(&*mam, module.as_view())?;
-        <P::Access as ModRungExecute>::execute::<B, P::Requires, P>(
-            &mut pass, module, &*mam, fam, results,
-        )?
-    };
-    // Re-mint the view against the module the run produced — the pre-run one
-    // borrowed a token that was moved into `execute`.
-    let view = <<P::Access as ModAccess>::Verdict as PassExecution>::out_module_view(&out);
-    let pa = report.into_pa();
-    mam.invalidate(view, &pa)?;
-    fam.invalidate_module(view, &pa)?;
+    let (_, out) =
+        <P::Access as ModRungExecute>::execute::<B, P::Requires, P>(&mut pass, module, mam, fam)?;
     Ok(out)
 }
 
@@ -700,8 +679,11 @@ where
         return Ok(PreservedAnalyses::all());
     }
     let outcome = (|| {
-        let report = pass.run_managed(crate::CrateOnly(()), token, function, fam)?;
+        let report = pass.run_managed(CrateOnly(()), token, function, fam)?;
         let (mut pa, updates) = report.into_parts();
+        if !pa.are_all_preserved() {
+            function.module().mark_edited();
+        }
         if !updates.is_empty() {
             fam.flush_cfg_updates(function, &updates, &mut pa);
         }
@@ -709,6 +691,7 @@ where
         Ok(pa)
     })();
     if outcome.is_err() {
+        function.module().mark_edited();
         fam.clear_function(function);
     }
     if let Some(callbacks) = callbacks {
@@ -1064,7 +1047,7 @@ impl FunctionPipelineExecute for Downgrades {
         B: ModuleBrand + 'ctx,
         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let preserved = passes.run_all(&unverified, view_in(&unverified, function)?, fam)?;
         Ok((preserved, unverified))
     }
@@ -1074,12 +1057,7 @@ impl FunctionPipelineExecute for Downgrades {
 // Module pipelines
 // -------------------------------------------------------------------------
 
-/// Prefetch `R`, build the member's [`ModCx`] at rung `A` from a pre-built
-/// `token`, run `pass`, and return the report's preservation set. Unlike
-/// [`run_function_member`], this does NOT invalidate: module-manager invalidation
-/// is owned solely by the [`ModulePassList`] `run_all` loop, so leaf passes,
-/// nested [`ModulePipeline`]s, and the [`ForEachFunction`] adaptor are all
-/// invalidated from the same place (mirroring [`run_module_pass`]).
+/// Run a module leaf and complete invalidation before notifying observers.
 fn run_module_member<'m, 'ctx, B, A, R, P>(
     pass: &mut P,
     token: A::Token<'m, B>,
@@ -1094,17 +1072,42 @@ where
     P: ModulePass<B, Access = A, Requires = R> + 'ctx,
     'ctx: 'm,
 {
-    R::prefetch(mam, module)?;
-    let report = {
-        // `results` and the `&*mam` peek borrow `*mam` only for this block; `fam`
-        // is reborrowed at the same scope. Both managers are free again for the
-        // loop's `invalidate`/`invalidate_module`. The module `token` is `Copy`
-        // and keeps its own longer `'m`.
-        let results = R::collect(&*mam, module)?;
-        let cx = ModCx::new(module, token, results, &*mam, fam);
-        pass.run(cx)?
-    };
-    Ok(report.into_pa())
+    let callbacks = mam.instrumentation();
+    if callbacks
+        .as_ref()
+        .is_some_and(|callbacks| !callbacks.run_before_pass(P::NAME, P::REQUIRED))
+    {
+        return Ok(PreservedAnalyses::all());
+    }
+    let outcome = pass
+        .run_managed(CrateOnly(()), token, module, mam, fam)
+        .map(ModReport::into_pa);
+    let outcome = finish_module_member(module, outcome, mam, fam);
+    if let Some(callbacks) = callbacks {
+        callbacks.run_after_pass(P::NAME, &outcome);
+    }
+    outcome
+}
+
+fn finish_module_member<'ctx, B: ModuleBrand>(
+    module: ModuleView<'_, B>,
+    outcome: IrResult<PreservedAnalyses>,
+    mam: &mut ModuleAnalysisManager<'ctx, B>,
+    fam: &mut FunctionAnalysisManager<'ctx, B>,
+) -> IrResult<PreservedAnalyses> {
+    if !matches!(&outcome, Ok(pa) if pa.are_all_preserved()) {
+        module.mark_edited();
+    }
+    let outcome = outcome.and_then(|pa| {
+        mam.invalidate(module, &pa)?;
+        fam.invalidate_module(module, &pa)?;
+        Ok(pa)
+    });
+    if outcome.is_err() {
+        mam.clear_module(module.id());
+        fam.clear_module(module.id());
+    }
+    outcome
 }
 
 mod mod_member_sealed {
@@ -1220,8 +1223,8 @@ where
 /// [`DynModulePipeline::push_function_pipeline`], and the two share one loop. A module-pipeline
 /// member; its verdict is the wrapped function pipeline's verdict (a mutating
 /// function pipeline downgrades the module). Distinct from
-/// [`crate::pass_context::ModRewrite::patch_functions`] and its
-/// [`reshape_functions`](crate::pass_context::ModRewrite::reshape_functions)
+/// [`crate::pass_context::ModuleEditor::patch_functions`] and its
+/// [`reshape_functions`](crate::pass_context::ModuleEditor::reshape_functions)
 /// twin, which are mutator methods for hand-written module passes.
 #[derive(Debug)]
 pub struct ForEachFunction<P> {
@@ -1250,7 +1253,7 @@ where
         &mut self,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
-        _mam: &mut ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<PreservedAnalyses>
     where
@@ -1262,12 +1265,13 @@ where
         // analysis (then each cached result is consulted, as upstream's
         // are); the force-preserved set keeps the module loop's
         // `fam.invalidate_module` from invalidating twice.
-        for_each_definition(
+        let outcome = for_each_definition(
             module,
             fam,
             FunctionAdaptorInvalidation::FromReport,
             |function, fam| self.pipeline.passes.run_all(token, function, fam),
-        )
+        );
+        finish_module_member(module, outcome, mam, fam)
     }
 }
 
@@ -1340,8 +1344,6 @@ macro_rules! impl_module_pass_list {
                         mam,
                         fam,
                     )?;
-                    mam.invalidate(module, &pa)?;
-                    fam.invalidate_module(module, &pa)?;
                     preserved.intersect(pa);
                 )+
                 preserved.preserve_set::<AllAnalysesOnModule>();
@@ -1472,7 +1474,7 @@ impl ModulePipelineExecute for Downgrades {
         B: ModuleBrand + 'ctx,
         P: ModulePassList<'ctx, B, Kinds, Verdict = Self>,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
         passes.run_all(&unverified, view, mam, fam)?;
         Ok(unverified)
@@ -1819,7 +1821,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
     {
         let function = function.into_function_id();
         // Downgrade once; thread the shared `&Module<Unverified>` to every member.
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = view_in(&unverified, function)?;
         let id = unverified.id();
         let result = self.run_members(&unverified, view, analyses.function_manager_mut());
@@ -1909,7 +1911,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynReadOnlyFunctionPipeline<'ctx, B> {
         // `Inspect`, so `ProvidesToken` projects the token to `()` and it never
         // reaches a mutator. Nothing was mutated, so the token is re-stamped
         // `Verified` on the way out with no re-verification (D8).
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = view_in(&unverified, function)?;
         let fam = analyses.function_manager_mut();
         for pass in &mut self.passes {
@@ -2055,7 +2057,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
         module: Module<B, Verified>,
         analyses: &mut Analyses<'ctx, B>,
     ) -> IrResult<Module<B, Unverified>> {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
         let (mam, fam) = analyses.managers_mut();
         // Each member's report invalidates both managers; the pipeline's
@@ -2139,13 +2141,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynReadOnlyModulePipeline<'ctx, B> {
         // `Inspect`, so the token projects to `()` and never reaches a mutator.
         // Nothing was mutated, so the token is re-stamped `Verified` on the way
         // out with no re-verification (D8).
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
         let (mam, fam) = analyses.managers_mut();
         for pass in &mut self.passes {
-            let pa = pass.run_erased(&unverified, view, mam, fam)?;
-            mam.invalidate(view, &pa)?;
-            fam.invalidate_module(view, &pa)?;
+            pass.run_erased(&unverified, view, mam, fam)?;
         }
         Ok(unverified.assume_verified())
     }
@@ -2312,7 +2312,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleMember<'ctx, B> {
             Self::FunctionAdaptor {
                 pipeline,
                 invalidation,
-            } => run_function_adaptor(pipeline, *invalidation, token, module, fam),
+            } => {
+                let outcome = run_function_adaptor(pipeline, *invalidation, token, module, fam);
+                finish_module_member(module, outcome, mam, fam)
+            }
         }
     }
 
@@ -2373,8 +2376,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
         let mut preserved = PreservedAnalyses::all();
         for member in &mut self.passes {
             let pa = member.run(token, module, mam, fam)?;
-            mam.invalidate(module, &pa)?;
-            fam.invalidate_module(module, &pa)?;
             preserved.intersect(pa);
         }
         preserved.preserve_set::<AllAnalysesOnModule>();

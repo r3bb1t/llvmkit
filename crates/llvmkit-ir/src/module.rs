@@ -41,6 +41,7 @@
 use crate::Branded;
 use crate::CrateOnly;
 use core::any::TypeId;
+use core::cell::Cell;
 use core::hash::{Hash, Hasher};
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
@@ -1558,9 +1559,31 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         }
     }
 
+    pub(crate) fn mark_edited(self) {
+        self.core.verification_state.set(PassVerification::Required);
+    }
+
+    pub(crate) fn verify_for_pass(self) -> IrResult<()> {
+        // The driver starts with verified IR and discards this witness when
+        // an edit phase can change it. Public unverify also discards it.
+        if self.core.verification_state.get() == PassVerification::Required {
+            Verifier::new(self).run()?;
+            self.restore_verified_for_pass();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verified_for_pass(self) -> bool {
+        self.core.verification_state.get() == PassVerification::Current
+    }
+
+    pub(crate) fn restore_verified_for_pass(self) {
+        self.core.verification_state.set(PassVerification::Current);
+    }
+
     #[inline]
-    pub(crate) fn verification(self) -> &'ctx std::sync::Arc<()> {
-        &self.core.verification
+    pub(crate) fn verification_generation(self) -> VerificationGeneration {
+        self.core.verification_generation
     }
 
     #[inline]
@@ -2349,12 +2372,23 @@ impl<B: ModuleBrand> core::fmt::Display for ModuleView<'_, B> {
 // Module
 // --------------------------------------------------------------------------
 
+/// Generation of freshly verified IR within one module identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct VerificationGeneration(u64);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PassVerification {
+    Required,
+    Current,
+}
+
 /// Top-level IR container.
 pub(super) struct ModuleCore {
     id: ModuleId,
     // A verification generation is independent of the module's identity.
     // Managed passes preserve results inside one generation via their reports.
-    verification: std::sync::Arc<()>,
+    verification_generation: VerificationGeneration,
+    verification_state: Cell<PassVerification>,
     name: String,
     /// `source_filename = "..."` directive. Optional; upstream stores an
     /// empty string for absence, but `Option` keeps the missing directive
@@ -2534,7 +2568,8 @@ impl<'ctx> ModuleCore {
     {
         Self {
             id: ModuleId::fresh(),
-            verification: std::sync::Arc::new(()),
+            verification_generation: VerificationGeneration(0),
+            verification_state: Cell::new(PassVerification::Required),
             name: name.into(),
             source_filename: core::cell::RefCell::new(None),
             ctx: Context::new(),
@@ -6276,7 +6311,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         // A *short* view, not `as_view()`: `self` is about to be moved from, so
         // it cannot lend a `'ctx`-long borrow of itself.
         Verifier::new(ModuleView::<B>::new(self.core())).run()?;
-        self.core.verification = std::sync::Arc::new(());
+        let next_generation = self
+            .core
+            .verification_generation
+            .0
+            .checked_add(1)
+            .ok_or(IrError::VerificationGenerationExhausted)?;
+        self.core.verification_generation = VerificationGeneration(next_generation);
+        self.as_view().restore_verified_for_pass();
         Ok(Module {
             core: self.core,
             registration: self.registration,
@@ -6290,6 +6332,12 @@ impl<B: ModuleBrand> Module<B, Verified> {
     /// Strip the verified state after mutation is required. Moves the owned
     /// core into the `Unverified` token.
     pub fn unverify(self) -> Module<B, Unverified> {
+        self.as_view().mark_edited();
+        self.into_pass_token()
+    }
+
+    // Only the driver may carry the last verification into a managed edit.
+    pub(crate) fn into_pass_token(self) -> Module<B, Unverified> {
         Module {
             core: self.core,
             registration: self.registration,

@@ -3,13 +3,13 @@
 //! The pass drivers hand these narrow contexts to a pass's `run` instead of raw
 //! module storage. A read-only ([`Inspect`]) context exposes verified views and
 //! infallible analysis queries but no `mutate()`; a mutating rung's context
-//! yields its mutator ([`FnPatch`]/[`FnReshape`]/[`ModRewrite`]) only through
+//! yields its mutator ([`FnPatch`]/[`FnReshape`]/[`ModuleEditor`]) only through
 //! the *consuming* [`FnCx::mutate`]/[`ModCx::mutate`], so once a pass has begun
 //! mutating, the all-preserved report is no longer spellable (the context was
 //! moved). The mutator's `done()` reports exactly the rung's preservation
-//! floor, and its surface is cut to match that floor: only [`ModRewrite`],
+//! floor, and its surface is cut to match that floor: only [`ModuleEditor`],
 //! whose floor is `none()`, hands out the module's declaration capability
-//! ([`ModRewrite::module_mut`] `-> &Module<Unverified>`). The function rungs see
+//! ([`ModuleEditor::module_mut`] `-> &Module<Unverified>`). The function rungs see
 //! the module through the read-only [`FnPatch::module`], which still carries the
 //! preservation-neutral type constructors — so "declared body-patching, then
 //! declared a global" has no spelling.
@@ -713,7 +713,7 @@ where
     /// index `I` is inferred; an undeclared analysis has no [`AnalysisSelector`]
     /// impl and fails to compile.
     #[inline]
-    pub fn analysis<A2, I>(&self) -> &'r A2::Result
+    pub fn analysis<A2, I>(&self) -> &A2::Result
     where
         A2: FunctionAnalysis<'ctx, B>,
         R: AnalysisSelector<'ctx, B, A2, I>,
@@ -744,6 +744,7 @@ where
     /// floor. This is the core honesty mechanism.
     #[inline]
     pub fn mutate(self) -> <A as MutatingFn>::Mutator<'m, 'r, 'ctx, B, R> {
+        self.function.module().mark_edited();
         A::into_mutator(self.token, self.function, self.results)
     }
 }
@@ -879,11 +880,9 @@ where
         FunctionBody::new(self.function.as_function())
     }
 
-    /// Infallible access to a `Requires`-declared analysis result *during*
-    /// mutation. The results borrow the analysis manager; mutation goes through
-    /// the module token — different objects, no aliasing.
+    /// Internal access for passes with a witnessed preservation contract.
     #[inline]
-    pub fn analysis<A2, I>(&self) -> &'r A2::Result
+    pub(crate) fn analysis<A2, I>(&self) -> &'r A2::Result
     where
         A2: FunctionAnalysis<'ctx, B>,
         R: AnalysisSelector<'ctx, B, A2, I>,
@@ -899,7 +898,7 @@ where
     /// to the [`RewriteModule`] rung — reaching them from here would mean
     /// mutating the module while reporting only the body-level preservation
     /// floor, so they are unreachable rather than merely discouraged. Mirrors
-    /// [`ModRewrite::module`].
+    /// [`ModuleEditor::module`].
     #[inline]
     pub fn module(&self) -> ModuleView<'m, B> {
         self.module.as_view()
@@ -3074,7 +3073,7 @@ impl MutatingFn for ReshapeCfg {
 /// wraps the driver-derived [`PreservedAnalyses`]. Its sole fabrication vector,
 /// `Self::from_pa`, is `pub(crate)`, so an external author can *name* the type
 /// (it appears in a module pass's `run` return) but can only *obtain* one from a
-/// [`ModCx`] or a [`ModRewrite`], never mint one that over-claims preservation.
+/// [`ModCx`] or a [`ModuleEditor`], never mint one that over-claims preservation.
 /// That is what makes "rewrote the module but declared everything preserved"
 /// unspellable — the report always carries the floor the consumed capability
 /// rung structurally allows (D1; D8).
@@ -3119,7 +3118,7 @@ impl ModReport {
 ///
 /// The typestate that makes a preservation lie unspellable: to change the module
 /// a pass must call [`ModCx::mutate`], which **consumes** the context and returns
-/// a [`ModRewrite`]. Before `mutate()`, [`ModCx::done`] yields an
+/// a [`ModuleEditor`]. Before `mutate()`, [`ModCx::done`] yields an
 /// all-preserved report; after it, the context is gone, so the only report left
 /// is the mutator's `done()` → the [`RewriteModule`] floor (`none()` — a module
 /// rewrite is the heaviest rung and preserves nothing by default). `Inspect`
@@ -3213,7 +3212,7 @@ where
     /// position index `I` is inferred; an undeclared analysis has no
     /// [`ModuleAnalysisSelector`] impl and fails to compile.
     #[inline]
-    pub fn analysis<A2, I>(&self) -> &'r A2::Result
+    pub fn analysis<A2, I>(&self) -> &A2::Result
     where
         A2: ModuleAnalysis<'ctx, B>,
         R: ModuleAnalysisSelector<'ctx, B, A2, I>,
@@ -3260,15 +3259,16 @@ where
     'ctx: 'f,
 {
     /// Transition into mutation: **consumes** the context and moves its module
-    /// token and prefetched results into the rung's mutator. The `mam`/`fam`
+    /// token into the rung's mutator. The `mam`/`fam`
     /// cache-peek borrows end here — the read-only query phase is over (today's
     /// per-function descent needs no per-function prefetch). Once called,
     /// `done()` on the context is unspellable — the only report
     /// left is the mutator's `done()`, which carries the rung's preservation
     /// floor. This is the core honesty mechanism.
     #[inline]
-    pub fn mutate(self) -> <A as MutatingModule>::Mutator<'m, 'r, 'ctx, B, R> {
-        A::into_mutator(self.token, self.results)
+    pub fn mutate(self) -> <A as MutatingModule>::Mutator<'m, B> {
+        self.module.mark_edited();
+        A::into_mutator(self.token)
     }
 }
 
@@ -3284,46 +3284,22 @@ where
 /// the `llvm.global_ctors` machinery — is deliberately future work: no in-tree
 /// consumer needs it on this branch, and building it now would be speculative.
 ///
-/// Carries the prefetched module-analysis results, so a transform can read module
-/// analyses *while* it rewrites (results borrow the analysis manager; mutation
-/// borrows the module token — distinct objects, no aliasing).
-pub struct ModRewrite<'m, 'r, 'ctx, B, R>
-where
-    B: ModuleBrand + 'ctx,
-    R: ModuleAnalysisList<'ctx, B>,
-    'ctx: 'm,
-    'ctx: 'r,
-{
+pub struct ModuleEditor<'m, B: ModuleBrand> {
     token: &'m Module<B, Unverified>,
-    results: R::ResultRefs<'r>,
 }
 
-/// Names the module being rewritten. The prefetched analysis results are an
-/// associated type with no `Debug` bound — see [`FnCx`]'s `Debug`.
-impl<'m, 'r, 'ctx, B, R> core::fmt::Debug for ModRewrite<'m, 'r, 'ctx, B, R>
-where
-    B: ModuleBrand + 'ctx,
-    R: ModuleAnalysisList<'ctx, B>,
-    'ctx: 'm,
-    'ctx: 'r,
-{
+impl<B: ModuleBrand> core::fmt::Debug for ModuleEditor<'_, B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("ModRewrite")
+        f.debug_struct("ModuleEditor")
             .field("module", &self.token.name())
             .finish()
     }
 }
 
-impl<'m, 'r, 'ctx, B, R> ModRewrite<'m, 'r, 'ctx, B, R>
-where
-    B: ModuleBrand + 'ctx,
-    R: ModuleAnalysisList<'ctx, B>,
-    'ctx: 'm,
-    'ctx: 'r,
-{
+impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     #[inline]
-    pub(crate) fn new(token: &'m Module<B, Unverified>, results: R::ResultRefs<'r>) -> Self {
-        Self { token, results }
+    pub(crate) fn new(token: &'m Module<B, Unverified>) -> Self {
+        Self { token }
     }
 
     /// Read-only module view.
@@ -3345,19 +3321,6 @@ where
     #[inline]
     pub fn module_mut(&self) -> &'m Module<B, Unverified> {
         self.token
-    }
-
-    /// Infallible access to a `Requires`-declared module analysis result *during*
-    /// mutation. The results borrow the analysis manager; mutation goes through
-    /// the module token — different objects, no aliasing. Mirrors
-    /// [`FnPatch::analysis`].
-    #[inline]
-    pub fn analysis<A2, I>(&self) -> &'r A2::Result
-    where
-        A2: ModuleAnalysis<'ctx, B>,
-        R: ModuleAnalysisSelector<'ctx, B, A2, I>,
-    {
-        R::select(&self.results)
     }
 
     /// Walk every function *definition* in module order as a [`PatchBody`]
@@ -3389,17 +3352,13 @@ where
     /// so fetch it before the walk to keep module-level edits (declaring a
     /// global per patched function is the sanitizer shape) inside the loop.
     ///
-    /// Per-function analysis prefetch is deliberately future work: each mutator
-    /// is built with empty results `()`, so a [`FnPatch::analysis`] call inside
-    /// the loop has no members to select. A future revision threads a
-    /// per-function `Requires` list through here.
+    /// Use a module read phase to query per-function analyses before editing.
     #[inline]
-    pub fn patch_functions(&mut self) -> PatchFunctions<'_, 'm, 'ctx, B> {
+    pub fn patch_functions(&mut self) -> PatchFunctions<'_, 'm, B> {
         PatchFunctions {
             token: self.token,
             functions: ModuleFunctionViews::new(self.module()),
             _rewrite: PhantomData,
-            _ctx: PhantomData,
         }
     }
 
@@ -3415,12 +3374,11 @@ where
     /// [`Self::module_mut`] hands out unwitnessed module-structural mutation —
     /// deliberately, since that is the [`RewriteModule`] rung's reason to exist.
     #[inline]
-    pub fn reshape_functions(&mut self) -> ReshapeFunctions<'_, 'm, 'ctx, B> {
+    pub fn reshape_functions(&mut self) -> ReshapeFunctions<'_, 'm, B> {
         ReshapeFunctions {
             token: self.token,
             functions: ModuleFunctionViews::new(self.module()),
             _rewrite: PhantomData,
-            _ctx: PhantomData,
         }
     }
 
@@ -3433,34 +3391,29 @@ where
 }
 
 /// Cursor over per-function [`FnPatch`] mutators, one per function
-/// *definition* in module order. Returned by [`ModRewrite::patch_functions`].
+/// *definition* in module order. Returned by [`ModuleEditor::patch_functions`].
 ///
 /// A lending cursor, not an `Iterator`: [`step`](Self::step) lends one
-/// mutator borrowing the cursor, and the cursor borrows the [`ModRewrite`]
+/// mutator borrowing the cursor, and the cursor borrows the [`ModuleEditor`]
 /// `&mut`, so at most one function mutator of a module pass is alive at a
 /// time. Two at once could each hand out a builder (`builder_at`), and one
 /// mutator's edit could then invalidate the other's builder, which the
 /// [`LayoutToken`](crate::LayoutToken) design rules out.
 ///
 /// Dropping a lent mutator without calling its `done()` discards that
-/// function's report. Sound by construction: [`ModRewrite::done`]'s floor is
+/// function's report. Sound by construction: [`ModuleEditor::done`]'s floor is
 /// `none()`, so the module report already claims nothing.
 #[derive(Branded)]
 #[branded(Debug)]
-pub struct PatchFunctions<'a, 'm, 'ctx, B: ModuleBrand + 'ctx>
-where
-    'ctx: 'm,
-{
+pub struct PatchFunctions<'a, 'm, B: ModuleBrand> {
     token: &'m Module<B, Unverified>,
     functions: ModuleFunctionViews<'m, B>,
-    /// The `&mut` borrow of the [`ModRewrite`] this cursor walks, which keeps
+    /// The `&mut` borrow of the [`ModuleEditor`] this cursor walks, which keeps
     /// a second cursor from existing alongside it.
     _rewrite: PhantomData<&'a mut ()>,
-    /// The lent mutator's analysis region.
-    _ctx: PhantomData<fn() -> &'ctx ()>,
 }
 
-impl<'a, 'm, 'ctx, B: ModuleBrand + 'ctx> PatchFunctions<'a, 'm, 'ctx, B> {
+impl<B: ModuleBrand> PatchFunctions<'_, '_, B> {
     /// The next function definition's mutator, or `None` once every one has
     /// been lent. The mutator borrows this cursor, so it is gone before the
     /// next one is lent. Named `step`, like the other cursors
@@ -3468,7 +3421,7 @@ impl<'a, 'm, 'ctx, B: ModuleBrand + 'ctx> PatchFunctions<'a, 'm, 'ctx, B> {
     /// not `Iterator::next`. The `'r` (prefetched-results) slot is the same
     /// borrow: the `Requires` list is `()`, so it carries nothing.
     #[inline]
-    pub fn step(&mut self) -> Option<FnPatch<'_, '_, 'ctx, B, ()>> {
+    pub fn step(&mut self) -> Option<FnPatch<'_, '_, '_, B, ()>> {
         let function = self.functions.find(|f| f.entry_block().is_some())?;
         Some(FnPatch::new(self.token, function, ()))
     }
@@ -3476,53 +3429,33 @@ impl<'a, 'm, 'ctx, B: ModuleBrand + 'ctx> PatchFunctions<'a, 'm, 'ctx, B> {
 
 /// Cursor over per-function [`FnReshape`] mutators, one per function
 /// *definition* in module order. Returned by
-/// [`ModRewrite::reshape_functions`]; the CFG-editing twin of
+/// [`ModuleEditor::reshape_functions`]; the CFG-editing twin of
 /// [`PatchFunctions`], lending one mutator at a time for the same reason.
 #[derive(Branded)]
 #[branded(Debug)]
-pub struct ReshapeFunctions<'a, 'm, 'ctx, B: ModuleBrand + 'ctx>
-where
-    'ctx: 'm,
-{
+pub struct ReshapeFunctions<'a, 'm, B: ModuleBrand> {
     token: &'m Module<B, Unverified>,
     functions: ModuleFunctionViews<'m, B>,
-    /// The `&mut` borrow of the [`ModRewrite`] this cursor walks.
+    /// The `&mut` borrow of the [`ModuleEditor`] this cursor walks.
     _rewrite: PhantomData<&'a mut ()>,
-    /// The lent mutator's analysis region.
-    _ctx: PhantomData<fn() -> &'ctx ()>,
 }
 
-impl<'a, 'm, 'ctx, B: ModuleBrand + 'ctx> ReshapeFunctions<'a, 'm, 'ctx, B> {
+impl<B: ModuleBrand> ReshapeFunctions<'_, '_, B> {
     /// The next function definition's mutator, or `None` once every one has
     /// been lent; see [`PatchFunctions::step`].
     #[inline]
-    pub fn step(&mut self) -> Option<FnReshape<'_, '_, 'ctx, B, ()>> {
+    pub fn step(&mut self) -> Option<FnReshape<'_, '_, '_, B, ()>> {
         let function = self.functions.find(|f| f.entry_block().is_some())?;
         Some(FnReshape::new(self.token, function, ()))
     }
 }
 
 impl MutatingModule for RewriteModule {
-    type Mutator<'m, 'r, 'ctx, B, R>
-        = ModRewrite<'m, 'r, 'ctx, B, R>
-    where
-        'ctx: 'm,
-        'ctx: 'r,
-        B: ModuleBrand + 'ctx,
-        R: ModuleAnalysisList<'ctx, B>;
+    type Mutator<'m, B: ModuleBrand> = ModuleEditor<'m, B>;
 
     #[inline]
-    fn into_mutator<'m, 'r, 'ctx, B, R>(
-        token: Self::Token<'m, B>,
-        results: R::ResultRefs<'r>,
-    ) -> Self::Mutator<'m, 'r, 'ctx, B, R>
-    where
-        B: ModuleBrand + 'ctx,
-        R: ModuleAnalysisList<'ctx, B>,
-        'ctx: 'm,
-        'ctx: 'r,
-    {
-        ModRewrite::new(token, results)
+    fn into_mutator<'m, B: ModuleBrand>(token: Self::Token<'m, B>) -> Self::Mutator<'m, B> {
+        ModuleEditor::new(token)
     }
 }
 
@@ -4137,7 +4070,7 @@ mod tests {
     }
 
     /// A [`RewriteModule`] [`ModCx`] transitions through `mutate()` into a
-    /// [`super::ModRewrite`], adds a global straight through the raw module token
+    /// [`super::ModuleEditor`], adds a global straight through the raw module token
     /// (no sugar), and its `done()` reports the `none()` floor — nothing
     /// preserved, not even the CFG set. llvmkit-specific capability-context lock
     /// (no upstream analog).
@@ -4179,7 +4112,7 @@ mod tests {
         Ok(())
     }
 
-    /// [`super::ModRewrite::patch_functions`] yields every function *definition*
+    /// [`super::ModuleEditor::patch_functions`] yields every function *definition*
     /// in module order (skipping the declaration) as a [`super::FnPatch`] that
     /// erases the function's dead instruction. Also locks that the iterator does
     /// not borrow the mutator: `module_mut` is called *inside* the loop.

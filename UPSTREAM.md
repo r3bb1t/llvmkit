@@ -3047,3 +3047,6 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::function_pipeline_edit_expires_module_summary` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::observers_enter_in_order_and_finish_in_reverse` | `llvm/include/llvm/IR/PassInstrumentation.h::PassInstrumentation` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::function_handler_refuses_a_foreign_function_with_the_same_brand` | `llvm/lib/IR/Verifier.cpp::Verifier::visitInstruction` | llvmkit-specific regression (D7, D11) |
+| `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::module_handlers_infer_requirements_and_apply_owned_plans` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult` | llvmkit-specific regression (D11) |
+| `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::iterative_module_reads_refresh_both_analysis_scopes_after_a_failed_edit` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D8, D11) |
+| `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::module_read_rejects_invalid_ir_after_a_rewrite` | `llvm/lib/IR/Verifier.cpp::Verifier::visitFunction` | llvmkit-specific regression (D8, D11) |

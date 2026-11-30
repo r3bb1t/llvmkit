@@ -390,6 +390,7 @@ fn memory_read_compile_fail() {
 fn handler_compile_fail() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/compile_fail/handler_read_cannot_return_analysis.rs");
+    t.compile_fail("tests/compile_fail/handler_read_cannot_return_verified_read.rs");
     t.compile_fail("tests/compile_fail/manager_result_cannot_cross_unverify.rs");
     t.compile_fail("tests/compile_fail/handler_inspect_cannot_request_editor.rs");
     t.compile_fail("tests/compile_fail/handler_function_cannot_request_module_input.rs");

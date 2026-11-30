@@ -655,16 +655,15 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   exact, bounded, scalable and directional unknown extents. The call query
   uses effective attributes, including operand bundles and volatility.
 
-- **Typed function handlers.** Ordinary Rust parameters request function
-  analyses. The shared runner supports read-only, two-phase and iterative
-  handlers. The dominator-tree requirement runs from tuple and textual
-  pipelines, and new verified generations reject stale manager entries.
+- **Typed pass handlers.** Ordinary Rust parameters request function or
+  module analyses. The shared runners support read-only, two-phase and
+  iterative handlers. Typed reads can request `VerifiedRead` for instruction
+  memory queries. New verified generations reject stale manager entries.
 
 ### Proposed work
 
-1. Extend typed reads to module inputs and port the remaining context-based
-   passes. Establish the managed verified boundary for cached memory queries
-   and test module-to-function dependencies after a callee edit.
+1. Port the remaining context-based passes. Establish memory-analysis
+   dependencies across scopes and test invalidation after a callee edit.
 2. Port BasicAA, CaptureTracking and metadata providers in tested slices.
    Add the alias query and its `AliasResult` at the first provider boundary.
 3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.

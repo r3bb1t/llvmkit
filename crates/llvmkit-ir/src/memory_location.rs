@@ -1,12 +1,11 @@
 //! Memory access extents from LLVM's `Analysis/MemoryLocation.h`.
 
-use crate::{MemoryEffects, ModRefInfo};
 use core::marker::PhantomData;
 
 use crate::{
-    AddrSpace, Branded, InstructionKind, InstructionView, IrError, IrResult,
-    MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, Module, ModuleBrand, PointerValueId,
-    ReadOnly, SizedType, SpaceDyn, TypeSize, Verified,
+    AddrSpace, Branded, InstructionKind, InstructionView, IrError, IrResult, MemoryEffects,
+    MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo, Module, ModuleBrand,
+    ModuleView, PointerValueId, ReadOnly, SizedType, SpaceDyn, TypeSize, Verified,
 };
 
 /// An access extent in bytes. The unbounded cases stay within the underlying object.
@@ -175,24 +174,59 @@ pub struct MemoryInstruction<'read, B: ModuleBrand> {
     inst: InstructionView<'read, B, ReadOnly>,
 }
 
-impl<B: ModuleBrand> Module<B, Verified> {
-    /// Admit an instruction to the memory query API for this verified read.
+/// A read-only view admitted by verification for the duration of a read.
+#[derive(Branded)]
+pub struct VerifiedRead<'read, B: ModuleBrand> {
+    module: ModuleView<'read, B>,
+}
+
+impl<'read, B: ModuleBrand> VerifiedRead<'read, B> {
+    pub(crate) fn for_pass(module: ModuleView<'read, B>) -> IrResult<Self> {
+        module.verify_for_pass()?;
+        Ok(Self { module })
+    }
+
+    /// The module observed during this read.
+    pub fn module(&self) -> ModuleView<'read, B> {
+        self.module
+    }
+
+    /// Admit an attached instruction to this verified read.
     ///
     /// # Errors
     ///
     /// Returns [`IrError::ForeignValueId`] for a different owning module or
     /// [`IrError::InstructionHasNoParent`] for a detached instruction.
-    pub fn memory_instruction<'read>(
-        &'read self,
+    pub fn memory_instruction(
+        &self,
         inst: InstructionView<'read, B, ReadOnly>,
     ) -> IrResult<MemoryInstruction<'read, B>> {
-        if self.id() != inst.module().id() {
+        if self.module.id() != inst.module().id() {
             return Err(IrError::ForeignValueId);
         }
         if inst.parent().is_none() {
             return Err(IrError::InstructionHasNoParent);
         }
         Ok(MemoryInstruction { inst })
+    }
+}
+
+impl<B: ModuleBrand> Module<B, Verified> {
+    /// Lend the verified read of this module.
+    pub fn verified_read(&self) -> VerifiedRead<'_, B> {
+        VerifiedRead {
+            module: self.as_view(),
+        }
+    }
+
+    /// Admit an attached instruction from this verified module.
+    ///
+    /// Returns the same errors as [`VerifiedRead::memory_instruction`].
+    pub fn memory_instruction<'read>(
+        &'read self,
+        inst: InstructionView<'read, B, ReadOnly>,
+    ) -> IrResult<MemoryInstruction<'read, B>> {
+        self.verified_read().memory_instruction(inst)
     }
 }
 

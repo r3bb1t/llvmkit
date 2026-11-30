@@ -31,35 +31,38 @@ this surface. The pinned compile-fail fixtures check brand, verification
 and ownership boundaries. Stage B must establish cache freshness before
 managers lend live memory-analysis results.
 
-## Stage B function handlers
+## Stage B handlers
 
 Ordinary Rust functions can declare their inputs as parameters.
-`inspect_function` infers the inputs from the handler. `inspect_then_patch`
-lends those inputs, receives an owned optional plan, then lends a body editor.
-`iterative_function` lends a phase controller whose `read` and `edit` methods
-share the same function manager and CFG capability. Read outputs are
+`inspect_function` and `inspect_module` infer the inputs from the handler.
+`inspect_then_patch` and `inspect_then_rewrite` lend the read inputs, receive an
+owned optional plan, then lend the corresponding editor. Iterative handlers
+control the sequence of read and edit phases. A module handler can request a
+function read by branded ID through its phase controller. Read outputs are
 independent of the invocation lifetime. Plans can retain branded IDs.
 
 The function runner uses these adapters for single passes, tuple pipelines and
 erased pipelines. LLVM's `require<domtree>` uses the same handler through
 both tuple and textual entry points. Duplicate analysis parameters share the
-cached result. The function runner fires synchronous pass callbacks around
-the execution and local invalidation, with completion observers in reverse
-registration order. The existing required-pass flag overrides a skip request.
+cached result. The module runner uses a typed handler for `no-op-module`.
+Both runners fire synchronous leaf callbacks around execution and
+invalidation, with completion observers in reverse registration order.
+The existing required-pass flag overrides a skip request.
 
-The typed read phases establish verification with a borrowed verification
-check. After a successful CFG edit, the existing repair hooks may retain
-local results. Failed edits evict that function's entries before the next
-read. A standalone function driver clears module summaries after a reported
-edit or error. Independent calls to `Module::verify()` establish a new
-verification generation, so even separately retained managers decline old
-entries. The generation does not change module identity or branded IDs.
+Typed read phases reuse the driver's verification until an edit can
+invalidate it. `VerifiedRead` lends Stage A memory queries during that
+phase. After successful CFG edits the repair hooks may retain local results.
+A failed function edit evicts that function's entries. A module edit expires
+both caches for that module before the editor runs. Independent calls to
+`Module::verify()` establish a new verification generation, so separately
+retained managers decline old entries. Module identity and branded IDs
+survive that transition.
 
-This slice exercises the three function-authoring forms. The existing trait
-and macro entry points still serve production passes and module rewrites.
-Their migration needs equivalent module handlers and a scoped verified read
-that can reuse a driver's verification through clean phases. New memory
-analysis results should enter through the lending read path. [Handler tests](../../crates/llvmkit-asmparser/tests/typed_pass_handlers.rs)
+The trait and macro entry points still serve unmigrated passes.
+Context analysis borrows end before mutation and module editors carry no
+analysis results. Migration of the remaining context-based passes is open.
+New memory analysis results should enter through the lending read path.
+[Handler tests](../../crates/llvmkit-asmparser/tests/typed_pass_handlers.rs)
 
 ## Decisions requested
 
@@ -217,7 +220,13 @@ pub enum GlobalWrites<B: ModuleBrand> {
 
 **Entry and storage.** The public MAM `result` entry takes `&Module<B, Verified>`. FAM `result` accepts `Into<FunctionView>`; its type cannot by itself certify verification. Keep that distinction visible in a verified query constructor. Manager keys include the analysis type and module identity, plus the function slot for FAM. The result must be `'static` and store branded IDs/owned facts. The query may borrow read-only views, layout and dependency results for one read phase. No result owns a mutator, editor token, or reference back into the manager.
 
-**A stale read is possible today.** `FnCx::analysis` returns a borrow at the prefetched results' lifetime. Consuming the context with `mutate()` does not revoke that borrow. `FnPatch::analysis` and `ModRewrite::analysis` can also return prefetched facts during mutation. `FnReshape::analysis_repaired` lends a current CFG analysis by repairing from recorded CFG updates. A store operand, a call attribute or a metadata tag can change with no CFG edge event. End-of-pass eviction alone cannot protect queries earlier in the same pass. A second case is a caller retaining a manager across `unverify`, edits and `verify` of the same module. Identity and typestate are unchanged at the next verified query.
+**Why the read boundary matters.** Before Stage B, context analysis borrows
+could survive `mutate()`, and a retained manager could reuse entries after
+the same module was edited and verified again. Scoped reads and verification
+generations close those paths for the new handlers. Existing CFG repair
+lends a current analysis using recorded CFG updates. Memory analyses also
+depend on edits that leave the CFG intact, such as a changed store operand,
+call attribute or metadata tag.
 
 **First safe boundary.** Start with uncached instruction semantics on verified input. Before publishing cached memory results, implement a read-phase gate in the existing drivers. Keep cached memory results opaque. Their public query constructors require either an exclusive driver-lent read phase borrowed from the context, or a directly borrowed verified module with fresh computation. Neither a copied `FunctionView` nor a raw `&Result` can mint the gate. Lend queries for a borrow of the *context*, shorter than the transition into mutation. Mutator and raw-editor APIs cannot mint such a gate. Restrict external verified-module queries to fresh computation until a manager can distinguish successive edit epochs. Similarly, deny cached queries in a mutating pipeline if the runner cannot establish verification for that IR state. Reverify at a safe boundary or use a narrower query proved valid on intermediate IR. A previously returned scalar answer or edit plan is about its original IR. The transform still has to revalidate its preconditions across dependent edits.
 

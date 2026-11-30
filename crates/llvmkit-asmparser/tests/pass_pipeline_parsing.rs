@@ -23,9 +23,9 @@ use llvmkit_ir::{
     Analyses, DominatorTreeAnalysis, DynBrand, DynFunctionPipeline, DynModulePipeline, FnCx,
     FnReport, FunctionAdaptorInvalidation, FunctionPass, Inspect, IrError, IrResult,
     MAX_COMPOSED_PASS_PIPELINE_NESTING, MAX_PASS_PIPELINE_NESTING, Module, ModuleBrand,
-    NoOpFunctionPass, NoOpModulePass, PassPipelineElement, PassPipelineTextName,
-    PipelineNestingBound, PipelineOutline, RegisteredFunctionPass, RegisteredModulePass,
-    UnmodeledPassManager, Unverified, parse_function_pass_pipeline, parse_module_pass_pipeline,
+    NoOpFunctionPass, PassPipelineElement, PassPipelineTextName, PipelineNestingBound,
+    PipelineOutline, RegisteredFunctionPass, RegisteredModulePass, UnmodeledPassManager,
+    Unverified, no_op_module, parse_function_pass_pipeline, parse_module_pass_pipeline,
 };
 
 /// The fixture's IR: `define void @f()` with a self-loop.
@@ -315,7 +315,7 @@ fn nesting_is_bounded_in_text_and_in_composition() -> Result<(), IrError> {
     );
 
     let mut module_pipeline = DynModulePipeline::<'_, DynBrand>::new();
-    module_pipeline.push(NoOpModulePass);
+    module_pipeline.push(no_op_module());
     for _ in 0..limit {
         let mut outer = DynModulePipeline::new();
         outer.push_pipeline(module_pipeline)?;
@@ -344,7 +344,10 @@ fn the_registry_resolves_every_name_it_lists() {
     let function_names: Vec<&str> = RegisteredFunctionPass::all()
         .map(|pass| pass.name().as_str())
         .collect();
-    assert_eq!(function_names, ["dce", "instsimplify", "no-op-function"]);
+    assert_eq!(
+        function_names,
+        ["dce", "instsimplify", "no-op-function", "require<domtree>"]
+    );
     for pass in RegisteredModulePass::all() {
         assert_eq!(
             RegisteredModulePass::from_name(pass.name().as_str()),

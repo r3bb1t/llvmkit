@@ -27,7 +27,7 @@
 
 #![deny(missing_docs)]
 
-use crate::analysis::{CfgAnalyses, FunctionAnalysisList, ModuleAnalysisList, PreservedAnalyses};
+use crate::analysis::{CfgAnalyses, FunctionAnalysisList, PreservedAnalyses};
 use crate::module::{Module, ModuleBrand, Unverified};
 use crate::pass_context::FunctionView;
 
@@ -245,32 +245,17 @@ pub trait MutatingFn: FnAccess {
 /// `mutate()` from a read-only module context (read-only is
 /// structural, not checked; D1). Sealed through the [`ModAccess`] supertrait.
 ///
-/// The mutator itself (`ModRewrite`) carries the module mutation token and the
-/// prefetched module-analysis results, so a transform can read analyses *while*
-/// it rewrites the module; see [`crate::pass_context`].
+/// The editor owns the module mutation capability for its loan.
 pub trait MutatingModule: ModAccess {
     /// The rung-specific mutator [`crate::pass_context::ModCx::mutate`] hands out
-    /// once it has consumed the entry context. `'m` borrows the module token,
-    /// `'r` borrows the prefetched results (mirrors the context's lifetime
-    /// split).
-    type Mutator<'m, 'r, 'ctx, B: ModuleBrand + 'ctx, R: ModuleAnalysisList<'ctx, B>>
-    where
-        'ctx: 'm,
-        'ctx: 'r;
+    /// once it has consumed the entry context. `'m` borrows the module token.
+    type Mutator<'m, B: ModuleBrand>;
 
     /// Build the mutator from the consumed context's parts. Internal plumbing for
     /// [`crate::pass_context::ModCx::mutate`]; hidden from authors (the rung impl
     /// lives next to the mutator definition in `pass_context`).
     #[doc(hidden)]
-    fn into_mutator<'m, 'r, 'ctx, B, R>(
-        token: Self::Token<'m, B>,
-        results: R::ResultRefs<'r>,
-    ) -> Self::Mutator<'m, 'r, 'ctx, B, R>
-    where
-        B: ModuleBrand + 'ctx,
-        R: ModuleAnalysisList<'ctx, B>,
-        'ctx: 'm,
-        'ctx: 'r;
+    fn into_mutator<'m, B: ModuleBrand>(token: Self::Token<'m, B>) -> Self::Mutator<'m, B>;
 }
 
 #[cfg(test)]

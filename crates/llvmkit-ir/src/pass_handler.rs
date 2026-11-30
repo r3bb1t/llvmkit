@@ -1,15 +1,19 @@
 //! Typed handler adapters for the capability-graded function pass runner.
 
-use core::marker::PhantomData;
+use core::{any::type_name, marker::PhantomData};
 
-use crate::analysis::{FunctionAnalysisManager, PrefetchableAnalysis};
+use crate::analysis::{
+    FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
+};
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
-use crate::pass_context::{FnCx, FnPatch, FnReport, FnReshape, FunctionView};
-use crate::pass_manager::FunctionPass;
-use crate::verifier::Verifier;
+use crate::pass_context::{
+    FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
+};
+use crate::pass_manager::{FunctionPass, ModulePass};
+use crate::pass_pipeline::{NO_OP_MODULE, REQUIRE_DOMTREE};
 use crate::{
-    CrateOnly, Inspect, IrError, IrResult, Module, ModuleBrand, PatchBody, PreservedAnalyses,
-    ReshapeCfg, Unverified,
+    CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, Module, ModuleBrand, ModuleView,
+    PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, Unverified, VerifiedRead,
 };
 
 /// An analysis result lent to a read handler for one invocation.
@@ -37,7 +41,6 @@ pub type CfgEditor<'edit, B> = FnReshape<'edit, 'edit, 'edit, B, ()>;
 
 mod sealed {
     pub trait Input {}
-    pub trait Handler<Args> {}
 }
 
 /// Plumbing for argument inference. Only the driver can lend an input.
@@ -85,6 +88,31 @@ impl<B: ModuleBrand> FunctionInput<B> for FunctionView<'static, B> {
     }
 }
 
+impl<B: ModuleBrand> sealed::Input for VerifiedRead<'static, B> {}
+
+impl<B: ModuleBrand> FunctionInput<B> for VerifiedRead<'static, B> {
+    type Read<'read> = VerifiedRead<'read, B>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        _: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionView<'_, B>,
+    ) -> IrResult<()> {
+        Ok(())
+    }
+
+    fn extract<'read, 'ctx>(
+        _: CrateOnly,
+        _: &'read FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        VerifiedRead::for_pass(function.module())
+    }
+}
+
 impl<B: ModuleBrand, A, R: 'static> sealed::Input for FunctionAnalysisInput<'static, B, A, R> {}
 
 impl<B: ModuleBrand, A, R: 'static> FunctionInput<B> for FunctionAnalysisInput<'static, B, A, R>
@@ -116,7 +144,7 @@ where
         let result = fam
             .cached_result::<A, _>(function)
             .ok_or(IrError::AnalysisNotCached {
-                name: core::any::type_name::<A>(),
+                name: type_name::<A>(),
             })?;
         Ok(FunctionAnalysisInput {
             result,
@@ -132,7 +160,7 @@ where
     message = "this handler cannot run in a function read phase",
     note = "use read-only function inputs and return owned data or branded IDs"
 )]
-pub trait FunctionHandler<B: ModuleBrand, Args, Output>: sealed::Handler<Args> {
+pub trait FunctionHandler<B: ModuleBrand, Args, Output> {
     fn invoke<'read, 'ctx>(
         &mut self,
         _: CrateOnly,
@@ -143,38 +171,54 @@ pub trait FunctionHandler<B: ModuleBrand, Args, Output>: sealed::Handler<Args> {
         'ctx: 'read;
 }
 
-macro_rules! function_handler {
-    ($($arg:ident),*) => {
-        impl<H, O, $($arg,)*> sealed::Handler<($($arg,)*)> for H
-        where H: FnMut($($arg),*) -> O {}
-
-        impl<B, H, O, $($arg,)*> FunctionHandler<B, ($($arg,)*), O> for H
+// Both scopes infer the argument tuple from the plain FnMut bound and lend
+// fresh inputs through the higher-ranked bound.
+macro_rules! handler_tuple {
+    ($handler:ident, $input:ident, $view:ident, $manager:ident; $($arg:ident),*) => {
+        impl<B, H, O, $($arg,)*> $handler<B, ($($arg,)*), O> for H
         where
             B: ModuleBrand,
-            $($arg: FunctionInput<B>,)*
+            $($arg: $input<B>,)*
             H: FnMut($($arg),*) -> O
                 + for<'read> FnMut($($arg::Read<'read>),*) -> O,
         {
             fn invoke<'read, 'ctx>(
                 &mut self,
                 _: CrateOnly,
-                _function: FunctionView<'read, B>,
-                _fam: &'read mut FunctionAnalysisManager<'ctx, B>,
+                _view: $view<'read, B>,
+                _manager: &'read mut $manager<'ctx, B>,
             ) -> IrResult<O>
             where 'ctx: 'read
             {
-                $($arg::prefetch(CrateOnly(()), _fam, _function)?;)*
-                Ok((self)($($arg::extract(CrateOnly(()), _fam, _function)?),*))
+                $($arg::prefetch(CrateOnly(()), _manager, _view)?;)*
+                Ok((self)($($arg::extract(CrateOnly(()), _manager, _view)?),*))
             }
         }
     };
 }
 
-function_handler!();
-function_handler!(P1);
-function_handler!(P1, P2);
-function_handler!(P1, P2, P3);
-function_handler!(P1, P2, P3, P4);
+macro_rules! handler_arities {
+    ($handler:ident, $input:ident, $view:ident, $manager:ident) => {
+        handler_tuple!($handler, $input, $view, $manager;);
+        handler_tuple!($handler, $input, $view, $manager; P1);
+        handler_tuple!($handler, $input, $view, $manager; P1, P2);
+        handler_tuple!($handler, $input, $view, $manager; P1, P2, P3);
+        handler_tuple!($handler, $input, $view, $manager; P1, P2, P3, P4);
+    };
+}
+
+handler_arities!(
+    FunctionHandler,
+    FunctionInput,
+    FunctionView,
+    FunctionAnalysisManager
+);
+handler_arities!(
+    ModuleHandler,
+    ModuleInput,
+    ModuleView,
+    ModuleAnalysisManager
+);
 
 /// Read-only function pass created by [`inspect_function`].
 pub struct InspectFunction<H, Args, Output, Name = InspectName> {
@@ -217,7 +261,7 @@ impl HandlerName for InspectName {
 struct RequireDomtreeName;
 
 impl HandlerName for RequireDomtreeName {
-    const NAME: &'static str = crate::pass_pipeline::REQUIRE_DOMTREE.as_str();
+    const NAME: &'static str = REQUIRE_DOMTREE.as_str();
     const REQUIRED: bool = true;
 }
 
@@ -298,7 +342,7 @@ impl<'ctx, B: ModuleBrand> FunctionPhases<'_, '_, 'ctx, B> {
     where
         H: FunctionHandler<B, Args, Output>,
     {
-        self.module.verify_borrowed()?;
+        self.function.module().verify_for_pass()?;
         handler.invoke(CrateOnly(()), self.function, self.fam)
     }
 
@@ -310,6 +354,9 @@ impl<'ctx, B: ModuleBrand> FunctionPhases<'_, '_, 'ctx, B> {
         &mut self,
         apply: impl for<'edit> FnOnce(&mut CfgEditor<'edit, B>) -> IrResult<Output>,
     ) -> IrResult<Output> {
+        let module = self.function.module();
+        let was_verified = module.verified_for_pass();
+        module.mark_edited();
         let mut editor = FnReshape::new(self.module, self.function, ());
         let output = apply(&mut editor);
         let (mut preservation, changes) = editor.done().into_parts();
@@ -318,10 +365,13 @@ impl<'ctx, B: ModuleBrand> FunctionPhases<'_, '_, 'ctx, B> {
             self.fam.clear_function(self.function);
             return output;
         }
+        if preservation.are_all_preserved() && was_verified {
+            module.restore_verified_for_pass();
+        }
         if !changes.is_empty() {
             // Repair only on verified IR. If the editor left the IR temporarily
             // malformed, discard results and let the next read's verifier decide.
-            if let Err(error) = self.module.verify_borrowed() {
+            if let Err(error) = self.function.module().verify_for_pass() {
                 self.preserved = PreservedAnalyses::none();
                 self.fam.clear_function(self.function);
                 return Err(error);
@@ -386,7 +436,7 @@ where
         'ctx: 'm,
         Self: 'ctx,
     {
-        Verifier::new(function.module()).run()?;
+        function.module().verify_for_pass()?;
         self.handler
             .invoke(CrateOnly(()), function, fam)?
             .into_result(CrateOnly(()))?;
@@ -414,7 +464,7 @@ where
         'ctx: 'm,
         Self: 'ctx,
     {
-        module.verify_borrowed()?;
+        function.module().verify_for_pass()?;
         let Some(plan) = self
             .inspect
             .invoke(CrateOnly(()), function, fam)?
@@ -454,5 +504,391 @@ where
         };
         (self.0)(&mut phases)?;
         Ok(FnReport::from_pa(phases.preserved))
+    }
+}
+
+/// A module analysis result lent to a module read handler.
+pub struct ModuleAnalysisInput<'read, B: ModuleBrand, A, R> {
+    result: &'read R,
+    marker: PhantomData<fn(B, A) -> B>,
+}
+
+impl<B: ModuleBrand, A, R> ModuleAnalysisInput<'_, B, A, R> {
+    /// Borrow the result during this read.
+    pub fn result(&self) -> &R {
+        self.result
+    }
+}
+
+/// Argument extraction for module handlers.
+#[doc(hidden)]
+pub trait ModuleInput<B: ModuleBrand>: sealed::Input {
+    type Read<'read>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        module: ModuleView<'_, B>,
+    ) -> IrResult<()>;
+
+    fn extract<'read, 'ctx>(
+        _: CrateOnly,
+        mam: &'read ModuleAnalysisManager<'ctx, B>,
+        module: ModuleView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read;
+}
+
+impl<B: ModuleBrand> sealed::Input for ModuleView<'static, B> {}
+
+impl<B: ModuleBrand> ModuleInput<B> for ModuleView<'static, B> {
+    type Read<'read> = ModuleView<'read, B>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        _: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleView<'_, B>,
+    ) -> IrResult<()> {
+        Ok(())
+    }
+
+    fn extract<'read, 'ctx>(
+        _: CrateOnly,
+        _: &'read ModuleAnalysisManager<'ctx, B>,
+        module: ModuleView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        Ok(module)
+    }
+}
+
+impl<B: ModuleBrand> ModuleInput<B> for VerifiedRead<'static, B> {
+    type Read<'read> = VerifiedRead<'read, B>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        _: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleView<'_, B>,
+    ) -> IrResult<()> {
+        Ok(())
+    }
+
+    fn extract<'read, 'ctx>(
+        _: CrateOnly,
+        _: &'read ModuleAnalysisManager<'ctx, B>,
+        module: ModuleView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        VerifiedRead::for_pass(module)
+    }
+}
+
+impl<B: ModuleBrand, A, R: 'static> sealed::Input for ModuleAnalysisInput<'static, B, A, R> {}
+
+impl<B: ModuleBrand, A, R: 'static> ModuleInput<B> for ModuleAnalysisInput<'static, B, A, R>
+where
+    A: for<'ctx> ModuleAnalysis<'ctx, B, Result = R>,
+{
+    type Read<'read> = ModuleAnalysisInput<'read, B, A, R>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        module: ModuleView<'_, B>,
+    ) -> IrResult<()> {
+        if mam.cached_result::<A, _>(module).is_none() {
+            mam.result_view::<A>(module)?;
+        }
+        Ok(())
+    }
+
+    fn extract<'read, 'ctx>(
+        _: CrateOnly,
+        mam: &'read ModuleAnalysisManager<'ctx, B>,
+        module: ModuleView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        let result = mam
+            .cached_result::<A, _>(module)
+            .ok_or(IrError::AnalysisNotCached {
+                name: type_name::<A>(),
+            })?;
+        Ok(ModuleAnalysisInput {
+            result,
+            marker: PhantomData,
+        })
+    }
+}
+
+/// Ordinary functions and closures with module-scoped read inputs.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this handler cannot run in a module read phase",
+    note = "use read-only module inputs and return owned data or branded IDs"
+)]
+pub trait ModuleHandler<B: ModuleBrand, Args, Output> {
+    fn invoke<'read, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        module: ModuleView<'read, B>,
+        mam: &'read mut ModuleAnalysisManager<'ctx, B>,
+    ) -> IrResult<Output>
+    where
+        'ctx: 'read;
+}
+
+/// A read-only module pass built by [`inspect_module`].
+pub struct InspectModule<H, Args, Output, Name = ModuleInspectName> {
+    handler: H,
+    args: PhantomData<fn(Args, Output, Name)>,
+}
+
+/// Default instrumentation name for an inspect adapter at module scope.
+#[doc(hidden)]
+pub struct ModuleInspectName;
+
+impl HandlerName for ModuleInspectName {
+    const NAME: &'static str = "inspect-module";
+}
+
+struct NoOpModuleName;
+
+impl HandlerName for NoOpModuleName {
+    const NAME: &'static str = NO_OP_MODULE.as_str();
+}
+
+/// LLVM's `no-op-module` pass.
+pub fn no_op_module<B: ModuleBrand>() -> impl ModulePass<B, Access = Inspect, Requires = ()> {
+    InspectModule::<_, (), (), NoOpModuleName> {
+        handler: || (),
+        args: PhantomData,
+    }
+}
+
+/// Adapt a read-only module handler. Register its module analyses in
+/// [`crate::Analyses`] before executing the pass.
+pub fn inspect_module<B, H, Args, Output>(handler: H) -> InspectModule<H, Args, Output>
+where
+    B: ModuleBrand,
+    H: ModuleHandler<B, Args, Output>,
+    Output: HandlerOutput<()>,
+{
+    InspectModule {
+        handler,
+        args: PhantomData,
+    }
+}
+
+/// A split-phase module pass built by [`inspect_then_rewrite`].
+pub struct InspectThenRewrite<H, E, Args, Plan, Output> {
+    inspect: H,
+    apply: E,
+    args: PhantomData<fn(Args, Plan, Output)>,
+}
+
+/// Inspect a module and apply an optional owned plan through a module editor.
+pub fn inspect_then_rewrite<B, H, E, Args, Plan, Output>(
+    inspect: H,
+    apply: E,
+) -> InspectThenRewrite<H, E, Args, Plan, Output>
+where
+    B: ModuleBrand,
+    H: ModuleHandler<B, Args, Output>,
+    Output: HandlerOutput<Option<Plan>>,
+    E: for<'edit> FnMut(&mut ModuleEditor<'edit, B>, Plan) -> IrResult<()>,
+{
+    InspectThenRewrite {
+        inspect,
+        apply,
+        args: PhantomData,
+    }
+}
+
+/// A module pass that alternates read and rewrite phases.
+pub struct IterativeModule<H>(H);
+
+/// Adapt a module pass that controls its own read and rewrite phases.
+pub fn iterative_module<B, H>(handler: H) -> IterativeModule<H>
+where
+    B: ModuleBrand,
+    H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
+{
+    IterativeModule(handler)
+}
+
+/// The exclusive phase controller for an iterative module pass.
+pub struct ModulePhases<'m, 'a, 'ctx, B: ModuleBrand> {
+    module: &'m Module<B, Unverified>,
+    mam: &'a mut ModuleAnalysisManager<'ctx, B>,
+    fam: &'a mut FunctionAnalysisManager<'ctx, B>,
+    preserved: PreservedAnalyses,
+}
+
+impl<'ctx, B: ModuleBrand> ModulePhases<'_, '_, 'ctx, B> {
+    /// Verify if needed and lend the module inputs requested by the handler.
+    ///
+    /// Errors propagate from verification or analysis preparation.
+    pub fn read<H, Args, Output>(&mut self, mut handler: H) -> IrResult<Output>
+    where
+        H: ModuleHandler<B, Args, Output>,
+    {
+        let view = self.module.as_view();
+        view.verify_for_pass()?;
+        handler.invoke(CrateOnly(()), view, self.mam)
+    }
+
+    /// Lend typed function inputs for a selected function in this module.
+    ///
+    /// Errors propagate from admission, verification, or analysis preparation.
+    pub fn read_function<H, Args, Output>(
+        &mut self,
+        function: FunctionId<Dyn, B>,
+        mut handler: H,
+    ) -> IrResult<Output>
+    where
+        H: FunctionHandler<B, Args, Output>,
+    {
+        let function = self
+            .module
+            .try_view(function)
+            .ok_or(IrError::ForeignValueId)?;
+        let function = FunctionView::from(function);
+        function.module().verify_for_pass()?;
+        handler.invoke(CrateOnly(()), function, self.fam)
+    }
+
+    /// Lend a module editor for one rewrite. Both manager caches for this
+    /// module expire when the editor is handed out.
+    pub fn edit<Output>(
+        &mut self,
+        edit: impl for<'edit> FnOnce(&mut ModuleEditor<'edit, B>) -> IrResult<Output>,
+    ) -> IrResult<Output> {
+        let view = self.module.as_view();
+        view.mark_edited();
+        self.preserved = PreservedAnalyses::none();
+        self.mam.clear_module(view.id());
+        self.fam.clear_module(view.id());
+        edit(&mut ModuleEditor::new(self.module))
+    }
+}
+
+macro_rules! managed_module {
+    ($access:ty, $name:expr) => {
+        type Access = $access;
+        type Requires = ();
+        const NAME: &'static str = $name;
+
+        fn run<'m, 'ctx>(
+            &mut self,
+            _: ModCx<'m, '_, '_, 'ctx, B, Self::Access, ()>,
+        ) -> IrResult<ModReport>
+        where
+            'ctx: 'm,
+            Self: 'ctx,
+        {
+            Err(IrError::PassRequiresManagedExecution)
+        }
+    };
+}
+
+impl<B, H, Args, Output, Name> ModulePass<B> for InspectModule<H, Args, Output, Name>
+where
+    B: ModuleBrand,
+    H: ModuleHandler<B, Args, Output>,
+    Output: HandlerOutput<()>,
+    Name: HandlerName,
+{
+    managed_module!(Inspect, Name::NAME);
+    const REQUIRED: bool = Name::REQUIRED;
+
+    fn run_managed<'m, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        _: (),
+        module: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        _: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<ModReport>
+    where
+        'ctx: 'm,
+        Self: 'ctx,
+    {
+        module.verify_for_pass()?;
+        self.handler
+            .invoke(CrateOnly(()), module, mam)?
+            .into_result(CrateOnly(()))?;
+        Ok(ModReport::from_pa(PreservedAnalyses::all()))
+    }
+}
+
+impl<B, H, E, Args, Plan, Output> ModulePass<B> for InspectThenRewrite<H, E, Args, Plan, Output>
+where
+    B: ModuleBrand,
+    H: ModuleHandler<B, Args, Output>,
+    Output: HandlerOutput<Option<Plan>>,
+    E: for<'edit> FnMut(&mut ModuleEditor<'edit, B>, Plan) -> IrResult<()>,
+{
+    managed_module!(RewriteModule, "inspect-then-rewrite");
+
+    fn run_managed<'m, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        token: &'m Module<B, Unverified>,
+        module: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        _: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<ModReport>
+    where
+        'ctx: 'm,
+        Self: 'ctx,
+    {
+        module.verify_for_pass()?;
+        let Some(plan) = self
+            .inspect
+            .invoke(CrateOnly(()), module, mam)?
+            .into_result(CrateOnly(()))?
+        else {
+            return Ok(ModReport::from_pa(PreservedAnalyses::all()));
+        };
+        let mut editor = ModuleEditor::new(token);
+        (self.apply)(&mut editor, plan)?;
+        Ok(editor.done())
+    }
+}
+
+impl<B, H> ModulePass<B> for IterativeModule<H>
+where
+    B: ModuleBrand,
+    H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
+{
+    managed_module!(RewriteModule, "iterative-module");
+
+    fn run_managed<'m, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        token: &'m Module<B, Unverified>,
+        _: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<ModReport>
+    where
+        'ctx: 'm,
+        Self: 'ctx,
+    {
+        let mut phases = ModulePhases {
+            module: token,
+            mam,
+            fam,
+            preserved: PreservedAnalyses::all(),
+        };
+        (self.0)(&mut phases)?;
+        Ok(ModReport::from_pa(phases.preserved))
     }
 }
