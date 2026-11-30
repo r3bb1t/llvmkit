@@ -30,8 +30,6 @@
 //!   value but not its *classification*, so that arm takes upstream's
 //!   conservative `default`: a `catchpad` is assumed not to transfer.
 
-use crate::ApInt;
-use crate::atomic_ordering::AtomicOrdering;
 use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, AttributeStored};
 use crate::capability::Capability;
 use crate::cfg::kind_successor_ids;
@@ -50,6 +48,7 @@ use crate::r#type::TypeKind;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::ValueId;
 use crate::value_tracking::propagates_poison;
+use crate::{ApInt, ModRefInfo};
 use std::collections::{HashSet, VecDeque};
 
 /// How many instructions [`program_undefined_if_poison`] will scan.
@@ -203,7 +202,7 @@ pub fn is_safe_to_speculatively_execute_with_opcode<'ctx, B: ModuleBrand + 'ctx,
             let InstructionKindData::Load(data) = kind else {
                 return false;
             };
-            if !is_unordered(data.ordering, data.volatile) {
+            if !data.is_unordered() {
                 // Ports `mustSuppressSpeculation` (`Loads.cpp`) less its
                 // sanitizer half: llvmkit models no sanitizer function
                 // attributes, so only the ordering test applies.
@@ -318,7 +317,7 @@ pub fn is_safe_to_speculatively_execute_with_variable_replaced<
 pub fn may_have_non_def_use_dependency<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     instruction: &InstructionView<'ctx, B, C>,
 ) -> bool {
-    if may_read_or_write_memory(instruction) {
+    if instruction.memory_mod_ref() != ModRefInfo::NoModRef {
         // A memory dependency is possible.
         return true;
     }
@@ -1129,74 +1128,17 @@ fn will_return<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
 }
 
-/// Ports `Instruction::mayReadFromMemory() || Instruction::mayWriteToMemory()`.
-///
-/// The two upstream switches are folded into one: `load` is an unconditional
-/// read and `store` an unconditional write, so their `isUnordered` tests — the
-/// only place the two lists disagree — cannot change the union.
-fn may_read_or_write_memory<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    instruction: &InstructionView<'ctx, B, C>,
-) -> bool {
-    let anchor = instruction.to_erased();
-    let kind = view_kind(instruction);
-    match kind {
-        InstructionKindData::VaArg(_)
-        | InstructionKindData::Fence(_)
-        | InstructionKindData::AtomicCmpXchg(_)
-        | InstructionKindData::AtomicRmw(_)
-        | InstructionKindData::CatchPad(_)
-        | InstructionKindData::CatchReturn(_)
-        | InstructionKindData::Load(_)
-        | InstructionKindData::Store(_) => true,
-        InstructionKindData::Call(_)
-        | InstructionKindData::Invoke(_)
-        | InstructionKindData::CallBr(_) => {
-            let Some(call) = CallBaseParts::of(module_ref(anchor).context(), kind) else {
-                return true;
-            };
-            let effects = call.memory_effects(module_ref(anchor));
-            // Reads unless write-only; writes unless read-only.
-            !effects.only_writes_memory() || !effects.only_reads_memory()
-        }
-        _ => false,
-    }
-}
-
-/// Ports `Instruction::mayWriteToMemory`.
-fn may_write_to_memory<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    anchor: Value<'ctx, B, C>,
-    kind: &InstructionKindData,
-) -> bool {
-    match kind {
-        // Upstream's `FIXME: refine definition of mayWriteToMemory` sits on the
-        // `fence` arm; the conservative answer is inherited with it.
-        InstructionKindData::Fence(_)
-        | InstructionKindData::Store(_)
-        | InstructionKindData::VaArg(_)
-        | InstructionKindData::AtomicCmpXchg(_)
-        | InstructionKindData::AtomicRmw(_)
-        | InstructionKindData::CatchPad(_)
-        | InstructionKindData::CatchReturn(_) => true,
-        InstructionKindData::Call(_)
-        | InstructionKindData::Invoke(_)
-        | InstructionKindData::CallBr(_) => {
-            let Some(call) = CallBaseParts::of(module_ref(anchor).context(), kind) else {
-                return true;
-            };
-            !call.memory_effects(module_ref(anchor)).only_reads_memory()
-        }
-        InstructionKindData::Load(data) => !is_unordered(data.ordering, data.volatile),
-        _ => false,
-    }
-}
-
 /// Ports `Instruction::mayHaveSideEffects`, which is `mayWriteToMemory() ||
 /// mayThrow() || !willReturn()`.
 pub(crate) fn instruction_may_have_side_effects<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     anchor: Value<'ctx, B, C>,
     kind: &InstructionKindData,
 ) -> bool {
-    may_write_to_memory(anchor, kind) || may_throw(anchor, kind) || !will_return(anchor, kind)
+    matches!(
+        kind.memory_mod_ref(module_ref(anchor)),
+        ModRefInfo::Mod | ModRefInfo::ModRef
+    ) || may_throw(anchor, kind)
+        || !will_return(anchor, kind)
 }
 
 // --------------------------------------------------------------------------
@@ -1471,16 +1413,6 @@ fn shuffle_is_select<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Whether `kind` is a `bitcast`.
 fn is_bitcast(kind: &InstructionKindData) -> bool {
     matches!(kind, InstructionKindData::Cast(data) if data.kind == CastOpcode::BitCast)
-}
-
-/// Ports `LoadInst::isUnordered` / `StoreInst::isUnordered`: not volatile, and
-/// at most `unordered`.
-fn is_unordered(ordering: AtomicOrdering, volatile: bool) -> bool {
-    !volatile
-        && matches!(
-            ordering,
-            AtomicOrdering::NotAtomic | AtomicOrdering::Unordered
-        )
 }
 
 /// The `ApInt` behind a scalar integer constant.

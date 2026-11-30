@@ -186,7 +186,7 @@ impl MemoryEffects {
         }
     }
 
-    fn aggregate_mod_ref(self) -> ModRefInfo {
+    pub(crate) fn aggregate_mod_ref(self) -> ModRefInfo {
         let mut bits = 0;
         for location in MemoryClass::ALL {
             bits |= self.mod_ref(location).bits();

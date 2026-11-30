@@ -1,6 +1,6 @@
 //! Memory access extents from LLVM's `Analysis/MemoryLocation.h`.
 
-use crate::MemoryEffects;
+use crate::{MemoryEffects, ModRefInfo};
 use core::marker::PhantomData;
 
 use crate::{
@@ -197,6 +197,14 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
+    /// Whether the instruction may read or write memory anywhere.
+    ///
+    /// Includes LLVM's conservative answers for ordering and synchronization.
+    /// Queries about a particular location require alias analysis.
+    pub fn effects(&self) -> ModRefInfo {
+        self.inst.memory_mod_ref()
+    }
+
     /// Per-class effect bound for a call, invoke or callbr.
     ///
     /// A call with no applicable bound returns `Some(MemoryEffects::unknown())`.

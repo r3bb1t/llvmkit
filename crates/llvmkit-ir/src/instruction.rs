@@ -69,7 +69,7 @@ use super::value::{
     ValueSlot, ValueSlotAccess, ValueUse, sealed,
 };
 use super::value_id::BlockId;
-use super::{DebugLoc, IrError, IrResult, MemoryEffects, Type, TypeKind};
+use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind};
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -167,6 +167,70 @@ impl InstructionKindData {
         module: ModuleRef<'ctx, B, C>,
     ) -> Option<MemoryEffects> {
         CallBaseParts::of(module.context(), self).map(|call| call.memory_effects(module))
+    }
+
+    /// Ports `Instruction::mayReadFromMemory` and `mayWriteToMemory` together.
+    pub(crate) fn memory_mod_ref<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &'ctx self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> ModRefInfo {
+        match self {
+            Self::Load(load) if load.is_unordered() => ModRefInfo::Ref,
+            Self::Store(store) if store.is_unordered() => ModRefInfo::Mod,
+            Self::Load(_)
+            | Self::Store(_)
+            | Self::VaArg(_)
+            | Self::Fence(_)
+            | Self::AtomicCmpXchg(_)
+            | Self::AtomicRmw(_)
+            | Self::CatchPad(_)
+            | Self::CatchReturn(_) => ModRefInfo::ModRef,
+            Self::Call(_) | Self::Invoke(_) | Self::CallBr(_) => self
+                .call_memory_effects(module)
+                .map_or(ModRefInfo::ModRef, MemoryEffects::aggregate_mod_ref),
+            Self::Add(_)
+            | Self::Sub(_)
+            | Self::Mul(_)
+            | Self::Udiv(_)
+            | Self::Sdiv(_)
+            | Self::Urem(_)
+            | Self::Srem(_)
+            | Self::Shl(_)
+            | Self::Lshr(_)
+            | Self::Ashr(_)
+            | Self::And(_)
+            | Self::Or(_)
+            | Self::Xor(_)
+            | Self::Fadd(_)
+            | Self::Fsub(_)
+            | Self::Fmul(_)
+            | Self::Fdiv(_)
+            | Self::Frem(_)
+            | Self::Fcmp(_)
+            | Self::Alloca(_)
+            | Self::Gep(_)
+            | Self::Select(_)
+            | Self::Cast(_)
+            | Self::Icmp(_)
+            | Self::Phi(_)
+            | Self::Fneg(_)
+            | Self::Freeze(_)
+            | Self::ExtractValue(_)
+            | Self::InsertValue(_)
+            | Self::ExtractElement(_)
+            | Self::InsertElement(_)
+            | Self::ShuffleVector(_)
+            | Self::Switch(_)
+            | Self::IndirectBr(_)
+            | Self::LandingPad(_)
+            | Self::Resume(_)
+            | Self::CleanupPad(_)
+            | Self::CleanupReturn(_)
+            | Self::CatchSwitch(_)
+            | Self::Ret(_)
+            | Self::Br(_)
+            | Self::Unreachable(_) => ModRefInfo::NoModRef,
+        }
     }
 
     /// Operand `ValueSlot`s in declaration order. Mirrors
@@ -968,6 +1032,10 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
 
     pub(crate) fn call_memory_effects(&self) -> Option<MemoryEffects> {
         self.data().kind.call_memory_effects(self.module)
+    }
+
+    pub(crate) fn memory_mod_ref(&self) -> ModRefInfo {
+        self.data().kind.memory_mod_ref(self.module)
     }
 
     /// This instruction's opcode. Ports `Instruction::getOpcode`.

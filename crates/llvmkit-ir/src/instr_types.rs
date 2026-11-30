@@ -1966,11 +1966,7 @@ impl LoadInstData {
     /// `true` when the load has no memory-ordering side effects: non-volatile
     /// and either non-atomic or `unordered`. Mirrors `LoadInst::isUnordered`.
     pub(crate) fn is_unordered(&self) -> bool {
-        !self.volatile
-            && matches!(
-                self.ordering,
-                AtomicOrdering::NotAtomic | AtomicOrdering::Unordered,
-            )
+        is_unordered_access(self.ordering, self.volatile)
     }
 }
 impl Clone for LoadInstData {
@@ -2046,7 +2042,21 @@ impl StoreInstData {
     pub(crate) fn is_atomic(&self) -> bool {
         !matches!(self.ordering, AtomicOrdering::NotAtomic,)
     }
+
+    /// Mirrors `StoreInst::isUnordered`.
+    pub(crate) fn is_unordered(&self) -> bool {
+        is_unordered_access(self.ordering, self.volatile)
+    }
 }
+
+fn is_unordered_access(ordering: AtomicOrdering, volatile: bool) -> bool {
+    !volatile
+        && matches!(
+            ordering,
+            AtomicOrdering::NotAtomic | AtomicOrdering::Unordered
+        )
+}
+
 impl Clone for StoreInstData {
     fn clone(&self) -> Self {
         Self {

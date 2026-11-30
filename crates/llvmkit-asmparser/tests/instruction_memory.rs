@@ -212,3 +212,100 @@ attributes #1 = { memory(read) }
         ],
     );
 }
+
+/// llvmkit-specific check of `llvm/lib/IR/Instruction.cpp::Instruction::mayReadFromMemory`
+/// and `Instruction::mayWriteToMemory`.
+#[test]
+fn instruction_effects_match_llvm() {
+    use llvmkit_ir::{ModRefInfo, instr_types::Opcode};
+
+    let module = verified(
+        r#"
+declare void @callee() memory(read)
+declare i32 @personality(...)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg) memory(argmem: readwrite)
+
+define void @f(ptr %p, ptr %src) {
+  %load = load i32, ptr %p, align 4
+  %unordered = load atomic i32, ptr %p unordered, align 4
+  %ordered = load atomic i32, ptr %p acquire, align 4
+  %volatile = load volatile i32, ptr %p, align 4
+  store i32 %load, ptr %p, align 4
+  store atomic i32 %load, ptr %p unordered, align 4
+  store atomic i32 %load, ptr %p release, align 4
+  store volatile i32 %load, ptr %p, align 4
+  fence acquire
+  %next = va_arg ptr %p, i32
+  %old = atomicrmw add ptr %p, i32 1 monotonic
+  %exchange = cmpxchg ptr %p, i32 0, i32 1 monotonic monotonic
+  %sum = add i32 %unordered, %ordered
+  call void @llvm.memcpy.p0.p0.i64(ptr %p, ptr %src, i64 8, i1 false)
+  ret void
+}
+
+define void @exceptions() personality ptr @personality {
+entry:
+  invoke void @callee() to label %exit unwind label %dispatch
+dispatch:
+  %cs = catchswitch within none [label %handler] unwind to caller
+handler:
+  %cp = catchpad within %cs []
+  catchret from %cp to label %exit
+exit:
+  ret void
+}
+
+define void @asm_branch() {
+entry:
+  callbr void asm sideeffect "", "!i"() memory(write) to label %next [label %indirect]
+next:
+  ret void
+indirect:
+  ret void
+}
+"#,
+    );
+    use ModRefInfo::{Mod, ModRef, NoModRef, Ref};
+    use Opcode::{
+        Add, AtomicCmpXchg, AtomicRmw, Call, CallBr, CatchPad, CatchReturn, CatchSwitch, Fence,
+        Invoke, Load, Ret, Store, VaArg,
+    };
+    let found: Vec<_> = instructions(&module)
+        .map(|inst| {
+            let query = module.memory_instruction(inst).unwrap();
+            (
+                inst.opcode(),
+                query.effects(),
+                query.single_access_location().is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Load, Ref, true),
+            (Load, Ref, true),
+            (Load, ModRef, true),
+            (Load, ModRef, true),
+            (Store, Mod, true),
+            (Store, Mod, true),
+            (Store, ModRef, true),
+            (Store, ModRef, true),
+            (Fence, ModRef, false),
+            (VaArg, ModRef, true),
+            (AtomicRmw, ModRef, true),
+            (AtomicCmpXchg, ModRef, true),
+            (Add, NoModRef, false),
+            (Call, ModRef, false),
+            (Ret, NoModRef, false),
+            (Invoke, Ref, false),
+            (CatchSwitch, NoModRef, false),
+            (CatchPad, ModRef, false),
+            (CatchReturn, ModRef, false),
+            (Ret, NoModRef, false),
+            (CallBr, Mod, false),
+            (Ret, NoModRef, false),
+            (Ret, NoModRef, false),
+        ],
+    );
+}

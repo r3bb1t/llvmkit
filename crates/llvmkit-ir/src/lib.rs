@@ -125,6 +125,7 @@ pub(crate) mod llvm_context;
 pub mod marker;
 pub mod matchers;
 pub mod md5;
+pub mod memory_location;
 pub mod metadata;
 pub mod module;
 pub mod module_flags;
@@ -154,7 +155,6 @@ mod crate_only {
 }
 
 pub(crate) use crate_only::CrateOnly;
-pub mod memory_location;
 #[cfg(test)]
 mod phi_raw_tests;
 pub mod pointer_analysis;
@@ -333,6 +333,9 @@ pub use ir_builder::{
 pub use known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
 pub use layout_token::LayoutToken;
 pub use marker::{Dyn, Ptr, ReturnMarker};
+pub use memory_location::{
+    AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation,
+};
 pub use metadata::{
     DwarfExpressionOperand, MetadataAttachmentKind, MetadataAttachmentSet, MetadataField,
     MetadataFieldKind, MetadataFieldValue, MetadataId, MetadataKind, SpecializedMetadataBody,
@@ -400,9 +403,6 @@ pub use pass_pipeline::{
 // Internal contract for llvmkit-asmparser; not public API, may change
 // without notice. The parser runs the verifier's phi-coherence algorithm
 // via this shared helper so the two cannot drift.
-pub use memory_location::{
-    AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation,
-};
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
 pub use ssa_builder::{
