@@ -27,9 +27,10 @@
 
 #![deny(missing_docs)]
 
+use crate::CrateOnly;
 use crate::analysis::{CfgAnalyses, FunctionAnalysisList, PreservedAnalyses};
 use crate::module::{Module, ModuleBrand, Unverified};
-use crate::pass_context::FunctionView;
+use crate::pass_context::{FnReport, FunctionView};
 
 mod access_sealed {
     pub trait Sealed {}
@@ -237,6 +238,13 @@ pub trait MutatingFn: FnAccess {
         R: FunctionAnalysisList<'ctx, B>,
         'ctx: 'm,
         'ctx: 'r;
+
+    /// Finish an editor lent by a typed handler and derive its preservation.
+    #[doc(hidden)]
+    fn finish_editor<B: ModuleBrand>(
+        _: CrateOnly,
+        editor: Self::Mutator<'_, '_, '_, B, ()>,
+    ) -> FnReport<B>;
 }
 
 /// A [`ModAccess`] rung that permits mutation — the module-level mirror of

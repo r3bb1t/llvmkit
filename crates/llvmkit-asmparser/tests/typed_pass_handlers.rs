@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use llvmkit_asmparser::parse_dynamic;
@@ -7,10 +8,10 @@ use llvmkit_ir::{
     FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView, IrError, IrResult,
     ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput, ModuleAnalysisManager,
     ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView, PassInstrumentationCallbacks,
-    ValueId, Verified, VerifiedRead, function_pipeline, inspect_function, inspect_module,
-    inspect_then_patch, inspect_then_rewrite, iterative_function, iterative_module,
-    module_pipeline, parse_function_pass_pipeline, require_dominator_tree, run_function_pass,
-    run_module_pass,
+    PatchBody, ValueId, Verified, VerifiedRead, function_pipeline, inspect_function,
+    inspect_module, inspect_then_patch, inspect_then_reshape, inspect_then_rewrite,
+    iterative_function, iterative_module, iterative_patch, module_pipeline,
+    parse_function_pass_pipeline, require_dominator_tree, run_function_pass, run_module_pass,
 };
 
 const SOURCE: &str = "define i32 @f(i32 %x) { entry: %dead = add i32 %x, 1\n ret i32 %x\n }";
@@ -144,6 +145,79 @@ fn split(editor: &mut CfgEditor<'_, DynBrand>) -> IrResult<()> {
     let entry = editor.function().entry_block().unwrap();
     let before = entry.instructions().last().unwrap();
     editor.split_block(entry.id(), &before, "split")?;
+    Ok(())
+}
+
+/// llvmkit-specific two-phase CFG edit check for
+/// `llvm/include/llvm/Analysis/GenericDomTreeUpdaterImpl.h::GenericDomTreeUpdater::applyUpdates`.
+#[test]
+fn two_phase_cfg_edits_repair_cached_dominators() -> IrResult<()> {
+    let (module, function) = fixture();
+    let mut analyses = Analyses::new();
+    let count = count_analyses(&mut analyses);
+    let pass = inspect_then_reshape(
+        |_: Dominators<'_, DynBrand>| Some(()),
+        |editor, ()| split(editor),
+    );
+    let output = function_pipeline((pass, inspect_function(check_split))).run(
+        module,
+        function,
+        &mut analyses,
+    )?;
+    assert_eq!(count.get(), 1);
+    output.verify()?;
+    Ok(())
+}
+
+fn check_split(function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, DynBrand>) {
+    let last = function.basic_blocks().last().unwrap();
+    assert_eq!(function.basic_blocks().count(), 2);
+    assert!(dominators.result().is_reachable_from_entry(last));
+}
+
+/// llvmkit-specific preservation check for
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate`.
+#[test]
+fn iterative_body_edits_preserve_cfg_analyses() -> IrResult<()> {
+    let (module, function) = fixture();
+    let mut analyses = Analyses::new();
+    let count = count_analyses(&mut analyses);
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            let dead = phases.read(find_dead)?.unwrap();
+            phases.edit(|editor| erase_dead(editor, dead))?;
+            assert!(phases.read(find_dead)?.is_none());
+            Ok(())
+        },
+    );
+    let mut pipeline = function_pipeline((pass, require_dominator_tree()));
+    let output = pipeline.run(module, function, &mut analyses)?;
+    assert_eq!(count.get(), 1);
+    output.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific interrupted-edit check for
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate`.
+#[test]
+fn caught_unwind_during_an_edit_evicts_its_cached_result() -> IrResult<()> {
+    let (module, function) = fixture();
+    let mut analyses = Analyses::new();
+    let count = count_analyses(&mut analyses);
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.read(|_: Dominators<'_, DynBrand>| ())?;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            phases.edit::<()>(|editor| {
+                split(editor)?;
+                panic!("interrupted after mutating the CFG");
+            })
+        }));
+        assert!(result.is_err());
+        phases.read(check_split)?;
+        Ok(())
+    });
+    run_function_pass(pass, module, function, &mut analyses)?.verify()?;
+    assert_eq!(count.get(), 2);
     Ok(())
 }
 

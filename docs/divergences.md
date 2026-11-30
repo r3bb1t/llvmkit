@@ -737,8 +737,8 @@ pointee (a typed pointer included) and cannot fail, and
 its module (`IrError::ForeignType`). It prints as `TypePrinting::print` prints
 one, `typedptr(<pointee>, <addrspace>)`.
 
-**Why:** llvmkit has no backends (code generation is out of scope), and the
-upstream header calls these types illegal in IR. The old model was a `Type`
+**Why:** the upstream header calls these types illegal in IR, and code
+generation has no scheduled milestone. The old model was a `Type`
 variant: it printed `i32*`, which re-parses as an opaque `ptr` — a different
 type — and `AnyTypeEnum::from` of one built a `PointerType` over the
 typed-pointer slot, whose `address_space` `expect`s a `Pointer` payload and
@@ -2624,10 +2624,10 @@ pins the string. What survives is the metadata half and a model gap.
 A public query answers differently from its LLVM counterpart, or a structure LLVM has is missing.
 
 **Triaged 2026-08-29.** Every entry in this band carries a verdict in its
-heading. `**WILL NOT CLOSE**` marks a difference that follows from the project
-charter (no code generation, no target backends, no linking) or from a settled
-design decision, and each such entry states which — those are not pending work
-and should not be re-triaged. `**NARROWED**` and `**FIXED**` mean what they do
+heading. `**WILL NOT CLOSE**` records a decision from that triage. Backend
+work was outside the IR program at the time and remains unscheduled. Revisit
+backend-related decisions when the roadmap schedules that work.
+`**NARROWED**` and `**FIXED**` mean what they do
 elsewhere in this file. An entry with no marker is pending work whose
 description was checked and stands. Three entries were deleted in that pass:
 two the tree had already closed (`flags.ll`'s vector trunc functions, and
@@ -2786,8 +2786,8 @@ crates/llvmkit-ir/src/instructions.rs:1430 `fn phi_remove_incoming` — body is 
 
 - **LLVM:** `widenShuffleMaskElts`, `narrowShuffleMaskElts` and friends read mask elements as raw `int`s, so the same functions serve both the IR alphabet `{lane, poison}` and the wider one SelectionDAG and the X86 backend use, where `SM_SentinelZero` is `-2`. The widening rule is "negatives must be *equal* across a widened group", which distinguishes `-1` from `-2`.
 - **llvmkit:** The transforms take `&[ShuffleMaskElem]`, which has only `Lane(n)` and `Poison`, so the equal-negatives rule collapses to "all poison". Three upstream assertions in `VectorUtilsTest.cpp` have no llvmkit spelling as a result.
-- **Why:** Recorded in the module header as permanent, not pending: "code generation and target backends are out of scope", so no mask llvmkit can hold distinguishes the two negatives and the difference is unobservable in-tree. `widen_shuffle_mask_elements` repeats it at its site, and `tests/vector_utils_masks.rs` records the three unportable assertions.
-- **Fix:** No fix warranted — the narrowing follows from the project charter, and the recorded reason is verified: `ShuffleMaskElem` genuinely has no sentinel-zero variant. The only action is to keep the three unportable upstream assertions visible: they are already listed in `tests/vector_utils_masks.rs`, and they should carry `UPSTREAM.md` rows marked "no llvmkit spelling" so the coverage gap reads as deliberate rather than missing.
+- **Why:** `ShuffleMaskElem` models the textual IR alphabet, so the two negative sentinels cannot be distinguished on the current surface. `tests/vector_utils_masks.rs` records the upstream assertions that require the wider alphabet.
+- **Follow-up:** Revisit the wider alphabet with a SelectionDAG or backend consumer. Preserve the IR constraints on `ShuffleMaskElem`.
 - **Correction from verification:** Accurate as described; only the second line citation is stale. The site note is on `widen_shuffle_mask_elements` (crates/llvmkit-ir/src/vector_utils.rs:851-860), not :208-213 — that range is now inside `is_splat_value`'s doc comment. The module-header citation (:34-43) is exact. Two further precisions: the alphabet restriction is enforced at the type level *and* at decode time — `ShuffleMaskElem::from_encoded` (crates/llvmkit-ir/src/instr_types.rs:2607) maps every negative to `Poison`, so `{-2,-2,-3,-3}` is not merely unspellable but unrepresentable; and the two widen fixtures are re-asserted a second time through `getShuffleMaskWithWidestElts` upstream, so "three assertions" counts distinct fixtures rather than distinct EXPECT lines (llvmkit's own test header says the same and flags the duplication).
 
 <details><summary>Verification evidence</summary>

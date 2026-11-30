@@ -1,4 +1,4 @@
-//! Typed handler adapters for the capability-graded function pass runner.
+//! Typed handler adapters for the capability-graded pass runners.
 
 use core::{any::type_name, marker::PhantomData};
 
@@ -6,11 +6,12 @@ use crate::analysis::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
+use crate::pass_access::MutatingFn;
 use crate::pass_context::{
     FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
 };
 use crate::pass_manager::{FunctionPass, ModulePass};
-use crate::pass_pipeline::{NO_OP_MODULE, REQUIRE_DOMTREE};
+use crate::pass_pipeline::{NO_OP_FUNCTION, NO_OP_MODULE, REQUIRE_DOMTREE};
 use crate::{
     CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, Module, ModuleBrand, ModuleView,
     PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, Unverified, VerifiedRead,
@@ -38,6 +39,11 @@ pub type BodyEditor<'edit, B> = FnPatch<'edit, 'edit, 'edit, B, ()>;
 
 /// Editor lent to a CFG editing phase.
 pub type CfgEditor<'edit, B> = FnReshape<'edit, 'edit, 'edit, B, ()>;
+
+/// A lending function editor at the selected mutation rung.
+#[doc(hidden)]
+pub type FunctionEditor<'edit, B, Access> =
+    <Access as MutatingFn>::Mutator<'edit, 'edit, 'edit, B, ()>;
 
 mod sealed {
     pub trait Input {}
@@ -258,6 +264,20 @@ impl HandlerName for InspectName {
     const NAME: &'static str = "inspect-function";
 }
 
+struct NoOpFunctionName;
+
+impl HandlerName for NoOpFunctionName {
+    const NAME: &'static str = NO_OP_FUNCTION.as_str();
+}
+
+/// LLVM's `no-op-function` pass.
+pub fn no_op_function<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspect, Requires = ()> {
+    InspectFunction::<_, (), (), NoOpFunctionName> {
+        handler: || (),
+        args: PhantomData,
+    }
+}
+
 struct RequireDomtreeName;
 
 impl HandlerName for RequireDomtreeName {
@@ -288,33 +308,51 @@ where
     }
 }
 
-/// Function pass created by [`inspect_then_patch`].
-pub struct InspectThenPatch<H, E, Args, Plan, Output> {
+/// Function pass that reads an owned edit plan before opening an editor.
+pub struct InspectThenEdit<H, E, Args, Plan, Output, Access> {
     inspect: H,
     apply: E,
-    args: PhantomData<fn(Args, Plan, Output)>,
+    args: PhantomData<fn(Args, Plan, Output) -> Access>,
 }
 
 /// Read a function, produce an owned edit plan, then lend a body editor to apply it.
 pub fn inspect_then_patch<B, H, E, Args, Plan, Output>(
     inspect: H,
     apply: E,
-) -> InspectThenPatch<H, E, Args, Plan, Output>
+) -> InspectThenEdit<H, E, Args, Plan, Output, PatchBody>
 where
     B: ModuleBrand,
     H: FunctionHandler<B, Args, Output>,
     Output: HandlerOutput<Option<Plan>>,
     E: for<'edit> FnMut(&mut BodyEditor<'edit, B>, Plan) -> IrResult<()>,
 {
-    InspectThenPatch {
+    InspectThenEdit {
         inspect,
         apply,
         args: PhantomData,
     }
 }
 
-/// A function pass whose handler alternates read and CFG edit phases.
-pub struct IterativeFunction<H>(H);
+/// Read a function, produce an owned edit plan, then lend a CFG editor to apply it.
+pub fn inspect_then_reshape<B, H, E, Args, Plan, Output>(
+    inspect: H,
+    apply: E,
+) -> InspectThenEdit<H, E, Args, Plan, Output, ReshapeCfg>
+where
+    B: ModuleBrand,
+    H: FunctionHandler<B, Args, Output>,
+    Output: HandlerOutput<Option<Plan>>,
+    E: for<'edit> FnMut(&mut CfgEditor<'edit, B>, Plan) -> IrResult<()>,
+{
+    InspectThenEdit {
+        inspect,
+        apply,
+        args: PhantomData,
+    }
+}
+
+/// A function pass whose handler alternates reads and capability-limited edits.
+pub struct IterativeFunction<H, Access = ReshapeCfg>(H, PhantomData<fn() -> Access>);
 
 /// Adapt a function that drives its own sequence of read and edit phases.
 pub fn iterative_function<B, H>(handler: H) -> IterativeFunction<H>
@@ -322,18 +360,34 @@ where
     B: ModuleBrand,
     H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
 {
-    IterativeFunction(handler)
+    IterativeFunction(handler, PhantomData)
+}
+
+/// Adapt a function that alternates reads and edits that leave the CFG unchanged.
+pub fn iterative_patch<B, H>(handler: H) -> IterativeFunction<H, PatchBody>
+where
+    B: ModuleBrand,
+    H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B, PatchBody>) -> IrResult<()>,
+{
+    IterativeFunction(handler, PhantomData)
 }
 
 /// Exclusive access to the read and edit phases of one function pass.
-pub struct FunctionPhases<'m, 'a, 'ctx, B: ModuleBrand> {
-    module: &'m Module<B, Unverified>,
+pub struct FunctionPhases<'m, 'a, 'ctx, B: ModuleBrand, Access: MutatingFn = ReshapeCfg> {
+    token: Access::Token<'m, B>,
     function: FunctionView<'m, B>,
     fam: &'a mut FunctionAnalysisManager<'ctx, B>,
     preserved: PreservedAnalyses,
+    edit_status: EditStatus,
 }
 
-impl<'ctx, B: ModuleBrand> FunctionPhases<'_, '_, 'ctx, B> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditStatus {
+    Ready,
+    Interrupted,
+}
+
+impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, Access> {
     /// Verify the current IR and lend the analyses declared by the handler.
     ///
     /// The output must be independent of the read lifetime. Use IDs in an edit plan.
@@ -342,29 +396,35 @@ impl<'ctx, B: ModuleBrand> FunctionPhases<'_, '_, 'ctx, B> {
     where
         H: FunctionHandler<B, Args, Output>,
     {
+        self.recover_interrupted_edit();
         self.function.module().verify_for_pass()?;
         handler.invoke(CrateOnly(()), self.function, self.fam)
     }
 
-    /// Lend the CFG editor for an edit and invalidate or repair the cached analyses.
+    /// Lend this pass's editor and invalidate or repair the cached analyses.
     ///
     /// A failed edit can leave changes in the IR. Cached results are cleared before
     /// returning the error, and a subsequent read must pass verification again.
     pub fn edit<Output>(
         &mut self,
-        apply: impl for<'edit> FnOnce(&mut CfgEditor<'edit, B>) -> IrResult<Output>,
+        apply: impl for<'edit> FnOnce(&mut FunctionEditor<'edit, B, Access>) -> IrResult<Output>,
     ) -> IrResult<Output> {
+        self.recover_interrupted_edit();
         let module = self.function.module();
         let was_verified = module.verified_for_pass();
         module.mark_edited();
-        let mut editor = FnReshape::new(self.module, self.function, ());
-        let output = apply(&mut editor);
-        let (mut preservation, changes) = editor.done().into_parts();
-        if output.is_err() {
-            self.preserved = PreservedAnalyses::none();
-            self.fam.clear_function(self.function);
-            return output;
-        }
+        self.edit_status = EditStatus::Interrupted;
+        let mut editor = Access::into_mutator::<B, ()>(self.token, self.function, ());
+        let output = match apply(&mut editor) {
+            Ok(output) => output,
+            Err(error) => {
+                self.recover_interrupted_edit();
+                return Err(error);
+            }
+        };
+        let (mut preservation, changes) =
+            Access::finish_editor::<B>(CrateOnly(()), editor).into_parts();
+        self.preserved.intersect(preservation.clone());
         if preservation.are_all_preserved() && was_verified {
             module.restore_verified_for_pass();
         }
@@ -372,25 +432,28 @@ impl<'ctx, B: ModuleBrand> FunctionPhases<'_, '_, 'ctx, B> {
             // Repair only on verified IR. If the editor left the IR temporarily
             // malformed, discard results and let the next read's verifier decide.
             if let Err(error) = self.function.module().verify_for_pass() {
-                self.preserved = PreservedAnalyses::none();
-                self.fam.clear_function(self.function);
+                self.recover_interrupted_edit();
                 return Err(error);
             }
             self.fam
                 .flush_cfg_updates(self.function, &changes, &mut preservation);
         }
-        // The outward report describes the edits, even when local caches repaired.
-        self.preserved
-            .intersect(if preservation.are_all_preserved() {
-                PreservedAnalyses::all()
-            } else {
-                PreservedAnalyses::none()
-            });
         if let Err(error) = self.fam.invalidate(self.function, &preservation) {
-            self.fam.clear_function(self.function);
+            self.recover_interrupted_edit();
             return Err(error);
         }
-        output
+        self.edit_status = EditStatus::Ready;
+        Ok(output)
+    }
+
+    fn recover_interrupted_edit(&mut self) {
+        if self.edit_status == EditStatus::Interrupted {
+            // A handler may catch an unwind and resume before the edit has
+            // reported its changes. Treat that transition as an incomplete edit.
+            self.preserved = PreservedAnalyses::none();
+            self.fam.clear_function(self.function);
+            self.edit_status = EditStatus::Ready;
+        }
     }
 }
 
@@ -444,19 +507,21 @@ where
     }
 }
 
-impl<B, H, E, Args, Plan, Output> FunctionPass<B> for InspectThenPatch<H, E, Args, Plan, Output>
+impl<B, H, E, Args, Plan, Output, Access> FunctionPass<B>
+    for InspectThenEdit<H, E, Args, Plan, Output, Access>
 where
     B: ModuleBrand,
     H: FunctionHandler<B, Args, Output>,
     Output: HandlerOutput<Option<Plan>>,
-    E: for<'edit> FnMut(&mut BodyEditor<'edit, B>, Plan) -> IrResult<()>,
+    Access: MutatingFn,
+    E: for<'edit> FnMut(&mut FunctionEditor<'edit, B, Access>, Plan) -> IrResult<()>,
 {
-    driver_only!(PatchBody, "inspect-then-patch");
+    driver_only!(Access, "inspect-then-edit");
 
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        module: &'m Module<B, Unverified>,
+        token: Access::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnReport<B>>
@@ -472,23 +537,24 @@ where
         else {
             return Ok(FnReport::from_pa(PreservedAnalyses::all()));
         };
-        let mut editor = FnPatch::new(module, function, ());
+        let mut editor = Access::into_mutator::<B, ()>(token, function, ());
         (self.apply)(&mut editor, plan)?;
-        Ok(editor.done())
+        Ok(Access::finish_editor::<B>(CrateOnly(()), editor))
     }
 }
 
-impl<B, H> FunctionPass<B> for IterativeFunction<H>
+impl<B, H, Access> FunctionPass<B> for IterativeFunction<H, Access>
 where
     B: ModuleBrand,
-    H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
+    Access: MutatingFn,
+    H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B, Access>) -> IrResult<()>,
 {
-    driver_only!(ReshapeCfg, "iterative-function");
+    driver_only!(Access, "iterative-function");
 
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        module: &'m Module<B, Unverified>,
+        token: Access::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnReport<B>>
@@ -497,12 +563,14 @@ where
         Self: 'ctx,
     {
         let mut phases = FunctionPhases {
-            module,
+            token,
             function,
             fam,
             preserved: PreservedAnalyses::all(),
+            edit_status: EditStatus::Ready,
         };
         (self.0)(&mut phases)?;
+        phases.recover_interrupted_edit();
         Ok(FnReport::from_pa(phases.preserved))
     }
 }

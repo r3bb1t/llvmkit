@@ -2045,10 +2045,9 @@ says that too rather than inventing one.
   vendor, OS or environment without re-splitting the string. A structured
   `Triple` needs a port of `llvm::Triple` (`llvm/TargetParser/Triple.h`) with
   its normalization rules and its several hundred enumerator spellings.
-  **Deliberately not started**: target parsing sits next to the code-generation
-  and target-backend work that is permanently out of scope, so the port would
-  have to justify itself on IR-level consumers alone (DataLayout consistency
-  checks are the only candidate today).
+  Target parsing and backend work are unscheduled in the current IR
+  milestones. Start a structured triple port when a concrete consumer, such
+  as a DataLayout consistency check, needs the decoded fields.
 - ~~**`SourceMap::line_col` returns a bare `(u32, u32)`** (`llvmkit-support`),
   so a caller can transpose line and column with no complaint from the
   compiler.~~ **Closed 2026-09-05** (`384a7f2`): it returns

@@ -25,5 +25,5 @@ error[E0382]: borrow of moved value: `module`
 note: `Module::<B>::verify` takes ownership of the receiver `self`, which moves `module`
  --> src/module.rs
   |
-  |     pub fn verify(self) -> IrResult<Module<B, Verified>> {
-  |                   ^^^^
+  |     pub fn verify(mut self) -> IrResult<Module<B, Verified>> {
+  |                       ^^^^

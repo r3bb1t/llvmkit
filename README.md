@@ -4,9 +4,10 @@
 [![docs.rs](https://docs.rs/llvmkit/badge.svg)](https://docs.rs/llvmkit)
 [![License](https://img.shields.io/crates/l/llvmkit.svg)](https://github.com/r3bb1t/llvmkit#license)
 
-A from-scratch Rust reimplementation of [LLVM](https://llvm.org/) IR APIs.
-Today `llvmkit` can lex, parse, build, verify, analyze, and print LLVM IR
-without linking against `libLLVM`; bitcode support is still ahead.
+llvmkit is an independent, pure-Rust reimplementation of [LLVM](https://llvm.org/).
+Its long-term goal is a complete LLVM replacement. Today it can lex, parse,
+build, verify, analyze, transform, and print textual LLVM IR. Bitcode support
+is still ahead. The build and runtime are independent of `libLLVM`.
 
 ## Status
 
@@ -171,12 +172,9 @@ Not shipped yet:
   refuses the CGSCC, loop and machine-function managers by name
   ([`docs/divergences.md`](docs/divergences.md) D44)
 
-Out of scope:
-
-- code generation
-- target backends
-- linking / object emission
-- any dependency on `llvm-sys`, `inkwell`, or `libLLVM`
+Code generation, target backends, object emission, and linking have no
+scheduled milestone in the [current roadmap](ROADMAP.md). llvmkit's
+implementation remains independent of `llvm-sys`, `inkwell`, and `libLLVM`.
 
 ## Quick Start
 
@@ -514,12 +512,9 @@ either resolve at the call site or fail to compile, module identifiers are
 plain owned `String`s (there is no C-string boundary for a name to cross),
 and every workspace crate ships `#![forbid(unsafe_code)]` -- there is
 no FFI boundary into `libLLVM` to begin with, because `llvmkit` is a
-from-scratch reimplementation, not a binding. The tradeoff is real: `llvmkit`
-does not generate code, link, or do anything past IR construction and
-verification (see "Out of scope" above) -- pick `inkwell` when you need to
-reach codegen through upstream LLVM, and `llvmkit` when the task is IR
-construction / analysis and compile-time misuse safety matters more than
-having `libLLVM`'s full backend behind it.
+from-scratch reimplementation. llvmkit's current capabilities center on
+IR construction, verification, analysis, and transformation. Inkwell
+provides access to upstream LLVM code generation through `libLLVM`.
 
 Migrating an existing inkwell codebase? [docs/inkwell-migration.md](docs/inkwell-migration.md)
 is a side-by-side guide: the API mapping table, the three structural differences
@@ -528,10 +523,8 @@ and the ledger of what each migration buys you at compile time.
 
 ### Where llvmkit improves on upstream LLVM
 
-`llvmkit` models a subset of LLVM and stops at IR construction, analysis, and
-verification (see "Out of scope"). Within that subset there are three places
-where its API makes a guarantee upstream's cannot, and they are worth stating
-concretely rather than as a slogan.
+llvmkit's IR APIs use ownership, module branding, and verification typestate
+to enforce constraints that LLVM's C++ APIs check at runtime.
 
 **1. A module is an owned value, and every handle has a storable id.**
 `Module<B, S>` owns its storage, has no lifetime parameter, and is `Send`, so it
@@ -830,61 +823,33 @@ Core pass / analysis infrastructure available today:
 
 ### Authoring a pass
 
-A pass is one `impl` block. Declare `type Access` (the rung), `type Requires`
-(a tuple of analysis markers, prefetched before the run), and `const NAME`, then
-write `fn run(cx) -> IrResult<FnReport<B>>` (a module pass returns
-`IrResult<ModReport>`). The `#[function_pass]` / `#[module_pass]` macros are
-zero-cost sugar that expand to exactly that trait impl — `FnCx<Self>` /
-`FnReport` in the macro form are readability sentinels the macro rewrites, so
-they are not imported:
+Use ordinary function parameters to declare the analyses a pass reads. The
+adapter prepares the inputs and lends them for the duration of the handler.
 
 ```rust
-use llvmkit_ir::{function_pass, DominatorTreeAnalysis, IrResult};
+use llvmkit_ir::{Dominators, FunctionPass, FunctionView, Inspect, ModuleBrand, inspect_function};
 
-struct EntryReachable;
-
-#[function_pass(name = "entry-reachable", access = Inspect, requires = [DominatorTreeAnalysis])]
-impl EntryReachable {
-    fn run(&mut self, cx: FnCx<Self>) -> IrResult<FnReport> {
-        // `requires = [..]` was prefetched, so the accessor is infallible.
-        let dt = cx.analysis::<DominatorTreeAnalysis, _>();
-        let entry = cx.function().entry_block().expect("definition has an entry");
-        let _reachable = dt.is_reachable_from_entry(entry);
-        // `Inspect` has no `cx.mutate()`; the only report it can build is
-        // all-preserved, and the module stays `Verified`.
-        Ok(cx.done())
+fn examine_entry<B: ModuleBrand>(function: FunctionView<'_, B>, dominators: Dominators<'_, B>) {
+    if let Some(entry) = function.entry_block() {
+        let _reachable = dominators.result().is_reachable_from_entry(entry);
     }
+}
+
+fn entry_pass<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspect, Requires = ()> {
+    inspect_function(examine_entry::<B>)
 }
 ```
 
-A mutating rung reaches its mutator through the **consuming** `cx.mutate()`;
-once you call it, the context is moved, so the all-preserved `cx.done()` is
-gone — a pass that touches the IR cannot then claim it preserved everything.
-The mutator's own `done()` reports exactly the rung's floor:
+- `inspect_function` and `inspect_module` lend read-only inputs.
+- `inspect_then_patch`, `inspect_then_reshape`, and `inspect_then_rewrite` take
+  an optional owned plan from the read handler before lending the editor.
+  Plans can carry branded IDs.
+- `iterative_patch`, `iterative_function`, and `iterative_module` alternate
+  reads and edits. The driver invalidates or repairs the existing cache
+  before the next read.
 
-```rust
-use llvmkit_ir::{function_pass, IrResult};
-
-struct EraseDeadInstruction;
-
-#[function_pass(name = "erase-dead", access = PatchBody)]
-impl EraseDeadInstruction {
-    fn run(&mut self, cx: FnCx<Self>) -> IrResult<FnReport> {
-        let mut patch = cx.mutate();     // consumes `cx` — no all-preserved report left
-        // ... locate a dead instruction, then narrow it to a `NonTerminator`:
-        //     if let Some(dead) = view.as_non_terminator() { patch.erase(&dead); }
-        // `erase` accepts *only* a `NonTerminator`, so erasing a terminator —
-        // which would break this rung's CFG-preserved floor — is a compile
-        // error, not a runtime rejection. It is infallible: no `?`.
-        Ok(patch.done())                 // floor = CFG analyses preserved (PatchBody rung)
-    }
-}
-```
-
-The equivalent raw `impl FunctionPass for ..` form (what the macro expands to) is
-shown end-to-end in `crates/llvmkit-ir/examples/pass_manager_demo.rs`, and
-`crates/llvmkit-ir/examples/authored_pass.rs` runs both a macro-authored
-function pass and module pass.
+The [authored pass example](crates/llvmkit-ir/examples/authored_pass.rs)
+runs a read-only function handler and a two-phase module rewrite.
 
 ### The `#[function_pass]` / `#[module_pass]` macros
 

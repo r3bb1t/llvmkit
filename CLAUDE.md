@@ -6,9 +6,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A from-scratch Rust reimplementation of LLVM IR — **not** a binding. Nothing links `libLLVM` or `llvm-sys`; every crate is `#![forbid(unsafe_code)]`. Behavior is ported from the read-only C++ tree at `orig_cpp/llvm-project-llvmorg-22.1.4/llvm/`, which is documentation, never built. Tracking LLVM 22.1.4, workspace version 0.0.4 (unreleased).
+An independent, pure-Rust reimplementation of LLVM with the long-term goal
+of a complete replacement. The workspace forbids unsafe code and builds
+independently of `libLLVM` and `llvm-sys`. The read-only C++ tree at
+`orig_cpp/llvm-project-llvmorg-22.1.4/llvm/` is the behavioral reference.
+Tracking LLVM 22.1.4, workspace version 0.0.4 (unreleased).
 
-Out of scope: code generation, target backends, linking. In scope and merely unfinished: optimization transforms, a runnable pass pipeline, bitcode. Python/Java bindings are **planned**, not out of scope — never write otherwise in user-facing docs.
+Current work focuses on IR, analysis, transformations, and pass
+infrastructure. Textual module and function pipelines already run. Code
+generation, target backends, object emission, and linking are unscheduled.
+Python and Java bindings to llvmkit are planned.
 
 ## Commands
 
@@ -77,7 +84,11 @@ iterative function and module adapters use the same analysis managers and
 capability rungs. A handler can request `VerifiedRead` for instruction memory
 queries. A live read cannot cross into an editor phase.
 
-A pass declares a **rung** (`Inspect` / `PatchBody` / `ReshapeCfg` / `RewriteModule`) plus its `Requires` analyses, and writes one `run(cx)`. Preservation is **derived from the rung, never declared** — the report constructor is `pub(crate)`, so over-claiming is unspellable. An `Inspect` context has no `cx.mutate()` at all. A pipeline's output typestate is likewise derived: any mutating member downgrades the module to `Unverified` until `verify()` runs again.
+The adapter selects a **rung** (`Inspect` / `PatchBody` / `ReshapeCfg` /
+`RewriteModule`). The driver derives preservation and the output typestate
+from the capabilities and observed edits. Any mutating member downgrades the
+pipeline output to `Unverified` until `verify()` runs again. Older passes
+still select their rung and requirements through the `run(cx)` traits.
 
 `pass_pipeline.rs` parses pipeline strings into an erased AST (`PassPipeline`, a port of `parsePipelineText`). `pass_builder.rs` resolves the AST into a runnable `DynModulePipeline` / `DynFunctionPipeline` (`parse_module_pass_pipeline` is `opt -passes=`). The registry is the closed enums `RegisteredModulePass` / `RegisteredFunctionPass`. A new transform is runnable from text once it has a variant there. A name upstream registers and llvmkit does not is refused as unknown (`docs/divergences.md`). So the transform work is gated on porting passes, not on plumbing. The named recipes (`cleanup-min`, …) are still data only, because most of their passes are not ported.
 

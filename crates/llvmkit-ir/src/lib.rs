@@ -361,7 +361,7 @@ pub use pass_access::{
     PipelineVerdict, ReshapeCfg, RewriteModule, StaysVerified, VerdictFold,
 };
 pub use pass_builder::{
-    NoOpFunctionPass, PassLayer, PipelineEntryKind, RegisteredFunctionPass, RegisteredModulePass,
+    PassLayer, PipelineEntryKind, RegisteredFunctionPass, RegisteredModulePass,
     UnmodeledPassManager, parse_function_pass_pipeline, parse_module_pass_pipeline,
 };
 pub use pass_context::{
@@ -372,8 +372,9 @@ pub use pass_context::{
 };
 pub use pass_handler::{
     BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
-    ModulePhases, inspect_function, inspect_module, inspect_then_patch, inspect_then_rewrite,
-    iterative_function, iterative_module, no_op_module, require_dominator_tree,
+    ModulePhases, inspect_function, inspect_module, inspect_then_patch, inspect_then_reshape,
+    inspect_then_rewrite, iterative_function, iterative_module, iterative_patch, no_op_function,
+    no_op_module, require_dominator_tree,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::{

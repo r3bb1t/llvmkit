@@ -8,21 +8,27 @@ file. When the two disagree, check the tree and fix whichever is stale.
 
 ## Project Overview
 
-`llvmkit` is a from-scratch Rust reimplementation of LLVM IR APIs. It is **not** an FFI binding to `libLLVM` — the build and runtime never depend on `libLLVM` or `llvm-sys`.
+`llvmkit` is an independent, pure-Rust reimplementation of LLVM. Its long-term
+goal is a complete LLVM replacement. The build and runtime are independent of
+`libLLVM` and `llvm-sys`.
 
-Goals, in priority order:
+Priorities for the current IR development program:
 
 1. **Read and write LLVM IR** (textual `.ll` first, bitcode later) with idiomatic Rust I/O traits.
 2. **Provide an `IRBuilder` analog** (llvmkit's `IrBuilder`) for programmatic IR construction.
 3. **Mirror LLVM's logic exactly**, using the C++ source under `orig_cpp/` as the canonical reference for behavior.
 4. **Make invalid IR unrepresentable** at the type level wherever LLVM uses runtime checks. Where C++ forces `if (v->getType()->isFloatTy())`, Rust should expose a sum type whose variants already encode the answer.
 
-What `llvmkit` is *not*:
+Pass and analysis infrastructure, textual module and function pipelines, and
+built-in transforms such as `DcePass`, `InstSimplifyPass`, and
+`SimplifyDemandedBitsPass` are in-tree. Broader optimization coverage, loop
+and CGSCC pass managers, and bitcode remain future work. Code generation,
+target backends, object emission, and linking are unscheduled.
 
-- Not a binding crate (`llvm-sys`, `inkwell`, `llvm-ir`-style wrappers are all out of scope).
-- Not a code generator and not a target backend. `llvmkit` doesn't lower IR to machine code or link objects — use upstream LLVM (`llvm-sys`, `inkwell`) for that. Pass and analysis infrastructure plus a first set of built-in transforms (`DcePass`, `InstSimplifyPass`, `SimplifyDemandedBitsPass`) are in-tree; a broader optimization-transform library, `PassBuilder`-style pipeline builders, loop PM, and CGSCC PM remain future work.
-
-Note the direction of that first bullet: it means llvmkit does not *wrap* LLVM. It says nothing about wrapping llvmkit. **Python and Java bindings to `llvmkit` are planned** — they were blocked on an API stable enough to wrap, which is what 0.0.4 delivers. Never describe them as "out of scope" in a user-facing doc; that phrasing came from an internal plan and meant only "not part of this cycle". The design constraint the 0.0.4 surface was built under still holds and should be honoured by new API: nothing reachable only from inside a closure, no lifetime in any storable type, `DynBrand` as the rung a wrapper uses, and misuse of a handle or id an `IrError` or a deterministic panic rather than a dangling read.
+**Python and Java bindings to `llvmkit` are planned.** Keep the conditions
+that make wrappers possible. Storable types have no lifetime, owned entry
+points are available without closures, wrapper modules can use `DynBrand`,
+and handle or ID misuse yields an `IrError` or a deterministic panic.
 
 ## Project Status
 
@@ -456,7 +462,7 @@ anchors, not as an exhaustive inventory):
     │   │   ├── derived_struct_function.rs # #[derive(IrStruct)] schema demo
     │   │   ├── typed_vector_array.rs # const-generic vector / array ops
     │   │   ├── pass_manager_demo.rs  # capability-graded single-pass driver demo (DominatorTreeAnalysis + Inspect/PatchBody rungs)
-    │   │   └── authored_pass.rs      # #[function_pass] / #[module_pass] authoring-sugar demo
+    │   │   └── authored_pass.rs      # typed function and module handler demo
     │   └── tests/                   # integration files; a few anchors:
     │       ├── asm_writer_basic.rs
     │       ├── vertical_slice.rs

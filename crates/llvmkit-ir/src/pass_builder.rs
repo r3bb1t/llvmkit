@@ -27,35 +27,12 @@ use super::dce::DcePass;
 use super::error::{IrError, IrResult};
 use super::inst_simplify::InstSimplifyPass;
 use super::module::ModuleBrand;
-use super::pass_access::Inspect;
-use super::pass_context::{FnCx, FnReport};
-use super::pass_handler::{no_op_module, require_dominator_tree};
-use super::pass_manager::{
-    DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation, FunctionPass,
-};
+use super::pass_handler::{no_op_function, no_op_module, require_dominator_tree};
+use super::pass_manager::{DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation};
 use super::pass_pipeline::{
     DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE, PassName,
     PassPipelineElement, REQUIRE_DOMTREE, parse_pass_pipeline_text,
 };
-
-/// Mirrors `NoOpFunctionPass` (`PassBuilder.h`): runs, changes nothing, and
-/// preserves every analysis. Registered as `no-op-function`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct NoOpFunctionPass;
-
-impl<B: ModuleBrand> FunctionPass<B> for NoOpFunctionPass {
-    type Access = Inspect;
-    type Requires = ();
-    const NAME: &'static str = NO_OP_FUNCTION.as_str();
-
-    fn run<'m, 'ctx>(&mut self, cx: FnCx<'m, '_, 'ctx, B, Inspect, ()>) -> IrResult<FnReport<B>>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        Ok(cx.done())
-    }
-}
 
 /// The text of a name table's spelling: a pass name, or a plain string.
 trait Spelling {
@@ -153,7 +130,7 @@ name_table! {
         Dce => DCE,
         /// `instsimplify`: [`InstSimplifyPass`].
         InstSimplify => INSTSIMPLIFY,
-        /// `no-op-function`: [`NoOpFunctionPass`].
+        /// `no-op-function`: [`no_op_function`].
         NoOp => NO_OP_FUNCTION,
         /// `require<domtree>`: compute the forward dominator tree.
         RequireDomtree => REQUIRE_DOMTREE,
@@ -171,7 +148,7 @@ impl RegisteredFunctionPass {
         match self {
             Self::Dce => pipeline.push(DcePass),
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
-            Self::NoOp => pipeline.push(NoOpFunctionPass),
+            Self::NoOp => pipeline.push(no_op_function::<B>()),
             Self::RequireDomtree => pipeline.push(require_dominator_tree::<B>()),
         }
     }

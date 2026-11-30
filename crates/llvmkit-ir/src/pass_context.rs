@@ -52,7 +52,7 @@
 
 #![deny(missing_docs)]
 
-use crate::Branded;
+use crate::{Branded, CrateOnly};
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
@@ -3038,6 +3038,13 @@ impl MutatingFn for PatchBody {
     {
         FnPatch::new(token, function, results)
     }
+
+    fn finish_editor<B: ModuleBrand>(
+        _: CrateOnly,
+        editor: Self::Mutator<'_, '_, '_, B, ()>,
+    ) -> FnReport<B> {
+        editor.done()
+    }
 }
 
 impl MutatingFn for ReshapeCfg {
@@ -3062,6 +3069,13 @@ impl MutatingFn for ReshapeCfg {
         'ctx: 'r,
     {
         FnReshape::new(token, function, results)
+    }
+
+    fn finish_editor<B: ModuleBrand>(
+        _: CrateOnly,
+        editor: Self::Mutator<'_, '_, '_, B, ()>,
+    ) -> FnReport<B> {
+        editor.done()
     }
 }
 

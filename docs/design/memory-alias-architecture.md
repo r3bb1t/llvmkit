@@ -35,11 +35,12 @@ managers lend live memory-analysis results.
 
 Ordinary Rust functions can declare their inputs as parameters.
 `inspect_function` and `inspect_module` infer the inputs from the handler.
-`inspect_then_patch` and `inspect_then_rewrite` lend the read inputs, receive an
-owned optional plan, then lend the corresponding editor. Iterative handlers
-control the sequence of read and edit phases. A module handler can request a
-function read by branded ID through its phase controller. Read outputs are
-independent of the invocation lifetime. Plans can retain branded IDs.
+`inspect_then_patch`, `inspect_then_reshape` and `inspect_then_rewrite` lend read
+inputs, receive an owned optional plan, then lend the corresponding editor.
+Iterative handlers control the sequence of read and edit phases while retaining
+their chosen rung. A module handler can request a function read by branded ID
+through its phase controller. Read outputs are independent of the invocation
+lifetime. Plans can retain branded IDs.
 
 The function runner uses these adapters for single passes, tuple pipelines and
 erased pipelines. LLVM's `require<domtree>` uses the same handler through
@@ -52,16 +53,18 @@ The existing required-pass flag overrides a skip request.
 Typed read phases reuse the driver's verification until an edit can
 invalidate it. `VerifiedRead` lends Stage A memory queries during that
 phase. After successful CFG edits the repair hooks may retain local results.
-A failed function edit evicts that function's entries. A module edit expires
-both caches for that module before the editor runs. Independent calls to
+A failed or interrupted function edit evicts that function's entries. A module
+edit expires both caches for that module before the editor runs. Independent calls to
 `Module::verify()` establish a new verification generation, so separately
 retained managers decline old entries. Module identity and branded IDs
 survive that transition.
 
-The trait and macro entry points still serve unmigrated passes.
-Context analysis borrows end before mutation and module editors carry no
-analysis results. Migration of the remaining context-based passes is open.
-New memory analysis results should enter through the lending read path.
+The trait and macro entry points still serve unmigrated passes. InstSimplify
+uses the preserved dominator tree with its in-block worklist. A read-only
+module pass can use the function adaptor for a whole-module walk.
+Lending demand-driven function queries to a read-only module handler with a
+runtime-selected function remains open. New memory analysis results should
+enter through the lending read path.
 [Handler tests](../../crates/llvmkit-asmparser/tests/typed_pass_handlers.rs)
 
 ## Decisions requested
@@ -348,7 +351,9 @@ The proposed breaking rename is the preferred vocabulary. For pass authoring, re
 
 ### Project scope wording
 
-The roadmap edits distinguish the long-term goal from the work scheduled here. The following companion edits are proposed for the maintainers' scope review.
+The roadmap, README and repository guides distinguish the long-term goal
+from the current IR work. The table records the wording decisions and the
+backend-specific rationale to revisit.
 
 | Document and passage | Proposed correction |
 |---|---|

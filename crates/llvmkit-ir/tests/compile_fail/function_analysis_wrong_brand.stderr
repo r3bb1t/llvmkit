@@ -18,7 +18,7 @@ help: the trait `From<FunctionView<'_, Left>>` is not implemented for `FunctionV
 note: required by a bound in `FunctionAnalysisManager::<'ctx, B>::result`
   --> src/analysis.rs
    |
-   |     pub fn result<'v, A, F>(&mut self, function: F) -> IrResult<&A::Result>
+   |     pub fn result<'r, 'v, A, F>(&'r mut self, function: F) -> IrResult<&'r A::Result>
    |            ------ required by a bound in this associated function
 ...
    |         F: Into<FunctionView<'v, B>>,

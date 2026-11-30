@@ -1,12 +1,7 @@
-//! End-to-end demo of the `#[function_pass]` / `#[module_pass]` authoring sugar.
+//! End-to-end demo of typed function and module handlers.
 //!
-//! Each pass is written as a plain inherent `impl Pass { fn run(..) }` block; the
-//! attribute macro expands it to exactly the raw `FunctionPass`/`ModulePass`
-//! trait impl — the `impl<B: ModuleBrand> … for` header, the
-//! `type Access`/`type Requires`/`const NAME` block, and the `run` lifetimes are
-//! all supplied by the macro. Note that `FnCx<Self>` / `ModCx<Self>` and the
-//! `-> IrResult<..>` return are readability sentinels: they are never imported
-//! here, because the macro discards them and writes the canonical signature.
+//! The function handler requests its dominator tree as a parameter. The module
+//! handler inspects the module before it receives a rewrite capability.
 //!
 //! Run with:
 //!
@@ -15,45 +10,23 @@
 //! ```
 
 use std::cell::Cell;
-use std::rc::Rc;
 
 use llvmkit_ir::{
-    Analyses, DominatorTreeAnalysis, IrBuilder, IrError, Linkage, Module, Unverified, Verified,
-    function_pass, module_new, module_pass, run_function_pass, run_module_pass,
+    Analyses, Dominators, FunctionView, IrBuilder, IrError, IrResult, Linkage, Module, ModuleBrand,
+    ModuleEditor, ModuleView, Unverified, Verified, inspect_function, inspect_then_rewrite,
+    module_new, run_function_pass, run_module_pass,
 };
 
-/// Read-only (`Inspect`) function pass that declares a required analysis and
-/// reads it through the infallible accessor — the `requires = [..]` list becomes
-/// `type Requires = (DominatorTreeAnalysis,)`, so `cx.analysis()` is infallible.
-struct EntryReachable {
-    flag: Rc<Cell<bool>>,
+fn needs_marker<B: ModuleBrand>(module: ModuleView<'_, B>) -> Option<()> {
+    (!module
+        .globals()
+        .any(|global| global.name().as_deref() == Some("marker")))
+    .then_some(())
 }
 
-#[function_pass(name = "entry-reachable", access = Inspect, requires = [DominatorTreeAnalysis])]
-impl EntryReachable {
-    fn run(&mut self, cx: FnCx<Self>) -> IrResult<FnReport> {
-        let dt = cx.analysis::<DominatorTreeAnalysis, _>();
-        let entry = cx
-            .function()
-            .entry_block()
-            .expect("definition has an entry block");
-        self.flag.set(dt.is_reachable_from_entry(entry));
-        Ok(cx.done())
-    }
-}
-
-/// Mutating (`RewriteModule`) module pass that adds a global through the raw
-/// module token exposed by the mutator.
-struct AddMarkerGlobal;
-
-#[module_pass(name = "add-marker-global", access = RewriteModule)]
-impl AddMarkerGlobal {
-    fn run(&mut self, cx: ModCx<Self>) -> IrResult<ModReport> {
-        let rewrite = cx.mutate();
-        // A Rust literal initializer: no type handle, no `.as_type()`.
-        rewrite.module_mut().add_global("marker", 0i32)?;
-        Ok(rewrite.done())
-    }
+fn add_marker<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>, (): ()) -> IrResult<()> {
+    editor.module_mut().add_global("marker", 0i32)?;
+    Ok(())
 }
 
 fn main() -> Result<(), IrError> {
@@ -70,25 +43,35 @@ fn main() -> Result<(), IrError> {
     b.ret(i32_ty.const_int(1_u32))?;
 
     let verified = module.verify()?;
-    let mut analyses = Analyses::new();
 
     // The `Inspect` function pass keeps the module verified (compile-time
     // half of the guarantee is the explicit `Verified` binding).
-    let flag = Rc::new(Cell::new(false));
+    let reachable = Cell::new(false);
+    let mut analyses = Analyses::new();
+    let check_entry = |function: FunctionView<'_, _>, dominators: Dominators<'_, _>| {
+        reachable.set(
+            function
+                .entry_block()
+                .is_some_and(|entry| dominators.result().is_reachable_from_entry(entry)),
+        );
+    };
     // The driver names the function by **id**: it consumes the module token,
     // and a view would be a borrow of the very token being moved.
     // `as_function` drops the parameter schema without touching the module.
     let verified: Module<_, Verified> = run_function_pass(
-        EntryReachable { flag: flag.clone() },
+        inspect_function(check_entry),
         verified,
         f.as_function(),
         &mut analyses,
     )?;
-    println!("entry-reachable = {}", flag.get());
+    println!("entry-reachable = {}", reachable.get());
 
     // The `RewriteModule` module pass downgrades to `Unverified`.
-    let rewritten: Module<_, Unverified> =
-        run_module_pass(AddMarkerGlobal, verified, &mut analyses)?;
+    let rewritten: Module<_, Unverified> = run_module_pass(
+        inspect_then_rewrite(needs_marker, add_marker),
+        verified,
+        &mut analyses,
+    )?;
     println!(
         "globals after add-marker-global = {}",
         rewritten.globals().len()

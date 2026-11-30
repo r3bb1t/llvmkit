@@ -3041,6 +3041,9 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::handler_parameters_infer_and_share_the_analysis` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::require_domtree_runs_through_both_pipeline_forms` | `llvm/test/Other/new-pass-manager.ll` | subset |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::inspect_then_patch_lends_an_editor_after_the_read` | `llvm/lib/Transforms/Scalar/DCE.cpp::DCEInstruction` | llvmkit-specific regression (D11) |
+| `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::two_phase_cfg_edits_repair_cached_dominators` | `llvm/include/llvm/Analysis/GenericDomTreeUpdaterImpl.h::GenericDomTreeUpdater::applyUpdates` | llvmkit-specific regression (D8, D11) |
+| `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::iterative_body_edits_preserve_cfg_analyses` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D8, D11) |
+| `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::caught_unwind_during_an_edit_evicts_its_cached_result` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D8, D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::failed_edit_recomputes_before_the_next_read` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::direct_manager_cache_expires_when_module_is_reverified` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getCachedResult` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-ir/tests/typestate_compile_fail.rs::handler_compile_fail` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult` | llvmkit-specific compile-fail (D1, D8, D11) |
