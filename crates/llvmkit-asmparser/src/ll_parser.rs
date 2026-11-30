@@ -34,7 +34,7 @@ use core::num::{NonZeroU32, NonZeroU64};
 use std::borrow::Cow;
 
 use llvmkit_ir::attributes::{
-    AttrIndex, AttrKind, Attribute, AttributeStorage, MemoryEffects, MemoryLocation, ModRefInfo,
+    AttrIndex, AttrKind, Attribute, AttributeStorage, MemoryClass, MemoryEffects, ModRefInfo,
 };
 use llvmkit_ir::constant_range::ConstantRange;
 use llvmkit_ir::metadata::{
@@ -11426,13 +11426,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     }
 
     /// Mirrors `keywordToLoc` (`LLParser.cpp`).
-    fn memory_location_for_token(token: &Token<'_>) -> Option<MemoryLocation> {
+    fn memory_location_for_token(token: &Token<'_>) -> Option<MemoryClass> {
         Some(match token {
-            Token::Kw(Keyword::Argmem) => MemoryLocation::ArgMem,
-            Token::Kw(Keyword::Inaccessiblemem) => MemoryLocation::InaccessibleMem,
-            Token::Kw(Keyword::Errnomem) => MemoryLocation::ErrnoMem,
-            Token::Kw(Keyword::TargetMem0) => MemoryLocation::TargetMem0,
-            Token::Kw(Keyword::TargetMem1) => MemoryLocation::TargetMem1,
+            Token::Kw(Keyword::Argmem) => MemoryClass::ArgMem,
+            Token::Kw(Keyword::Inaccessiblemem) => MemoryClass::InaccessibleMem,
+            Token::Kw(Keyword::Errnomem) => MemoryClass::ErrnoMem,
+            Token::Kw(Keyword::TargetMem0) => MemoryClass::TargetMem0,
+            Token::Kw(Keyword::TargetMem1) => MemoryClass::TargetMem1,
             _ => return None,
         })
     }

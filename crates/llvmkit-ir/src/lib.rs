@@ -204,7 +204,7 @@ pub use atomicrmw_binop::AtomicRmwBinOp;
 pub use attribute_mask::AttributeMask;
 pub use attributes::{
     AllocFnKind, AttrIndex, AttrKind, Attribute, AttributeList, AttributePositions, AttributeSet,
-    AttributeStorage, CaptureComponents, CaptureInfo, MemoryEffects, MemoryLocation, ModRefInfo,
+    AttributeStorage, CaptureComponents, CaptureInfo, MemoryClass, MemoryEffects, ModRefInfo,
     StrBoolAttrKind,
 };
 pub use basic_block::{BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel};

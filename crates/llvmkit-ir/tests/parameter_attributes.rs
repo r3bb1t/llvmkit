@@ -120,3 +120,29 @@ fn attribute_added_via_attribute_method_path() -> Result<(), IrError> {
     );
     Ok(())
 }
+
+/// llvmkit-specific encoding check for `llvm/include/llvm/Support/ModRef.h::MemoryEffectsBase`.
+#[test]
+fn memory_class_encoding() {
+    use llvmkit_ir::{MemoryClass, MemoryEffects, ModRefInfo};
+
+    for (index, class) in [
+        MemoryClass::ArgMem,
+        MemoryClass::InaccessibleMem,
+        MemoryClass::ErrnoMem,
+        MemoryClass::Other,
+        MemoryClass::TargetMem0,
+        MemoryClass::TargetMem1,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (effect, bits) in [(ModRefInfo::Ref, 1), (ModRefInfo::Mod, 2)] {
+            let effects = MemoryEffects::none().with_mod_ref(class, effect);
+            assert_eq!(effects.mod_ref(class), effect);
+            assert_eq!(effects.to_int_value(), bits << (index * 2));
+        }
+    }
+    assert_eq!(MemoryEffects::none().to_int_value(), 0);
+    assert_eq!(MemoryEffects::unknown().to_int_value(), 0xfff);
+}

@@ -1234,3 +1234,12 @@ fn every_remaining_plain_enum_attribute_round_trips() {
         );
     }
 }
+
+/// Subset of `llvm/test/Assembler/memory-attribute.ll` covering memory classes through a round trip.
+#[test]
+fn mixed_memory_classes_round_trip() {
+    let effects =
+        "memory(argmem: read, inaccessiblemem: write, errnomem: readwrite, target_mem0: read)";
+    let source = format!("declare void @f() {effects}\n");
+    parse_print_reparse("mixed memory classes", &source, effects);
+}

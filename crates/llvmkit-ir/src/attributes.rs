@@ -74,7 +74,7 @@ impl ModRefInfo {
 /// Memory location class used by the `memory(...)` function attribute.
 /// Mirrors `llvm::IRMemLocation`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MemoryLocation {
+pub enum MemoryClass {
     ArgMem,
     InaccessibleMem,
     ErrnoMem,
@@ -83,7 +83,7 @@ pub enum MemoryLocation {
     TargetMem1,
 }
 
-impl MemoryLocation {
+impl MemoryClass {
     const ALL: [Self; 6] = [
         Self::ArgMem,
         Self::InaccessibleMem,
@@ -117,7 +117,7 @@ impl MemoryLocation {
 }
 
 /// Encoded memory effects for `memory(...)`. Two bits are stored per
-/// [`MemoryLocation`], exactly matching `MemoryEffectsBase` in `ModRef.h`.
+/// [`MemoryClass`], exactly matching `MemoryEffectsBase` in `ModRef.h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MemoryEffects {
     data: u32,
@@ -143,17 +143,17 @@ impl MemoryEffects {
     }
 
     pub const fn arg_mem_only() -> Self {
-        Self::none().with_mod_ref(MemoryLocation::ArgMem, ModRefInfo::ModRef)
+        Self::none().with_mod_ref(MemoryClass::ArgMem, ModRefInfo::ModRef)
     }
 
     pub const fn inaccessible_mem_only() -> Self {
-        Self::none().with_mod_ref(MemoryLocation::InaccessibleMem, ModRefInfo::ModRef)
+        Self::none().with_mod_ref(MemoryClass::InaccessibleMem, ModRefInfo::ModRef)
     }
 
     pub const fn inaccessible_or_arg_mem_only() -> Self {
         Self::none()
-            .with_mod_ref(MemoryLocation::ArgMem, ModRefInfo::ModRef)
-            .with_mod_ref(MemoryLocation::InaccessibleMem, ModRefInfo::ModRef)
+            .with_mod_ref(MemoryClass::ArgMem, ModRefInfo::ModRef)
+            .with_mod_ref(MemoryClass::InaccessibleMem, ModRefInfo::ModRef)
     }
 
     pub const fn create_from_int_value(data: u32) -> Self {
@@ -168,11 +168,11 @@ impl MemoryEffects {
     ///
     /// Mirrors `MemoryEffectsBase::getModRef` (`ModRef.h`); the `get_` prefix
     /// is dropped per C-GETTER.
-    pub const fn mod_ref(self, location: MemoryLocation) -> ModRefInfo {
+    pub const fn mod_ref(self, location: MemoryClass) -> ModRefInfo {
         ModRefInfo::from_bits((self.data >> location.shift()) & Self::LOC_MASK)
     }
 
-    pub const fn with_mod_ref(self, location: MemoryLocation, mod_ref: ModRefInfo) -> Self {
+    pub const fn with_mod_ref(self, location: MemoryClass, mod_ref: ModRefInfo) -> Self {
         let shift = location.shift();
         Self {
             data: (self.data & !(Self::LOC_MASK << shift)) | (mod_ref.bits() << shift),
@@ -188,7 +188,7 @@ impl MemoryEffects {
 
     fn aggregate_mod_ref(self) -> ModRefInfo {
         let mut bits = 0;
-        for location in MemoryLocation::ALL {
+        for location in MemoryClass::ALL {
             bits |= self.mod_ref(location).bits();
         }
         ModRefInfo::from_bits(bits)
@@ -264,7 +264,7 @@ impl core::ops::BitOrAssign for MemoryEffects {
 impl fmt::Display for MemoryEffects {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let effects = *self;
-        let other = effects.mod_ref(MemoryLocation::Other);
+        let other = effects.mod_ref(MemoryClass::Other);
         let aggregate = effects.aggregate_mod_ref();
         let mut first = true;
 
@@ -274,9 +274,9 @@ impl fmt::Display for MemoryEffects {
             first = false;
         }
 
-        for location in MemoryLocation::ALL {
+        for location in MemoryClass::ALL {
             let mod_ref = effects.mod_ref(location);
-            if mod_ref == other || location == MemoryLocation::Other {
+            if mod_ref == other || location == MemoryClass::Other {
                 continue;
             }
             if !first {
@@ -2121,8 +2121,8 @@ mod tests {
                 "{}",
                 TestAttribute::<'_>::memory(
                     MemoryEffects::none()
-                        .with_mod_ref(MemoryLocation::ArgMem, ModRefInfo::Ref)
-                        .with_mod_ref(MemoryLocation::TargetMem0, ModRefInfo::Mod)
+                        .with_mod_ref(MemoryClass::ArgMem, ModRefInfo::Ref)
+                        .with_mod_ref(MemoryClass::TargetMem0, ModRefInfo::Mod)
                 )
             ),
             "memory(argmem: read, target_mem0: write)"
