@@ -680,11 +680,13 @@ type FunctionOps<'ctx, B> = Rc<dyn FunctionAnalysisOps<'ctx, B> + 'ctx>;
 type ModuleOps<'ctx, B> = Rc<dyn ModuleAnalysisOps<'ctx, B> + 'ctx>;
 
 struct CachedFunctionResult<'ctx, B: ModuleBrand + 'ctx> {
+    verification: std::sync::Weak<()>,
     result: Box<dyn Any>,
     ops: FunctionOps<'ctx, B>,
 }
 
 struct CachedModuleResult<'ctx, B: ModuleBrand + 'ctx> {
+    verification: std::sync::Weak<()>,
     result: Box<dyn Any>,
     ops: ModuleOps<'ctx, B>,
 }
@@ -918,6 +920,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         self.instrumentation = Some(callbacks);
     }
 
+    pub(crate) fn instrumentation(&self) -> Option<PassInstrumentationCallbacks> {
+        self.instrumentation.clone()
+    }
+
+    pub(crate) fn clear_function(&mut self, function: FunctionView<'_, B>) {
+        let handle = function.as_function();
+        let module = handle.module().id();
+        let slot = handle.slot_trusting_same_module();
+        self.results
+            .retain(|key, _| key.0 != module || key.2 != slot);
+    }
+
     /// Register a function-analysis pass instance, keyed by its type, so its
     /// result can be computed on demand by [`Self::result`].
     pub fn register_pass<A>(&mut self, analysis: A)
@@ -990,7 +1004,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         // Paired with its own module's id in every key it is compared with.
         let function_id = handle.slot_trusting_same_module();
         for (key, cached) in &mut self.results {
-            if key.0 != module_id || key.2 != function_id {
+            if key.0 != module_id
+                || key.2 != function_id
+                || !is_current(&cached.verification, function.module())
+            {
                 continue;
             }
             let ops = Rc::clone(&cached.ops);
@@ -1005,15 +1022,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     /// Fetch `function`'s result for analysis `A`, running the pass and caching
     /// the result on the first request. Errors with
     /// [`IrError::AnalysisNotRegistered`] if `A` was never registered.
-    pub fn result<'v, A, F>(&mut self, function: F) -> IrResult<&A::Result>
+    pub fn result<'r, 'v, A, F>(&'r mut self, function: F) -> IrResult<&'r A::Result>
     where
         A: FunctionAnalysis<'ctx, B>,
         F: Into<FunctionView<'v, B>>,
         'ctx: 'v,
+        'v: 'r,
     {
         let function = function.into();
         let key = function_key::<A, B>(function);
-        if !self.results.contains_key(&key) {
+        let verification = std::sync::Arc::downgrade(function.module().verification());
+        if self
+            .results
+            .get(&key)
+            .is_none_or(|entry| !entry.verification.ptr_eq(&verification))
+        {
+            self.results.remove(&key);
             let Some(ops) = self.analyses.get(&key.1).cloned() else {
                 return Err(IrError::AnalysisNotRegistered {
                     name: type_name::<A>(),
@@ -1023,8 +1047,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
                 callbacks.run_before_analysis(type_name::<A>());
             }
             let result = ops.run_erased(function, self)?;
-            self.results
-                .insert(key, CachedFunctionResult { result, ops });
+            self.results.insert(
+                key,
+                CachedFunctionResult {
+                    result,
+                    ops,
+                    verification,
+                },
+            );
             if let Some(callbacks) = &self.instrumentation {
                 callbacks.run_after_analysis(type_name::<A>());
             }
@@ -1037,17 +1067,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
 
     /// Return `function`'s already-cached result for `A`, or `None` if it has
     /// not been computed. Never runs the pass.
-    pub fn cached_result<'v, A, F>(&self, function: F) -> Option<&A::Result>
+    pub fn cached_result<'r, 'v, A, F>(&'r self, function: F) -> Option<&'r A::Result>
     where
         A: FunctionAnalysis<'ctx, B>,
         F: Into<FunctionView<'v, B>>,
         'ctx: 'v,
+        'v: 'r,
     {
-        let function = function.into();
-        self.results
-            .get(&function_key::<A, B>(function))?
-            .result
-            .downcast_ref::<A::Result>()
+        self.cached_result_by_type::<A, A::Result, _>(function)
     }
 
     pub(crate) fn cached_result_by_type<'v, A, R, F>(&self, function: F) -> Option<&R>
@@ -1059,7 +1086,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     {
         let function = function.into();
         self.results
-            .get(&function_key::<A, B>(function))?
+            .get(&function_key::<A, B>(function))
+            .filter(|entry| is_current(&entry.verification, function.module()))?
             .result
             .downcast_ref::<R>()
     }
@@ -1088,6 +1116,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         let module_id = function_handle.module().id();
         // Paired with its own module's id in every key it is compared with.
         let function_slot = function_handle.slot_trusting_same_module();
+        self.results.retain(|key, entry| {
+            key.0 != module_id
+                || key.2 != function_slot
+                || is_current(&entry.verification, function.module())
+        });
         // `AnalysisResultLists[&IR]`: this function's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
             .results
@@ -1238,10 +1271,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     /// Fetch the module's result for analysis `A`, running the pass and caching
     /// the result on the first request. Takes a verified module; errors with
     /// [`IrError::AnalysisNotRegistered`] if `A` was never registered.
-    pub fn result<'v, A>(&mut self, module: &'v Module<B, Verified>) -> IrResult<&A::Result>
+    pub fn result<'r, 'v, A>(
+        &'r mut self,
+        module: &'v Module<B, Verified>,
+    ) -> IrResult<&'r A::Result>
     where
         A: ModuleAnalysis<'ctx, B>,
         'ctx: 'v,
+        'v: 'r,
     {
         let module_view = module.as_view();
         self.result_view::<A>(module_view)
@@ -1257,7 +1294,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         'ctx: 'v,
     {
         let key = module_key::<A, B>(module);
-        if !self.results.contains_key(&key) {
+        let verification = std::sync::Arc::downgrade(module.verification());
+        if self
+            .results
+            .get(&key)
+            .is_none_or(|entry| !entry.verification.ptr_eq(&verification))
+        {
+            self.results.remove(&key);
             let Some(ops) = self.analyses.get(&key.0).cloned() else {
                 return Err(IrError::AnalysisNotRegistered {
                     name: type_name::<A>(),
@@ -1267,12 +1310,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
                 callbacks.run_before_analysis(type_name::<A>());
             }
             let result = ops.run_erased(module, self)?;
-            self.results.insert(key, CachedModuleResult { result, ops });
+            self.results.insert(
+                key,
+                CachedModuleResult {
+                    result,
+                    ops,
+                    verification,
+                },
+            );
             if let Some(callbacks) = &self.instrumentation {
                 callbacks.run_after_analysis(type_name::<A>());
             }
         }
-        self.cached_result::<A, _>(module)
+        self.cached_result_view::<A, _>(module)
             .ok_or(IrError::AnalysisResultMissingAfterCaching {
                 name: type_name::<A>(),
             })
@@ -1280,7 +1330,17 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
 
     /// Return the module's already-cached result for `A`, or `None` if it has
     /// not been computed. Never runs the pass.
-    pub fn cached_result<'v, A, M>(&self, module: M) -> Option<&A::Result>
+    pub fn cached_result<'r, 'v, A, M>(&'r self, module: M) -> Option<&'r A::Result>
+    where
+        A: ModuleAnalysis<'ctx, B>,
+        M: Into<ModuleView<'v, B>>,
+        'ctx: 'v,
+        'v: 'r,
+    {
+        self.cached_result_view::<A, _>(module)
+    }
+
+    pub(crate) fn cached_result_view<'v, A, M>(&self, module: M) -> Option<&A::Result>
     where
         A: ModuleAnalysis<'ctx, B>,
         M: Into<ModuleView<'v, B>>,
@@ -1288,7 +1348,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     {
         let module = module.into();
         self.results
-            .get(&module_key::<A, B>(module))?
+            .get(&module_key::<A, B>(module))
+            .filter(|entry| is_current(&entry.verification, module))?
             .result
             .downcast_ref::<A::Result>()
     }
@@ -1310,6 +1371,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         }
         let module = module.into();
         let module_id = module.id();
+        self.results
+            .retain(|key, entry| key.1 != module_id || is_current(&entry.verification, module));
         // `AnalysisResultLists[&IR]`: this module's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
             .results
@@ -1338,6 +1401,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn clear_module(&mut self, module: ModuleId) {
+        self.results.retain(|key, _| key.1 != module);
     }
 
     /// Drop every cached module-analysis result.
@@ -1440,6 +1507,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> Default for Analyses<'ctx, B> {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn is_current<B: ModuleBrand>(
+    verification: &std::sync::Weak<()>,
+    module: ModuleView<'_, B>,
+) -> bool {
+    std::ptr::eq(
+        verification.as_ptr(),
+        std::sync::Arc::as_ptr(module.verification()),
+    )
 }
 
 fn function_key<'ctx, A, B>(function: FunctionView<'ctx, B>) -> (ModuleId, TypeId, ValueSlot)
@@ -1767,7 +1844,7 @@ macro_rules! impl_function_analysis_list {
                 'ctx: 'v,
             {
                 Ok(($(
-                    fam.cached_result::<$member, _>(function)
+                    fam.cached_result_by_type::<$member, <$member as FunctionAnalysis<'ctx, B>>::Result, _>(function)
                         .ok_or(IrError::AnalysisNotCached {
                             name: type_name::<$member>(),
                         })?,
@@ -1936,7 +2013,7 @@ macro_rules! impl_module_analysis_list {
                 'ctx: 'v,
             {
                 Ok(($(
-                    mam.cached_result::<$member, _>(module)
+                    mam.cached_result_view::<$member, _>(module)
                         .ok_or(IrError::AnalysisNotCached {
                             name: type_name::<$member>(),
                         })?,

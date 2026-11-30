@@ -147,6 +147,7 @@ pub const BDCE: PassName<FunctionPassScope> = PassName::new("bdce");
 pub const EARLY_CSE: PassName<FunctionPassScope> = PassName::new("early-cse");
 /// Built-in function pass name: `gvn-lite`.
 pub const GVN_LITE: PassName<FunctionPassScope> = PassName::new("gvn-lite");
+pub(crate) const REQUIRE_DOMTREE: PassName<FunctionPassScope> = PassName::new("require<domtree>");
 /// Built-in function pass name: `no-op-function` (`NoOpFunctionPass`).
 pub const NO_OP_FUNCTION: PassName<FunctionPassScope> = PassName::new("no-op-function");
 /// Built-in module pass name: `no-op-module` (`NoOpModulePass`).

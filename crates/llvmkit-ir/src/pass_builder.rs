@@ -34,7 +34,7 @@ use super::pass_manager::{
 };
 use super::pass_pipeline::{
     DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE, PassName,
-    PassPipelineElement, parse_pass_pipeline_text,
+    PassPipelineElement, REQUIRE_DOMTREE, parse_pass_pipeline_text,
 };
 
 /// Mirrors `NoOpModulePass` (`PassBuilder.h`): runs, changes nothing, and
@@ -173,6 +173,8 @@ name_table! {
         InstSimplify => INSTSIMPLIFY,
         /// `no-op-function`: [`NoOpFunctionPass`].
         NoOp => NO_OP_FUNCTION,
+        /// `require<domtree>`: compute the forward dominator tree.
+        RequireDomtree => REQUIRE_DOMTREE,
     }
     /// The name a textual pipeline spells this pass with.
     pub const fn name(self) -> PassName<FunctionPassScope>;
@@ -188,6 +190,7 @@ impl RegisteredFunctionPass {
             Self::Dce => pipeline.push(DcePass),
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
             Self::NoOp => pipeline.push(NoOpFunctionPass),
+            Self::RequireDomtree => pipeline.push(crate::require_dominator_tree::<B>()),
         }
     }
 }

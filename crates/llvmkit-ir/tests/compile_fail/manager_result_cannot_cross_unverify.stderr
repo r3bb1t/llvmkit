@@ -1,0 +1,12 @@
+error[E0505]: cannot move out of `module` because it is borrowed
+  --> tests/compile_fail/manager_result_cannot_cross_unverify.rs:11:17
+   |
+ 6 |     module: Module<DynBrand, Verified>,
+   |     ------ binding `module` declared here
+...
+10 |     let result = fam.result::<DominatorTreeAnalysis, _>(module.view(function)).unwrap();
+   |                                                         ------ borrow of `module` occurs here
+11 |     let _edit = module.unverify();
+   |                 ^^^^^^ move out of `module` occurs here
+12 |     let _ = result.clone();
+   |             ------ borrow later used here

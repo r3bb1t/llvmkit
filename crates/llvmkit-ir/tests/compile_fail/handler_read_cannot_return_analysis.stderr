@@ -1,0 +1,18 @@
+error[E0277]: this handler cannot run in a function read phase
+ --> tests/compile_fail/handler_read_cannot_return_analysis.rs:9:25
+  |
+9 |     let _ = phases.read(retain);
+  |                    ---- ^^^^^^ unsatisfied trait bound
+  |                    |
+  |                    required by a bound introduced by this call
+  |
+  = help: the trait `llvmkit_ir::pass_handler::FunctionHandler<DynBrand, _, _>` is not implemented for fn item `for<'a> fn(FunctionAnalysisInput<'a, DynBrand, DominatorTreeAnalysis, DominatorTree>) -> Result<FunctionAnalysisInput<'a, DynBrand, DominatorTreeAnalysis, DominatorTree>, IrError> {retain}`
+  = note: use read-only function inputs and return owned data or branded IDs
+note: required by a bound in `FunctionPhases::<'_, '_, 'ctx, B>::read`
+ --> src/pass_handler.rs
+  |
+  |     pub fn read<H, Args, Output>(&mut self, mut handler: H) -> IrResult<Output>
+  |            ---- required by a bound in this associated function
+  |     where
+  |         H: FunctionHandler<B, Args, Output>,
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `FunctionPhases::<'_, '_, 'ctx, B>::read`

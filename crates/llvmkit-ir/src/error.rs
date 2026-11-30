@@ -1894,6 +1894,9 @@ pub enum IrError {
         /// The pass manager named.
         manager: UnmodeledPassManager,
     },
+    /// A typed handler must be run through a pass driver.
+    #[error("typed handler requires the pass driver")]
+    PassRequiresManagedExecution,
     /// An analysis result was requested before its analysis pass was registered.
     #[error("analysis {name} is not registered")]
     AnalysisNotRegistered {
@@ -2409,7 +2412,8 @@ impl IrError {
             // `prefetch`, or invalidation hooks that ask for each other in a
             // cycle. The manager's own read-back straight after caching is
             // `AnalysisResultMissingAfterCaching`, above.
-            Self::AnalysisNotRegistered { .. }
+            Self::PassRequiresManagedExecution
+            | Self::AnalysisNotRegistered { .. }
             | Self::AnalysisNotCached { .. }
             | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,
 

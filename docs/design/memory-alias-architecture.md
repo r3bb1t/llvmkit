@@ -31,6 +31,36 @@ this surface. The pinned compile-fail fixtures check brand, verification
 and ownership boundaries. Stage B must establish cache freshness before
 managers lend live memory-analysis results.
 
+## Stage B function handlers
+
+Ordinary Rust functions can declare their inputs as parameters.
+`inspect_function` infers the inputs from the handler. `inspect_then_patch`
+lends those inputs, receives an owned optional plan, then lends a body editor.
+`iterative_function` lends a phase controller whose `read` and `edit` methods
+share the same function manager and CFG capability. Read outputs are
+independent of the invocation lifetime. Plans can retain branded IDs.
+
+The function runner uses these adapters for single passes, tuple pipelines and
+erased pipelines. LLVM's `require<domtree>` uses the same handler through
+both tuple and textual entry points. Duplicate analysis parameters share the
+cached result. The function runner fires synchronous pass callbacks around
+the execution and local invalidation, with completion observers in reverse
+registration order. The existing required-pass flag overrides a skip request.
+
+The typed read phases establish verification with a borrowed verification
+check. After a successful CFG edit, the existing repair hooks may retain
+local results. Failed edits evict that function's entries before the next
+read. A standalone function driver clears module summaries after a reported
+edit or error. Independent calls to `Module::verify()` establish a new
+verification generation, so even separately retained managers decline old
+entries. The generation does not change module identity or branded IDs.
+
+This slice exercises the three function-authoring forms. The existing trait
+and macro entry points still serve production passes and module rewrites.
+Their migration needs equivalent module handlers and a scoped verified read
+that can reuse a driver's verification through clean phases. New memory
+analysis results should enter through the lending read path. [Handler tests](../../crates/llvmkit-asmparser/tests/typed_pass_handlers.rs)
+
 ## Decisions requested
 
 | Verified from the pinned sources | Proposed decision | Acceptance example |
@@ -238,7 +268,7 @@ let pipeline = function_pipeline((eliminate_load, DcePass));
 
 The adapter's plan type is independent of the read invocation lifetime. The driver ends the higher-ranked read borrow before issuing the editor. `Ok(None)` skips the edit phase. `Ok(Some(plan))` transfers the plan once, with no intervening pass or layer allowed to mutate IR. The decision still requires dominance, a compatible value and extent, and absence of intervening clobbers or ordering constraints. A sequence of dependent replacements must revalidate after its first edit. The driver derives the report from witnessed edits, expires affected data on an error after mutation, and derives pipeline output typestate from the declared maximal rung. The two handlers can have different typed errors; the adapter must preserve the failing phase and cause. `Inspect` handlers need only the read half. An iterative handler takes an exclusive phase controller and calls `read(handler)` and `edit(handler)` as the worklist requires. Each read handler declares its requirements in its parameters. The same driver ends each loan before lending the next phase and re-establishes verification and analysis freshness after an edit. Recompute by default. A supported updater may publish a repaired result after completing its protocol.
 
-**Layers.** Start with observation of pass execution, using the existing `PassInstrumentationCallbacks` and typed pipeline. In the inspected base its analysis callbacks fire and pass callbacks are registerable but are not yet fired by the drivers. A proposed observer receives a pass name, scope and outcome. Given observers A then B around a pass P, specify entry order A, B, P and exit order B, A after the driver finishes invalidation or error cleanup. The execution sequence of `function_pipeline((P, Q))` stays P then Q. Observers receive an outcome after the driver commits the report. They never hold an editor, a live query, or a callable continuation that can retry, reorder or skip a mutating pass. A first implementation can wire the existing callbacks directly. Introduce a public layer trait only if composing actual observers improves on that surface. This design needs neither an HTTP runtime nor a Tower dependency.
+**Layers.** Start with observation of pass execution, using the existing `PassInstrumentationCallbacks` and typed pipeline. The function driver fires pass callbacks as well as analysis callbacks. Module and adaptor observations still need their own integration. A proposed observer receives a pass name, scope and outcome. Given observers A then B around a pass P, specify entry order A, B, P and exit order B, A after the driver finishes invalidation or error cleanup. The execution sequence of `function_pipeline((P, Q))` stays P then Q. Observers receive an outcome after the driver commits the report. They never hold an editor, a live query, or a callable continuation that can retry, reorder or skip a mutating pass. A first implementation can wire the existing callbacks directly. Introduce a public layer trait only if composing actual observers improves on that surface. This design needs neither an HTTP runtime nor a Tower dependency.
 
 **Decision gate for Stage B.** Prototype an extracted read handler, a two-phase transform and an iterative transform against the existing `FnCx` and `ModCx` forms. Replace those public contracts once the adapters cover their roles. Require compile-fail examples for a query escaping in the plan, an editor requested in the read handler, and a function handler requesting a module-only input. Exercise the same registered pass through a typed tuple and a textual pipeline. Check one prefetch per requirement, observer nesting, clean skips, and recomputation after an editor fails partway through. Start with ordinary function adapters. Prototype a proc macro only if an example exposes an inference or diagnostics problem that the macro can address. Stage A's memory vocabulary is independent of that choice.
 

@@ -136,6 +136,7 @@ pub mod optimization_level;
 pub mod pass_access;
 pub mod pass_builder;
 pub mod pass_context;
+pub mod pass_handler;
 pub mod pass_instrumentation;
 pub mod pass_manager;
 pub mod pass_pipeline;
@@ -369,6 +370,10 @@ pub use pass_context::{
     FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView, IntoFunctionId, InvokeEdit,
     ModCx, ModReport, ModRewrite, ModuleFunctionViews, PatchFunctions, ReshapeFunctions,
     SwitchEdit, TermEdit,
+};
+pub use pass_handler::{
+    BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, inspect_function,
+    inspect_then_patch, iterative_function, require_dominator_tree,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::{

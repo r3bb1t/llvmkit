@@ -1,14 +1,14 @@
 //! Pass and analysis instrumentation callbacks. This is the minimal
 //! callback surface the analysis managers fire (`before_analysis` /
-//! `after_analysis`); pass-level (`before_pass` / `after_pass`) firing
-//! is registerable but not yet wired into the pass drivers.
+//! `after_analysis`). The function pass runner also fires pass callbacks.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::PreservedAnalyses;
+use crate::{IrError, IrResult, PreservedAnalyses};
 
 type BeforePassCallback = Box<dyn FnMut(&str, bool) -> bool>;
+type FailedPassCallback = Box<dyn FnMut(&str, &IrError)>;
 type AfterPassCallback = Box<dyn FnMut(&str, &PreservedAnalyses)>;
 type BeforeAnalysisCallback = Box<dyn FnMut(&str)>;
 type AfterAnalysisCallback = Box<dyn FnMut(&str)>;
@@ -17,6 +17,7 @@ type AfterAnalysisCallback = Box<dyn FnMut(&str)>;
 struct CallbackStorage {
     before_pass: Vec<BeforePassCallback>,
     after_pass: Vec<AfterPassCallback>,
+    failed_pass: Vec<FailedPassCallback>,
     before_analysis: Vec<BeforeAnalysisCallback>,
     after_analysis: Vec<AfterAnalysisCallback>,
 }
@@ -40,6 +41,7 @@ impl core::fmt::Debug for PassInstrumentationCallbacks {
             Ok(storage) => out
                 .field("before_pass", &storage.before_pass.len())
                 .field("after_pass", &storage.after_pass.len())
+                .field("failed_pass", &storage.failed_pass.len())
                 .field("before_analysis", &storage.before_analysis.len())
                 .field("after_analysis", &storage.after_analysis.len()),
             Err(_) => out.field("callbacks", &"<firing>"),
@@ -71,6 +73,41 @@ impl PassInstrumentationCallbacks {
             .borrow_mut()
             .after_pass
             .push(Box::new(callback));
+    }
+
+    /// Observe a function pass error after its local analysis cache is cleared.
+    pub fn register_failed_pass_callback<F>(&self, callback: F)
+    where
+        F: FnMut(&str, &IrError) + 'static,
+    {
+        self.storage
+            .borrow_mut()
+            .failed_pass
+            .push(Box::new(callback));
+    }
+
+    pub(crate) fn run_before_pass(&self, name: &str, required: bool) -> bool {
+        let mut run = true;
+        for callback in &mut self.storage.borrow_mut().before_pass {
+            run &= callback(name, required);
+        }
+        required || run
+    }
+
+    pub(crate) fn run_after_pass(&self, name: &str, outcome: &IrResult<PreservedAnalyses>) {
+        let mut callbacks = self.storage.borrow_mut();
+        match outcome {
+            Ok(preserved) => {
+                for callback in callbacks.after_pass.iter_mut().rev() {
+                    callback(name, preserved);
+                }
+            }
+            Err(error) => {
+                for callback in callbacks.failed_pass.iter_mut().rev() {
+                    callback(name, error);
+                }
+            }
+        }
     }
 
     pub fn register_before_analysis_callback<F>(&self, callback: F)

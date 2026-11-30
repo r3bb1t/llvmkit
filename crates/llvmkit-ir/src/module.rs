@@ -1559,6 +1559,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     #[inline]
+    pub(crate) fn verification(self) -> &'ctx std::sync::Arc<()> {
+        &self.core.verification
+    }
+
+    #[inline]
     pub(super) fn core_ref(self) -> &'ctx ModuleCore {
         self.core
     }
@@ -2347,6 +2352,9 @@ impl<B: ModuleBrand> core::fmt::Display for ModuleView<'_, B> {
 /// Top-level IR container.
 pub(super) struct ModuleCore {
     id: ModuleId,
+    // A verification generation is independent of the module's identity.
+    // Managed passes preserve results inside one generation via their reports.
+    verification: std::sync::Arc<()>,
     name: String,
     /// `source_filename = "..."` directive. Optional; upstream stores an
     /// empty string for absence, but `Option` keeps the missing directive
@@ -2526,6 +2534,7 @@ impl<'ctx> ModuleCore {
     {
         Self {
             id: ModuleId::fresh(),
+            verification: std::sync::Arc::new(()),
             name: name.into(),
             source_filename: core::cell::RefCell::new(None),
             ctx: Context::new(),
@@ -6263,10 +6272,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// token is gone, which is the whole point of the linear typestate. (This
     /// is also why `Module` must never grow a `Drop` impl — moving a field out
     /// of a `Drop` type is E0509.)
-    pub fn verify(self) -> IrResult<Module<B, Verified>> {
+    pub fn verify(mut self) -> IrResult<Module<B, Verified>> {
         // A *short* view, not `as_view()`: `self` is about to be moved from, so
         // it cannot lend a `'ctx`-long borrow of itself.
         Verifier::new(ModuleView::<B>::new(self.core())).run()?;
+        self.core.verification = std::sync::Arc::new(());
         Ok(Module {
             core: self.core,
             registration: self.registration,

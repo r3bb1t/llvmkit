@@ -655,11 +655,16 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   exact, bounded, scalable and directional unknown extents. The call query
   uses effective attributes, including operand bundles and volatility.
 
+- **Typed function handlers.** Ordinary Rust parameters request function
+  analyses. The shared runner supports read-only, two-phase and iterative
+  handlers. The dominator-tree requirement runs from tuple and textual
+  pipelines, and new verified generations reject stale manager entries.
+
 ### Proposed work
 
-1. Establish fresh-query boundaries for edited and reverified IR before
-   caching. Validate typed handler parameters for read-only, two-phase and
-   iterative passes through the existing managers and pass capabilities.
+1. Extend typed reads to module inputs and port the remaining context-based
+   passes. Establish the managed verified boundary for cached memory queries
+   and test module-to-function dependencies after a callee edit.
 2. Port BasicAA, CaptureTracking and metadata providers in tested slices.
    Add the alias query and its `AliasResult` at the first provider boundary.
 3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
