@@ -2,10 +2,11 @@
 
 use core::marker::PhantomData;
 
+use crate::error::BlockError;
 use crate::{
-    AddrSpace, Branded, InstructionKind, InstructionView, IrError, IrResult, MemoryEffects,
-    MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo, Module, ModuleBrand,
-    ModuleView, PointerValueId, ReadOnly, SizedType, SpaceDyn, TypeSize, Verified,
+    AddrSpace, Branded, Dyn, FunctionId, InstructionKind, InstructionView, IrError, IrResult,
+    MemoryEffects, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo, Module,
+    ModuleBrand, ModuleView, PointerValueId, ReadOnly, SizedType, SpaceDyn, TypeSize, Verified,
 };
 
 /// An access extent in bytes. The unbounded cases stay within the underlying object.
@@ -145,6 +146,7 @@ impl<B: ModuleBrand> AliasMetadata<B> {
 /// retained IDs and sizes describe what the query observed at that time.
 #[derive(Branded)]
 pub struct MemoryLocation<'read, A: AddrSpace, B: ModuleBrand> {
+    function: FunctionId<Dyn, B>,
     pointer: PointerValueId<A, B>,
     size: LocationSize,
     alias_metadata: AliasMetadata<B>,
@@ -152,6 +154,10 @@ pub struct MemoryLocation<'read, A: AddrSpace, B: ModuleBrand> {
 }
 
 impl<A: AddrSpace, B: ModuleBrand> MemoryLocation<'_, A, B> {
+    pub(crate) fn function(&self) -> FunctionId<Dyn, B> {
+        self.function
+    }
+
     /// Pointer operand of the observed access.
     pub fn pointer(&self) -> PointerValueId<A, B> {
         self.pointer
@@ -171,6 +177,7 @@ impl<A: AddrSpace, B: ModuleBrand> MemoryLocation<'_, A, B> {
 /// Read-only memory queries for an attached instruction in a verified module.
 #[derive(Branded)]
 pub struct MemoryInstruction<'read, B: ModuleBrand> {
+    function: FunctionId<Dyn, B>,
     inst: InstructionView<'read, B, ReadOnly>,
 }
 
@@ -197,6 +204,7 @@ impl<'read, B: ModuleBrand> VerifiedRead<'read, B> {
     ///
     /// Returns [`IrError::ForeignValueId`] for a different owning module or
     /// [`IrError::InstructionHasNoParent`] for a detached instruction.
+    /// A block outside a function is refused with [`BlockError::BlockNotInFunction`].
     pub fn memory_instruction(
         &self,
         inst: InstructionView<'read, B, ReadOnly>,
@@ -204,10 +212,17 @@ impl<'read, B: ModuleBrand> VerifiedRead<'read, B> {
         if self.module.id() != inst.module().id() {
             return Err(IrError::ForeignValueId);
         }
-        if inst.parent().is_none() {
+        if inst.parent_slot().is_none() {
             return Err(IrError::InstructionHasNoParent);
         }
-        Ok(MemoryInstruction { inst })
+        let function = inst
+            .to_erased()
+            .local_parent_function_id()
+            .ok_or(BlockError::BlockNotInFunction)?;
+        Ok(MemoryInstruction {
+            function: FunctionId::from_raw(self.module.id(), function),
+            inst,
+        })
     }
 }
 
@@ -231,6 +246,14 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
+    pub(crate) fn function(&self) -> FunctionId<Dyn, B> {
+        self.function
+    }
+
+    pub(crate) fn instruction(&self) -> InstructionView<'read, B, ReadOnly> {
+        self.inst
+    }
+
     /// Whether the instruction may read or write memory anywhere.
     ///
     /// Includes LLVM's conservative answers for ordering and synchronization.
@@ -266,6 +289,7 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
                 LocationSize::precise(self.inst.module().data_layout().type_store_size(ty))
             });
         Some(MemoryLocation {
+            function: self.function,
             pointer: pointer.id(),
             size,
             alias_metadata: AliasMetadata::from_attachments(&self.inst.metadata()),

@@ -22,8 +22,9 @@ The implemented `LocationExtent::UpperBound` carries a fixed byte count.
 Canonicalization lives in `LocationSize`. The observed
 `MemoryLocation<'read, A, B>` needs no session stamp because the verified
 owner stays borrowed. The generic instruction projection uses `SpaceDyn`
-and retains the pointer's actual address space. Hypothetical locations and
-`AliasResult` remain sketches for the first AA provider.
+and retains the pointer's actual address space. `AliasResult` is available
+through the conservative AA query. Hypothetical locations remain a design
+sketch for the first consumer that needs them.
 
 The [instruction tests](../../crates/llvmkit-asmparser/tests/instruction_memory.rs)
 and [extent tests](../../crates/llvmkit-ir/tests/memory_location.rs) exercise
@@ -148,10 +149,10 @@ impl LocationSize {
 }
 
 pub enum AliasResult {
-    NoAlias,
-    MayAlias,
-    PartialAlias { offset: Option<RelativeByteOffset> },
-    MustAlias,
+    No,
+    May,
+    Partial { offset: Option<i32> },
+    Must,
 }
 
 pub struct MemoryLocation<A: AddrSpace, B: ModuleBrand> {
@@ -244,7 +245,7 @@ call attribute or metadata tag.
 | Dirty PatchBody | Its preservation floor is `CfgAnalyses`. Evict local AA/capture facts, clobber caches and MemorySSA. Invalidate module summaries transitively dependent on the changed body, including callers whose own IR did not change. |
 | Dirty ReshapeCfg | Floor is none before witnessed CFG repair. A repaired dominator tree does not repair dependent memory results. Clear memory results and graph summaries as for a body edit. |
 | RewriteModule | Invalidate MAM and propagate through `FunctionAnalysisManager::invalidate_module`. Layout, symbol resolution, attributes, tags, global initializers and declarations can affect otherwise untouched functions. |
-| Direct runner, failed pass or raw edit | `run_function_pass` takes FAM alone. A separately retained MAM cannot learn about that change from this call. A failing member may leave the manager with results and no final report. Expire the read session on those paths before another query can reuse a result. |
+| Direct runner, failed pass or raw edit | `run_function_pass` receives both managers through `Analyses` and clears bundled module summaries after a reported change or failure. Standalone retained managers still need a freshness contract before they can lend cached memory results. |
 | Nested function adaptor | `for_each_definition` intersects reports and preserves the proxy/function set after per-function invalidation. MAM invalidation occurs at the outer boundary. A later function inside the same adaptor must never consume a pre-edit outer summary. Initially disable outer-summary precision throughout a mutating descent. |
 
 **Query context.** Fix the function, optional instruction point, same-iteration versus possibly cross-iteration policy and allowed dominance evidence when creating the query. An optional capture-before boundary also distinguishes strictly before from inclusive. Full-query memoization must account for both pointers, extents, tags, provider order, context, capture policy and revision, or fix them for the batch lifetime. Canonicalizing a pair requires reversing a signed partial-overlap offset when looking it up in reverse order. Keep recursion budgets and provisional entries private. Never promote a result based on an unresolved recursive assumption to a batch-wide proof.
@@ -309,6 +310,31 @@ The adapter's plan type is independent of the read invocation lifetime. The driv
 **Poison and undef.** Model LLVM's distinction between unknown analysis information and IR nondeterminism. In `BasicAAResult::aliasCheck`, the literal undef test follows stripping casts and precedes the same-value test. In `IR/Constants.h`, `UndefValue::classof` includes `PoisonValue`. This is a specific access rule with defined-execution preconditions. It gives no general permission to turn a possibly poison pointer, or a value on an untaken path, into a harmless speculative dereference. `freeze` fixes a choice. Null validity depends on function and address space. Prefer a conservative result until the corresponding upstream guard and its value-tracking dependencies are ported.
 
 ## Implementation sequence and acceptance gates
+
+`AAResults::without_providers` exposes the uncached baseline from a verified
+function read. It accepts observed locations from that function and supports
+distinct address-space markers. Empty-chain alias queries return
+`AliasResult::May`, displayed as LLVM's `MayAlias`.
+The instruction overloads have the following behavior, derived from
+`llvm/lib/Analysis/AliasAnalysis.cpp::AAResults::getModRefInfo`.
+
+| Upstream dispatch | Empty-chain answer and Rust source |
+|---|---|
+| Anywhere call query | No provider supplies a memory-effects bound, so the aggregate is `ModRef`. The targeted call overload also starts at `ModRef` and the empty mask preserves it. |
+| `va_arg` | An empty chain cannot prove disjointness. Its mask is `ModRef`, as is the anywhere answer. Reuse the instruction classification. |
+| Load | Ordering stronger than unordered gives `ModRef`. Otherwise the empty chain cannot prove `NoAlias` and the load gives `Ref`. Volatility does not enter this overload. |
+| Store | The same ordering guard applies. The alias query cannot rule out overlap and the mask includes write, so the ordinary answer is `Mod`. |
+| Fence | The empty mask and the anywhere overload both return `ModRef`. |
+| Compare-exchange | Ordering stronger than monotonic returns `ModRef` immediately. Otherwise the empty alias chain cannot rule out overlap and the answer remains `ModRef`. |
+| Atomic RMW | Its ordering guard and empty-chain fallback give `ModRef`, as for compare-exchange. |
+| Call, callbr, invoke | The placement-specific call overload yields `ModRef` with an empty provider chain. |
+| Catch pad | The empty mask and the anywhere overload both return `ModRef`. |
+| Catch return | The empty mask and the anywhere overload both return `ModRef`. |
+| Other opcodes | The shared exhaustive classifier in `InstructionKindData::memory_mod_ref` supplies `NoModRef` for operations outside those memory families. |
+
+Instruction memory effects still expose effective call attributes and include
+volatility in their load/store predicates. Transformations must account for
+ordering and volatility independently of an AA answer.
 
 | Stage | Mandatory work and exit test | Precision or optimization that can wait |
 |---|---|---|

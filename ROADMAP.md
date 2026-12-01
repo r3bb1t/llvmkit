@@ -655,6 +655,10 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   exact, bounded, scalable and directional unknown extents. The call query
   uses effective attributes, including operand bundles and volatility.
 
+- **Conservative alias queries.** `AAResults::without_providers` borrows a
+  verified function and implements LLVM's empty-chain alias and instruction
+  ModRef behavior. The query checks that observations came from that function.
+
 - **Typed pass handlers.** Ordinary Rust parameters request function or
   module analyses. The shared runners support read-only, two-phase and
   iterative handlers. Read-only module handlers can select functions and
@@ -665,8 +669,8 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
 
 1. Port the remaining context-based passes. Establish memory-analysis
    dependencies across scopes and test invalidation after a callee edit.
-2. Port BasicAA, CaptureTracking and metadata providers in tested slices.
-   Add the alias query and its `AliasResult` at the first provider boundary.
+2. Port the `aa-eval` consumer and add BasicAA, CaptureTracking and metadata
+   providers in tested slices.
 3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
 4. Build and verify MemorySSA from function AA, CFG and dominance. Start with recomputation. An updater and MemoryDependenceAnalysis are separate, consumer-driven additions.
 5. Track PostDominatorTree independently for ADCE and control-dependence consumers.

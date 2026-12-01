@@ -1,0 +1,13 @@
+error[E0505]: cannot move out of `owner` because it is borrowed
+  --> tests/compile_fail/alias_results_across_unverify.rs:11:21
+   |
+ 6 |     owner: Module<DynBrand, Verified>,
+   |     ----- binding `owner` declared here
+...
+ 9 |     let read = owner.verified_read();
+   |                ----- borrow of `owner` occurs here
+10 |     let query = AAResults::without_providers(&read, function)?;
+11 |     let _editable = owner.unverify();
+   |                     ^^^^^ move out of `owner` occurs here
+12 |     let _query = query;
+   |                  ----- borrow later used here

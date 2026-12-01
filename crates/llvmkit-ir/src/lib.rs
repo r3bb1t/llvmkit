@@ -55,6 +55,7 @@
 //! pipeline-*execution* engine (running a parsed pipeline) are ahead.
 
 pub mod addr_space;
+pub mod alias_analysis;
 pub mod align;
 pub mod analysis;
 pub mod ap_float;
@@ -444,6 +445,7 @@ pub use value_id::{
 };
 pub use worklist::Worklist;
 
+pub use alias_analysis::{AAResults, AliasResult};
 pub use align::{Align, MaybeAlign};
 pub use float_kind::{
     Bfloat, FloatDyn, FloatKind, FloatWiderThan, Fp128, Half, IntoConstantFloat, IntoFloatValue,

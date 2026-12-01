@@ -1,7 +1,7 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    DynBrand, InstructionView, IrError, LocationExtent, MetadataAttachmentKind, Module, ReadOnly,
-    TypeSize, Verified,
+    AAResults, AliasResult, BlockError, DynBrand, InstructionView, IrError, LocationExtent,
+    MetadataAttachmentKind, ModRefInfo, Module, ReadOnly, TypeSize, Verified,
 };
 
 fn verified(source: &str) -> Module<DynBrand, Verified> {
@@ -213,14 +213,7 @@ attributes #1 = { memory(read) }
     );
 }
 
-/// llvmkit-specific check of `llvm/lib/IR/Instruction.cpp::Instruction::mayReadFromMemory`
-/// and `Instruction::mayWriteToMemory`.
-#[test]
-fn instruction_effects_match_llvm() {
-    use llvmkit_ir::{ModRefInfo, instr_types::Opcode};
-
-    let module = verified(
-        r#"
+const INSTRUCTION_EFFECTS: &str = r#"
 declare void @callee() memory(read)
 declare i32 @personality(...)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg) memory(argmem: readwrite)
@@ -263,8 +256,15 @@ next:
 indirect:
   ret void
 }
-"#,
-    );
+"#;
+
+/// llvmkit-specific check of `llvm/lib/IR/Instruction.cpp::Instruction::mayReadFromMemory`
+/// and `Instruction::mayWriteToMemory`.
+#[test]
+fn instruction_effects_match_llvm() {
+    use llvmkit_ir::instr_types::Opcode;
+
+    let module = verified(INSTRUCTION_EFFECTS);
     use ModRefInfo::{Mod, ModRef, NoModRef, Ref};
     use Opcode::{
         Add, AtomicCmpXchg, AtomicRmw, Call, CallBr, CatchPad, CatchReturn, CatchSwitch, Fence,
@@ -308,4 +308,123 @@ indirect:
             (Ret, NoModRef, false),
         ],
     );
+}
+
+/// llvmkit-specific check of LLVM's empty AA chain, derived from
+/// `llvm/lib/Analysis/AliasAnalysis.cpp::AAResults::{alias,getModRefInfo}`.
+#[test]
+fn empty_aa_chain_dispatches_instruction_mod_ref() {
+    use ModRefInfo::{Mod, ModRef, NoModRef, Ref};
+
+    let module = verified(INSTRUCTION_EFFECTS);
+    let read = module.verified_read();
+    let mut definitions = module
+        .as_view()
+        .functions()
+        .filter(|function| function.entry_block().is_some());
+
+    for expected in [
+        &[
+            Ref, Ref, ModRef, Ref, Mod, Mod, ModRef, Mod, ModRef, ModRef, ModRef, ModRef, NoModRef,
+            ModRef, NoModRef,
+        ][..],
+        &[ModRef, NoModRef, ModRef, ModRef, NoModRef],
+        &[ModRef, NoModRef, NoModRef],
+    ] {
+        let function = definitions.next().unwrap();
+        let query = AAResults::without_providers(&read, function.id()).unwrap();
+        let accesses: Vec<_> = function
+            .basic_blocks()
+            .flat_map(|block| block.instructions())
+            .map(|instruction| read.memory_instruction(instruction).unwrap())
+            .collect();
+        assert_eq!(
+            accesses
+                .iter()
+                .map(|instruction| query.mod_ref(instruction).unwrap())
+                .collect::<Vec<_>>(),
+            expected,
+        );
+        if let Some(location) = accesses
+            .iter()
+            .find_map(|instruction| instruction.single_access_location())
+        {
+            assert_eq!(query.alias(&location, &location).unwrap(), AliasResult::May);
+            assert_eq!(
+                accesses
+                    .iter()
+                    .map(|instruction| query.mod_ref_at(instruction, &location).unwrap())
+                    .collect::<Vec<_>>(),
+                expected,
+            );
+        }
+    }
+    assert!(definitions.next().is_none());
+}
+
+/// llvmkit-specific scope check for `llvm/include/llvm/Analysis/BasicAliasAnalysis.h::BasicAAResult`.
+#[test]
+fn aa_queries_reject_other_functions_and_same_brand_modules() {
+    let source = "
+@shared = global i32 0
+
+define void @first() {
+  store i32 1, ptr @shared
+  ret void
+}
+
+define void @second() {
+  store i32 2, ptr @shared
+  ret void
+}
+";
+    let module = verified(source);
+    let other = verified(source);
+    let read = module.verified_read();
+    let function = module.as_view().functions().next().unwrap();
+    let query = AAResults::without_providers(&read, function.id()).unwrap();
+    let foreign = other.as_view().functions().next().unwrap();
+    assert!(matches!(
+        AAResults::without_providers(&read, foreign.id()),
+        Err(IrError::ForeignValueId)
+    ));
+
+    let own = read
+        .memory_instruction(instructions(&module).next().unwrap())
+        .unwrap();
+    let local = own.single_access_location().unwrap();
+    let sibling = module.as_view().functions().nth(1).unwrap();
+    let sibling_store = sibling
+        .entry_block()
+        .unwrap()
+        .instructions()
+        .next()
+        .unwrap();
+    let sibling_access = read.memory_instruction(sibling_store).unwrap();
+    let sibling_location = sibling_access.single_access_location().unwrap();
+    assert!(matches!(
+        query.mod_ref(&sibling_access),
+        Err(IrError::Block(BlockError::BlockNotInFunction))
+    ));
+    assert!(matches!(
+        query.mod_ref_at(&own, &sibling_location),
+        Err(IrError::Block(BlockError::BlockNotInFunction))
+    ));
+    assert!(matches!(
+        query.alias(&local, &sibling_location),
+        Err(IrError::Block(BlockError::BlockNotInFunction))
+    ));
+
+    let foreign_access = other
+        .memory_instruction(instructions(&other).next().unwrap())
+        .unwrap();
+    let foreign_location = foreign_access.single_access_location().unwrap();
+    assert!(matches!(
+        query.mod_ref(&foreign_access),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        query.alias(&local, &foreign_location),
+        Err(IrError::ForeignValueId)
+    ));
 }

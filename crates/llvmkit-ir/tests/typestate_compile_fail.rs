@@ -382,6 +382,7 @@ fn memory_read_compile_fail() {
     t.compile_fail("tests/compile_fail/memory_instruction_wrong_brand.rs");
     t.compile_fail("tests/compile_fail/memory_instruction_unverified.rs");
     t.compile_fail("tests/compile_fail/memory_location_across_unverify.rs");
+    t.compile_fail("tests/compile_fail/alias_results_across_unverify.rs");
 }
 
 /// llvmkit-specific pass input scope and lifetime checks anchored at
