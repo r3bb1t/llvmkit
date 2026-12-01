@@ -32,6 +32,7 @@ use crate::attributes::{AttrIndex, AttrKind};
 use crate::capability::{Capability, Mutable};
 use crate::constant::{
     Constant, ConstantData, ConstantExprData, ConstantExprFlags, ConstantExprOpcode,
+    is_undef_or_poison,
 };
 use crate::constant_fold::global_is_interposable;
 use crate::constant_folding::accumulate_constant_offset;
@@ -46,7 +47,7 @@ use crate::module::{ModuleBrand, ModuleRef};
 use crate::r#type::{Type, TypeKind};
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_tracking::{returned_arg_operand, value_from_slot};
-use crate::{ApInt, Branded};
+use crate::{ApInt, Branded, ValueId};
 use std::collections::HashSet;
 
 /// How many layers [`underlying_object`] peels before giving up.
@@ -406,6 +407,49 @@ pub(crate) fn strip_and_accumulate_constant_offsets<'ctx, B: ModuleBrand + 'ctx,
             return (current, offset);
         }
     }
+}
+
+/// Constant-only portion of `BasicAAResult::DecomposeGEPExpression`.
+pub(crate) struct ConstantGep<B: ModuleBrand> {
+    pub(crate) base: ValueId<B>,
+    pub(crate) offset: ApInt,
+}
+
+/// Peel scalar GEPs and bitcasts in a single address space. A failed
+/// decomposition has no offset proof, including when a walk hits its limit.
+pub(crate) fn decompose_constant_gep<B: ModuleBrand, C: Capability>(
+    value: Value<'_, B, C>,
+    address_space: AddressSpace,
+    data_layout: &DataLayout,
+) -> Option<ConstantGep<B>> {
+    let index_bits = data_layout.index_size_in_bits(address_space);
+    let mut offset = ApInt::zero(index_bits);
+    let mut current = value;
+    for _ in 0..MAX_LOOKUP_SEARCH_DEPTH {
+        let TypeKind::Pointer { addr_space } = global_value_type(current).kind() else {
+            return None;
+        };
+        if addr_space != address_space {
+            return None;
+        }
+        current = global_value_or_self(current);
+        if let Some(gep) = GepOperator::of(current) {
+            let displacement = gep.accumulate_constant_offset(index_bits, data_layout)?;
+            offset = offset.wrapping_add(&displacement);
+            current = gep.pointer_operand;
+        } else if operator_opcode(current) == Some(Opcode::BitCast) {
+            current = operator_operand(current, 0)?;
+        } else {
+            if Constant::try_from(current).is_ok_and(is_undef_or_poison) {
+                return None;
+            }
+            return Some(ConstantGep {
+                base: current.id(),
+                offset,
+            });
+        }
+    }
+    None
 }
 
 /// `p` and `off` of `value`, when it is `inttoptr (add (ptrtoint p), off)` and

@@ -1,4 +1,5 @@
 use llvmkit_asmparser::parse_dynamic;
+use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
     AAResults, AliasResult, Analyses, BlockError, DynBrand, FunctionView, InstructionView, IrError,
     IrResult, LocationExtent, MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly,
@@ -471,8 +472,8 @@ fn basic_aa_strips_zero_index_geps() {
     assert_eq!(alias.alias(first, second).unwrap(), AliasResult::Must);
 }
 
-/// Subset of `llvm/test/Analysis/BasicAA/phi-aa.ll::single_arg_phi`. Mirrors
-/// its same-address checks. The nonzero offset remains conservative.
+/// Mirrors the pointer-pair checks in
+/// `llvm/test/Analysis/BasicAA/phi-aa.ll::single_arg_phi`.
 #[test]
 fn basic_aa_strips_single_incoming_phis() {
     let module = verified(include_str!("fixtures/upstream/BasicAA/single-arg-phi.ll"));
@@ -489,12 +490,132 @@ fn basic_aa_strips_single_incoming_phis() {
     let [pointer, next, pointer_phi, next_phi] = locations.as_slice() else {
         panic!("the fixture has a load for each original and each forwarded pointer");
     };
-    assert_eq!(alias.alias(pointer, next).unwrap(), AliasResult::May);
+    assert_eq!(alias.alias(pointer, next).unwrap(), AliasResult::No);
     assert_eq!(
         alias.alias(pointer, pointer_phi).unwrap(),
         AliasResult::Must
     );
     assert_eq!(alias.alias(next, next_phi).unwrap(), AliasResult::Must);
+    let first_load = instructions(&module)
+        .find(|instruction| instruction.opcode() == Opcode::Load)
+        .unwrap();
+    let first_load = read.memory_instruction(first_load).unwrap();
+    assert_eq!(
+        alias.mod_ref_at(&first_load, next).unwrap(),
+        ModRefInfo::NoModRef
+    );
+}
+
+/// Ports `llvm/unittests/Analysis/AliasAnalysisTest.cpp::PartialAliasOffsetSign`.
+#[test]
+fn basic_aa_partial_alias_offset_reverses() {
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/partial-alias-offset-sign.ll"
+    ));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations = single_accesses(&read, function);
+    let [base, interior] = locations.as_slice() else {
+        panic!("the fixture has one load at each starting offset");
+    };
+    assert_eq!(
+        alias.alias(base, interior).unwrap(),
+        AliasResult::Partial { offset: Some(1) }
+    );
+    assert_eq!(
+        alias.alias(interior, base).unwrap(),
+        AliasResult::Partial { offset: Some(-1) }
+    );
+}
+
+/// Mirrors `llvm/test/Analysis/BasicAA/index-size.ll::mustalias_due_to_index_size`.
+#[test]
+fn basic_aa_uses_pointer_index_size() {
+    let module = verified(include_str!("fixtures/upstream/BasicAA/index-size.ll"));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations = single_accesses(&read, function);
+    let [base, wrapped, zero] = locations.as_slice() else {
+        panic!("the fixture accesses the base and two modularly equal offsets");
+    };
+    assert_eq!(alias.alias(wrapped, base).unwrap(), AliasResult::Must);
+    assert_eq!(alias.alias(zero, base).unwrap(), AliasResult::Must);
+    assert_eq!(alias.alias(zero, wrapped).unwrap(), AliasResult::Must);
+    let function = function.id();
+    parse_function_pass_pipeline("aa-eval")
+        .unwrap()
+        .run(module, function, &mut Analyses::new())
+        .unwrap();
+}
+
+/// Mirrors `llvm/test/Analysis/BasicAA/gep-modulo.ll::may_overflow_mul_add_i8`.
+#[test]
+fn basic_aa_distinguishes_constant_and_unknown_offsets() {
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/constant-and-variable-offset.ll"
+    ));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations = single_accesses(&read, function);
+    let [base, variable, constant] = locations.as_slice() else {
+        panic!("the fixture accesses the base, a variable index, and a constant index");
+    };
+    assert_eq!(alias.alias(variable, base).unwrap(), AliasResult::May);
+    assert_eq!(
+        alias.alias(constant, base).unwrap(),
+        AliasResult::Partial { offset: Some(-6) }
+    );
+    assert_eq!(alias.alias(constant, variable).unwrap(), AliasResult::May);
+}
+
+/// llvmkit-specific regression for saturated layouts (D42) in
+/// `llvm/lib/Analysis/BasicAliasAnalysis.cpp::BasicAAResult::DecomposeGEPExpression`.
+#[test]
+fn basic_aa_declines_a_saturated_gep_stride() {
+    let module = verified(
+        "define void @f(ptr %base) {
+          load i8, ptr %base
+          %offset = getelementptr [9223372036854775808 x i32], ptr %base, i64 1
+          load i8, ptr %offset
+          ret void
+        }",
+    );
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations = single_accesses(&read, function);
+    let [base, offset] = locations.as_slice() else {
+        panic!("the fixture loads through the base and the oversized stride");
+    };
+    assert_eq!(alias.alias(base, offset).unwrap(), AliasResult::May);
+}
+
+/// Mirrors `llvm/test/Analysis/BasicAA/smaller-index-size-overflow.ll::test`.
+#[test]
+fn basic_aa_keeps_modular_overlap_without_containment() {
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/smaller-index-size-overflow.ll"
+    ));
+    let function = module.as_view().functions().next().unwrap().id();
+    let read = module.verified_read();
+    let alias = AAResults::with_basic_aa(&read, function).unwrap();
+    let locations = single_accesses(&read, read.module().functions().next().unwrap());
+    let [first, second] = locations.as_slice() else {
+        panic!("the fixture accesses two overlapping ranges");
+    };
+    assert_eq!(
+        alias.alias(first, second).unwrap(),
+        AliasResult::Partial { offset: None }
+    );
+    let report = evaluate_aliases(alias).unwrap();
+    assert_eq!(report.alias_count(AliasResult::Partial { offset: None }), 1);
+    let mut pipeline = parse_function_pass_pipeline("aa-eval").unwrap();
+    pipeline
+        .run(module, function, &mut Analyses::new())
+        .unwrap();
 }
 
 /// Subset of `llvm/test/Analysis/BasicAA/noalias-param.ll` checking the

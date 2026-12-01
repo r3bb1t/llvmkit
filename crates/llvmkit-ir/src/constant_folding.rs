@@ -2557,8 +2557,8 @@ pub(crate) fn accumulate_constant_offset<'ctx, B: ModuleBrand + 'ctx, C: Capabil
             // (D43), and so no offset to add.
             let field_offset = dl
                 .struct_layout_of(erase_type(struct_ty))?
-                .element_offset(field)
-                .fixed_value()?;
+                .element_offset(field);
+            let field_offset = fixed_gep_layout_quantity(field_offset)?;
             offset = offset.wrapping_add(&ApInt::from_words(index_bits, &[field_offset]));
             continue;
         }
@@ -2571,7 +2571,7 @@ pub(crate) fn accumulate_constant_offset<'ctx, B: ModuleBrand + 'ctx, C: Capabil
         // an unsized element is a second guard for the same answer.
         // `a_gep_over_an_unsized_struct_with_a_layout_accumulates_no_offset`
         // in `tests/value_tracking.rs` pins that answer.
-        let stride = step.sequential_element_stride(dl)?.fixed_value()?;
+        let stride = fixed_gep_layout_quantity(step.sequential_element_stride(dl)?)?;
         offset = offset.wrapping_add(&scaled_offset(
             &index.sext_or_trunc(index_bits),
             stride,
@@ -2579,6 +2579,12 @@ pub(crate) fn accumulate_constant_offset<'ctx, B: ModuleBrand + 'ctx, C: Capabil
         ));
     }
     Some(offset)
+}
+
+fn fixed_gep_layout_quantity(size: TypeSize) -> Option<u64> {
+    // DataLayout saturates oversized quantities (D42). Reducing this bound
+    // modulo the pointer index width would manufacture a constant offset.
+    size.fixed_value().filter(|bytes| *bytes != u64::MAX)
 }
 
 /// The index `id` names, at its own width, when it is a `ConstantInt`.

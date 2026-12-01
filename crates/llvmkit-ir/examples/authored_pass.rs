@@ -1,8 +1,8 @@
 //! End-to-end demo of typed function and module handlers.
 //!
 //! Function parameters request dominators and alias analysis. The handler
-//! prints `NoAlias` for stores to separate allocations and `MustAlias` for a
-//! store followed by a load from the same allocation. The module handler
+//! prints `NoAlias` for stores to adjacent elements of one allocation and
+//! `MustAlias` for a store followed by a load at the same address. The module handler
 //! inspects the module before it receives a rewrite capability.
 //!
 //! Run with:
@@ -69,8 +69,10 @@ fn main() -> IrResult<()> {
     let function = context.add_typed_function::<i32, (), _>("f", Linkage::External)?;
     let entry = context.view(function).append_basic_block(context, "entry");
     let builder = IrBuilder::at_end(&mut layout, entry)?;
-    let first = builder.alloca(context.i32_type(), "first")?;
-    let second = builder.alloca(context.i32_type(), "second")?;
+    let array_type = context.array_type_n::<i32, 2>();
+    let first = builder.alloca(array_type, "slots")?;
+    let index = context.i32_type().const_int(1_u32).as_dyn();
+    let second = builder.inbounds_gep(context.i32_type(), first, [index], "second")?;
     builder.store(context.i32_type().const_int(1_u32), first)?;
     builder.store(context.i32_type().const_int(2_u32), second)?;
     let value = builder.int_load::<i32, _, _>(second, "value")?;

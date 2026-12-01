@@ -666,6 +666,11 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   function-local objects. Location-specific ModRef uses those proofs where
   the instruction's ordering permits.
 
+- **Constant GEP ranges.** BasicAA can compare exact fixed-size accesses
+  with constant offsets from a shared base. It uses DataLayout's pointer
+  index width and can distinguish adjacent, identical-start, and overlapping
+  ranges.
+
 - **Typed pass handlers.** Ordinary Rust parameters request function or
   module analyses. The shared runners support read-only, two-phase and
   iterative handlers. Read-only module handlers can select functions and

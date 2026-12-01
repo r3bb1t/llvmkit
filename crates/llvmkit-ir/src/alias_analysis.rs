@@ -156,7 +156,8 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
     /// accesses disjoint, handle undef or poison, and recognize the same
     /// address after stripping pointer casts and zero offsets. It also checks
     /// null validity, distinct identified objects, and arguments against
-    /// identified function-local objects. Unproven pairs return
+    /// identified function-local objects. Constant GEP chains with one base
+    /// can distinguish fixed byte ranges. Unproven pairs return
     /// [`AliasResult::May`]. Location-dependent call queries remain conservative.
     ///
     /// Returns [`IrError::ForeignValueId`] for a function ID from another module.

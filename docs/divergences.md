@@ -1376,6 +1376,14 @@ saturated value already cannot be mistaken for a real size.
 
 **Fix:** none owed; saturation is the hardening.
 
+Constant GEP offset accumulation declines a saturated struct offset or stride.
+Reducing the saturated value modulo the pointer index width could produce a
+small but incorrect byte offset. The BasicAA regression
+`basic_aa_declines_a_saturated_gep_stride` pins `MayAlias`.
+`opt -aa-pipeline=basic-aa -passes=aa-eval -print-all-alias-modref-info -disable-output`
+on the regression's IR reports `MustAlias` at LLVM tag `llvmorg-22.1.4`,
+where the oversized stride wraps to zero.
+
 **Guarded by:**
 `crates/llvmkit-asmparser/tests/resource_bounds.rs::a_struct_shared_sixty_four_levels_deep_parses_verifies_and_prints`,
 which asserts the `u64::MAX` alloc and store sizes of a `4 * 2^64`-byte struct, and

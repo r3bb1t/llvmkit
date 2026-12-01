@@ -350,7 +350,8 @@ rules are computed on demand from the verified function. They use the initial
 | Underlying objects and null validity | The shared bounded `underlying_object` walk supplies the base values. A null base proves `NoAlias` only in the default address space with `null_pointer_is_valid` absent. This follows the earlier equality check. |
 | Distinct identified objects | Allocations, global values other than aliases, noalias call results, and noalias or byval parameters supply object identity. A parameter or a value extracted directly from one also cannot alias a different identified function-local object. A failed walk or unclassified base supplies no disjointness proof. |
 | Capture, object sizes, and separate-storage assumptions | These refinements remain open. Each needs its own equivalence and near-miss tests. |
-| Directional size canonicalization, recursive cache, GEP, PHI and select reasoning | The current slice leaves `MayAlias`. No recursive or cross-iteration queries are exposed. |
+| Constant GEPs rooted at the same value | The fixed-extent slice of `BasicAAResult::aliasGEP` uses `GepOperator::accumulate_constant_offset` and subtracts at the address space's index width. It checks modular separation in both directions. Equal offsets give `MustAlias`. Overlap can carry a signed offset when the later range is contained and both signs are representable. |
+| Directional size canonicalization, recursive cache, other GEP, PHI and select reasoning | These remain open. The constant path declines symbolic or scalable offsets, saturated strides or field offsets, unknown extents, cross-space walks, unstable pointer representations or external state, exhausted depth, and overlap on layouts where the index width differs from the pointer width. |
 
 Targeted load, store, va_arg, compare-exchange and atomic RMW queries can use
 a proven `NoAlias` when their upstream ordering guards permit. The AA
