@@ -1,6 +1,6 @@
 //! End-to-end demo of typed function and module handlers.
 //!
-//! Function parameters request dominators and a verified read. The handler
+//! Function parameters request dominators and alias analysis. The handler
 //! prints `NoAlias` for stores to separate allocations and `MustAlias` for a
 //! store followed by a load from the same allocation. The module handler
 //! inspects the module before it receives a rewrite capability.
@@ -13,23 +13,22 @@
 
 use llvmkit_ir::{
     AAResults, Analyses, Dominators, FunctionView, IrBuilder, IrResult, Linkage, ModuleBrand,
-    ModuleEditor, ModuleView, VerifiedRead, inspect_function, inspect_then_rewrite, module_new,
+    ModuleEditor, ModuleView, inspect_function, inspect_then_rewrite, module_new,
     run_function_pass, run_module_pass,
 };
 
 fn report_memory<'read, B: ModuleBrand>(
     function: FunctionView<'read, B>,
     dominators: Dominators<'read, B>,
-    read: VerifiedRead<'read, B>,
+    alias: AAResults<'read, B>,
 ) -> IrResult<()> {
-    let alias = AAResults::with_basic_aa(&read, function.id())?;
     let mut previous = None;
     for block in function.basic_blocks() {
         if !dominators.result().is_reachable_from_entry(block) {
             continue;
         }
         for instruction in block.instructions() {
-            let memory = read.memory_instruction(instruction)?;
+            let memory = alias.memory_instruction(instruction)?;
             if let Some(location) = memory.single_access_location() {
                 let effects = alias.mod_ref(&memory)?;
                 println!(

@@ -1515,16 +1515,16 @@ and `crates/llvmkit-asmparser/tests/resource_bounds.rs::a_shared_struct_over_an_
 refuse three kinds of text that upstream accepts:
 
 - **A pass llvmkit does not port.** The registry is the closed enums `RegisteredModulePass`
-  (`no-op-module`) and `RegisteredFunctionPass` (`dce`, `instsimplify`, `no-op-function`).
-  Any other name, such as `sroa` or `instcombine`, is refused with the message upstream gives a
+  and `RegisteredFunctionPass`. A name outside the registry, such as `sroa` or
+  `instcombine`, is refused with the message upstream gives a
   name it does not register, which depends on where the name stands:
   - first in a module pipeline: "unknown pass name" (`opt -passes=instcombine` gets "unknown
     pass name 'instcombine'");
   - first in a function pipeline: "unknown function pass '…' in pipeline '…'";
   - later in a pipeline: "unknown module pass" or "unknown function pass".
 
-  The analysis pseudo-passes `require<…>` / `invalidate<…>` are refused the same way, since
-  llvmkit's analyses carry no registry names.
+  Analysis pseudo-passes such as `require<…>` and `invalidate<…>` resolve only
+  when the specific spelling is registered, as with `require<domtree>`.
 - **A pass manager of a layer llvmkit does not model.** `cgscc(…)`, `coro-cond(…)`, `loop(…)`,
   `loop-mssa(…)` and `machine-function(…)` are refused with
   `IrError::UnmodeledPassManager`, which names the manager. `coro-cond` parses its inner module
@@ -1550,11 +1550,10 @@ refuse three kinds of text that upstream accepts:
   recurse once per level, so deep enough text exhausts its stack. llvmkit's resolution, run,
   outline and drop recurse the same way.
 
-Nothing that resolves runs differently from upstream: the nested managers, the
-module-to-function adaptor (with `eager-inv`, and `no-rerun` refused with upstream's message)
-and their invalidation port `PassManager::run` and `ModuleToFunctionPassAdaptor::run`. The one
-thing they do not do is fire the pass-instrumentation callbacks, which llvmkit does not wire
-yet (`docs/future-work.md`).
+The nested managers, the module-to-function adaptor (including `eager-inv`,
+with `no-rerun` refused as upstream does), and their invalidation follow
+`PassManager::run` and `ModuleToFunctionPassAdaptor::run`. See D45 for
+the evaluator's reporting behavior.
 
 **Why:** a pass that is not ported cannot be run, and a substitute would be a different pass
 under upstream's name. Refusing with upstream's message keeps every resolved pipeline
@@ -1567,6 +1566,28 @@ the registry.
 `test/Other/pass-pipeline-parsing.ll` (its CGSCC and loop runs are this entry), and its
 `unmodeled_managers_and_unknown_names_are_refused` and
 `nesting_is_bounded_in_text_and_in_composition`.
+
+### D45 — Textual aa-eval reports per function
+
+**Severity:** report output. LLVM's `AAEvaluator::~AAEvaluator`
+(`llvm/lib/Analysis/AliasAnalysisEvaluator.cpp`) combines counts over the
+functions visited by a pass instance and prints on teardown.
+llvmkit's `alias_evaluator` in `pass_handler.rs` returns the outcome of
+writing each function's report during its read phase. It uses the default
+query set. Rust callers can opt into decorated pairs through
+`evaluate_aliases_with_metadata`. LLVM's per-query print flags have no
+textual pipeline equivalent here.
+
+**Why:** the handler has an explicit, fallible run for each function.
+Reporting on destruction would hide write failures from the pipeline caller.
+
+**Fix:** expose pipeline-level report finalization with fallible output when
+a consumer needs aggregated reports. Preserve the same function query path
+for aggregate counts and optional detailed output.
+
+**Guarded by:** `evaluator_reports_upstream_pointer_pair_counts` exercises
+the typed and textual paths on LLVM's single-function
+`test/Analysis/BasicAA/2007-08-01-NoAliasAndGEP.ll`.
 
 ---
 

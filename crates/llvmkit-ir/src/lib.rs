@@ -56,6 +56,7 @@
 
 pub mod addr_space;
 pub mod alias_analysis;
+pub mod alias_analysis_evaluator;
 pub mod align;
 pub mod analysis;
 pub mod ap_float;
@@ -374,7 +375,7 @@ pub use pass_context::{
 };
 pub use pass_handler::{
     BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
-    ModulePhases, inspect_function, inspect_module, inspect_module_with_functions,
+    ModulePhases, alias_evaluator, inspect_function, inspect_module, inspect_module_with_functions,
     inspect_then_patch, inspect_then_reshape, inspect_then_rewrite, iterative_function,
     iterative_module, iterative_patch, no_op_function, no_op_module, require_dominator_tree,
 };
@@ -446,7 +447,10 @@ pub use value_id::{
 };
 pub use worklist::Worklist;
 
-pub use alias_analysis::{AAResults, AliasResult};
+pub use alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};
+pub use alias_analysis_evaluator::{
+    AliasEvaluation, evaluate_aliases, evaluate_aliases_with_metadata,
+};
 pub use align::{Align, MaybeAlign};
 pub use float_kind::{
     Bfloat, FloatDyn, FloatKind, FloatWiderThan, Fp128, Half, IntoConstantFloat, IntoFloatValue,

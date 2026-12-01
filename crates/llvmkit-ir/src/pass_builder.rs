@@ -27,11 +27,11 @@ use super::dce::dce;
 use super::error::{IrError, IrResult};
 use super::inst_simplify::InstSimplifyPass;
 use super::module::ModuleBrand;
-use super::pass_handler::{no_op_function, no_op_module, require_dominator_tree};
+use super::pass_handler::{alias_evaluator, no_op_function, no_op_module, require_dominator_tree};
 use super::pass_manager::{DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation};
 use super::pass_pipeline::{
-    DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE, PassName,
-    PassPipelineElement, REQUIRE_DOMTREE, parse_pass_pipeline_text,
+    AA_EVAL, DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE,
+    PassName, PassPipelineElement, REQUIRE_DOMTREE, parse_pass_pipeline_text,
 };
 
 /// The text of a name table's spelling: a pass name, or a plain string.
@@ -126,6 +126,8 @@ name_table! {
     /// of upstream's `PassRegistry.def` that llvmkit ports, in that file's
     /// order.
     pub enum RegisteredFunctionPass {
+        /// `aa-eval`: [`alias_evaluator`].
+        AliasEvaluator => AA_EVAL,
         /// `dce`: [`dce`].
         Dce => DCE,
         /// `instsimplify`: [`InstSimplifyPass`].
@@ -146,6 +148,7 @@ impl RegisteredFunctionPass {
         pipeline: &mut DynFunctionPipeline<'ctx, B>,
     ) {
         match self {
+            Self::AliasEvaluator => pipeline.push(alias_evaluator::<B>()),
             Self::Dce => pipeline.push(dce::<B>()),
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
             Self::NoOp => pipeline.push(no_op_function::<B>()),

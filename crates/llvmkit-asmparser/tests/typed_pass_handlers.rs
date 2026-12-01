@@ -4,14 +4,15 @@ use std::rc::Rc;
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, BlockError, BodyEditor, CfgEditor, DominatorTreeAnalysis, Dominators, Dyn, DynBrand,
-    FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView, Inspect, IrError, IrResult,
-    ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput, ModuleAnalysisManager,
-    ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView, PassInstrumentationCallbacks,
-    PatchBody, ValueId, Verified, VerifiedRead, function_pipeline, inspect_function,
-    inspect_module, inspect_module_with_functions, inspect_then_patch, inspect_then_reshape,
-    inspect_then_rewrite, iterative_function, iterative_module, iterative_patch, module_pipeline,
-    parse_function_pass_pipeline, require_dominator_tree, run_function_pass, run_module_pass,
+    AAResults, AliasResult, Analyses, BlockError, BodyEditor, CfgEditor, DominatorTreeAnalysis,
+    Dominators, Dyn, DynBrand, FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView,
+    Inspect, IrError, IrResult, ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput,
+    ModuleAnalysisManager, ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView,
+    PassInstrumentationCallbacks, PatchBody, ValueId, Verified, VerifiedRead, function_pipeline,
+    inspect_function, inspect_module, inspect_module_with_functions, inspect_then_patch,
+    inspect_then_reshape, inspect_then_rewrite, iterative_function, iterative_module,
+    iterative_patch, module_pipeline, parse_function_pass_pipeline, require_dominator_tree,
+    run_function_pass, run_module_pass,
 };
 
 const SOURCE: &str = "define i32 @f(i32 %x) { entry: %dead = add i32 %x, 1\n ret i32 %x\n }";
@@ -239,6 +240,66 @@ fn iterative_body_edits_preserve_cfg_analyses() -> IrResult<()> {
     let output = pipeline.run(module, function, &mut analyses)?;
     assert_eq!(count.get(), 1);
     output.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific AA freshness check for
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate`.
+#[test]
+fn typed_alias_analysis_refreshes_after_a_pointer_operand_edit() -> IrResult<()> {
+    fn query(
+        function: FunctionView<'_, DynBrand>,
+        alias: AAResults<'_, DynBrand>,
+        _: Dominators<'_, DynBrand>,
+    ) -> IrResult<AliasResult> {
+        let accesses = function
+            .entry_block()
+            .unwrap()
+            .instructions()
+            .filter_map(|instruction| {
+                alias
+                    .memory_instruction(instruction)
+                    .unwrap()
+                    .single_access_location()
+            })
+            .collect::<Vec<_>>();
+        let [store, load] = accesses.as_slice() else {
+            panic!("the fixture contains one store and one load");
+        };
+        alias.alias(store, load)
+    }
+
+    let module = parse_dynamic(
+        "define i8 @f() {
+          %first = alloca i8
+          %second = alloca i8
+          store i8 1, ptr %first
+          %loaded = load i8, ptr %second
+          ret i8 %loaded
+        }",
+    )
+    .unwrap()
+    .verify()?;
+    let function = module.as_view().functions().next().unwrap().id();
+    let mut analyses = Analyses::new();
+    let count = count_analyses(&mut analyses);
+    let pass = iterative_patch(
+        move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| -> IrResult<()> {
+            assert_eq!(phases.read(query)??, AliasResult::No);
+            assert_eq!(phases.read(query)??, AliasResult::No);
+            assert_eq!(count.get(), 2);
+            phases.edit(|editor| {
+                let mut instructions = editor.body_instructions();
+                let first = instructions.next().unwrap();
+                let second = instructions.next().unwrap();
+                editor.replace_all_uses(&first.as_view(), second.to_erased())
+            })?;
+            assert_eq!(phases.read(query)??, AliasResult::Must);
+            assert_eq!(count.get(), 3, "AA reruns while dominators are preserved");
+            Ok(())
+        },
+    );
+    run_function_pass(pass, module, function, &mut analyses)?.verify()?;
     Ok(())
 }
 

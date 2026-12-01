@@ -346,7 +346,13 @@ fn the_registry_resolves_every_name_it_lists() {
         .collect();
     assert_eq!(
         function_names,
-        ["dce", "instsimplify", "no-op-function", "require<domtree>"]
+        [
+            "aa-eval",
+            "dce",
+            "instsimplify",
+            "no-op-function",
+            "require<domtree>"
+        ]
     );
     for pass in RegisteredModulePass::all() {
         assert_eq!(

@@ -1,8 +1,9 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    AAResults, AliasResult, BlockError, DynBrand, FunctionView, InstructionView, IrError,
-    LocationExtent, MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly, SpaceDyn,
-    TypeSize, Verified, VerifiedRead,
+    AAResults, AliasResult, Analyses, BlockError, DynBrand, FunctionView, InstructionView, IrError,
+    IrResult, LocationExtent, MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly,
+    SpaceDyn, TypeSize, Verified, VerifiedRead, evaluate_aliases, evaluate_aliases_with_metadata,
+    inspect_function, parse_function_pass_pipeline, run_function_pass,
 };
 
 fn verified(source: &str) -> Module<DynBrand, Verified> {
@@ -552,6 +553,84 @@ fn basic_aa_finds_distinct_objects_under_variable_geps() {
     }
     assert_eq!(no_alias, 9);
     assert_eq!(may_alias, 6);
+}
+
+/// Mirrors the aa-eval counts in
+/// `llvm/test/Analysis/BasicAA/2007-08-01-NoAliasAndGEP.ll`.
+#[test]
+fn evaluator_reports_upstream_pointer_pair_counts() -> IrResult<()> {
+    fn check(alias: AAResults<'_, DynBrand>) -> IrResult<()> {
+        let report = evaluate_aliases(alias)?;
+        assert_eq!(report.alias_count(AliasResult::No), 9);
+        assert_eq!(report.alias_count(AliasResult::May), 6);
+        assert_eq!(
+            report.to_string(),
+            concat!(
+                "===== Alias Analysis Evaluator Report =====\n",
+                "  15 Total Alias Queries Performed\n",
+                "  9 no alias responses (60.0%)\n",
+                "  6 may alias responses (40.0%)\n",
+                "  0 partial alias responses (0.0%)\n",
+                "  0 must alias responses (0.0%)\n",
+                "  Alias Analysis Evaluator Pointer Alias Summary: 60%/40%/0%/0%\n",
+                "  Alias Analysis Mod/Ref Evaluator Summary: no mod/ref!\n",
+            ),
+        );
+        Ok(())
+    }
+
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/noalias-parameter-geps.ll"
+    ));
+    let function = module.as_view().functions().next().unwrap().id();
+    let before = module.to_string();
+    let mut analyses = Analyses::new();
+    let module = run_function_pass(inspect_function(check), module, function, &mut analyses)?;
+    let mut pipeline = parse_function_pass_pipeline("aa-eval")?;
+    assert_eq!(pipeline.pass_names().collect::<Vec<_>>(), ["aa-eval"]);
+    let module = pipeline.run(module, function, &mut analyses)?.verify()?;
+    assert_eq!(module.to_string(), before);
+    Ok(())
+}
+
+/// llvmkit-specific regression for the query families in
+/// `llvm/lib/Analysis/AliasAnalysisEvaluator.cpp::AAEvaluator::runInternal`.
+#[test]
+fn evaluator_keeps_access_type_and_ordered_call_pairs() -> IrResult<()> {
+    fn check(alias: AAResults<'_, DynBrand>) -> IrResult<()> {
+        let plain = evaluate_aliases(alias)?;
+        let decorated = evaluate_aliases_with_metadata(alias)?;
+        assert_eq!(plain.alias_count(AliasResult::Must), 1);
+        assert_eq!(plain.mod_ref_count(ModRefInfo::ModRef), 6);
+        assert_eq!(decorated.alias_count(AliasResult::Must), 4);
+        assert_eq!(decorated.mod_ref_count(ModRefInfo::ModRef), 6);
+        Ok(())
+    }
+
+    let module = verified(
+        "declare void @opaque()
+        define void @f(ptr %pointer) {
+          store i32 0, ptr %pointer
+          store i32 1, ptr %pointer
+          %value = load float, ptr %pointer
+          call void @opaque()
+          call void @opaque()
+          ret void
+        }",
+    );
+    let function = module
+        .as_view()
+        .functions()
+        .find(|function| function.name().as_deref() == Some("f"))
+        .unwrap()
+        .id();
+    run_function_pass(
+        inspect_function(check),
+        module,
+        function,
+        &mut Analyses::new(),
+    )?;
+    Ok(())
 }
 
 /// Mirrors `llvm/test/Analysis/BasicAA/2008-11-23-NoaliasRet.ll`.

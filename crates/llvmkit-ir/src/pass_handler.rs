@@ -1,7 +1,10 @@
 //! Typed handler adapters for the capability-graded pass runners.
 
 use core::{any::type_name, marker::PhantomData};
+use std::io::{self, Write};
 
+use crate::alias_analysis::{AAManager, AAResults};
+use crate::alias_analysis_evaluator::evaluate_aliases;
 use crate::analysis::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
@@ -11,7 +14,7 @@ use crate::pass_context::{
     FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
 };
 use crate::pass_manager::{FunctionPass, ModulePass};
-use crate::pass_pipeline::{NO_OP_FUNCTION, NO_OP_MODULE, REQUIRE_DOMTREE};
+use crate::pass_pipeline::{AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, REQUIRE_DOMTREE};
 use crate::{
     CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, Module, ModuleBrand, ModuleView,
     PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, Unverified, VerifiedRead,
@@ -116,6 +119,40 @@ impl<B: ModuleBrand> FunctionInput<B> for VerifiedRead<'static, B> {
         'ctx: 'read,
     {
         VerifiedRead::for_pass(function.module())
+    }
+}
+
+impl<B: ModuleBrand> sealed::Input for AAResults<'static, B> {}
+
+impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
+    type Read<'read> = AAResults<'read, B>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'_, B>,
+    ) -> IrResult<()> {
+        function.module().verify_for_pass()?;
+        AAManager::ensure_registered(fam);
+        fam.result::<AAManager, _>(function)?;
+        Ok(())
+    }
+
+    fn extract<'read, 'ctx>(
+        _: CrateOnly,
+        fam: &'read FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        let configuration =
+            fam.cached_result::<AAManager, _>(function)
+                .ok_or(IrError::AnalysisNotCached {
+                    name: type_name::<AAManager>(),
+                })?;
+        let read = VerifiedRead::for_pass(function.module())?;
+        configuration.for_read(&read, function.id())
     }
 }
 
@@ -262,6 +299,29 @@ pub trait HandlerName {
 
 impl HandlerName for InspectName {
     const NAME: &'static str = "inspect-function";
+}
+
+struct AliasEvaluatorName;
+
+impl HandlerName for AliasEvaluatorName {
+    const NAME: &'static str = AA_EVAL.as_str();
+}
+
+/// Evaluate alias analysis and write the summary of each function to stderr.
+///
+/// For an owned report that can be used without output, see
+/// [`evaluate_aliases`].
+pub fn alias_evaluator<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspect, Requires = ()> {
+    InspectFunction::<_, (AAResults<'static, B>,), _, AliasEvaluatorName> {
+        handler: write_alias_evaluation::<B>,
+        args: PhantomData,
+    }
+}
+
+fn write_alias_evaluation<B: ModuleBrand>(alias: AAResults<'_, B>) -> IrResult<()> {
+    let report = evaluate_aliases(alias)?;
+    write!(io::stderr().lock(), "{report}")
+        .map_err(|error| IrError::AliasEvaluationOutput { kind: error.kind() })
 }
 
 struct NoOpFunctionName;

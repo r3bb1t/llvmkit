@@ -2,6 +2,9 @@
 
 use core::fmt;
 
+use super::analysis::{
+    FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult, PrefetchableAnalysis,
+};
 use super::atomic_ordering::AtomicOrdering::{Monotonic, NotAtomic, Unordered};
 use super::basic_alias_analysis;
 use super::error::{BlockError, IrError, IrResult};
@@ -12,7 +15,7 @@ use super::memory_location::{MemoryInstruction, MemoryLocation, VerifiedRead};
 use super::module::ModuleBrand;
 use super::pass_context::FunctionView;
 use super::value_id::FunctionId;
-use super::{AddrSpace, Branded, Dyn, ModRefInfo, SpaceDyn};
+use super::{AddrSpace, Branded, Dyn, InstructionView, ModRefInfo, ReadOnly, SpaceDyn};
 
 /// What an alias query proves about two memory locations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,8 +53,8 @@ impl fmt::Display for AliasResult {
 
 /// Alias analysis for one function during a verified read.
 ///
-/// Use [`Self::without_providers`] for LLVM's empty provider chain, or
-/// [`Self::with_basic_aa`] for the implemented BasicAA rules.
+/// Request this type as a function handler parameter, or open a standalone
+/// query with [`Self::without_providers`] or [`Self::with_basic_aa`].
 #[derive(Branded)]
 pub struct AAResults<'read, B: ModuleBrand> {
     function: FunctionView<'read, B>,
@@ -64,7 +67,79 @@ enum Provider {
     BasicAa,
 }
 
+/// Function analysis that selects the current alias-analysis providers.
+///
+/// The manager stores the provider selection. Query views and answers are
+/// created on demand during a verified read.
+/// The default selects llvmkit's current BasicAA rules.
+#[derive(Clone, Copy, Debug)]
+pub struct AAManager {
+    provider: Provider,
+}
+
+impl Default for AAManager {
+    fn default() -> Self {
+        Self {
+            provider: Provider::BasicAa,
+        }
+    }
+}
+
+impl AAManager {
+    /// Configure an empty provider chain before the manager's first AA request.
+    pub fn without_providers() -> Self {
+        Self {
+            provider: Provider::None,
+        }
+    }
+}
+
+/// Cached provider selection for [`AAManager`]. Function handlers receive
+/// a live [`AAResults`] instead.
+pub struct AAConfiguration {
+    provider: Provider,
+}
+
+impl<'ctx, B: ModuleBrand> FunctionAnalysis<'ctx, B> for AAManager {
+    type Result = AAConfiguration;
+
+    fn run<'v>(
+        &self,
+        _: FunctionView<'v, B>,
+        _: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(AAConfiguration {
+            provider: self.provider,
+        })
+    }
+}
+
+impl<'ctx, B: ModuleBrand> PrefetchableAnalysis<'ctx, B> for AAManager {
+    fn ensure_registered(fam: &mut FunctionAnalysisManager<'ctx, B>) {
+        fam.ensure_registered_default::<Self>();
+    }
+}
+
+impl<B: ModuleBrand> FunctionAnalysisResult<'_, B> for AAConfiguration {}
+
+impl AAConfiguration {
+    pub(crate) fn for_read<'read, B: ModuleBrand>(
+        &self,
+        read: &VerifiedRead<'read, B>,
+        function: FunctionId<Dyn, B>,
+    ) -> IrResult<AAResults<'read, B>> {
+        AAResults::new(read, function, self.provider)
+    }
+}
+
 impl<'read, B: ModuleBrand> AAResults<'read, B> {
+    pub(crate) fn function(&self) -> FunctionView<'read, B> {
+        self.function
+    }
+
     /// Open an AA query with no providers for the selected function.
     ///
     /// Returns [`IrError::ForeignValueId`] for a function ID from another module.
@@ -105,6 +180,30 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
             function: FunctionView::from(function),
             provider,
         })
+    }
+
+    /// Observe an attached instruction in this query's verified function.
+    ///
+    /// Returns an error for detached instructions and instructions in another
+    /// function or module.
+    pub fn memory_instruction(
+        &self,
+        instruction: InstructionView<'read, B, ReadOnly>,
+    ) -> IrResult<MemoryInstruction<'read, B>> {
+        let access = MemoryInstruction::admit(self.function.module(), instruction)?;
+        self.admit(access.function())?;
+        Ok(access)
+    }
+
+    // Both current providers give the top bound for call–call queries.
+    pub(crate) fn call_mod_ref(
+        &self,
+        first: &MemoryInstruction<'read, B>,
+        second: &MemoryInstruction<'read, B>,
+    ) -> IrResult<ModRefInfo> {
+        self.admit(first.function())?;
+        self.admit(second.function())?;
+        Ok(ModRefInfo::ModRef)
     }
 
     /// Compare two observed memory locations in this function.

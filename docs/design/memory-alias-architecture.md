@@ -364,8 +364,19 @@ deduplicates ordinary loads and stores by (pointer, access type) in discovery
 order. It compares unique pairs with precise DataLayout store sizes and
 without AA metadata. Its optional memory-instruction check compares decorated
 locations. It also compares each call with each pointer and checks ordered
-call pairs. Keep those query forms distinct when adding the typed inspector
-and textual registration.
+call pairs. llvmkit's typed inspector keeps those query forms distinct.
+
+`AAResults` is available as a typed argument in function reads. The
+`AAManager` caches provider selection in the existing function manager.
+Extraction lends a query for the verified function. Its location observations
+borrow the same read. Body edits evict the cache entry through the existing
+preservation report, while CFG analyses can be retained. Alias answers are
+computed on demand.
+
+`evaluate_aliases` runs the default query set and
+`evaluate_aliases_with_metadata` includes the optional decorated pairs.
+The textual `aa-eval` uses the same typed input and prints per-function
+summaries. The current call-pair answer is the conservative `ModRef` bound.
 
 | Stage | Mandatory work and exit test | Precision or optimization that can wait |
 |---|---|---|

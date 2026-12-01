@@ -17,6 +17,7 @@
 #![deny(missing_docs)]
 
 use core::fmt;
+use std::io::ErrorKind;
 
 use crate::addr_space::AddressSpace;
 use crate::constant::ConstantExprOpcode;
@@ -1913,6 +1914,12 @@ pub enum IrError {
         /// Type name of the analysis whose cached result is absent.
         name: &'static str,
     },
+    /// Writing an alias evaluation report failed.
+    #[error("could not write the alias analysis evaluator report: {kind}")]
+    AliasEvaluationOutput {
+        /// The I/O failure reported by the host.
+        kind: ErrorKind,
+    },
     /// While invalidating, a result's `invalidate` hook asked, directly or
     /// through the results it asked in turn, whether its own analysis's
     /// result is invalidated: a dependency cycle. Upstream asserts on it
@@ -2417,6 +2424,7 @@ impl IrError {
             // `AnalysisResultMissingAfterCaching`, above.
             Self::PassRequiresManagedExecution
             | Self::VerificationGenerationExhausted
+            | Self::AliasEvaluationOutput { .. }
             | Self::AnalysisNotRegistered { .. }
             | Self::AnalysisNotCached { .. }
             | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,

@@ -672,12 +672,18 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   request their analyses. Typed reads can request `VerifiedRead` for instruction
   memory queries. New verified generations reject stale manager entries.
 
+- **Typed alias evaluation.** Function handlers can request `AAResults`
+  from the function analysis manager. Body edits invalidate AA while the
+  capability-derived preservation rules can retain CFG analyses. The
+  `aa-eval` function pass emits a summary for each function and exposes
+  the counts to Rust handlers.
+
 ### Proposed work
 
 1. Port the remaining context-based passes. Establish memory-analysis
    dependencies across scopes and test invalidation after a callee edit.
-2. Port the `aa-eval` consumer and add BasicAA, CaptureTracking and metadata
-   providers in tested slices.
+2. Extend the evaluator's reporting and add BasicAA, CaptureTracking and
+   metadata providers in tested slices.
 3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
 4. Build and verify MemorySSA from function AA, CFG and dominance. Start with recomputation. An updater and MemoryDependenceAnalysis are separate, consumer-driven additions.
 5. Track PostDominatorTree independently for ADCE and control-dependence consumers.
