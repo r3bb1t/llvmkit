@@ -20,7 +20,7 @@ fn report_memory<'read, B: ModuleBrand>(
     dominators: Dominators<'read, B>,
     read: VerifiedRead<'read, B>,
 ) -> IrResult<()> {
-    let alias = AAResults::without_providers(&read, function.id())?;
+    let alias = AAResults::with_basic_aa(&read, function.id())?;
     let mut previous = None;
     for block in function.basic_blocks() {
         if !dominators.result().is_reachable_from_entry(block) {

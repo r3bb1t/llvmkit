@@ -428,3 +428,142 @@ define void @second() {
         Err(IrError::ForeignValueId)
     ));
 }
+
+/// Mirrors the zero-index access pairs in
+/// `llvm/test/Analysis/BasicAA/vscale.ll::gep_alloca_const_offset_4`.
+#[test]
+fn basic_aa_strips_zero_index_geps() {
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/vscale-zero-indices.ll"
+    ));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations: Vec<_> = instructions(&module)
+        .filter_map(|instruction| {
+            read.memory_instruction(instruction)
+                .unwrap()
+                .single_access_location()
+        })
+        .collect();
+    let [base, first, second] = locations.as_slice() else {
+        panic!("the fixture has one load per pointer");
+    };
+    assert_eq!(alias.alias(base, first).unwrap(), AliasResult::Must);
+    assert_eq!(alias.alias(base, second).unwrap(), AliasResult::Must);
+    assert_eq!(alias.alias(first, second).unwrap(), AliasResult::Must);
+}
+
+/// Subset of `llvm/test/Analysis/BasicAA/phi-aa.ll::single_arg_phi`. Mirrors
+/// its same-address checks. The nonzero offset remains conservative.
+#[test]
+fn basic_aa_strips_single_incoming_phis() {
+    let module = verified(include_str!("fixtures/upstream/BasicAA/single-arg-phi.ll"));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations: Vec<_> = instructions(&module)
+        .filter_map(|instruction| {
+            read.memory_instruction(instruction)
+                .unwrap()
+                .single_access_location()
+        })
+        .collect();
+    let [pointer, next, pointer_phi, next_phi] = locations.as_slice() else {
+        panic!("the fixture has a load for each original and each forwarded pointer");
+    };
+    assert_eq!(alias.alias(pointer, next).unwrap(), AliasResult::May);
+    assert_eq!(
+        alias.alias(pointer, pointer_phi).unwrap(),
+        AliasResult::Must
+    );
+    assert_eq!(alias.alias(next, next_phi).unwrap(), AliasResult::Must);
+}
+
+/// llvmkit-specific normalization check for
+/// `llvm/lib/IR/Value.cpp::Value::stripPointerCastsForAliasAnalysis`.
+#[test]
+fn basic_aa_strips_returned_operands_and_invariant_groups() {
+    let module = verified(
+        "declare ptr @forward(ptr returned)
+        declare ptr @llvm.launder.invariant.group.p0(ptr)
+        declare ptr @llvm.strip.invariant.group.p0(ptr)
+        define void @f(ptr %p, ptr %other) {
+            %returned = call ptr @forward(ptr %p)
+            %laundered = call ptr @llvm.launder.invariant.group.p0(ptr %p)
+            %stripped = call ptr @llvm.strip.invariant.group.p0(ptr %laundered)
+            load i32, ptr %p
+            load i32, ptr %returned
+            load i32, ptr %laundered
+            load i32, ptr %stripped
+            load i32, ptr %other
+            ret void
+        }",
+    );
+    let read = module.verified_read();
+    let function = read
+        .module()
+        .functions()
+        .find(|function| function.entry_block().is_some())
+        .unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations: Vec<_> = instructions(&module)
+        .filter_map(|instruction| {
+            read.memory_instruction(instruction)
+                .unwrap()
+                .single_access_location()
+        })
+        .collect();
+    let [base, returned, laundered, stripped, other] = locations.as_slice() else {
+        panic!("the fixture has one load per pointer");
+    };
+    for equivalent in [returned, laundered, stripped] {
+        assert_eq!(alias.alias(base, equivalent).unwrap(), AliasResult::Must);
+    }
+    assert_eq!(alias.alias(stripped, other).unwrap(), AliasResult::May);
+}
+
+/// llvmkit-specific check of the guard order in
+/// `llvm/lib/Analysis/BasicAliasAnalysis.cpp::BasicAAResult::aliasCheck` and
+/// the ordering check in `AAResults::getModRefInfo`.
+#[test]
+fn basic_aa_checks_empty_extents_and_undefined_pointers_before_identity() {
+    let module = verified(
+        "define void @f(ptr %p, ptr %q) {
+            load {}, ptr %p
+            load i32, ptr %p
+            load i32, ptr %q
+            load i32, ptr undef
+            load i32, ptr poison
+            load atomic i32, ptr %p monotonic, align 4
+            ret void
+        }",
+    );
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let accesses: Vec<_> = instructions(&module)
+        .map(|instruction| read.memory_instruction(instruction).unwrap())
+        .collect();
+    let locations: Vec<_> = accesses
+        .iter()
+        .filter_map(|access| access.single_access_location())
+        .collect();
+    let [empty, first, second, undef, poison, _] = locations.as_slice() else {
+        panic!("each load has a location");
+    };
+    assert_eq!(alias.alias(empty, first).unwrap(), AliasResult::No);
+    assert_eq!(alias.alias(first, empty).unwrap(), AliasResult::No);
+    assert_eq!(alias.alias(first, first).unwrap(), AliasResult::Must);
+    assert_eq!(alias.alias(first, second).unwrap(), AliasResult::May);
+    assert_eq!(alias.alias(undef, undef).unwrap(), AliasResult::No);
+    assert_eq!(alias.alias(poison, poison).unwrap(), AliasResult::No);
+    assert_eq!(
+        alias.mod_ref_at(&accesses[1], empty).unwrap(),
+        ModRefInfo::NoModRef
+    );
+    assert_eq!(
+        alias.mod_ref_at(&accesses[5], empty).unwrap(),
+        ModRefInfo::ModRef
+    );
+}

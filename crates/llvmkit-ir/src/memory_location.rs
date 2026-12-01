@@ -65,6 +65,16 @@ impl LocationSize {
         self.0
     }
 
+    /// Whether this extent is known to have zero bytes.
+    /// Mirrors `LocationSize::isZero` in `Analysis/MemoryLocation.h`.
+    pub const fn is_zero(self) -> bool {
+        match self.0 {
+            LocationExtent::Exact(bytes) => bytes.known_min_value() == 0,
+            LocationExtent::UpperBound(bytes) => bytes == 0,
+            LocationExtent::AfterPointer | LocationExtent::BeforeOrAfterPointer => false,
+        }
+    }
+
     /// An extent that encloses either of two possible accesses at the same pointer.
     pub fn union_with(self, other: Self) -> Self {
         use LocationExtent::{AfterPointer, BeforeOrAfterPointer, Exact, UpperBound};

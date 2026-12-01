@@ -659,6 +659,11 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   verified function and implements LLVM's empty-chain alias and instruction
   ModRef behavior. The query checks that observations came from that function.
 
+- **BasicAA entry checks.** `AAResults::with_basic_aa` can prove disjointness
+  for empty extents or undef and poison, and a shared address after pointer
+  normalization. Location-specific ModRef uses those proofs where the
+  instruction's ordering permits.
+
 - **Typed pass handlers.** Ordinary Rust parameters request function or
   module analyses. The shared runners support read-only, two-phase and
   iterative handlers. Read-only module handlers can select functions and

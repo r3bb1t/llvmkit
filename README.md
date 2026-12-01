@@ -957,7 +957,7 @@ For runnable end-to-end versions, see
 | `ModulePass::run(Module &, ModuleAnalysisManager &)` | `inspect_module(handler)`, `inspect_then_rewrite(inspect, apply)`, or `iterative_module(handler)` |
 | `PreservedAnalyses::all()` / `none()` | The driver derives preservation from the editor's capability and observed changes. |
 | `FAM.getResult<DominatorTreeAnalysis>(F)` | Declare a `Dominators<'_, B>` parameter. The adapter prepares the cached result before calling the handler. |
-| `AAResults::alias` / `getModRefInfo` | `AAResults::alias`, `mod_ref`, and `mod_ref_at` on a verified function read. `AAResults::without_providers` opens LLVM's empty provider chain. |
+| `AAResults::alias` / `getModRefInfo` | `AAResults::alias`, `mod_ref`, and `mod_ref_at` on a verified function read. Select the implemented BasicAA rules with `AAResults::with_basic_aa` or the empty chain with `without_providers`. |
 | `ModuleToFunctionPassAdaptor` | `for_each_function(function_pipeline((..)))` as a module-pipeline member; at runtime, `DynModulePipeline::push_function_pipeline` |
 | `PB.parsePassPipeline(MPM, "function(dce)")` | `parse_module_pass_pipeline::<B>("function(dce)")` → `DynModulePipeline` (and `parse_function_pass_pipeline` for a function pipeline) |
 | mutating IR in a pass | declare a mutating rung, call the consuming `cx.mutate()`, receive a mutator; the driver returns `Module<B, Unverified>` |

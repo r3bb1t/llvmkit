@@ -336,6 +336,27 @@ Instruction memory effects still expose effective call attributes and include
 volatility in their load/store predicates. Transformations must account for
 ordering and volatility independently of an AA answer.
 
+`AAResults::with_basic_aa` adds the entry checks of
+`llvm/lib/Analysis/BasicAliasAnalysis.cpp::BasicAAResult::aliasCheck`. These
+rules are computed on demand from the verified function. They use the initial
+`SimpleAAQueryInfo` same-iteration policy.
+
+| Upstream order | Rust implementation or conservative boundary |
+|---|---|
+| Zero-sized operand | `LocationSize::is_zero` recognizes the known zero extent and returns `NoAlias` before probing pointers. |
+| Strip pointer casts for AA | The shared pointer walk handles all-zero GEP indices, pointer bitcasts, address-space casts, single-incoming PHIs, returned operands, and the invariant group intrinsics. The visited set uses arena identity. |
+| Undef or poison | `is_undef_or_poison` mirrors the two classes covered by `isa<UndefValue>`. |
+| Equality under the initial iteration policy | Compare normalized branded IDs. Different starts can still overlap. |
+| Underlying objects, sizes, and separate-storage assumptions | The current slice leaves `MayAlias`. These rules need their own equivalence and near-miss tests. |
+| Directional size canonicalization, recursive cache, GEP, PHI and select reasoning | The current slice leaves `MayAlias`. No recursive or cross-iteration queries are exposed. |
+
+Targeted load, store, va_arg, compare-exchange and atomic RMW queries can use
+a proven `NoAlias` when their upstream ordering guards permit. The AA
+call-effect and memory-mask rules remain conservative. LLVM BasicAA treats
+`experimental.guard` and `experimental.deoptimize` specially in
+`BasicAAResult::getMemoryEffects`, so the instruction attribute query alone
+would be an incorrect replacement for those rules.
+
 | Stage | Mandatory work and exit test | Precision or optimization that can wait |
 |---|---|---|
 | **A. Shared instruction semantics (implemented)** | Reuse the existing effect/capture vocabulary. Add canonical size and observed location projection in the IR crate, initially on verified read-only input. Cover the `getOrNone` opcode dispatch and the instruction-level read/write switches. Make the D38 missing in-memory attribute case agree with `CallBase::getMemoryEffects` at its shared source (including group overrides, unknown bundles, volatility, indirect calls and the distinct generated-declaration path). Where parity cannot be established, return a conservative bound and document the affected case. Gate on store vs allocation size, scalable/oversized/zero, missing single location with a possible write, and parity of affected existing clients. | GEP disambiguation, effects of named libc functions, metadata-driven proofs, managed result caching. Hypothetical locations and transfer endpoints belong to AA work. |

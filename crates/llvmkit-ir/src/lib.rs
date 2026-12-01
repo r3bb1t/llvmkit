@@ -69,6 +69,7 @@ pub mod atomicrmw_binop;
 pub mod attribute_mask;
 pub mod attributes;
 pub mod auto_upgrade;
+mod basic_alias_analysis;
 pub mod basic_block;
 pub mod block_params;
 pub mod block_state;

@@ -1245,10 +1245,7 @@ fn underlying_object_from_int<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 /// Which instantiation of `stripPointerCastsAndOffsets` a walk is: upstream's
-/// `PointerStripKind` (`llvm/lib/IR/Value.cpp`), for the four instantiations
-/// llvmkit calls. `PSK_ForAliasAnalysis` and `PSK_InBoundsConstantIndices`
-/// are absent because nothing here ports `stripPointerCastsForAliasAnalysis`
-/// or `stripInBoundsConstantOffsets`.
+/// `PointerStripKind` (`llvm/lib/IR/Value.cpp`) for the implemented queries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointerStripKind {
     /// `PSK_ZeroIndices` — [`strip_pointer_casts`].
@@ -1258,6 +1255,8 @@ enum PointerStripKind {
     /// `PSK_ZeroIndicesSameRepresentation` —
     /// [`strip_pointer_casts_same_representation`].
     ZeroIndicesSameRepresentation,
+    /// `PSK_ForAliasAnalysis` — [`strip_pointer_casts_for_alias_analysis`].
+    ForAliasAnalysis,
     /// `PSK_InBounds` — [`strip_in_bounds_offsets`].
     InBounds,
 }
@@ -1269,9 +1268,8 @@ enum PointerStripKind {
 /// [`strip_in_bounds_offsets`], in that template's arm order: a
 /// `GEPOperator` ([`GepOperator`]), `bitcast` of a pointer, `addrspacecast`
 /// (not for `ZeroIndicesSameRepresentation`), a `GlobalAlias`'s aliasee (for
-/// `ZeroIndicesAndAliases` only), and a call's `returned` argument. Upstream's
-/// `PHINode` and `launder` / `strip.invariant.group` arms are
-/// `PSK_ForAliasAnalysis` only, and its `Func` callback has no caller here.
+/// `ZeroIndicesAndAliases` only), a single-incoming PHI for AA, and a call's
+/// `returned` argument. AA also strips `launder` / `strip.invariant.group`.
 ///
 /// One spelling difference, house doctrine rather than a divergence: llvmkit's
 /// interned `ptr @g` constant (`ConstantData::GlobalValueRef`) *is* upstream's
@@ -1300,7 +1298,8 @@ fn strip_pointer_casts_and_offsets<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             let strips = match kind {
                 PointerStripKind::ZeroIndices
                 | PointerStripKind::ZeroIndicesAndAliases
-                | PointerStripKind::ZeroIndicesSameRepresentation => gep.has_all_zero_indices(),
+                | PointerStripKind::ZeroIndicesSameRepresentation
+                | PointerStripKind::ForAliasAnalysis => gep.has_all_zero_indices(),
                 PointerStripKind::InBounds => gep.is_in_bounds(),
             };
             if !strips {
@@ -1338,10 +1337,30 @@ fn strip_pointer_casts_and_offsets<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                     // `else { if (const auto *Call = dyn_cast<CallBase>(V)) { if
                     //    (const Value *RV = Call->getReturnedArgOperand()) { V =
                     //    RV; continue; } … } return V; }`
-                    _ => match returned_arg_operand(current) {
-                        Some(returned) => returned,
-                        None => return current,
-                    },
+                    ValueKindData::Instruction(instruction)
+                        if kind == PointerStripKind::ForAliasAnalysis
+                            && let InstructionKindData::Phi(phi) = &instruction.kind
+                            && let [(operand, _)] = phi.incoming.borrow().as_slice() =>
+                    {
+                        value_from_slot(current, operand.get())
+                    }
+                    _ => {
+                        // CallBase::getReturnedArgOperand takes precedence over
+                        // either invariant-group intrinsic.
+                        if let Some(returned) = returned_arg_operand(current) {
+                            returned
+                        } else if kind == PointerStripKind::ForAliasAnalysis
+                            && matches!(
+                                called_intrinsic_name(current),
+                                Some("llvm.launder.invariant.group" | "llvm.strip.invariant.group")
+                            )
+                            && let Some(argument) = call_argument(current, 0)
+                        {
+                            argument
+                        } else {
+                            return current;
+                        }
+                    }
                 },
             }
         };
@@ -1351,6 +1370,13 @@ fn strip_pointer_casts_and_offsets<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             return current;
         }
     }
+}
+
+/// Ports `Value::stripPointerCastsForAliasAnalysis` via the shared pointer walk.
+pub(crate) fn strip_pointer_casts_for_alias_analysis<B: ModuleBrand, C: Capability>(
+    value: Value<'_, B, C>,
+) -> Value<'_, B, C> {
+    strip_pointer_casts_and_offsets(value, PointerStripKind::ForAliasAnalysis)
 }
 
 /// Ports `Value::stripPointerCasts` (`llvm/lib/IR/Value.cpp`) — the
