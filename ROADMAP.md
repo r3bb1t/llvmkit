@@ -527,32 +527,37 @@ The current baseline already includes:
 
 Provide enough optimization to replace common LLVM `O1` cleanup for lifted or generated IR.
 
-### Passes to implement first
+### Full pass ports
 
-> Partly shipped already: a fold-to-constant `InstSimplifyPass` (item 1's
-> constant-folding slice) and a worklist-driven DCE pass (item 3) are in-tree
-> and tested (`scalar_cleanup_passes.rs`). The list below is the fuller target
-> set — the algebraic/InstCombine depth and the CFG/SCCP/CSE/GVN passes remain.
+The existing `InstSimplifyPass` and `dce()` have partial LLVM coverage.
+Finish [DCE](docs/design/dce-port-completion.md) first, with its shared
+legality, debug salvage, and upstream regression checks. The MemorySSA
+load-elimination example demonstrates a dependency of EarlyCSE.
+
+A pass closes when its corresponding implementation and option-dependent
+behavior match the pinned LLVM release, with upstream regression coverage
+through the normal pass entry points. The bullets below identify each
+pass's role and dependencies.
 
 1. **InstSimplify**
    - Local algebraic simplifications that do not create new instructions.
    - Uses constant folder and KnownBits.
 
-2. **InstCombine subset**
+2. **InstCombine**
    - Canonicalize arithmetic/logical/cast patterns.
    - Fold redundant casts and mask chains.
    - Normalize compare/select idioms.
    - Prefer upstream-compatible canonical forms.
 
 3. **DCE / ADCE**
-   - Remove dead side-effect-free instructions.
-   - Preserve terminators and side-effecting memory/atomic/call instructions.
+   - Complete DCE's worklist and the upstream conditions for safe removal.
+   - Port ADCE independently with control dependence and post-dominance.
 
 4. **SimplifyCFG**
    - Remove unreachable blocks.
    - Merge trivial blocks.
    - Fold constant branches/switches.
-   - Thread obvious branches where no PHI repair complexity is needed.
+   - Port branch threading and its PHI repair.
 
 5. **SCCP**
    - Sparse conditional constant propagation over SSA values and executable blocks.
@@ -560,10 +565,10 @@ Provide enough optimization to replace common LLVM `O1` cleanup for lifted or ge
 
 6. **EarlyCSE**
    - Common-subexpression elimination using dominator tree.
-   - Initially only pure instructions; later memory-aware with MemorySSA.
+   - Complete the scalar and memory rules, including `early-cse<memssa>`.
 
-7. **GVN subset**
-   - Value-number pure expressions and simple load redundancies once alias analysis exists.
+7. **GVN**
+   - Port value numbering and the upstream memory and partial-redundancy rules.
 
 8. **BDCE / demanded bits**
    - Remove computations for bits that are never demanded.
