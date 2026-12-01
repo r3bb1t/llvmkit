@@ -48,11 +48,9 @@
 //! - [`pass_context`] — the pass-author contexts ([`FnCx`]/[`ModCx`]) and mutators.
 //! - [`analysis`] — built-in analyses and the bundled [`Analyses`] manager.
 //!
-//! A few transform passes ship today (`dce`, `InstSimplifyPass`,
-//! `simplify_demanded_bits_pass`), and pipeline recipes plus a textual-pipeline
-//! parser are in [`pass_pipeline`]. The surface is still intentionally
-//! incomplete: a broad built-in transform library, bitcode, and a
-//! pipeline-*execution* engine (running a parsed pipeline) are ahead.
+//! The `llvmkit-transforms` crate provides built-in scalar transforms and
+//! textual pipeline construction. Pipeline recipes and textual syntax are
+//! in [`pass_pipeline`].
 
 pub mod addr_space;
 pub mod alias_analysis;
@@ -87,7 +85,6 @@ pub mod constant_range;
 pub mod constant_range_list;
 pub mod constants;
 pub mod data_layout;
-pub mod dce;
 pub mod debug_loc;
 pub mod demanded_bits;
 pub mod denormal_mode;
@@ -111,7 +108,6 @@ pub mod global_value;
 pub mod global_variable;
 pub mod implied_conditions;
 pub mod inline_asm;
-pub mod inst_simplify;
 pub mod instr_types;
 pub mod instruction;
 pub mod instructions;
@@ -125,6 +121,7 @@ pub mod known_bits;
 pub mod known_fp_class;
 pub mod layout_token;
 pub(crate) mod llvm_context;
+pub mod local;
 pub mod marker;
 pub mod matchers;
 pub mod md5;
@@ -138,13 +135,13 @@ pub mod named_md_node;
 pub mod operator;
 pub mod optimization_level;
 pub mod pass_access;
-pub mod pass_builder;
 pub mod pass_context;
 pub mod pass_handler;
 pub mod pass_instrumentation;
 pub mod pass_manager;
 pub mod pass_pipeline;
 pub(crate) mod phi_check;
+mod pipeline_diagnostic;
 
 /// Home of [`CrateOnly`], the crate's one call token (D5). Private, so the
 /// token is nameable nowhere outside llvmkit.
@@ -163,7 +160,6 @@ pub(crate) use crate_only::CrateOnly;
 #[cfg(test)]
 mod phi_raw_tests;
 pub mod pointer_analysis;
-pub mod redundant_loads;
 pub mod select_pattern;
 pub(crate) mod slot_hash;
 pub mod speculation;
@@ -260,7 +256,6 @@ pub use constants::{
 pub use data_layout::{
     DataLayout, FunctionPtrAlignType, ManglingMode, PointerSpec, PrimitiveSpec, StructLayoutInfo,
 };
-pub use dce::dce;
 pub use debug_loc::DebugLoc;
 pub use demanded_bits::{
     DemandedBits, DemandedBitsAnalysis, SimplifyDemandedBitsResult, simplify_demanded_bits,
@@ -295,7 +290,6 @@ pub use inline_asm::{
     AsmDialect, ConstraintInfo, ConstraintKind, ConstraintParseError, InlineAsm, InlineAsmOptions,
     InlineAsmVerifyError, SubConstraint, parse_constraints, verify_inline_asm,
 };
-pub use inst_simplify::InstSimplifyPass;
 pub use instr_types::{
     AddFlags, AshrFlags, AtomicCmpXchgConfig, AtomicRmwConfig, AtomicRmwFlags, BinaryOpcode,
     CallAttributeData, CastOpcode, CastOperation, CmpXchgFlags, ExactFlags, IcmpFlags,
@@ -369,10 +363,6 @@ pub use pass_access::{
     Downgrades, FnAccess, Inspect, ModAccess, MutatingFn, MutatingModule, PatchBody,
     PipelineVerdict, ReshapeCfg, RewriteModule, StaysVerified, VerdictFold,
 };
-pub use pass_builder::{
-    PassLayer, PipelineEntryKind, RegisteredFunctionPass, RegisteredModulePass,
-    UnmodeledPassManager, parse_function_pass_pipeline, parse_module_pass_pipeline,
-};
 pub use pass_context::{
     BasicBlockView, BlockInstructionViews, BrEdit, CallBrEdit, CondBrEdit, FnCx, FnPatch, FnReport,
     FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView, IntoFunctionId, InvokeEdit,
@@ -398,9 +388,10 @@ pub use pass_manager::{
 pub use pass_pipeline::{
     MAX_COMPOSED_PASS_PIPELINE_NESTING, MAX_PASS_PIPELINE_NESTING, PipelineNestingBound,
 };
+pub use pipeline_diagnostic::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
 // Textual-pipeline names, recipe data and the parsed AST. The text is made
-// runnable by `pass_builder` (`parse_module_pass_pipeline`,
-// `parse_function_pass_pipeline`, re-exported above); the recipes are data
+// runnable by `llvmkit_transforms` (`parse_module_pass_pipeline`,
+// `parse_function_pass_pipeline`); the recipes are data
 // only, since most of their passes are not ported. Kept importable from the
 // crate root, but hidden from the crate-root doc listing so the runnable
 // pass-authoring surface stays findable; browse them on the [`pass_pipeline`]
@@ -421,7 +412,6 @@ pub use pass_pipeline::{
 // via this shared helper so the two cannot drift.
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
-pub use redundant_loads::eliminate_redundant_loads;
 pub use ssa_builder::{
     FloatVariable, IntVariable, IntoIrResult, PointerVariable, SsaBlock, SsaBuilder, SsaBuilderId,
     SsaState,

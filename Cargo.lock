@@ -139,6 +139,7 @@ dependencies = [
  "llvmkit-asmparser",
  "llvmkit-ir",
  "llvmkit-support",
+ "llvmkit-transforms",
 ]
 
 [[package]]
@@ -148,6 +149,7 @@ dependencies = [
  "llvmkit-ir",
  "llvmkit-macros",
  "llvmkit-support",
+ "llvmkit-transforms",
  "thiserror",
  "trybuild",
 ]
@@ -160,6 +162,7 @@ dependencies = [
  "boxcar",
  "llvmkit-macros",
  "llvmkit-tablegen",
+ "llvmkit-transforms",
  "proptest",
  "thiserror",
  "trybuild",
@@ -182,6 +185,14 @@ version = "0.0.4"
 [[package]]
 name = "llvmkit-tablegen"
 version = "0.0.4"
+
+[[package]]
+name = "llvmkit-transforms"
+version = "0.0.4"
+dependencies = [
+ "llvmkit-asmparser",
+ "llvmkit-ir",
+]
 
 [[package]]
 name = "memchr"

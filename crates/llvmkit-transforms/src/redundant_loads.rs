@@ -2,14 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::atomic_ordering::AtomicOrdering::NotAtomic;
-use crate::instr_types::Opcode;
-use crate::instruction::{Classified::Inst, InstructionKind::Load};
-use crate::pass_handler::{BodyEditor, inspect_then_patch};
-use crate::pointer_analysis::global_value_or_self;
-use crate::r#type::TypeSlotAccess;
-use crate::{
-    FunctionPass, IrError, IrResult, MemorySsaRead, ModuleBrand, PatchBody, ValueCategory, ValueId,
+use llvmkit_ir::atomic_ordering::AtomicOrdering::NotAtomic;
+use llvmkit_ir::instr_types::Opcode;
+use llvmkit_ir::instruction::{Classified::Inst, InstructionKind::Load};
+use llvmkit_ir::pass_handler::{BodyEditor, inspect_then_patch};
+use llvmkit_ir::{
+    FunctionPass, InstructionView, IrError, IrResult, MemorySsaRead, ModuleBrand, PatchBody,
+    ValueCategory, ValueId,
 };
 
 struct LoadReplacement<B: ModuleBrand> {
@@ -29,7 +28,7 @@ pub fn eliminate_redundant_loads<B: ModuleBrand>()
 fn plan<B: ModuleBrand>(memory: MemorySsaRead<'_, B>) -> IrResult<Option<Vec<LoadReplacement<B>>>> {
     let mut replacements = Vec::new();
     for block in memory.function().basic_blocks() {
-        if !memory.dominators.is_reachable_from_entry(block) {
+        if !memory.is_reachable_from_entry(block) {
             continue;
         }
         let mut available = HashMap::new();
@@ -43,30 +42,30 @@ fn plan<B: ModuleBrand>(memory: MemorySsaRead<'_, B>) -> IrResult<Option<Vec<Loa
             {
                 continue;
             }
-            let pointer = global_value_or_self(load.pointer().as_erased());
+            let pointer = load.pointer().as_erased().resolve_global_reference();
             if pointer.category() != ValueCategory::GlobalVariable
-                && !memory
-                    .instruction(pointer.id())
-                    .is_some_and(|definition| definition.opcode() == Opcode::Alloca)
+                && !InstructionView::try_from(pointer)
+                    .is_ok_and(|definition| definition.opcode() == Opcode::Alloca)
             {
                 continue;
             }
             let Some(clobber) = memory.load_clobber(instruction)? else {
                 continue;
             };
-            let key = (pointer.id(), load.loaded_ty().slot_trusting_same_module());
+            let loaded_type = load.loaded_ty();
             let current = instruction.to_erased().id();
             // Mirrors the available-load lookup in EarlyCSE::processNode for
             // this subset. Retain the first load while its clobber matches.
-            if let Some((previous, earlier_clobber)) = available.get(&key)
-                && *earlier_clobber == clobber
-            {
-                replacements.push(LoadReplacement {
-                    redundant: current,
-                    previous: *previous,
-                });
-            } else {
-                available.insert(key, (current, clobber));
+            let loads = available.entry(pointer.id()).or_insert_with(Vec::new);
+            match loads.iter_mut().find(|(ty, _, _)| *ty == loaded_type) {
+                Some((_, previous, earlier_clobber)) if *earlier_clobber == clobber => {
+                    replacements.push(LoadReplacement {
+                        redundant: current,
+                        previous: *previous,
+                    });
+                }
+                Some(entry) => *entry = (loaded_type, current, clobber),
+                None => loads.push((loaded_type, current, clobber)),
             }
         }
     }

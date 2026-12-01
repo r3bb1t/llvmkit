@@ -1,7 +1,8 @@
 use llvmkit_ir::{
-    Align, Analyses, AtomicOrdering, Dyn, InstSimplifyPass, IntPredicate, IntValue, IrBuilder,
-    IrError, Linkage, NoFolder, PointerValue, SyncScope, Value, dce, module_new, run_function_pass,
+    Align, Analyses, AtomicOrdering, Dyn, IntPredicate, IntValue, IrBuilder, IrError, Linkage,
+    NoFolder, PointerValue, SyncScope, Value, module_new, run_function_pass,
 };
+use llvmkit_transforms::{InstSimplifyPass, dce};
 
 /// Port of `llvm/lib/Transforms/Scalar/InstSimplifyPass.cpp::runImpl` and
 /// `llvm/include/llvm/Analysis/InstructionSimplify.h`: simplification may
@@ -300,13 +301,10 @@ fn dce_keeps_store_fence_and_call() -> Result<(), IrError> {
     Ok(())
 }
 
-/// Regression (broad-review Critical): InstSimplify must TERMINATE on an
-/// ordered atomic load from a constant global. The load folds to the constant
-/// but is not trivially dead (its ordering is a side effect), so it is RAUW'd
-/// but kept; without upstream's use-empty guard the restart loop re-folded it
-/// forever. Mirrors `InstSimplifyPass::runImpl` only simplifying use-having
-/// instructions. The load is constructed through the
-/// [`llvmkit_ir::LoadBuilder`] chain.
+/// LLVM 22.1.4 `opt -passes=instsimplify -S` oracle for
+/// `InstSimplifyPass::runImpl` on an ordered atomic load from a constant
+/// global. After replacing the load's use, the shared deletion predicate
+/// allows erasing the unused load. This fixture has no upstream file counterpart.
 #[test]
 fn instsimplify_terminates_on_ordered_atomic_load_from_constant() -> Result<(), IrError> {
     let mut module = module_new!("is-atomic")?;
@@ -334,11 +332,9 @@ fn instsimplify_terminates_on_ordered_atomic_load_from_constant() -> Result<(), 
     let reverified = run_function_pass(InstSimplifyPass, verified, f, &mut analyses)?.verify()?;
     let text = format!("{reverified}");
 
-    // The pass terminated (no hang); the side-effecting load is kept, its
-    // use replaced by the folded constant.
     assert!(
-        text.contains("load atomic i32"),
-        "atomic load kept:\n{text}"
+        !text.contains("load atomic i32"),
+        "unused constant-global load removed:\n{text}"
     );
     assert!(
         text.contains("ret i32 7"),

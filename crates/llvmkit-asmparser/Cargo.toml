@@ -21,4 +21,5 @@ llvmkit-ir      = { workspace = true, default-features = false }
 thiserror       = { workspace = true }
 
 [dev-dependencies]
+llvmkit-transforms = { workspace = true }
 trybuild = "1"

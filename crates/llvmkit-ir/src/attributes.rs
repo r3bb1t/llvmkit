@@ -1869,6 +1869,16 @@ impl AttributeStorage {
             })
     }
 
+    /// The allocation contract recorded on the function, when present.
+    pub(crate) fn allocation_kind(&self) -> Option<AllocFnKind> {
+        self.get(AttrIndex::Function)?
+            .iter()
+            .find_map(|attribute| match attribute {
+                AttributeStored::AllocKind(kind) => Some(*kind),
+                _ => None,
+            })
+    }
+
     /// The `range` attribute recorded at `index`, as its range.
     ///
     /// Ports `Attribute::getRange()` of the `getAttribute(Attribute::Range)`

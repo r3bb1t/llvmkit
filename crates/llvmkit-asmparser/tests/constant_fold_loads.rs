@@ -11,7 +11,8 @@
 pub mod support;
 
 use llvmkit_asmparser::ll_parser::Parser;
-use llvmkit_ir::{Analyses, DataLayout, InstSimplifyPass, Module, run_function_pass};
+use llvmkit_ir::{Analyses, DataLayout, Module, run_function_pass};
+use llvmkit_transforms::InstSimplifyPass;
 use support::{check_directives, read_check_directives_with_prefixes};
 
 const LOADS: &str = include_str!("fixtures/upstream/Transforms/InstSimplify/ConstProp/loads.ll");

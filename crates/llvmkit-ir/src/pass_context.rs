@@ -756,9 +756,8 @@ where
 /// `&Module<Unverified>` token via interior mutability (never `&mut Module`),
 /// the same discipline the DCE pass uses.
 ///
-/// Carries the prefetched analysis results, so a transform can read analyses
-/// *while* it edits (the results borrow the analysis manager; mutation borrows
-/// the module token — distinct objects, no aliasing).
+/// Analysis results are available in the read phase before this editor opens.
+/// CFG editors use the prefetched tree internally when preparing repairs.
 pub struct FnPatch<'m, 'r, 'ctx, B, R>
 where
     B: ModuleBrand + 'ctx,
@@ -884,16 +883,6 @@ where
     #[inline]
     pub fn function_mut(&self) -> FunctionBody<'m, B> {
         FunctionBody::new(self.function.as_function())
-    }
-
-    /// Internal access for passes with a witnessed preservation contract.
-    #[inline]
-    pub(crate) fn analysis<A2, I>(&self) -> &'r A2::Result
-    where
-        A2: FunctionAnalysis<'ctx, B>,
-        R: AnalysisSelector<'ctx, B, A2, I>,
-    {
-        R::select(&self.results)
     }
 
     /// Read-only module view. This is the whole module surface a body-patching
@@ -1346,15 +1335,9 @@ where
         self.cfg_updates.borrow().clone().into_iter()
     }
 
-    // The in-block-edit surface below is delegated to the inner `FnPatch` by
-    // hand rather than through `Deref`. `Deref<Target = FnPatch>` would also
-    // expose `FnPatch::analysis` — whose `&'r`-borrowed reference outlives a
-    // reshape edit — so a pass could read a CFG analysis, split a block, then
-    // read the now-stale cached reference. Withholding that method (and offering
-    // only [`Self::analysis_repaired`], whose result is tied to `&mut self`) is
-    // what makes the mid-reshape stale-read *unrepresentable*. `erase`/
-    // `replace_all_uses` are safe to expose: an in-block edit preserves the CFG,
-    // so it cannot invalidate a CFG analysis.
+    // Delegate the in-block operations that preserve CFG analyses. CFG
+    // results can be read through `analysis_repaired`, whose `&mut self`
+    // borrow prevents a reshape while the result is in use.
 
     /// Read-only function view. Delegated from the inner [`FnPatch`].
     #[inline]
@@ -2586,13 +2569,6 @@ where
     }
 }
 
-// NB: `FnReshape` deliberately does *not* `Deref` to `FnPatch`. A blanket
-// `Deref` would re-expose `FnPatch::analysis`, whose `&'r`-borrowed reference
-// outlives a reshape edit and so would reintroduce the mid-reshape stale-read
-// footgun this rung exists to eliminate. The in-block-edit surface is delegated
-// by hand above; CFG analyses are read only through the `&mut self`-tied
-// [`FnReshape::analysis_repaired`].
-
 // ==========================================================================
 // Typed terminator edit handles
 // ==========================================================================
@@ -3789,11 +3765,10 @@ mod tests {
         Ok(())
     }
 
-    /// After `mutate()`, the [`super::FnPatch`] still resolves the prefetched
-    /// analysis — proving the mutator carries the results into mutation.
+    /// The inspection phase resolves the prefetched analysis before mutation.
     /// llvmkit-specific capability-context lock (no upstream analog).
     #[test]
-    fn patchbody_analysis_available_during_mutation() -> Result<(), IrError> {
+    fn patchbody_analysis_available_before_mutation() -> Result<(), IrError> {
         let mut owned = crate::module_new!("patch-analysis")?;
         let mut key = owned.layout_token();
         let m = key.module();
@@ -3811,14 +3786,14 @@ mod tests {
         let results = Reqs::collect(&fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
-        let patch = cx.mutate();
-
-        // The prefetched dominator tree is still reachable mid-mutation.
-        let dt = patch.analysis::<DominatorTreeAnalysis, _>();
+        let dt = cx.analysis::<DominatorTreeAnalysis, _>();
         let entry_view = function
             .entry_block()
             .expect("definition has an entry block");
         assert!(dt.is_reachable_from_entry(entry_view));
+        let (preserved, edits) = cx.mutate().done().into_parts();
+        assert!(preserved.are_all_preserved());
+        assert!(edits.is_empty());
         Ok(())
     }
 
@@ -4272,7 +4247,7 @@ mod tests {
         // `b` dead, then `a`. One drain removes all three.
         let scope = patch.worklist();
         while let Some(inst) = scope.step() {
-            if crate::dce::is_trivially_dead(&inst.as_view()) {
+            if crate::local::is_trivially_dead(&inst.as_view()) {
                 patch.erase(&inst)?;
             }
         }

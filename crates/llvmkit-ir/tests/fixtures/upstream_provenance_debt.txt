@@ -120,7 +120,6 @@ crates/llvmkit-ir/src/pass_context.rs::inspect_modcx_reads_analysis_and_reports_
 crates/llvmkit-ir/src/pass_context.rs::module_view_into_iter_yields_functions_in_order
 crates/llvmkit-ir/src/pass_context.rs::nested_worklist_scopes_panic
 crates/llvmkit-ir/src/pass_context.rs::patch_functions_visits_defs_and_can_patch
-crates/llvmkit-ir/src/pass_context.rs::patchbody_analysis_available_during_mutation
 crates/llvmkit-ir/src/pass_context.rs::patchbody_builder_at_witnesses_dirty
 crates/llvmkit-ir/src/pass_context.rs::patchbody_mutate_erase_reports_cfg_floor
 crates/llvmkit-ir/src/pass_context.rs::patchbody_reaches_types_through_module_view

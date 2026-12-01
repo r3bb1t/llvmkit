@@ -26,6 +26,21 @@ group presentation. Fixture-specific setup follows the upstream `RUN` line.
 | `llvm/test/Transforms/DCE/intrinsics-nvvm.ll` | LLVM accepts the historical WMMA declaration. llvmkit reports `intrinsic signature mismatch` while parsing it, before DCE runs. |
 | `llvm/test/Transforms/DCE/basic-preservation.ll::test` | `opt -passes=dce -enable-knowledge-retention -S` replaces the dead load with a bundled assumption. The current llvmkit pass has no knowledge-retention mode. |
 
+## Crate boundary
+
+`llvmkit-transforms` owns the scalar transformations and built-in textual
+pipeline registry. The umbrella exposes them through `llvmkit::transforms`.
+`llvmkit-ir` owns the typed runners, mutation capabilities, syntax, and
+diagnostic types. Passes use the same Rust handler adapters and editors as
+external callers. The transforms crate can use the assembly parser in its
+regression tests.
+
+The DCE regression suite in the transforms crate exercises the true-guard,
+lifetime-only allocation, and convergence-operand cases from the baseline.
+Local fixtures compare explicit allocation contracts and constrained floating
+point exception behavior against LLVM 22.1.4. The libcall, debug-salvage,
+knowledge-retention, and NVVM paths remain part of the completion gate below.
+
 ## Implementation and acceptance
 
 1. **Port the shared predicates and library dependencies.** Follow
@@ -56,8 +71,17 @@ group presentation. Fixture-specific setup follows the upstream `RUN` line.
 4. **Run the upstream fixtures at their real entry points.** Use the exact
    LLVM 22.1.4 `RUN` and `CHECK` expectations. Use upstream-generated
    debugified input to test DCE while llvmkit's `debugify` pass is pending.
-   Resolve the NVVM parser prerequisite before closing the port. Exercise
-   the Rust and textual entry points and verify their output IR.
+   Resolve the NVVM parser prerequisite before closing the port. The old
+   overload spelling reaches `AutoUpgrade.cpp::upgradeIntrinsicFunction1`
+   and `Intrinsics.cpp::Intrinsic::remangleIntrinsicFunction`, which derive
+   the canonical name from the recognized intrinsic ID and parsed signature.
+   Exercise the Rust and textual entry points and verify their output IR.
+   Include `OptNoneInstrumentation::shouldRun` (StandardInstrumentations.cpp)
+   when comparing with the `opt` driver. A differential probe with
+   `define void @f(i32 %x) noinline optnone` and an unused `add` shows
+   `opt -passes=dce -S` keeps the instruction while llvmkit's textual pipeline
+   erases it. The optional-pass gate belongs in instrumentation so direct
+   invocation of the transform can still have LLVM's pass-level semantics.
    Keep `dbg-value-removal.ll` with
    `redundant-dbg-inst-elim`, as its `RUN` line specifies.
 

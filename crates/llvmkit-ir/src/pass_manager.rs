@@ -25,11 +25,8 @@
 //! pass downgrades it to `Unverified`.
 //!
 //! ```
-//! use llvmkit_ir::{
-//!     Analyses, DynReadOnlyFunctionPipeline, FnCx, FnReport, FunctionPass, IrBuilder,
-//!     Inspect, InstSimplifyPass, IrError, IrResult, Linkage, Module, ModuleBrand, Unverified,
-//!     Verified, dce, function_pipeline, module_new, run_function_pass,
-//! };
+//! use llvmkit_ir::{Analyses, DynReadOnlyFunctionPipeline, FnCx, FnReport, FunctionPass, IrBuilder, Inspect, IrError, IrResult, Linkage, Module, ModuleBrand, Unverified, Verified, function_pipeline, module_new, run_function_pass};
+//! use llvmkit_transforms::{InstSimplifyPass, dce};
 //!
 //! // A read-only (`Inspect`) function pass — the raw trait impl the
 //! // `#[function_pass]` macro expands to. `Inspect` has no `cx.mutate()`, so the

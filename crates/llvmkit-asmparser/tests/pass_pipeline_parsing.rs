@@ -24,8 +24,11 @@ use llvmkit_ir::{
     FnReport, FunctionAdaptorInvalidation, FunctionPass, Inspect, IrError, IrResult,
     MAX_COMPOSED_PASS_PIPELINE_NESTING, MAX_PASS_PIPELINE_NESTING, Module, ModuleBrand,
     PassPipelineElement, PassPipelineTextName, PipelineNestingBound, PipelineOutline,
-    RegisteredFunctionPass, RegisteredModulePass, UnmodeledPassManager, Unverified, no_op_function,
-    no_op_module, parse_function_pass_pipeline, parse_module_pass_pipeline,
+    UnmodeledPassManager, Unverified, no_op_function, no_op_module,
+};
+use llvmkit_transforms::{
+    RegisteredFunctionPass, RegisteredModulePass, parse_function_pass_pipeline,
+    parse_module_pass_pipeline,
 };
 
 /// The fixture's IR: `define void @f()` with a self-loop.

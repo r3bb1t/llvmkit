@@ -1,10 +1,9 @@
 //! Pass-pipeline names, the textual-pipeline parser and its AST, and the
 //! built-in recipe metadata.
 //!
-//! This is the syntax half of LLVM's textual pipelines: nothing here resolves
-//! a name or constructs a pass. `pass_builder.rs` resolves a parsed pipeline
-//! into a runnable one ([`crate::parse_module_pass_pipeline`],
-//! [`crate::parse_function_pass_pipeline`]).
+//! The syntax half of LLVM's textual pipelines produces an AST.
+//! `llvmkit_transforms::parse_module_pass_pipeline` and
+//! `llvmkit_transforms::parse_function_pass_pipeline` resolve it to passes.
 
 use core::marker::PhantomData;
 use core::str::FromStr;
@@ -135,7 +134,8 @@ pub const DEFAULT_O1: PipelineName<ModulePipelineScope> = PipelineName::new("llv
 pub const INSTSIMPLIFY: PassName<FunctionPassScope> = PassName::new("instsimplify");
 /// Built-in function pass name: `dce`.
 pub const DCE: PassName<FunctionPassScope> = PassName::new("dce");
-pub(crate) const AA_EVAL: PassName<FunctionPassScope> = PassName::new("aa-eval");
+/// Built-in function pass name for alias evaluation.
+pub const AA_EVAL: PassName<FunctionPassScope> = PassName::new("aa-eval");
 /// Built-in function pass name: `simplifycfg`.
 pub const SIMPLIFYCFG: PassName<FunctionPassScope> = PassName::new("simplifycfg");
 /// Built-in function pass name: `instcombine`.
@@ -148,8 +148,10 @@ pub const BDCE: PassName<FunctionPassScope> = PassName::new("bdce");
 pub const EARLY_CSE: PassName<FunctionPassScope> = PassName::new("early-cse");
 /// Built-in function pass name: `gvn-lite`.
 pub const GVN_LITE: PassName<FunctionPassScope> = PassName::new("gvn-lite");
-pub(crate) const REQUIRE_DOMTREE: PassName<FunctionPassScope> = PassName::new("require<domtree>");
-pub(crate) const VERIFY_MEMORYSSA: PassName<FunctionPassScope> = PassName::new("verify<memoryssa>");
+/// Built-in analysis requirement for a dominator tree.
+pub const REQUIRE_DOMTREE: PassName<FunctionPassScope> = PassName::new("require<domtree>");
+/// Built-in verifier for MemorySSA.
+pub const VERIFY_MEMORYSSA: PassName<FunctionPassScope> = PassName::new("verify<memoryssa>");
 /// Built-in function pass name: `no-op-function` (`PassBuilder.h::NoOpFunctionPass`).
 pub const NO_OP_FUNCTION: PassName<FunctionPassScope> = PassName::new("no-op-function");
 /// Built-in module pass name: `no-op-module` (`NoOpModulePass`).
@@ -394,8 +396,8 @@ impl PassPipelineElement {
 /// inner pipeline, and a run of `)` closes inner pipelines, after which only
 /// `,` or the end may follow. Names are not resolved here, and an empty name
 /// is an element like any other (`""` parses as one element named `""`), as
-/// upstream's are: [`crate::parse_module_pass_pipeline`] and
-/// [`crate::parse_function_pass_pipeline`] refuse it as an unknown pass.
+/// upstream's are. The pipeline constructors in `llvmkit-transforms` refuse
+/// an empty name as an unknown pass.
 /// Unbalanced parentheses, and a closed inner pipeline followed by anything
 /// but `,`, are [`IrError::InvalidPassPipeline`], upstream's `std::nullopt`.
 pub fn parse_pass_pipeline_text(text: &str) -> IrResult<PassPipeline> {

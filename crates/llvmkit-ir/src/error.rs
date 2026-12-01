@@ -23,8 +23,8 @@ use crate::addr_space::AddressSpace;
 use crate::constant::ConstantExprOpcode;
 use crate::instr_types::{CastOpcode, OperandBundleTag};
 use crate::memory_ssa::MemorySsaViolation;
-use crate::pass_builder::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
 use crate::pass_pipeline::PipelineNestingBound;
+use crate::pipeline_diagnostic::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
 
 /// Whether a failure indicates a bug in llvmkit.
 ///

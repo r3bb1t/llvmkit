@@ -1035,8 +1035,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         self.data().kind.call_memory_effects(self.module)
     }
 
+    pub(crate) fn call_parts(&self) -> Option<CallBaseParts<'ctx>> {
+        CallBaseParts::of(self.module.context(), &self.data().kind)
+    }
+
     pub(crate) fn called_intrinsic(&self) -> Option<IntrinsicId> {
-        CallBaseParts::of(self.module.context(), &self.data().kind)?
+        self.call_parts()?
             .called_function(self.module)?
             .intrinsic_id()
     }

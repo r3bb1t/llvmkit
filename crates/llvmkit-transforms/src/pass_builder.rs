@@ -21,37 +21,20 @@
 //!
 //! Both are recorded in `docs/divergences.md`.
 
-use core::fmt;
-
 use super::dce::dce;
-use super::error::{IrError, IrResult};
 use super::inst_simplify::InstSimplifyPass;
-use super::module::ModuleBrand;
-use super::pass_handler::{
+use llvmkit_ir::module::ModuleBrand;
+use llvmkit_ir::pass_handler::{
     alias_evaluator, no_op_function, no_op_module, require_dominator_tree, verify_memory_ssa,
 };
-use super::pass_manager::{DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation};
-use super::pass_pipeline::{
+use llvmkit_ir::pass_manager::{
+    DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation,
+};
+use llvmkit_ir::pass_pipeline::{
     AA_EVAL, DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE,
     PassName, PassPipelineElement, REQUIRE_DOMTREE, VERIFY_MEMORYSSA, parse_pass_pipeline_text,
 };
-
-/// The text of a name table's spelling: a pass name, or a plain string.
-trait Spelling {
-    fn text(self) -> &'static str;
-}
-
-impl<S: crate::pass_pipeline::PassScope> Spelling for PassName<S> {
-    fn text(self) -> &'static str {
-        self.as_str()
-    }
-}
-
-impl Spelling for &'static str {
-    fn text(self) -> &'static str {
-        self
-    }
-}
+use llvmkit_ir::{IrError, IrResult, PassLayer, PipelineEntryKind, UnmodeledPassManager};
 
 /// Declares a closed name table: the enum, its every variant in declaration
 /// order (`all()`), each variant's spelling (`$spelling_fn`), and the lookup
@@ -97,7 +80,7 @@ macro_rules! name_table {
 
             /// The variant spelled `name`, if any.
             pub fn from_name(name: &str) -> Option<Self> {
-                Self::all().find(|variant| Spelling::text(variant.$spelling_fn()) == name)
+                Self::all().find(|variant| variant.$spelling_fn().as_str() == name)
             }
         }
     };
@@ -159,87 +142,6 @@ impl RegisteredFunctionPass {
             Self::RequireDomtree => pipeline.push(require_dominator_tree::<B>()),
             Self::VerifyMemorySsa => pipeline.push(verify_memory_ssa::<B>()),
         }
-    }
-}
-
-/// The pass-manager layer a textual pipeline element is resolved at; it
-/// names the layer in upstream's diagnostics ("unknown function pass").
-///
-/// The variants are not spelled `Module` / `Function`: rustc shortens a type
-/// to its bare name in diagnostics only while no other public item shares
-/// that name, and a `Module` variant here made every diagnostic about
-/// [`crate::Module`] spell it `llvmkit_ir::Module`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PassLayer {
-    /// A `ModulePassManager`: passes over the whole module.
-    WholeModule,
-    /// A `FunctionPassManager`: passes over one function at a time.
-    PerFunction,
-}
-
-impl fmt::Display for PassLayer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::WholeModule => "module",
-            Self::PerFunction => "function",
-        })
-    }
-}
-
-/// Whether an unknown top-level name was written as a pass or as a pipeline
-/// (with an inner pipeline): the word upstream's `parsePassPipeline` uses in
-/// "unknown pass name" / "unknown pipeline name".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PipelineEntryKind {
-    /// A name with no inner pipeline.
-    Pass,
-    /// A name with an inner pipeline.
-    Pipeline,
-}
-
-impl fmt::Display for PipelineEntryKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Pass => "pass",
-            Self::Pipeline => "pipeline",
-        })
-    }
-}
-
-name_table! {
-    /// A pass manager upstream's textual pipeline accepts and llvmkit does
-    /// not model: llvmkit has no CGSCC, loop or machine-function layer.
-    pub enum UnmodeledPassManager {
-        /// `cgscc(...)`: the call-graph SCC pass manager.
-        Cgscc => "cgscc",
-        /// `coro-cond(...)`: the coroutine-conditional module wrapper.
-        CoroCond => "coro-cond",
-        /// `loop(...)`: the loop pass manager.
-        Loop => "loop",
-        /// `loop-mssa(...)`: the loop pass manager with MemorySSA.
-        LoopMssa => "loop-mssa",
-        /// `machine-function(...)`: the machine-function pass manager.
-        MachineFunction => "machine-function",
-    }
-    /// The name a textual pipeline spells this manager with.
-    pub const fn as_str(self) -> &'static str;
-}
-
-impl UnmodeledPassManager {
-    /// The layer whose pipelines may hold this manager: `cgscc` and
-    /// `coro-cond` are module-pipeline elements (`isModulePassName`), the
-    /// others function-pipeline elements (`isFunctionPassName`).
-    pub const fn layer(self) -> PassLayer {
-        match self {
-            Self::Cgscc | Self::CoroCond => PassLayer::WholeModule,
-            Self::Loop | Self::LoopMssa | Self::MachineFunction => PassLayer::PerFunction,
-        }
-    }
-}
-
-impl fmt::Display for UnmodeledPassManager {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
     }
 }
 

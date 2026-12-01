@@ -4,8 +4,9 @@ use llvmkit_ir::{
     AAResults, AliasResult, Analyses, BlockError, DynBrand, FunctionView, InstructionView, IrError,
     IrResult, LocationExtent, MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly,
     SpaceDyn, TypeSize, Verified, VerifiedRead, evaluate_aliases, evaluate_aliases_with_metadata,
-    inspect_function, parse_function_pass_pipeline, run_function_pass,
+    inspect_function, run_function_pass,
 };
+use llvmkit_transforms::parse_function_pass_pipeline;
 
 fn verified(source: &str) -> Module<DynBrand, Verified> {
     parse_dynamic(source)

@@ -5,20 +5,21 @@
 //! instruction to an already-existing constant when `constant_fold_instruction`
 //! can prove the replacement without materialising new IR.
 
-use super::IrResult;
-use super::capability::Capability;
-use super::constant::{Constant, is_poison, is_undef};
-use super::constant_folding::constant_fold_instruction;
-use super::data_layout::DataLayout;
-use super::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
-use super::instruction::{InstructionKind, InstructionView};
-use super::module::ModuleBrand;
-use super::pass_access::PatchBody;
-use super::pass_context::{FnCx, FnReport};
-use super::pass_manager::FunctionPass;
-use super::pass_pipeline::INSTSIMPLIFY;
-use super::value::Value;
-use super::value_tracking::{ValueTrackingQuery, is_known_not_poison};
+use llvmkit_ir::IrResult;
+use llvmkit_ir::capability::Capability;
+use llvmkit_ir::constant::{Constant, ConstantDataKind, ConstantKind, Undefined};
+use llvmkit_ir::constant_folding::constant_fold_instruction;
+use llvmkit_ir::data_layout::DataLayout;
+use llvmkit_ir::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
+use llvmkit_ir::instruction::{InstructionKind, InstructionView};
+use llvmkit_ir::local::is_trivially_dead;
+use llvmkit_ir::module::ModuleBrand;
+use llvmkit_ir::pass_access::PatchBody;
+use llvmkit_ir::pass_context::{FnCx, FnReport};
+use llvmkit_ir::pass_manager::FunctionPass;
+use llvmkit_ir::pass_pipeline::INSTSIMPLIFY;
+use llvmkit_ir::value::Value;
+use llvmkit_ir::value_tracking::{ValueTrackingQuery, is_known_not_poison};
 
 /// Function transform that folds instructions to constants already expressible
 /// in the existing module, then erases the original instruction.
@@ -47,8 +48,8 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
         // Enter the mutator and fold without a read-only pre-scan.
         // `FnPatch::done` reports everything-preserved if nothing changed (the
         // dirty flag witnesses it) and the CFG-preserved floor otherwise.
+        let dominators = cx.analysis::<DominatorTreeAnalysis, _>().clone();
         let patch = cx.mutate();
-        let dominators = patch.analysis::<DominatorTreeAnalysis, _>();
         let data_layout = patch.function().module().data_layout_shared();
         let scope = patch.worklist();
         while let Some(inst) = scope.step() {
@@ -69,9 +70,9 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
             if !dominators.is_reachable_from_entry(parent) {
                 continue;
             }
-            // Upstream runImpl only simplifies instructions with uses (!use_empty);
-            // this also makes the ordered-atomic-load-from-constant-global case
-            // terminate (folded once, kept, then use-empty on any re-visit).
+            // Upstream runImpl only simplifies instructions with uses, so
+            // a folded instruction retained for side effects cannot be
+            // simplified again when revisited.
             if !view.to_erased().has_uses() {
                 continue;
             }
@@ -83,7 +84,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
             // is observable: `fold_phi` (the port of `ConstantFoldInstruction`'s
             // own `PHINode` arm) answers `undef` for an all-`poison` phi, where
             // `simplifyPHINode` answers `poison`.
-            let replacement = match simplify_phi_node(&view, dominators, &data_layout)? {
+            let replacement = match simplify_phi_node(&view, &dominators, &data_layout)? {
                 Some(value) => Some(value),
                 None => {
                     constant_fold_instruction(&view, &data_layout, None)?.map(Constant::as_erased)
@@ -96,7 +97,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
                 // instruction cannot change the CFG, so the `PatchBody` floor
                 // still holds.
                 patch.replace_all_uses(&view, replacement)?; // auto-pushes users
-                if crate::dce::is_trivially_dead(&view) {
+                if is_trivially_dead(&view) {
                     patch.erase(&inst)?;
                 }
             }
@@ -146,12 +147,22 @@ fn simplify_phi_node<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             continue;
         }
         let constant = Constant::try_from(incoming).ok();
-        if constant.is_some_and(is_poison) {
+        if matches!(
+            constant.map(Constant::kind),
+            Some(ConstantKind::Data(ConstantDataKind::Undef(
+                Undefined::Poison
+            )))
+        ) {
             has_poison_input = true;
             continue;
         }
         // Remember that we saw an undef value, but otherwise ignore them.
-        if constant.is_some_and(is_undef) {
+        if matches!(
+            constant.map(Constant::kind),
+            Some(ConstantKind::Data(ConstantDataKind::Undef(
+                Undefined::Undef
+            )))
+        ) {
             has_undef_input = true;
             continue;
         }

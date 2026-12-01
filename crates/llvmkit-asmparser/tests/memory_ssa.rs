@@ -2,9 +2,9 @@ use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
     Analyses, BasicBlockView, DynBrand, FunctionView, IrResult, MemoryAccessKind, MemorySsaRead,
-    MemoryVersion, eliminate_redundant_loads, inspect_function, parse_module_pass_pipeline,
-    run_function_pass,
+    MemoryVersion, inspect_function, run_function_pass,
 };
+use llvmkit_transforms::{eliminate_redundant_loads, parse_module_pass_pipeline};
 
 fn block<'read>(
     function: FunctionView<'read, DynBrand>,

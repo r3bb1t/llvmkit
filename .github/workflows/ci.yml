@@ -40,7 +40,7 @@ jobs:
         run: |
           for dir in llvmkit crates/llvmkit-support crates/llvmkit-asmparser \
                      crates/llvmkit-ir crates/llvmkit-macros \
-                     crates/llvmkit-tablegen; do
+                     crates/llvmkit-tablegen crates/llvmkit-transforms; do
             cmp LICENSE "$dir/LICENSE" \
               || { echo "::error::$dir/LICENSE differs from the root LICENSE"; exit 1; }
           done

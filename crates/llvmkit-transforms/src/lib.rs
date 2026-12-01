@@ -1,0 +1,15 @@
+#![forbid(unsafe_code)]
+//! LLVM optimization passes and the built-in textual pass registry.
+
+pub mod dce;
+pub mod inst_simplify;
+pub mod pass_builder;
+pub mod redundant_loads;
+
+pub use dce::dce;
+pub use inst_simplify::InstSimplifyPass;
+pub use pass_builder::{
+    RegisteredFunctionPass, RegisteredModulePass, parse_function_pass_pipeline,
+    parse_module_pass_pipeline,
+};
+pub use redundant_loads::eliminate_redundant_loads;

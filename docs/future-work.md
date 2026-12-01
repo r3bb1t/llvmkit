@@ -2579,14 +2579,12 @@ unordered-atomic-load DCE + trivially-dead InstSimplify erase, and the
 folder-bypass item was already fixed on dev (`b06413e`). The items below remain
 deliberately deferred; each cites its upstream anchor.
 
-- **DCE removable calls / allocs** -- llvmkit still keeps `willReturn`+readnone
-  calls, removable allocation-function calls, `free(null)`, and lifetime-only
-  allocas that upstream `wouldInstructionBeTriviallyDead`
-  (`lib/Transforms/Utils/Local.cpp`) deletes. Porting these needs faithful
-  allocation-function / attribute modeling to avoid over-removal (a miscompile
-  if wrong), so the current DCE stays conservative-but-safe. `Value::has_uses`
-  also counts debug-record uses upstream ignores (upstream salvages debug info
-  instead). (Unordered atomic loads are now removed.)
+- **DCE library calls and retention** -- target-library inference for
+  allocators, deallocators, and math calls remains to be ported from
+  `Local.cpp::wouldInstructionBeTriviallyDead`. DCE still keeps definitions
+  referred to by debug records and has no optional knowledge-retention mode.
+  The [DCE completion plan](design/dce-port-completion.md) identifies the
+  remaining parity checks.
 - **InstSimplify freeze folds** -- `simplifyFreezeInst`
   (`InstructionSimplify.cpp`) is not ported. `InstSimplifyPass` reaches a
   `freeze` only through `constant_fold_instruction`, which returns `None` as

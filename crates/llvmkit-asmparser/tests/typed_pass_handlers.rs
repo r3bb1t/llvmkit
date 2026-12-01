@@ -11,9 +11,9 @@ use llvmkit_ir::{
     PassInstrumentationCallbacks, PatchBody, ValueId, Verified, VerifiedRead, function_pipeline,
     inspect_function, inspect_module, inspect_module_with_functions, inspect_then_patch,
     inspect_then_reshape, inspect_then_rewrite, iterative_function, iterative_module,
-    iterative_patch, module_pipeline, parse_function_pass_pipeline, require_dominator_tree,
-    run_function_pass, run_module_pass,
+    iterative_patch, module_pipeline, require_dominator_tree, run_function_pass, run_module_pass,
 };
+use llvmkit_transforms::parse_function_pass_pipeline;
 
 const SOURCE: &str = "define i32 @f(i32 %x) { entry: %dead = add i32 %x, 1\n ret i32 %x\n }";
 

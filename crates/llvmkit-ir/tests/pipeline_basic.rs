@@ -20,8 +20,9 @@ use llvmkit_ir::{
     Analyses, DominatorTreeAnalysis, Dyn, FnCx, FnReport, FunctionId, FunctionPass, FunctionView,
     Inspect, IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx, ModReport, Module,
     ModuleBrand, ModulePass, NoFolder, PatchBody, ReshapeCfg, RewriteModule, UniqueBrand,
-    Unverified, Verified, dce, for_each_function, function_pipeline, module_new, module_pipeline,
+    Unverified, Verified, for_each_function, function_pipeline, module_new, module_pipeline,
 };
+use llvmkit_transforms::dce;
 
 // ==========================================================================
 // IR-builder fixtures (modelled on tests/scalar_cleanup_passes.rs)

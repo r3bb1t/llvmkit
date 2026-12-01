@@ -801,6 +801,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         }
     }
 
+    /// Resolve a constant global reference to the global it names.
+    /// Other values are returned unchanged.
+    pub fn resolve_global_reference(self) -> Self {
+        super::pointer_analysis::global_value_or_self(self)
+    }
+
     /// Snapshot the instruction views that use this value, at this value's
     /// capability. Metadata and debug-record uses are tracked structurally and
     /// counted by [`Self::num_uses`], but are intentionally omitted here

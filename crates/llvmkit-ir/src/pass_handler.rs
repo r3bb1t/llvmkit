@@ -512,7 +512,8 @@ where
     named_iterative_patch(handler)
 }
 
-pub(crate) fn named_iterative_patch<B, H, Name>(handler: H) -> IterativeFunction<H, PatchBody, Name>
+/// Adapt a body-editing handler with a static instrumentation name.
+pub fn named_iterative_patch<B, H, Name>(handler: H) -> IterativeFunction<H, PatchBody, Name>
 where
     B: ModuleBrand,
     H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B, PatchBody>) -> IrResult<()>,

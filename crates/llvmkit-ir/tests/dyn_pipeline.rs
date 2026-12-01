@@ -23,8 +23,9 @@ use llvmkit_ir::{
     Analyses, DCE, Dyn, DynFunctionPipeline, DynModulePipeline, DynReadOnlyFunctionPipeline,
     DynReadOnlyModulePipeline, FnCx, FnReport, FunctionId, FunctionPass, FunctionView, Inspect,
     IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx, ModReport, Module, ModuleBrand,
-    ModulePass, NoFolder, RewriteModule, UniqueBrand, Unverified, Verified, dce, module_new,
+    ModulePass, NoFolder, RewriteModule, UniqueBrand, Unverified, Verified, module_new,
 };
+use llvmkit_transforms::dce;
 
 // ==========================================================================
 // IR-builder fixtures (shared shape with tests/pipeline_basic.rs)

@@ -61,7 +61,7 @@ A brand is a bare unit struct (`pub trait ModuleBrand: 'static {}`). Two modules
 
 ### Crate graph
 
-`llvmkit-ir` is the bulk (data model, builder, verifier, AsmWriter, analyses, passes) and `llvmkit-asmparser` (lexer + `.ll` parser) sits on top of it; `llvmkit` re-exports both plus `llvmkit-support` as the umbrella.
+`llvmkit-ir` owns the data model, builder, verifier, AsmWriter, analyses and pass infrastructure. `llvmkit-asmparser` and `llvmkit-transforms` depend on it. `llvmkit` re-exports these crates and `llvmkit-support`.
 
 Note the edge that is **not** there: `llvmkit-ir` does **not** depend on `llvmkit-support` — it names no `llvmkit_support` path anywhere. Support (spans, `SourceMap`) enters at `llvmkit-asmparser`, which needs it for token spans and diagnostics, and at the umbrella. Do not draw the graph as a single support→ir→asmparser chain.
 
@@ -90,7 +90,7 @@ from the capabilities and observed edits. Any mutating member downgrades the
 pipeline output to `Unverified` until `verify()` runs again. Older passes
 still select their rung and requirements through the `run(cx)` traits.
 
-`pass_pipeline.rs` parses pipeline strings into an erased AST (`PassPipeline`, a port of `parsePipelineText`). `pass_builder.rs` resolves the AST into a runnable `DynModulePipeline` / `DynFunctionPipeline` (`parse_module_pass_pipeline` is `opt -passes=`). The registry is the closed enums `RegisteredModulePass` / `RegisteredFunctionPass`. A new transform is runnable from text once it has a variant there. A name upstream registers and llvmkit does not is refused as unknown (`docs/divergences.md`). So the transform work is gated on porting passes, not on plumbing. The named recipes (`cleanup-min`, …) are still data only, because most of their passes are not ported.
+`llvmkit-ir` parses pipeline strings into an AST (`PassPipeline`, a port of `parsePipelineText`). `llvmkit-transforms` resolves the AST into a runnable `DynModulePipeline` or `DynFunctionPipeline`. `parse_module_pass_pipeline` corresponds to `opt -passes=`. Its registry uses the closed enums `RegisteredModulePass` and `RegisteredFunctionPass`. The named recipes (`cleanup-min`, …) describe pipelines whose component passes are still being ported.
 
 ## Rules that fail CI or review
 

@@ -17,7 +17,8 @@
 //! against a named function rather than a whole module.
 
 use llvmkit_asmparser::ll_parser::Parser;
-use llvmkit_ir::{Analyses, InstSimplifyPass, Module, run_function_pass};
+use llvmkit_ir::{Analyses, Module, run_function_pass};
+use llvmkit_transforms::InstSimplifyPass;
 
 /// Parse `src`, run `InstSimplifyPass` over `@<name>`, and print the module.
 fn instsimplify(src: &str, name: &str) -> String {

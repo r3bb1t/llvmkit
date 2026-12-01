@@ -1115,11 +1115,8 @@ every member packages and verifies from its own tarball, metadata is complete
 categories), sizes are far inside the limit, and no `todo!()` / `unimplemented!()`
 remains in library source. Publishing works today.
 
-The workspace has **six** members as of 0.0.4 — `llvmkit`, `llvmkit-support`,
-`llvmkit-asmparser`, `llvmkit-ir`, `llvmkit-macros`, and `llvmkit-tablegen`.
-`llvmkit-tablegen` was split out of `llvmkit-ir` during the 0.0.4 cycle, so
-0.0.4 is its **first** publication; the other five are already on crates.io
-through 0.0.3. What is left:
+`llvmkit-tablegen` and `llvmkit-transforms` were split out of `llvmkit-ir`
+during the 0.0.4 cycle. That release will be their first publication.
 
 - [x] Ship the license text inside every `.crate`. `LICENSE` lived only at the
       workspace root, and Cargo auto-includes a license file only from the
@@ -1127,7 +1124,7 @@ through 0.0.3. What is left:
       field set and no license text in them — a real defect for a derivative
       work of the LLVM Project, since Apache-2.0 section 4(a) requires
       recipients of a distribution to receive a copy. Each package directory now
-      carries a verbatim copy, and CI compares all six against the root.
+      carries a verbatim copy, and CI compares the copies against the root.
 - [x] Add a `README.md` for `llvmkit-macros`, the one member without one; its
       crates.io page is otherwise blank. **Done 2026-07-31.**
 - [x] Add a `README.md` for `llvmkit-tablegen`. Splitting it out of
@@ -1149,8 +1146,9 @@ through 0.0.3. What is left:
       docs.rs reader.
 - [ ] Tag the release. The repository currently carries no tags at all.
 
-Publish order is `llvmkit-support`, `llvmkit-macros` and `llvmkit-tablegen`,
-then `llvmkit-ir`, then `llvmkit-asmparser`, then `llvmkit`.
+Publish `llvmkit-support`, `llvmkit-macros` and `llvmkit-tablegen` before
+`llvmkit-ir`. Publish `llvmkit-asmparser` and `llvmkit-transforms` after
+`llvmkit-ir` and before `llvmkit`.
 
 That order follows the actual graph, which is worth writing down because it is
 not the one people assume:
@@ -1162,7 +1160,8 @@ not the one people assume:
 | `llvmkit-tablegen` | — |
 | `llvmkit-ir` | `llvmkit-macros`; `llvmkit-tablegen` as a **build**-dependency |
 | `llvmkit-asmparser` | `llvmkit-macros`, `llvmkit-support`, `llvmkit-ir` |
-| `llvmkit` | `llvmkit-support`, `llvmkit-asmparser`, `llvmkit-ir` |
+| `llvmkit-transforms` | `llvmkit-ir` |
+| `llvmkit` | `llvmkit-support`, `llvmkit-asmparser`, `llvmkit-ir`, `llvmkit-transforms` |
 
 Note that `llvmkit-ir` does **not** depend on `llvmkit-support`: spans are the
 parser's currency, so `llvmkit-support` enters the graph at `llvmkit-asmparser`.

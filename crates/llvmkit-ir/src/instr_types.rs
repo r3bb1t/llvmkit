@@ -21,7 +21,7 @@ use super::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::Branded;
 use crate::align::MaybeAlign;
 use crate::atomic_ordering::AtomicOrdering;
-use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, MemoryEffects};
+use crate::attributes::{AllocFnKind, AttrIndex, AttrKind, AttributeStorage, MemoryEffects};
 use crate::capability::{Capability, Mutable};
 use crate::constant::ConstantData;
 use crate::constant_range::{ConstantRange, PreferredRangeType};
@@ -2855,6 +2855,56 @@ impl<'a> CallBaseParts<'a> {
         }
     }
 
+    /// The explicit contract read by `getAllocFnKind` (MemoryBuiltins.cpp).
+    /// The call-site contract takes precedence over a direct callee's.
+    pub(crate) fn allocation_kind<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<AllocFnKind> {
+        merged_function_attribute(
+            module.module(),
+            &self.attributes.function_attrs,
+            &self.attributes.function_attr_groups,
+            AttributeStorage::allocation_kind,
+        )
+        .or_else(|| {
+            let callee = module.context().use_edge_target(self.callee);
+            let ValueKindData::Function(data) = &module.value_data(callee).kind else {
+                return None;
+            };
+            merged_function_attribute(
+                module.module(),
+                &data.attributes.borrow(),
+                &data.function_attr_groups.borrow(),
+                AttributeStorage::allocation_kind,
+            )
+        })
+    }
+
+    /// The argument named by `CallBase::getArgOperandWithAttribute` for
+    /// `AllocatedPointer`. Prefer the call-site list as a whole.
+    pub(crate) fn allocated_pointer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<Value<'ctx, B, C>> {
+        let index = self
+            .attributes
+            .arg_attrs
+            .iter()
+            .position(|set| set.has_kind(AttrIndex::Param(0), AttrKind::AllocatedPointer))
+            .or_else(|| {
+                let function = self.called_function(module)?;
+                let attributes = function.data().attributes.borrow();
+                (0..self.args.len()).position(|index| {
+                    u32::try_from(index).is_ok_and(|parameter| {
+                        attributes.has_kind(AttrIndex::Param(parameter), AttrKind::AllocatedPointer)
+                    })
+                })
+            })?;
+        let id = self.args.get(index)?.get();
+        Some(Value::from_parts(id, module, module.value_data(id).ty))
+    }
+
     /// `CallBase::getMemoryEffects()` (`Instructions.cpp`), in its order:
     ///
     /// ```text
@@ -3057,15 +3107,22 @@ fn merged_function_memory_effects(
     inline: &AttributeStorage,
     groups: &[u32],
 ) -> Option<MemoryEffects> {
+    merged_function_attribute(module, inline, groups, |storage| {
+        storage.memory_effects(AttrIndex::Function)
+    })
+}
+
+fn merged_function_attribute<T>(
+    module: &ModuleCore,
+    inline: &AttributeStorage,
+    groups: &[u32],
+    lookup: impl Fn(&AttributeStorage) -> Option<T>,
+) -> Option<T> {
     groups
         .iter()
         .rev()
-        .find_map(|group| {
-            module
-                .attribute_group(*group)?
-                .memory_effects(AttrIndex::Function)
-        })
-        .or_else(|| inline.memory_effects(AttrIndex::Function))
+        .find_map(|group| lookup(&module.attribute_group(*group)?))
+        .or_else(|| lookup(inline))
 }
 
 /// The function a call site calls directly, or `None`. A port of

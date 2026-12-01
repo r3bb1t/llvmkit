@@ -915,9 +915,10 @@ forcing an explicit re-`verify()` before the next verified-only stage (D8):
 
 ```rust
 use llvmkit_ir::{
-    Analyses, Dyn, FunctionId, InstSimplifyPass, IrResult, Module, ModuleBrand, dce,
-    Unverified, Verified, function_pipeline, run_function_pass,
+    Analyses, Dyn, FunctionId, IrResult, Module, ModuleBrand, Unverified, Verified,
+    function_pipeline, run_function_pass,
 };
+use llvmkit_transforms::{InstSimplifyPass, dce};
 
 fn cleanup<'ctx, B: ModuleBrand + 'ctx>(
     verified: Module<B, Verified>,
@@ -961,7 +962,7 @@ For runnable end-to-end versions, see
 | `aa-eval` | A read-only textual function pass that prints per-function alias and ModRef counts. Rust handlers can call `evaluate_aliases` for the same counts as an owned report. |
 | `MemorySSAAnalysis` / `verify<memoryssa>` | Request `MemorySsaRead<'_, B>` for memory versions, phi inputs, and conservative load clobbers. Use `verify_memory_ssa()` in Rust or `verify<memoryssa>` in a textual pipeline. |
 | `ModuleToFunctionPassAdaptor` | `for_each_function(function_pipeline((..)))` as a module-pipeline member; at runtime, `DynModulePipeline::push_function_pipeline` |
-| `PB.parsePassPipeline(MPM, "function(dce)")` | `parse_module_pass_pipeline::<B>("function(dce)")` → `DynModulePipeline` (and `parse_function_pass_pipeline` for a function pipeline) |
+| `PB.parsePassPipeline(MPM, "function(dce)")` | `llvmkit::transforms::parse_module_pass_pipeline::<B>("function(dce)")` → `DynModulePipeline` (and `parse_function_pass_pipeline` for a function pipeline) |
 | mutating IR in a pass | declare a mutating rung, call the consuming `cx.mutate()`, receive a mutator; the driver returns `Module<B, Unverified>` |
 | plugin registration (`llvmGetPassPluginInfo`) | none — a pass is a plain value; no registration step |
 

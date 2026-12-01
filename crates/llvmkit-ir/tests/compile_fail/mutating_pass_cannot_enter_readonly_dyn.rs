@@ -8,11 +8,11 @@
 //! pushed into a read-only container: the verified/unverified split is enforced
 //! at the type level, never at runtime. Upstream LLVM has no read-only pipeline
 //! container that structurally excludes mutating passes.
-//!
 //! Primary error: our own `#[diagnostic::on_unimplemented]` for
 //! `PatchBody: ReadOnlyFn` ("`PatchBody` is a mutating function rung…").
 
-use llvmkit_ir::{DynReadOnlyFunctionPipeline, ModuleBrand, dce};
+use llvmkit_ir::{DynReadOnlyFunctionPipeline, ModuleBrand};
+use llvmkit_transforms::dce;
 
 fn build<'ctx, B: ModuleBrand + 'ctx>(pipeline: &mut DynReadOnlyFunctionPipeline<'ctx, B>) {
     // The DCE pass uses the mutating `PatchBody` rung; the read-only
