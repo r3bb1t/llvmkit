@@ -347,7 +347,9 @@ rules are computed on demand from the verified function. They use the initial
 | Strip pointer casts for AA | The shared pointer walk handles all-zero GEP indices, pointer bitcasts, address-space casts, single-incoming PHIs, returned operands, and the invariant group intrinsics. The visited set uses arena identity. |
 | Undef or poison | `is_undef_or_poison` mirrors the two classes covered by `isa<UndefValue>`. |
 | Equality under the initial iteration policy | Compare normalized branded IDs. Different starts can still overlap. |
-| Underlying objects, sizes, and separate-storage assumptions | The current slice leaves `MayAlias`. These rules need their own equivalence and near-miss tests. |
+| Underlying objects and null validity | The shared bounded `underlying_object` walk supplies the base values. A null base proves `NoAlias` only in the default address space with `null_pointer_is_valid` absent. This follows the earlier equality check. |
+| Distinct identified objects | Allocations, global values other than aliases, noalias call results, and noalias or byval parameters supply object identity. A parameter or a value extracted directly from one also cannot alias a different identified function-local object. A failed walk or unclassified base supplies no disjointness proof. |
+| Capture, object sizes, and separate-storage assumptions | These refinements remain open. Each needs its own equivalence and near-miss tests. |
 | Directional size canonicalization, recursive cache, GEP, PHI and select reasoning | The current slice leaves `MayAlias`. No recursive or cross-iteration queries are exposed. |
 
 Targeted load, store, va_arg, compare-exchange and atomic RMW queries can use
@@ -356,6 +358,14 @@ call-effect and memory-mask rules remain conservative. LLVM BasicAA treats
 `experimental.guard` and `experimental.deoptimize` specially in
 `BasicAAResult::getMemoryEffects`, so the instruction attribute query alone
 would be an incorrect replacement for those rules.
+
+For the evaluator, `llvm/lib/Analysis/AliasAnalysisEvaluator.cpp::AAEvaluator::runInternal`
+deduplicates ordinary loads and stores by (pointer, access type) in discovery
+order. It compares unique pairs with precise DataLayout store sizes and
+without AA metadata. Its optional memory-instruction check compares decorated
+locations. It also compares each call with each pointer and checks ordered
+call pairs. Keep those query forms distinct when adding the typed inspector
+and textual registration.
 
 | Stage | Mandatory work and exit test | Precision or optimization that can wait |
 |---|---|---|

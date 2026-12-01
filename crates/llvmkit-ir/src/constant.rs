@@ -30,6 +30,7 @@
 //! [`ConstantIntValue`]: crate::constants::ConstantIntValue
 //! [`ConstantFloatValue`]: crate::constants::ConstantFloatValue
 
+use super::addr_space::AddressSpace;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::constants::{ConstantFloatValue, ConstantIntValue};
 use super::derived_types::{FloatType, IntType};
@@ -393,6 +394,20 @@ pub(crate) fn is_undef_or_poison<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         constant.kind(),
         ConstantKind::Data(ConstantDataKind::Undef(_))
     )
+}
+
+/// The address space of an LLVM `ConstantPointerNull`.
+pub(crate) fn null_pointer_address_space<B: ModuleBrand, C: Capability>(
+    value: Value<'_, B, C>,
+) -> Option<AddressSpace> {
+    if matches!(
+        &value.data().kind,
+        ValueKindData::Constant(ConstantData::PointerNull)
+    ) && let TypeKind::Pointer { addr_space } = value.ty().kind()
+    {
+        return Some(addr_space);
+    }
+    None
 }
 
 /// Optional optimization and predicate flags attached to a constant expression.

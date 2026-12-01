@@ -18,7 +18,7 @@ use crate::capability::{Capability, ReadOnly};
 use crate::cmp_predicate::IntPredicate;
 use crate::constant::{
     Constant, ConstantData, ConstantDataKind, ConstantExprData, ConstantExprFlags,
-    ConstantExprOpcode, ConstantKind, Undefined, is_poison,
+    ConstantExprOpcode, ConstantKind, Undefined, is_poison, null_pointer_address_space,
 };
 use crate::constant_fold::shufflevector_mask_from_constant;
 use crate::constant_range::{
@@ -4668,7 +4668,7 @@ fn known_bits_from_compare<'a, 'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // A pointer compared against null is not covered by the integer logic
     // below, so upstream gives it its own arm and returns.
     if matches!(rhs.ty().kind(), TypeKind::Pointer { .. }) {
-        if lhs == value && is_null_pointer(rhs) {
+        if lhs == value && null_pointer_address_space(rhs).is_some() {
             match predicate {
                 IntPredicate::Eq => known.set_all_zero(),
                 IntPredicate::Sge | IntPredicate::Sgt => known.make_non_negative(),
@@ -4993,14 +4993,6 @@ pub(crate) fn assume_argument<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return None;
     };
     Some(value_from_slot(assume, data.args.first()?.get()))
-}
-
-/// Whether `value` is the null pointer constant. Ports `m_Zero` at pointer type.
-fn is_null_pointer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(value: Value<'ctx, B, C>) -> bool {
-    matches!(
-        value.data().kind,
-        ValueKindData::Constant(ConstantData::PointerNull)
-    )
 }
 
 /// The kind of the value's scalar type, peeling one vector layer.

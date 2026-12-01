@@ -1,7 +1,8 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    AAResults, AliasResult, BlockError, DynBrand, InstructionView, IrError, LocationExtent,
-    MetadataAttachmentKind, ModRefInfo, Module, ReadOnly, TypeSize, Verified,
+    AAResults, AliasResult, BlockError, DynBrand, FunctionView, InstructionView, IrError,
+    LocationExtent, MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly, SpaceDyn,
+    TypeSize, Verified, VerifiedRead,
 };
 
 fn verified(source: &str) -> Module<DynBrand, Verified> {
@@ -19,6 +20,21 @@ fn instructions(
         .functions()
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
+}
+
+fn single_accesses<'read>(
+    read: &VerifiedRead<'read, DynBrand>,
+    function: FunctionView<'read, DynBrand>,
+) -> Vec<MemoryLocation<'read, SpaceDyn, DynBrand>> {
+    function
+        .basic_blocks()
+        .flat_map(|block| block.instructions())
+        .filter_map(|instruction| {
+            read.memory_instruction(instruction)
+                .unwrap()
+                .single_access_location()
+        })
+        .collect()
 }
 
 const ACCESSES: &str = r#"
@@ -478,6 +494,166 @@ fn basic_aa_strips_single_incoming_phis() {
         AliasResult::Must
     );
     assert_eq!(alias.alias(next, next_phi).unwrap(), AliasResult::Must);
+}
+
+/// Subset of `llvm/test/Analysis/BasicAA/noalias-param.ll` checking the
+/// printed store/load alias pair in each definition.
+#[test]
+fn basic_aa_identifies_noalias_and_byval_parameters() {
+    let module = verified(include_str!("fixtures/upstream/BasicAA/noalias-param.ll"));
+    let read = module.verified_read();
+    for (name, expected) in [
+        ("no", AliasResult::No),
+        ("yes", AliasResult::May),
+        ("byval", AliasResult::No),
+    ] {
+        let function = read
+            .module()
+            .functions()
+            .find(|function| function.name().as_deref() == Some(name))
+            .unwrap();
+        let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+        let locations = single_accesses(&read, function);
+        let [left, right] = locations.as_slice() else {
+            panic!("each definition has one store and one load");
+        };
+        assert_eq!(alias.alias(left, right).unwrap(), expected, "{name}");
+    }
+}
+
+/// Mirrors the pointer-pair checks and totals in
+/// `llvm/test/Analysis/BasicAA/2007-08-01-NoAliasAndGEP.ll`.
+#[test]
+fn basic_aa_finds_distinct_objects_under_variable_geps() {
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/noalias-parameter-geps.ll"
+    ));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations = single_accesses(&read, function);
+    let [_, first_index, second_index, ..] = locations.as_slice() else {
+        panic!("the fixture stores through both parameter bases and their GEPs");
+    };
+    assert_eq!(
+        alias.alias(first_index, second_index).unwrap(),
+        AliasResult::May
+    );
+    let mut no_alias = 0;
+    let mut may_alias = 0;
+    for (index, left) in locations.iter().enumerate() {
+        for right in &locations[..index] {
+            match alias.alias(left, right).unwrap() {
+                AliasResult::No => no_alias += 1,
+                AliasResult::May => may_alias += 1,
+                result => panic!("unexpected answer for a distinct pointer pair: {result}"),
+            }
+        }
+    }
+    assert_eq!(no_alias, 9);
+    assert_eq!(may_alias, 6);
+}
+
+/// Mirrors `llvm/test/Analysis/BasicAA/2008-11-23-NoaliasRet.ll`.
+#[test]
+fn basic_aa_identifies_distinct_noalias_call_returns() {
+    let module = verified(include_str!("fixtures/upstream/BasicAA/noalias-return.ll"));
+    let read = module.verified_read();
+    let function = read
+        .module()
+        .functions()
+        .find(|function| function.name().as_deref() == Some("foo"))
+        .unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let accesses: Vec<_> = instructions(&module)
+        .filter_map(|instruction| {
+            let access = read.memory_instruction(instruction).unwrap();
+            access
+                .single_access_location()
+                .map(|location| (access, location))
+        })
+        .collect();
+    let [(store_a, first), (_, second), (_, repeat)] = accesses.as_slice() else {
+        panic!("the fixture has one store per call result and reloads the first");
+    };
+    // aa-eval queries each pointer once. These accesses produce the pair A/B.
+    assert_eq!(first.pointer(), repeat.pointer());
+    assert_eq!(alias.alias(first, second).unwrap(), AliasResult::No);
+    assert_eq!(
+        alias.mod_ref_at(store_a, second).unwrap(),
+        ModRefInfo::NoModRef
+    );
+}
+
+/// Subset of `llvm/test/Analysis/BasicAA/noalias-inttoptr.ll::test_extractvalue`.
+#[test]
+fn basic_aa_treats_an_extracted_parameter_as_argument_like() {
+    let module = verified(include_str!(
+        "fixtures/upstream/BasicAA/argument-extractvalue.ll"
+    ));
+    let read = module.verified_read();
+    let function = read.module().functions().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+    let locations: Vec<_> = instructions(&module)
+        .filter_map(|instruction| {
+            read.memory_instruction(instruction)
+                .unwrap()
+                .single_access_location()
+        })
+        .collect();
+    let [allocation, parameter] = locations.as_slice() else {
+        panic!("the fixture stores through the allocation and the extracted parameter");
+    };
+    assert_eq!(alias.alias(allocation, parameter).unwrap(), AliasResult::No);
+    assert_eq!(alias.alias(parameter, allocation).unwrap(), AliasResult::No);
+}
+
+/// llvmkit-specific regression for the null validity guard in
+/// `llvm/lib/Analysis/BasicAliasAnalysis.cpp::BasicAAResult::aliasCheck`.
+#[test]
+fn basic_aa_respects_null_validity() {
+    let module = verified(
+        "define void @default(ptr %p) {
+          store i8 0, ptr null
+          store i8 1, ptr %p
+          ret void
+        }
+        define void @valid(ptr %p) #0 {
+          store i8 0, ptr null
+          store i8 1, ptr %p
+          ret void
+        }
+        define void @other_space(ptr addrspace(3) %p) {
+          store i8 0, ptr addrspace(3) null
+          store i8 1, ptr addrspace(3) %p
+          ret void
+        }
+        attributes #0 = { null_pointer_is_valid }",
+    );
+    let read = module.verified_read();
+    for (name, expected) in [
+        ("default", AliasResult::No),
+        ("valid", AliasResult::May),
+        ("other_space", AliasResult::May),
+    ] {
+        let function = read
+            .module()
+            .functions()
+            .find(|function| function.name().as_deref() == Some(name))
+            .unwrap();
+        let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
+        let locations = single_accesses(&read, function);
+        let [null, argument] = locations.as_slice() else {
+            panic!("each definition stores through null and an argument");
+        };
+        assert_eq!(alias.alias(null, argument).unwrap(), expected, "{name}");
+        assert_eq!(alias.alias(argument, null).unwrap(), expected, "{name}");
+        assert_eq!(
+            alias.alias(null, null).unwrap(),
+            AliasResult::Must,
+            "{name}"
+        );
+    }
 }
 
 /// llvmkit-specific normalization check for

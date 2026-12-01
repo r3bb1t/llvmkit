@@ -28,7 +28,7 @@
 //!   coverage; it never reads the wrong bytes.
 
 use crate::addr_space::AddressSpace;
-use crate::attributes::{AttrIndex, AttrKind, AttributeStored};
+use crate::attributes::{AttrIndex, AttrKind};
 use crate::capability::{Capability, Mutable};
 use crate::constant::{
     Constant, ConstantData, ConstantExprData, ConstantExprFlags, ConstantExprOpcode,
@@ -1608,63 +1608,62 @@ pub(crate) fn strip_pointer_casts_same_representation<
 }
 
 /// Ports `llvm::isIdentifiedObject` (`llvm/lib/Analysis/AliasAnalysis.cpp`).
-///
-/// Not public: it belongs to `AliasAnalysis.h`, a surface the ValueTracking
-/// parity ledger does not track, and only
-/// [`underlying_objects_for_code_gen`] reads it.
-fn is_identified_object<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+pub(crate) fn is_identified_object<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Value<'ctx, B, C>,
 ) -> bool {
-    if matches!(
-        instruction_kind(value),
-        Some(InstructionKindData::Alloca(_))
-    ) {
-        return true;
-    }
-    match &value.data().kind {
+    matches!(
+        &value.data().kind,
         // A `GlobalAlias` is deliberately excluded: it names another object.
         ValueKindData::GlobalVariable(_)
-        | ValueKindData::Function(_)
-        | ValueKindData::GlobalIfunc(_) => return true,
-        // `isNoAliasOrByValArgument`.
-        ValueKindData::Argument { parent_fn, slot } => {
-            return argument_has_any_attribute(
-                value,
-                *parent_fn,
-                *slot,
-                &[AttrKind::NoAlias, AttrKind::ByVal],
-            );
-        }
-        _ => {}
-    }
-    // `isNoAliasCall(V)`: `if (const auto *Call = dyn_cast<CallBase>(V)) return
-    // Call->hasRetAttr(Attribute::NoAlias); return false;` — `hasRetAttr`
-    // reads the called function's declaration as well as the call site.
-    instruction_kind(value).is_some_and(|kind| {
-        CallBaseParts::of(value.module.context(), kind)
-            .is_some_and(|call| call.has_return_attribute(value.module, AttrKind::NoAlias))
-    })
+            | ValueKindData::Function(_)
+            | ValueKindData::GlobalIfunc(_)
+    ) || is_identified_function_local(value)
 }
 
-/// Whether parameter `slot` of `parent_fn` carries any of `wanted`.
-fn argument_has_any_attribute<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    anchor: Value<'ctx, B, C>,
-    parent_fn: ValueSlot,
-    slot: u32,
-    wanted: &[AttrKind],
+/// Ports `llvm::isIdentifiedFunctionLocal` (`llvm/lib/Analysis/AliasAnalysis.cpp`).
+pub(crate) fn is_identified_function_local<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    value: Value<'ctx, B, C>,
 ) -> bool {
-    let function = value_from_slot(anchor, parent_fn);
-    let ValueKindData::Function(data) = &function.data().kind else {
-        return false;
-    };
-    let attributes = data.attributes.borrow();
-    attributes
-        .get(AttrIndex::Param(slot))
-        .is_some_and(|stored| {
-            stored
-                .iter()
-                .any(|attr| matches!(attr, AttributeStored::Enum(kind) if wanted.contains(kind)))
-        })
+    match &value.data().kind {
+        // `isNoAliasOrByValArgument`.
+        ValueKindData::Argument { parent_fn, slot } => {
+            if !is_pointer(value.ty()) {
+                return false;
+            }
+            let function = value_from_slot(value, *parent_fn);
+            let ValueKindData::Function(data) = &function.data().kind else {
+                return false;
+            };
+            let attributes = data.attributes.borrow();
+            let index = AttrIndex::Param(*slot);
+            attributes.has_kind(index, AttrKind::NoAlias)
+                || attributes.has_kind(index, AttrKind::ByVal)
+        }
+        ValueKindData::Instruction(instruction) => {
+            matches!(&instruction.kind, InstructionKindData::Alloca(_))
+                // `isNoAliasCall` reads the call site and the called function.
+                || CallBaseParts::of(value.module.context(), &instruction.kind)
+                    .is_some_and(|call| call.has_return_attribute(value.module, AttrKind::NoAlias))
+        }
+        _ => false,
+    }
+}
+
+/// Ports BasicAA's `isArgumentOrArgumentLike`: a parameter or an
+/// `extractvalue` of a parameter.
+pub(crate) fn is_argument_or_argument_like<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    value: Value<'ctx, B, C>,
+) -> bool {
+    if matches!(&value.data().kind, ValueKindData::Argument { .. }) {
+        return true;
+    }
+    if let Some(InstructionKindData::ExtractValue(extract)) = instruction_kind(value) {
+        return matches!(
+            &value_from_slot(value, extract.aggregate.get()).data().kind,
+            ValueKindData::Argument { .. }
+        );
+    }
+    false
 }
 
 /// Ports `Constant::isNullValue` for the constant forms llvmkit stores.

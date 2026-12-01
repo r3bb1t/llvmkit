@@ -79,9 +79,10 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
     ///
     /// Uses the root LLVM query's same-iteration policy. It can prove empty
     /// accesses disjoint, handle undef or poison, and recognize the same
-    /// address after stripping pointer casts and zero offsets. Other pairs
-    /// return [`AliasResult::May`]. Location-dependent call queries remain
-    /// conservative.
+    /// address after stripping pointer casts and zero offsets. It also checks
+    /// null validity, distinct identified objects, and arguments against
+    /// identified function-local objects. Unproven pairs return
+    /// [`AliasResult::May`]. Location-dependent call queries remain conservative.
     ///
     /// Returns [`IrError::ForeignValueId`] for a function ID from another module.
     pub fn with_basic_aa(
@@ -118,7 +119,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         self.admit(right.function())?;
         match self.provider {
             Provider::None => Ok(AliasResult::May),
-            Provider::BasicAa => basic_alias_analysis::alias(self.function.module(), left, right),
+            Provider::BasicAa => basic_alias_analysis::alias(self.function, left, right),
         }
     }
 
@@ -182,8 +183,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         if self.provider == Provider::BasicAa
             && let Some(location) = location
             && let Some(observed) = access.single_access_location()
-            && basic_alias_analysis::alias(self.function.module(), &observed, location)?
-                == AliasResult::No
+            && basic_alias_analysis::alias(self.function, &observed, location)? == AliasResult::No
         {
             return Ok(ModRefInfo::NoModRef);
         }
