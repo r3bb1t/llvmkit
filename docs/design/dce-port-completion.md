@@ -76,12 +76,11 @@ knowledge-retention, and NVVM paths remain part of the completion gate below.
    and `Intrinsics.cpp::Intrinsic::remangleIntrinsicFunction`, which derive
    the canonical name from the recognized intrinsic ID and parsed signature.
    Exercise the Rust and textual entry points and verify their output IR.
-   Include `OptNoneInstrumentation::shouldRun` (StandardInstrumentations.cpp)
-   when comparing with the `opt` driver. A differential probe with
-   `define void @f(i32 %x) noinline optnone` and an unused `add` shows
-   `opt -passes=dce -S` keeps the instruction while llvmkit's textual pipeline
-   erases it. The optional-pass gate belongs in instrumentation so direct
-   invocation of the transform can still have LLVM's pass-level semantics.
+   The optimizer's textual pipeline includes the gate from
+   `StandardInstrumentations.cpp::OptNoneInstrumentation::shouldRun`.
+   The differential fixture checks that a nested optimizer pipeline skips
+   DCE on an `optnone` function and still runs `require<domtree>`. Direct
+   invocation of DCE retains LLVM's pass-level semantics.
    Keep `dbg-value-removal.ll` with
    `redundant-dbg-inst-elim`, as its `RUN` line specifies.
 

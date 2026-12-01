@@ -167,7 +167,7 @@ pub fn parse_module_pass_pipeline<'ctx, B: ModuleBrand + 'ctx>(
         // `parseModulePass` resolves through `parseFunctionPipelineName`
         // (`function` carries no parameters) into a module-to-function
         // adaptor over the parsed function pipeline: built here directly.
-        let mut function_pipeline = DynFunctionPipeline::new();
+        let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
         parse_function_pass_elements(&mut function_pipeline, pipeline.elements())?;
         module_pipeline
             .push_function_pipeline(function_pipeline, FunctionAdaptorInvalidation::FromReport)?;
@@ -204,7 +204,7 @@ pub fn parse_function_pass_pipeline<'ctx, B: ModuleBrand + 'ctx>(
             pipeline: text.to_owned(),
         });
     }
-    let mut function_pipeline = DynFunctionPipeline::new();
+    let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
     parse_function_pass_elements(&mut function_pipeline, pipeline.elements())?;
     Ok(function_pipeline)
 }
@@ -277,7 +277,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
             if parameters.no_rerun {
                 return Err(IrError::NoRerunFunctionAdaptor);
             }
-            let mut function_pipeline = DynFunctionPipeline::new();
+            let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
             parse_function_pass_elements(&mut function_pipeline, inner)?;
             let invalidation = if parameters.eager_invalidate {
                 FunctionAdaptorInvalidation::Eager
@@ -306,7 +306,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
         // the bare pass would: its member invalidates from its own report,
         // and the pipeline's report adds only the function-analysis set the
         // adaptor preserves anyway.
-        let mut function_pipeline = DynFunctionPipeline::new();
+        let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
         pass.push_into(&mut function_pipeline);
         pipeline
             .push_function_pipeline(function_pipeline, FunctionAdaptorInvalidation::FromReport)?;

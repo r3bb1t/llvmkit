@@ -100,6 +100,7 @@ use crate::analysis::{
     FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy, ModuleAnalysisList,
     ModuleAnalysisManager, PreservedAnalyses,
 };
+use crate::attributes::AttrKind;
 use crate::capability::ModuleState;
 use crate::marker::Dyn;
 use crate::module::{Module, ModuleBrand, ModuleId, ModuleView, Unverified, Verified};
@@ -1721,6 +1722,7 @@ pub struct DynFunctionPipeline<'ctx, B: ModuleBrand + 'ctx> {
     /// How many pipelines deep its members nest (0 when none is a
     /// pipeline), at most [`MAX_COMPOSED_PASS_PIPELINE_NESTING`].
     nesting: usize,
+    respect_opt_none: bool,
 }
 
 /// Prints the member count, not the members: an erased pipeline holds
@@ -1740,6 +1742,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
         Self {
             passes: Vec::new(),
             nesting: 0,
+            respect_opt_none: false,
+        }
+    }
+
+    /// Create a function pipeline with the optimizer's optional-pass gate.
+    ///
+    /// Mirrors `OptNoneInstrumentation::shouldRun` in
+    /// `StandardInstrumentations.cpp`. Required passes still run on
+    /// `optnone` functions. Nested pipelines inherit the gate.
+    pub fn with_opt_none_instrumentation() -> Self {
+        Self {
+            respect_opt_none: true,
+            ..Self::new()
         }
     }
 
@@ -2216,13 +2231,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionMember<'ctx, B> {
         token: &'m Module<B, Unverified>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
+        skip_optional_passes: bool,
     ) -> IrResult<PreservedAnalyses>
     where
         'ctx: 'm,
     {
         match self {
             Self::Pass(pass) => pass.run_erased(token, function, fam),
-            Self::Pipeline(pipeline) => pipeline.run_members(token, function, fam),
+            Self::Pipeline(pipeline) => {
+                pipeline.run_members_with_optional_gate(token, function, fam, skip_optional_passes)
+            }
         }
     }
 
@@ -2253,11 +2271,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionMember<'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
-    /// Mirrors `PassManager<Function>::run` (PassManagerImpl.h), less the
-    /// instrumentation callbacks, which llvmkit does not fire yet: each
-    /// member in order, each invalidating `fam` from its own report, and a
-    /// report that intersects theirs and preserves every function analysis,
-    /// since that invalidation is done.
+    /// Run the pipeline without a gate inherited from an outer pipeline.
     fn run_members<'m>(
         &mut self,
         token: &'m Module<B, Unverified>,
@@ -2267,9 +2281,33 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
     where
         'ctx: 'm,
     {
+        self.run_members_with_optional_gate(token, function, fam, false)
+    }
+
+    /// Mirrors `PassManager<Function>::run` (PassManagerImpl.h): run members
+    /// in order and intersect their preservation reports. The member driver
+    /// handles invalidation and callbacks for passes that run.
+    fn run_members_with_optional_gate<'m>(
+        &mut self,
+        token: &'m Module<B, Unverified>,
+        function: FunctionView<'m, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+        inherited_skip: bool,
+    ) -> IrResult<PreservedAnalyses>
+    where
+        'ctx: 'm,
+    {
+        let skip_optional_passes = inherited_skip
+            || (self.respect_opt_none
+                && function
+                    .as_function()
+                    .has_fn_attribute(AttrKind::OptimizeNone));
         let mut preserved = PreservedAnalyses::all();
         for member in &mut self.passes {
-            preserved.intersect(member.run(token, function, fam)?);
+            if skip_optional_passes && !member.required() {
+                continue;
+            }
+            preserved.intersect(member.run(token, function, fam, skip_optional_passes)?);
         }
         preserved.preserve_set::<AllAnalysesOnFunction>();
         Ok(preserved)
