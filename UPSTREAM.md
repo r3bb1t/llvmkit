@@ -3074,3 +3074,10 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::read_only_module_handler_can_request_selected_function_analyses` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult` | llvmkit-specific regression (D7, D8, D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::iterative_module_reads_refresh_both_analysis_scopes_after_a_failed_edit` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D8, D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::module_read_rejects_invalid_ir_after_a_rewrite` | `llvm/lib/IR/Verifier.cpp::Verifier::visitFunction` | llvmkit-specific regression (D8, D11) |
+| `crates/llvmkit-asmparser/tests/memory_ssa.rs::memory_phi_includes_a_forward_unreachable_predecessor` | `llvm/test/Analysis/MemorySSA/forward-unreachable.ll` | mirror |
+| `crates/llvmkit-asmparser/tests/memory_ssa.rs::memory_phis_keep_loop_backedges_and_duplicate_edges` | `llvm/test/Analysis/MemorySSA/multi-edges.ll` | mirror |
+| `crates/llvmkit-asmparser/tests/memory_ssa.rs::ordered_load_is_a_clobber` | `llvm/test/Analysis/MemorySSA/atomic-clobber.ll::foo` | subset |
+| `crates/llvmkit-asmparser/tests/memory_ssa.rs::control_assume_has_no_memory_node` | `llvm/test/Analysis/MemorySSA/assume.ll` | mirror |
+| `crates/llvmkit-asmparser/tests/memory_ssa.rs::removes_redundant_load_across_an_unrelated_store` | `llvm/test/Transforms/EarlyCSE/memoryssa.ll::test1` | subset |
+| `crates/llvmkit-asmparser/tests/memory_ssa.rs::eliminates_only_across_the_disjoint_array_slot` | no upstream counterpart. Same-block load replacement from `llvm/lib/Transforms/Scalar/EarlyCSE.cpp::EarlyCSE::processNode` | llvmkit-specific regression (D10, D11) |
+| `crates/llvmkit-ir/src/memory_ssa.rs::verifier_rejects_a_load_link_that_skips_a_definition` | `llvm/lib/Analysis/MemorySSA.cpp::MemorySSA::verifyMemorySSA` | llvmkit-specific regression (D10, D11) |

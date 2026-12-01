@@ -525,6 +525,18 @@ impl DominatorTree {
             .filter(move |dominator| *dominator != block)
     }
 
+    /// The closest strict dominator of a reachable block other than entry.
+    pub(crate) fn immediate_dominator(&self, block: ValueSlot) -> Option<ValueSlot> {
+        self.strictly_dominating_blocks(block)
+            .max_by_key(|dominator| self.dominators.get(dominator).map_or(0, HashSet::len))
+    }
+
+    pub(crate) fn dominator_depth(&self, block: ValueSlot) -> Option<usize> {
+        self.reachable
+            .contains(&block)
+            .then(|| self.dominators.get(&block).map_or(0, HashSet::len))
+    }
+
     fn dominates_block_ids(&self, a_id: ValueSlot, b_id: ValueSlot) -> bool {
         if a_id == b_id {
             return true;

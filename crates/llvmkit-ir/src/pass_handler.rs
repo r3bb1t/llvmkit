@@ -9,12 +9,15 @@ use crate::analysis::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
+use crate::memory_ssa::{MemorySsaAnalysis, MemorySsaRead};
 use crate::pass_access::{ModAccess, MutatingFn};
 use crate::pass_context::{
     FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
 };
 use crate::pass_manager::{FunctionPass, ModulePass};
-use crate::pass_pipeline::{AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, REQUIRE_DOMTREE};
+use crate::pass_pipeline::{
+    AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
+};
 use crate::{
     CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, Module, ModuleBrand, ModuleView,
     PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, Unverified, VerifiedRead,
@@ -153,6 +156,49 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
                 })?;
         let read = VerifiedRead::for_pass(function.module())?;
         configuration.for_read(&read, function.id())
+    }
+}
+
+impl<B: ModuleBrand> sealed::Input for MemorySsaRead<'static, B> {}
+
+impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
+    type Read<'read> = MemorySsaRead<'read, B>;
+
+    fn prefetch<'ctx>(
+        _: CrateOnly,
+        manager: &mut FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'_, B>,
+    ) -> IrResult<()> {
+        function.module().verify_for_pass()?;
+        MemorySsaAnalysis::ensure_registered(manager);
+        manager.result::<MemorySsaAnalysis, _>(function)?;
+        Ok(())
+    }
+
+    fn extract<'read, 'ctx>(
+        token: CrateOnly,
+        manager: &'read FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        let graph = manager
+            .cached_result::<MemorySsaAnalysis, _>(function)
+            .ok_or(IrError::AnalysisNotCached {
+                name: type_name::<MemorySsaAnalysis>(),
+            })?;
+        let alias = AAResults::extract(token, manager, function)?;
+        let dominators = manager
+            .cached_result::<DominatorTreeAnalysis, _>(function)
+            .ok_or(IrError::AnalysisNotCached {
+                name: type_name::<DominatorTreeAnalysis>(),
+            })?;
+        Ok(MemorySsaRead {
+            graph,
+            alias,
+            dominators,
+        })
     }
 }
 
@@ -343,6 +389,26 @@ struct RequireDomtreeName;
 impl HandlerName for RequireDomtreeName {
     const NAME: &'static str = REQUIRE_DOMTREE.as_str();
     const REQUIRED: bool = true;
+}
+
+struct VerifyMemorySsaName;
+
+impl HandlerName for VerifyMemorySsaName {
+    const NAME: &'static str = VERIFY_MEMORYSSA.as_str();
+    const REQUIRED: bool = true;
+}
+
+/// LLVM's `verify<memoryssa>` read-only function pass.
+pub fn verify_memory_ssa<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspect, Requires = ()>
+{
+    InspectFunction::<_, (MemorySsaRead<'static, B>,), _, VerifyMemorySsaName> {
+        handler: verify_graph::<B>,
+        args: PhantomData,
+    }
+}
+
+fn verify_graph<B: ModuleBrand>(graph: MemorySsaRead<'_, B>) -> IrResult<()> {
+    graph.verify()
 }
 
 /// The `require<domtree>` pass used by the typed and textual pipelines.

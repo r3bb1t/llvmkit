@@ -27,11 +27,13 @@ use super::dce::dce;
 use super::error::{IrError, IrResult};
 use super::inst_simplify::InstSimplifyPass;
 use super::module::ModuleBrand;
-use super::pass_handler::{alias_evaluator, no_op_function, no_op_module, require_dominator_tree};
+use super::pass_handler::{
+    alias_evaluator, no_op_function, no_op_module, require_dominator_tree, verify_memory_ssa,
+};
 use super::pass_manager::{DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation};
 use super::pass_pipeline::{
     AA_EVAL, DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE,
-    PassName, PassPipelineElement, REQUIRE_DOMTREE, parse_pass_pipeline_text,
+    PassName, PassPipelineElement, REQUIRE_DOMTREE, VERIFY_MEMORYSSA, parse_pass_pipeline_text,
 };
 
 /// The text of a name table's spelling: a pass name, or a plain string.
@@ -136,6 +138,8 @@ name_table! {
         NoOp => NO_OP_FUNCTION,
         /// `require<domtree>`: compute the forward dominator tree.
         RequireDomtree => REQUIRE_DOMTREE,
+        /// `verify<memoryssa>`: [`verify_memory_ssa`].
+        VerifyMemorySsa => VERIFY_MEMORYSSA,
     }
     /// The name a textual pipeline spells this pass with.
     pub const fn name(self) -> PassName<FunctionPassScope>;
@@ -153,6 +157,7 @@ impl RegisteredFunctionPass {
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
             Self::NoOp => pipeline.push(no_op_function::<B>()),
             Self::RequireDomtree => pipeline.push(require_dominator_tree::<B>()),
+            Self::VerifyMemorySsa => pipeline.push(verify_memory_ssa::<B>()),
         }
     }
 }

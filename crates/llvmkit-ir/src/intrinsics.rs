@@ -317,6 +317,13 @@ impl IntrinsicId {
     pub const READ_REGISTER: Self = checked_intrinsic_id(generated::SEMANTIC_READ_REGISTER);
     pub const WRITE_REGISTER: Self = checked_intrinsic_id(generated::SEMANTIC_WRITE_REGISTER);
     pub const ASSUME: Self = checked_intrinsic_id(generated::SEMANTIC_ASSUME);
+    pub(crate) const ALLOW_RUNTIME_CHECK: Self =
+        checked_intrinsic_id(generated::SEMANTIC_ALLOW_RUNTIME_CHECK);
+    pub(crate) const ALLOW_UBSAN_CHECK: Self =
+        checked_intrinsic_id(generated::SEMANTIC_ALLOW_UBSAN_CHECK);
+    pub(crate) const EXPERIMENTAL_NOALIAS_SCOPE_DECL: Self =
+        checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_NOALIAS_SCOPE_DECL);
+    pub(crate) const PSEUDOPROBE: Self = checked_intrinsic_id(generated::SEMANTIC_PSEUDOPROBE);
     pub const ABS: Self = checked_intrinsic_id(generated::SEMANTIC_ABS);
     pub const BSWAP: Self = checked_intrinsic_id(generated::SEMANTIC_BSWAP);
     pub const BITREVERSE: Self = checked_intrinsic_id(generated::SEMANTIC_BITREVERSE);

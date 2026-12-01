@@ -874,6 +874,15 @@ pub(crate) fn semantic_ids(intrinsics: &[IntrinsicOut]) -> GenResult<Vec<(String
         ("AMDGCN_UNREACHABLE", "amdgcn_unreachable"),
         // `Verifier::visitIntrinsicCall`'s `case Intrinsic::callbr_landingpad:`.
         ("CALLBR_LANDINGPAD", "callbr_landingpad"),
+        // The control and annotation intrinsics ignored by
+        // `MemorySSA::createNewAccess` alongside `assume`.
+        ("ALLOW_RUNTIME_CHECK", "allow_runtime_check"),
+        ("ALLOW_UBSAN_CHECK", "allow_ubsan_check"),
+        (
+            "EXPERIMENTAL_NOALIAS_SCOPE_DECL",
+            "experimental_noalias_scope_decl",
+        ),
+        ("PSEUDOPROBE", "pseudoprobe"),
         // The second case of `canCreateUndefOrPoison`'s intrinsic `switch`
         // (`ValueTracking.cpp`); its first case, `ctlz` / `cttz` / `abs`, is
         // listed above.

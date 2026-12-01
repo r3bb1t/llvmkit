@@ -379,6 +379,15 @@ computed on demand.
 The textual `aa-eval` uses the same typed input and prints per-function
 summaries. The current call-pair answer is the conservative `ModRef` bound.
 
+`MemorySsaAnalysis` uses the existing function manager and depends on
+`AAManager` and `DominatorTreeAnalysis`. It stores instruction and block IDs.
+`MemorySsaRead` lends the graph after verification and rebuilds it after
+body edits. It exposes structural defining links and a separate conservative
+clobber query for ordinary loads. The initial walker skips only ordinary
+stores proved disjoint. It stops at a phi, an ordered access, an unmodeled
+definition, or the walk budget. The narrow `eliminate_redundant_loads` consumer
+uses an owned two-phase edit plan and recomputes MemorySSA after changes.
+
 | Stage | Mandatory work and exit test | Precision or optimization that can wait |
 |---|---|---|
 | **A. Shared instruction semantics (implemented)** | Reuse the existing effect/capture vocabulary. Add canonical size and observed location projection in the IR crate, initially on verified read-only input. Cover the `getOrNone` opcode dispatch and the instruction-level read/write switches. Make the D38 missing in-memory attribute case agree with `CallBase::getMemoryEffects` at its shared source (including group overrides, unknown bundles, volatility, indirect calls and the distinct generated-declaration path). Where parity cannot be established, return a conservative bound and document the affected case. Gate on store vs allocation size, scalable/oversized/zero, missing single location with a possible write, and parity of affected existing clients. | GEP disambiguation, effects of named libc functions, metadata-driven proofs, managed result caching. Hypothetical locations and transfer endpoints belong to AA work. |

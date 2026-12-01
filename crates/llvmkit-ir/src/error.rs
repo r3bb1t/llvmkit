@@ -22,6 +22,7 @@ use std::io::ErrorKind;
 use crate::addr_space::AddressSpace;
 use crate::constant::ConstantExprOpcode;
 use crate::instr_types::{CastOpcode, OperandBundleTag};
+use crate::memory_ssa::MemorySsaViolation;
 use crate::pass_builder::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
 use crate::pass_pipeline::PipelineNestingBound;
 
@@ -1920,6 +1921,9 @@ pub enum IrError {
         /// The I/O failure reported by the host.
         kind: ErrorKind,
     },
+    /// A MemorySSA graph disagrees with verified IR.
+    #[error(transparent)]
+    MemorySsaVerification(#[from] MemorySsaViolation),
     /// While invalidating, a result's `invalidate` hook asked, directly or
     /// through the results it asked in turn, whether its own analysis's
     /// result is invalidated: a dependency cycle. Upstream asserts on it
@@ -2336,6 +2340,7 @@ impl IrError {
             // caller-reachable site. Each variant's rustdoc states why no
             // caller input reaches it.
             Self::AnalysisResultMissingAfterCaching { .. }
+            | Self::MemorySsaVerification(_)
             | Self::AliaseeTypeChangedBeforeBuild
             | Self::IfuncResolverTypeChangedBeforeBuild => Blame::LlvmkitInvariant,
 

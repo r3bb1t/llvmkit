@@ -99,7 +99,8 @@ Hard gaps for replacing more LLVM/Inkwell workflows:
   do not resolve: most of their passes are not ported, so they stay data
   until those passes exist.
 - No loop PM / CGSCC PM.
-- No alias analysis, MemorySSA, ScalarEvolution, LazyValueInfo, or post-dominance.
+- Initial alias analysis and MemorySSA are available. ScalarEvolution,
+  LazyValueInfo, and post-dominance remain planned.
 - No bitcode reader/writer.
 - Metadata is parsed in places but instruction metadata propagation and full debug-info modeling are incomplete.
 - ~~Metadata *nodes* are the one currency the id work did not tag.~~ **Closed
@@ -683,6 +684,11 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   `aa-eval` function pass emits a summary for each function and exposes
   the counts to Rust handlers.
 
+- **MemorySSA and a first consumer.** `MemorySsaRead` exposes the def-use graph
+  and conservative load clobbers. `verify<memoryssa>` checks the graph from
+  a textual pipeline. The Rust pass `eliminate_redundant_loads` reuses a load
+  from the same block when both loads see the same memory version.
+
 ### Proposed work
 
 1. Port the remaining context-based passes. Establish memory-analysis
@@ -690,7 +696,9 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
 2. Extend the evaluator's reporting and add BasicAA, CaptureTracking and
    metadata providers in tested slices.
 3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
-4. Build and verify MemorySSA from function AA, CFG and dominance. Start with recomputation. An updater and MemoryDependenceAnalysis are separate, consumer-driven additions.
+4. Extend MemorySSA clobber reasoning across phis and model more precise call
+   effects. An updater and MemoryDependenceAnalysis are separate,
+   consumer-driven additions.
 5. Track PostDominatorTree independently for ADCE and control-dependence consumers.
 
 ### Acceptance criteria

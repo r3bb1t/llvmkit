@@ -959,6 +959,7 @@ For runnable end-to-end versions, see
 | `FAM.getResult<DominatorTreeAnalysis>(F)` | Declare a `Dominators<'_, B>` parameter. The adapter prepares the cached result before calling the handler. |
 | `AAResults::alias` / `getModRefInfo` | Request `AAResults<'_, B>` in a typed function handler. Use `alias`, `mod_ref`, and `mod_ref_at` during that verified read. Standalone reads can open `AAResults::with_basic_aa` or `AAResults::without_providers`. |
 | `aa-eval` | A read-only textual function pass that prints per-function alias and ModRef counts. Rust handlers can call `evaluate_aliases` for the same counts as an owned report. |
+| `MemorySSAAnalysis` / `verify<memoryssa>` | Request `MemorySsaRead<'_, B>` for memory versions, phi inputs, and conservative load clobbers. Use `verify_memory_ssa()` in Rust or `verify<memoryssa>` in a textual pipeline. |
 | `ModuleToFunctionPassAdaptor` | `for_each_function(function_pipeline((..)))` as a module-pipeline member; at runtime, `DynModulePipeline::push_function_pipeline` |
 | `PB.parsePassPipeline(MPM, "function(dce)")` | `parse_module_pass_pipeline::<B>("function(dce)")` → `DynModulePipeline` (and `parse_function_pass_pipeline` for a function pipeline) |
 | mutating IR in a pass | declare a mutating rung, call the consuming `cx.mutate()`, receive a mutator; the driver returns `Module<B, Unverified>` |

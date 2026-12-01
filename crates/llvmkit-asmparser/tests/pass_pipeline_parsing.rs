@@ -351,7 +351,8 @@ fn the_registry_resolves_every_name_it_lists() {
             "dce",
             "instsimplify",
             "no-op-function",
-            "require<domtree>"
+            "require<domtree>",
+            "verify<memoryssa>"
         ]
     );
     for pass in RegisteredModulePass::all() {

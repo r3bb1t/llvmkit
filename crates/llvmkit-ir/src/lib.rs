@@ -129,6 +129,7 @@ pub mod marker;
 pub mod matchers;
 pub mod md5;
 pub mod memory_location;
+pub mod memory_ssa;
 pub mod metadata;
 pub mod module;
 pub mod module_flags;
@@ -162,6 +163,7 @@ pub(crate) use crate_only::CrateOnly;
 #[cfg(test)]
 mod phi_raw_tests;
 pub mod pointer_analysis;
+pub mod redundant_loads;
 pub mod select_pattern;
 pub(crate) mod slot_hash;
 pub mod speculation;
@@ -340,6 +342,10 @@ pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use memory_location::{
     AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation, VerifiedRead,
 };
+pub use memory_ssa::{
+    MemoryAccess, MemoryAccessKind, MemoryIncoming, MemorySsa, MemorySsaAnalysis, MemorySsaRead,
+    MemorySsaViolation, MemoryVersion,
+};
 pub use metadata::{
     DwarfExpressionOperand, MetadataAttachmentKind, MetadataAttachmentSet, MetadataField,
     MetadataFieldKind, MetadataFieldValue, MetadataId, MetadataKind, SpecializedMetadataBody,
@@ -378,6 +384,7 @@ pub use pass_handler::{
     ModulePhases, alias_evaluator, inspect_function, inspect_module, inspect_module_with_functions,
     inspect_then_patch, inspect_then_reshape, inspect_then_rewrite, iterative_function,
     iterative_module, iterative_patch, no_op_function, no_op_module, require_dominator_tree,
+    verify_memory_ssa,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::{
@@ -414,6 +421,7 @@ pub use pass_pipeline::{
 // via this shared helper so the two cannot drift.
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
+pub use redundant_loads::eliminate_redundant_loads;
 pub use ssa_builder::{
     FloatVariable, IntVariable, IntoIrResult, PointerVariable, SsaBlock, SsaBuilder, SsaBuilderId,
     SsaState,

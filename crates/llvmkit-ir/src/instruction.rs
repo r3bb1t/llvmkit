@@ -54,6 +54,7 @@ use super::instructions::{
     UremInst, VaArgInst, XorInst, ZextInst,
 };
 use super::int_width::IntDyn;
+use super::intrinsics::IntrinsicId;
 use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
 use super::metadata::{
@@ -1032,6 +1033,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
 
     pub(crate) fn call_memory_effects(&self) -> Option<MemoryEffects> {
         self.data().kind.call_memory_effects(self.module)
+    }
+
+    pub(crate) fn called_intrinsic(&self) -> Option<IntrinsicId> {
+        CallBaseParts::of(self.module.context(), &self.data().kind)?
+            .called_function(self.module)?
+            .intrinsic_id()
     }
 
     pub(crate) fn memory_mod_ref(&self) -> ModRefInfo {

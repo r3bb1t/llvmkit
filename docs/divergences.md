@@ -1597,6 +1597,24 @@ for aggregate counts and optional detailed output.
 the typed and textual paths on LLVM's single-function
 `test/Analysis/BasicAA/2007-08-01-NoAliasAndGEP.ll`.
 
+### D46 — MemorySSA exposes structural links and a conservative load walker
+
+**Severity:** analysis precision. LLVM's `MemorySSA::createNewAccess` can
+eagerly optimize invariant and read-only load uses to live on entry.
+`MemorySsaRead::access` exposes the unoptimized defining version and
+`load_clobber` works from that version. It stops at a phi or unmodeled
+definition. LLVM's `ClobberWalker` can continue across phis and use more
+precise ModRef answers for calls. The initial llvmkit graph uses the current
+AA provider, which gives possible read/write effects for memory-touching calls.
+
+**Why:** the graph and its verifier can serve consumers while call effects
+and phi translation are being ported. The load-elimination pass requires two
+ordinary loads of the same type and address in a single block.
+
+**Guarded by:** `memory_phis_keep_loop_backedges_and_duplicate_edges`,
+`ordered_load_is_a_clobber`, and `eliminates_only_across_the_disjoint_array_slot`
+in `crates/llvmkit-asmparser/tests/memory_ssa.rs`.
+
 ---
 
 ---
