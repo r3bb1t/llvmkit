@@ -20,11 +20,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use llvmkit_ir::{
-    Analyses, DCE, DcePass, Dyn, DynFunctionPipeline, DynModulePipeline,
-    DynReadOnlyFunctionPipeline, DynReadOnlyModulePipeline, FnCx, FnReport, FunctionId,
-    FunctionPass, FunctionView, Inspect, IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx,
-    ModReport, Module, ModuleBrand, ModulePass, NoFolder, RewriteModule, UniqueBrand, Unverified,
-    Verified, module_new,
+    Analyses, DCE, Dyn, DynFunctionPipeline, DynModulePipeline, DynReadOnlyFunctionPipeline,
+    DynReadOnlyModulePipeline, FnCx, FnReport, FunctionId, FunctionPass, FunctionView, Inspect,
+    IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx, ModReport, Module, ModuleBrand,
+    ModulePass, NoFolder, RewriteModule, UniqueBrand, Unverified, Verified, dce, module_new,
 };
 
 // ==========================================================================
@@ -223,7 +222,7 @@ fn transform_dyn_function_pipeline_downgrades_mutates_and_orders() -> Result<(),
         log: log.clone(),
         tag: "pre",
     });
-    pipe.push(DcePass);
+    pipe.push(dce());
     pipe.push(ObserveEntryCount { seen: seen.clone() });
 
     // Push order is preserved in the boxed vec.

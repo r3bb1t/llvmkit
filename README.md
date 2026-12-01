@@ -134,10 +134,10 @@ Shipped today:
   queries. Calls with no modeled fact stay unknown.
 - **Demanded-bits and initial scalar cleanup transforms** — shipped for the
   modeled scalar-integer slice. `DemandedBitsAnalysis` covers the represented
-  operator and intrinsic operand-mask subset; `SimplifyDemandedBitsPass`
+  operator and intrinsic operand-mask subset. `simplify_demanded_bits_pass()`
   includes scalar-integer constant replacement, no-use dead instruction-chain
   erasure, and the upstream `assoc-cast-assoc.ll::AndZextAnd` demanded-mask
-  transform. `InstSimplifyPass` and `DcePass` provide the first conservative
+  transform. `InstSimplifyPass` and `dce()` provide the first conservative
   runnable O1-style scalar cleanup passes.
 - **Strict upstream fixture/provenance policy** — in force. Behavior is derived
   from LLVM 22.1.4 sources and in-tree fixtures with `UPSTREAM.md` anchors; no
@@ -802,9 +802,9 @@ Built-in analyses available today:
 
 Initial built-in transforms available today:
 
-- `SimplifyDemandedBitsPass`
+- `simplify_demanded_bits_pass()`
 - `InstSimplifyPass`
-- `DcePass`
+- `dce()`
 
 Core pass / analysis infrastructure available today:
 
@@ -841,6 +841,8 @@ fn entry_pass<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspect, Requir
 ```
 
 - `inspect_function` and `inspect_module` lend read-only inputs.
+- `inspect_module_with_functions` lends analyses for functions selected inside
+  a read-only module pass.
 - `inspect_then_patch`, `inspect_then_reshape`, and `inspect_then_rewrite` take
   an optional owned plan from the read handler before lending the editor.
   Plans can carry branded IDs.
@@ -913,7 +915,7 @@ forcing an explicit re-`verify()` before the next verified-only stage (D8):
 
 ```rust
 use llvmkit_ir::{
-    Analyses, DcePass, Dyn, FunctionId, InstSimplifyPass, IrResult, Module, ModuleBrand,
+    Analyses, Dyn, FunctionId, InstSimplifyPass, IrResult, Module, ModuleBrand, dce,
     Unverified, Verified, function_pipeline, run_function_pass,
 };
 
@@ -932,7 +934,7 @@ fn cleanup<'ctx, B: ModuleBrand + 'ctx>(
 
     // 2. A compile-time tuple pipeline, run in written order. The output
     //    typestate folds the members' rungs: any mutator ⇒ Unverified.
-    let cleaned = function_pipeline((InstSimplifyPass, DcePass))
+    let cleaned = function_pipeline((InstSimplifyPass, dce()))
         .run(simplified.verify()?, f, &mut analyses)?;
     let _reverified = cleaned.verify()?;
     Ok(())
@@ -961,8 +963,8 @@ For runnable end-to-end versions, see
 | plugin registration (`llvmGetPassPluginInfo`) | none — a pass is a plain value; no registration step |
 
 Important boundary: the crate currently ships **the capability-graded pass API,
-built-in analyses, initial scalar cleanup transforms (`SimplifyDemandedBitsPass`,
-`InstSimplifyPass`, `DcePass`), optimization-level markers, scoped pass /
+built-in analyses, initial scalar cleanup transforms (`simplify_demanded_bits_pass()`,
+`InstSimplifyPass`, `dce()`), optimization-level markers, scoped pass /
 pipeline names, textual pipelines that run (`parse_module_pass_pipeline`,
 the textual half of `PassBuilder`, over a registry of the ported passes), and
 data-only pass-pipeline recipe types**, not a full optimization pipeline.

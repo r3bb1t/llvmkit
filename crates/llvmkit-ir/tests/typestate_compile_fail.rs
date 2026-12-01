@@ -394,4 +394,5 @@ fn handler_compile_fail() {
     t.compile_fail("tests/compile_fail/manager_result_cannot_cross_unverify.rs");
     t.compile_fail("tests/compile_fail/handler_inspect_cannot_request_editor.rs");
     t.compile_fail("tests/compile_fail/handler_function_cannot_request_module_input.rs");
+    t.compile_fail("tests/compile_fail/handler_read_only_module_cannot_edit.rs");
 }

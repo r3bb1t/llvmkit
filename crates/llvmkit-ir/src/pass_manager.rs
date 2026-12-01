@@ -26,9 +26,9 @@
 //!
 //! ```
 //! use llvmkit_ir::{
-//!     Analyses, DcePass, DynReadOnlyFunctionPipeline, FnCx, FnReport, FunctionPass, IrBuilder,
+//!     Analyses, DynReadOnlyFunctionPipeline, FnCx, FnReport, FunctionPass, IrBuilder,
 //!     Inspect, InstSimplifyPass, IrError, IrResult, Linkage, Module, ModuleBrand, Unverified,
-//!     Verified, function_pipeline, module_new, run_function_pass,
+//!     Verified, dce, function_pipeline, module_new, run_function_pass,
 //! };
 //!
 //! // A read-only (`Inspect`) function pass — the raw trait impl the
@@ -83,7 +83,7 @@
 //!     //    mutator ⇒ `Module<Unverified>`, so re-verifying is enforced by the
 //!     //    type system, not by convention.
 //!     let cleaned: Module<_, Unverified> =
-//!         function_pipeline((InstSimplifyPass, DcePass)).run(verified, f, &mut analyses)?;
+//!         function_pipeline((InstSimplifyPass, dce())).run(verified, f, &mut analyses)?;
 //!     let reverified = cleaned.verify()?;
 //!
 //!     // 3. A runtime-assembled read-only pipeline (opt-style CLIs). `push` is

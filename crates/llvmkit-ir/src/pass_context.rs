@@ -754,7 +754,7 @@ where
 /// which is exactly what makes its `done()` floor ("CFG analyses preserved")
 /// sound by construction. Mutation flows through the shared
 /// `&Module<Unverified>` token via interior mutability (never `&mut Module`),
-/// the same discipline `DcePass` uses.
+/// the same discipline the DCE pass uses.
 ///
 /// Carries the prefetched analysis results, so a transform can read analyses
 /// *while* it edits (the results borrow the analysis manager; mutation borrows
@@ -866,6 +866,12 @@ where
     #[inline]
     pub fn is_dirty(&self) -> bool {
         self.dirty.get()
+    }
+
+    /// Record edits made through internal instruction helpers that have already
+    /// checked the body-patch restriction.
+    pub(crate) fn record_body_edit(&self) {
+        self.dirty.set(true);
     }
 
     /// Read-only function view.
@@ -1004,24 +1010,21 @@ where
     }
 
     /// Erase a non-terminator instruction from its parent block, deregistering
-    /// its operand uses. Mirrors `DcePass`'s erase step
+    /// its operand uses. Mirrors the DCE pass's erase step
     /// ([`Instruction::erase_from_parent`]).
     ///
     /// Accepts only a [`NonTerminator`] — obtained from
     /// [`InstructionView::as_non_terminator`] — so a terminator-erase (which
     /// would break the "CFG preserved" floor this rung rests on) is a compile
-    /// error, not a runtime rejection. Infallible: erasing a non-terminator
-    /// cannot fail.
+    /// error. Refuses a foreign, detached, or out-of-function instruction
+    /// before touching the worklist or the IR.
     ///
     /// `target` may be of any capability — one a [`BasicBlockView`] walk hands
     /// out is [`ReadOnly`]: naming the instruction is not mutating it, and this
     /// context carries the authority to erase.
     #[inline]
-    pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) {
-        // `target` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        let id = target.to_erased().slot_trusting_same_module();
+    pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
+        let id = self.admit_instruction(&target.as_view())?;
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
         // Capture operand ids before erasing (erase drops their uses). Push them
         // all unconditionally — `Worklist::pop` is panic-safe and skips any id that
@@ -1036,6 +1039,7 @@ where
         }
         inst.erase_from_parent_in(self.module);
         self.dirty.set(true);
+        Ok(())
     }
 
     /// Early-increment walk over every non-terminator of the function body, in
@@ -1069,8 +1073,8 @@ where
     /// handle *or* a storable id ([`IntoErasedValue`]) — a pass that holds a
     /// builder result needs no intervening `view`.
     ///
-    /// Errors with [`IrError::ForeignValueId`] if `view` or `replacement`
-    /// belongs to another module.
+    /// Refuses a foreign, detached, or out-of-function instruction and a
+    /// foreign or out-of-function replacement.
     ///
     /// `view` may be of any capability, as on [`Self::erase`].
     #[inline]
@@ -1083,10 +1087,15 @@ where
         V: IntoErasedValue<'m, B>,
         C2: Capability,
     {
-        // Boundary: the caller's instruction view, admitted before anything
-        // reads it.
-        let id = view.slot_in(self.module.id())?;
+        let id = self.admit_instruction(view)?;
         let replacement = replacement.into_erased_value(self.module.capability_ref())?;
+        let owner = self.function.as_function().slot_trusting_same_module();
+        if replacement
+            .local_parent_function_id()
+            .is_some_and(|parent| parent != owner)
+        {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
         // Capture the former users only when a worklist is active — the
         // inactive path must stay allocation-free (the field's zero-overhead
         // promise). The `borrow()` is a let-RHS temporary, released before the
@@ -1109,6 +1118,21 @@ where
         }
         self.dirty.set(true);
         Ok(())
+    }
+
+    fn admit_instruction<C2: Capability>(
+        &self,
+        instruction: &InstructionView<'m, B, C2>,
+    ) -> IrResult<ValueSlot> {
+        let slot = instruction.slot_in(self.module.id())?;
+        let value = instruction.to_erased();
+        let parent = value
+            .local_parent_function_id()
+            .ok_or(IrError::InstructionHasNoParent)?;
+        if parent != self.function.as_function().slot_trusting_same_module() {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        Ok(slot)
     }
 
     /// Begin a worklist-driven fixpoint transform: activate a [`Worklist`] on this
@@ -1402,8 +1426,8 @@ where
     /// Erase a non-terminator instruction. Delegated from the inner [`FnPatch`];
     /// an in-block erase preserves the CFG, so it records no [`CfgUpdate`].
     #[inline]
-    pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) {
-        self.patch.erase(target);
+    pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
+        self.patch.erase(target)
     }
 
     /// Replace every use of `view`'s result with `replacement`. Delegated from
@@ -1656,7 +1680,7 @@ where
             let view = InstructionView::from_parts(inst_id, module);
             let poison = view.ty().poison();
             self.replace_all_uses(&view, poison)?;
-            self.erase(&view.as_non_terminator().expect("a phi is a non-terminator"));
+            self.erase(&NonTerminator::from_view_unchecked(view))?;
         }
         Ok(())
     }
@@ -3571,7 +3595,7 @@ mod tests {
             &dead_view
                 .as_non_terminator()
                 .expect("dead add is a non-terminator"),
-        );
+        )?;
 
         // After mutation: only `ret` remains.
         assert_eq!(
@@ -3829,10 +3853,10 @@ mod tests {
             .map(|nt| {
                 count += 1;
                 let name = nt.as_view().name();
-                patch.erase(&nt); // erase the yielded instruction
-                name
+                patch.erase(&nt)?; // erase the yielded instruction
+                Ok::<_, IrError>(name)
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         assert_eq!(count, 2);
         assert_eq!(names.len(), 2);
         // Both dead adds gone; only ret remains.
@@ -3873,7 +3897,7 @@ mod tests {
             &dead_view
                 .as_non_terminator()
                 .expect("dead add is a non-terminator"),
-        );
+        )?;
         let report = reshape.done();
         let pa = report.into_parts().0;
         let checker = pa.checker::<DominatorTreeAnalysis>();
@@ -4194,7 +4218,7 @@ mod tests {
             visited.push(id_of(fv));
             for (f, dead) in &dead_by_fn {
                 if id_of(*f) == id_of(fv) {
-                    p.erase(&dead.as_non_terminator().expect("dead is a non-terminator"));
+                    p.erase(&dead.as_non_terminator().expect("dead is a non-terminator"))?;
                 }
             }
             declarations.add_global(format!("seen.{i}"), i32_ty.const_zero())?;
@@ -4249,7 +4273,7 @@ mod tests {
         let scope = patch.worklist();
         while let Some(inst) = scope.step() {
             if crate::dce::is_trivially_dead(&inst.as_view()) {
-                patch.erase(&inst);
+                patch.erase(&inst)?;
             }
         }
         drop(scope);
@@ -4306,7 +4330,7 @@ mod tests {
         // Erase `b` through the active worklist: this must push `b`'s
         // operand defs, including the instruction `%a` (the constant `1` is
         // skipped by the panic-safe pop).
-        patch.erase(&first);
+        patch.erase(&first)?;
 
         // `%a` resurfaces ONLY because `erase` re-pushed it. Without the
         // push loop this is `None`.

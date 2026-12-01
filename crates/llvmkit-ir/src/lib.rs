@@ -48,8 +48,8 @@
 //! - [`pass_context`] — the pass-author contexts ([`FnCx`]/[`ModCx`]) and mutators.
 //! - [`analysis`] — built-in analyses and the bundled [`Analyses`] manager.
 //!
-//! A few transform passes ship today (`DcePass`, `InstSimplifyPass`,
-//! `SimplifyDemandedBitsPass`), and pipeline recipes plus a textual-pipeline
+//! A few transform passes ship today (`dce`, `InstSimplifyPass`,
+//! `simplify_demanded_bits_pass`), and pipeline recipes plus a textual-pipeline
 //! parser are in [`pass_pipeline`]. The surface is still intentionally
 //! incomplete: a broad built-in transform library, bitcode, and a
 //! pipeline-*execution* engine (running a parsed pipeline) are ahead.
@@ -255,11 +255,11 @@ pub use constants::{
 pub use data_layout::{
     DataLayout, FunctionPtrAlignType, ManglingMode, PointerSpec, PrimitiveSpec, StructLayoutInfo,
 };
-pub use dce::DcePass;
+pub use dce::dce;
 pub use debug_loc::DebugLoc;
 pub use demanded_bits::{
-    DemandedBits, DemandedBitsAnalysis, SimplifyDemandedBitsPass, SimplifyDemandedBitsResult,
-    simplify_demanded_bits,
+    DemandedBits, DemandedBitsAnalysis, SimplifyDemandedBitsResult, simplify_demanded_bits,
+    simplify_demanded_bits_pass,
 };
 pub use denormal_mode::{DenormalMode, DenormalModeKind, DenormalModeSide};
 pub use derived_types::{
@@ -372,9 +372,9 @@ pub use pass_context::{
 };
 pub use pass_handler::{
     BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
-    ModulePhases, inspect_function, inspect_module, inspect_then_patch, inspect_then_reshape,
-    inspect_then_rewrite, iterative_function, iterative_module, iterative_patch, no_op_function,
-    no_op_module, require_dominator_tree,
+    ModulePhases, inspect_function, inspect_module, inspect_module_with_functions,
+    inspect_then_patch, inspect_then_reshape, inspect_then_rewrite, iterative_function,
+    iterative_module, iterative_patch, no_op_function, no_op_module, require_dominator_tree,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::{

@@ -1,8 +1,8 @@
 use llvmkit_ir::{
     Analyses, ApInt, Constant, ConstantIntValue, DemandedBitsAnalysis, FunctionAnalysisManager,
-    IntDyn, IntValue, IrBuilder, IrError, KnownBits, Linkage, NoFolder, PointerValue,
-    SimplifyDemandedBitsPass, SpaceDyn, TypeKindLabel, ValueTrackingQuery, VectorType, Width,
-    ZextFlags, lanes, module_new, run_function_pass, simplify_demanded_bits,
+    IntDyn, IntValue, IrBuilder, IrError, KnownBits, Linkage, NoFolder, PointerValue, SpaceDyn,
+    TypeKindLabel, ValueTrackingQuery, VectorType, Width, ZextFlags, lanes, module_new,
+    run_function_pass, simplify_demanded_bits, simplify_demanded_bits_pass,
 };
 
 fn bits(value: ApInt) -> String {
@@ -625,7 +625,18 @@ fn simplify_demanded_bits_pass_folds_known_demanded_low_bits() -> Result<(), IrE
 
     let verified = module.verify()?;
     let mut analyses = Analyses::new();
-    let unverified = run_function_pass(SimplifyDemandedBitsPass, verified, f, &mut analyses)?;
+    let manager = analyses.function_manager_mut();
+    manager.register_pass(DemandedBitsAnalysis);
+    manager.result::<DemandedBitsAnalysis, _>(verified.view(f))?;
+
+    let unverified = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
+    assert!(
+        analyses
+            .function_manager()
+            .cached_result::<DemandedBitsAnalysis, _>(unverified.view(f))
+            .is_none(),
+        "rewriting a value must evict the earlier demanded bits"
+    );
     let reverified = unverified.verify()?;
     let text = format!("{reverified}");
 
@@ -663,7 +674,7 @@ fn simplify_demanded_bits_pass_ports_and_zext_and() -> Result<(), IrError> {
 
     let verified = module.verify()?;
     let mut analyses = Analyses::new();
-    let unverified = run_function_pass(SimplifyDemandedBitsPass, verified, f, &mut analyses)?;
+    let unverified = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
     let reverified = unverified.verify()?;
     let text = format!("{reverified}");
 
@@ -758,10 +769,10 @@ fn simplify_demanded_bits_pass_drops_stale_zext_nneg_after_operand_replacement()
     // the single-pass driver runs over each in module order, re-verifying
     // between (a mutating pass downgrades the module).
     let mut analyses = Analyses::new();
-    let after_f = run_function_pass(SimplifyDemandedBitsPass, verified, f, &mut analyses)?;
+    let after_f = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
     let reverified_f = after_f.verify()?;
     let unverified = run_function_pass(
-        SimplifyDemandedBitsPass,
+        simplify_demanded_bits_pass(),
         reverified_f,
         mutate_f,
         &mut analyses,
@@ -797,7 +808,7 @@ fn simplify_demanded_bits_pass_erases_dead_integer_chain() -> Result<(), IrError
 
     let verified = module.verify()?;
     let mut analyses = Analyses::new();
-    let unverified = run_function_pass(SimplifyDemandedBitsPass, verified, f, &mut analyses)?;
+    let unverified = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
     let reverified = unverified.verify()?;
     let text = format!("{reverified}");
 
@@ -837,7 +848,7 @@ fn variable_lshr_demands_source_bits_that_can_reach_low_result() -> Result<(), I
 
     let verified = module.verify()?;
     let mut analyses = Analyses::new();
-    let unverified = run_function_pass(SimplifyDemandedBitsPass, verified, f, &mut analyses)?;
+    let unverified = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
     let reverified = unverified.verify()?;
     let text = format!("{reverified}");
 

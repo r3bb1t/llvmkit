@@ -17,10 +17,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use llvmkit_ir::{
-    Analyses, DcePass, DominatorTreeAnalysis, Dyn, FnCx, FnReport, FunctionId, FunctionPass,
-    FunctionView, Inspect, IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx, ModReport,
-    Module, ModuleBrand, ModulePass, NoFolder, PatchBody, ReshapeCfg, RewriteModule, UniqueBrand,
-    Unverified, Verified, for_each_function, function_pipeline, module_new, module_pipeline,
+    Analyses, DominatorTreeAnalysis, Dyn, FnCx, FnReport, FunctionId, FunctionPass, FunctionView,
+    Inspect, IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx, ModReport, Module,
+    ModuleBrand, ModulePass, NoFolder, PatchBody, ReshapeCfg, RewriteModule, UniqueBrand,
+    Unverified, Verified, dce, for_each_function, function_pipeline, module_new, module_pipeline,
 };
 
 // ==========================================================================
@@ -186,7 +186,7 @@ impl<B: ModuleBrand> FunctionPass<B> for MutatingReshape {
                 &view
                     .as_non_terminator()
                     .expect("filtered to non-terminators"),
-            );
+            )?;
         }
         Ok(reshape.done())
     }
@@ -287,7 +287,7 @@ fn function_pipeline_with_mutator_downgrades() -> Result<(), IrError> {
             log: log.clone(),
             tag: "ro",
         },
-        DcePass,
+        dce(),
     ));
     let mut analyses = Analyses::new();
     // `DcePass` is `PatchBody`, so the folded verdict is `Downgrades`: this
@@ -389,7 +389,7 @@ fn for_each_function_mutating_downgrades_and_visits_defs() -> Result<(), IrError
         LoggingMutator {
             visited: visited.clone(),
         },
-        DcePass,
+        dce(),
     ))),));
     // The inner function pipeline mutates (`PatchBody`), so its `Downgrades`
     // verdict propagates out through `for_each_function` to the module.
@@ -452,7 +452,7 @@ fn nested_pipeline_with_inner_mutator_downgrades() -> Result<(), IrError> {
                 log: log.clone(),
                 tag: "inner-ro",
             },
-            DcePass,
+            dce(),
         )),
     ));
     let mut analyses = Analyses::new();
@@ -486,7 +486,7 @@ fn pipeline_runs_in_order_and_second_member_sees_first() -> Result<(), IrError> 
     let seen = Rc::new(Cell::new(0usize));
     // Member 1 (`DcePass`, PatchBody) erases the dead add; member 2
     // (`ObserveEntryCount`, Inspect) then observes the shrunken block.
-    let mut pipe = function_pipeline((DcePass, ObserveEntryCount { seen: seen.clone() }));
+    let mut pipe = function_pipeline((dce(), ObserveEntryCount { seen: seen.clone() }));
     let mut analyses = Analyses::new();
     let unverified: Module<_, Unverified> = pipe.run(verified, f, &mut analyses)?;
     // Member 2 saw only `ret` — proving member 1 ran first and its effect

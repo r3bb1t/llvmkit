@@ -10,40 +10,31 @@ use super::capability::Capability;
 use super::instruction::{InstructionKind, InstructionView};
 use super::module::ModuleBrand;
 use super::pass_access::PatchBody;
-use super::pass_context::{FnCx, FnReport};
+use super::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
 use super::pass_manager::FunctionPass;
 use super::pass_pipeline::DCE;
 
-/// Function transform that erases unused side-effect-free instructions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct DcePass;
+struct DceName;
 
-impl<B: ModuleBrand> FunctionPass<B> for DcePass {
-    // In-block instruction erasure only; the CFG is untouched, so the
-    // `PatchBody` floor's "CFG analyses preserved" is exactly right.
-    type Access = PatchBody;
-    type Requires = ();
+impl HandlerName for DceName {
     const NAME: &'static str = DCE.as_str();
+}
 
-    fn run<'m, 'ctx>(&mut self, cx: FnCx<'m, '_, 'ctx, B, PatchBody, ()>) -> IrResult<FnReport<B>>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        // Enter the mutator and erase dead instructions. No read-only
-        // pre-scan is needed: `FnPatch::done` reports everything-preserved if
-        // nothing was erased (the mutator's dirty flag *witnesses* that), and
-        // the rung's CFG-preserved floor otherwise.
-        let patch = cx.mutate();
-        let scope = patch.worklist();
-        while let Some(inst) = scope.step() {
-            if is_trivially_dead(&inst.as_view()) {
-                patch.erase(&inst); // auto-pushes operand-defs, self-removes
-            }
+/// Function transform that erases unused side-effect-free instructions.
+pub fn dce<B: ModuleBrand>() -> impl FunctionPass<B, Access = PatchBody, Requires = ()> {
+    named_iterative_patch::<B, _, DceName>(
+        |phases: &mut FunctionPhases<'_, '_, '_, B, PatchBody>| phases.edit(erase_dead),
+    )
+}
+
+fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
+    let scope = patch.worklist();
+    while let Some(inst) = scope.step() {
+        if is_trivially_dead(&inst.as_view()) {
+            patch.erase(&inst)?; // auto-pushes operand definitions and self-removes
         }
-        drop(scope);
-        Ok(patch.done())
     }
+    Ok(())
 }
 
 pub(crate) fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(

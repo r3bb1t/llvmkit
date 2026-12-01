@@ -18,7 +18,8 @@ use super::int_width::IntDyn;
 use super::intrinsics::{IntrinsicSemantic, semantic_for_callee};
 use super::module::{ModuleBrand, ModuleRef};
 use super::pass_access::PatchBody;
-use super::pass_context::{FnCx, FnPatch, FnReport, FunctionView};
+use super::pass_context::FunctionView;
+use super::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
 use super::pass_manager::FunctionPass;
 use super::r#type::{Type, TypeKind, TypeSlotAccess};
 use super::value::{IntValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
@@ -33,10 +34,28 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct DemandedBitsAnalysis;
 
+struct SimplifyDemandedBitsName;
+
+impl HandlerName for SimplifyDemandedBitsName {
+    const NAME: &'static str = "simplify-demanded-bits";
+}
+
 /// Function transform that replaces integer instructions whose demanded bits
 /// are all known with constants, then erases the original instructions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct SimplifyDemandedBitsPass;
+pub fn simplify_demanded_bits_pass<B: ModuleBrand>()
+-> impl FunctionPass<B, Access = PatchBody, Requires = ()> {
+    named_iterative_patch::<B, _, SimplifyDemandedBitsName>(
+        |phases: &mut FunctionPhases<'_, '_, '_, B, PatchBody>| {
+            phases.edit(|editor| {
+                // The next iteration computes demanded bits from the edited IR.
+                while simplify_demanded_bits_iteration(editor)? {
+                    editor.record_body_edit();
+                }
+                Ok(())
+            })
+        },
+    )
+}
 
 /// Result of one demanded-bits simplification query.
 ///
@@ -67,7 +86,7 @@ impl<B: ModuleBrand> SimplifyDemandedBitsResult<B> {
 
     /// Id of the replacement constant when every demanded bit is known. View it
     /// with [`Module::view`](crate::Module::view), or feed it straight to a
-    /// builder / [`FnPatch::replace_all_uses`] — ids are accepted at operand
+    /// builder / [`BodyEditor::replace_all_uses`] — ids are accepted at operand
     /// positions.
     #[inline]
     pub fn replacement(&self) -> Option<IntValueId<IntDyn, B>> {
@@ -792,36 +811,6 @@ impl DemandedBits {
     }
 }
 
-impl<B: ModuleBrand> FunctionPass<B> for SimplifyDemandedBitsPass {
-    // Instruction-level rewrites only (RAUW + erase, operand shrinking, poison
-    // flag drops); the CFG is never touched, so the `PatchBody` floor's
-    // "CFG analyses preserved" is correct.
-    type Access = PatchBody;
-    // The transform recomputes `DemandedBits` from the current IR on every
-    // iteration (see `run`), so it declares no analysis dependency: nothing is
-    // read via `cx.analysis`. Keeping `Requires = ()` keeps that honest.
-    type Requires = ();
-    const NAME: &'static str = "simplify-demanded-bits";
-
-    fn run<'m, 'ctx>(&mut self, cx: FnCx<'m, '_, 'ctx, B, PatchBody, ()>) -> IrResult<FnReport<B>>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        // The transform recomputes demanded bits from the *current* IR on every
-        // iteration (each mutation invalidates them), so — unlike `DcePass` and
-        // `InstSimplifyPass` — a faithful read-only "will it change?" pre-scan
-        // would have to replay the whole worklist plus every in-place rewrite.
-        // Instead it always enters the mutator and reports the CFG-preserved
-        // floor. On a no-op run this over-invalidates the non-CFG analyses
-        // relative to an ideal `all()` — a safe under-approximation that leaves
-        // the printed IR byte-identical (no test observes the difference).
-        let patch = cx.mutate();
-        while simplify_demanded_bits_iteration(&patch)? {}
-        Ok(patch.done())
-    }
-}
-
 impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DemandedBitsAnalysis {
     type Result = DemandedBits;
 
@@ -1025,9 +1014,7 @@ fn operand_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     Ok(value_from_slot(user, id))
 }
 
-fn simplify_demanded_bits_iteration<'ctx, B: ModuleBrand + 'ctx>(
-    patch: &FnPatch<'_, '_, 'ctx, B, ()>,
-) -> IrResult<bool> {
+fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -> IrResult<bool> {
     let data_layout = patch.function().module().data_layout_shared();
     let mut demanded = DemandedBits::new(std::sync::Arc::clone(&data_layout));
     demanded.perform_analysis(patch.function())?;

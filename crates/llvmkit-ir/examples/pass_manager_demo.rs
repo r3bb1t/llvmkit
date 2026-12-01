@@ -1,7 +1,7 @@
 //! Demonstrates the capability-graded single-pass driver `llvmkit-ir` ships
 //! today:
 //! - build IR with the typed `IrBuilder`
-//! - run the mutating `InstSimplifyPass`/`DcePass` through `run_function_pass`
+//! - run `InstSimplifyPass` and `dce()` through `run_function_pass`
 //!   (each declares the `PatchBody` rung, so the driver downgrades the module to
 //!   `Module<Unverified>` and the re-verify below is required by the type system)
 //! - run the built-in `DominatorTreeAnalysis`
@@ -18,75 +18,27 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use llvmkit_ir::{
-    Analyses, DcePass, DominatorTreeAnalysis, FnCx, FnReport, FunctionPass, Inspect,
-    InstSimplifyPass, IntPredicate, IntValue, IrBuilder, IrError, LayoutToken, Linkage, ModCx,
-    ModReport, Module, ModuleBrand, ModulePass, module_new, run_function_pass, run_module_pass,
+    Analyses, DominatorTreeAnalysis, Dominators, FunctionView, InstSimplifyPass, IntPredicate,
+    IntValue, IrBuilder, IrError, LayoutToken, Linkage, Module, ModuleBrand, ModuleView, dce,
+    inspect_function, inspect_module, module_new, run_function_pass, run_module_pass,
 };
 
-/// Read-only module pass: reports how many functions the module holds. Declares
-/// the `Inspect` rung, so it can only `done()` (never mutate) and the driver
-/// keeps the module `Verified`.
-struct ReportModulePass {
-    out: Rc<RefCell<Vec<String>>>,
-}
-
-impl<B: ModuleBrand> ModulePass<B> for ReportModulePass {
-    type Access = Inspect;
-    type Requires = ();
-    const NAME: &'static str = "report-module";
-
-    fn run<'m, 'ctx>(
-        &mut self,
-        cx: ModCx<'m, '_, '_, 'ctx, B, Inspect, ()>,
-    ) -> Result<ModReport, IrError>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        self.out.borrow_mut().push(format!(
-            "module_pass functions={}",
-            cx.module().functions().len()
-        ));
-        Ok(cx.done())
-    }
-}
-
-/// Read-only function pass: reports whether the entry block dominates `merge`,
-/// reading the prefetched `DominatorTreeAnalysis` through the infallible
-/// accessor. Declares the `Inspect` rung.
-struct ReportFunctionPass {
-    out: Rc<RefCell<Vec<String>>>,
-}
-
-impl<B: ModuleBrand> FunctionPass<B> for ReportFunctionPass {
-    type Access = Inspect;
-    type Requires = (DominatorTreeAnalysis,);
-    const NAME: &'static str = "report-function";
-
-    fn run<'m, 'ctx>(
-        &mut self,
-        cx: FnCx<'m, '_, 'ctx, B, Inspect, (DominatorTreeAnalysis,)>,
-    ) -> Result<FnReport<B>, IrError>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        let function = cx.function();
-        let dt = cx.analysis::<DominatorTreeAnalysis, _>();
-        let entry = function
-            .entry_block()
-            .expect("demo function has an entry block");
-        let merge = function
-            .basic_blocks()
-            .find(|bb| bb.name().as_deref() == Some("merge"))
-            .expect("demo function has a merge block");
-        self.out.borrow_mut().push(format!(
-            "function_pass {} entry_dominates_merge={}",
-            function.name().unwrap_or_default(),
-            dt.dominates_block(entry, merge)
-        ));
-        Ok(cx.done())
-    }
+fn report_function<B: ModuleBrand>(
+    function: FunctionView<'_, B>,
+    dominators: Dominators<'_, B>,
+) -> String {
+    let entry = function
+        .entry_block()
+        .expect("demo function has an entry block");
+    let merge = function
+        .basic_blocks()
+        .find(|block| block.name().as_deref() == Some("merge"))
+        .expect("demo function has a merge block");
+    format!(
+        "function_pass {} entry_dominates_merge={}",
+        function.name().unwrap_or_default(),
+        dominators.result().dominates_block(entry, merge)
+    )
 }
 
 pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError> {
@@ -147,19 +99,18 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
         .expect("demo function has a merge block")
         .id();
 
-    // Mutating cleanup: `InstSimplifyPass` and `DcePass` each declare the
+    // Mutating cleanup: `InstSimplifyPass` and `dce()` each use the
     // `PatchBody` rung, so `run_function_pass` downgrades the module to
     // `Module<Unverified>` and the re-verify between them is enforced by the
     // type system (D8), not convention.
     let mut analyses = Analyses::new();
     let simplified = run_function_pass(InstSimplifyPass, m.verify()?, function, &mut analyses)?;
-    let cleaned = run_function_pass(DcePass, simplified.verify()?, function, &mut analyses)?;
+    let cleaned = run_function_pass(dce(), simplified.verify()?, function, &mut analyses)?;
     let module = cleaned.verify()?;
     let cleaned_module_text = format!("{module}");
 
-    // Read-only reporting/analysis flow. `DominatorTreeAnalysis` is registered
-    // here for the direct query; `ReportFunctionPass` re-declares it as a
-    // `Requires` so the driver prefetches it for the infallible accessor.
+    // Register the direct query. The handler declares its own requirement
+    // in the `Dominators` parameter and can reuse the cached result.
     analyses.register_function_analysis(DominatorTreeAnalysis);
     let dt = analyses
         .function_manager_mut()
@@ -170,19 +121,25 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
         dt.dominates_block(entry, merge)
     )]));
 
-    // Both passes declare the `Inspect` rung, so the driver keeps the module
-    // `Verified` on the way out.
-    let module = run_module_pass(
-        ReportModulePass { out: lines.clone() },
-        module,
-        &mut analyses,
-    )?;
-    let module = run_function_pass(
-        ReportFunctionPass { out: lines.clone() },
-        module,
-        function,
-        &mut analyses,
-    )?;
+    let report_module = {
+        let lines = Rc::clone(&lines);
+        inspect_module(move |view: ModuleView<'_, B>| {
+            lines
+                .borrow_mut()
+                .push(format!("module_pass functions={}", view.functions().len()));
+        })
+    };
+    let function_report = {
+        let lines = Rc::clone(&lines);
+        inspect_function(
+            move |view: FunctionView<'_, B>, dominators: Dominators<'_, B>| {
+                lines.borrow_mut().push(report_function(view, dominators));
+            },
+        )
+    };
+
+    let module = run_module_pass(report_module, module, &mut analyses)?;
+    let module = run_function_pass(function_report, module, function, &mut analyses)?;
 
     let report = lines.borrow().join("\n");
     let module_text = format!("{module}");

@@ -40,8 +40,8 @@ Shipped today:
   verified-state, so over-claiming what a pass preserves is a compile error.
 - Built-in analyses: `DominatorTreeAnalysis`, `KnownBitsAnalysis`, and
   `DemandedBitsAnalysis`.
-- Built-in transform passes: worklist-driven `DcePass` and `InstSimplifyPass`
-  (fold-to-constant), plus `SimplifyDemandedBitsPass`.
+- Built-in transform passes include worklist-driven `dce()` and `InstSimplifyPass`
+  (fold-to-constant), plus `simplify_demanded_bits_pass()`.
 - LLVM 22.1.4-style `ConstantFolder` for the modeled IR-builder surface plus
   target-independent pure-constant `ConstantFold.cpp` folds for represented
   `ConstantExpr`, integer/float, cast, compare, select, GEP, vector, and
@@ -71,10 +71,10 @@ Hard gaps for replacing more LLVM/Inkwell workflows:
 - ~~No runnable pass pipeline.~~ **Closed 2026-11-14.** `pass_builder.rs`
   resolves a textual pipeline into a runnable `DynModulePipeline` /
   `DynFunctionPipeline`, a port of `PassBuilder::parsePassPipeline`. The
-  registry (`RegisteredModulePass`, `RegisteredFunctionPass`) holds the
-  passes that ship: `no-op-module`, `no-op-function`, `dce` and
-  `instsimplify`. `SimplifyDemandedBitsPass` is not registered, since
-  upstream registers no pass by that name. The analyses are
+  registry (`RegisteredModulePass`, `RegisteredFunctionPass`) includes
+  `no-op-module`, `no-op-function`, `dce`, `instsimplify`, and
+  `require<domtree>`. `simplify_demanded_bits_pass()` is available in the
+  Rust API because upstream registers no pass by that name. The analyses include
   `DominatorTreeAnalysis`, `KnownBitsAnalysis` and `DemandedBitsAnalysis`.
   What is still missing is passes, not plumbing.
 - Public API documentation is incomplete. `missing_docs` is denied per-module
@@ -390,7 +390,7 @@ The current baseline already includes:
      add/sub/mul, bitwise ops, casts, select, extract/insert/shuffle vectors,
      constant shifts, known-range variable shifts, and the shipped intrinsic
      operand-mask subset listed above.
-   - `SimplifyDemandedBitsPass` ships scalar-integer constant replacement,
+   - `simplify_demanded_bits_pass()` ships scalar-integer constant replacement,
      no-use dead instruction-chain erasure, and the upstream
      `assoc-cast-assoc.ll::AndZextAnd` demanded-mask transform
      (operand replacement, demanded-constant shrink, and `zext nneg` marking).
@@ -529,7 +529,7 @@ Provide enough optimization to replace common LLVM `O1` cleanup for lifted or ge
 ### Passes to implement first
 
 > Partly shipped already: a fold-to-constant `InstSimplifyPass` (item 1's
-> constant-folding slice) and a worklist-driven `DcePass` (item 3) are in-tree
+> constant-folding slice) and a worklist-driven DCE pass (item 3) are in-tree
 > and tested (`scalar_cleanup_passes.rs`). The list below is the fuller target
 > set — the algebraic/InstCombine depth and the CFG/SCCP/CSE/GVN passes remain.
 
@@ -657,7 +657,8 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
 
 - **Typed pass handlers.** Ordinary Rust parameters request function or
   module analyses. The shared runners support read-only, two-phase and
-  iterative handlers. Typed reads can request `VerifiedRead` for instruction
+  iterative handlers. Read-only module handlers can select functions and
+  request their analyses. Typed reads can request `VerifiedRead` for instruction
   memory queries. New verified generations reject stale manager entries.
 
 ### Proposed work

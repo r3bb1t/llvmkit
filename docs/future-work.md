@@ -2646,7 +2646,7 @@ static tuple pipelines, `Analyses` bundle, `Dyn` containers, and the
     `cleanup-o1-ish` and `llvmkit-default<O0/O1>` stay data. All but
     `llvmkit-default<O0>` name passes that are not ported, and that one
     alone is not worth a resolution path.
-  - **`SimplifyDemandedBitsPass` is not registered.** Upstream registers no
+  - **`simplify_demanded_bits_pass()` is available through the Rust API.** Upstream registers no
     pass by its name (`simplify-demanded-bits`; `rg -n
     '"simplify-demanded-bits"' llvm/lib/Passes/PassRegistry.def` in the
     vendored tree prints nothing), so registering it would invent a name.

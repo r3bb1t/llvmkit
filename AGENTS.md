@@ -20,8 +20,8 @@ Priorities for the current IR development program:
 4. **Make invalid IR unrepresentable** at the type level wherever LLVM uses runtime checks. Where C++ forces `if (v->getType()->isFloatTy())`, Rust should expose a sum type whose variants already encode the answer.
 
 Pass and analysis infrastructure, textual module and function pipelines, and
-built-in transforms such as `DcePass`, `InstSimplifyPass`, and
-`SimplifyDemandedBitsPass` are in-tree. Broader optimization coverage, loop
+built-in transforms such as `dce()`, `InstSimplifyPass`, and
+`simplify_demanded_bits_pass()` are in-tree. Broader optimization coverage, loop
 and CGSCC pass managers, and bitcode remain future work. Code generation,
 target backends, object emission, and linking are unscheduled.
 

@@ -1,8 +1,8 @@
 error[E0277]: `PatchBody` is a mutating function rung; a read-only Dyn pipeline accepts only `Inspect` passes
   --> tests/compile_fail/mutating_pass_cannot_enter_readonly_dyn.rs:20:19
    |
-20 |     pipeline.push(DcePass);
-   |              ---- ^^^^^^^ not a read-only (`Inspect`) capability rung
+20 |     pipeline.push(dce::<B>());
+   |              ---- ^^^^^^^^^^ not a read-only (`Inspect`) capability rung
    |              |
    |              required by a bound introduced by this call
    |

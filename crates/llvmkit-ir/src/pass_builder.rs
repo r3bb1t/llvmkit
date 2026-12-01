@@ -23,7 +23,7 @@
 
 use core::fmt;
 
-use super::dce::DcePass;
+use super::dce::dce;
 use super::error::{IrError, IrResult};
 use super::inst_simplify::InstSimplifyPass;
 use super::module::ModuleBrand;
@@ -126,7 +126,7 @@ name_table! {
     /// of upstream's `PassRegistry.def` that llvmkit ports, in that file's
     /// order.
     pub enum RegisteredFunctionPass {
-        /// `dce`: [`DcePass`].
+        /// `dce`: [`dce`].
         Dce => DCE,
         /// `instsimplify`: [`InstSimplifyPass`].
         InstSimplify => INSTSIMPLIFY,
@@ -146,7 +146,7 @@ impl RegisteredFunctionPass {
         pipeline: &mut DynFunctionPipeline<'ctx, B>,
     ) {
         match self {
-            Self::Dce => pipeline.push(DcePass),
+            Self::Dce => pipeline.push(dce::<B>()),
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
             Self::NoOp => pipeline.push(no_op_function::<B>()),
             Self::RequireDomtree => pipeline.push(require_dominator_tree::<B>()),

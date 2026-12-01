@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, BodyEditor, CfgEditor, DominatorTreeAnalysis, Dominators, Dyn, DynBrand,
-    FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView, IrError, IrResult,
+    Analyses, BlockError, BodyEditor, CfgEditor, DominatorTreeAnalysis, Dominators, Dyn, DynBrand,
+    FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView, Inspect, IrError, IrResult,
     ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput, ModuleAnalysisManager,
     ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView, PassInstrumentationCallbacks,
     PatchBody, ValueId, Verified, VerifiedRead, function_pipeline, inspect_function,
-    inspect_module, inspect_then_patch, inspect_then_reshape, inspect_then_rewrite,
-    iterative_function, iterative_module, iterative_patch, module_pipeline,
+    inspect_module, inspect_module_with_functions, inspect_then_patch, inspect_then_reshape,
+    inspect_then_rewrite, iterative_function, iterative_module, iterative_patch, module_pipeline,
     parse_function_pass_pipeline, require_dominator_tree, run_function_pass, run_module_pass,
 };
 
@@ -114,8 +114,7 @@ fn erase_dead(editor: &mut BodyEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> I
         .find(|inst| inst.to_erased().id() == id)
         .and_then(|inst| inst.as_non_terminator())
         .ok_or(IrError::ForeignValueId)?;
-    editor.erase(&inst);
-    Ok(())
+    editor.erase(&inst)
 }
 
 /// llvmkit-specific split-phase analogue of `llvm/lib/Transforms/Scalar/DCE.cpp::DCEInstruction`.
@@ -173,6 +172,52 @@ fn check_split(function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, 
     let last = function.basic_blocks().last().unwrap();
     assert_eq!(function.basic_blocks().count(), 2);
     assert!(dominators.result().is_reachable_from_entry(last));
+}
+
+/// llvmkit-specific admission check for the function scope described by
+/// `llvm/include/llvm/IR/PassManager.h::ModuleToFunctionPassAdaptor`.
+#[test]
+fn body_edits_refuse_instructions_from_another_function() -> IrResult<()> {
+    let input = format!("{SOURCE}\n{}", SOURCE.replacen("@f", "@g", 1));
+    let module = parse_dynamic(&input).unwrap().verify()?;
+    let function = module.as_view().functions().next().unwrap().id();
+    let mut analyses = Analyses::new();
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            phases.edit(|editor| {
+                let other = editor
+                    .module()
+                    .functions()
+                    .find(|candidate| candidate.id() != editor.function().id())
+                    .unwrap();
+                let target = other.entry_block().unwrap().instructions().next().unwrap();
+                let local = editor
+                    .function()
+                    .entry_block()
+                    .unwrap()
+                    .instructions()
+                    .next()
+                    .unwrap();
+                assert!(matches!(
+                    editor.erase(&target.as_non_terminator().unwrap()),
+                    Err(IrError::Block(BlockError::BlockNotInFunction))
+                ));
+                assert!(matches!(
+                    editor.replace_all_uses(&target, local.to_erased()),
+                    Err(IrError::Block(BlockError::BlockNotInFunction))
+                ));
+                assert!(matches!(
+                    editor.replace_all_uses(&local, target.to_erased()),
+                    Err(IrError::Block(BlockError::BlockNotInFunction))
+                ));
+                Ok(())
+            })
+        },
+    );
+    let before = format!("{module}");
+    let after = run_function_pass(pass, module, function, &mut analyses)?.verify()?;
+    assert_eq!(format!("{after}"), before);
+    Ok(())
 }
 
 /// llvmkit-specific preservation check for
@@ -311,6 +356,37 @@ impl<'ctx> ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
 
 type ModuleCount<'read> = ModuleAnalysisInput<'read, DynBrand, InstructionCount, Count>;
 
+/// llvmkit-specific read-only cross-scope dispatch check for
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult`.
+#[test]
+fn read_only_module_handler_can_request_selected_function_analyses() -> IrResult<()> {
+    let (module, function) = fixture();
+    let (_, foreign) = fixture();
+    let mut analyses = Analyses::new();
+    let count = count_analyses(&mut analyses);
+    analyses.register_module_analysis(InstructionCount);
+    let pass = inspect_module_with_functions(
+        move |phases: &mut ModulePhases<'_, '_, '_, DynBrand, Inspect>| {
+            let selected =
+                phases.read(|module: ModuleView<'_, DynBrand>, count: ModuleCount<'_>| {
+                    assert_eq!(count.result().0, 2);
+                    module.functions().next().unwrap().id()
+                })?;
+            assert_eq!(selected, function);
+            assert!(phases.read_function(selected, find_dead)?.is_some());
+            assert!(matches!(
+                phases.read_function(foreign, find_dead),
+                Err(IrError::ForeignValueId)
+            ));
+            assert!(phases.read_function(selected, find_dead)?.is_some());
+            Ok(())
+        },
+    );
+    let _: Module<_, Verified> = run_module_pass(pass, module, &mut analyses)?;
+    assert_eq!(count.get(), 1);
+    Ok(())
+}
+
 fn inspect_count(
     module: ModuleView<'_, DynBrand>,
     count: ModuleCount<'_>,
@@ -331,8 +407,7 @@ fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand
         .find(|inst| inst.to_erased().id() == id)
         .and_then(|inst| inst.as_non_terminator())
         .ok_or(IrError::ForeignValueId)?;
-    body.erase(&dead);
-    Ok(())
+    body.erase(&dead)
 }
 
 /// llvmkit-specific typed module analysis check for

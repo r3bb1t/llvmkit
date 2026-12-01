@@ -1,0 +1,5 @@
+error[E0599]: no method named `edit` found for mutable reference `&mut ModulePhases<'_, '_, '_, DynBrand, llvmkit_ir::Inspect>` in the current scope
+ --> tests/compile_fail/handler_read_only_module_cannot_edit.rs:7:20
+  |
+7 |     let _ = phases.edit(|_| Ok(()));
+  |                    ^^^^ method not found in `&mut ModulePhases<'_, '_, '_, DynBrand, llvmkit_ir::Inspect>`

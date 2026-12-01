@@ -8,11 +8,11 @@ error[E0277]: this handler cannot run in a module read phase
    |
    = help: the trait `llvmkit_ir::pass_handler::ModuleHandler<DynBrand, _, _>` is not implemented for fn item `for<'a> fn(VerifiedRead<'a, DynBrand>) -> VerifiedRead<'a, DynBrand> {retain}`
    = note: use read-only module inputs and return owned data or branded IDs
-note: required by a bound in `ModulePhases::<'_, '_, 'ctx, B>::read`
+note: required by a bound in `ModulePhases::<'_, '_, 'ctx, B, Access>::read`
   --> src/pass_handler.rs
    |
    |     pub fn read<H, Args, Output>(&mut self, mut handler: H) -> IrResult<Output>
    |            ---- required by a bound in this associated function
    |     where
    |         H: ModuleHandler<B, Args, Output>,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ModulePhases::<'_, '_, 'ctx, B>::read`
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ModulePhases::<'_, '_, 'ctx, B, Access>::read`

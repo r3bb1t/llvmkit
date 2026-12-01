@@ -11,8 +11,8 @@ Migration is feasible for the shipped textual-IR and IR-construction surface:
 types, constants, functions, globals, instructions, the modeled IrBuilder,
 parser entry points, verifier typestate, and pass / analysis infrastructure. A
 small set of built-in analyses (`DominatorTreeAnalysis`, `KnownBitsAnalysis`,
-`DemandedBitsAnalysis`) and cleanup transforms (`DcePass`, `InstSimplifyPass`,
-`SimplifyDemandedBitsPass`) ship, but a broad transform library,
+`DemandedBitsAnalysis`) and cleanup transforms (`dce()`, `InstSimplifyPass`,
+`simplify_demanded_bits_pass()`) ship, but a broad transform library,
 `PassBuilder`-style runnable pipelines, bitcode, and code generation do not.
 
 The API described here is the unreleased **0.0.4** surface, tracking LLVM 22.1.4.

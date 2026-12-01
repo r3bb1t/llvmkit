@@ -54,17 +54,20 @@ Typed read phases reuse the driver's verification until an edit can
 invalidate it. `VerifiedRead` lends Stage A memory queries during that
 phase. After successful CFG edits the repair hooks may retain local results.
 A failed or interrupted function edit evicts that function's entries. A module
-edit expires both caches for that module before the editor runs. Independent calls to
-`Module::verify()` establish a new verification generation, so separately
-retained managers decline old entries. Module identity and branded IDs
-survive that transition.
+edit expires both caches for that module before the editor runs.
+`Module::verify()` establishes a new verification generation, so separately
+retained managers decline old entries. Module identity and branded IDs survive
+that transition. A function editor checks the owner before erasure or
+replacement, including when both functions share a module and brand.
 
+The DCE and demanded-bits transforms now use the body-phase adapter.
 The trait and macro entry points still serve unmigrated passes. InstSimplify
 uses the preserved dominator tree with its in-block worklist. A read-only
-module pass can use the function adaptor for a whole-module walk.
-Lending demand-driven function queries to a read-only module handler with a
-runtime-selected function remains open. New memory analysis results should
-enter through the lending read path.
+module pass can use the function adaptor for a whole-module walk or
+`inspect_module_with_functions` to lend queries for a function selected at
+runtime. The latter uses the same phase controller as an iterative module pass,
+with the `Inspect` capability. New memory analysis results should enter through
+the lending read path.
 [Handler tests](../../crates/llvmkit-asmparser/tests/typed_pass_handlers.rs)
 
 ## Decisions requested
@@ -275,7 +278,7 @@ fn replace_load<B: ModuleBrand>(
 
 // At pipeline construction, with B fixed by the enclosing pipeline:
 let eliminate_load = inspect_then_patch(find_redundant_load::<B>, replace_load::<B>);
-let pipeline = function_pipeline((eliminate_load, DcePass));
+let pipeline = function_pipeline((eliminate_load, dce()));
 ```
 
 The adapter's plan type is independent of the read invocation lifetime. The driver ends the higher-ranked read borrow before issuing the editor. `Ok(None)` skips the edit phase. `Ok(Some(plan))` transfers the plan once, with no intervening pass or layer allowed to mutate IR. The decision still requires dominance, a compatible value and extent, and absence of intervening clobbers or ordering constraints. A sequence of dependent replacements must revalidate after its first edit. The driver derives the report from witnessed edits, expires affected data on an error after mutation, and derives pipeline output typestate from the declared maximal rung. The two handlers can have different typed errors; the adapter must preserve the failing phase and cause. `Inspect` handlers need only the read half. An iterative handler takes an exclusive phase controller and calls `read(handler)` and `edit(handler)` as the worklist requires. Each read handler declares its requirements in its parameters. The same driver ends each loan before lending the next phase and re-establishes verification and analysis freshness after an edit. Recompute by default. A supported updater may publish a repaired result after completing its protocol.

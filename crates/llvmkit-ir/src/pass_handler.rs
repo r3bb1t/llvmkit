@@ -6,7 +6,7 @@ use crate::analysis::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
-use crate::pass_access::MutatingFn;
+use crate::pass_access::{ModAccess, MutatingFn};
 use crate::pass_context::{
     FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
 };
@@ -351,8 +351,19 @@ where
     }
 }
 
+/// Default instrumentation name for an iterative function handler.
+#[doc(hidden)]
+pub struct IterativeFunctionName;
+
+impl HandlerName for IterativeFunctionName {
+    const NAME: &'static str = "iterative-function";
+}
+
 /// A function pass whose handler alternates reads and capability-limited edits.
-pub struct IterativeFunction<H, Access = ReshapeCfg>(H, PhantomData<fn() -> Access>);
+pub struct IterativeFunction<H, Access = ReshapeCfg, Name = IterativeFunctionName> {
+    handler: H,
+    marker: PhantomData<fn(Access, Name)>,
+}
 
 /// Adapt a function that drives its own sequence of read and edit phases.
 pub fn iterative_function<B, H>(handler: H) -> IterativeFunction<H>
@@ -360,7 +371,10 @@ where
     B: ModuleBrand,
     H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
 {
-    IterativeFunction(handler, PhantomData)
+    IterativeFunction {
+        handler,
+        marker: PhantomData,
+    }
 }
 
 /// Adapt a function that alternates reads and edits that leave the CFG unchanged.
@@ -369,7 +383,19 @@ where
     B: ModuleBrand,
     H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B, PatchBody>) -> IrResult<()>,
 {
-    IterativeFunction(handler, PhantomData)
+    named_iterative_patch(handler)
+}
+
+pub(crate) fn named_iterative_patch<B, H, Name>(handler: H) -> IterativeFunction<H, PatchBody, Name>
+where
+    B: ModuleBrand,
+    H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B, PatchBody>) -> IrResult<()>,
+    Name: HandlerName,
+{
+    IterativeFunction {
+        handler,
+        marker: PhantomData,
+    }
 }
 
 /// Exclusive access to the read and edit phases of one function pass.
@@ -543,13 +569,15 @@ where
     }
 }
 
-impl<B, H, Access> FunctionPass<B> for IterativeFunction<H, Access>
+impl<B, H, Access, Name> FunctionPass<B> for IterativeFunction<H, Access, Name>
 where
     B: ModuleBrand,
     Access: MutatingFn,
     H: for<'m, 'a, 'ctx> FnMut(&mut FunctionPhases<'m, 'a, 'ctx, B, Access>) -> IrResult<()>,
+    Name: HandlerName,
 {
-    driver_only!(Access, "iterative-function");
+    driver_only!(Access, Name::NAME);
+    const REQUIRED: bool = Name::REQUIRED;
 
     fn run_managed<'m, 'ctx>(
         &mut self,
@@ -569,7 +597,7 @@ where
             preserved: PreservedAnalyses::all(),
             edit_status: EditStatus::Ready,
         };
-        (self.0)(&mut phases)?;
+        (self.handler)(&mut phases)?;
         phases.recover_interrupted_edit();
         Ok(FnReport::from_pa(phases.preserved))
     }
@@ -779,27 +807,65 @@ where
     }
 }
 
-/// A module pass that alternates read and rewrite phases.
-pub struct IterativeModule<H>(H);
+/// Default instrumentation name for an iterative module handler.
+#[doc(hidden)]
+pub struct IterativeModuleName;
+
+impl HandlerName for IterativeModuleName {
+    const NAME: &'static str = "iterative-module";
+}
+
+/// Instrumentation name for a module handler with scoped function reads.
+#[doc(hidden)]
+pub struct ScopedModuleReadName;
+
+impl HandlerName for ScopedModuleReadName {
+    const NAME: &'static str = "inspect-module-with-functions";
+}
+
+/// A module pass that controls the sequence of its scoped operations.
+pub struct ScopedModule<H, Access = RewriteModule, Name = IterativeModuleName> {
+    handler: H,
+    marker: PhantomData<fn(Access, Name)>,
+}
+
+/// Inspect module and function analyses for functions selected at runtime.
+pub fn inspect_module_with_functions<B, H>(
+    handler: H,
+) -> ScopedModule<H, Inspect, ScopedModuleReadName>
+where
+    B: ModuleBrand,
+    H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B, Inspect>) -> IrResult<()>,
+{
+    ScopedModule {
+        handler,
+        marker: PhantomData,
+    }
+}
 
 /// Adapt a module pass that controls its own read and rewrite phases.
-pub fn iterative_module<B, H>(handler: H) -> IterativeModule<H>
+pub fn iterative_module<B, H>(handler: H) -> ScopedModule<H>
 where
     B: ModuleBrand,
     H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
 {
-    IterativeModule(handler)
+    ScopedModule {
+        handler,
+        marker: PhantomData,
+    }
 }
 
-/// The exclusive phase controller for an iterative module pass.
-pub struct ModulePhases<'m, 'a, 'ctx, B: ModuleBrand> {
-    module: &'m Module<B, Unverified>,
+/// The exclusive phase controller for module and selected-function reads.
+/// A module pass with [`RewriteModule`] can also open an edit phase.
+pub struct ModulePhases<'m, 'a, 'ctx, B: ModuleBrand, Access: ModAccess = RewriteModule> {
+    token: Access::Token<'m, B>,
+    module: ModuleView<'m, B>,
     mam: &'a mut ModuleAnalysisManager<'ctx, B>,
     fam: &'a mut FunctionAnalysisManager<'ctx, B>,
     preserved: PreservedAnalyses,
 }
 
-impl<'ctx, B: ModuleBrand> ModulePhases<'_, '_, 'ctx, B> {
+impl<'ctx, B: ModuleBrand, Access: ModAccess> ModulePhases<'_, '_, 'ctx, B, Access> {
     /// Verify if needed and lend the module inputs requested by the handler.
     ///
     /// Errors propagate from verification or analysis preparation.
@@ -807,9 +873,8 @@ impl<'ctx, B: ModuleBrand> ModulePhases<'_, '_, 'ctx, B> {
     where
         H: ModuleHandler<B, Args, Output>,
     {
-        let view = self.module.as_view();
-        view.verify_for_pass()?;
-        handler.invoke(CrateOnly(()), view, self.mam)
+        self.module.verify_for_pass()?;
+        handler.invoke(CrateOnly(()), self.module, self.mam)
     }
 
     /// Lend typed function inputs for a selected function in this module.
@@ -831,19 +896,20 @@ impl<'ctx, B: ModuleBrand> ModulePhases<'_, '_, 'ctx, B> {
         function.module().verify_for_pass()?;
         handler.invoke(CrateOnly(()), function, self.fam)
     }
+}
 
+impl<B: ModuleBrand> ModulePhases<'_, '_, '_, B, RewriteModule> {
     /// Lend a module editor for one rewrite. Both manager caches for this
     /// module expire when the editor is handed out.
     pub fn edit<Output>(
         &mut self,
         edit: impl for<'edit> FnOnce(&mut ModuleEditor<'edit, B>) -> IrResult<Output>,
     ) -> IrResult<Output> {
-        let view = self.module.as_view();
-        view.mark_edited();
+        self.module.mark_edited();
         self.preserved = PreservedAnalyses::none();
-        self.mam.clear_module(view.id());
-        self.fam.clear_module(view.id());
-        edit(&mut ModuleEditor::new(self.module))
+        self.mam.clear_module(self.module.id());
+        self.fam.clear_module(self.module.id());
+        edit(&mut ModuleEditor::new(self.token))
     }
 }
 
@@ -931,18 +997,21 @@ where
     }
 }
 
-impl<B, H> ModulePass<B> for IterativeModule<H>
+impl<B, H, Access, Name> ModulePass<B> for ScopedModule<H, Access, Name>
 where
     B: ModuleBrand,
-    H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
+    Access: ModAccess,
+    H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B, Access>) -> IrResult<()>,
+    Name: HandlerName,
 {
-    managed_module!(RewriteModule, "iterative-module");
+    managed_module!(Access, Name::NAME);
+    const REQUIRED: bool = Name::REQUIRED;
 
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: &'m Module<B, Unverified>,
-        _: ModuleView<'m, B>,
+        token: Access::Token<'m, B>,
+        module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<ModReport>
@@ -951,12 +1020,13 @@ where
         Self: 'ctx,
     {
         let mut phases = ModulePhases {
-            module: token,
+            token,
+            module,
             mam,
             fam,
             preserved: PreservedAnalyses::all(),
         };
-        (self.0)(&mut phases)?;
+        (self.handler)(&mut phases)?;
         Ok(ModReport::from_pa(phases.preserved))
     }
 }

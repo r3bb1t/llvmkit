@@ -44,7 +44,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
         'ctx: 'm,
         Self: 'ctx,
     {
-        // As in `DcePass`: no read-only pre-scan. Enter the mutator and fold;
+        // Enter the mutator and fold without a read-only pre-scan.
         // `FnPatch::done` reports everything-preserved if nothing changed (the
         // dirty flag witnesses it) and the CFG-preserved floor otherwise.
         let patch = cx.mutate();
@@ -97,7 +97,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
                 // still holds.
                 patch.replace_all_uses(&view, replacement)?; // auto-pushes users
                 if crate::dce::is_trivially_dead(&view) {
-                    patch.erase(&inst);
+                    patch.erase(&inst)?;
                 }
             }
         }
