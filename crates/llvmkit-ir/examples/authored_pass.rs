@@ -1,14 +1,31 @@
-//! End-to-end demo of typed function and module handlers.
-//!
-//! Function parameters request dominators and alias analysis. The handler
-//! prints `NoAlias` for stores to adjacent elements of one allocation and
-//! `MustAlias` for a store followed by a load at the same address. The module handler
-//! inspects the module before it receives a rewrite capability.
+//! Request alias analysis and dominators through typed pass parameters.
 //!
 //! Run with:
 //!
 //! ```text
 //! cargo +1.96.0 run -p llvmkit-ir --example authored_pass
+//! ```
+//!
+//! The report lists each access in program order. `Mod` marks a write and
+//! `Ref` marks a read. Each access uses four bytes. `NoAlias` compares the
+//! two stores, and `MustAlias` compares the second store with the load.
+//!
+//! The module pass adds `@marker` before the example prints this LLVM IR:
+//!
+//! ```text
+//! ; ModuleID = 'authored-pass-demo'
+//!
+//! @marker = global i32 0
+//!
+//! define i32 @f() {
+//! entry:
+//!   %slots = alloca [2 x i32], align 4
+//!   %second = getelementptr inbounds i32, ptr %slots, i32 1
+//!   store i32 1, ptr %slots, align 4
+//!   store i32 2, ptr %second, align 4
+//!   %value = load i32, ptr %second, align 4
+//!   ret i32 %value
+//! }
 //! ```
 
 use llvmkit_ir::{
@@ -17,6 +34,7 @@ use llvmkit_ir::{
     run_function_pass, run_module_pass,
 };
 
+// The pass runner supplies both analyses for the current verified function.
 fn report_memory<'read, B: ModuleBrand>(
     function: FunctionView<'read, B>,
     dominators: Dominators<'read, B>,
@@ -69,12 +87,16 @@ fn main() -> IrResult<()> {
     let function = context.add_typed_function::<i32, (), _>("f", Linkage::External)?;
     let entry = context.view(function).append_basic_block(context, "entry");
     let builder = IrBuilder::at_end(&mut layout, entry)?;
+
+    // The allocation starts at the first i32. GEP advances one i32 to the
+    // second element, so the two stores touch adjacent byte ranges (NoAlias).
     let array_type = context.array_type_n::<i32, 2>();
     let first = builder.alloca(array_type, "slots")?;
     let index = context.i32_type().const_int(1_u32).as_dyn();
     let second = builder.inbounds_gep(context.i32_type(), first, [index], "second")?;
     builder.store(context.i32_type().const_int(1_u32), first)?;
     builder.store(context.i32_type().const_int(2_u32), second)?;
+    // The load starts where the second store starts (MustAlias).
     let value = builder.int_load::<i32, _, _>(second, "value")?;
     builder.ret(value)?;
 
@@ -86,6 +108,8 @@ fn main() -> IrResult<()> {
         function.as_function(),
         &mut analyses,
     )?;
+    // The inspection returns the missing name, and the editor adds that global
+    // in the next phase. Verify the edited module before printing it.
     let rewritten = run_module_pass(
         inspect_then_rewrite(missing_marker, add_marker),
         verified,
