@@ -75,6 +75,10 @@ fn semantic_intrinsic_ids_are_published_as_constants() {
         IntrinsicId::TRAP,
         IntrinsicId::lookup("llvm.trap").expect("trap intrinsic")
     );
+    assert_eq!(
+        IntrinsicId::FAKE_USE,
+        IntrinsicId::lookup("llvm.fake.use").expect("fake.use intrinsic")
+    );
 }
 
 /// Mirrors `llvm/include/llvm/IR/Intrinsics.td::int_memcpy` and siblings:

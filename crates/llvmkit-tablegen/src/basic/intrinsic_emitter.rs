@@ -856,6 +856,7 @@ pub(crate) fn semantic_ids(intrinsics: &[IntrinsicOut]) -> GenResult<Vec<(String
         ("MEMMOVE", "memmove"),
         ("MEMSET", "memset"),
         ("ASSUME", "assume"),
+        ("FAKE_USE", "fake_use"),
         ("EXPECT", "expect"),
         ("TRAP", "trap"),
         ("DONOTHING", "donothing"),

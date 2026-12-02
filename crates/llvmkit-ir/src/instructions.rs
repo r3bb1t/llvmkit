@@ -79,6 +79,7 @@ use super::ir_builder::{
 };
 use super::marker::{Dyn, Ptr, ReturnMarker};
 use super::module::{Module, ModuleBrand, ModuleRef, Unverified};
+use super::pointer_analysis::gep_has_all_zero_indices;
 use super::sync_scope::SyncScope;
 use super::term_open_state::{Closed as TermClosed, Open as TermOpen, TermOpenState};
 use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
@@ -776,6 +777,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
             let data = module.context().value_data(id);
             Value::from_parts(id, self.module, data.ty)
         })
+    }
+    /// Whether each GEP index is a scalar integer constant equal to zero.
+    /// Mirrors `GetElementPtrInst::hasAllZeroIndices` in `Instructions.cpp`.
+    pub fn has_all_zero_indices(self) -> bool {
+        gep_has_all_zero_indices(self.to_erased(), self.payload())
     }
     pub fn flags(self) -> GepNoWrapFlags {
         self.payload().flags

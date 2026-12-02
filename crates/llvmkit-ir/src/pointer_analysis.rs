@@ -41,7 +41,8 @@ use crate::data_layout::DataLayout;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::global_variable::GlobalVariable;
 use crate::instr_types::{CallBaseParts, GepInstData, Opcode};
-use crate::instruction::{InstructionKindData, InstructionView};
+use crate::instruction::{Classified, InstructionKind, InstructionKindData, InstructionView};
+use crate::intrinsic_inst::IntrinsicInst;
 use crate::intrinsics::descriptor_for_callee;
 use crate::module::{ModuleBrand, ModuleRef};
 use crate::r#type::{Type, TypeKind};
@@ -563,13 +564,7 @@ pub fn find_alloca_for_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 pub fn only_used_by_lifetime_markers<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Value<'ctx, B, C>,
 ) -> bool {
-    only_used_by_markers(
-        value,
-        AllowedMarkers {
-            lifetime: true,
-            droppable: false,
-        },
-    )
+    only_used_by_markers(value, AllowedMarkers::Lifetime)
 }
 
 /// Whether every user of `value` is a lifetime marker or a droppable
@@ -586,31 +581,13 @@ pub fn only_used_by_lifetime_markers_or_droppable_instructions<
 >(
     value: Value<'ctx, B, C>,
 ) -> bool {
-    only_used_by_markers(
-        value,
-        AllowedMarkers {
-            lifetime: true,
-            droppable: true,
-        },
-    )
+    only_used_by_markers(value, AllowedMarkers::LifetimeOrDroppable)
 }
 
-/// Which kinds of user [`only_used_by_markers`] tolerates.
-///
-/// Spells the two adjacent `bool`s of upstream's
-/// `onlyUsedByLifetimeMarkersOrDroppableInstsHelper(V, bool AllowLifetime,
-/// bool AllowDroppable)`. Unlike the pairs in `round_to_integral` and
-/// `is_known_negation`, these two *are* one concept — both answer "may a user
-/// of this kind appear" — so they group into one value with named fields
-/// rather than becoming two independent enums. Same shape as
-/// `ConstantRange`'s `NoWrapKind`, and the same reason: neither flag can be
-/// mistaken for the other at a call site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AllowedMarkers {
-    /// `llvm.lifetime.start` / `llvm.lifetime.end`.
-    lifetime: bool,
-    /// `User::isDroppable` intrinsics.
-    droppable: bool,
+enum AllowedMarkers {
+    Lifetime,
+    LifetimeOrDroppable,
 }
 
 /// Ports the static `onlyUsedByLifetimeMarkersOrDroppableInstsHelper`.
@@ -618,22 +595,22 @@ fn only_used_by_markers<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Value<'ctx, B, C>,
     allowed: AllowedMarkers,
 ) -> bool {
-    let AllowedMarkers {
-        lifetime: allow_lifetime,
-        droppable: allow_droppable,
-    } = allowed;
-    value.users().all(|user| {
-        let Some(name) = called_intrinsic_name(user.to_erased()) else {
+    // LLVM counts operand users, including constants, but tracks metadata
+    // references separately. IntrinsicInst::classof admits ordinary calls.
+    value.data().operand_users().into_iter().all(|user| {
+        let Ok(instruction) = InstructionView::try_from(value_from_slot(value, user)) else {
             return false;
         };
-        if allow_lifetime && matches!(name, "llvm.lifetime.start" | "llvm.lifetime.end") {
+        let Classified::Inst(InstructionKind::Call(call)) = instruction.classify() else {
+            return false;
+        };
+        let Some(intrinsic) = IntrinsicInst::from_call(call) else {
+            return false;
+        };
+        if intrinsic.is_lifetime_start_or_end() {
             return true;
         }
-        allow_droppable
-            && matches!(
-                name,
-                "llvm.assume" | "llvm.pseudoprobe" | "llvm.experimental.noalias.scope.decl"
-            )
+        allowed == AllowedMarkers::LifetimeOrDroppable && intrinsic.is_droppable()
     })
 }
 
@@ -1839,7 +1816,7 @@ fn called_intrinsic_name<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 /// Ports `GetElementPtrInst::hasAllZeroIndices`.
-fn gep_has_all_zero_indices<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+pub(super) fn gep_has_all_zero_indices<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     anchor: Value<'ctx, B, C>,
     data: &GepInstData,
 ) -> bool {

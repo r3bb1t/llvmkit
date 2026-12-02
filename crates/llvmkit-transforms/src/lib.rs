@@ -5,6 +5,7 @@ pub mod dce;
 pub mod debugify;
 pub mod inst_simplify;
 pub mod pass_builder;
+mod promote_memory_to_register;
 pub mod redundant_loads;
 
 pub use dce::dce;
@@ -15,4 +16,5 @@ pub use pass_builder::{
     parse_function_pass_pipeline, parse_module_pass_pipeline,
     parse_module_pass_pipeline_with_alias_output,
 };
+pub use promote_memory_to_register::is_alloca_promotable;
 pub use redundant_loads::eliminate_redundant_loads;
