@@ -878,6 +878,15 @@ pub(crate) fn semantic_ids(intrinsics: &[IntrinsicOut]) -> GenResult<Vec<(String
         // `MemorySSA::createNewAccess` alongside `assume`.
         ("ALLOW_RUNTIME_CHECK", "allow_runtime_check"),
         ("ALLOW_UBSAN_CHECK", "allow_ubsan_check"),
+        // Local.cpp::wouldInstructionBeTriviallyDead.
+        ("DBG_LABEL", "dbg_label"),
+        ("EXPERIMENTAL_GUARD", "experimental_guard"),
+        ("WASM_TRUNC_SIGNED", "wasm_trunc_signed"),
+        ("WASM_TRUNC_UNSIGNED", "wasm_trunc_unsigned"),
+        ("PTRAUTH_AUTH", "ptrauth_auth"),
+        ("PTRAUTH_RESIGN", "ptrauth_resign"),
+        ("STACKSAVE", "stacksave"),
+        ("LAUNDER_INVARIANT_GROUP", "launder_invariant_group"),
         (
             "EXPERIMENTAL_NOALIAS_SCOPE_DECL",
             "experimental_noalias_scope_decl",

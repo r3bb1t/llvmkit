@@ -121,7 +121,7 @@ pub mod known_bits;
 pub mod known_fp_class;
 pub mod layout_token;
 pub(crate) mod llvm_context;
-pub mod local;
+mod local;
 pub mod marker;
 pub mod matchers;
 pub mod md5;
@@ -332,6 +332,7 @@ pub use ir_builder::{
 };
 pub use known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
 pub use layout_token::LayoutToken;
+pub use local::is_trivially_dead;
 pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use memory_location::{
     AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation, VerifiedRead,

@@ -58,14 +58,20 @@ knowledge-retention, and NVVM paths remain part of the completion gate below.
 2. **Preserve metadata before erasing.** Port `Local.cpp::salvageDebugInfo`,
    including expression rewrites, repeated operands, assignment addresses,
    and kill records. Distinguish debug-record references from ordinary uses
-   here and maintain their registered references when rewriting them. Port
+   here and maintain their registered references when rewriting them. The
+   shared erase primitive already transfers records anchored to a removed
+   instruction to its successor, following `DbgMarker::removeMarker`.
+   An erase without a successor still needs trailing-marker support outside
+   verified non-terminator cleanup. Port
    `AssumeBundleBuilder.cpp::salvageKnowledge` with its LLVM default of disabled
    and an explicit typed option. When retention requires creating
    `llvm.assume`, use the existing capability for module changes. Ordinary DCE
    should retain the CFG preservation guarantee.
 3. **Match the worklist behavior.** `DCE.cpp::eliminateDeadCode` scans in
    original instruction order, defers newly dead operand definitions, and
-   drains them last-in first-out with duplicate suppression. Preserve that
+   drains them last-in first-out with duplicate suppression. Its
+   `DebugCounter::shouldExecute` gate remains part of opt driver parity.
+   Preserve that
    ordering because it affects successive debug-expression rewrites. The pass
    runner should preserve the existing no-change report and the CFG on edits.
 4. **Run the upstream fixtures at their real entry points.** Use the exact

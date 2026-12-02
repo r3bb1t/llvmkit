@@ -16,8 +16,8 @@ use crate::instruction::{
 use crate::intrinsics::IntrinsicId;
 use crate::value::ValueSlotAccess;
 use crate::{
-    AAManager, AAResults, BasicBlockView, BlockId, Branded, Dyn, FunctionView, InstructionView,
-    IrResult, ModRefInfo, ModuleBrand, ReadOnly, ValueCategory, ValueId, VerifiedRead,
+    AAManager, AAResults, BlockId, Branded, Dyn, FunctionView, InstructionView, IrResult,
+    ModRefInfo, ModuleBrand, ReadOnly, ValueCategory, ValueId, VerifiedRead,
 };
 
 /// A memory version established on entry, by a definition, or at a join.
@@ -137,12 +137,6 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
     /// The function represented by this graph.
     pub fn function(&self) -> FunctionView<'read, B> {
         self.alias.function()
-    }
-
-    /// Whether a block in this graph can be reached from the entry.
-    pub fn is_reachable_from_entry(&self, block: BasicBlockView<'read, B>) -> bool {
-        self.graph.blocks.contains_key(&block.id())
-            && self.dominators.is_reachable_from_entry(block)
     }
 
     /// Ordered memory accesses for a block in this graph.

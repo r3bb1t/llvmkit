@@ -7,13 +7,18 @@ use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::instruction::{Classified::Inst, InstructionKind::Load};
 use llvmkit_ir::pass_handler::{BodyEditor, inspect_then_patch};
 use llvmkit_ir::{
-    FunctionPass, InstructionView, IrError, IrResult, MemorySsaRead, ModuleBrand, PatchBody,
-    ValueCategory, ValueId,
+    FunctionPass, InstructionView, IrError, IrResult, MemorySsaRead, MemoryVersion, ModuleBrand,
+    PatchBody, ValueCategory, ValueId,
 };
 
 struct LoadReplacement<B: ModuleBrand> {
     redundant: ValueId<B>,
     previous: ValueId<B>,
+}
+
+struct AvailableLoad<B: ModuleBrand> {
+    instruction: ValueId<B>,
+    clobber: MemoryVersion<B>,
 }
 
 /// Eliminate a repeated ordinary load within a block when both loads read
@@ -26,12 +31,11 @@ pub fn eliminate_redundant_loads<B: ModuleBrand>()
 }
 
 fn plan<B: ModuleBrand>(memory: MemorySsaRead<'_, B>) -> IrResult<Option<Vec<LoadReplacement<B>>>> {
+    let function = memory.function();
+    let module = function.module();
     let mut replacements = Vec::new();
-    for block in memory.function().basic_blocks() {
-        if !memory.is_reachable_from_entry(block) {
-            continue;
-        }
-        let mut available = HashMap::new();
+    for block in function.basic_blocks() {
+        let mut available: HashMap<ValueId<B>, Vec<AvailableLoad<B>>> = HashMap::new();
         for instruction in block.instructions() {
             let Inst(Load(load)) = instruction.classify() else {
                 continue;
@@ -53,19 +57,26 @@ fn plan<B: ModuleBrand>(memory: MemorySsaRead<'_, B>) -> IrResult<Option<Vec<Loa
                 continue;
             };
             let loaded_type = load.loaded_ty();
-            let current = instruction.to_erased().id();
+            let current = AvailableLoad {
+                instruction: instruction.to_erased().id(),
+                clobber,
+            };
             // Mirrors the available-load lookup in EarlyCSE::processNode for
             // this subset. Retain the first load while its clobber matches.
-            let loads = available.entry(pointer.id()).or_insert_with(Vec::new);
-            match loads.iter_mut().find(|(ty, _, _)| *ty == loaded_type) {
-                Some((_, previous, earlier_clobber)) if *earlier_clobber == clobber => {
+            let loads = available.entry(pointer.id()).or_default();
+            match loads.iter_mut().find(|load| {
+                module
+                    .try_view(load.instruction)
+                    .is_some_and(|value| value.ty() == loaded_type)
+            }) {
+                Some(previous) if previous.clobber == clobber => {
                     replacements.push(LoadReplacement {
-                        redundant: current,
-                        previous: *previous,
+                        redundant: current.instruction,
+                        previous: previous.instruction,
                     });
                 }
-                Some(entry) => *entry = (loaded_type, current, clobber),
-                None => loads.push((loaded_type, current, clobber)),
+                Some(entry) => *entry = current,
+                None => loads.push(current),
             }
         }
     }

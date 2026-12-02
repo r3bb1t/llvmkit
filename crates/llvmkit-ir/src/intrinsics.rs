@@ -321,6 +321,19 @@ impl IntrinsicId {
         checked_intrinsic_id(generated::SEMANTIC_ALLOW_RUNTIME_CHECK);
     pub(crate) const ALLOW_UBSAN_CHECK: Self =
         checked_intrinsic_id(generated::SEMANTIC_ALLOW_UBSAN_CHECK);
+    pub(crate) const DBG_LABEL: Self = checked_intrinsic_id(generated::SEMANTIC_DBG_LABEL);
+    pub(crate) const EXPERIMENTAL_GUARD: Self =
+        checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_GUARD);
+    pub(crate) const WASM_TRUNC_SIGNED: Self =
+        checked_intrinsic_id(generated::SEMANTIC_WASM_TRUNC_SIGNED);
+    pub(crate) const WASM_TRUNC_UNSIGNED: Self =
+        checked_intrinsic_id(generated::SEMANTIC_WASM_TRUNC_UNSIGNED);
+    pub(crate) const PTRAUTH_AUTH: Self = checked_intrinsic_id(generated::SEMANTIC_PTRAUTH_AUTH);
+    pub(crate) const PTRAUTH_RESIGN: Self =
+        checked_intrinsic_id(generated::SEMANTIC_PTRAUTH_RESIGN);
+    pub(crate) const STACKSAVE: Self = checked_intrinsic_id(generated::SEMANTIC_STACKSAVE);
+    pub(crate) const LAUNDER_INVARIANT_GROUP: Self =
+        checked_intrinsic_id(generated::SEMANTIC_LAUNDER_INVARIANT_GROUP);
     pub(crate) const EXPERIMENTAL_NOALIAS_SCOPE_DECL: Self =
         checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_NOALIAS_SCOPE_DECL);
     pub(crate) const PSEUDOPROBE: Self = checked_intrinsic_id(generated::SEMANTIC_PSEUDOPROBE);

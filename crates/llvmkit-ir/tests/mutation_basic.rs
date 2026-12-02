@@ -413,13 +413,13 @@ fn self_anchored_instruction_moves_are_no_ops() -> Result<(), IrError> {
     Ok(())
 }
 
-/// Mirrors `llvm/test/Assembler/metadata-use-uselistorder.ll`'s debug-records
-/// note (a debug record still uses `ValueAsMetadata`, so its operand is a use):
-/// debug records live outside the instruction operand hierarchy, but value
-/// operands inside them still contribute structural uses and must be removed
-/// when the owning instruction is erased.
+/// Subset of `unittests/IR/BasicBlockDbgInfoTest.cpp::MarkerOperations`.
+/// When the first instruction leaves a block, its debug record precedes the
+/// records already at the next instruction. Also checks llvmkit's registered
+/// value uses across that move.
 #[test]
-fn debug_record_value_operand_counts_as_structural_use_and_erases() -> Result<(), IrError> {
+fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() -> Result<(), IrError>
+{
     let mut module = module_new!("dbg-use")?;
     let mut key = module.layout_token();
     let m = key.module();
@@ -429,34 +429,51 @@ fn debug_record_value_operand_counts_as_structural_use_and_erases() -> Result<()
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
     let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    assert_eq!(x.as_erased().num_uses(), 0);
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let source = b.int_add::<i32, _, _, _>(x, 1_i32, "source")?;
+    let source_value = m.view(source).as_erased();
+    assert_eq!(source_value.num_uses(), 0);
     let _add =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "sum")?;
     let block = b.into_insert_block();
     let (inst, cursor) = BlockCursor::at_start(block)
         .step()
-        .expect("sum instruction");
+        .expect("source instruction");
+    let (to_erase, cursor) = cursor.step().expect("sum instruction");
     let md = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
-    inst.push_debug_record(
-        m,
+    let record = |name, value| {
         DebugRecord::Variable(DebugVariableRecord::new(
             DebugVariableRecordKind::Value,
-            DebugMetadataOperand::Value(x.as_erased().id()),
+            DebugMetadataOperand::Value(value),
+            m.metadata_string(name),
             md,
             md,
-            md,
-        )),
-    )?;
+        ))
+    };
+    let names = ["first", "second", "third"];
+    let [first, second, third] = names.map(|name| record(name, source_value.id()));
+    to_erase.push_debug_record(m, first.clone())?;
 
-    assert_eq!(x.as_erased().num_uses(), 1);
-    assert_eq!(x.as_erased().users().len(), 0);
+    assert_eq!(source_value.num_uses(), 1);
+    assert_eq!(source_value.users().len(), 0);
     let block = cursor.into_block();
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
-    let _ = b.ret_void();
+    let (_, terminator) = b.ret_void()?;
+    terminator.push_debug_record(m, second.clone())?;
+    terminator.push_debug_record(m, third.clone())?;
 
-    inst.erase_from_parent(&mut key)?;
-    assert_eq!(x.as_erased().num_uses(), 0);
+    to_erase.erase_from_parent(&mut key)?;
+    assert_eq!(
+        terminator.debug_records().collect::<Vec<_>>(),
+        [first, second, third]
+    );
+    assert_eq!(source_value.num_uses(), 3);
+    inst.replace_all_uses_with(m, x)?;
+    assert_eq!(source_value.num_uses(), 0);
+    assert_eq!(
+        terminator.debug_records().collect::<Vec<_>>(),
+        names.map(|name| record(name, x.as_erased().id()))
+    );
     Ok(())
 }
 

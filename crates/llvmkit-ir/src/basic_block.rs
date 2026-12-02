@@ -26,7 +26,8 @@ use super::error::{BlockError, BlockSplit, ValueCategoryLabel};
 use super::function::FunctionValue;
 use super::function_signature::{CallArgs, FunctionParamList};
 use super::instruction::{
-    InstructionKindData, InstructionView, PlacedInstruction, absorb_debug_records,
+    DebugRecordPlacement, InstructionKindData, InstructionView, PlacedInstruction,
+    absorb_debug_records,
 };
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::{IrBuilder, PositionedAtEnd};
@@ -914,6 +915,10 @@ impl<
         self.data().instructions.borrow().to_vec()
     }
 
+    pub(super) fn next_instruction_slot(&self, instruction: ValueSlot) -> Option<ValueSlot> {
+        self.data().instructions.borrow().next(instruction)
+    }
+
     /// Iterate read-only instruction views in program order.
     ///
     /// The `use<..>` bound keeps `&self` *out* of the returned opaque type.
@@ -1504,7 +1509,12 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // The splice left `I`'s records at this block's end, and inserting the
         // branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
-        absorb_debug_records(module, split_id, branch.slot_trusting_same_module());
+        absorb_debug_records(
+            module,
+            split_id,
+            branch.slot_trusting_same_module(),
+            DebugRecordPlacement::After,
+        );
         // BI->setDebugLoc(Loc);
         set_debug_location(own, branch.slot_trusting_same_module(), location);
 
@@ -1637,7 +1647,12 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // The splice moved `I`'s records to the new block's end, and inserting
         // the branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
-        absorb_debug_records(module, split_id, branch.slot_trusting_same_module());
+        absorb_debug_records(
+            module,
+            split_id,
+            branch.slot_trusting_same_module(),
+            DebugRecordPlacement::After,
+        );
         // BI->setDebugLoc(Loc);
         set_debug_location(own, branch.slot_trusting_same_module(), location);
         Ok(BasicBlock::from_parts(new_id, own, self.ty))

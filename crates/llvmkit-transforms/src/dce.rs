@@ -4,11 +4,13 @@
 //! `llvm/lib/Transforms/Scalar/DCE.cpp::eliminateDeadCode`.
 
 use std::collections::HashSet;
+use std::iter::from_fn;
 
-use llvmkit_ir::local::is_trivially_dead;
 use llvmkit_ir::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
 use llvmkit_ir::pass_pipeline::DCE;
-use llvmkit_ir::{FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody, User};
+use llvmkit_ir::{
+    FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody, User, is_trivially_dead,
+};
 
 struct DceName;
 
@@ -38,7 +40,12 @@ fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
     let mut original = patch.body_instructions();
     while let Some(instruction) = original
         .find(|instruction| !queued.contains(&instruction.to_erased().id()))
-        .or_else(|| std::iter::from_fn(|| pending.pop()).find_map(attached))
+        .or_else(|| {
+            from_fn(|| pending.pop()).find_map(|id| {
+                queued.remove(&id);
+                attached(id)
+            })
+        })
     {
         let view = instruction.as_view();
         if !is_trivially_dead(&view) {

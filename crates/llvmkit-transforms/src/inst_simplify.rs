@@ -5,14 +5,12 @@
 //! instruction to an already-existing constant when `constant_fold_instruction`
 //! can prove the replacement without materialising new IR.
 
-use llvmkit_ir::IrResult;
 use llvmkit_ir::capability::Capability;
 use llvmkit_ir::constant::{Constant, ConstantDataKind, ConstantKind, Undefined};
 use llvmkit_ir::constant_folding::constant_fold_instruction;
 use llvmkit_ir::data_layout::DataLayout;
 use llvmkit_ir::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
 use llvmkit_ir::instruction::{InstructionKind, InstructionView};
-use llvmkit_ir::local::is_trivially_dead;
 use llvmkit_ir::module::ModuleBrand;
 use llvmkit_ir::pass_access::PatchBody;
 use llvmkit_ir::pass_context::{FnCx, FnReport};
@@ -20,6 +18,7 @@ use llvmkit_ir::pass_manager::FunctionPass;
 use llvmkit_ir::pass_pipeline::INSTSIMPLIFY;
 use llvmkit_ir::value::Value;
 use llvmkit_ir::value_tracking::{ValueTrackingQuery, is_known_not_poison};
+use llvmkit_ir::{IrResult, is_trivially_dead};
 
 /// Function transform that folds instructions to constants already expressible
 /// in the existing module, then erases the original instruction.

@@ -1475,7 +1475,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         let self_id = self.id;
         let module = module_token.core_ref();
         remove_local_name_from_parent(self.to_erased());
-        deregister_operand_uses(self_id, &self.data().kind, module);
         let parent_block_id = self.parent_slot();
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             parent_block_id,
@@ -1485,6 +1484,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
+        // Instruction::eraseFromParent calls DbgMarker::removeMarker before
+        // unlinking the instruction. In a terminated block, a non-terminator
+        // with a marker can always pass it to the following instruction.
+        if !self.data().debug_records.borrow().is_empty()
+            && let Some(next) = bb.next_instruction_slot(self_id)
+        {
+            absorb_debug_records(module, self_id, next, DebugRecordPlacement::Before);
+        }
+        deregister_operand_uses(self_id, &self.data().kind, module);
         bb.remove_instruction(self_id);
         // The instruction is in no block now, and `getParent` answers that.
         module.context().clear_instruction_parent(self_id);
@@ -1986,18 +1994,26 @@ fn register_debug_record_uses(
     });
 }
 
-/// Move every debug record attached ahead of `from` onto the end of the records
-/// attached ahead of `into`. Mirrors `DbgMarker::absorbDebugValues` with
-/// `InsertAtHead = false` (`lib/IR/DebugProgramInstruction.cpp`), the step
-/// `Instruction::adoptDbgRecords` takes when an instruction is inserted where
-/// records are waiting.
+pub(super) enum DebugRecordPlacement {
+    Before,
+    After,
+}
+
+/// Move the records attached ahead of `from` into the records ahead of
+/// `into`. Mirrors `DbgMarker::absorbDebugValues`
+/// (`lib/IR/DebugProgramInstruction.cpp`).
 ///
 /// Upstream a record reaches the values it names through `ValueAsMetadata`, not
 /// through a `Use`, so moving it disturbs no use list. llvmkit registers each
 /// such value as a `ValueUse::DebugRecord { inst, record }` edge, so the edge is
 /// rewritten where it stands: removing and re-adding it would move it to the
 /// head of the list, a reordering upstream never makes.
-pub(super) fn absorb_debug_records(module: &ModuleCore, from: ValueSlot, into: ValueSlot) {
+pub(super) fn absorb_debug_records(
+    module: &ModuleCore,
+    from: ValueSlot,
+    into: ValueSlot,
+    placement: DebugRecordPlacement,
+) {
     let context = module.context();
     let ValueKindData::Instruction(from_data) = &context.value_data(from).kind else {
         return;
@@ -2005,18 +2021,12 @@ pub(super) fn absorb_debug_records(module: &ModuleCore, from: ValueSlot, into: V
     let ValueKindData::Instruction(into_data) = &context.value_data(into).kind else {
         return;
     };
-    let moved = core::mem::take(&mut *from_data.debug_records.borrow_mut());
+    let mut moved = core::mem::take(&mut *from_data.debug_records.borrow_mut());
+    if moved.is_empty() {
+        return;
+    }
     let mut records = into_data.debug_records.borrow_mut();
-    let offset = records.len();
-    for (index, record) in moved.iter().enumerate() {
-        let old_edge = ValueUse::DebugRecord {
-            inst: from,
-            record: index,
-        };
-        let new_edge = ValueUse::DebugRecord {
-            inst: into,
-            record: offset + index,
-        };
+    let move_uses = |record: &DebugRecord<StoredBrand>, old_edge, new_edge| {
         // A record may name one value twice (a `DIArgList`, or a
         // `#dbg_assign` whose value is its address); each visit rewrites the
         // next edge still carrying the old key.
@@ -2026,8 +2036,48 @@ pub(super) fn absorb_debug_records(module: &ModuleCore, from: ValueSlot, into: V
                 .borrow_mut()
                 .replace_first(old_edge, new_edge);
         });
+    };
+    let offset = match placement {
+        DebugRecordPlacement::Before => {
+            // Shift from the end so a rewritten edge cannot match a later
+            // replacement for an old index within the same instruction.
+            for (index, record) in records.iter().enumerate().rev() {
+                move_uses(
+                    record,
+                    ValueUse::DebugRecord {
+                        inst: into,
+                        record: index,
+                    },
+                    ValueUse::DebugRecord {
+                        inst: into,
+                        record: moved.len() + index,
+                    },
+                );
+            }
+            0
+        }
+        DebugRecordPlacement::After => records.len(),
+    };
+    for (index, record) in moved.iter().enumerate() {
+        move_uses(
+            record,
+            ValueUse::DebugRecord {
+                inst: from,
+                record: index,
+            },
+            ValueUse::DebugRecord {
+                inst: into,
+                record: offset + index,
+            },
+        );
     }
-    records.extend(moved);
+    match placement {
+        DebugRecordPlacement::Before => {
+            moved.append(&mut records);
+            *records = moved;
+        }
+        DebugRecordPlacement::After => records.append(&mut moved),
+    }
 }
 
 fn deregister_debug_record_uses(inst_id: ValueSlot, module: &ModuleCore) {
