@@ -2432,7 +2432,7 @@ Cited lines all check out exactly. crates/llvmkit-asmparser/src/ll_token.rs:88-1
 
 ### 45. DCE retains some debug-referenced instructions and libcalls
 
-*passes* — `crates/llvmkit-ir/src/local.rs::is_trivially_dead`, `crates/llvmkit-transforms/src/dce.rs::erase_dead`
+*passes* — `crates/llvmkit-ir/src/local.rs::is_trivially_dead`, `crates/llvmkit-transforms/src/scalar/dce.rs::erase_dead`
 
 - **LLVM:** `Local.cpp::wouldInstructionBeTriviallyDead` consults target-library semantics for allocation, deallocation, and math calls. `DCE.cpp::eliminateDeadCode` salvages debug records and can retain knowledge in assumptions.
 - **llvmkit:** The shared predicate handles modeled call effects and explicit allocation contracts. DCE salvages direct locations through `FnPatch::erase_trivially_dead`. Definitions needed by variadic debug expressions and variable-offset GEP rewrites can remain live. Those paths need debug record ownership for `DIArgList` and variable offsets from `GetElementPtrInst::collectOffset`.

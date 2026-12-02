@@ -427,10 +427,7 @@ anchors, not as an exhaustive inventory):
     │   │   ├── pass_context.rs      # FnPatch / FnReshape / ModRewrite contexts
     │   │   ├── pass_manager.rs      # run_*_pass, tuple pipelines, Dyn containers
     │   │   ├── pass_pipeline.rs     # textual pipeline parser (AST), names, recipe data
-    │   │   ├── pass_builder.rs      # name → pass registry; text → runnable Dyn pipeline
     │   │   ├── matchers.rs          # PatternMatch.h-style combinators
-    │   │   ├── dce.rs               # DcePass
-    │   │   ├── inst_simplify.rs     # InstSimplifyPass
     │   │   │
     │   │   │                        # --- numerics and analysis (see the ledger below) ---
     │   │   ├── ap_int.rs            # APInt.h/.cpp
@@ -472,6 +469,12 @@ anchors, not as an exhaustive inventory):
     │       ├── globals_basic.rs
     │       ├── typestate_compile_fail.rs # the trybuild driver
     │       └── compile_fail/        # trybuild fixtures, each registered in typestate_compile_fail.rs
+    ├── llvmkit-transforms/
+    │   └── src/
+    │       ├── lib.rs              # pass and utility entry points
+    │       ├── passes/             # llvm/lib/Passes: pass_builder.rs
+    │       ├── scalar/             # llvm/lib/Transforms/Scalar: dce.rs, inst_simplify_pass.rs
+    │       └── utils/              # llvm/lib/Transforms/Utils: debugify.rs, promote_memory_to_register.rs
     └── llvmkit-asmparser/
         ├── README.md
         ├── tablegen/                # vendored upstream sources, tracked (orig_cpp/ is not):

@@ -1,4 +1,7 @@
 //! Same-block load elimination using MemorySSA clobber queries.
+//!
+//! An llvmkit example transform based on the available-load lookup in
+//! `llvm/lib/Transforms/Scalar/EarlyCSE.cpp::EarlyCSE::processNode`.
 
 use std::collections::{HashMap, HashSet};
 

@@ -1,5 +1,5 @@
-//! The name-to-pass half of `PassBuilder` (`PassBuilder.cpp`): resolves a
-//! textual pipeline ([`parse_pass_pipeline_text`]) into a runnable
+//! The name-to-pass half of `PassBuilder` (`llvm/lib/Passes/PassBuilder.cpp`).
+//! Resolves a textual pipeline ([`parse_pass_pipeline_text`]) into a runnable
 //! [`DynModulePipeline`] or [`DynFunctionPipeline`].
 //!
 //! Each routine here ports its upstream counterpart arm for arm:
@@ -21,9 +21,9 @@
 //!
 //! Both are recorded in `docs/divergences.md`.
 
-use super::dce::dce;
-use super::debugify::debugify;
-use super::inst_simplify::InstSimplifyPass;
+use crate::scalar::dce::dce;
+use crate::scalar::inst_simplify_pass::InstSimplifyPass;
+use crate::utils::debugify::debugify;
 use llvmkit_ir::module::ModuleBrand;
 use llvmkit_ir::pass_handler::{
     alias_evaluator, alias_evaluator_with_queries, no_op_function, no_op_module, print_memory_ssa,

@@ -15,6 +15,21 @@ The behavioral reference is LLVM 22.1.4. The
 [DCE completion plan](https://github.com/r3bb1t/llvmkit/blob/feature-71/memory-alias-architecture/docs/design/dce-port-completion.md)
 records the remaining parity work.
 
+## Source layout
+
+The source folders follow LLVM's library groups, using Rust filenames for
+the corresponding header and implementation. Place new ports in the matching
+group.
+
+| LLVM source group | Rust source folder | Example |
+|---|---|---|
+| `llvm/lib/Transforms/Scalar` | `src/scalar/` | `DCE.cpp` → `dce.rs` |
+| `llvm/lib/Transforms/Utils` | `src/utils/` | `PromoteMemoryToRegister.cpp` → `promote_memory_to_register.rs` |
+| `llvm/lib/Passes` | `src/passes/` | `PassBuilder.cpp` → `pass_builder.rs` |
+
+The mem2reg pass entry belongs in `src/utils/mem2reg.rs`, matching
+`Transforms/Utils/Mem2Reg.cpp`. SROA belongs in `src/scalar/sroa.rs`.
+
 ## Strict upstream tests
 
 From the workspace root, with LLVM FileCheck installed:
