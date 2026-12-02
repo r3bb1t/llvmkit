@@ -33,12 +33,12 @@
 
 use core::fmt;
 
-use super::ap_int::Signedness;
 use super::capability::Capability;
 use super::constants::ConstantIntValue;
 use super::module::{ModuleBrand, ModuleRef};
 use super::r#type::sealed;
 use super::value::{IntValue, IsValue, Value};
+use crate::support::ap_int::Signedness;
 
 /// Sealed marker trait implemented by every integer width tag.
 pub trait IntWidth: sealed::Sealed + Copy + 'static + fmt::Debug {
@@ -172,8 +172,8 @@ impl<const N: u32> IntWidth for Width<N> {
 
 use super::IrError;
 use super::IrResult;
-use super::ap_int::ApInt;
 use super::derived_types::IntType;
+use crate::support::ap_int::ApInt;
 use core::convert::Infallible;
 
 /// Split into (lo, hi) 64-bit halves. Invariant: mask/shift bound each

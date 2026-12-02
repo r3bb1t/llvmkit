@@ -8,7 +8,7 @@
 //!
 //! Where upstream asserts through `classify() -> FPClassTest`, those lines are
 //! ported too — llvmkit **does** model `FPClassTest`, as
-//! `llvmkit_ir::fp_class::FpClassTest`, and `FpClassTest::of(&ApFloat)` is the
+//! `llvmkit_ir::support::known_fp_class::FpClassTest`, and `FpClassTest::of(&ApFloat)` is the
 //! port of `APFloat::classify()`. They live beside that type, in `fp_class.rs`'s
 //! `classify_separates_the_two_nans` and `classify_separates_the_two_subnormals`,
 //! rather than being restated here. (This note used to say llvmkit does not

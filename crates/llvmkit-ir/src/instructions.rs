@@ -27,8 +27,6 @@ use core::iter::FusedIterator;
 use core::num::NonZeroU32;
 
 use super::addr_space::AddrSpace;
-use super::align::Align;
-use super::atomic_ordering::AtomicOrdering;
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{BasicBlockLabel, IntoBasicBlockLabel, require_no_block_parameters};
 use super::calling_conv::CallingConv;
@@ -38,6 +36,8 @@ use super::data_layout::DataLayout;
 use super::derived_types::FunctionType;
 use super::float_kind::FloatKind;
 use super::{IrError, IrResult};
+use crate::support::alignment::Align;
+use crate::support::atomic_ordering::AtomicOrdering;
 // Only the crate-internal raw-phi authoring surface lifts through these, and
 // that surface is `#[cfg(test)]` — block arguments are the public way to
 // author a phi. See `docs/design/phi-type-guarantees-design.md`, slice 7.
@@ -79,7 +79,6 @@ use super::ir_builder::{
 };
 use super::marker::{Dyn, Ptr, ReturnMarker};
 use super::module::{Module, ModuleBrand, ModuleRef, Unverified};
-use super::pointer_analysis::gep_has_all_zero_indices;
 use super::sync_scope::SyncScope;
 use super::term_open_state::{Closed as TermClosed, Open as TermOpen, TermOpenState};
 use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
@@ -93,6 +92,7 @@ use super::value_id::{
     AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FpPhiInstId, FreezeInstId,
     OtherPhiInstId, PhiInstId, PointerPhiInstId, TypedCallInstId, VaArgInstId,
 };
+use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
 
 macro_rules! decl_binop_handle {
     (

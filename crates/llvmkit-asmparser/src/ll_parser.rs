@@ -4958,7 +4958,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             PARAMETER_ACCESS_RANGE_WIDTH,
             1,
             Signedness::Unsigned,
-            llvmkit_ir::ap_int::ApIntTruncation::Truncate,
+            llvmkit_ir::support::ap_int::ApIntTruncation::Truncate,
         )
         .map_err(|err| self.builder_err("parameter access offset", err))?;
         let upper = upper.wrapping_add(&one);
@@ -6094,7 +6094,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `dwarf::getOperationEncoding` / `getAttributeEncoding` and stores a
     /// `uint64_t`. llvmkit stores the written spelling and recovers the
     /// encoding on demand (`DwarfExpressionOperand::element`), because
-    /// `llvmkit_ir::dwarf` is a drift-locked transcription of the same
+    /// `llvmkit_ir::binary_format::dwarf` is a drift-locked transcription of the same
     /// `Dwarf.def` tables. A spelling those tables do not carry is **rejected**
     /// here, by name, exactly as upstream rejects it — see the two arms below.
     ///
@@ -6123,7 +6123,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     // by name rather than stored and printed straight back.
                     Token::DwarfOp(s) => {
                         let name = (*s).to_owned();
-                        if llvmkit_ir::dwarf::operation_encoding(&name).is_none() {
+                        if llvmkit_ir::binary_format::dwarf::operation_encoding(&name).is_none() {
                             return Err(ParseError::InvalidMetadataFieldValue {
                                 what: MetadataKeywordFamily::DwarfOp,
                                 value: name,
@@ -6135,7 +6135,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     }
                     Token::DwarfAttEncoding(s) => {
                         let name = (*s).to_owned();
-                        if llvmkit_ir::dwarf::attribute_encoding(&name).is_none() {
+                        if llvmkit_ir::binary_format::dwarf::attribute_encoding(&name).is_none() {
                             return Err(ParseError::InvalidMetadataFieldValue {
                                 what: MetadataKeywordFamily::DwarfAttributeEncoding,
                                 value: name,
@@ -6197,7 +6197,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// which reaches the same verdicts — the token shape a value came from is
     /// recoverable from the value itself.
     ///
-    /// Keyword families are validated through [`llvmkit_ir::dwarf`], whose
+    /// Keyword families are validated through [`llvmkit_ir::binary_format::dwarf`], whose
     /// tables are the vendored `Dwarf.def` / `DebugInfoFlags.def` (see
     /// `dwarf_def_drift.rs`). A field that upstream lets you write either as a
     /// keyword or as a raw encoding accepts both here too.
@@ -6304,7 +6304,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         value: &MetadataFieldValue<B>,
         value_loc: Span,
     ) -> ParseResult<()> {
-        use llvmkit_ir::dwarf;
+        use llvmkit_ir::binary_format::dwarf;
         use llvmkit_ir::metadata::{MetadataFieldKind, MetadataFieldValue};
 
         // Every `parseMDField` overload opens with its token-kind check and
@@ -6476,7 +6476,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         .unwrap_or(u64::MAX),
                 ),
                 MetadataFieldValue::Enum(spelling) => {
-                    if llvmkit_ir::dwarf::apple_enum_kind(spelling).is_some() {
+                    if llvmkit_ir::binary_format::dwarf::apple_enum_kind(spelling).is_some() {
                         Ok(())
                     } else {
                         Err(ParseError::InvalidMetadataFieldValue {
@@ -15074,8 +15074,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Err(self.message_at(new_loc, "cmpxchg operand must be a first class value"));
         }
         let align = match align {
-            Some(value) => llvmkit_ir::align::MaybeAlign::from(value),
-            None => llvmkit_ir::align::MaybeAlign::NONE,
+            Some(value) => llvmkit_ir::support::alignment::MaybeAlign::from(value),
+            None => llvmkit_ir::support::alignment::MaybeAlign::NONE,
         };
         let mut config =
             llvmkit_ir::instr_types::AtomicCmpXchgConfig::new(success_ord, failure_ord, sync_scope)
@@ -15171,8 +15171,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             ));
         }
         let align = match align {
-            Some(value) => llvmkit_ir::align::MaybeAlign::from(value),
-            None => llvmkit_ir::align::MaybeAlign::NONE,
+            Some(value) => llvmkit_ir::support::alignment::MaybeAlign::from(value),
+            None => llvmkit_ir::support::alignment::MaybeAlign::NONE,
         };
         let mut config =
             llvmkit_ir::instr_types::AtomicRmwConfig::new(ordering, sync_scope).align(align);

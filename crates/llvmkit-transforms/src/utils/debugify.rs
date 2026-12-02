@@ -12,7 +12,7 @@ use llvmkit_ir::metadata::{
     DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind, DispFlags,
 };
 use llvmkit_ir::pass_handler::{HandlerName, ModulePhases, named_iterative_module};
-use llvmkit_ir::pass_pipeline::DEBUGIFY;
+use llvmkit_ir::passes::pass_pipeline::DEBUGIFY;
 use llvmkit_ir::{
     Callee, CastKind, Classified, FunctionValue, InstructionKind, InstructionView, IntrinsicId,
     IrError, IrResult, MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId,

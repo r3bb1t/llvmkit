@@ -58,17 +58,10 @@ use core::marker::PhantomData;
 
 use super::BasicBlock;
 use super::IrResult;
-use super::analysis::{
-    AnalysisSelector, CfgIncremental, FunctionAnalysis, FunctionAnalysisList,
-    FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisList, ModuleAnalysisManager,
-    ModuleAnalysisSelector, PreservedAnalyses, RepairOutcome,
-};
 use super::basic_block::IntoBasicBlockLabel;
 use super::block_params::BlockParamsDyn;
 use super::block_state::Terminated;
 use super::capability::{Capability, Mutable, ReadOnly};
-use super::cfg_update::CfgUpdate;
-use super::dominator_tree::DominatorTreeAnalysis;
 use super::error::{BlockError, CfgEditError, EditedTerminator, IrError, SwitchSuccessorEdit};
 use super::function::{FunctionBasicBlocks, FunctionValue};
 use super::instr_types::BranchKind;
@@ -78,7 +71,6 @@ use super::instruction::{
 };
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
-use super::local::{is_trivially_dead_after_debug_salvage, salvage_debug_info};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
 use super::pass_access::{
@@ -90,7 +82,15 @@ use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::value::{IntoErasedValue, IsValue, Typed, Value, ValueSlot, ValueSlotAccess};
 use super::value::{SealedValueSlot, ValueKindData, ValueUse};
 use super::value_id::{BlockId, FunctionId, ValueId, ViewIn};
-use super::worklist::Worklist;
+use crate::dominators::DominatorTreeAnalysis;
+use crate::pass_manager::analysis_manager::{
+    AnalysisSelector, CfgIncremental, FunctionAnalysis, FunctionAnalysisList,
+    FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisList, ModuleAnalysisManager,
+    ModuleAnalysisSelector, PreservedAnalyses, RepairOutcome,
+};
+use crate::support::cfg_update::CfgUpdate;
+use crate::transforms::utils::instruction_worklist::Worklist;
+use crate::transforms::utils::local::{is_trivially_dead_after_debug_salvage, salvage_debug_info};
 
 /// Read-only view of a basic block under its owning module brand.
 ///
@@ -1362,7 +1362,7 @@ where
     /// they were performed. Each [`CfgUpdate`] was minted by the mutator itself
     /// as it edited — the log is a *witnessed* fact, not an author claim. The
     /// driver drains this to decide which cached CFG analyses it can mark
-    /// preserved (via the [`CfgIncremental`](crate::analysis) hook); exposed
+    /// preserved (via the [`CfgIncremental`](crate::pass_manager::analysis_manager) hook); exposed
     /// here so tests and the driver can inspect it.
     ///
     /// A snapshot, not a borrow: the log lives behind a
@@ -3517,12 +3517,12 @@ impl MutatingModule for RewriteModule {
 #[cfg(test)]
 mod tests {
     use super::{FnCx, FunctionView, ModCx};
-    use crate::analysis::{
-        CfgAnalyses, FunctionAnalysisList, FunctionAnalysisManager, ModuleAnalysisManager,
-    };
-    use crate::dominator_tree::DominatorTreeAnalysis;
+    use crate::dominators::DominatorTreeAnalysis;
     use crate::instruction::InstructionView;
     use crate::pass_access::{Inspect, PatchBody, ReshapeCfg, RewriteModule};
+    use crate::pass_manager::analysis_manager::{
+        CfgAnalyses, FunctionAnalysisList, FunctionAnalysisManager, ModuleAnalysisManager,
+    };
     use crate::value::ValueSlotAccess;
     use crate::{Dyn, IntValue, IrBuilder, IrError, Linkage, ModuleView, NoFolder};
 
@@ -4288,7 +4288,7 @@ mod tests {
         // `b` dead, then `a`. One drain removes all three.
         let scope = patch.worklist();
         while let Some(inst) = scope.step() {
-            if crate::local::is_trivially_dead(&inst.as_view()) {
+            if crate::transforms::utils::local::is_trivially_dead(&inst.as_view()) {
                 patch.erase(&inst)?;
             }
         }

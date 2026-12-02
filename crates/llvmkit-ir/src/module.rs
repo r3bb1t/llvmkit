@@ -52,8 +52,6 @@ use std::collections::hash_map::Entry;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use super::addr_space::{AddressSpace, address_space};
-use super::align::{Align, MaybeAlign};
-use super::ap_int::ApInt;
 use super::array_len::{ArrLen, ArrLenDyn};
 use super::attributes::{AttrIndex, AttrKind, AttributeStorage};
 use super::basic_block::BasicBlock;
@@ -127,6 +125,8 @@ use super::value_id::{
 use super::value_symbol_table::ValueSymbolTable;
 use super::vec_len::{Len, LenDyn};
 use super::verifier::Verifier;
+use crate::support::alignment::{Align, MaybeAlign};
+use crate::support::ap_int::ApInt;
 
 #[cfg(test)]
 mod brand_registry_tests;

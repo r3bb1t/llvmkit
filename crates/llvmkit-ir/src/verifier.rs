@@ -66,6 +66,11 @@ use super::instructions::ShuffleVectorInst;
 use super::intrinsics::{IntrinsicId, IntrinsicNameResolution};
 use super::module::ModuleRef;
 use super::value::{Value, ValueSlotAccess, ValueUse};
+use crate::analysis::value_tracking::pointer_analysis::{
+    global_value_or_self, strip_in_bounds_offsets, strip_pointer_casts,
+    strip_pointer_casts_and_aliases,
+};
+use crate::analysis::value_tracking::speculation::is_assume_like_intrinsic;
 use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, AttributeStored};
 use crate::basic_block::BasicBlock;
 use crate::block_params::BlockParamsDyn;
@@ -73,7 +78,7 @@ use crate::block_state::Unterminated;
 use crate::capability::ReadOnly;
 use crate::constant_range::{ConstantRange, metadata_constant_int};
 use crate::derived_types::SizedType;
-use crate::dominator_tree::DominatorTree;
+use crate::dominators::DominatorTree;
 use crate::error::{IrError, IrResult, VerifierRule, VerifierSubject};
 use crate::function::FunctionValue;
 use crate::instr_types::{
@@ -272,7 +277,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `const Function *Resolver = GI.getResolverFunction();` —
         // `dyn_cast<Function>(getResolver()->stripPointerCastsAndAliases())`.
         let resolver = i.resolver().as_erased();
-        let stripped = crate::pointer_analysis::strip_pointer_casts_and_aliases(resolver);
+        let stripped = strip_pointer_casts_and_aliases(resolver);
         let ValueKindData::Function(resolver_function) = &stripped.data().kind else {
             return Err(fail(
                 VerifierRule::IfuncInvalidResolver,
@@ -1368,9 +1373,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             // `if (IgnoreAssumeLikeCalls) { if (const auto *I =
             //    dyn_cast<IntrinsicInst>(Call)) if (I->isAssumeLikeIntrinsic())
             //    continue; }`
-            if crate::speculation::is_assume_like_intrinsic(
-                &InstructionView::<B, ReadOnly>::from_parts(user, self.module),
-            ) {
+            if is_assume_like_intrinsic(&InstructionView::<B, ReadOnly>::from_parts(
+                user,
+                self.module,
+            )) {
                 continue;
             }
             // `if (!Call->isCallee(&U) || (!IgnoreCastedDirectCall &&
@@ -1438,9 +1444,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `all_of` over an empty range is true, so a cast operator with no
         // users of its own is exempt upstream too.
         users.iter().all(|user| {
-            crate::speculation::is_assume_like_intrinsic(
-                &InstructionView::<B, ReadOnly>::from_parts(*user, self.module),
-            )
+            is_assume_like_intrinsic(&InstructionView::<B, ReadOnly>::from_parts(
+                *user,
+                self.module,
+            ))
         })
     }
 
@@ -2417,7 +2424,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         _inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &FenceInstData,
     ) -> IrResult<()> {
-        use crate::atomic_ordering::AtomicOrdering as AO;
+        use crate::support::atomic_ordering::AtomicOrdering as AO;
         if !matches!(
             d.ordering,
             AO::Acquire | AO::Release | AO::AcquireRelease | AO::SequentiallyConsistent
@@ -2457,7 +2464,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         _inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &AtomicCmpXchgInstData,
     ) -> IrResult<()> {
-        use crate::atomic_ordering::AtomicOrdering as AO;
+        use crate::support::atomic_ordering::AtomicOrdering as AO;
         let ptr_ty = self.value_type(d.ptr.get());
         if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
@@ -2553,7 +2560,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &AtomicRmwInstData,
     ) -> IrResult<()> {
-        use crate::atomic_ordering::AtomicOrdering as AO;
+        use crate::support::atomic_ordering::AtomicOrdering as AO;
         let ptr_ty = self.value_type(d.ptr.get());
         if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
@@ -3223,7 +3230,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         // Atomic-specific rules. Mirrors `Verifier::visitLoadInst`.
         if l.is_atomic() {
-            use crate::atomic_ordering::AtomicOrdering;
+            use crate::support::atomic_ordering::AtomicOrdering;
             if matches!(
                 l.ordering,
                 AtomicOrdering::Release | AtomicOrdering::AcquireRelease
@@ -3287,7 +3294,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         // Atomic-specific rules. Mirrors `Verifier::visitStoreInst`.
         if s.is_atomic() {
-            use crate::atomic_ordering::AtomicOrdering;
+            use crate::support::atomic_ordering::AtomicOrdering;
             if matches!(
                 s.ordering,
                 AtomicOrdering::Acquire | AtomicOrdering::AcquireRelease
@@ -3795,7 +3802,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             //      SwiftErrorArg->stripInBoundsOffsets())) {
             //    Check(AI->isSwiftError(), "swifterror argument for call has
             //    mismatched alloca", AI, Call); continue; }`
-            let stripped = crate::pointer_analysis::strip_in_bounds_offsets(swift_error_arg);
+            let stripped = strip_in_bounds_offsets(swift_error_arg);
             if let ValueKindData::Instruction(instruction) = &stripped.data().kind
                 && let InstructionKindData::Alloca(alloca) = &instruction.kind
             {
@@ -4331,12 +4338,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         };
         // A function in value position is the interned `ptr @f`, which *is* the
         // function (`docs/divergences.md` D3).
-        let input_function =
-            crate::pointer_analysis::global_value_or_self(Value::<B, ReadOnly>::from_parts(
-                *input,
-                self.module,
-                self.module.context().value_data(*input).ty,
-            ));
+        let input_function = global_value_or_self(Value::<B, ReadOnly>::from_parts(
+            *input,
+            self.module,
+            self.module.context().value_data(*input).ty,
+        ));
         let ValueKindData::Function(_) = &input_function.data().kind else {
             return Err(self.fail(
                 f,
@@ -6014,7 +6020,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                         self.module,
                         self.value_type(callee),
                     );
-                    let stripped = crate::pointer_analysis::strip_pointer_casts(callee_value);
+                    let stripped = strip_pointer_casts(callee_value);
                     let intrinsic_id = crate::intrinsics::descriptor_for_callee(stripped)
                         .map(|descriptor| descriptor.id());
                     // `II->doesNotThrow()` is `hasFnAttr(Attribute::NoUnwind)`

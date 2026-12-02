@@ -302,7 +302,7 @@ fn a_redefined_global_is_rejected_but_a_forward_reference_is_not() {
 #[test]
 fn quoted_global_name_hex_escapes_print_uppercase() {
     const QUOTE_IN_NAME: &str =
-        include_str!("fixtures/upstream/assembler-corpus/2008-10-14-QuoteInName.ll");
+        include_str!("fixtures/upstream/Assembler/2008-10-14-QuoteInName.ll");
 
     let mut m = llvmkit_ir::Module::dynamic("quoted_names");
     let src = format!("{QUOTE_IN_NAME}\n@\"t\\7Fag\" = global i32 0\n");
@@ -1252,8 +1252,8 @@ fn the_header_checks_its_return_type() {
 #[test]
 fn the_header_checks_its_argument_types() {
     for fixture in [
-        include_bytes!("fixtures/upstream/invalid-label.ll").as_slice(),
-        include_bytes!("fixtures/upstream/2007-01-02-Undefined-Arg-Type.ll").as_slice(),
+        include_bytes!("fixtures/upstream/Assembler/invalid-label/invalid-label.ll").as_slice(),
+        include_bytes!("fixtures/upstream/Assembler/2007-01-02-Undefined-Arg-Type/2007-01-02-Undefined-Arg-Type.ll").as_slice(),
     ] {
         let mut m = llvmkit_ir::Module::dynamic("invalid_argument_type");
         let err = Parser::new(fixture, m.layout_token())
@@ -1501,8 +1501,14 @@ fn the_function_body_frame_matches_upstream_text() {
     // `test/Assembler/align-param-attr-error1.ll` and
     // `test/Assembler/mustprogress-parse-error-2.ll` both pin the brace.
     for fixture in [
-        include_bytes!("fixtures/upstream/align-param-attr-error1.ll").as_slice(),
-        include_bytes!("fixtures/upstream/mustprogress-parse-error-2.ll").as_slice(),
+        include_bytes!(
+            "fixtures/upstream/Assembler/align-param-attr-error1/align-param-attr-error1.ll"
+        )
+        .as_slice(),
+        include_bytes!(
+            "fixtures/upstream/Assembler/mustprogress-parse-error-2/mustprogress-parse-error-2.ll"
+        )
+        .as_slice(),
     ] {
         let mut m = llvmkit_ir::Module::dynamic("function_body_brace");
         let err = Parser::new(fixture, m.layout_token())
@@ -1515,7 +1521,7 @@ fn the_function_body_frame_matches_upstream_text() {
 
     // `test/Assembler/2004-03-30-UnclosedFunctionCrash.ll`
     let unclosed =
-        include_bytes!("fixtures/upstream/2004-03-30-UnclosedFunctionCrash.ll").as_slice();
+        include_bytes!("fixtures/upstream/Assembler/2004-03-30-UnclosedFunctionCrash/2004-03-30-UnclosedFunctionCrash.ll").as_slice();
     let mut m = llvmkit_ir::Module::dynamic("unclosed_function");
     let err = Parser::new(unclosed, m.layout_token())
         .expect("lexer primes")
@@ -1529,8 +1535,10 @@ fn the_function_body_frame_matches_upstream_text() {
 
     // `test/Assembler/2003-11-24-SymbolTableCrash.ll`. Note upstream spells
     // the name **without** a `%`, unlike its `redefinition of ...` family.
-    let symbol_table_crash =
-        include_bytes!("fixtures/upstream/2003-11-24-SymbolTableCrash.ll").as_slice();
+    let symbol_table_crash = include_bytes!(
+        "fixtures/upstream/Assembler/2003-11-24-SymbolTableCrash/2003-11-24-SymbolTableCrash.ll"
+    )
+    .as_slice();
     let mut m = llvmkit_ir::Module::dynamic("symbol_table_crash");
     let err = Parser::new(symbol_table_crash, m.layout_token())
         .expect("lexer primes")

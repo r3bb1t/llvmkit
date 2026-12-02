@@ -41,29 +41,40 @@ fn parse_index(source: &str) -> ModuleSummaryIndex {
     .expect("fixture parses")
 }
 
-const THINLTO_SUMMARY: &str = include_str!("fixtures/upstream/summary/thinlto-summary.ll");
-const THINLTO_SUMMARY_VISIBILITY: &str =
-    include_str!("fixtures/upstream/summary/thinlto-summary-visibility.ll");
-const THINLTO_MULTIPLE_SUMMARIES: &str =
-    include_str!("fixtures/upstream/summary/thinlto-multiple-summaries-for-guid.ll");
+const THINLTO_SUMMARY: &str = include_str!("fixtures/upstream/Assembler/thinlto-summary.ll");
+const THINLTO_SUMMARY_VISIBILITY: &str = include_str!(
+    "fixtures/upstream/Assembler/thinlto-summary-visibility/thinlto-summary-visibility.ll"
+);
+const THINLTO_MULTIPLE_SUMMARIES: &str = include_str!(
+    "fixtures/upstream/Assembler/thinlto-multiple-summaries-for-guid/thinlto-multiple-summaries-for-guid.ll"
+);
 const THINLTO_VTABLE_SUMMARY: &str =
-    include_str!("fixtures/upstream/summary/thinlto-vtable-summary.ll");
+    include_str!("fixtures/upstream/Assembler/thinlto-vtable-summary.ll");
 const THINLTO_MEMPROF_SUMMARY: &str =
-    include_str!("fixtures/upstream/summary/thinlto-memprof-summary.ll");
-const INDEX_VALUE_ORDER: &str = include_str!("fixtures/upstream/summary/index-value-order.ll");
-const SUMMARY_FLAGS: &str = include_str!("fixtures/upstream/summary/summary-flags.ll");
-const SUMMARY_FLAGS2: &str = include_str!("fixtures/upstream/summary/summary-flags2.ll");
+    include_str!("fixtures/upstream/Assembler/thinlto-memprof-summary/thinlto-memprof-summary.ll");
+const INDEX_VALUE_ORDER: &str = include_str!("fixtures/upstream/Assembler/index-value-order.ll");
+const SUMMARY_FLAGS: &str =
+    include_str!("fixtures/upstream/Assembler/summary-flags/summary-flags.ll");
+const SUMMARY_FLAGS2: &str =
+    include_str!("fixtures/upstream/Assembler/summary-flags2/summary-flags2.ll");
 const SUMMARY_PARSING_ERROR: &str =
-    include_str!("fixtures/upstream/summary/summary-parsing-error.ll");
-const ASM_PATH_WRITER: &str = include_str!("fixtures/upstream/summary/asm-path-writer.ll");
-const MULTI_SUMMARY_DISASSEMBLE: &str =
-    include_str!("fixtures/upstream/summary/multi-summary-disassemble.ll");
-const THINLTO_BLOCKCOUNT: &str =
-    include_str!("fixtures/upstream/summary/thinlto-blockcount-summary.ll");
-const THINLTO_FLAGS: &str = include_str!("fixtures/upstream/summary/thinlto-flags-summary.ll");
-const BAD_SUMMARY1: &str = include_str!("fixtures/upstream/summary/thinlto-bad-summary1.ll");
-const BAD_SUMMARY2: &str = include_str!("fixtures/upstream/summary/thinlto-bad-summary2.ll");
-const BAD_SUMMARY3: &str = include_str!("fixtures/upstream/summary/thinlto-bad-summary3.ll");
+    include_str!("fixtures/upstream/Assembler/summary-parsing-error.ll");
+const ASM_PATH_WRITER: &str =
+    include_str!("fixtures/upstream/Assembler/asm-path-writer/asm-path-writer.ll");
+const MULTI_SUMMARY_DISASSEMBLE: &str = include_str!(
+    "fixtures/upstream/Assembler/multi-summary-disassemble/multi-summary-disassemble.ll"
+);
+const THINLTO_BLOCKCOUNT: &str = include_str!(
+    "fixtures/upstream/Assembler/thinlto-blockcount-summary/thinlto-blockcount-summary.ll"
+);
+const THINLTO_FLAGS: &str =
+    include_str!("fixtures/upstream/Assembler/thinlto-flags-summary/thinlto-flags-summary.ll");
+const BAD_SUMMARY1: &str =
+    include_str!("fixtures/upstream/Assembler/thinlto-bad-summary1/thinlto-bad-summary1.ll");
+const BAD_SUMMARY2: &str =
+    include_str!("fixtures/upstream/Assembler/thinlto-bad-summary2/thinlto-bad-summary2.ll");
+const BAD_SUMMARY3: &str =
+    include_str!("fixtures/upstream/Assembler/thinlto-bad-summary3/thinlto-bad-summary3.ll");
 
 /// Ported from `test/Assembler/thinlto-summary.ll`, which exercises every
 /// summary type and field combination and pins the whole printed index.

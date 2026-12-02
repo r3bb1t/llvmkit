@@ -34,7 +34,7 @@ fn check_eligibility(source: &str, cases: &[(&str, &str, bool)]) {
 #[test]
 fn permits_atomic_loads_and_stores() {
     check_eligibility(
-        include_str!("fixtures/Mem2Reg/atomic.ll"),
+        include_str!("fixtures/Transforms/Mem2Reg/atomic.ll"),
         &[("test1", "a", true)],
     );
 }
@@ -44,7 +44,7 @@ fn permits_atomic_loads_and_stores() {
 #[test]
 fn retains_allocation_with_volatile_users() {
     check_eligibility(
-        include_str!("fixtures/Mem2Reg/2007-08-27-VolatileLoadsStores.ll"),
+        include_str!("fixtures/Transforms/Mem2Reg/2007-08-27-VolatileLoadsStores.ll"),
         &[("f", "v", false)],
     );
 }
@@ -53,7 +53,7 @@ fn retains_allocation_with_volatile_users() {
 #[test]
 fn requires_load_type_to_match_allocation_type() {
     check_eligibility(
-        include_str!("fixtures/Mem2Reg/opaque-ptr.ll"),
+        include_str!("fixtures/Transforms/Mem2Reg/opaque-ptr.ll"),
         &[
             ("test_same_type", "p", true),
             ("test_different_type", "p", false),
@@ -66,7 +66,7 @@ fn requires_load_type_to_match_allocation_type() {
 #[test]
 fn rejects_storing_the_allocation_address() {
     check_eligibility(
-        include_str!("fixtures/Mem2Reg/2002-05-01-ShouldNotPromoteThisAlloca.ll"),
+        include_str!("fixtures/Transforms/Mem2Reg/2002-05-01-ShouldNotPromoteThisAlloca.ll"),
         &[("test", "r", false)],
     );
 }
@@ -75,7 +75,7 @@ fn rejects_storing_the_allocation_address() {
 #[test]
 fn permits_lifetime_markers_for_scalar_and_aggregate_slots() {
     check_eligibility(
-        include_str!("fixtures/Mem2Reg/ignore-lifetime.ll"),
+        include_str!("fixtures/Transforms/Mem2Reg/ignore-lifetime.ll"),
         &[("test1", "A", true), ("test2", "A", true)],
     );
 }
@@ -84,7 +84,7 @@ fn permits_lifetime_markers_for_scalar_and_aggregate_slots() {
 #[test]
 fn allows_droppable_uses_and_their_zero_index_geps() {
     check_eligibility(
-        include_str!("fixtures/Mem2Reg/ignore-droppable.ll"),
+        include_str!("fixtures/Transforms/Mem2Reg/ignore-droppable.ll"),
         &[
             ("positive_assume_uses", "A", true),
             ("negative_assume_condition_use", "A", false),

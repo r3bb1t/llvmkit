@@ -453,7 +453,7 @@ define void @second() {
 #[test]
 fn basic_aa_strips_zero_index_geps() {
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/vscale-zero-indices.ll"
+        "fixtures/upstream/Analysis/BasicAA/vscale-zero-indices.ll"
     ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
@@ -483,7 +483,9 @@ fn basic_aa_strips_zero_index_geps() {
 /// `llvm/test/Analysis/BasicAA/phi-aa.ll::single_arg_phi`.
 #[test]
 fn basic_aa_strips_single_incoming_phis() {
-    let module = verified(include_str!("fixtures/upstream/BasicAA/single-arg-phi.ll"));
+    let module = verified(include_str!(
+        "fixtures/upstream/Analysis/BasicAA/single-arg-phi.ll"
+    ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
@@ -532,7 +534,7 @@ fn basic_aa_strips_single_incoming_phis() {
 #[test]
 fn basic_aa_partial_alias_offset_reverses() {
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/partial-alias-offset-sign.ll"
+        "fixtures/upstream/Analysis/BasicAA/partial-alias-offset-sign.ll"
     ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
@@ -564,7 +566,9 @@ fn basic_aa_partial_alias_offset_reverses() {
 /// `llvm/test/Analysis/BasicAA/index-size.ll::mustalias_due_to_index_size`.
 #[test]
 fn basic_aa_uses_pointer_index_size() {
-    let module = verified(include_str!("fixtures/upstream/BasicAA/index-size.ll"));
+    let module = verified(include_str!(
+        "fixtures/upstream/Analysis/BasicAA/index-size.ll"
+    ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
@@ -606,7 +610,7 @@ fn basic_aa_uses_pointer_index_size() {
 #[test]
 fn basic_aa_distinguishes_constant_and_unknown_offsets() {
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/constant-and-variable-offset.ll"
+        "fixtures/upstream/Analysis/BasicAA/constant-and-variable-offset.ll"
     ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
@@ -674,7 +678,7 @@ fn basic_aa_declines_a_saturated_gep_stride() {
 #[test]
 fn basic_aa_keeps_modular_overlap_without_containment() {
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/smaller-index-size-overflow.ll"
+        "fixtures/upstream/Analysis/BasicAA/smaller-index-size-overflow.ll"
     ));
     let function = module.as_view().functions().next().unwrap().id();
     let read = module.verified_read();
@@ -709,7 +713,9 @@ fn basic_aa_keeps_modular_overlap_without_containment() {
 /// printed store/load alias pair in each definition.
 #[test]
 fn basic_aa_identifies_noalias_and_byval_parameters() {
-    let module = verified(include_str!("fixtures/upstream/BasicAA/noalias-param.ll"));
+    let module = verified(include_str!(
+        "fixtures/upstream/Analysis/BasicAA/noalias-param.ll"
+    ));
     let read = module.verified_read();
     for (name, expected) in [
         ("no", AliasResult::No),
@@ -735,7 +741,7 @@ fn basic_aa_identifies_noalias_and_byval_parameters() {
 #[test]
 fn basic_aa_finds_distinct_objects_under_variable_geps() {
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/noalias-parameter-geps.ll"
+        "fixtures/upstream/Analysis/BasicAA/noalias-parameter-geps.ll"
     ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
@@ -794,7 +800,7 @@ fn evaluator_reports_upstream_pointer_pair_counts() -> IrResult<()> {
     }
 
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/noalias-parameter-geps.ll"
+        "fixtures/upstream/Analysis/BasicAA/noalias-parameter-geps.ll"
     ));
     let function = module.as_view().functions().next().unwrap().id();
     let before = module.to_string();
@@ -852,7 +858,9 @@ fn evaluator_keeps_access_type_and_ordered_call_pairs() -> IrResult<()> {
 /// and ModRef answer through the analysis API.
 #[test]
 fn basic_aa_identifies_distinct_noalias_call_returns() {
-    let module = verified(include_str!("fixtures/upstream/BasicAA/noalias-return.ll"));
+    let module = verified(include_str!(
+        "fixtures/upstream/Analysis/BasicAA/noalias-return.ll"
+    ));
     let read = module.verified_read();
     let function = read
         .module()
@@ -890,7 +898,7 @@ fn basic_aa_identifies_distinct_noalias_call_returns() {
 #[test]
 fn basic_aa_treats_an_extracted_parameter_as_argument_like() {
     let module = verified(include_str!(
-        "fixtures/upstream/BasicAA/argument-extractvalue.ll"
+        "fixtures/upstream/Analysis/BasicAA/argument-extractvalue.ll"
     ));
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();

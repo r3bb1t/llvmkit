@@ -1197,11 +1197,11 @@ is the honest record.
 
 | Tranche | Left | Note |
 |---|---|---|
-| ~~4b select matching~~ | 0 | **done** — the matching half of `crates/llvmkit-ir/src/select_pattern.rs` |
-| ~~5 pointer/object~~ | 0 | **done** — `crates/llvmkit-ir/src/pointer_analysis.rs` |
-| ~~6 speculation/UB~~ | 0 | **done** — `crates/llvmkit-ir/src/speculation.rs` |
-| ~~8 assumptions~~ | 0 | **done** — `crates/llvmkit-ir/src/assumptions.rs` |
-| ~~implied conditions~~ | 0 | **done** — `crates/llvmkit-ir/src/implied_conditions.rs` |
+| ~~4b select matching~~ | 0 | **done** — the matching half of `crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs` |
+| ~~5 pointer/object~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/pointer_analysis.rs` |
+| ~~6 speculation/UB~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/speculation.rs` |
+| ~~8 assumptions~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/assumption_cache.rs` |
+| ~~implied conditions~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/implied_conditions.rs` |
 | ~~7 FP class~~ | 0 | **done** — `fp_class.rs` (lattice + every `KnownFPClass.cpp` operation) and `known_fp_class.rs` (`computeKnownFPClass` + the nine predicates) |
 | ~~FP select arm~~ | 0 | **done** — `fp_predicate.rs` (`fcmpImpliesClass`) plus `adjust_known_fp_class_for_select_arm` and the `select` dispatch arm |
 | dead upstream declaration | 1 | `analyzeKnownFPClassFromSelect`, see below |
@@ -1225,7 +1225,7 @@ behaviour* on the strength of it and answered `None` where upstream answers
 `maxnum` / `minnum`.
 
 The open design question was how one public entry point spans two enums. The
-answer is [`MinMaxOperation`](../crates/llvmkit-ir/src/select_pattern.rs), a
+answer is [`MinMaxOperation`](../crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs), a
 two-arm sum of `MinMaxIntrinsic` (the four integer intrinsics, exactly the
 range of `getMinMaxIntrinsic`) and `MinMaxKind` (the six floating-point ones,
 which port `KnownFPClass::MinMaxKind` and are deliberately IR-independent).
@@ -3107,7 +3107,7 @@ re-widen the flattened needle lists to their fixtures' own CHECK blocks — usin
 since it already carries every directive; it needs only the `Check::Next` and
 `CHECK-LABEL` conversion. Doing that also unblocks
 pointing `parser_calls.rs::callbr_successor_structure_round_trips` at the whole
-`fixtures/upstream/assembler-corpus/callbr.ll` and asserting all eight of
+`fixtures/upstream/Assembler/callbr.ll` and asserting all eight of
 `@test_kill`'s directives, retiring the trimmed fixture and its
 `llvmkit-specific subset` row.
 
@@ -3501,7 +3501,7 @@ alone because no consumer lies about it yet.
   fixing it would mean threading a `Result` through call sites that cannot
   currently produce the error either.
 
-- **`append_decimal_zeros` (`crates/llvmkit-ir/src/ap_float.rs`).** Folds a
+- **`append_decimal_zeros` (`crates/llvmkit-ir/src/support/ap_float.rs`).** Folds a
   `TryReserveError` (genuine allocation failure) into the same `None` its
   caller already uses for "this value doesn't decimal-format this way" —
   observable only under real OOM, where "fall back to a different formatting
@@ -3509,7 +3509,7 @@ alone because no consumer lies about it yet.
   condition. No live consumer treats the two causes differently. Left as is.
 
 - **`bits_used_in_words` — two definitions, two idioms
-  (`crates/llvmkit-ir/src/ap_int.rs` and `crates/llvmkit-ir/src/constants.rs`).**
+  (`crates/llvmkit-ir/src/support/ap_int.rs` and `crates/llvmkit-ir/src/constants.rs`).**
   Both compute the same quantity from a `&[u64]` word slice, and both guard
   the same "value has more limbs than fit in a `u32` index" situation, which
   is unreachable for any realistically-sized constant — but they resolve it

@@ -15,7 +15,6 @@
 
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
-use super::align::MaybeAlign;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::comdat::ComdatRef;
 use super::constant::{Constant, IsConstant};
@@ -33,6 +32,7 @@ use super::value::{
 };
 use super::value_id::GlobalId;
 use crate::Branded;
+use crate::support::alignment::MaybeAlign;
 
 use super::constants::ConstantIntValue;
 use super::metadata::MetadataAttachmentSet;

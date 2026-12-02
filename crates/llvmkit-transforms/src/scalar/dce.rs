@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::iter::from_fn;
 
 use llvmkit_ir::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
-use llvmkit_ir::pass_pipeline::DCE;
+use llvmkit_ir::passes::pass_pipeline::DCE;
 use llvmkit_ir::{
     FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody, User,
     is_trivially_dead_after_debug_salvage,

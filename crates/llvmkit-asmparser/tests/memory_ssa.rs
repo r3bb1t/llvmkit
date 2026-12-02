@@ -57,7 +57,7 @@ fn memory_phi_includes_a_forward_unreachable_predecessor() -> IrResult<()> {
     }
 
     let module = parse_dynamic(include_str!(
-        "fixtures/upstream/MemorySSA/forward-unreachable.ll"
+        "fixtures/upstream/Analysis/MemorySSA/forward-unreachable.ll"
     ))
     .unwrap()
     .verify()?;
@@ -128,9 +128,11 @@ fn memory_phis_keep_loop_backedges_and_duplicate_edges() -> IrResult<()> {
         Ok(())
     }
 
-    let module = parse_dynamic(include_str!("fixtures/upstream/MemorySSA/multi-edges.ll"))
-        .unwrap()
-        .verify()?;
+    let module = parse_dynamic(include_str!(
+        "fixtures/upstream/Analysis/MemorySSA/multi-edges.ll"
+    ))
+    .unwrap()
+    .verify()?;
     let function = module.as_view().functions().next().unwrap().id();
     run_function_pass(
         inspect_function(check),
@@ -177,7 +179,7 @@ fn ordered_load_is_a_clobber() -> IrResult<()> {
     let cmpxchg = [def(None), read(Some(0))];
 
     let module = parse_dynamic(include_str!(
-        "fixtures/upstream/MemorySSA/atomic-clobber.ll"
+        "fixtures/upstream/Analysis/MemorySSA/atomic-clobber.ll"
     ))
     .unwrap()
     .verify()?;
@@ -261,9 +263,11 @@ fn control_assume_has_no_memory_node() -> IrResult<()> {
         Ok(())
     }
 
-    let module = parse_dynamic(include_str!("fixtures/upstream/MemorySSA/assume.ll"))
-        .unwrap()
-        .verify()?;
+    let module = parse_dynamic(include_str!(
+        "fixtures/upstream/Analysis/MemorySSA/assume.ll"
+    ))
+    .unwrap()
+    .verify()?;
     let function = module.function_dyn("foo").unwrap();
     run_function_pass(
         inspect_function(check),

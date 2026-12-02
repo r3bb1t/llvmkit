@@ -239,7 +239,7 @@ fn parse_err(src: &str) -> ParseError {
 #[test]
 fn dilocation_rejects_a_field_its_class_does_not_declare() {
     const FIXTURE: &str =
-        include_str!("fixtures/upstream/assembler-corpus/invalid-dilocation-field-bad.ll");
+        include_str!("fixtures/upstream/Assembler/invalid-dilocation-field-bad.ll");
 
     let err = parse_err(FIXTURE);
     assert!(
@@ -633,7 +633,7 @@ fn debug_info_flags_reject_a_signed_numeric_term() {
 /// `LLParser::parseDIExpressionBody` accepts.
 #[test]
 fn diexpression_forms_round_trip() {
-    const FIXTURE: &str = include_str!("fixtures/upstream/assembler-corpus/diexpression.ll");
+    const FIXTURE: &str = include_str!("fixtures/upstream/Assembler/diexpression.ll");
 
     // The fixture's own nine `; CHECK-SAME:` needles.
     const FORMS: [&str; 9] = [
@@ -1213,22 +1213,22 @@ fn exact_word_kind_families_accept_every_spelling_the_lexer_produces() {
 // --------------------------------------------------------------------------
 
 const DEBUG_VALUE_LIST: &str =
-    include_str!("fixtures/upstream/debug-value-list/debug_value_list.ll");
+    include_str!("fixtures/upstream/DebugInfo/Generic/debug_value_list.ll");
 
 const DBG_RECORD_INVALID_1: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-1.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-1.ll");
 const DBG_RECORD_INVALID_2: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-2.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-2.ll");
 const DBG_RECORD_INVALID_3: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-3.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-3.ll");
 const DBG_RECORD_INVALID_4: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-4.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-4.ll");
 const DBG_RECORD_INVALID_6: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-6.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-6.ll");
 const DBG_RECORD_INVALID_7: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-7.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-7.ll");
 const DBG_RECORD_INVALID_8: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-8.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-8.ll");
 
 /// Ports `test/Assembler/dbg-record-invalid-1.ll`: a `#dbg_value` record and a
 /// `llvm.dbg.value` call in one module, record first.
@@ -1437,7 +1437,7 @@ fn metadata_string_hex_escapes_print_uppercase() {
     // audit rule requires a `mirror` row over an upstream `.ll` to load a
     // checked-in copy. This is the same file `parser_corpus_manifest.txt`
     // drives at `status=pass`; `!39` and `!40` are the two `source:` nodes.
-    const FIXTURE: &str = include_str!("fixtures/upstream/assembler-corpus/debug-info.ll");
+    const FIXTURE: &str = include_str!("fixtures/upstream/Assembler/debug-info.ll");
 
     let text = parse_render_reparse(FIXTURE);
     assert!(text.contains(r#"source: "int source() { }\0A""#), "{text}");
@@ -1508,7 +1508,7 @@ entry:
     );
 }
 /// Ports `test/DebugInfo/Generic/debug_value_list.ll`, byte-identical under
-/// `fixtures/upstream/debug-value-list/` — three `llvm.dbg.value` calls whose
+/// `fixtures/upstream/DebugInfo/Generic/` — three `llvm.dbg.value` calls whose
 /// first argument is `metadata !DIArgList(...)`.
 ///
 /// The construct this pins is `LLParser::parseMetadata`'s opening

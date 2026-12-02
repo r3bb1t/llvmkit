@@ -45,8 +45,9 @@ fn parse_and_print_preserving(module_name: &str, src: &[u8]) -> String {
 /// — `parseUseListOrderIndexes`'s `IsOrdered` accumulator.
 #[test]
 fn ordered_indexes_are_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_ordered.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_ordered.ll"
+    );
 
     assert_eq!(
         parse_err("indexes_ordered", FIXTURE),
@@ -62,8 +63,9 @@ fn ordered_indexes_are_rejected() {
 /// the indexes sum to 2 where `0 + 1 + 2` is 3.
 #[test]
 fn duplicated_indexes_are_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_duplicated.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_duplicated.ll"
+    );
 
     assert_eq!(
         parse_err("indexes_duplicated", FIXTURE),
@@ -76,8 +78,9 @@ fn duplicated_indexes_are_rejected() {
 /// is not below the vector's length.
 #[test]
 fn out_of_range_indexes_are_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_range.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_range.ll"
+    );
 
     assert_eq!(
         parse_err("indexes_range", FIXTURE),
@@ -94,8 +97,9 @@ fn out_of_range_indexes_are_rejected() {
 /// forward reference nothing ever defines or reads.
 #[test]
 fn directive_on_an_unused_global_is_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_global_missing.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_global_missing.ll"
+    );
 
     assert_eq!(parse_err("global_missing", FIXTURE), "value has no uses");
 }
@@ -105,8 +109,9 @@ fn directive_on_an_unused_global_is_rejected() {
 /// defined but never referenced.
 #[test]
 fn directive_on_a_defined_but_unused_global_is_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_empty.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_empty.ll"
+    );
 
     assert_eq!(parse_err("indexes_empty", FIXTURE), "value has no uses");
 }
@@ -117,7 +122,7 @@ fn directive_on_a_defined_but_unused_global_is_rejected() {
 #[test]
 fn directive_on_an_unused_local_name_is_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/uselistorder/invalid_uselistorder_function_missing_named.ll"
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_function_missing_named.ll"
     );
 
     assert_eq!(
@@ -131,7 +136,7 @@ fn directive_on_an_unused_local_name_is_rejected() {
 #[test]
 fn directive_on_an_unused_numbered_local_is_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/uselistorder/invalid_uselistorder_function_missing_numbered.ll"
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_function_missing_numbered.ll"
     );
 
     assert_eq!(
@@ -145,8 +150,9 @@ fn directive_on_an_unused_numbered_local_is_rejected() {
 /// `NumUses < 2` arm, distinct from the empty case above.
 #[test]
 fn directive_on_a_singly_used_value_is_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_one.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_one.ll"
+    );
 
     assert_eq!(parse_err("indexes_one", FIXTURE), "value only has one use");
 }
@@ -156,8 +162,9 @@ fn directive_on_a_singly_used_value_is_rejected() {
 /// message is the value's *actual* use count, not the vector's length.
 #[test]
 fn too_few_indexes_name_the_actual_use_count() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_toofew.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_toofew.ll"
+    );
 
     assert_eq!(
         parse_err("indexes_toofew", FIXTURE),
@@ -170,8 +177,9 @@ fn too_few_indexes_name_the_actual_use_count() {
 /// message reached from the other side.
 #[test]
 fn too_many_indexes_name_the_actual_use_count() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_indexes_toomany.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_indexes_toomany.ll"
+    );
 
     assert_eq!(
         parse_err("indexes_toomany", FIXTURE),
@@ -192,7 +200,7 @@ fn too_many_indexes_name_the_actual_use_count() {
 #[test]
 fn directive_operand_type_must_agree() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_type.ll");
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_type.ll");
 
     assert_eq!(
         parse_err("uselistorder_type", FIXTURE),
@@ -212,7 +220,7 @@ fn directive_operand_type_must_agree() {
 #[test]
 fn a_block_after_a_directive_is_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/uselistorder/invalid_uselistorder_function_between_blocks.ll"
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_function_between_blocks.ll"
     );
 
     assert_eq!(
@@ -230,8 +238,9 @@ fn a_block_after_a_directive_is_rejected() {
 /// `error: invalid function forward reference in uselistorder_bb`.
 #[test]
 fn uselistorder_bb_rejects_an_undefined_function() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_bb_missing_func.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_bb_missing_func.ll"
+    );
 
     assert_eq!(
         parse_err("bb_missing_func", FIXTURE),
@@ -247,8 +256,9 @@ fn uselistorder_bb_rejects_an_undefined_function() {
 /// unresolved case above.
 #[test]
 fn uselistorder_bb_rejects_a_non_function_global() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_bb_not_func.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_bb_not_func.ll"
+    );
 
     assert_eq!(
         parse_err("bb_not_func", FIXTURE),
@@ -260,8 +270,9 @@ fn uselistorder_bb_rejects_a_non_function_global() {
 /// CHECK line is `error: invalid declaration in uselistorder_bb`.
 #[test]
 fn uselistorder_bb_rejects_a_declaration() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_bb_missing_body.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_bb_missing_body.ll"
+    );
 
     assert_eq!(
         parse_err("bb_missing_body", FIXTURE),
@@ -274,8 +285,9 @@ fn uselistorder_bb_rejects_a_declaration() {
 /// is rejected on sight — the directive takes names only.
 #[test]
 fn uselistorder_bb_rejects_a_numeric_label() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_bb_numbered.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_bb_numbered.ll"
+    );
 
     assert_eq!(
         parse_err("bb_numbered", FIXTURE),
@@ -288,8 +300,9 @@ fn uselistorder_bb_rejects_a_numeric_label() {
 /// well-formed but the function's symbol table has nothing under it.
 #[test]
 fn uselistorder_bb_rejects_an_unknown_label() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_bb_missing_bb.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_bb_missing_bb.ll"
+    );
 
     assert_eq!(
         parse_err("bb_missing_bb", FIXTURE),
@@ -305,8 +318,9 @@ fn uselistorder_bb_rejects_an_unknown_label() {
 /// than by absence.
 #[test]
 fn uselistorder_bb_rejects_an_argument_named_as_a_label() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/invalid_uselistorder_bb_not_bb.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/uselistorder/invalid_uselistorder_bb_not_bb.ll"
+    );
 
     assert_eq!(
         parse_err("bb_not_bb", FIXTURE),
@@ -329,7 +343,8 @@ fn uselistorder_bb_rejects_an_argument_named_as_a_label() {
 /// its `orderModule` numbering all to match upstream at once.
 #[test]
 fn global_use_list_order_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/uselistorder/uselistorder_global.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/uselistorder_global.ll");
 
     // Not named after the fixture: `; ModuleID = '<name>'` is printed first,
     // and the `CHECK-NOT` below is a substring search.
@@ -361,7 +376,8 @@ fn global_use_list_order_round_trips() {
 /// blocked this fixture until `parse_constant_expr` became self-typing.
 #[test]
 fn the_upstream_uselistorder_fixture_parses_clean() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/uselistorder/uselistorder.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/uselistorder.ll");
 
     let mut module = Module::dynamic("uselistorder_full");
     Parser::new(FIXTURE, module.layout_token())
@@ -376,7 +392,8 @@ fn the_upstream_uselistorder_fixture_parses_clean() {
 /// functions and in globals.
 #[test]
 fn the_upstream_uselistorder_bb_fixture_parses_clean() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/uselistorder/uselistorder_bb.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/uselistorder_bb.ll");
 
     let mut module = Module::dynamic("uselistorder_bb");
     Parser::new(FIXTURE, module.layout_token())
@@ -395,7 +412,7 @@ fn the_upstream_uselistorder_bb_fixture_parses_clean() {
 #[test]
 fn function_operands_participate_in_the_use_list() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/function_operand_uselistorder.ll");
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/function_operand_uselistorder.ll");
 
     let mut module = Module::dynamic("function_operand_uselistorder");
     Parser::new(FIXTURE, module.layout_token())
@@ -416,7 +433,8 @@ fn function_operands_participate_in_the_use_list() {
 /// `opt -preserve-ll-uselistorder` on the `RUN` line instead.
 #[test]
 fn plain_display_emits_no_directives() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/uselistorder/uselistorder_global.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/uselistorder_global.ll");
 
     // Deliberately not named after the fixture: the module identifier is
     // printed as `; ModuleID = '<name>'`, so a name containing the word would
@@ -470,7 +488,7 @@ fn reprint_preserving(module_name: &str, printed: &str) -> String {
 #[test]
 fn function_operand_uses_survive_a_reversal_round_trip() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/uselistorder/function_operand_uselistorder.ll");
+        include_bytes!("fixtures/upstream/Assembler/uselistorder/function_operand_uselistorder.ll");
     const NAME: &str = "function_operand_round_trip";
 
     let mut module = Module::dynamic(NAME);
@@ -577,8 +595,7 @@ fn a_function_called_and_named_by_constants_orders_every_use() {
 /// derived, not run. No two uses here share a user.
 #[test]
 fn a_forward_referenced_constant_keeps_its_users_order() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/alias-use-list-order.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/alias-use-list-order.ll");
     const NAME: &str = "alias_use_list_order_round_trip";
 
     let mut module = Module::dynamic(NAME);

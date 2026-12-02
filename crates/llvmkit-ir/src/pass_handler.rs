@@ -3,20 +3,20 @@
 use core::{any::type_name, marker::PhantomData};
 use std::io::{self, Write};
 
-use crate::alias_analysis::{AAManager, AAResults};
-use crate::alias_analysis_evaluator::{evaluate_aliases, write_alias_queries};
-use crate::analysis::{
-    FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
-};
-use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
-use crate::iterated_dominance_frontier::ForwardIdfCalculator;
-use crate::memory_ssa::{MemorySsaAnalysis, MemorySsaRead};
+use crate::analysis::alias_analysis::{AAManager, AAResults};
+use crate::analysis::alias_analysis_evaluator::{evaluate_aliases, write_alias_queries};
+use crate::analysis::iterated_dominance_frontier::ForwardIdfCalculator;
+use crate::analysis::memory_ssa::{MemorySsaAnalysis, MemorySsaRead};
+use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
 use crate::pass_access::{ModAccess, MutatingFn};
 use crate::pass_context::{
     FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
 };
+use crate::pass_manager::analysis_manager::{
+    FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
+};
 use crate::pass_manager::{FunctionPass, ModulePass};
-use crate::pass_pipeline::{
+use crate::passes::pass_pipeline::{
     AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, PRINT_MEMORYSSA, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
 };
 use crate::{

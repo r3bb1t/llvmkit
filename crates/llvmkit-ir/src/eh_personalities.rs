@@ -11,13 +11,13 @@
 
 use std::collections::HashMap;
 
+use crate::analysis::value_tracking::pointer_analysis::strip_pointer_casts;
 use crate::capability::Capability;
 use crate::constant::ConstantData;
 use crate::function::FunctionValue;
 use crate::instruction::InstructionKindData;
 use crate::marker::Dyn;
 use crate::module::ModuleBrand;
-use crate::pointer_analysis::strip_pointer_casts;
 use crate::r#type::TypeSlot;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::BlockId;

@@ -9,7 +9,7 @@ use llvmkit_ir::{
 #[test]
 fn global_initializer_is_not_a_marker_use() {
     let module = parse_dynamic(include_str!(
-        "fixtures/upstream/assembler-corpus/2009-02-28-StripOpaqueName.ll"
+        "fixtures/upstream/Assembler/2009-02-28-StripOpaqueName.ll"
     ))
     .unwrap()
     .verify()

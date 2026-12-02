@@ -465,7 +465,7 @@ fn count_newlines_between(region: &str) -> usize {
 /// Some of what is unimplemented is live in the vendored corpus rather than
 /// hypothetical: `test/Assembler/block-labels.ll` carries `--match-full-lines`
 /// on its RUN line, and `-check-prefix` and `-DFILE=%s` appear on fixtures under
-/// `tests/fixtures/upstream/assembler-corpus/`. Those fixtures are driven by
+/// `tests/fixtures/upstream/Assembler/`. Those fixtures are driven by
 /// `parser_corpus.rs`'s manifest rather than by this harness, which is why they
 /// are not a defect today — and why lifting a needle out of one of them into a
 /// `check_directives` call would silently drop the option it depends on.

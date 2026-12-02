@@ -284,7 +284,7 @@ When porting, anchor the work on these files:
 | Slot numbering / mapping | `llvm/include/llvm/AsmParser/{SlotMapping,NumberedValues}.h`, `llvm/include/llvm/IR/ModuleSlotTracker.h` | `SlotTracker` lives **inside** `llvm/lib/IR/AsmWriter.cpp` (not exported) |
 | Optional source-location capture | `llvm/include/llvm/AsmParser/{AsmParserContext,FileLoc}.h` | `llvm/lib/AsmParser/AsmParserContext.cpp` |
 | Module summary index (`^N` entries) | `llvm/include/llvm/IR/ModuleSummaryIndex.h` | parsed by the summary members of `llvm/lib/AsmParser/LLParser.cpp`, printed by `AssemblyWriter::printModuleSummaryIndex` in `llvm/lib/IR/AsmWriter.cpp`. The **model** lives in `IR`, not in `AsmParser` — llvmkit follows: `crates/llvmkit-ir/src/module_summary_index.rs` |
-| Global value GUIDs | `llvm/include/llvm/Support/MD5.h`, `llvm/include/llvm/IR/GlobalValue.h` | `GlobalValue::getGUIDAssumingExternalLinkage` is `MD5Hash(getGlobalIdentifier(...))`; llvmkit ports MD5 into `crates/llvmkit-ir/src/md5.rs` because the index is keyed by it |
+| Global value GUIDs | `llvm/include/llvm/Support/MD5.h`, `llvm/include/llvm/IR/GlobalValue.h` | `GlobalValue::getGUIDAssumingExternalLinkage` is `MD5Hash(getGlobalIdentifier(...))`; llvmkit ports MD5 into `crates/llvmkit-ir/src/support/md5.rs` because the index is keyed by it |
 | Printer / `Module::print` / `Value::print` | `llvm/include/llvm/IR/AssemblyAnnotationWriter.h` | `llvm/lib/IR/AsmWriter.cpp` (~5.5k lines) |
 | Format-dispatch wrapper (sniffs bitcode magic, falls back to `.ll`) | `llvm/include/llvm/IRReader/IRReader.h` | `llvm/lib/IRReader/IRReader.cpp` |
 
@@ -321,6 +321,15 @@ If a translation unit genuinely benefits from a split, use the modern Rust
 2018 module form: `foo.rs` at the parent level **plus** a `foo/` directory
 containing private helper files — the parent `foo.rs` stays the canonical
 navigation entry-point.
+
+A crate's primary LLVM library maps to its `src/` root. Files from other
+upstream groups use subdirectories named for those groups. For example,
+`llvmkit-ir/src/analysis/memory_ssa.rs` follows
+`llvm/lib/Analysis/MemorySSA.cpp`, while `llvmkit-ir/src/asm_writer.rs`
+follows `llvm/lib/IR/AsmWriter.cpp`. Keep Rust-specific files in the crate
+and module that own the feature. Vendored fixtures in `tests/upstream/`
+or `tests/fixtures/upstream/` use the suite path under `llvm/test/`, and
+derived cases can use the original fixture's stem as a subdirectory.
 
 Current shape (abridged; files are listed when they are useful navigation
 anchors, not as an exhaustive inventory):
@@ -361,11 +370,10 @@ anchors, not as an exhaustive inventory):
     ├── llvmkit-tablegen/            # TableGen front end + intrinsic emitter
     │   ├── src/
     │   │   ├── lib.rs               # generate() / vendored_llvm_root()
-    │   │   ├── main.rs              # table_gen_main() — the standalone CLI driver
+    │   │   ├── utils/table_gen/basic/ # llvm/utils/TableGen/Basic emitters and binary entry point
     │   │   ├── tg_lexer.rs          # lib/TableGen lexer
     │   │   ├── tg_parser.rs         # lib/TableGen parser
-    │   │   ├── record.rs            # record values + the def/class evaluation engine
-    │   │   └── basic/               # utils/TableGen/Basic intrinsic emitter
+    │   │   └── record.rs            # record values + the def/class evaluation engine
     │   └── tablegen/llvm-22.1.4/    # vendored .td inputs (Intrinsics*, ValueTypes, SDNodeProperties)
     ├── llvmkit-ir/                  # IR data model
     │   ├── Cargo.toml
@@ -407,7 +415,7 @@ anchors, not as an exhaustive inventory):
     │   │   ├── function.rs          # FunctionValue<'ctx, R, B> + FunctionBuilder<'ctx, R, B>
     │   │   ├── function_signature.rs # FunctionParam(List) / FunctionReturn / CallArgs
     │   │   ├── marker.rs            # ReturnMarker + Dyn + Ptr (top-level)
-    │   │   ├── align.rs             # Align + MaybeAlign (Support/Alignment.h)
+    │   │   ├── support/alignment.rs # Align + MaybeAlign (Support/Alignment.h)
     │   │   ├── instruction.rs       # Instruction + InstructionView + Kind/TerminatorKind
     │   │   ├── instr_types.rs       # BinaryOpData / CastOpData / CastOpcode / ReturnOpData payloads
     │   │   ├── instructions.rs      # AddInst/SubInst/MulInst/BitCastInst/RetInst handles (one handle per opcode, casts included)
@@ -421,33 +429,22 @@ anchors, not as an exhaustive inventory):
     │   │   ├── asm_writer.rs        # AsmWriter.cpp — byte-identical printing
     │   │   ├── verifier.rs          # Verifier.cpp
     │   │   ├── cfg.rs               # predecessor/successor queries
-    │   │   ├── dominator_tree.rs    # recompute-on-demand dominance
-    │   │   ├── analysis.rs          # analysis managers + markers
+    │   │   ├── dominators.rs        # recompute-on-demand dominance (IR/Dominators.cpp)
+    │   │   ├── pass_manager/analysis_manager.rs # analysis managers and markers
     │   │   ├── pass_access.rs       # the capability rungs
     │   │   ├── pass_context.rs      # FnPatch / FnReshape / ModRewrite contexts
     │   │   ├── pass_manager.rs      # run_*_pass, tuple pipelines, Dyn containers
-    │   │   ├── pass_pipeline.rs     # textual pipeline parser (AST), names, recipe data
-    │   │   ├── matchers.rs          # PatternMatch.h-style combinators
+    │   │   ├── passes/pass_pipeline.rs # textual pipeline parser (AST), names, recipe data
+    │   │   ├── pattern_match.rs     # PatternMatch.h-style combinators
     │   │   │
-    │   │   │                        # --- numerics and analysis (see the ledger below) ---
-    │   │   ├── ap_int.rs            # APInt.h/.cpp
-    │   │   ├── ap_float.rs          # APFloat.h/.cpp — seven modeled semantics
+    │   │   ├── support/             # APInt, APFloat, KnownBits, KnownFPClass, and related utilities
+    │   │   ├── binary_format/       # DWARF constant vocabulary
+    │   │   ├── analysis/            # LLVM's alias, memory, and value analyses
+    │   │   │   └── value_tracking/  # private and public slices of ValueTracking.cpp
+    │   │   ├── transforms/utils/    # Local and InstructionWorklist, which use crate-private IR
     │   │   ├── data_layout.rs       # DataLayout.h/.cpp
     │   │   ├── constant_range.rs    # ConstantRange.h/.cpp
-    │   │   ├── constant_folding.rs  # Analysis/ConstantFolding.cpp
-    │   │   ├── intrinsics.rs        # intrinsic ids/signatures (generated from tablegen/)
-    │   │   ├── target_library_info.rs # TargetLibraryInfo.h
-    │   │   ├── known_bits.rs        # KnownBits.h/.cpp — complete, ledger asserts no gaps
-    │   │   ├── demanded_bits.rs     # DemandedBits.h/.cpp
-    │   │   ├── value_tracking.rs    # ValueTracking.cpp — computeKnownBits and the value predicates
-    │   │   ├── select_pattern.rs    # the SelectPatternResult vocabulary + matching
-    │   │   ├── pointer_analysis.rs  # getUnderlyingObjects, string info, object size
-    │   │   ├── speculation.rs       # isSafeToSpeculativelyExecute, poison/UB reachability
-    │   │   ├── assumptions.rs       # @llvm.assume + AssumptionCache/DomConditionCache
-    │   │   ├── implied_conditions.rs # isImpliedCondition and its dominating-branch form
-    │   │   ├── fp_class.rs          # FPClassTest + KnownFPClass lattice
-    │   │   ├── known_fp_class.rs    # computeKnownFPClass + its predicates
-    │   │   └── fp_predicate.rs      # fcmpImpliesClass / fcmpToClassTest
+    │   │   └── intrinsics.rs        # intrinsic ids/signatures (generated from tablegen/)
     │   ├── examples/                # the printed-IR ones are byte-locked by a test
     │   │   ├── build_add_function.rs # cargo run --example build_add_function
     │   │   ├── cpu_state_add.rs     # multi-fn / params / unnamed_addr / trunc demo
@@ -485,7 +482,6 @@ anchors, not as an exhaustive inventory):
         ├── src/
         │   ├── lib.rs
         │   ├── ll_lexer.rs          # LLLexer.h + LLLexer.cpp
-        │   ├── ll_lexer_tests.rs    # #[path]-included unit tests for the lexer
         │   ├── ll_parser.rs         # LLParser.h + LLParser.cpp
         │   ├── parser.rs            # Parser.h + Parser.cpp facade
         │   ├── asm_parser_context.rs # AsmParserContext.{h,cpp}
@@ -494,7 +490,7 @@ anchors, not as an exhaustive inventory):
         │   ├── numbered_values.rs   # NumberedValues.h
         │   ├── parse_error.rs       # parser diagnostics
         │   ├── ll_token.rs          # LLToken.h
-        │   └── ll_lexer/            # private lexer helpers
+        │   └── ll_lexer/            # private lexer helpers and unit tests
         ├── examples/
         │   ├── demo.ll
         │   ├── parser_demo.ll

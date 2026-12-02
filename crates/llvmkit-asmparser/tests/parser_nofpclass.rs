@@ -151,12 +151,10 @@ fn a_malformed_nofpclass_is_rejected() {
 /// The inputs are the vendored `split-file` parts, unmodified.
 #[test]
 fn the_nofpclass_paren_diagnostics_are_upstreams_exact_text_and_anchor() {
-    const ONLY_KEYWORD: &str = include_str!(
-        "fixtures/upstream/assembler-corpus/nofpclass-invalid/nofpclass_only_keyword.ll"
-    );
-    const TWO_NUMBERS: &str = include_str!(
-        "fixtures/upstream/assembler-corpus/nofpclass-invalid/nofpclass_two_numbers.ll"
-    );
+    const ONLY_KEYWORD: &str =
+        include_str!("fixtures/upstream/Assembler/nofpclass-invalid/nofpclass_only_keyword.ll");
+    const TWO_NUMBERS: &str =
+        include_str!("fixtures/upstream/Assembler/nofpclass-invalid/nofpclass_two_numbers.ll");
 
     for (source, message, token) in [
         (ONLY_KEYWORD, "expected '('", "%x) {"),

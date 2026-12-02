@@ -554,7 +554,7 @@ fn symbolic_address_spaces_resolve_through_the_data_layout() {
 #[test]
 fn symbolic_a_g_p_address_spaces_resolve_including_on_a_call() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/symbolic-addrspace/valid.ll");
+        include_bytes!("fixtures/upstream/Assembler/symbolic-addrspace/valid.ll");
 
     let text = parse_render("symbolic_a_g_p_address_spaces", FIXTURE);
     check_directives(
@@ -581,9 +581,8 @@ fn symbolic_a_g_p_address_spaces_resolve_including_on_a_call() {
 /// Its `CHECK` block is plain `CHECK:` throughout, like `valid.ll`'s.
 #[test]
 fn datalayout_named_address_spaces_resolve_to_their_numbers() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/assembler-corpus/symbolic-addrspace-datalayout/sym-to-num.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/symbolic-addrspace-datalayout/sym-to-num.ll");
 
     let text = parse_render("datalayout_named_address_spaces", FIXTURE);
     check_directives(
@@ -642,7 +641,7 @@ fn an_address_space_wider_than_24_bits_is_rejected() {
 fn a_constant_of_the_wrong_type_is_rejected() {
     let mut module = Module::dynamic("constant_type_mismatch");
     let err = Parser::new(
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/return_self_bad.ll"),
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/return_self_bad.ll"),
         module.layout_token(),
     )
     .expect("parse constructor")
@@ -665,7 +664,7 @@ fn a_constant_of_the_wrong_type_is_rejected() {
 fn an_invalid_constexpr_cast_opcode_is_rejected() {
     let mut module = Module::dynamic("invalid_cast4");
     let err = Parser::new(
-        include_bytes!("fixtures/upstream/invalid-cast/invalid_cast4.ll"),
+        include_bytes!("fixtures/upstream/Assembler/invalid-cast/invalid_cast4.ll"),
         module.layout_token(),
     )
     .expect("parse constructor")
@@ -690,9 +689,8 @@ fn an_invalid_constexpr_cast_opcode_is_rejected() {
 /// asserted once.
 #[test]
 fn a_ptrtoaddr_to_a_narrower_integer_parses_and_fails_verification() {
-    let container = include_str!(
-        "fixtures/upstream/assembler-corpus/split-file-containers/ptrtoaddr-invalid.ll"
-    );
+    let container =
+        include_str!("fixtures/upstream/Assembler/split-file-containers/ptrtoaddr-invalid.ll");
     let (_, part) = container
         .split_once(";--- dst_not_addr_size.ll")
         .expect("the container holds the part");

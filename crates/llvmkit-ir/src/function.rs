@@ -34,8 +34,6 @@ use core::marker::PhantomData;
 use super::AttrIndex;
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
-use super::align::MaybeAlign;
-use super::ap_float::ApFloatSemantics;
 use super::argument::Argument;
 use super::attributes::{AttrKind, Attribute, AttributeStorage, AttributeStored, StrBoolAttrKind};
 use super::basic_block::{BasicBlock, BasicBlockData};
@@ -45,7 +43,6 @@ use super::calling_conv::CallingConv;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::comdat::ComdatRef;
 use super::constant::{Constant, IsConstant};
-use super::denormal_mode::DenormalMode;
 use super::derived_types::FunctionType;
 use super::derived_types::{FloatType, IntType};
 use super::error::{BlockError, IrError, IrResult, ValueCategoryLabel};
@@ -73,6 +70,9 @@ use super::value_id::ViewIn;
 use super::value_id::{FunctionId, TypedFunctionId};
 use super::value_symbol_table::ValueSymbolTable;
 use crate::Branded;
+use crate::support::alignment::MaybeAlign;
+use crate::support::ap_float::ApFloatSemantics;
+use crate::support::floating_point_mode::DenormalMode;
 
 // --------------------------------------------------------------------------
 // Storage payload

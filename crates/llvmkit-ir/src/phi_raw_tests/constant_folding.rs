@@ -5,7 +5,7 @@
 //! `tests/constant_folding_analysis.rs`; dormant until wired into the crate's
 //! `#[cfg(test)]` tree.
 
-use crate::constant_folding::constant_fold_instruction;
+use crate::analysis::constant_folding::constant_fold_instruction;
 use crate::{DataLayout, Dyn, InstructionView, IntValue, IrBuilder, IrError, Linkage};
 
 /// llvmkit-specific subset of `ConstantFolding.cpp::ConstantFoldInstOperands`:

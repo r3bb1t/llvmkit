@@ -48,7 +48,7 @@ match call.classify_callee() {                // Callee { Direct(FunctionValue),
 **Package 2 — pattern matchers that return their bindings.** A partial match is `None`, never a half-filled out-param.
 
 ```rust
-use llvmkit_ir::matchers::*;
+use llvmkit_ir::pattern_match::*;
 
 // (x - y) & -1  →  binds (x, y) only on a full match:
 if let Some((x, y)) = m_add(m_one_use(m_sub(m_value(), m_value())), m_all_ones())
@@ -115,7 +115,7 @@ Decisions locked with user: all four packages; nested sub-enums (not flat, not r
 7. **Groupings.** `InstructionKind::as_binary_op(&self) -> Option<BinaryOp<'ctx,B>>` — one grouped view with `lhs()`, `rhs()`, `opcode() -> BinOpcode`, `is_commutative()`; generate impls inside the existing binop macro. `as_cmp(&self) -> Option<Cmp<'ctx,B>>` unifying ICmp/FCmp with a shared predicate view (reuse `cmp_predicate.rs`). Extend `OverflowingBinaryOperator` (`operator.rs`) to `ShlInst` (C++ parity: add/sub/mul/**shl**); add `PossiblyExactOperator` trait for `UDiv`/`SDiv`/`LShr`/`AShr` (`is_exact` already exists per-handle via the macro; the trait unifies it).
 8. **Fix the token gap:** `AtomicRMWInst::set_value_operand` (`instructions.rs`) gains a `&Module<B, Unverified>` parameter, restoring the "no mutation without a token" rule. Pinned by `tests/compile_fail/atomicrmw_set_value_requires_token.rs`.
 
-## Package 2 — Pattern DSL (`crates/llvmkit-ir/src/matchers.rs`, new)
+## Package 2 — Pattern DSL (`crates/llvmkit-ir/src/pattern_match.rs`, new)
 
 Combinators whose bindings are the return value:
 

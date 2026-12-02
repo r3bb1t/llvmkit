@@ -1,7 +1,7 @@
 //! Constant folding of DWARF expressions from IR/DIExpressionOptimizer.cpp.
 
-use super::dwarf::operation_encoding_string;
 use super::metadata::{DwarfExpressionOperand, expression_operand_size};
+use crate::binary_format::dwarf::operation_encoding_string;
 
 /// Opcodes consulted by the expression rewriters. Other encodings retain
 /// their original elements and pass through untouched.

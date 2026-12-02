@@ -25,6 +25,7 @@
 //!   [`IsValue`] / [`Typed`] / [`HasName`] / [`HasDebugLoc`] traits.
 
 use crate::Branded;
+use crate::analysis::value_tracking::pointer_analysis::global_value_or_self;
 use core::cell::RefCell;
 use core::iter::FusedIterator;
 use core::num::NonZeroUsize;
@@ -50,7 +51,6 @@ use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
 use super::addr_space::{AddrSpace, Space, SpaceDyn};
-use super::ap_int::ApInt;
 use super::array_len::{ArrLen, ArrLenDyn, ArrayLen};
 use super::constants::ConstantIntValue;
 use super::element::{ElemDyn, StaticVecElem, VecElem};
@@ -64,6 +64,7 @@ use super::int_width::{IntDyn, IntWidth, Width};
 use super::marker::Dyn;
 use super::metadata::MetadataSlot;
 use super::vec_len::{Len, LenDyn, VecLen};
+use crate::support::ap_int::ApInt;
 
 // --------------------------------------------------------------------------
 // ValueSlot
@@ -804,7 +805,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// Resolve a constant global reference to the global it names.
     /// Other values are returned unchanged.
     pub fn resolve_global_reference(self) -> Self {
-        super::pointer_analysis::global_value_or_self(self)
+        global_value_or_self(self)
     }
 
     /// Snapshot the instruction views that use this value, at this value's

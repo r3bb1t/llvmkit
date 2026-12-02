@@ -1174,5 +1174,4 @@ fn is_label_tail(src: &[u8], mut pos: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "ll_lexer_tests.rs"]
 mod tests;

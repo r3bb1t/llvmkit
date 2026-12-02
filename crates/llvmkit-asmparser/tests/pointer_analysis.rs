@@ -14,7 +14,7 @@
 //!   so the `CHECK` line is the oracle.
 
 use llvmkit_asmparser::parser;
-use llvmkit_ir::constant_folding::constant_fold_instruction;
+use llvmkit_ir::analysis::constant_folding::constant_fold_instruction;
 use llvmkit_ir::eh_personalities::{EhPersonality, classify_eh_personality};
 use llvmkit_ir::{
     BytewiseValue, DynBrand, GlobalValue, InstructionView, Module, Unverified, Value,

@@ -3609,7 +3609,7 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
 /// `Type *`s uniqued per `LLVMContext`.
 #[test]
 fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
-    use llvmkit_ir::constant_folding::constant_fold_call;
+    use llvmkit_ir::analysis::constant_folding::constant_fold_call;
     use llvmkit_ir::{
         ApInt, BinaryIntrinsic, BinaryOpcode, CmpPredicate, DataLayout, DenormalMode,
         FastMathFlags, FoldNonDeterminism, IntPredicate, LibFunc, Signedness, TargetLibraryInfo,

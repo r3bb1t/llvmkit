@@ -61,7 +61,7 @@ define i32 @bundle2(ptr %P) {
 /// keeps its labels in place after LLVM 22.1.4 `opt -passes=dce -S`.
 #[test]
 fn preserves_debug_labels_during_dead_code_elimination() -> IrResult<()> {
-    let module = optimized(include_str!("fixtures/debug-label-bitcode.ll"))?;
+    let module = optimized(include_str!("fixtures/Assembler/debug-label-bitcode.ll"))?;
     let output = module.to_string();
     for (name, line_number) in [("top", 4), ("done", 7)] {
         let block = format!("{name}:");
@@ -103,7 +103,9 @@ fn preserves_debug_labels_during_dead_code_elimination() -> IrResult<()> {
 /// The fixture has no upstream file counterpart.
 #[test]
 fn respects_explicit_allocation_contracts() -> IrResult<()> {
-    let module = optimized(include_str!("fixtures/allocation-contracts.ll"))?;
+    let module = optimized(include_str!(
+        "fixtures/Transforms/DCE/allocation-contracts.ll"
+    ))?;
     let function = module.function_dyn("allocation_contracts").unwrap();
     assert_eq!(
         opcodes(module.view(function).into()),
@@ -118,7 +120,7 @@ fn respects_explicit_allocation_contracts() -> IrResult<()> {
 /// The fixture has no upstream file counterpart.
 #[test]
 fn respects_constrained_fp_exception_behavior() -> IrResult<()> {
-    let module = optimized(include_str!("fixtures/constrained-calls.ll"))?;
+    let module = optimized(include_str!("fixtures/Transforms/DCE/constrained-calls.ll"))?;
     let function = module.function_dyn("constrained_calls").unwrap();
     assert_eq!(
         opcodes(module.view(function).into()),
@@ -133,7 +135,7 @@ fn respects_constrained_fp_exception_behavior() -> IrResult<()> {
 /// The fixture has no upstream file counterpart.
 #[test]
 fn optimizer_pipeline_skips_optional_passes_on_optnone() -> IrResult<()> {
-    let module = parse_dynamic(include_str!("fixtures/opt-none.ll"))
+    let module = parse_dynamic(include_str!("fixtures/Transforms/DCE/opt-none.ll"))
         .unwrap()
         .verify()?;
     let function = module.function_dyn("f").unwrap();

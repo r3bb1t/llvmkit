@@ -233,8 +233,7 @@ fn hex_double_literal_converts_to_float_context() {
 /// the digits itself, so it is `writeAPFloatInternal` a porter should grep for.
 #[test]
 fn hex_float_constants_print_uppercase() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/2002-04-07-InfConstant.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/2002-04-07-InfConstant.ll");
 
     let text = parse_and_render("hex_float_constants_print_uppercase", FIXTURE);
     assert!(
@@ -263,7 +262,7 @@ fn hex_float_constants_print_uppercase() {
 #[test]
 fn hex_float_constants_are_not_zero_padded_past_their_width() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/2002-04-07-HexFloatConstants.ll");
+        include_bytes!("fixtures/upstream/Assembler/2002-04-07-HexFloatConstants.ll");
 
     let text = parse_and_render(
         "hex_float_constants_are_not_zero_padded_past_their_width",

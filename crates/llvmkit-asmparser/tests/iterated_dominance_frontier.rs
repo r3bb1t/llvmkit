@@ -93,7 +93,7 @@ fn check_alloca_phi_blocks(source: &str, function_name: &str, expected: &[&str])
 #[test]
 fn alloca_liveness_prunes_dead_join() -> IrResult<()> {
     check_alloca_phi_blocks(
-        include_str!("fixtures/upstream/Mem2Reg/2003-10-05-DeadPHIInsertion.ll"),
+        include_str!("fixtures/upstream/Transforms/Mem2Reg/2003-10-05-DeadPHIInsertion.ll"),
         "test",
         &[],
     )
@@ -104,7 +104,7 @@ fn alloca_liveness_prunes_dead_join() -> IrResult<()> {
 #[test]
 fn alloca_liveness_reaches_the_join_with_an_uninitialized_path() -> IrResult<()> {
     check_alloca_phi_blocks(
-        include_str!("fixtures/upstream/Mem2Reg/UndefValuesMerge.ll"),
+        include_str!("fixtures/upstream/Transforms/Mem2Reg/UndefValuesMerge.ll"),
         "testfunc",
         &["Cont"],
     )
@@ -115,7 +115,7 @@ fn alloca_liveness_reaches_the_join_with_an_uninitialized_path() -> IrResult<()>
 /// and for the same loop with no store.
 #[test]
 fn alloca_liveness_carries_a_store_to_the_next_loop_iteration() -> IrResult<()> {
-    let source = include_str!("fixtures/upstream/Mem2Reg/pr24179.ll");
+    let source = include_str!("fixtures/upstream/Transforms/Mem2Reg/pr24179.ll");
     check_alloca_phi_blocks(source, "test1", &["loop"])?;
     check_alloca_phi_blocks(source, "test2", &[])
 }
@@ -125,9 +125,11 @@ fn alloca_liveness_carries_a_store_to_the_next_loop_iteration() -> IrResult<()> 
 /// the same function as the allocation.
 #[test]
 fn alloca_placement_rejects_another_function() -> IrResult<()> {
-    let module = parse_dynamic(include_str!("fixtures/upstream/Mem2Reg/pr24179.ll"))
-        .unwrap()
-        .verify()?;
+    let module = parse_dynamic(include_str!(
+        "fixtures/upstream/Transforms/Mem2Reg/pr24179.ll"
+    ))
+    .unwrap()
+    .verify()?;
     let first = module.function_dyn("test1").unwrap();
     let second = module.function_dyn("test2").unwrap();
     let check = |function: FunctionView<'_, DynBrand>,
@@ -172,7 +174,7 @@ fn liveness_prunes_dead_phi_placement() -> IrResult<()> {
     }
 
     let module = parse_dynamic(include_str!(
-        "fixtures/upstream/Mem2Reg/2003-10-05-DeadPHIInsertion.ll"
+        "fixtures/upstream/Transforms/Mem2Reg/2003-10-05-DeadPHIInsertion.ll"
     ))
     .unwrap()
     .verify()?;
@@ -211,7 +213,7 @@ fn liveness_keeps_a_phi_for_a_read_that_can_be_undef() -> IrResult<()> {
     }
 
     let module = parse_dynamic(include_str!(
-        "fixtures/upstream/Mem2Reg/UndefValuesMerge.ll"
+        "fixtures/upstream/Transforms/Mem2Reg/UndefValuesMerge.ll"
     ))
     .unwrap()
     .verify()?;

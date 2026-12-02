@@ -62,23 +62,27 @@ fn skip_value_numbers_invalid_is_rejected() {
 fn numbered_slots_may_not_go_backwards() {
     for (fixture, expected) in [
         (
-            include_bytes!("fixtures/upstream/skip-value-numbers/instr_smaller_id.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/instr_smaller_id.ll")
+                .as_slice(),
             "instruction expected to be numbered '%11' or greater",
         ),
         (
-            include_bytes!("fixtures/upstream/skip-value-numbers/arg_smaller_id.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/arg_smaller_id.ll")
+                .as_slice(),
             "argument expected to be numbered '%11' or greater",
         ),
         (
-            include_bytes!("fixtures/upstream/skip-value-numbers/block_smaller_id.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/block_smaller_id.ll")
+                .as_slice(),
             "label expected to be numbered '11' or greater",
         ),
         (
-            include_bytes!("fixtures/upstream/skip-value-numbers/global_smaller_id.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/global_smaller_id.ll")
+                .as_slice(),
             "global expected to be numbered '@11' or greater",
         ),
         (
-            include_bytes!("fixtures/upstream/skip-value-numbers/function_smaller_id.ll")
+            include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/function_smaller_id.ll")
                 .as_slice(),
             "function expected to be numbered '@11' or greater",
         ),
@@ -103,8 +107,10 @@ fn numbered_slots_may_not_go_backwards() {
 #[test]
 fn numbered_slots_may_skip_ahead() {
     for fixture in [
-        include_bytes!("fixtures/upstream/skip-value-numbers/instr_skip_ahead.ll").as_slice(),
-        include_bytes!("fixtures/upstream/skip-value-numbers/blocks_skip_ahead.ll").as_slice(),
+        include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/instr_skip_ahead.ll")
+            .as_slice(),
+        include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/blocks_skip_ahead.ll")
+            .as_slice(),
     ] {
         let mut module = Module::dynamic("skip_value_numbers");
         Parser::new(fixture, module.layout_token())
@@ -128,7 +134,7 @@ fn numbered_slots_may_skip_ahead() {
 fn invalid_numbered_var_reports_the_defining_type() {
     let mut module = Module::dynamic("invalid_numbered_var");
     let err = Parser::new(
-        include_bytes!("fixtures/upstream/invalid-numbered-var/invalid_numbered_var.ll"),
+        include_bytes!("fixtures/upstream/Assembler/invalid-numbered-var/invalid_numbered_var.ll"),
         module.layout_token(),
     )
     .expect("lexer primes")
@@ -242,7 +248,7 @@ fn unresolved_global_reference_is_rejected() {
 fn unnamed_global_forward_reference_resolves() {
     let mut module = Module::dynamic("unnamed_forward_ref");
     Parser::new(
-        include_bytes!("fixtures/upstream/unnamed-forward-ref/unnamed_forward_ref.ll"),
+        include_bytes!("fixtures/upstream/Assembler/unnamed-forward-ref/unnamed_forward_ref.ll"),
         module.layout_token(),
     )
     .expect("lexer primes")

@@ -28,9 +28,9 @@
 #![deny(missing_docs)]
 
 use crate::CrateOnly;
-use crate::analysis::{CfgAnalyses, FunctionAnalysisList, PreservedAnalyses};
 use crate::module::{Module, ModuleBrand, Unverified};
 use crate::pass_context::{FnReport, FunctionView};
+use crate::pass_manager::analysis_manager::{CfgAnalyses, FunctionAnalysisList, PreservedAnalyses};
 
 mod access_sealed {
     pub trait Sealed {}
@@ -273,7 +273,7 @@ mod tests {
         RewriteModule, StaysVerified, VerdictFold,
     };
     use crate::DominatorTreeAnalysis;
-    use crate::analysis::CfgAnalyses;
+    use crate::pass_manager::analysis_manager::CfgAnalyses;
 
     /// llvmkit-specific capability-lattice lock (no upstream analog: LLVM has no
     /// compile-time pass-capability/verdict distinction).

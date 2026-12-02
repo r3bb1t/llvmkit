@@ -32,7 +32,7 @@ use llvmkit_ir::pass_handler::{
 use llvmkit_ir::pass_manager::{
     DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation,
 };
-use llvmkit_ir::pass_pipeline::{
+use llvmkit_ir::passes::pass_pipeline::{
     AA_EVAL, DCE, DEBUGIFY, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION,
     NO_OP_MODULE, PRINT_MEMORYSSA, PassName, PassPipelineElement, REQUIRE_DOMTREE,
     VERIFY_MEMORYSSA, parse_pass_pipeline_text,

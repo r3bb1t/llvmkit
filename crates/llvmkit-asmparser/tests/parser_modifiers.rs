@@ -44,7 +44,8 @@ fn assert_check_lines(text: &str, check_lines: &[&str]) {
 /// `add nuw nsw` — exact `test/Assembler/flags.ll` spelling.
 #[test]
 fn nuw_nsw_add_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/nuw_nsw_add_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/nuw_nsw_add_round_trips.ll");
 
     let text = parse_fixture("nuw_nsw_add_round_trips", FIXTURE);
     assert_check_lines(&text, &["%z = add nuw nsw i64 %x, %y"]);
@@ -53,7 +54,8 @@ fn nuw_nsw_add_round_trips() {
 /// `sub nuw nsw` — exact `test/Assembler/flags.ll` spelling.
 #[test]
 fn nuw_nsw_sub_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/nuw_nsw_sub_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/nuw_nsw_sub_round_trips.ll");
 
     let text = parse_fixture("nuw_nsw_sub_round_trips", FIXTURE);
     assert_check_lines(&text, &["%z = sub nuw nsw i64 %x, %y"]);
@@ -64,7 +66,7 @@ fn nuw_nsw_sub_round_trips() {
 #[test]
 fn nsw_nuw_reversed_binops_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/nsw_nuw_reversed_binops_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/flags/nsw_nuw_reversed_binops_round_trips.ll");
 
     let text = parse_fixture("nsw_nuw_reversed_binops_round_trips", FIXTURE);
     assert_check_lines(
@@ -87,7 +89,8 @@ fn nsw_nuw_reversed_binops_round_trips() {
 /// revised.)
 #[test]
 fn nuw_nsw_trunc_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/nuw_nsw_trunc_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/nuw_nsw_trunc_round_trips.ll");
 
     let text = parse_fixture("nuw_nsw_trunc_round_trips", FIXTURE);
     assert_check_lines(&text, &["%res = trunc nuw nsw i64 %a to i32"]);
@@ -101,7 +104,7 @@ fn nuw_nsw_trunc_round_trips() {
 #[test]
 fn nsw_nuw_reversed_trunc_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/nsw_nuw_reversed_trunc_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/flags/nsw_nuw_reversed_trunc_round_trips.ll");
 
     let text = parse_fixture("nsw_nuw_reversed_trunc_round_trips", FIXTURE);
     assert_check_lines(&text, &["%res = trunc nuw nsw i64 %a to i32"]);
@@ -112,8 +115,9 @@ fn nsw_nuw_reversed_trunc_round_trips() {
 /// print canonically as `nuw nsw`.
 #[test]
 fn nsw_nuw_reversed_constexpr_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/nsw_nuw_reversed_constexpr_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/flags/nsw_nuw_reversed_constexpr_round_trips.ll"
+    );
 
     let text = parse_fixture("nsw_nuw_reversed_constexpr_round_trips", FIXTURE);
     assert_check_lines(
@@ -128,7 +132,8 @@ fn nsw_nuw_reversed_constexpr_round_trips() {
 /// `udiv exact` — exact `test/Assembler/flags.ll` spelling.
 #[test]
 fn exact_udiv_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/exact_udiv_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/exact_udiv_round_trips.ll");
 
     let text = parse_fixture("exact_udiv_round_trips", FIXTURE);
     assert_check_lines(&text, &["%z = udiv exact i64 %x, %y"]);
@@ -140,7 +145,7 @@ fn exact_udiv_round_trips() {
 #[test]
 fn fmf_fadd_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/fast-math-flags/fmf_fadd_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/fast-math-flags/fmf_fadd_round_trips.ll");
 
     let text = parse_fixture("fmf_fadd_round_trips", FIXTURE);
     assert_check_lines(&text, &["  %a = fadd nnan ninf float %x, %y"]);
@@ -150,7 +155,7 @@ fn fmf_fadd_round_trips() {
 #[test]
 fn fmf_fneg_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/fast-math-flags/fmf_fneg_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/fast-math-flags/fmf_fneg_round_trips.ll");
 
     let text = parse_fixture("fmf_fneg_round_trips", FIXTURE);
     assert_check_lines(&text, &["  %f = fneg nnan float %x"]);
@@ -162,7 +167,7 @@ fn fmf_fneg_round_trips() {
 #[test]
 fn alloca_align_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/align-inst/alloca_align_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/align-inst/alloca_align_round_trips.ll");
 
     let text = parse_fixture("alloca_align_round_trips", FIXTURE);
     assert_check_lines(&text, &["  %p = alloca i1, align 4294967296"]);
@@ -171,7 +176,8 @@ fn alloca_align_round_trips() {
 /// load with align — mirrors the constructive alignment acceptance in `test/Assembler/align-inst.ll`.
 #[test]
 fn load_align_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/align-inst/load_align_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/align-inst/load_align_round_trips.ll");
 
     let text = parse_fixture("load_align_round_trips", FIXTURE);
     assert_check_lines(&text, &["  %1 = load i1, ptr %p, align 4294967296"]);
@@ -183,7 +189,7 @@ fn load_align_round_trips() {
 #[test]
 fn gep_inbounds_nuw_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/gep_inbounds_nuw_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/flags/gep_inbounds_nuw_round_trips.ll");
 
     let text = parse_fixture("gep_inbounds_nuw_round_trips", FIXTURE);
     assert_check_lines(
@@ -197,7 +203,8 @@ fn gep_inbounds_nuw_round_trips() {
 /// printer emits IR the parser cannot read back.
 #[test]
 fn gep_nusw_nuw_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/gep_nusw_nuw_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/gep_nusw_nuw_round_trips.ll");
 
     let text = parse_fixture("gep_nusw_nuw_round_trips", FIXTURE);
     assert_check_lines(
@@ -215,7 +222,7 @@ fn gep_nusw_nuw_round_trips() {
 #[test]
 fn gep_nusw_nuw_vec_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/gep_nusw_nuw_vec_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/flags/gep_nusw_nuw_vec_round_trips.ll");
 
     let text = parse_fixture("gep_nusw_nuw_vec_round_trips", FIXTURE);
     assert_check_lines(
@@ -230,7 +237,7 @@ fn gep_nusw_nuw_vec_round_trips() {
 #[test]
 fn gep_reversed_flag_order_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/gep_reversed_flag_order_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/flags/gep_reversed_flag_order_round_trips.ll");
 
     let text = parse_fixture("gep_reversed_flag_order_round_trips", FIXTURE);
     assert_check_lines(
@@ -244,7 +251,8 @@ fn gep_reversed_flag_order_round_trips() {
 /// `icmp samesign ult` — exact `test/Assembler/flags.ll` spelling.
 #[test]
 fn samesign_icmp_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/samesign_icmp_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/samesign_icmp_round_trips.ll");
 
     let text = parse_fixture("samesign_icmp_round_trips", FIXTURE);
     assert_check_lines(&text, &["%res = icmp samesign ult i32 %a, %b"]);
@@ -255,7 +263,8 @@ fn samesign_icmp_round_trips() {
 /// `or disjoint` — exact `test/Assembler/flags.ll` spelling.
 #[test]
 fn disjoint_or_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/disjoint_or_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/disjoint_or_round_trips.ll");
 
     let text = parse_fixture("disjoint_or_round_trips", FIXTURE);
     assert_check_lines(&text, &["%res = or disjoint i64 %a, %b"]);
@@ -294,37 +303,49 @@ fn memory_attribute_round_trips() {
 fn memory_attribute_errors_match_upstream_text() {
     for (fixture, expected) in [
         (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/missing_args.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/memory-attribute-errors/missing_args.ll")
+                .as_slice(),
             "expected '('",
         ),
         (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/empty.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/memory-attribute-errors/empty/empty.ll")
+                .as_slice(),
             "expected memory location (argmem, inaccessiblemem, errnomem) or access kind (none, read, write, readwrite)",
         ),
         (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/unterminated.ll").as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/memory-attribute-errors/unterminated/unterminated.ll"
+            )
+            .as_slice(),
             "unterminated memory attribute",
         ),
         (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/missing_colon.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/memory-attribute-errors/missing_colon.ll")
+                .as_slice(),
             "expected ':' after location",
         ),
         (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/default_after_loc.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/memory-attribute-errors/default_after_loc.ll"
+            )
+            .as_slice(),
             "default access kind must be specified first",
         ),
         (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/invalid_kind.ll").as_slice(),
-            "expected memory location (argmem, inaccessiblemem, errnomem) or access kind (none, read, write, readwrite)",
-        ),
-        (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/other.ll").as_slice(),
-            "expected memory location (argmem, inaccessiblemem, errnomem) or access kind (none, read, write, readwrite)",
-        ),
-        (
-            include_bytes!("fixtures/upstream/memory-attribute-errors/invalid_access_kind.ll")
+            include_bytes!("fixtures/upstream/Assembler/memory-attribute-errors/invalid_kind.ll")
                 .as_slice(),
+            "expected memory location (argmem, inaccessiblemem, errnomem) or access kind (none, read, write, readwrite)",
+        ),
+        (
+            include_bytes!("fixtures/upstream/Assembler/memory-attribute-errors/other/other.ll")
+                .as_slice(),
+            "expected memory location (argmem, inaccessiblemem, errnomem) or access kind (none, read, write, readwrite)",
+        ),
+        (
+            include_bytes!(
+                "fixtures/upstream/Assembler/memory-attribute-errors/invalid_access_kind.ll"
+            )
+            .as_slice(),
             "expected access kind (none, read, write, readwrite)",
         ),
     ] {

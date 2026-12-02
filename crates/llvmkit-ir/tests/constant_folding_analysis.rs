@@ -3,7 +3,7 @@
 //! llvmkit-specific harnesses backed by `llvm/lib/Analysis/ConstantFolding.cpp`
 //! and libcall availability behavior.
 
-use llvmkit_ir::constant_folding::{
+use llvmkit_ir::analysis::constant_folding::{
     can_constant_fold_call_to, constant_fold_call, constant_fold_cast_operand,
     constant_fold_instruction, constant_fold_load_from_const_ptr, flush_fp_constant,
 };

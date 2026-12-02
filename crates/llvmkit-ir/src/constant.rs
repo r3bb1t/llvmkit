@@ -40,10 +40,10 @@ use super::int_width::{IntDyn, IntoConstantInt};
 use super::module::ModuleBrand;
 use super::value::ValueKindData;
 use crate::Branded;
-use crate::ap_int::ApInt;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::instr_types::{BinaryOpcode, CastOpcode};
 use crate::module::{Module, ModuleRef, Unverified};
+use crate::support::ap_int::ApInt;
 use crate::r#type::{Type, TypeData, TypeKind, TypeSlot, TypeSlotAccess};
 use crate::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueSlot, ValueSlotAccess, sealed,

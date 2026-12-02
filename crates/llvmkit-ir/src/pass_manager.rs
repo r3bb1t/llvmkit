@@ -95,11 +95,8 @@
 
 #![deny(missing_docs)]
 
-use crate::analysis::{
-    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, FunctionAnalysisList,
-    FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy, ModuleAnalysisList,
-    ModuleAnalysisManager, PreservedAnalyses,
-};
+pub mod analysis_manager;
+
 use crate::attributes::AttrKind;
 use crate::capability::ModuleState;
 use crate::marker::Dyn;
@@ -109,7 +106,12 @@ use crate::pass_access::{
     RewriteModule, StaysVerified, VerdictFold,
 };
 use crate::pass_context::{FnCx, FnReport, FunctionView, IntoFunctionId, ModCx, ModReport};
-use crate::pass_pipeline::{MAX_COMPOSED_PASS_PIPELINE_NESTING, PipelineNestingBound};
+use crate::pass_manager::analysis_manager::{
+    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, FunctionAnalysisList,
+    FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy, ModuleAnalysisList,
+    ModuleAnalysisManager, PreservedAnalyses,
+};
+use crate::passes::pass_pipeline::{MAX_COMPOSED_PASS_PIPELINE_NESTING, PipelineNestingBound};
 use crate::value_id::FunctionId;
 use crate::{CrateOnly, IrError, IrResult};
 
@@ -1515,12 +1517,12 @@ mod erased {
         ProvidesToken, VerdictCarry,
     };
     use crate::IrResult;
-    use crate::analysis::{
+    use crate::module::{Module, ModuleBrand, ModuleView, Unverified};
+    use crate::pass_context::FunctionView;
+    use crate::pass_manager::analysis_manager::{
         FunctionAnalysisList, FunctionAnalysisManager, ModuleAnalysisList, ModuleAnalysisManager,
         PreservedAnalyses,
     };
-    use crate::module::{Module, ModuleBrand, ModuleView, Unverified};
-    use crate::pass_context::FunctionView;
 
     /// Object-safe erasure of a [`FunctionPass`] — the boxing seam for the runtime
     /// `Dyn…` function pipelines.

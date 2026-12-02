@@ -6,7 +6,7 @@ use std::any::type_name;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use llvmkit_ir::analysis::{
+use llvmkit_ir::pass_manager::analysis_manager::{
     AnalysisKeyId, AnalysisSetKeyId, FunctionAnalysisInvalidator,
     FunctionAnalysisManagerModuleProxy, ModuleAnalysisInvalidator,
 };

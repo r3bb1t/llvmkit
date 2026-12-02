@@ -1,7 +1,7 @@
 //! Pattern-match DSL coverage — patterns transliterated from real
 //! InstCombine folds (`orig_cpp/.../lib/Transforms/InstCombine`).
 
-use llvmkit_ir::matchers::*;
+use llvmkit_ir::pattern_match::*;
 use llvmkit_ir::{
     Dyn, IntDyn, IntValue, IrBuilder, IrError, Linkage, PhiKind, PointerValue, Value, module_new,
 };

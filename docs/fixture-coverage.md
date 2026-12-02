@@ -252,7 +252,7 @@ These came out of the measurement and are recorded here rather than buried:
    `ForcePrintAddressSpace`. Fixed here. Without it a module carrying `target
    datalayout = "P2"` printed IR that re-parsed into a different address space —
    caught by the new round-trip law on an *existing* corpus fixture,
-   `upstream/blockaddress-addrspace/return_self_good.ll`.
+   `upstream/Bitcode/blockaddress-addrspace/return_self_good.ll`.
 4. **`DISubrange`'s `count` has no range check, so a reused id is what
    `invalid-disubrange-count-negative.ll` trips.** `LLParser::parseStandaloneMetadata`
    parses the node body first and checks the id for reuse after, and
@@ -279,7 +279,7 @@ These came out of the measurement and are recorded here rather than buried:
    container, and 29 split-file rows carry `loc=`. Derived at `7d0540c` over the
    vendored `test/Assembler`: the 59 is
    `grep -lE '<stdin>:(\[\[#?@LINE([+-][0-9]+)?\]\]|[0-9]+):[0-9]+' *.ll | xargs grep -L '^;--- ' | wc -l`;
-   the 29 is `grep -E '^upstream/assembler-corpus/[^ /]+/' <manifest> | grep -c 'loc='`.
+   the 29 is `grep -E '^upstream/Assembler/[^ /]+/' <manifest> | grep -c 'loc='`.
 6. **llvmkit's Verifier does not exempt unreachable blocks.**
    `Verifier::verifyDominatesUse` returns early on
    `!DT.isReachableFromEntry(...)`, which is the whole point of
@@ -302,7 +302,7 @@ These came out of the measurement and are recorded here rather than buried:
 
 ## A directory-name trap
 
-The new fixtures live in `tests/fixtures/upstream/assembler-corpus/`, not
+The new fixtures live in `tests/fixtures/upstream/Assembler/`, not
 `upstream/assembler/`. `tests/fixtures/upstream/Assembler/` already exists (it
 holds `2002-05-02-InvalidForwardRef.ll`, loaded by
 `parser_forward_refs.rs::upstream_forward_global_reference_fixture_parses`), and

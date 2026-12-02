@@ -16,7 +16,7 @@ help: the trait `From<FunctionView<'_, Left>>` is not implemented for `FunctionV
    = help: for that trait implementation, expected `FunctionValue<'_, _, Right, _>`, found `FunctionView<'_, Left>`
    = note: required for `FunctionView<'_, Left>` to implement `Into<FunctionView<'_, Right>>`
 note: required by a bound in `FunctionAnalysisManager::<'ctx, B>::result`
-  --> src/analysis.rs
+  --> src/pass_manager/analysis_manager.rs
    |
    |     pub fn result<'r, 'v, A, F>(&'r mut self, function: F) -> IrResult<&'r A::Result>
    |            ------ required by a bound in this associated function

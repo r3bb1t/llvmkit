@@ -37,7 +37,7 @@ use crate::error::RenderedType;
 use crate::error::{IrError, IrResult};
 use crate::llvm_context::Context;
 use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef, ModuleView};
-use crate::type_size::TypeSize;
+use crate::support::type_size::TypeSize;
 
 /// Minimum legal integer width. Mirrors `IntegerType::MIN_INT_BITS`
 /// (`DerivedTypes.h`).

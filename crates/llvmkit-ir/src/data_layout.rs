@@ -31,18 +31,18 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::addr_space::AddressSpace;
-use crate::align::{Align, MaybeAlign};
 use crate::capability::Capability;
 use crate::derived_types::{SizedType, StructType};
 use crate::error::{DataLayoutError, IrResult};
 use crate::module::{ModuleBrand, ModuleCore, ModuleId};
 use crate::slot_hash::SlotMap;
 use crate::struct_body_state::StructBodyState;
+use crate::support::alignment::{Align, MaybeAlign};
+use crate::support::type_size::TypeSize;
 use crate::r#type::{
     MAX_INT_BITS, Type, TypeData, TypeSlot, TypeSlotAccess, is_scalable, is_sized,
 };
 use crate::type_components::lanes;
-use crate::type_size::TypeSize;
 
 // --------------------------------------------------------------------------
 // Sub-records

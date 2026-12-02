@@ -21,8 +21,6 @@
 
 use super::DebugLoc;
 use super::addr_space::{AddrSpace, SpaceDyn};
-use super::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
-use super::ap_int::ApInt;
 use super::array_len::ArrayLen;
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
@@ -55,6 +53,8 @@ use super::instruction::{rewrite_debug_record_value, rewrite_operand_cells};
 use super::instructions::cast_is_valid;
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{DynBrand, Module, ModuleBrand, ModuleCore, ModuleRef, Unverified};
+use crate::support::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
+use crate::support::ap_int::ApInt;
 // `Type::getScalarType` / `isIntOrIntVectorTy` / `isPtrOrPtrVectorTy` are
 // ported once, at the slot layer, in `type.rs`; these three names are imports,
 // not local definitions.
@@ -62,13 +62,13 @@ use super::r#type::{
     ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess, is_int_or_int_vector,
     is_ptr_or_ptr_vector, scalar_type_slot,
 };
-use super::type_size::TypeSize;
 use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData, ValueSlot,
     ValueSlotAccess, ValueUse, sealed,
 };
 use super::vec_len::VecLen;
 use crate::Branded;
+use crate::support::type_size::TypeSize;
 use core::convert::Infallible;
 use core::fmt;
 use core::marker::PhantomData;

@@ -4,7 +4,6 @@ use super::asm_writer::block_slot_label;
 use super::basic_block::require_no_block_parameters;
 use super::capability::ReadOnly;
 use super::cfg::FunctionCfg;
-use super::dominator_tree::DominatorTree;
 use super::error::{BlockError, IrError, IrResult, PhiInsertionError};
 use super::instruction::{InstructionKindData, InstructionView};
 use super::ir_builder::IrBuilder;
@@ -18,6 +17,7 @@ use super::r#type::{Type, TypeSlot, TypeSlotAccess};
 use super::value::{ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::{BlockId, ValueId, ViewIn};
 use crate::Branded;
+use crate::dominators::DominatorTree;
 
 /// A zero-based declaration index within a single phi insertion batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

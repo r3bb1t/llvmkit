@@ -46,9 +46,7 @@ use crate::CrateOnly;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
-use super::align::{Align, MaybeAlign};
 use super::array_len::ArrayLen;
-use super::atomic_ordering::AtomicOrdering;
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{
     BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel, block_parameter_phis,
@@ -139,6 +137,8 @@ use super::value_id::{
     PointerValueId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
 };
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
+use crate::support::alignment::{Align, MaybeAlign};
+use crate::support::atomic_ordering::AtomicOrdering;
 
 /// What a `ptrtoaddr` source type says about the result: the address space
 /// whose index width the result takes, and the lane count when the source is

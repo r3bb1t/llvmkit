@@ -12,7 +12,8 @@
 //! constant operand.
 
 use llvmkit_asmparser::parser;
-use llvmkit_ir::{DataLayout, DynBrand, InstructionView, Module, Unverified, constant_folding};
+use llvmkit_ir::analysis::constant_folding;
+use llvmkit_ir::{DataLayout, DynBrand, InstructionView, Module, Unverified};
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {
     match parser::parse_dynamic(source) {

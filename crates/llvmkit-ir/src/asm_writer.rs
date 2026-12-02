@@ -23,7 +23,6 @@ use core::fmt::Write as _;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::atomic_ordering::AtomicOrdering;
 use super::attributes::{AttrKind, AttributeStorage, AttributeStored};
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
@@ -74,6 +73,7 @@ use super::r#type::{StructBody, Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::{BlockId, ValueId};
 use super::{ApInt, AttrIndex, Signedness};
+use crate::support::atomic_ordering::AtomicOrdering;
 
 /// What `AsmWriter.cpp` prints where a value has no slot: `Out << "<badref>"`.
 ///

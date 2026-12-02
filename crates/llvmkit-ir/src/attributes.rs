@@ -28,9 +28,9 @@ use super::ApInt;
 use super::capability::{Capability, ReadOnly};
 use super::constant_range::ConstantRange;
 use super::constant_range_list::ConstantRangeList;
-use super::fp_class::FpClassTest;
 use super::module::ModuleBrand;
 use super::r#type::{Type, TypeKind, TypeSlot, TypeSlotAccess};
+use crate::support::known_fp_class::FpClassTest;
 
 /// Whether an operation references memory, modifies memory, both, or neither.
 /// Mirrors `llvm::ModRefInfo` in `llvm/include/llvm/Support/ModRef.h`.

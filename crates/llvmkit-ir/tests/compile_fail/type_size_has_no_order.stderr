@@ -7,7 +7,7 @@ error[E0369]: binary operation `<` cannot be applied to type `TypeSize`
    |             TypeSize
    |
 note: `TypeSize` does not implement `PartialOrd`
-  --> src/type_size.rs
+  --> src/support/type_size.rs
    |
    | pub struct TypeSize {
    | ^^^^^^^^^^^^^^^^^^^ `TypeSize` is defined in another crate

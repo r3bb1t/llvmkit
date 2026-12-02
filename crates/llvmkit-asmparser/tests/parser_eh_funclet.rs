@@ -75,7 +75,7 @@ use support::{Check, check_directives};
 #[test]
 fn landingpad_round_trips() {
     const FIXTURE: &str =
-        include_str!("fixtures/upstream/compatibility/instructions_landingpad.ll");
+        include_str!("fixtures/upstream/Bitcode/compatibility/instructions_landingpad.ll");
 
     let (first, second) = parse_print_reparse(FIXTURE);
     // The function's own eleven CHECK lines, verbatim and in order.
@@ -234,7 +234,8 @@ pad_bb:
 /// assertion plus three explicit checks.
 #[test]
 fn catchswitch_handlers_and_unwind_forms() {
-    const FIXTURE: &str = include_str!("fixtures/upstream/compatibility/instructions_win_eh_1.ll");
+    const FIXTURE: &str =
+        include_str!("fixtures/upstream/Bitcode/compatibility/instructions_win_eh_1.ll");
 
     let (first, second) = parse_print_reparse(FIXTURE);
     // The function's own eight CHECK lines, verbatim and in order.
@@ -285,7 +286,8 @@ fn catchswitch_handlers_and_unwind_forms() {
 /// the round trip plus one explicit check, as in `@instructions.win_eh.1`.
 #[test]
 fn catchswitch_nested_funclets_and_catchret() {
-    const FIXTURE: &str = include_str!("fixtures/upstream/compatibility/instructions_win_eh_2.ll");
+    const FIXTURE: &str =
+        include_str!("fixtures/upstream/Bitcode/compatibility/instructions_win_eh_2.ll");
 
     let (first, second) = parse_print_reparse(FIXTURE);
     // The function's own nine CHECK lines, verbatim and in order.

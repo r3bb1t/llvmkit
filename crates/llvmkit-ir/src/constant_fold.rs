@@ -17,9 +17,6 @@
 
 use core::num::NonZeroU32;
 
-use super::align::Align;
-use super::ap_float::{ApFloatCmpResult, ApFloatSemantics, ApFloatSign, NanPayload};
-use super::ap_int::{ApInt, Signedness};
 use super::array_len::ArrLenDyn;
 use super::capability::Capability;
 use super::cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate};
@@ -48,13 +45,16 @@ use super::unnamed_addr::UnnamedAddr;
 use super::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::vec_len::LenDyn;
 use super::{Dyn, FunctionValue, GepConstantError, IrResult, RoundingMode};
+use crate::support::alignment::Align;
+use crate::support::ap_float::{ApFloatCmpResult, ApFloatSemantics, ApFloatSign, NanPayload};
+use crate::support::ap_int::{ApInt, Signedness};
 
 /// Dispatch an instruction to the target-independent pure-constant folds
 /// mirrored from `llvm/lib/IR/ConstantFold.cpp`.
 ///
 /// Callers get `Ok(None)` when an operand is non-constant or the opcode has no
 /// pure-constant fold. DataLayout / TLI analysis folds live in
-/// [`crate::constant_folding`].
+/// [`crate::analysis::constant_folding`].
 pub fn constant_fold_instruction<'ctx, B, C>(
     instruction: &InstructionView<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>>

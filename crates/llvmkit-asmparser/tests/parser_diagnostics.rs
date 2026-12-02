@@ -33,8 +33,9 @@ fn parse_err(module_name: &str, src: &[u8]) -> String {
 /// `error: unterminated comment` (`LLLexer::SkipCComment`).
 #[test]
 fn unterminated_block_comment_matches_upstream_text() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/invalid-c-style-comment/unterminated_block_comment.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/invalid-c-style-comment/unterminated_block_comment.ll"
+    );
 
     assert_eq!(
         parse_err("unterminated_block_comment", FIXTURE),
@@ -60,20 +61,26 @@ fn c_style_comment_fixtures_match_upstream_text() {
     for (name, fixture, expected) in [
         (
             "invalid-c-style-comment1",
-            include_bytes!("fixtures/upstream/invalid-c-style-comment/invalid-c-style-comment1.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/invalid-c-style-comment/invalid-c-style-comment1.ll"
+            )
+            .as_slice(),
             "redefinition of global '@B'",
         ),
         (
             "invalid-c-style-comment2",
-            include_bytes!("fixtures/upstream/invalid-c-style-comment/invalid-c-style-comment2.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/invalid-c-style-comment/invalid-c-style-comment2.ll"
+            )
+            .as_slice(),
             "expected top-level entity",
         ),
         (
             "invalid-c-style-comment3",
-            include_bytes!("fixtures/upstream/invalid-c-style-comment/invalid-c-style-comment3.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/invalid-c-style-comment/invalid-c-style-comment3.ll"
+            )
+            .as_slice(),
             "unterminated comment",
         ),
     ] {
@@ -88,7 +95,7 @@ fn c_style_comment_fixtures_match_upstream_text() {
 #[test]
 fn an_unknown_specialized_metadata_name_matches_upstream_text() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/invalid-specialized-mdnode/invalid-specialized-mdnode.ll"
+        "fixtures/upstream/Assembler/invalid-specialized-mdnode/invalid-specialized-mdnode.ll"
     );
 
     assert_eq!(
@@ -107,7 +114,8 @@ fn an_unknown_specialized_metadata_name_matches_upstream_text() {
 /// lexer failed on the malformed token itself.
 #[test]
 fn a_malformed_hex_apsint_matches_upstream_text() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/invalid-hexint/invalid-hexint.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/invalid-hexint/invalid-hexint.ll");
 
     assert_eq!(parse_err("invalid-hexint", FIXTURE), "expected value token");
 }
@@ -121,7 +129,7 @@ fn a_malformed_hex_apsint_matches_upstream_text() {
 #[test]
 fn integer_bitwidth_out_of_range_matches_upstream_text() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/invalid-inttype/bitwidth_out_of_range.ll");
+        include_bytes!("fixtures/upstream/Assembler/invalid-inttype/bitwidth_out_of_range.ll");
 
     assert_eq!(
         parse_err("bitwidth_out_of_range", FIXTURE),
@@ -133,8 +141,10 @@ fn integer_bitwidth_out_of_range_matches_upstream_text() {
 /// (`LLLexer::Lex0x`). Upstream spells the type lowercase in the message.
 #[test]
 fn hex_float_overflow_matches_upstream_text() {
-    const HALF: &[u8] = include_bytes!("fixtures/upstream/hex-float-overflow/half_overflow.ll");
-    const BFLOAT: &[u8] = include_bytes!("fixtures/upstream/hex-float-overflow/bfloat_overflow.ll");
+    const HALF: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/hex-float-overflow/half_overflow.ll");
+    const BFLOAT: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/hex-float-overflow/bfloat_overflow.ll");
 
     assert_eq!(
         parse_err("half_overflow", HALF),
@@ -155,7 +165,7 @@ fn hex_float_overflow_matches_upstream_text() {
 #[test]
 fn internal_hidden_alias_matches_upstream_text() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/internal-hidden/internal_hidden_alias.ll");
+        include_bytes!("fixtures/upstream/Assembler/internal-hidden/internal_hidden_alias.ll");
 
     assert_eq!(
         parse_err("internal_hidden_alias", FIXTURE),
@@ -187,8 +197,9 @@ fn ptrauth_builder_message_is_not_prefixed() {
 /// both clauses parsed in that order.
 #[test]
 fn dso_local_dllimport_mismatch_matches_upstream_text() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/dllimport-dsolocal/dso_local_dllimport_mismatch.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/dllimport-dsolocal/dso_local_dllimport_mismatch.ll"
+    );
 
     assert_eq!(
         parse_err("dso_local_dllimport_mismatch", FIXTURE),
@@ -205,7 +216,8 @@ fn dso_local_dllimport_mismatch_matches_upstream_text() {
 /// globals, which upstream accepts.
 #[test]
 fn unnamed_comdat_matches_upstream_text() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/unnamed-comdat/unnamed_comdat.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/unnamed-comdat/unnamed_comdat.ll");
 
     assert_eq!(
         parse_err("unnamed_comdat", FIXTURE),

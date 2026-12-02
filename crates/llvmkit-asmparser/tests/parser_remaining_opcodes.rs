@@ -31,8 +31,9 @@ fn assert_check_lines(text: &str, check_lines: &[&str]) {
 /// `bitcast` parser coverage from `test/Assembler/2006-12-09-Cast-To-Bool.ll`.
 #[test]
 fn bitcast_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/2006-12-09-Cast-To-Bool/bitcast_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/2006-12-09-Cast-To-Bool/bitcast_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["bitcast"]);
@@ -41,8 +42,9 @@ fn bitcast_round_trips() {
 /// `fptrunc double %src to float` from `test/Bitcode/conversionInstructions.3.2.ll`.
 #[test]
 fn fptrunc_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/conversionInstructions.3.2/fptrunc_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/conversionInstructions.3.2/fptrunc_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["%res1 = fptrunc double %src to float"]);
@@ -51,8 +53,9 @@ fn fptrunc_round_trips() {
 /// `fpext float %src to double` from `test/Bitcode/conversionInstructions.3.2.ll`.
 #[test]
 fn fpext_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/conversionInstructions.3.2/fpext_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/conversionInstructions.3.2/fpext_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["%res1 = fpext float %src to double"]);
@@ -63,8 +66,9 @@ fn fpext_round_trips() {
 /// `extractelement` parser coverage from `test/Bitcode/vectorInstructions.3.2.ll`.
 #[test]
 fn extractelement_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/vectorInstructions.3.2/extractelement_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/vectorInstructions.3.2/extractelement_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["%res1 = extractelement <2 x i8> %x1, i32 0"]);
@@ -73,8 +77,9 @@ fn extractelement_round_trips() {
 /// `insertelement` parser coverage from `test/Bitcode/vectorInstructions.3.2.ll`.
 #[test]
 fn insertelement_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/vectorInstructions.3.2/insertelement_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/vectorInstructions.3.2/insertelement_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["%res1 = insertelement <2 x i8> %x1, i8 0, i32 0"]);
@@ -83,8 +88,9 @@ fn insertelement_round_trips() {
 /// `shufflevector` parser coverage from `test/Bitcode/vectorInstructions.3.2.ll`.
 #[test]
 fn shufflevector_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/vectorInstructions.3.2/shufflevector_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/vectorInstructions.3.2/shufflevector_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(
@@ -119,8 +125,9 @@ entry:\n\
 /// llvmkit-specific opaque-pointer subset of `test/Assembler/insertextractvalue.ll`.
 #[test]
 fn extractvalue_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/insertextractvalue/extractvalue_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/insertextractvalue/extractvalue_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(
@@ -140,7 +147,7 @@ fn extractvalue_round_trips() {
 #[test]
 fn insertvalue_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/insertextractvalue/insertvalue_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/insertextractvalue/insertvalue_round_trips.ll");
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(
@@ -162,7 +169,7 @@ fn insertvalue_round_trips() {
 #[test]
 fn phi_int_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/zero-input-phi/phi_int_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/zero-input-phi/phi_int_round_trips.ll");
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(
@@ -181,8 +188,9 @@ fn phi_int_round_trips() {
 /// llvmkit-specific direct-call subset of `test/Bitcode/miscInstructions.3.2.ll`.
 #[test]
 fn call_function_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/miscInstructions.3.2/call_function_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/miscInstructions.3.2/call_function_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["%res1 = call i32 @test(i32 %x)"]);
@@ -191,7 +199,8 @@ fn call_function_round_trips() {
 /// llvmkit-specific named-result subset of `test/Bitcode/compatibility.ll`.
 #[test]
 fn freeze_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/compatibility/freeze_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Bitcode/compatibility/freeze_round_trips.ll");
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["freeze i32 %op1"]);
@@ -203,7 +212,7 @@ fn freeze_round_trips() {
 #[test]
 fn switch_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/2003-05-15-SwitchBug/switch_round_trips.ll");
+        include_bytes!("fixtures/upstream/Assembler/2003-05-15-SwitchBug/switch_round_trips.ll");
     // The entry block's `0:` label is not printed —
     // `AssemblyWriter::printBasicBlock` takes the slot-label branch only when
     // `!IsEntryBlock` — but the block keeps slot 0, which is what `dest`'s
@@ -227,8 +236,9 @@ dest:                                             ; preds = %0
 /// llvmkit-specific opaque-pointer subset of `test/Bitcode/terminatorInstructions.3.2.ll`.
 #[test]
 fn indirectbr_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/terminatorInstructions.3.2/indirectbr_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/terminatorInstructions.3.2/indirectbr_round_trips.ll"
+    );
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["indirectbr ptr %Addr, [label %bb1, label %bb2]"]);
@@ -239,7 +249,8 @@ fn indirectbr_round_trips() {
 /// `fence` syncscope/order cases from `test/Assembler/atomic.ll`.
 #[test]
 fn fence_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/atomic/fence_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/atomic/fence_round_trips.ll");
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(
@@ -271,7 +282,8 @@ fn fence_syncscope_system_round_trips() {
 /// `cmpxchg` opaque-pointer case from `test/Assembler/opaque-ptr.ll`.
 #[test]
 fn cmpxchg_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/opaque-ptr/cmpxchg_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/opaque-ptr/cmpxchg_round_trips.ll");
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(
@@ -342,7 +354,8 @@ fn verify_error(src: &[u8]) -> String {
 /// Forward-reference `atomicrmw` case from `test/Assembler/atomicrmw.ll`.
 #[test]
 fn atomicrmw_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/atomicrmw/atomicrmw_round_trips.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/atomicrmw/atomicrmw_round_trips.ll");
 
     let text = parse_fixture(FIXTURE);
     assert_check_lines(&text, &["@f", "atomicrmw"]);
@@ -357,7 +370,7 @@ fn atomicrmw_round_trips() {
 #[test]
 fn atomicrmw_fmaximum_fminimum_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/compatibility/atomicrmw_fmaximum_fminimum_round_trips.ll"
+        "fixtures/upstream/Bitcode/compatibility/atomicrmw_fmaximum_fminimum_round_trips.ll"
     );
 
     let text = parse_fixture(FIXTURE);

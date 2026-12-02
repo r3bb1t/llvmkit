@@ -29,6 +29,7 @@
 //! per concept, with the check at a single choke point, rather than a public
 //! type and a private twin that could drift apart.
 
+use crate::binary_format::dwarf;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
@@ -2058,13 +2059,13 @@ impl DiFlags {
     /// [`Self::ZERO`] for one the table does not carry. Callers reject a zero
     /// result, which is how `DIFlagZero` itself is refused upstream.
     pub fn flag(spelling: &str) -> Self {
-        Self(flag_bit(crate::dwarf::di_flag, spelling))
+        Self(flag_bit(dwarf::di_flag, spelling))
     }
 
     /// Mirrors `DINode::getFlagString`, whose empty `StringRef` is [`None`]
     /// here.
     pub fn flag_string(self) -> Option<&'static str> {
-        crate::dwarf::di_flag_string(self.0)
+        dwarf::di_flag_string(self.0)
     }
 
     /// Mirrors `DINode::splitFlags`: push each component onto `split` and
@@ -2075,7 +2076,7 @@ impl DiFlags {
     /// upstream's own comment for the first: emit `DIFlagPublic` and not
     /// `DIFlagPrivate | DIFlagProtected`.
     pub fn split_flags(mut self, split: &mut Vec<Self>) -> Self {
-        let bit = |name: &str| Self(flag_bit(crate::dwarf::di_flag, name));
+        let bit = |name: &str| Self(flag_bit(dwarf::di_flag, name));
         let accessibility = bit("DIFlagPrivate")
             .union(bit("DIFlagProtected"))
             .union(bit("DIFlagPublic"));
@@ -2113,7 +2114,7 @@ impl DiFlags {
         // `#define HANDLE_DI_FLAG(ID, NAME) if (DIFlags Bit = Flags & Flag##NAME)
         //  { SplitFlags.push_back(Bit); Flags &= ~Bit; }` over the whole `.def`,
         // in its order — which is this table's order.
-        for &(_, value) in crate::dwarf::DI_FLAGS {
+        for &(_, value) in dwarf::DI_FLAGS {
             let bit = self.0 & value;
             if bit != 0 {
                 split.push(Self(bit));
@@ -2157,12 +2158,12 @@ impl DispFlags {
     /// module asks about: `parseDISubprogram`'s `IsDefinition` guard reads the
     /// computed `SPFlags`, not the `isDefinition:` field.
     pub fn definition() -> Self {
-        Self(flag_bit(crate::dwarf::disp_flag, "DISPFlagDefinition"))
+        Self(flag_bit(dwarf::disp_flag, "DISPFlagDefinition"))
     }
 
     /// Mirrors `DISubprogram::getFlag`.
     pub fn flag(spelling: &str) -> Self {
-        Self(flag_bit(crate::dwarf::disp_flag, spelling))
+        Self(flag_bit(dwarf::disp_flag, spelling))
     }
 
     /// Mirrors `DISubprogram::getFlagString`. Its `case SPFlagVirtuality:
@@ -2170,7 +2171,7 @@ impl DispFlags {
     /// `HANDLE_DISP_FLAG` row carries — falls out of the table lookup as
     /// [`None`].
     pub fn flag_string(self) -> Option<&'static str> {
-        crate::dwarf::disp_flag_string(self.0)
+        dwarf::disp_flag_string(self.0)
     }
 
     /// Mirrors `DISubprogram::splitFlags`, which is the bare `HANDLE_DISP_FLAG`
@@ -2178,7 +2179,7 @@ impl DispFlags {
     /// virtuality and all its values are single-bit, so the right behaviour
     /// falls out with no special case.
     pub fn split_flags(mut self, split: &mut Vec<Self>) -> Self {
-        for &(_, value) in crate::dwarf::DISP_FLAGS {
+        for &(_, value) in dwarf::DISP_FLAGS {
             let bit = self.0 & value;
             if bit != 0 {
                 split.push(Self(bit));
@@ -2301,7 +2302,7 @@ impl<B: ModuleBrand> MetadataField<B> {
 /// filled by `LLParser::parseDIExpressionBody` (`LLParser.cpp`) through
 /// `dwarf::getOperationEncoding` / `getAttributeEncoding`. llvmkit keeps the
 /// **source spelling** instead, and recovers the encoding on demand through
-/// [`Self::element`]: [`crate::dwarf`] is a drift-locked transcription of
+/// [`Self::element`]: [`crate::binary_format::dwarf`] is a drift-locked transcription of
 /// `Dwarf.def`, so that mapping is total for every spelling the parser
 /// accepts — it rejects one the tables do not carry, exactly as upstream does.
 ///
@@ -2323,15 +2324,15 @@ impl DwarfExpressionOperand {
     /// `DIExpression::Elements`.
     ///
     /// `None` only for an [`Self::Operation`] spelling neither
-    /// [`crate::dwarf::operation_encoding`] nor
-    /// [`crate::dwarf::attribute_encoding`] carries — unreachable from the
+    /// [`dwarf::operation_encoding`] nor
+    /// [`dwarf::attribute_encoding`] carries — unreachable from the
     /// parser, which rejects such a spelling, and reachable only by building
     /// the node through the IR API.
     pub fn element(&self) -> Option<u64> {
         match self {
             Self::Literal(value) => Some(*value),
-            Self::Operation(name) => crate::dwarf::operation_encoding(name)
-                .or_else(|| crate::dwarf::attribute_encoding(name))
+            Self::Operation(name) => dwarf::operation_encoding(name)
+                .or_else(|| dwarf::attribute_encoding(name))
                 .map(u64::from),
         }
     }
@@ -2357,7 +2358,7 @@ pub fn expression_elements(operands: &[DwarfExpressionOperand]) -> Option<Vec<u6
 fn expression_operation_name(element: u64) -> Option<&'static str> {
     u32::try_from(element)
         .ok()
-        .and_then(crate::dwarf::operation_encoding_string)
+        .and_then(dwarf::operation_encoding_string)
 }
 
 /// `name` is `DW_OP_reg0` … `DW_OP_reg31` — upstream's

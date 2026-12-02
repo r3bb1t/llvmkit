@@ -11,7 +11,7 @@ use llvmkit_ir::{AnyTypeEnum, BrandError, IrError, Module, module_new};
 
 const MINIMAL: &str = include_str!("fixtures/facade_minimal.ll");
 const INCOMPLETE_IR_DECLARATIONS: &str =
-    include_str!("fixtures/upstream/incomplete-ir/declarations.ll");
+    include_str!("fixtures/upstream/Assembler/incomplete-ir/declarations.ll");
 
 /// Ports `unittests/AsmParser/AsmParserTest.cpp::TEST(AsmParserTest,
 /// ParseAssemblyString)` to the Rust facade.

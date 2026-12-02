@@ -5,10 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use llvmkit_ir::atomic_ordering::AtomicOrdering::NotAtomic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::instruction::{Classified::Inst, InstructionKind::Load};
 use llvmkit_ir::pass_handler::{BodyEditor, inspect_then_patch};
+use llvmkit_ir::support::atomic_ordering::AtomicOrdering::NotAtomic;
 use llvmkit_ir::{
     FunctionPass, InstructionView, IrError, IrResult, MemorySsaRead, MemoryVersion, ModuleBrand,
     PatchBody, ValueCategory, ValueId,
