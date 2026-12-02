@@ -2840,6 +2840,24 @@ impl<B: ModuleBrand> DebugVariableRecord<B> {
         self.debug_loc
     }
 
+    pub(super) fn set_location(
+        &mut self,
+        location: DebugMetadataOperand<B>,
+        expression: MetadataId<B>,
+    ) {
+        self.location = location;
+        self.expression = expression;
+    }
+
+    pub(super) fn set_address(
+        &mut self,
+        address: DebugMetadataOperand<B>,
+        expression: MetadataId<B>,
+    ) {
+        self.address_location = Some(address);
+        self.address_expression = Some(expression);
+    }
+
     fn into_stored(self, owner: ModuleId) -> IrResult<DebugVariableRecord<StoredBrand>> {
         Ok(DebugVariableRecord {
             kind: self.kind,

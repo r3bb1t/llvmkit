@@ -134,6 +134,8 @@ pub const DEFAULT_O1: PipelineName<ModulePipelineScope> = PipelineName::new("llv
 pub const INSTSIMPLIFY: PassName<FunctionPassScope> = PassName::new("instsimplify");
 /// Built-in function pass name: `dce`.
 pub const DCE: PassName<FunctionPassScope> = PassName::new("dce");
+/// Built-in module pass that synthesizes debug information.
+pub const DEBUGIFY: PassName<ModulePassScope> = PassName::new("debugify");
 /// Built-in function pass name for alias evaluation.
 pub const AA_EVAL: PassName<FunctionPassScope> = PassName::new("aa-eval");
 /// Built-in function pass name: `simplifycfg`.

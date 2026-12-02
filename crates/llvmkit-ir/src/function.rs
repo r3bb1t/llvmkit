@@ -53,7 +53,9 @@ use super::float_kind::FloatKind;
 use super::function_signature::{
     FunctionParamList, FunctionReturn, FunctionSignature, TypedFunctionValue,
 };
-use super::global_value::{DllStorageClass, Linkage, Visibility, is_implicit_dso_local};
+use super::global_value::{
+    DllStorageClass, GlobalValue, Linkage, Visibility, is_implicit_dso_local,
+};
 use super::int_width::IntWidth;
 use super::intrinsics::{IntrinsicDescriptor, IntrinsicFunctionData, IntrinsicId};
 use super::marker::{Dyn, ReturnMarker};
@@ -505,6 +507,27 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     #[inline]
     pub fn is_dso_local(self) -> bool {
         self.data().dso_local.get()
+    }
+
+    /// Whether this function has a body whose semantics cannot be replaced
+    /// with a differently optimized definition. Mirrors
+    /// `GlobalValue::hasExactDefinition` and `mayBeDerefined`.
+    pub fn has_exact_definition(self) -> bool {
+        self.entry_block().is_some()
+            && match self.linkage() {
+                Linkage::WeakOdr | Linkage::LinkOnceOdr | Linkage::AvailableExternally => false,
+                Linkage::WeakAny
+                | Linkage::LinkOnceAny
+                | Linkage::Common
+                | Linkage::ExternalWeak
+                | Linkage::External
+                | Linkage::Appending
+                | Linkage::Internal
+                | Linkage::Private => {
+                    !GlobalValue::Function(self.as_dyn()).is_interposable()
+                        && !self.has_fn_attribute(AttrKind::NoBuiltin)
+                }
+            }
     }
 
     /// Mirrors `GlobalValue::isImplicitDSOLocal`: a local linkage, or a

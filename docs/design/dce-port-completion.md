@@ -58,9 +58,10 @@ knowledge-retention, and NVVM paths remain part of the completion gate below.
    `ConstantFolding.cpp::isMathLibCallNoop`. Test retained calls alongside
    deletions, including strict FP and errno cases.
 2. **Preserve metadata before erasing.** Port `Local.cpp::salvageDebugInfo`,
-   including expression rewrites, repeated operands, assignment addresses,
-   and kill records. Distinguish debug-record references from ordinary uses
-   here and maintain their registered references when rewriting them. The
+   including repeated operands and variadic rewrites. Direct locations
+   already use expression rewrites, assignment addresses, and kill records
+   through `FnPatch::erase_trivially_dead`. Keep record registration intact
+   when extending this to `DIArgList`. The
    shared erase primitive already transfers records anchored to a removed
    instruction to its successor, following `DbgMarker::removeMarker`.
    An erase without a successor still needs trailing-marker support outside
@@ -77,8 +78,9 @@ knowledge-retention, and NVVM paths remain part of the completion gate below.
    ordering because it affects successive debug-expression rewrites. The pass
    runner should preserve the existing no-change report and the CFG on edits.
 4. **Run the upstream fixtures at their real entry points.** Use the exact
-   LLVM 22.1.4 `RUN` and `CHECK` expectations. Port `debugify` to run the
-   complete `basic.ll` pipeline.
+   LLVM 22.1.4 `RUN` and `CHECK` expectations. The default synthetic
+   `debugify` pass lets the original `basic.ll` pipeline run through the
+   textual entry point.
    Resolve the NVVM parser prerequisite before closing the port. The old
    overload spelling reaches `AutoUpgrade.cpp::upgradeIntrinsicFunction1`
    and `Intrinsics.cpp::Intrinsic::remangleIntrinsicFunction`, which derive

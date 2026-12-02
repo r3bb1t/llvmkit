@@ -2553,7 +2553,9 @@ deliberately deferred; each cites its upstream anchor.
 - **DCE library calls and retention** -- target-library inference for
   allocators, deallocators, and math calls remains to be ported from
   `Local.cpp::wouldInstructionBeTriviallyDead`. DCE still keeps definitions
-  referred to by debug records and has no optional knowledge-retention mode.
+  when salvaging their debug records requires a multi-operand rewrite.
+  Optional knowledge retention needs the assumption builder and its module
+  mutation capability.
   The [DCE completion plan](design/dce-port-completion.md) identifies the
   remaining parity checks.
 - **InstSimplify freeze folds** -- `simplifyFreezeInst`

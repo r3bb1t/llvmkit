@@ -5,8 +5,8 @@ use std::error::Error;
 use std::fs;
 use std::io::{self, Read, Write};
 
-use llvmkit_asmparser::parse_dynamic;
-use llvmkit_ir::{AAManager, Analyses};
+use llvmkit_asmparser::parse_into;
+use llvmkit_ir::{AAManager, Analyses, Module};
 use llvmkit_transforms::{AliasEvaluationOutput, parse_module_pass_pipeline_with_alias_output};
 
 enum Output {
@@ -63,14 +63,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("unsupported optimizer output: bitcode".into());
     }
 
-    let source = if let Some(path) = input_file {
-        fs::read_to_string(path)?
+    let name = input_file.as_deref().unwrap_or("<stdin>");
+    let source = if let Some(path) = &input_file {
+        fs::read(path)?
     } else {
-        let mut source = String::new();
-        io::stdin().read_to_string(&mut source)?;
+        let mut source = Vec::new();
+        io::stdin().read_to_end(&mut source)?;
         source
     };
-    let module = parse_dynamic(&source)?.verify()?;
+    let module = parse_into(Module::dynamic(name), source)?;
+    if module.source_filename().is_none() {
+        module.set_source_filename(name);
+    }
+    let module = module.verify()?;
     let mut analyses = Analyses::new();
     if basic_aa {
         // The modeled AAManager default installs the BasicAA provider.

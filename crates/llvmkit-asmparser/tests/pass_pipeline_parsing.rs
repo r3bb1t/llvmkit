@@ -343,7 +343,7 @@ fn the_registry_resolves_every_name_it_lists() {
     let module_names: Vec<&str> = RegisteredModulePass::all()
         .map(|pass| pass.name().as_str())
         .collect();
-    assert_eq!(module_names, ["no-op-module"]);
+    assert_eq!(module_names, ["debugify", "no-op-module"]);
     let function_names: Vec<&str> = RegisteredFunctionPass::all()
         .map(|pass| pass.name().as_str())
         .collect();

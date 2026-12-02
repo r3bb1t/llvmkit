@@ -78,6 +78,7 @@ use super::instruction::{
 };
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
+use super::local::{is_trivially_dead_after_debug_salvage, salvage_debug_info};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
 use super::pass_access::{
@@ -1029,6 +1030,24 @@ where
         inst.erase_from_parent_in(self.module);
         self.dirty.set(true);
         Ok(())
+    }
+
+    /// Erase an instruction after checking its liveness and salvaging its
+    /// direct debug-record references.
+    ///
+    /// Returns whether the instruction was erased.
+    pub fn erase_trivially_dead<C2: Capability>(
+        &self,
+        target: &NonTerminator<'m, B, C2>,
+    ) -> IrResult<bool> {
+        let id = self.admit_instruction(&target.as_view())?;
+        let instruction = InstructionView::from_parts(id, self.module.capability_ref());
+        if !is_trivially_dead_after_debug_salvage(&instruction) {
+            return Ok(false);
+        }
+        salvage_debug_info(self.module, &instruction)?;
+        self.erase(target)?;
+        Ok(true)
     }
 
     /// Early-increment walk over every non-terminator of the function body, in

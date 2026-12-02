@@ -1013,6 +1013,16 @@ where
     B: ModuleBrand,
     H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
 {
+    named_iterative_module(handler)
+}
+
+/// Adapt a module rewrite handler with a stable pass instrumentation name.
+pub fn named_iterative_module<B, H, Name>(handler: H) -> ScopedModule<H, RewriteModule, Name>
+where
+    B: ModuleBrand,
+    H: for<'m, 'a, 'ctx> FnMut(&mut ModulePhases<'m, 'a, 'ctx, B>) -> IrResult<()>,
+    Name: HandlerName,
+{
     ScopedModule {
         handler,
         marker: PhantomData,

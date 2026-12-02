@@ -9,7 +9,8 @@ use std::iter::from_fn;
 use llvmkit_ir::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
 use llvmkit_ir::pass_pipeline::DCE;
 use llvmkit_ir::{
-    FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody, User, is_trivially_dead,
+    FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody, User,
+    is_trivially_dead_after_debug_salvage,
 };
 
 struct DceName;
@@ -48,7 +49,7 @@ fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
         })
     {
         let view = instruction.as_view();
-        if !is_trivially_dead(&view) {
+        if !is_trivially_dead_after_debug_salvage(&view) {
             continue;
         }
         let mut previously_seen = HashSet::new();
@@ -60,12 +61,14 @@ fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
             })
             .filter(|operand| previously_seen.insert(*operand))
             .collect();
-        patch.erase(&instruction)?;
+        if !patch.erase_trivially_dead(&instruction)? {
+            continue;
+        }
         // The last occurrence of an operand is where LLVM's setOperand loop
         // can make it use-empty. Visit those occurrences in original order.
         for operand in operands.into_iter().rev() {
             if let Some(definition) = attached(operand)
-                && is_trivially_dead(&definition.as_view())
+                && is_trivially_dead_after_debug_salvage(&definition.as_view())
                 && queued.insert(operand)
             {
                 pending.push(operand);

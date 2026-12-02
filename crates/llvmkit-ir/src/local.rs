@@ -1,10 +1,14 @@
 //! Shared local transformation predicates.
 
+mod debug_salvage;
+
+pub(crate) use debug_salvage::salvage_debug_info;
+
 use crate::attributes::AllocFnKind;
 use crate::constant::{is_poison, is_undef_or_poison};
 use crate::metadata::{MetadataId, StoredBrand};
 use crate::pointer_analysis::strip_pointer_casts;
-use crate::value::{Value, ValueKindData};
+use crate::value::{Value, ValueKindData, ValueSlotAccess, ValueUse};
 use crate::{
     AttrKind, Capability, Classified, Constant, ConstantIntValue, GlobalVariable, InstructionKind,
     InstructionView, IntDyn, IntrinsicId, ModRefInfo, ModuleBrand, OperandBundleTag,
@@ -17,7 +21,39 @@ pub fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if view.to_erased().has_uses() {
         return false;
     }
+    would_be_trivially_dead(view, DebugUses::Keep)
+}
 
+/// Whether DCE can erase this instruction after salvaging its debug records.
+pub fn is_trivially_dead_after_debug_salvage<B: ModuleBrand, C: Capability>(
+    instruction: &InstructionView<'_, B, C>,
+) -> bool {
+    let value = instruction.to_erased();
+    let uses = value
+        .module
+        .context()
+        .use_list_of(value.slot_trusting_same_module())
+        .borrow();
+    if uses
+        .iter()
+        .any(|edge| !matches!(edge, ValueUse::DebugRecord { .. }))
+    {
+        return false;
+    }
+    would_be_trivially_dead(instruction, DebugUses::Salvage)
+        && (uses.is_empty() || debug_salvage::can_salvage(instruction))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DebugUses {
+    Keep,
+    Salvage,
+}
+
+fn would_be_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    view: &InstructionView<'ctx, B, C>,
+    debug_uses: DebugUses,
+) -> bool {
     // Local.cpp::wouldInstructionBeTriviallyDead keeps every EH pad.
     let Classified::Inst(kind) = view.classify() else {
         return false;
@@ -73,7 +109,7 @@ pub fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             Some(IntrinsicId::STACKSAVE | IntrinsicId::LAUNDER_INVARIANT_GROUP
                 | IntrinsicId::ALLOW_RUNTIME_CHECK | IntrinsicId::ALLOW_UBSAN_CHECK) => true,
             Some(IntrinsicId::LIFETIME_START | IntrinsicId::LIFETIME_END) => {
-                call.args().next().is_some_and(lifetime_marker_is_dead)
+                call.args().next().is_some_and(|pointer| lifetime_marker_is_dead(pointer, debug_uses))
             }
             Some(IntrinsicId::ASSUME) if call.operand_bundles().all(|bundle| {
                 matches!(bundle.tag(), OperandBundleTag::Custom(name) if name == "ignore")
@@ -101,16 +137,29 @@ pub fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             .is_ok_and(GlobalVariable::is_constant))
 }
 
-fn lifetime_marker_is_dead<B: ModuleBrand, C: Capability>(pointer: Value<'_, B, C>) -> bool {
+fn lifetime_marker_is_dead<B: ModuleBrand, C: Capability>(
+    pointer: Value<'_, B, C>,
+    debug_uses: DebugUses,
+) -> bool {
     if Constant::try_from(pointer).is_ok_and(is_poison) {
         return true;
     }
 
     // LifetimeIntrinsic::classof (IntrinsicInst.h) requires a CallInst.
-    // Structural references that users() omits keep the marker live until
-    // there is support for salvaging debug uses.
+    // LifetimeIntrinsic::classof only sees LLVM Use edges. DCE can salvage
+    // direct debug-record references when it deletes the referenced pointer.
+    let use_count = pointer
+        .module
+        .context()
+        .use_list_of(pointer.slot_trusting_same_module())
+        .borrow()
+        .iter()
+        .filter(|edge| {
+            debug_uses == DebugUses::Keep || !matches!(edge, ValueUse::DebugRecord { .. })
+        })
+        .count();
     let mut users = pointer.users();
-    users.len() == pointer.num_uses()
+    users.len() == use_count
         && users.all(|user| {
             matches!(user.classify(), Classified::Inst(InstructionKind::Call(_)))
                 && matches!(

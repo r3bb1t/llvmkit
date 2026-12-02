@@ -22,6 +22,7 @@
 //! Both are recorded in `docs/divergences.md`.
 
 use super::dce::dce;
+use super::debugify::debugify;
 use super::inst_simplify::InstSimplifyPass;
 use llvmkit_ir::module::ModuleBrand;
 use llvmkit_ir::pass_handler::{
@@ -32,9 +33,9 @@ use llvmkit_ir::pass_manager::{
     DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation,
 };
 use llvmkit_ir::pass_pipeline::{
-    AA_EVAL, DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE,
-    PRINT_MEMORYSSA, PassName, PassPipelineElement, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
-    parse_pass_pipeline_text,
+    AA_EVAL, DCE, DEBUGIFY, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION,
+    NO_OP_MODULE, PRINT_MEMORYSSA, PassName, PassPipelineElement, REQUIRE_DOMTREE,
+    VERIFY_MEMORYSSA, parse_pass_pipeline_text,
 };
 use llvmkit_ir::{IrError, IrResult, PassLayer, PipelineEntryKind, UnmodeledPassManager};
 
@@ -102,6 +103,8 @@ name_table! {
     /// A module pass a textual pipeline can name: the `MODULE_PASS` rows of
     /// upstream's `PassRegistry.def` that llvmkit ports, in that file's order.
     pub enum RegisteredModulePass {
+        /// `debugify`: [`debugify`].
+        Debugify => DEBUGIFY,
         /// `no-op-module`: [`no_op_module`].
         NoOp => NO_OP_MODULE,
     }
@@ -113,6 +116,7 @@ impl RegisteredModulePass {
     /// Appends a new instance of this pass: the row's `CREATE_PASS`.
     pub fn push_into<'ctx, B: ModuleBrand + 'ctx>(self, pipeline: &mut DynModulePipeline<'ctx, B>) {
         match self {
+            Self::Debugify => pipeline.push(debugify::<B>()),
             Self::NoOp => pipeline.push(no_op_module::<B>()),
         }
     }

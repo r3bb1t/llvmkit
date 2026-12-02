@@ -89,6 +89,7 @@ pub mod debug_loc;
 pub mod demanded_bits;
 pub mod denormal_mode;
 pub mod derived_types;
+mod di_expression_optimizer;
 pub mod dominator_tree;
 pub mod dwarf;
 pub mod eh_personalities;
@@ -332,7 +333,7 @@ pub use ir_builder::{
 };
 pub use known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
 pub use layout_token::LayoutToken;
-pub use local::is_trivially_dead;
+pub use local::{is_trivially_dead, is_trivially_dead_after_debug_salvage};
 pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use memory_location::{
     AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation, VerifiedRead,

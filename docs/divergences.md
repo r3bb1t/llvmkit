@@ -2430,13 +2430,13 @@ Cited lines all check out exactly. crates/llvmkit-asmparser/src/ll_token.rs:88-1
 
 </details>
 
-### 45. DCE retains debug-referenced instructions and some libcalls
+### 45. DCE retains some debug-referenced instructions and libcalls
 
 *passes* — `crates/llvmkit-ir/src/local.rs::is_trivially_dead`, `crates/llvmkit-transforms/src/dce.rs::erase_dead`
 
 - **LLVM:** `Local.cpp::wouldInstructionBeTriviallyDead` consults target-library semantics for allocation, deallocation, and math calls. `DCE.cpp::eliminateDeadCode` salvages debug records and can retain knowledge in assumptions.
-- **llvmkit:** The shared predicate handles modeled call effects and explicit allocation contracts. Library inference remains missing. Debug-record references keep their definitions alive through `Value::has_uses`.
-- **Fix:** Port target and prototype checks, debug-record salvage, and opt-in knowledge retention. See [the DCE completion plan](design/dce-port-completion.md).
+- **llvmkit:** The shared predicate handles modeled call effects and explicit allocation contracts. DCE salvages direct locations through `FnPatch::erase_trivially_dead`. Definitions needed by variadic debug expressions and variable-offset GEP rewrites can remain live. Those paths need debug record ownership for `DIArgList` and variable offsets from `GetElementPtrInst::collectOffset`.
+- **Fix:** Port target and prototype checks, multi-operand debug salvage, and opt-in knowledge retention. See [the DCE completion plan](design/dce-port-completion.md).
 
 <details><summary>Verification evidence before the transforms crate split</summary>
 
@@ -2491,6 +2491,11 @@ support. Their ordering and rendering are covered upstream by
 ### 99. Metadata is numbered by arena position, not reachability, so a node AutoUpgrade replaces still prints
 
 *printer* — crates/llvmkit-ir/src/asm_writer.rs (the numbered-metadata loop and `metadata_slot_map`); exposed by crates/llvmkit-ir/src/auto_upgrade.rs
+
+The `debugify,dce` pipeline on `test/Transforms/DCE/basic.ll` exposes the
+same gap. The printer emits locations for removed instructions, and reparsing
+the output assigns different metadata numbers. The original DCE FileCheck
+directives pass before and after the round trip.
 
 - **LLVM:** `SlotTracker::processModule` mints metadata slots by *walking* — named metadata operands, global and function attachments, instruction attachments, function-local metadata — so a node nothing references is never numbered and `writeAllMDNodes` never prints it. `MDNode::get` also uniques, so rebuilding a tuple with identical contents yields the same node.
 - **llvmkit:** the printer walks `metadata_store().nodes()` and numbers *every* non-`MDString` node in arena order. Before W13d that was invisible: the parser only interned nodes the text named, so every node was reachable. `UpgradeModuleFlags` breaks that — it replaces a flag tuple with a freshly interned one, and the superseded tuple stays in the arena and still prints. `test/Bitcode/upgrade-module-flag.ll` therefore prints its five upgraded flags plus three orphaned pre-upgrade tuples, where `llvm-dis` prints six nodes numbered `!0`–`!5`. The output still re-parses (a dead `!N = ...` definition is legal), so only the byte-for-byte half of the contract is broken. **W10 added a second producer**: `UpgradeNVVMAnnotations` rebuilds every `!nvvm.annotations` entry it did not fully consume, and `MetadataStore::push_tuple` never uniques (`intern_string` does — tuples do not), so a rebuilt entry with *identical contents* gets a fresh slot and both print. `parser_auto_upgrade.rs::a_repeated_nvvm_annotation_entry_is_visited_once` and `::malformed_nvvm_annotations_are_preserved_rather_than_upgraded` assert the fresh numbers and say why.

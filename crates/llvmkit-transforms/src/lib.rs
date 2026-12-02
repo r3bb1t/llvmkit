@@ -2,11 +2,13 @@
 //! LLVM optimization passes and the built-in textual pass registry.
 
 pub mod dce;
+pub mod debugify;
 pub mod inst_simplify;
 pub mod pass_builder;
 pub mod redundant_loads;
 
 pub use dce::dce;
+pub use debugify::debugify;
 pub use inst_simplify::InstSimplifyPass;
 pub use pass_builder::{
     AliasEvaluationOutput, RegisteredFunctionPass, RegisteredModulePass,

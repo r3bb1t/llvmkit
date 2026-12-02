@@ -1977,7 +1977,7 @@ fn deregister_operand_uses(inst_id: ValueSlot, kind: &InstructionKindData, modul
     deregister_debug_record_uses(inst_id, module);
 }
 
-fn register_debug_record_uses(
+pub(super) fn register_debug_record_uses(
     inst_id: ValueSlot,
     record_index: usize,
     record: &DebugRecord<StoredBrand>,

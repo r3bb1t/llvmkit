@@ -1552,6 +1552,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ComdatView<'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
+    /// Look up a module-level named metadata node.
+    pub fn named_metadata(self, name: &NamedMetadataName) -> Option<NamedMetadataId<B>> {
+        self.core
+            .named_metadata(name)
+            .map(NamedMetadataId::from_stored)
+    }
+
     #[inline]
     pub(super) fn new(core: &'ctx ModuleCore) -> Self {
         Self {

@@ -1902,6 +1902,15 @@ pub enum IrError {
     /// The module's cache generation counter has no successor.
     #[error("module verification generation is exhausted")]
     VerificationGenerationExhausted,
+    /// Synthetic debug information exhausted its LLVM-sized numbering.
+    #[error("synthetic debug information numbering is exhausted")]
+    DebugifyCounterExhausted,
+    /// The skip message from debugify could not be written.
+    #[error("could not write the debugify diagnostic: {kind}")]
+    DebugifyOutput {
+        /// The I/O failure reported by the host.
+        kind: ErrorKind,
+    },
     /// An analysis result was requested before its analysis pass was registered.
     #[error("analysis {name} is not registered")]
     AnalysisNotRegistered {
@@ -2435,6 +2444,8 @@ impl IrError {
             // `AnalysisResultMissingAfterCaching`, above.
             Self::PassRequiresManagedExecution
             | Self::VerificationGenerationExhausted
+            | Self::DebugifyCounterExhausted
+            | Self::DebugifyOutput { .. }
             | Self::AliasEvaluationOutput { .. }
             | Self::MemorySsaOutput { .. }
             | Self::AnalysisNotRegistered { .. }
