@@ -19,6 +19,7 @@ use super::module::{ModuleBrand, ModuleRef};
 use super::r#type::TypeSlotAccess;
 use super::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use super::value_id::{BlockId, FunctionId};
+use crate::IrResult;
 
 /// A directed edge in a function CFG. Mirrors LLVM's `BasicBlockEdge`
 /// without pointer identity: endpoints are storable [`BlockId`]s, not
@@ -116,6 +117,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
     #[inline]
     pub fn function(&self) -> FunctionId<Dyn, B> {
         self.function.id()
+    }
+
+    pub(crate) fn contains_block(&self, block: BlockId<Dyn, B>) -> IrResult<bool> {
+        let slot = block.slot_in(self.function.module().id())?;
+        Ok(self.successors.contains_key(&slot))
     }
 
     /// Successors of `block`, preserving duplicate edges.

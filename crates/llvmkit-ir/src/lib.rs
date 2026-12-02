@@ -117,6 +117,7 @@ pub mod intrinsic_inst;
 pub mod intrinsics;
 pub mod ir_builder;
 pub mod iter;
+pub mod iterated_dominance_frontier;
 pub(crate) mod keyed_list;
 pub mod known_bits;
 pub mod known_fp_class;
@@ -331,6 +332,7 @@ pub use ir_builder::{
     InsertionPlace, IrBuilder, LoadBuilder, PastAllocas, PositionedAtEnd, PositionedBefore,
     Positioning, Repositionable, SelectArm, SelectNarrow, StoreBuilder, Terminating, Unpositioned,
 };
+pub use iterated_dominance_frontier::ForwardIdfCalculator;
 pub use known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
 pub use layout_token::LayoutToken;
 pub use local::{is_trivially_dead, is_trivially_dead_after_debug_salvage};

@@ -9,6 +9,7 @@ use crate::analysis::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
+use crate::iterated_dominance_frontier::ForwardIdfCalculator;
 use crate::memory_ssa::{MemorySsaAnalysis, MemorySsaRead};
 use crate::pass_access::{ModAccess, MutatingFn};
 use crate::pass_context::{
@@ -199,6 +200,33 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
             alias,
             dominators,
         })
+    }
+}
+
+impl<B: ModuleBrand> sealed::Input for ForwardIdfCalculator<'static, B> {}
+
+impl<B: ModuleBrand> FunctionInput<B> for ForwardIdfCalculator<'static, B> {
+    type Read<'read> = ForwardIdfCalculator<'read, B>;
+
+    fn prefetch<'ctx>(
+        token: CrateOnly,
+        manager: &mut FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'_, B>,
+    ) -> IrResult<()> {
+        function.module().verify_for_pass()?;
+        Dominators::prefetch(token, manager, function)
+    }
+
+    fn extract<'read, 'ctx>(
+        token: CrateOnly,
+        manager: &'read FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'read, B>,
+    ) -> IrResult<Self::Read<'read>>
+    where
+        'ctx: 'read,
+    {
+        let dominators = Dominators::extract(token, manager, function)?;
+        Ok(Self::Read::new(function, dominators.result()))
     }
 }
 

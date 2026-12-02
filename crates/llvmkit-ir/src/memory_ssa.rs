@@ -1,7 +1,7 @@
 //! Function-scoped memory def-use graph from LLVM's `Analysis/MemorySSA.h`.
 
 use core::fmt;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::analysis::{
     FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisManager, FunctionAnalysisResult,
@@ -11,13 +11,13 @@ use crate::asm_writer::{
     AssemblyAnnotations, SlotTracker, fmt_annotated_function, fmt_operand_ref,
 };
 use crate::atomic_ordering::AtomicOrdering::{NotAtomic, Unordered};
-use crate::cfg::FunctionCfg;
 use crate::dominator_tree::{DominatorTree, DominatorTreeAnalysis};
 use crate::instruction::{
     Classified::Inst,
     InstructionKind::{Load, Store},
 };
 use crate::intrinsics::IntrinsicId;
+use crate::iterated_dominance_frontier::{DominatorTraversal, ForwardIdfCalculator};
 use crate::value::ValueSlotAccess;
 use crate::{
     AAManager, AAResults, BlockId, Branded, Dyn, FunctionView, InstructionView, IrResult,
@@ -370,174 +370,51 @@ pub enum MemorySsaViolation {
     IncomingEdges,
 }
 
-struct DominanceOrder<B: ModuleBrand> {
-    parents: HashMap<BlockId<Dyn, B>, BlockId<Dyn, B>>,
-    children: HashMap<BlockId<Dyn, B>, Vec<BlockId<Dyn, B>>>,
-    ranks: HashMap<BlockId<Dyn, B>, DominanceRank>,
-    blocks: Vec<BlockId<Dyn, B>>,
+fn incoming<B: ModuleBrand>(
+    order: &DominatorTraversal<B>,
+    ends: &HashMap<BlockId<Dyn, B>, MemoryVersion<B>>,
+    block: BlockId<Dyn, B>,
+) -> MemoryVersion<B> {
+    order
+        .parent(block)
+        .and_then(|parent| ends.get(&parent))
+        .copied()
+        .unwrap_or(MemoryVersion::LiveOnEntry)
 }
 
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-struct DominanceRank {
-    depth: usize,
-    preorder: usize,
-    index: usize,
-}
-
-impl<B: ModuleBrand> DominanceOrder<B> {
-    fn new(
-        function: FunctionView<'_, B>,
-        dominators: &DominatorTree,
-        cfg: &FunctionCfg<'_, B>,
-    ) -> Self {
-        let mut blocks = Vec::new();
-        let mut parents = HashMap::new();
-        let owner = function.module().id();
-        for block in function.basic_blocks() {
-            let id = block.id();
-            let slot = block
-                .as_basic_block()
-                .to_erased()
-                .slot_trusting_same_module();
-            blocks.push((id, dominators.dominator_depth(slot)));
-            if let Some(parent) = dominators.immediate_dominator(slot) {
-                parents.insert(id, BlockId::from_raw(owner, parent));
-            }
-        }
-        // SemiNCAInfo::runDFS and attachNewSubtree append dominator-tree
-        // children in CFG discovery order.
-        let entry = function.entry_block().map(|block| block.id());
-        let mut children = HashMap::<_, Vec<_>>::new();
-        let mut pending: Vec<_> = entry.into_iter().collect();
-        let mut visited = HashSet::new();
-        while let Some(block) = pending.pop() {
-            if !visited.insert(block) {
-                continue;
-            }
-            if let Some(&parent) = parents.get(&block) {
-                children.entry(parent).or_default().push(block);
-            }
-            pending.extend(cfg.successors(block).rev());
-        }
-        let mut preorder = HashMap::new();
-        pending.extend(entry);
-        while let Some(block) = pending.pop() {
-            preorder.insert(block, preorder.len());
-            if let Some(children) = children.get(&block) {
-                pending.extend(children.iter().rev().copied());
-            }
-        }
-        blocks.sort_by_key(|(_, depth)| depth.unwrap_or(usize::MAX));
-        let ranks = blocks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &(id, depth))| {
-                Some((
-                    id,
-                    DominanceRank {
-                        depth: depth?,
-                        preorder: *preorder.get(&id)?,
-                        index,
-                    },
-                ))
-            })
-            .collect();
-        Self {
-            parents,
-            children,
-            ranks,
-            blocks: blocks.into_iter().map(|(id, _)| id).collect(),
-        }
+fn phi_predecessors<B: ModuleBrand>(
+    frontier: &ForwardIdfCalculator<'_, B>,
+    entry: Option<BlockId<Dyn, B>>,
+    phis: &HashSet<BlockId<Dyn, B>>,
+) -> HashMap<BlockId<Dyn, B>, Vec<BlockId<Dyn, B>>> {
+    if phis.is_empty() {
+        return HashMap::new();
     }
 
-    // IDFCalculatorBase::calculate for forward, unpruned SSA. Equal levels
-    // are ordered by the dominator-tree DFS number.
-    fn phi_blocks(
-        &self,
-        cfg: &FunctionCfg<'_, B>,
-        definitions: HashSet<BlockId<Dyn, B>>,
-    ) -> Vec<BlockId<Dyn, B>> {
-        let mut pending = BinaryHeap::from_iter(
-            definitions
-                .iter()
-                .filter_map(|block| self.ranks.get(block).copied()),
-        );
-        let mut visited = definitions.clone();
-        let mut worklist = Vec::new();
-        let mut seen = HashSet::new();
-        let mut phis = Vec::new();
-        while let Some(root) = pending.pop() {
-            worklist.push(self.blocks[root.index]);
-            while let Some(block) = worklist.pop() {
-                for successor in cfg.successors(block) {
-                    if let Some(&rank) = self.ranks.get(&successor)
-                        && rank.depth <= root.depth
-                        && seen.insert(successor)
-                    {
-                        phis.push(successor);
-                        if !definitions.contains(&successor) {
-                            pending.push(rank);
-                        }
-                    }
-                }
-                worklist.extend(
-                    self.children
-                        .get(&block)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .filter(|child| visited.insert(*child)),
-                );
-            }
+    let mut predecessors = HashMap::<_, Vec<_>>::new();
+    let mut append_edges = |block| {
+        for successor in frontier
+            .cfg
+            .successors(block)
+            .filter(|target| phis.contains(target))
+        {
+            predecessors.entry(successor).or_default().push(block);
         }
-        phis
+    };
+    // MemorySSA::renamePass fills successor phis in dominator preorder.
+    // markUnreachableAsLiveOnEntry then appends the remaining edges in
+    // function order, which the stable depth sort retains.
+    let mut pending: Vec<_> = entry.into_iter().collect();
+    while let Some(block) = pending.pop() {
+        append_edges(block);
+        pending.extend(frontier.order.children(block).iter().rev().copied());
     }
-
-    fn incoming(
-        &self,
-        ends: &HashMap<BlockId<Dyn, B>, MemoryVersion<B>>,
-        block: BlockId<Dyn, B>,
-    ) -> MemoryVersion<B> {
-        self.parents
-            .get(&block)
-            .and_then(|parent| ends.get(parent))
-            .copied()
-            .unwrap_or(MemoryVersion::LiveOnEntry)
-    }
-
-    fn phi_predecessors(
-        &self,
-        cfg: &FunctionCfg<'_, B>,
-        entry: Option<BlockId<Dyn, B>>,
-        phis: &HashSet<BlockId<Dyn, B>>,
-    ) -> HashMap<BlockId<Dyn, B>, Vec<BlockId<Dyn, B>>> {
-        if phis.is_empty() {
-            return HashMap::new();
-        }
-
-        let mut predecessors = HashMap::<_, Vec<_>>::new();
-        let mut append_edges = |block| {
-            for successor in cfg.successors(block).filter(|target| phis.contains(target)) {
-                predecessors.entry(successor).or_default().push(block);
-            }
-        };
-        // MemorySSA::renamePass fills successor phis in dominator preorder.
-        // markUnreachableAsLiveOnEntry then appends the remaining edges in
-        // function order, which the stable depth sort retains.
-        let mut pending: Vec<_> = entry.into_iter().collect();
-        while let Some(block) = pending.pop() {
+    for &block in &frontier.order.blocks {
+        if !frontier.order.is_reachable(block) {
             append_edges(block);
-            if let Some(children) = self.children.get(&block) {
-                pending.extend(children.iter().rev().copied());
-            }
         }
-        for &block in &self.blocks {
-            if !self.ranks.contains_key(&block) {
-                append_edges(block);
-            }
-        }
-        predecessors
     }
+    predecessors
 }
 
 impl<B: ModuleBrand> MemorySsa<B> {
@@ -551,8 +428,8 @@ impl<B: ModuleBrand> MemorySsa<B> {
 
     fn build(alias: &AAResults<'_, B>, dominators: &DominatorTree) -> IrResult<Self> {
         let function = alias.function();
-        let cfg = FunctionCfg::new(function.as_function());
-        let order = DominanceOrder::new(function, dominators, &cfg);
+        let frontier = ForwardIdfCalculator::new(function, dominators);
+        let order = &frontier.order;
         let mut blocks = HashMap::new();
         let mut positions = HashMap::new();
         let mut definitions = HashSet::new();
@@ -582,7 +459,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
                     });
                 }
             }
-            if defines && order.ranks.contains_key(&id) {
+            if defines {
                 definitions.insert(id);
             }
             blocks.insert(
@@ -593,13 +470,13 @@ impl<B: ModuleBrand> MemorySsa<B> {
                 },
             );
         }
-        let placement = order.phi_blocks(&cfg, definitions);
+        let placement = frontier.calculate_in_function(&definitions, None);
         let phis: HashSet<_> = placement.iter().copied().collect();
         versions.extend(placement.into_iter().map(MemoryVersion::Phi));
         let mut ends = HashMap::new();
         // Rename in dominator order. Unreachable instructions keep liveOnEntry.
         for &id in &order.blocks {
-            if !order.ranks.contains_key(&id) {
+            if !order.is_reachable(id) {
                 continue;
             }
             let data = blocks
@@ -608,7 +485,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
             let mut current = if phis.contains(&id) {
                 MemoryVersion::Phi(id)
             } else {
-                order.incoming(&ends, id)
+                incoming(order, &ends, id)
             };
             for access in &mut data.accesses {
                 access.defining = current;
@@ -619,7 +496,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
             ends.insert(id, current);
         }
         let entry = function.entry_block().map(|block| block.id());
-        let mut predecessors = order.phi_predecessors(&cfg, entry, &phis);
+        let mut predecessors = phi_predecessors(&frontier, entry, &phis);
         for id in phis {
             let data = blocks
                 .get_mut(&id)
@@ -648,8 +525,8 @@ impl<B: ModuleBrand> MemorySsa<B> {
 
     fn verify(&self, alias: &AAResults<'_, B>, dominators: &DominatorTree) -> IrResult<()> {
         let function = alias.function();
-        let cfg = FunctionCfg::new(function.as_function());
-        let order = DominanceOrder::new(function, dominators, &cfg);
+        let frontier = ForwardIdfCalculator::new(function, dominators);
+        let order = &frontier.order;
         let mut definitions = HashSet::new();
         let mut seen = 0;
         if self.blocks.len() != order.blocks.len() {
@@ -688,14 +565,17 @@ impl<B: ModuleBrand> MemorySsa<B> {
             if accesses.next().is_some() {
                 return Err(MemorySsaViolation::InstructionOrder.into());
             }
-            if defines && order.ranks.contains_key(&id) {
+            if defines {
                 definitions.insert(id);
             }
         }
         if seen != self.positions.len() {
             return Err(MemorySsaViolation::InstructionOrder.into());
         }
-        let phis: HashSet<_> = order.phi_blocks(&cfg, definitions).into_iter().collect();
+        let phis: HashSet<_> = frontier
+            .calculate_in_function(&definitions, None)
+            .into_iter()
+            .collect();
         let mut ends = HashMap::new();
         for &id in &order.blocks {
             let data = self
@@ -705,11 +585,11 @@ impl<B: ModuleBrand> MemorySsa<B> {
             if data.phi.is_some() != phis.contains(&id) {
                 return Err(MemorySsaViolation::IncomingEdges.into());
             }
-            let reachable = order.ranks.contains_key(&id);
+            let reachable = order.is_reachable(id);
             let mut current = if data.phi.is_some() {
                 MemoryVersion::Phi(id)
             } else {
-                order.incoming(&ends, id)
+                incoming(order, &ends, id)
             };
             for access in &data.accesses {
                 if access.defining != current {
@@ -722,7 +602,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
             ends.insert(id, current);
         }
         let entry = function.entry_block().map(|block| block.id());
-        let mut predecessors = order.phi_predecessors(&cfg, entry, &phis);
+        let mut predecessors = phi_predecessors(&frontier, entry, &phis);
         for id in phis {
             let incoming = self
                 .blocks
