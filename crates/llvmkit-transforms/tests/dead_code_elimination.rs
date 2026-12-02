@@ -4,8 +4,8 @@ use std::rc::Rc;
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
-    Analyses, DynBrand, FunctionView, IrResult, Module, PassInstrumentationCallbacks, Verified,
-    run_function_pass,
+    Analyses, Classified, DynBrand, FunctionView, InstructionKind, IrResult, Module,
+    OperandBundleTag, PassInstrumentationCallbacks, Verified, run_function_pass,
 };
 use llvmkit_transforms::{dce, parse_module_pass_pipeline};
 
@@ -24,6 +24,37 @@ fn opcodes(function: FunctionView<'_, DynBrand>) -> Vec<Opcode> {
         .flat_map(|block| block.instructions())
         .map(|instruction| instruction.opcode())
         .collect()
+}
+
+/// Checks the bundle in `llvm/test/Transforms/InstCombine/assume.ll::bundle2`
+/// through the typed parser and the DCE caller of `isAssumeWithEmptyBundle`.
+#[test]
+fn ignored_assumption_bundle_has_a_typed_tag() -> IrResult<()> {
+    let source = r#"
+declare void @llvm.assume(i1)
+
+define i32 @bundle2(ptr %P) {
+  tail call void @llvm.assume(i1 true) ["ignore"(ptr undef)]
+  %load = load i32, ptr %P
+  ret i32 %load
+}
+"#;
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.view(module.function_dyn("bundle2").unwrap());
+    let entry = function.entry_block().unwrap();
+    let call = entry.instructions().next().unwrap();
+    let Classified::Inst(InstructionKind::Call(call)) = call.classify() else {
+        panic!("expected llvm.assume as the first instruction");
+    };
+    assert_eq!(
+        call.operand_bundles().next().unwrap().tag(),
+        &OperandBundleTag::Ignore
+    );
+    assert!(module.to_string().contains("[ \"ignore\"(ptr undef) ]"));
+    let module = optimized(source)?;
+    let function = module.view(module.function_dyn("bundle2").unwrap()).into();
+    assert_eq!(opcodes(function), [Opcode::Load, Opcode::Ret]);
+    Ok(())
 }
 
 /// Subset of `llvm/test/Assembler/debug-label-bitcode.ll`. The same fixture

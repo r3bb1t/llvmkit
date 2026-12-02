@@ -106,6 +106,7 @@ pub(crate) enum IntrinsicSemantic {
 pub(crate) struct IntrinsicRecord {
     pub enum_name: &'static str,
     pub base_name: &'static str,
+    family: IntrinsicFamily,
     pub target_prefix: &'static str,
     pub is_overloaded: bool,
     pub iit_table_index: u32,
@@ -115,6 +116,12 @@ pub(crate) struct IntrinsicRecord {
     pub clang_builtin: Option<&'static str>,
     pub ms_builtin: Option<&'static str>,
     pub pretty_print: &'static [PrettyPrintArg],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum IntrinsicFamily {
+    ConstrainedFloatingPoint,
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -190,6 +197,7 @@ pub(crate) enum IntrinsicSampleType {
 }
 
 static INVALID_INTRINSIC_RECORD: IntrinsicRecord = IntrinsicRecord {
+    family: IntrinsicFamily::Other,
     enum_name: "invalid",
     base_name: "llvm.invalid",
     target_prefix: "",
@@ -221,7 +229,7 @@ static INVALID_INTRINSIC_RECORD: IntrinsicRecord = IntrinsicRecord {
 
 mod generated {
     use super::{
-        IntrinsicArgAttr, IntrinsicFnAttrs, IntrinsicIndexedAttr, IntrinsicRecord,
+        IntrinsicArgAttr, IntrinsicFamily, IntrinsicFnAttrs, IntrinsicIndexedAttr, IntrinsicRecord,
         IntrinsicSampleOverload, IntrinsicSampleType, IntrinsicTargetSet, MemoryEffects,
         PrettyPrintArg,
     };
@@ -325,6 +333,9 @@ impl IntrinsicId {
     pub(crate) const DBG_LABEL: Self = checked_intrinsic_id(generated::SEMANTIC_DBG_LABEL);
     pub(crate) const EXPERIMENTAL_GUARD: Self =
         checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_GUARD);
+    /// The deoptimization intrinsic recognized by CFG and debug passes.
+    pub const EXPERIMENTAL_DEOPTIMIZE: Self =
+        checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_DEOPTIMIZE);
     pub(crate) const WASM_TRUNC_SIGNED: Self =
         checked_intrinsic_id(generated::SEMANTIC_WASM_TRUNC_SIGNED);
     pub(crate) const WASM_TRUNC_UNSIGNED: Self =
@@ -502,6 +513,11 @@ impl IntrinsicId {
 
     pub fn is_commutative(self) -> bool {
         self.record().fn_attrs.commutative
+    }
+
+    /// Whether this intrinsic belongs to the constrained floating-point family.
+    pub fn is_constrained_floating_point(self) -> bool {
+        self.record().family == IntrinsicFamily::ConstrainedFloatingPoint
     }
 
     pub fn may_throw(self) -> bool {

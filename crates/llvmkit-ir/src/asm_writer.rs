@@ -2660,6 +2660,7 @@ pub(crate) fn operand_bundle_tag_name(tag: &OperandBundleTag) -> &str {
         OperandBundleTag::ConvergenceCtrl => "convergencectrl",
         OperandBundleTag::Align => "align",
         OperandBundleTag::DeactivationSymbol => "deactivation-symbol",
+        OperandBundleTag::Ignore => "ignore",
         OperandBundleTag::Custom(name) => name.as_str(),
     }
 }

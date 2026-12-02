@@ -79,6 +79,16 @@ fn semantic_intrinsic_ids_are_published_as_constants() {
         IntrinsicId::FAKE_USE,
         IntrinsicId::lookup("llvm.fake.use").expect("fake.use intrinsic")
     );
+    assert_eq!(
+        IntrinsicId::EXPERIMENTAL_DEOPTIMIZE,
+        IntrinsicId::lookup("llvm.experimental.deoptimize.i32").expect("deoptimize intrinsic")
+    );
+    assert!(
+        IntrinsicId::lookup("llvm.experimental.constrained.fadd.f32")
+            .unwrap()
+            .is_constrained_floating_point()
+    );
+    assert!(!IntrinsicId::EXPERIMENTAL_DEOPTIMIZE.is_constrained_floating_point());
 }
 
 /// Mirrors `llvm/include/llvm/IR/Intrinsics.td::int_memcpy` and siblings:

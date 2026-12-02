@@ -1722,7 +1722,18 @@ pub struct DynFunctionPipeline<'ctx, B: ModuleBrand + 'ctx> {
     /// How many pipelines deep its members nest (0 when none is a
     /// pipeline), at most [`MAX_COMPOSED_PASS_PIPELINE_NESTING`].
     nesting: usize,
-    respect_opt_none: bool,
+    opt_none: OptNoneInstrumentation,
+}
+
+enum OptNoneInstrumentation {
+    Disabled,
+    Enabled,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OptionalPasses {
+    Run,
+    Skip,
 }
 
 /// Prints the member count, not the members: an erased pipeline holds
@@ -1742,7 +1753,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
         Self {
             passes: Vec::new(),
             nesting: 0,
-            respect_opt_none: false,
+            opt_none: OptNoneInstrumentation::Disabled,
         }
     }
 
@@ -1753,7 +1764,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
     /// `optnone` functions. Nested pipelines inherit the gate.
     pub fn with_opt_none_instrumentation() -> Self {
         Self {
-            respect_opt_none: true,
+            opt_none: OptNoneInstrumentation::Enabled,
             ..Self::new()
         }
     }
@@ -2231,7 +2242,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionMember<'ctx, B> {
         token: &'m Module<B, Unverified>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        skip_optional_passes: bool,
+        optional_passes: OptionalPasses,
     ) -> IrResult<PreservedAnalyses>
     where
         'ctx: 'm,
@@ -2239,7 +2250,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionMember<'ctx, B> {
         match self {
             Self::Pass(pass) => pass.run_erased(token, function, fam),
             Self::Pipeline(pipeline) => {
-                pipeline.run_members_with_optional_gate(token, function, fam, skip_optional_passes)
+                pipeline.run_members_with_optional_gate(token, function, fam, optional_passes)
             }
         }
     }
@@ -2281,7 +2292,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
     where
         'ctx: 'm,
     {
-        self.run_members_with_optional_gate(token, function, fam, false)
+        self.run_members_with_optional_gate(token, function, fam, OptionalPasses::Run)
     }
 
     /// Mirrors `PassManager<Function>::run` (PassManagerImpl.h): run members
@@ -2292,22 +2303,31 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
         token: &'m Module<B, Unverified>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        inherited_skip: bool,
+        inherited: OptionalPasses,
     ) -> IrResult<PreservedAnalyses>
     where
         'ctx: 'm,
     {
-        let skip_optional_passes = inherited_skip
-            || (self.respect_opt_none
-                && function
+        let optional_passes = match (&self.opt_none, inherited) {
+            (_, OptionalPasses::Skip) => OptionalPasses::Skip,
+            (OptNoneInstrumentation::Enabled, OptionalPasses::Run)
+                if function
                     .as_function()
-                    .has_fn_attribute(AttrKind::OptimizeNone));
+                    .has_fn_attribute(AttrKind::OptimizeNone) =>
+            {
+                OptionalPasses::Skip
+            }
+            (
+                OptNoneInstrumentation::Enabled | OptNoneInstrumentation::Disabled,
+                OptionalPasses::Run,
+            ) => OptionalPasses::Run,
+        };
         let mut preserved = PreservedAnalyses::all();
         for member in &mut self.passes {
-            if skip_optional_passes && !member.required() {
+            if optional_passes == OptionalPasses::Skip && !member.required() {
                 continue;
             }
-            preserved.intersect(member.run(token, function, fam, skip_optional_passes)?);
+            preserved.intersect(member.run(token, function, fam, optional_passes)?);
         }
         preserved.preserve_set::<AllAnalysesOnFunction>();
         Ok(preserved)

@@ -3,25 +3,132 @@
 use super::dwarf::operation_encoding_string;
 use super::metadata::{DwarfExpressionOperand, expression_operand_size};
 
+/// Opcodes consulted by the expression rewriters. Other encodings retain
+/// their original elements and pass through untouched.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExpressionOpcode {
+    UnsignedConstant,
+    SignedConstant,
+    AddUnsignedConstant,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    BitwiseOr,
+    BitwiseAnd,
+    BitwiseXor,
+    ShiftLeft,
+    ShiftRight,
+    ArithmeticShiftRight,
+    Equal,
+    NotEqual,
+    GreaterThan,
+    GreaterOrEqual,
+    LessThan,
+    LessOrEqual,
+    Convert,
+    Argument,
+    Fragment,
+    StackValue,
+    SmallLiteral(u64),
+    Other(u64),
+}
+
+impl ExpressionOpcode {
+    pub(super) fn from_encoding(encoding: u64) -> Self {
+        let name = u32::try_from(encoding)
+            .ok()
+            .and_then(operation_encoding_string);
+        match name {
+            Some("DW_OP_constu") => Self::UnsignedConstant,
+            Some("DW_OP_consts") => Self::SignedConstant,
+            Some("DW_OP_plus_uconst") => Self::AddUnsignedConstant,
+            Some("DW_OP_plus") => Self::Add,
+            Some("DW_OP_minus") => Self::Subtract,
+            Some("DW_OP_mul") => Self::Multiply,
+            Some("DW_OP_div") => Self::Divide,
+            Some("DW_OP_mod") => Self::Remainder,
+            Some("DW_OP_or") => Self::BitwiseOr,
+            Some("DW_OP_and") => Self::BitwiseAnd,
+            Some("DW_OP_xor") => Self::BitwiseXor,
+            Some("DW_OP_shl") => Self::ShiftLeft,
+            Some("DW_OP_shr") => Self::ShiftRight,
+            Some("DW_OP_shra") => Self::ArithmeticShiftRight,
+            Some("DW_OP_eq") => Self::Equal,
+            Some("DW_OP_ne") => Self::NotEqual,
+            Some("DW_OP_gt") => Self::GreaterThan,
+            Some("DW_OP_ge") => Self::GreaterOrEqual,
+            Some("DW_OP_lt") => Self::LessThan,
+            Some("DW_OP_le") => Self::LessOrEqual,
+            Some("DW_OP_LLVM_convert") => Self::Convert,
+            Some("DW_OP_LLVM_arg") => Self::Argument,
+            Some("DW_OP_LLVM_fragment") => Self::Fragment,
+            Some("DW_OP_stack_value") => Self::StackValue,
+            other => other
+                .and_then(|name| name.strip_prefix("DW_OP_lit"))
+                .and_then(|digits| digits.parse().ok())
+                .map_or(Self::Other(encoding), Self::SmallLiteral),
+        }
+    }
+
+    pub(super) fn operand(self) -> DwarfExpressionOperand {
+        use ExpressionOpcode::*;
+        let name = match self {
+            UnsignedConstant => "DW_OP_constu",
+            SignedConstant => "DW_OP_consts",
+            AddUnsignedConstant => "DW_OP_plus_uconst",
+            Add => "DW_OP_plus",
+            Subtract => "DW_OP_minus",
+            Multiply => "DW_OP_mul",
+            Divide => "DW_OP_div",
+            Remainder => "DW_OP_mod",
+            BitwiseOr => "DW_OP_or",
+            BitwiseAnd => "DW_OP_and",
+            BitwiseXor => "DW_OP_xor",
+            ShiftLeft => "DW_OP_shl",
+            ShiftRight => "DW_OP_shr",
+            ArithmeticShiftRight => "DW_OP_shra",
+            Equal => "DW_OP_eq",
+            NotEqual => "DW_OP_ne",
+            GreaterThan => "DW_OP_gt",
+            GreaterOrEqual => "DW_OP_ge",
+            LessThan => "DW_OP_lt",
+            LessOrEqual => "DW_OP_le",
+            Convert => "DW_OP_LLVM_convert",
+            Argument => "DW_OP_LLVM_arg",
+            Fragment => "DW_OP_LLVM_fragment",
+            StackValue => "DW_OP_stack_value",
+            SmallLiteral(value) => {
+                return DwarfExpressionOperand::Operation(format!("DW_OP_lit{value}"));
+            }
+            Other(encoding) => return DwarfExpressionOperand::Literal(encoding),
+        };
+        DwarfExpressionOperand::Operation(name.into())
+    }
+}
+
 struct Operation {
-    name: Option<&'static str>,
+    opcode: ExpressionOpcode,
     elements: Vec<DwarfExpressionOperand>,
 }
 
 impl Operation {
-    fn new(name: &'static str) -> Self {
+    fn add() -> Self {
         Self {
-            name: Some(name),
-            elements: vec![DwarfExpressionOperand::Operation(name.into())],
+            opcode: ExpressionOpcode::Add,
+            elements: vec![ExpressionOpcode::Add.operand()],
         }
     }
 
-    fn with_argument(name: &'static str, argument: u64) -> Self {
-        let mut operation = Self::new(name);
-        operation
-            .elements
-            .push(DwarfExpressionOperand::Literal(argument));
-        operation
+    fn unsigned_constant(value: u64) -> Self {
+        Self {
+            opcode: ExpressionOpcode::UnsignedConstant,
+            elements: vec![
+                ExpressionOpcode::UnsignedConstant.operand(),
+                DwarfExpressionOperand::Literal(value),
+            ],
+        }
     }
 
     fn argument(&self) -> Option<u64> {
@@ -29,7 +136,7 @@ impl Operation {
     }
 
     fn constant(&self) -> Option<u64> {
-        if self.name == Some("DW_OP_constu") {
+        if self.opcode == ExpressionOpcode::UnsignedConstant {
             self.argument()
         } else {
             None
@@ -48,26 +155,19 @@ pub(super) fn fold_constant_math(
         let length = expression_operand_size(encoding);
         let (current, rest) = elements.split_at_checked(length)?;
         elements = rest;
-        let name = u32::try_from(encoding)
-            .ok()
-            .and_then(operation_encoding_string);
         let operation = Operation {
-            name,
+            opcode: ExpressionOpcode::from_encoding(encoding),
             elements: current.to_vec(),
         };
-        if let Some(literal) = name
-            .and_then(|name| name.strip_prefix("DW_OP_lit"))
-            .and_then(|digits| digits.parse::<u64>().ok())
-        {
-            operations.push(Operation::with_argument("DW_OP_constu", literal));
-        } else if name == Some("DW_OP_plus_uconst") {
-            operations.push(Operation::with_argument(
-                "DW_OP_constu",
-                operation.argument()?,
-            ));
-            operations.push(Operation::new("DW_OP_plus"));
-        } else {
-            operations.push(operation);
+        match operation.opcode {
+            ExpressionOpcode::SmallLiteral(value) => {
+                operations.push(Operation::unsigned_constant(value));
+            }
+            ExpressionOpcode::AddUnsignedConstant => {
+                operations.push(Operation::unsigned_constant(operation.argument()?));
+                operations.push(Operation::add());
+            }
+            _ => operations.push(operation),
         }
     }
 
@@ -82,7 +182,7 @@ pub(super) fn fold_constant_math(
                 cursor = 0;
             }
             Some(Rewrite::Fold { value, removed }) => {
-                operations[cursor] = Operation::with_argument("DW_OP_constu", value);
+                operations[cursor] = Operation::unsigned_constant(value);
                 operations.drain(cursor + removed..cursor + removed + 2);
                 cursor = 0;
             }
@@ -94,14 +194,17 @@ pub(super) fn fold_constant_math(
     let mut operations = operations.into_iter().peekable();
     while let Some(operation) = operations.next() {
         match operation.constant() {
-            Some(0) => output.extend(Operation::new("DW_OP_lit0").elements),
+            Some(0) => output.push(ExpressionOpcode::SmallLiteral(0).operand()),
             Some(value)
                 if operations
                     .peek()
-                    .is_some_and(|next| next.name == Some("DW_OP_plus")) =>
+                    .is_some_and(|next| next.opcode == ExpressionOpcode::Add) =>
             {
                 operations.next();
-                output.extend(Operation::with_argument("DW_OP_plus_uconst", value).elements);
+                output.extend([
+                    ExpressionOpcode::AddUnsignedConstant.operand(),
+                    DwarfExpressionOperand::Literal(value),
+                ]);
             }
             _ => output.extend(operation.elements),
         }
@@ -116,32 +219,30 @@ enum Rewrite {
 }
 
 fn pattern(operations: &[Operation], first: u64) -> Option<Rewrite> {
+    use ExpressionOpcode::{Add, Argument, Divide, Multiply, ShiftLeft, ShiftRight, Subtract};
     let second = operations.get(1)?;
     if matches!(
-        (second.name, first),
-        (
-            Some("DW_OP_plus" | "DW_OP_minus" | "DW_OP_shl" | "DW_OP_shr"),
-            0
-        ) | (Some("DW_OP_mul" | "DW_OP_div"), 1)
+        (second.opcode, first),
+        (Add | Subtract | ShiftLeft | ShiftRight, 0) | (Multiply | Divide, 1)
     ) {
         return Some(Rewrite::RemoveNeutral);
     }
     let third = operations.get(2)?;
     if let Some(constant) = second.constant() {
-        return Some(fold(first, constant, third.name, 1));
+        return Some(fold(first, constant, third.opcode, 1));
     }
     let fourth = operations.get(3)?;
-    let operation = second.name;
+    let operation = second.opcode;
     if let Some(constant) = third.constant()
-        && commutes(operation, fourth.name)
+        && commutes(operation, fourth.opcode)
     {
         return Some(fold(first, constant, operation, 2));
     }
     let fifth = operations.get(4)?;
     let sixth = operations.get(5)?;
-    if third.name == Some("DW_OP_LLVM_arg")
-        && commutes(operation, fourth.name)
-        && commutes(fourth.name, sixth.name)
+    if third.opcode == Argument
+        && commutes(operation, fourth.opcode)
+        && commutes(fourth.opcode, sixth.opcode)
         && let Some(constant) = fifth.constant()
     {
         return Some(fold(first, constant, operation, 4));
@@ -149,22 +250,23 @@ fn pattern(operations: &[Operation], first: u64) -> Option<Rewrite> {
     None
 }
 
-fn commutes(first: Option<&str>, second: Option<&str>) -> bool {
-    first == second && matches!(first, Some("DW_OP_plus" | "DW_OP_mul"))
+fn commutes(first: ExpressionOpcode, second: ExpressionOpcode) -> bool {
+    first == second && matches!(first, ExpressionOpcode::Add | ExpressionOpcode::Multiply)
 }
 
-fn fold(first: u64, second: u64, operation: Option<&str>, removed: usize) -> Rewrite {
+fn fold(first: u64, second: u64, operation: ExpressionOpcode, removed: usize) -> Rewrite {
+    use ExpressionOpcode::*;
     let value = match operation {
-        Some("DW_OP_plus") => first.checked_add(second),
-        Some("DW_OP_minus") => first.checked_sub(second),
-        Some("DW_OP_shl") if second <= u64::from(first.leading_zeros()) => u32::try_from(second)
+        Add => first.checked_add(second),
+        Subtract => first.checked_sub(second),
+        ShiftLeft if second <= u64::from(first.leading_zeros()) => u32::try_from(second)
             .ok()
             .and_then(|amount| first.checked_shl(amount)),
-        Some("DW_OP_shr") if second <= u64::from(first.trailing_zeros()) => u32::try_from(second)
+        ShiftRight if second <= u64::from(first.trailing_zeros()) => u32::try_from(second)
             .ok()
             .and_then(|amount| first.checked_shr(amount)),
-        Some("DW_OP_mul") => first.checked_mul(second),
-        Some("DW_OP_div") => first.checked_div(second),
+        Multiply => first.checked_mul(second),
+        Divide => first.checked_div(second),
         _ => None,
     };
     match value {

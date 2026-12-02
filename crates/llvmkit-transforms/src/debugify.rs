@@ -14,11 +14,11 @@ use llvmkit_ir::metadata::{
 use llvmkit_ir::pass_handler::{HandlerName, ModulePhases, named_iterative_module};
 use llvmkit_ir::pass_pipeline::DEBUGIFY;
 use llvmkit_ir::{
-    Callee, CastKind, Classified, FunctionValue, InstructionKind, InstructionView, IrError,
-    IrResult, MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId, MetadataKind,
-    Module, ModuleBrand, ModuleFlagBehavior, ModuleFlagKey, ModulePass, NamedMetadataName,
-    RewriteModule, SizedType, SpecializedMetadataKind, SpecializedMetadataNode, TailCallKind,
-    TerminatorKind, Type, Unverified,
+    Callee, CastKind, Classified, FunctionValue, InstructionKind, InstructionView, IntrinsicId,
+    IrError, IrResult, MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId,
+    MetadataKind, Module, ModuleBrand, ModuleFlagBehavior, ModuleFlagKey, ModulePass,
+    NamedMetadataName, RewriteModule, SizedType, SpecializedMetadataKind, SpecializedMetadataNode,
+    TailCallKind, TerminatorKind, Type, Unverified,
 };
 use llvmkit_ir::{Dyn, ModuleEditor, ModuleView, User};
 
@@ -334,9 +334,7 @@ fn terminating_instruction<B: ModuleBrand>(
         }
         if let Classified::Inst(InstructionKind::Call(call)) = before_return.classify()
             && let Callee::Direct(callee) = call.classify_callee()
-            && callee
-                .intrinsic_id()
-                .is_some_and(|id| id.base_name() == "llvm.experimental.deoptimize")
+            && callee.intrinsic_id() == Some(IntrinsicId::EXPERIMENTAL_DEOPTIMIZE)
         {
             return Some(previous);
         }

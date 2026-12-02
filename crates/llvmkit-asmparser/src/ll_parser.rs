@@ -51,9 +51,9 @@ use llvmkit_ir::{
     ConstantExprFlags, ConstantExprInRange, ConstantExprOpcode, ConstantExprOptions,
     DllStorageClass, Dyn, FastMathFlags, FloatPredicate, FpClassTest, GepNoWrapFlags, IntDyn,
     IntType, IntValue, IntrinsicNameResolution, IrBuilder, IrError, IrResult, Linkage, MaybeAlign,
-    Module, ModuleBrand, NoFolder, PointerValue, PositionedAtEnd, RoundingMode, SelectionKind,
-    Signedness, StructType, SyncScope, ThreadLocalMode, TruncFlags, Type, TypeKind, UiToFpFlags,
-    UnnamedAddr, Unverified, ValueCategory, VectorType, Visibility, ZextFlags,
+    Module, ModuleBrand, NoFolder, OperandBundleTag, PointerValue, PositionedAtEnd, RoundingMode,
+    SelectionKind, Signedness, StructType, SyncScope, ThreadLocalMode, TruncFlags, Type, TypeKind,
+    UiToFpFlags, UnnamedAddr, Unverified, ValueCategory, VectorType, Visibility, ZextFlags,
     derived_types::PointerType, resolve_intrinsic_name, shufflevector_mask_from_constant,
 };
 use llvmkit_macros::Branded;
@@ -11508,28 +11508,6 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         Ok((storage, parsed.groups))
     }
 
-    /// Mirrors `knownBundleName` (`lib/IR/LLVMContext.cpp`), the spelling
-    /// table `LLVMContext::LLVMContext` registers for the `OB_*` tags.
-    fn operand_bundle_tag_from_name(name: String) -> llvmkit_ir::instr_types::OperandBundleTag {
-        match name.as_str() {
-            "deopt" => llvmkit_ir::instr_types::OperandBundleTag::Deopt,
-            "funclet" => llvmkit_ir::instr_types::OperandBundleTag::Funclet,
-            "gc-transition" => llvmkit_ir::instr_types::OperandBundleTag::GcTransition,
-            "cfguardtarget" => llvmkit_ir::instr_types::OperandBundleTag::CfGuardTarget,
-            "preallocated" => llvmkit_ir::instr_types::OperandBundleTag::Preallocated,
-            "gc-live" => llvmkit_ir::instr_types::OperandBundleTag::GcLive,
-            "clang.arc.attachedcall" => {
-                llvmkit_ir::instr_types::OperandBundleTag::ClangArcAttachedCall
-            }
-            "ptrauth" => llvmkit_ir::instr_types::OperandBundleTag::PtrAuth,
-            "kcfi" => llvmkit_ir::instr_types::OperandBundleTag::Kcfi,
-            "convergencectrl" => llvmkit_ir::instr_types::OperandBundleTag::ConvergenceCtrl,
-            "align" => llvmkit_ir::instr_types::OperandBundleTag::Align,
-            "deactivation-symbol" => llvmkit_ir::instr_types::OperandBundleTag::DeactivationSymbol,
-            _ => llvmkit_ir::instr_types::OperandBundleTag::Custom(name),
-        }
-    }
-
     fn parse_optional_operand_bundles(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
@@ -11567,7 +11545,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 }
                 self.expect_punct(PunctKind::RParen, "')' in operand bundle")?;
                 bundles.push(llvmkit_ir::OperandBundleDef::new(
-                    Self::operand_bundle_tag_from_name(tag),
+                    OperandBundleTag::from_name(tag),
                     inputs,
                 ));
                 if !self.eat_punct(PunctKind::Comma)? {

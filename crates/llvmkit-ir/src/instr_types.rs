@@ -2202,7 +2202,32 @@ pub enum OperandBundleTag {
     ConvergenceCtrl,
     Align,
     DeactivationSymbol,
+    /// An assumption bundle whose facts have been dropped.
+    Ignore,
     Custom(String),
+}
+
+impl OperandBundleTag {
+    /// Interpret a bundle's IR spelling. Unrecognized tags stay available
+    /// through the open custom namespace.
+    pub fn from_name(name: String) -> Self {
+        match name.as_str() {
+            "deopt" => Self::Deopt,
+            "funclet" => Self::Funclet,
+            "gc-transition" => Self::GcTransition,
+            "cfguardtarget" => Self::CfGuardTarget,
+            "preallocated" => Self::Preallocated,
+            "gc-live" => Self::GcLive,
+            "clang.arc.attachedcall" => Self::ClangArcAttachedCall,
+            "ptrauth" => Self::PtrAuth,
+            "kcfi" => Self::Kcfi,
+            "convergencectrl" => Self::ConvergenceCtrl,
+            "align" => Self::Align,
+            "deactivation-symbol" => Self::DeactivationSymbol,
+            "ignore" => Self::Ignore,
+            _ => Self::Custom(name),
+        }
+    }
 }
 
 /// An operand bundle to attach to a call site, holding its inputs as value
@@ -2236,7 +2261,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> OperandBundleDef<'ctx, B> {
         Inputs: IntoIterator<Item = V>,
     {
         Self {
-            tag,
+            tag: match tag {
+                OperandBundleTag::Custom(name) => OperandBundleTag::from_name(name),
+                known => known,
+            },
             inputs: inputs
                 .into_iter()
                 .map(|input| input.as_erased().read_only())

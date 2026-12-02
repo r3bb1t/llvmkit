@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::capability::Capability;
-use crate::di_expression_optimizer::fold_constant_math;
+use crate::di_expression_optimizer::{ExpressionOpcode, fold_constant_math};
 use crate::instr_types::{BinaryOpcode, CastOpcode};
 use crate::instruction::{
     Classified, InstructionKind, InstructionView, register_debug_record_uses,
@@ -84,20 +84,23 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
             {
                 return Salvage::Kill;
             }
-            let encoding = if opcode == CastOpcode::Sext {
-                "DW_ATE_signed"
-            } else {
-                "DW_ATE_unsigned"
-            };
+            let encoding = DwarfExpressionOperand::Operation(
+                if opcode == CastOpcode::Sext {
+                    "DW_ATE_signed"
+                } else {
+                    "DW_ATE_unsigned"
+                }
+                .into(),
+            );
             return Salvage::Rewrite {
                 base,
                 operations: vec![
-                    dwarf("DW_OP_LLVM_convert"),
+                    ExpressionOpcode::Convert.operand(),
                     DwarfExpressionOperand::Literal(source_width.into()),
-                    dwarf(encoding),
-                    dwarf("DW_OP_LLVM_convert"),
+                    encoding.clone(),
+                    ExpressionOpcode::Convert.operand(),
                     DwarfExpressionOperand::Literal(destination_width.into()),
-                    dwarf(encoding),
+                    encoding,
                 ],
             };
         }
@@ -134,24 +137,24 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
                 return Salvage::Kill;
             };
             let encoding = if predicate.is_signed() {
-                "DW_OP_consts"
+                ExpressionOpcode::SignedConstant
             } else {
-                "DW_OP_constu"
+                ExpressionOpcode::UnsignedConstant
             };
             let operation = match predicate {
-                IntPredicate::Eq => "DW_OP_eq",
-                IntPredicate::Ne => "DW_OP_ne",
-                IntPredicate::Ugt | IntPredicate::Sgt => "DW_OP_gt",
-                IntPredicate::Uge | IntPredicate::Sge => "DW_OP_ge",
-                IntPredicate::Ult | IntPredicate::Slt => "DW_OP_lt",
-                IntPredicate::Ule | IntPredicate::Sle => "DW_OP_le",
+                IntPredicate::Eq => ExpressionOpcode::Equal,
+                IntPredicate::Ne => ExpressionOpcode::NotEqual,
+                IntPredicate::Ugt | IntPredicate::Sgt => ExpressionOpcode::GreaterThan,
+                IntPredicate::Uge | IntPredicate::Sge => ExpressionOpcode::GreaterOrEqual,
+                IntPredicate::Ult | IntPredicate::Slt => ExpressionOpcode::LessThan,
+                IntPredicate::Ule | IntPredicate::Sle => ExpressionOpcode::LessOrEqual,
             };
             return Salvage::Rewrite {
                 base: compare.lhs(),
                 operations: vec![
-                    dwarf(encoding),
+                    encoding.operand(),
                     DwarfExpressionOperand::Literal(signed.cast_unsigned()),
-                    dwarf(operation),
+                    operation.operand(),
                 ],
             };
         }
@@ -162,17 +165,17 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
     };
     let opcode = binary.opcode();
     let operation = match opcode {
-        BinaryOpcode::Add => "DW_OP_plus",
-        BinaryOpcode::Sub => "DW_OP_minus",
-        BinaryOpcode::Mul => "DW_OP_mul",
-        BinaryOpcode::Sdiv => "DW_OP_div",
-        BinaryOpcode::Srem => "DW_OP_mod",
-        BinaryOpcode::Or => "DW_OP_or",
-        BinaryOpcode::And => "DW_OP_and",
-        BinaryOpcode::Xor => "DW_OP_xor",
-        BinaryOpcode::Shl => "DW_OP_shl",
-        BinaryOpcode::Lshr => "DW_OP_shr",
-        BinaryOpcode::Ashr => "DW_OP_shra",
+        BinaryOpcode::Add => ExpressionOpcode::Add,
+        BinaryOpcode::Sub => ExpressionOpcode::Subtract,
+        BinaryOpcode::Mul => ExpressionOpcode::Multiply,
+        BinaryOpcode::Sdiv => ExpressionOpcode::Divide,
+        BinaryOpcode::Srem => ExpressionOpcode::Remainder,
+        BinaryOpcode::Or => ExpressionOpcode::BitwiseOr,
+        BinaryOpcode::And => ExpressionOpcode::BitwiseAnd,
+        BinaryOpcode::Xor => ExpressionOpcode::BitwiseXor,
+        BinaryOpcode::Shl => ExpressionOpcode::ShiftLeft,
+        BinaryOpcode::Lshr => ExpressionOpcode::ShiftRight,
+        BinaryOpcode::Ashr => ExpressionOpcode::ArithmeticShiftRight,
         BinaryOpcode::Udiv
         | BinaryOpcode::Urem
         | BinaryOpcode::Fadd
@@ -196,9 +199,9 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
         BinaryOpcode::Add => append_offset(&mut operations, signed),
         BinaryOpcode::Sub => append_offset(&mut operations, signed.wrapping_neg()),
         _ => {
-            operations.push(dwarf("DW_OP_constu"));
+            operations.push(ExpressionOpcode::UnsignedConstant.operand());
             operations.push(DwarfExpressionOperand::Literal(signed.cast_unsigned()));
-            operations.push(dwarf(operation));
+            operations.push(operation.operand());
         }
     }
     Salvage::Rewrite {
@@ -224,16 +227,16 @@ fn integer_operand<B: ModuleBrand, C: Capability>(
     ConstantIntValue::try_from(Constant::try_from(value).ok()?).ok()
 }
 
-fn dwarf(name: &str) -> DwarfExpressionOperand {
-    DwarfExpressionOperand::Operation(name.into())
-}
-
 fn append_offset(operations: &mut Vec<DwarfExpressionOperand>, offset: i64) {
     let magnitude = DwarfExpressionOperand::Literal(offset.unsigned_abs());
     if offset > 0 {
-        operations.extend([dwarf("DW_OP_plus_uconst"), magnitude]);
+        operations.extend([ExpressionOpcode::AddUnsignedConstant.operand(), magnitude]);
     } else if offset < 0 {
-        operations.extend([dwarf("DW_OP_constu"), magnitude, dwarf("DW_OP_minus")]);
+        operations.extend([
+            ExpressionOpcode::UnsignedConstant.operand(),
+            magnitude,
+            ExpressionOpcode::Subtract.operand(),
+        ]);
     }
 }
 
@@ -369,22 +372,20 @@ fn rewrite<B: ModuleBrand>(
         let Some((current, rest)) = cursor.split_at_checked(length) else {
             return Ok(None);
         };
-        if let DwarfExpressionOperand::Operation(name) = operation {
-            if name == "DW_OP_LLVM_arg" {
-                return Ok(None);
-            }
-            if stack_value && name == "DW_OP_LLVM_fragment" {
-                rewritten.push(dwarf("DW_OP_stack_value"));
-                stack_value = false;
-            } else if name == "DW_OP_stack_value" {
+        match ExpressionOpcode::from_encoding(element) {
+            ExpressionOpcode::Argument => return Ok(None),
+            ExpressionOpcode::Fragment if stack_value => {
+                rewritten.push(ExpressionOpcode::StackValue.operand());
                 stack_value = false;
             }
+            ExpressionOpcode::StackValue => stack_value = false,
+            _ => {}
         }
         rewritten.extend_from_slice(current);
         cursor = rest;
     }
     if stack_value {
-        rewritten.push(dwarf("DW_OP_stack_value"));
+        rewritten.push(ExpressionOpcode::StackValue.operand());
     }
     let Some(rewritten) = fold_constant_math(&rewritten) else {
         return Ok(None);

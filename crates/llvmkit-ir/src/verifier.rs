@@ -4238,6 +4238,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 OperandBundleTag::ConvergenceCtrl
                 | OperandBundleTag::Align
                 | OperandBundleTag::DeactivationSymbol
+                | OperandBundleTag::Ignore
                 | OperandBundleTag::Custom(_) => {}
             }
         }

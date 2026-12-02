@@ -106,25 +106,38 @@ fn would_be_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             return true;
         }
         return match intrinsic {
-            Some(IntrinsicId::STACKSAVE | IntrinsicId::LAUNDER_INVARIANT_GROUP
-                | IntrinsicId::ALLOW_RUNTIME_CHECK | IntrinsicId::ALLOW_UBSAN_CHECK) => true,
-            Some(IntrinsicId::LIFETIME_START | IntrinsicId::LIFETIME_END) => {
-                call.args().next().is_some_and(|pointer| lifetime_marker_is_dead(pointer, debug_uses))
+            Some(
+                IntrinsicId::STACKSAVE
+                | IntrinsicId::LAUNDER_INVARIANT_GROUP
+                | IntrinsicId::ALLOW_RUNTIME_CHECK
+                | IntrinsicId::ALLOW_UBSAN_CHECK,
+            ) => true,
+            Some(IntrinsicId::LIFETIME_START | IntrinsicId::LIFETIME_END) => call
+                .args()
+                .next()
+                .is_some_and(|pointer| lifetime_marker_is_dead(pointer, debug_uses)),
+            Some(IntrinsicId::ASSUME)
+                if call
+                    .operand_bundles()
+                    .all(|bundle| matches!(bundle.tag(), OperandBundleTag::Ignore)) =>
+            {
+                condition().is_some_and(|value| !value.is_zero())
             }
-            Some(IntrinsicId::ASSUME) if call.operand_bundles().all(|bundle| {
-                matches!(bundle.tag(), OperandBundleTag::Custom(name) if name == "ignore")
-            }) => condition().is_some_and(|value| !value.is_zero()),
             // ConstrainedOps.def names the constrained FP family. Read the
             // final argument as ConstrainedFPIntrinsic::getExceptionBehavior
             // (IntrinsicInst.cpp) does.
-            Some(id) if id.base_name().starts_with("llvm.experimental.constrained.") => {
+            Some(id) if id.is_constrained_floating_point() => {
                 call.args().next_back().is_some_and(permits_dead_fp_removal)
             }
-            _ => allocation_kind.is_some_and(|kind| kind.contains(AllocFnKind::FREE))
-                && call_parts
-                    .and_then(|parts| parts.allocated_pointer(module))
-                    .and_then(|value| Constant::try_from(value).ok())
-                    .is_some_and(|constant| constant.is_null_value() || is_undef_or_poison(constant)),
+            _ => {
+                allocation_kind.is_some_and(|kind| kind.contains(AllocFnKind::FREE))
+                    && call_parts
+                        .and_then(|parts| parts.allocated_pointer(module))
+                        .and_then(|value| Constant::try_from(value).ok())
+                        .is_some_and(|constant| {
+                            constant.is_null_value() || is_undef_or_poison(constant)
+                        })
+            }
         };
     }
 
@@ -169,6 +182,25 @@ fn lifetime_marker_is_dead<B: ModuleBrand, C: Capability>(
         })
 }
 
+#[derive(Clone, Copy)]
+enum FloatingPointExceptionBehavior {
+    Ignore,
+    MayTrap,
+    Strict,
+}
+
+impl FloatingPointExceptionBehavior {
+    // FPEnv.cpp::convertStrToExceptionBehavior decodes the metadata spelling.
+    fn from_metadata(spelling: &str) -> Option<Self> {
+        match spelling {
+            "fpexcept.ignore" => Some(Self::Ignore),
+            "fpexcept.maytrap" => Some(Self::MayTrap),
+            "fpexcept.strict" => Some(Self::Strict),
+            _ => None,
+        }
+    }
+}
+
 fn permits_dead_fp_removal<B: ModuleBrand, C: Capability>(operand: Value<'_, B, C>) -> bool {
     let ValueKindData::MetadataAsValue(slot) = operand.data().kind else {
         return false;
@@ -179,7 +211,8 @@ fn permits_dead_fp_removal<B: ModuleBrand, C: Capability>(operand: Value<'_, B, 
             .module
             .module()
             .metadata_string_value(metadata)
-            .as_deref(),
-        Some("fpexcept.ignore" | "fpexcept.maytrap")
+            .as_deref()
+            .and_then(FloatingPointExceptionBehavior::from_metadata),
+        Some(FloatingPointExceptionBehavior::Ignore | FloatingPointExceptionBehavior::MayTrap)
     )
 }

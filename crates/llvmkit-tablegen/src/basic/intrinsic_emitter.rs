@@ -692,6 +692,14 @@ pub(crate) fn render_generated(
         writeln!(out, "    IntrinsicRecord {{").unwrap();
         writeln!(out, "        enum_name: {:?},", intrinsic.enum_name).unwrap();
         writeln!(out, "        base_name: {:?},", intrinsic.name).unwrap();
+        // The declarations with this prefix are the constrained members of
+        // LLVM 22.1.4's ConstrainedOps.def.
+        let family = if intrinsic.name.starts_with("llvm.experimental.constrained.") {
+            "ConstrainedFloatingPoint"
+        } else {
+            "Other"
+        };
+        writeln!(out, "        family: IntrinsicFamily::{family},").unwrap();
         writeln!(out, "        target_prefix: {:?},", intrinsic.target_prefix).unwrap();
         writeln!(out, "        is_overloaded: {},", intrinsic.overloaded).unwrap();
         writeln!(out, "        iit_table_index: {},", iit_indices[idx]).unwrap();
@@ -882,6 +890,7 @@ pub(crate) fn semantic_ids(intrinsics: &[IntrinsicOut]) -> GenResult<Vec<(String
         // Local.cpp::wouldInstructionBeTriviallyDead.
         ("DBG_LABEL", "dbg_label"),
         ("EXPERIMENTAL_GUARD", "experimental_guard"),
+        ("EXPERIMENTAL_DEOPTIMIZE", "experimental_deoptimize"),
         ("WASM_TRUNC_SIGNED", "wasm_trunc_signed"),
         ("WASM_TRUNC_UNSIGNED", "wasm_trunc_unsigned"),
         ("PTRAUTH_AUTH", "ptrauth_auth"),
