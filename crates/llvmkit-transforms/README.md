@@ -14,3 +14,22 @@ pipeline from text. The umbrella crate exposes both under
 The behavioral reference is LLVM 22.1.4. The
 [DCE completion plan](https://github.com/r3bb1t/llvmkit/blob/feature-71/memory-alias-architecture/docs/design/dce-port-completion.md)
 records the remaining parity work.
+
+## Strict upstream tests
+
+From the workspace root, with LLVM FileCheck installed:
+
+```sh
+cargo +1.96.0 build --release -p llvmkit-transforms --example upstream-pass-driver
+python3 crates/llvmkit-transforms/tests/upstream_pass_parity.py \
+  --optimizer target/release/examples/upstream-pass-driver \
+  --filecheck FileCheck
+```
+
+The runner executes the unmodified LLVM 22.1.4 fixtures in `tests/upstream/`.
+It uses the original optimizer arguments, redirections, and FileCheck
+prefixes. Missing passes, unsupported options, and output mismatches fail
+the run. Paths relative to `tests/upstream/` may be supplied to run selected
+fixtures. To check the reference, pass the path to LLVM 22.1.4 `opt` as
+`--optimizer`. CI runs the same command in the **Strict upstream optimizer
+tests** job. Cargo unit and integration tests run separately.

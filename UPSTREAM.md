@@ -3078,14 +3078,19 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-asmparser/tests/memory_ssa.rs::memory_phis_keep_loop_backedges_and_duplicate_edges` | `llvm/test/Analysis/MemorySSA/multi-edges.ll` — ordered edges, duplicate edges, and associated loads and stores by instruction ID | subset (printed node numbering and placement pending) |
 | `crates/llvmkit-asmparser/tests/memory_ssa.rs::ordered_load_is_a_clobber` | `llvm/test/Analysis/MemorySSA/atomic-clobber.ll` — MemoryDef and MemoryUse checks on the instructions they annotate | subset (printed node numbering and placement pending) |
 | `crates/llvmkit-asmparser/tests/memory_ssa.rs::control_assume_has_no_memory_node` | `llvm/test/Analysis/MemorySSA/assume.ll` — definition, absent assume node, and load's use by instruction ID | subset (printed node numbering and placement pending) |
-| `crates/llvmkit-asmparser/tests/memory_ssa.rs::removes_redundant_load_across_an_unrelated_store` | `llvm/test/Transforms/EarlyCSE/memoryssa.ll::test1` — input only. Upstream expects `ret i32 0`; llvmkit checks its intermediate same-block rewrite. | llvmkit-specific regression |
 | `crates/llvmkit-asmparser/tests/memory_ssa.rs::eliminates_only_across_the_disjoint_array_slot` | no upstream counterpart. Same-block load replacement from `llvm/lib/Transforms/Scalar/EarlyCSE.cpp::EarlyCSE::processNode` | llvmkit-specific regression (D10, D11) |
 | `crates/llvmkit-ir/src/memory_ssa.rs::verifier_rejects_a_load_link_that_skips_a_definition` | `llvm/lib/Analysis/MemorySSA.cpp::MemorySSA::verifyMemorySSA` | llvmkit-specific regression (D10, D11) |
-| `crates/llvmkit-transforms/tests/dead_code_elimination.rs::eliminates_a_true_guard_and_its_deopt_argument` | `llvm/test/Transforms/DCE/guards.ll` | mirror |
 | `crates/llvmkit-transforms/tests/dead_code_elimination.rs::preserves_debug_labels_during_dead_code_elimination` | `llvm/test/Assembler/debug-label-bitcode.ll` and `llvm/lib/Transforms/Utils/Local.cpp::wouldInstructionBeTriviallyDead` — label preservation checks from LLVM 22.1.4 `opt -passes=dce -S` on the upstream fixture | llvmkit-specific subset |
-| `crates/llvmkit-transforms/tests/dead_code_elimination.rs::eliminates_lifetime_only_allocations` | `llvm/test/Transforms/DCE/basic.ll::test_lifetime_alloca` — return zero and lifetime-call and alloca removal, with the upstream debugify setup and `#dbg_value` check pending | subset |
-| `crates/llvmkit-transforms/tests/dead_code_elimination.rs::revisits_a_definition_used_by_a_removed_operand_bundle` | `llvm/test/Transforms/DCE/op_bundles.ll` — signature, convergent attribute, and immediate void return. llvmkit prints the attribute inline. | subset (numbered attribute-group check pending) |
 | `crates/llvmkit-transforms/tests/dead_code_elimination.rs::respects_explicit_allocation_contracts` | `llvm/lib/Transforms/Utils/Local.cpp::wouldInstructionBeTriviallyDead` and `llvm/lib/Analysis/MemoryBuiltins.cpp::{isRemovableAlloc,getFreedOperand}` — local differential fixture checked with LLVM 22.1.4 `opt -passes=dce -S` | llvmkit-specific |
 | `crates/llvmkit-transforms/tests/dead_code_elimination.rs::respects_constrained_fp_exception_behavior` | `llvm/lib/Transforms/Utils/Local.cpp::wouldInstructionBeTriviallyDead` and `llvm/lib/IR/IntrinsicInst.cpp::ConstrainedFPIntrinsic::getExceptionBehavior` — local differential fixture checked with LLVM 22.1.4 `opt -passes=dce -S` | llvmkit-specific |
 | `crates/llvmkit-transforms/tests/dead_code_elimination.rs::optimizer_pipeline_skips_optional_passes_on_optnone` | `llvm/lib/Passes/StandardInstrumentations.cpp::OptNoneInstrumentation::shouldRun` — local differential fixture checked with LLVM 22.1.4 `opt -passes='function(function(dce,require<domtree>))' -debug-pass-manager -S` | llvmkit-specific |
 | `crates/llvmkit-ir/src/pass_context.rs::patchbody_analysis_available_before_mutation` | The Rust pass inspection phase retrieves the required analysis and a no-edit mutation phase preserves analyses. | llvmkit-specific |
+
+## Strict upstream optimizer fixtures
+
+`crates/llvmkit-transforms/tests/upstream/` contains unchanged LLVM 22.1.4
+fixtures. Paths in that directory are relative to upstream's `llvm/test/`.
+`upstream_pass_parity.py` executes the fixtures' original `RUN` directives
+through the llvmkit test adapter and LLVM FileCheck. The separate command is
+documented in the transforms crate README. Rust API regressions in the table
+above cover typed queries independently of these driver and output checks.

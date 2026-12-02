@@ -35,8 +35,9 @@ diagnostic types. Passes use the same Rust handler adapters and editors as
 external callers. The transforms crate can use the assembly parser in its
 regression tests.
 
-The DCE regression suite in the transforms crate exercises the true-guard,
-lifetime-only allocation, and convergence-operand cases from the baseline.
+The transforms crate's strict upstream suite runs `guards.ll`, `basic.ll`,
+and `op_bundles.ll` with their original optimizer pipelines and FileCheck
+directives. Unsupported pipeline steps and mismatched output fail the run.
 Local fixtures compare explicit allocation contracts and constrained floating
 point exception behavior against LLVM 22.1.4. The libcall, debug-salvage,
 knowledge-retention, and NVVM paths remain part of the completion gate below.
@@ -75,8 +76,8 @@ knowledge-retention, and NVVM paths remain part of the completion gate below.
    ordering because it affects successive debug-expression rewrites. The pass
    runner should preserve the existing no-change report and the CFG on edits.
 4. **Run the upstream fixtures at their real entry points.** Use the exact
-   LLVM 22.1.4 `RUN` and `CHECK` expectations. Use upstream-generated
-   debugified input to test DCE while llvmkit's `debugify` pass is pending.
+   LLVM 22.1.4 `RUN` and `CHECK` expectations. Port `debugify` to run the
+   complete `basic.ll` pipeline.
    Resolve the NVVM parser prerequisite before closing the port. The old
    overload spelling reaches `AutoUpgrade.cpp::upgradeIntrinsicFunction1`
    and `Intrinsics.cpp::Intrinsic::remangleIntrinsicFunction`, which derive

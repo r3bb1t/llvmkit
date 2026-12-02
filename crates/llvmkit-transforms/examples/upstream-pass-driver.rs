@@ -1,0 +1,80 @@
+//! Test-only adapter for the optimizer invocations in tests/upstream.
+
+use std::env;
+use std::error::Error;
+use std::fs;
+use std::io::{self, Read, Write};
+
+use llvmkit_asmparser::parse_dynamic;
+use llvmkit_ir::{AAManager, Analyses};
+use llvmkit_transforms::parse_module_pass_pipeline;
+
+enum Output {
+    Bitcode,
+    Assembly,
+    Disabled,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut pipeline = None;
+    let mut input_file = None;
+    let mut basic_aa = false;
+    let mut assembly = false;
+    let mut disable_output = false;
+    let mut pending_options = Vec::new();
+    for argument in env::args().skip(1) {
+        match argument.as_str() {
+            "-S" => assembly = true,
+            "-disable-output" => disable_output = true,
+            "-aa-pipeline=basic-aa" => basic_aa = true,
+            "-" => {}
+            _ if argument.starts_with("-passes=") => {
+                pipeline = argument.strip_prefix("-passes=").map(str::to_owned);
+            }
+            _ if argument.starts_with('-') => pending_options.push(argument),
+            _ if input_file.is_none() => input_file = Some(argument),
+            _ => return Err(format!("extra input file {argument}").into()),
+        }
+    }
+
+    let pipeline = pipeline.ok_or("missing -passes=")?;
+    let mut passes = parse_module_pass_pipeline(&pipeline)
+        .map_err(|error| format!("-passes={pipeline}: {error}"))?;
+    if !pending_options.is_empty() {
+        return Err(format!(
+            "unsupported optimizer options: {}",
+            pending_options.join(", ")
+        )
+        .into());
+    }
+
+    let output = if disable_output {
+        Output::Disabled
+    } else if assembly {
+        Output::Assembly
+    } else {
+        Output::Bitcode
+    };
+    if matches!(output, Output::Bitcode) {
+        return Err("unsupported optimizer output: bitcode".into());
+    }
+
+    let source = if let Some(path) = input_file {
+        fs::read_to_string(path)?
+    } else {
+        let mut source = String::new();
+        io::stdin().read_to_string(&mut source)?;
+        source
+    };
+    let module = parse_dynamic(&source)?.verify()?;
+    let mut analyses = Analyses::new();
+    if basic_aa {
+        // The modeled AAManager default installs the BasicAA provider.
+        analyses.register_function_analysis(AAManager::default());
+    }
+    let module = passes.run(module, &mut analyses)?.verify()?;
+    if matches!(output, Output::Assembly) {
+        write!(io::stdout().lock(), "{module}")?;
+    }
+    Ok(())
+}

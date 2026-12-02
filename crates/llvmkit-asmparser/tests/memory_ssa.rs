@@ -274,44 +274,6 @@ fn control_assume_has_no_memory_node() -> IrResult<()> {
     Ok(())
 }
 
-/// llvmkit-specific load-rewrite regression using the input of
-/// `llvm/test/Transforms/EarlyCSE/memoryssa.ll::test1`. Its CHECK block expects
-/// the full EarlyCSE pass to return zero. The current load rewrite stops at
-/// replacing the second load's uses, so its body is checked separately.
-#[test]
-fn removes_redundant_load_across_an_unrelated_store() -> IrResult<()> {
-    let module = parse_dynamic(include_str!(
-        "fixtures/upstream/MemorySSA/early-cse-non-clobber.ll"
-    ))
-    .unwrap()
-    .verify()?;
-    let function = module.function_dyn("test1").unwrap();
-    let mut analyses = Analyses::new();
-    let module = run_function_pass(eliminate_redundant_loads(), module, function, &mut analyses)?
-        .verify()?;
-    let output = module.to_string();
-    let body: Vec<_> = output
-        .lines()
-        .skip_while(|line| !line.starts_with("define i32 @test1("))
-        .skip(1)
-        .take_while(|line| *line != "}")
-        .map(str::trim)
-        .collect();
-    assert_eq!(
-        body,
-        [
-            "%V1 = load i32, ptr @G1, align 4",
-            "store i32 0, ptr @G2, align 4",
-            "%Diff = sub i32 %V1, %V1",
-            "ret i32 %Diff",
-        ]
-    );
-    parse_module_pass_pipeline("verify<memoryssa>")?
-        .run(module, &mut analyses)?
-        .verify()?;
-    Ok(())
-}
-
 /// llvmkit-specific regression for the same-block and fixed range subset of
 /// `llvm/lib/Transforms/Scalar/EarlyCSE.cpp::EarlyCSE::processNode`.
 #[test]
