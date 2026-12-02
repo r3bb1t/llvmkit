@@ -25,6 +25,11 @@ impl<'read, B: ModuleBrand> ForwardIdfCalculator<'read, B> {
         Self { cfg, order }
     }
 
+    /// CFG snapshot from the same verified read as this calculator.
+    pub fn cfg(&self) -> &FunctionCfg<'read, B> {
+        &self.cfg
+    }
+
     /// Return the blocks where a value needs phi nodes, in LLVM's calculation
     /// order. `None` computes the unpruned frontier. `Some(live_in)` prunes
     /// to the blocks where the value is live on entry.

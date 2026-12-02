@@ -2,9 +2,11 @@ use std::collections::HashSet;
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, BlockError, DynBrand, ForwardIdfCalculator, FunctionView, IrError, IrResult,
-    inspect_function, run_function_pass,
+    AllocaInst, Analyses, BlockError, Classified, DynBrand, ForwardIdfCalculator, FunctionView,
+    InstructionKind, InstructionView, IrError, IrResult, ReadOnly, inspect_function,
+    run_function_pass,
 };
+use llvmkit_transforms::alloca_phi_blocks;
 
 /// Ports the frontier size and ordered block assertions from
 /// `llvm/unittests/IR/DominatorTreeTest.cpp::IDFDeterminismTest`.
@@ -46,6 +48,99 @@ E:
         function,
         &mut Analyses::new(),
     )?;
+    Ok(())
+}
+
+fn find_alloca<'read>(
+    mut instructions: impl Iterator<Item = InstructionView<'read, DynBrand, ReadOnly>>,
+) -> AllocaInst<'read, DynBrand, ReadOnly> {
+    instructions
+        .find_map(|instruction| {
+            if let Classified::Inst(InstructionKind::Alloca(allocation)) = instruction.classify() {
+                Some(allocation)
+            } else {
+                None
+            }
+        })
+        .unwrap()
+}
+
+fn check_alloca_phi_blocks(source: &str, function_name: &str, expected: &[&str]) -> IrResult<()> {
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn(function_name).unwrap();
+    let check = |function: FunctionView<'_, DynBrand>,
+                 frontier: ForwardIdfCalculator<'_, DynBrand>| {
+        let allocation = find_alloca(function.entry_block().unwrap().instructions());
+        let blocks = alloca_phi_blocks(allocation, &frontier)?.unwrap();
+        let names: Vec<_> = blocks
+            .iter()
+            .map(|&block| function.module().view(block).to_erased().name().unwrap())
+            .collect();
+        assert_eq!(names, expected);
+        Ok(())
+    };
+    run_function_pass(
+        inspect_function(check),
+        module,
+        function,
+        &mut Analyses::new(),
+    )?;
+    Ok(())
+}
+
+/// Checks the phi placement required by LLVM's original
+/// `llvm/test/Transforms/Mem2Reg/2003-10-05-DeadPHIInsertion.ll`.
+#[test]
+fn alloca_liveness_prunes_dead_join() -> IrResult<()> {
+    check_alloca_phi_blocks(
+        include_str!("fixtures/upstream/Mem2Reg/2003-10-05-DeadPHIInsertion.ll"),
+        "test",
+        &[],
+    )
+}
+
+/// Checks the phi placement required by LLVM's original
+/// `llvm/test/Transforms/Mem2Reg/UndefValuesMerge.ll`.
+#[test]
+fn alloca_liveness_reaches_the_join_with_an_uninitialized_path() -> IrResult<()> {
+    check_alloca_phi_blocks(
+        include_str!("fixtures/upstream/Mem2Reg/UndefValuesMerge.ll"),
+        "testfunc",
+        &["Cont"],
+    )
+}
+
+/// Checks the placement from LLVM's original
+/// `llvm/test/Transforms/Mem2Reg/pr24179.ll` for a load before a loop store
+/// and for the same loop with no store.
+#[test]
+fn alloca_liveness_carries_a_store_to_the_next_loop_iteration() -> IrResult<()> {
+    let source = include_str!("fixtures/upstream/Mem2Reg/pr24179.ll");
+    check_alloca_phi_blocks(source, "test1", &["loop"])?;
+    check_alloca_phi_blocks(source, "test2", &[])
+}
+
+/// llvmkit-specific ownership regression using the functions from
+/// `llvm/test/Transforms/Mem2Reg/pr24179.ll`. The calculator must cover
+/// the same function as the allocation.
+#[test]
+fn alloca_placement_rejects_another_function() -> IrResult<()> {
+    let module = parse_dynamic(include_str!("fixtures/upstream/Mem2Reg/pr24179.ll"))
+        .unwrap()
+        .verify()?;
+    let first = module.function_dyn("test1").unwrap();
+    let second = module.function_dyn("test2").unwrap();
+    let check = |function: FunctionView<'_, DynBrand>,
+                 frontier: ForwardIdfCalculator<'_, DynBrand>| {
+        let entry = function.module().view(second).entry_block().unwrap();
+        let allocation = find_alloca(entry.instructions());
+        assert!(matches!(
+            alloca_phi_blocks(allocation, &frontier),
+            Err(IrError::Block(BlockError::BlockNotInFunction))
+        ));
+        Ok(())
+    };
+    run_function_pass(inspect_function(check), module, first, &mut Analyses::new())?;
     Ok(())
 }
 

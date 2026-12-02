@@ -16,5 +16,5 @@ pub use pass_builder::{
     parse_function_pass_pipeline, parse_module_pass_pipeline,
     parse_module_pass_pipeline_with_alias_output,
 };
-pub use promote_memory_to_register::is_alloca_promotable;
+pub use promote_memory_to_register::{alloca_phi_blocks, is_alloca_promotable};
 pub use redundant_loads::eliminate_redundant_loads;
