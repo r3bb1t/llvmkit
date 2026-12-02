@@ -35,7 +35,7 @@ E:
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
-        let blocks = frontier.calculate(&HashSet::from([b.id()]), None)?;
+        let blocks = frontier.calculate(&HashSet::from([b.id()]))?;
         assert_eq!(blocks, [d.id(), e.id()]);
         Ok(())
     }
@@ -162,8 +162,12 @@ fn liveness_prunes_dead_phi_placement() -> IrResult<()> {
         // preceding store. L3 returns without reading it.
         let definitions = HashSet::from([entry.id(), left.id()]);
         let live_in = HashSet::from([right.id()]);
-        assert_eq!(frontier.calculate(&definitions, None)?, [join.id()]);
-        assert!(frontier.calculate(&definitions, Some(&live_in))?.is_empty());
+        assert_eq!(frontier.calculate(&definitions)?, [join.id()]);
+        assert!(
+            frontier
+                .calculate_pruned(&definitions, &live_in)?
+                .is_empty()
+        );
         Ok(())
     }
 
@@ -200,7 +204,7 @@ fn liveness_keeps_a_phi_for_a_read_that_can_be_undef() -> IrResult<()> {
         let definitions = HashSet::from([writes.id()]);
         let live_in = HashSet::from([entry.id(), reads.id()]);
         assert_eq!(
-            frontier.calculate(&definitions, Some(&live_in))?,
+            frontier.calculate_pruned(&definitions, &live_in)?,
             [reads.id()]
         );
         Ok(())
@@ -245,11 +249,11 @@ fn idf_refuses_blocks_outside_its_function() -> IrResult<()> {
         .id();
     let check = move |frontier: ForwardIdfCalculator<'_, DynBrand>| {
         assert!(matches!(
-            frontier.calculate(&HashSet::from([foreign_block]), None),
+            frontier.calculate(&HashSet::from([foreign_block])),
             Err(IrError::ForeignValueId)
         ));
         assert!(matches!(
-            frontier.calculate(&HashSet::new(), Some(&HashSet::from([other_block]))),
+            frontier.calculate_pruned(&HashSet::new(), &HashSet::from([other_block])),
             Err(IrError::Block(BlockError::BlockNotInFunction))
         ));
         Ok(())

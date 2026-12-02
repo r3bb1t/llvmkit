@@ -274,7 +274,7 @@ pub(super) fn slot_label<B: ModuleBrand, C: Capability>(
 /// [`slot_label`] for a *block* reached without its owning function in hand.
 ///
 /// The diagnostics that need this — the phi edge-add paths and
-/// [`crate::phi_check::render_phi_violation`] — hold only the block's arena
+/// [`crate::phi_check::describe_phi_violation`] — hold only the block's arena
 /// slot, so the owning function is recovered from the block itself. A block
 /// with no parent has no `SlotTracker` to ask and gets upstream's `<badref>`,
 /// the same answer `slot_label` gives a value its function cannot number.

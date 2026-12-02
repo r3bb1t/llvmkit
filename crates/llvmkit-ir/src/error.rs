@@ -2255,19 +2255,9 @@ pub enum IrError {
         pred_block: String,
     },
 
-    /// A phi failed the shared per-phi coherence check (`check_phi_incoming`)
-    /// during pass-side insertion
-    /// ([`FnReshape::insert_phi`](crate::FnReshape::insert_phi)):
-    /// its incoming set is incomplete, names a non-predecessor, over-counts a
-    /// predecessor, carries a differing-value duplicate, or has a
-    /// type-mismatched incoming. The rendered `message` is produced by the same
-    /// renderer the `.ll` parser uses for its coherence diagnostics, so the two
-    /// cannot drift.
-    #[error("{message}")]
-    PhiCoherence {
-        /// Rendered coherence-failure description.
-        message: String,
-    },
+    /// A phi's operands are inconsistent with its result type or CFG edges.
+    #[error(transparent)]
+    PhiCoherence(#[from] PhiCoherenceViolation),
 
     /// A brand claim was refused — see [`BrandError`] for the two outcomes.
     ///
@@ -2460,7 +2450,7 @@ impl IrError {
             Self::VerifierFailure { .. }
             | Self::AmbiguousPhiIncoming { .. }
             | Self::PhiIncomingNotDominating { .. }
-            | Self::PhiCoherence { .. } => Blame::UsageError,
+            | Self::PhiCoherence(_) => Blame::UsageError,
 
             // The on-the-fly SSA layer's runtime laws, broken by the caller's
             // sequencing or by mixing handles between builders.
@@ -2501,6 +2491,50 @@ impl IrError {
             Self::PhiBatch(_) => Blame::UsageError,
         }
     }
+}
+
+/// A phi's incoming edge list violates a CFG or type constraint.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PhiCoherenceViolation {
+    /// An inline assembly value may only be used as a call target.
+    #[error("Cannot take the address of an inline asm!")]
+    InlineAssemblyOperand,
+    /// The number of incoming entries does not match the predecessor edge count.
+    #[error("phi has {entries} incoming entries but block has {predecessors} predecessors")]
+    CountMismatch {
+        /// Number of incoming entries.
+        entries: usize,
+        /// Number of predecessor edges, including duplicates.
+        predecessors: usize,
+    },
+    /// An incoming block is not a predecessor of the phi.
+    #[error("phi incoming block %{block} is not a predecessor")]
+    NotAPredecessor {
+        /// Printed predecessor label.
+        block: String,
+    },
+    /// An incoming block occurs more often than its number of edges.
+    #[error("phi has too many incoming entries from block %{block}")]
+    TooManyFromBlock {
+        /// Printed predecessor label.
+        block: String,
+    },
+    /// Multiple edges from one predecessor disagree on the incoming value.
+    #[error("phi has multiple entries for block %{block} with different values")]
+    AmbiguousValues {
+        /// Printed predecessor label.
+        block: String,
+    },
+    /// An incoming value's type does not match the phi result.
+    #[error("phi expects {expected} but incoming from %{block} is {found}")]
+    IncomingTypeMismatch {
+        /// Printed predecessor label.
+        block: String,
+        /// Phi result type.
+        expected: RenderedType,
+        /// Incoming operand type.
+        found: RenderedType,
+    },
 }
 
 /// Failure to resolve a declaration in a batch of new phis.

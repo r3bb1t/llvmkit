@@ -84,7 +84,7 @@ use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
 use super::pass_access::{
     FnAccess, ModAccess, MutatingFn, MutatingModule, PatchBody, ReshapeCfg, RewriteModule,
 };
-use super::phi_check::{check_phi_incoming, render_phi_violation};
+use super::phi_check::{check_phi_incoming, check_phi_operand_kind, describe_phi_violation};
 use super::phi_insertion::{PhiInsertion, insert_phi_batch};
 use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::value::{IntoErasedValue, IsValue, Typed, Value, ValueSlot, ValueSlotAccess};
@@ -2529,11 +2529,8 @@ where
             // Same renderer the .ll parser uses for its coherence diagnostics,
             // so a pass-side insert and a parse report the same message for the
             // same failure.
-            return Err(IrError::PhiCoherence {
-                message: render_phi_violation(&violation, ty_id, self.patch.module_mut()),
-            });
+            return Err(describe_phi_violation(violation, ty_id, self.patch.module_mut()).into());
         }
-
         // (3) SSA dominance. `dt` borrows `&mut self`, so settle every verdict
         // into owned ids and drop the borrow BEFORE any IR mutation runs.
         let mut dom_failure: Option<(ValueSlot, ValueSlot)> = None;
@@ -2542,6 +2539,7 @@ where
         {
             let dt = self.analysis_repaired::<DominatorTreeAnalysis, _>();
             for (value, pred) in incomings {
+                check_phi_operand_kind(module_ref, value.slot_trusting_same_module())?;
                 // Only instruction operands carry a dominance obligation; a
                 // parameter / constant / global dominates every block.
                 if let Ok(inst) = InstructionView::try_from(*value) {

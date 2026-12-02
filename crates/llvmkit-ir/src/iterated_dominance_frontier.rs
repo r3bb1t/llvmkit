@@ -30,17 +30,34 @@ impl<'read, B: ModuleBrand> ForwardIdfCalculator<'read, B> {
         &self.cfg
     }
 
-    /// Return the blocks where a value needs phi nodes, in LLVM's calculation
-    /// order. `None` computes the unpruned frontier. `Some(live_in)` prunes
-    /// to the blocks where the value is live on entry.
-    ///
+    /// Compute the unpruned frontier in LLVM's calculation order.
     /// Definitions in unreachable blocks do not contribute to the frontier.
-    /// Supply fresh definitions and liveness for the current function.
     ///
     /// # Errors
     ///
     /// Refuses IDs from another module or blocks outside the current function.
     pub fn calculate(
+        &self,
+        definitions: &HashSet<BlockId<Dyn, B>>,
+    ) -> IrResult<Vec<BlockId<Dyn, B>>> {
+        self.calculate_checked(definitions, None)
+    }
+
+    /// Compute the frontier in LLVM's calculation order, pruned by the
+    /// supplied set of blocks where the value is live on entry.
+    ///
+    /// # Errors
+    ///
+    /// Refuses IDs from another module or blocks outside the current function.
+    pub fn calculate_pruned(
+        &self,
+        definitions: &HashSet<BlockId<Dyn, B>>,
+        live_in: &HashSet<BlockId<Dyn, B>>,
+    ) -> IrResult<Vec<BlockId<Dyn, B>>> {
+        self.calculate_checked(definitions, Some(live_in))
+    }
+
+    fn calculate_checked(
         &self,
         definitions: &HashSet<BlockId<Dyn, B>>,
         live_in: Option<&HashSet<BlockId<Dyn, B>>>,

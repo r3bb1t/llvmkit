@@ -275,9 +275,9 @@ pub use error::{
     AggregateInstruction, ArithmeticFamily, Blame, BlockError, BlockSplit, BrandError,
     BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
     EditedTerminator, GepConstantError, InvalidValueNameReason, IrError, IrResult, OperandCheck,
-    PhiInsertionError, PtrAuthRequirement, RenderedType, SwitchSuccessorEdit,
-    TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
-    VerifierSubject,
+    PhiCoherenceViolation, PhiInsertionError, PtrAuthRequirement, RenderedType,
+    SwitchSuccessorEdit, TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel,
+    VerifierRule, VerifierSubject,
 };
 pub use fmf::FastMathFlags;
 pub use function::{FunctionBasicBlocks, FunctionBuilder, FunctionValue, IntoCallee};

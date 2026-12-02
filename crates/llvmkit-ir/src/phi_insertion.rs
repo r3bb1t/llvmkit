@@ -11,7 +11,9 @@ use super::ir_builder::IrBuilder;
 use super::marker::Dyn;
 use super::module::{Module, ModuleBrand, Unverified};
 use super::pass_context::FunctionView;
-use super::phi_check::{check_phi_incoming, render_phi_violation, valid_phi_result_type};
+use super::phi_check::{
+    check_phi_incoming, check_phi_operand_kind, describe_phi_violation, valid_phi_result_type,
+};
 use super::r#type::{Type, TypeSlot, TypeSlotAccess};
 use super::value::{ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::{BlockId, ValueId, ViewIn};
@@ -194,12 +196,13 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
             cfg.predecessor_slots(target.block),
             &Operand::ty,
         ) {
-            return Err(IrError::PhiCoherence {
-                message: render_phi_violation(&violation, target.ty, module),
-            });
+            return Err(describe_phi_violation(violation, target.ty, module).into());
         }
 
         for &(operand, predecessor) in &incoming {
+            if let Operand::Existing { slot, .. } = operand {
+                check_phi_operand_kind(module_ref, slot)?;
+            }
             let (definition_block, dominates) = match operand {
                 Operand::Existing { block: None, .. } => continue,
                 Operand::Existing {

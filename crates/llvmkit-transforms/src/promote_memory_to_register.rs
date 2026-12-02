@@ -125,7 +125,7 @@ pub fn alloca_phi_blocks<'read, B: ModuleBrand>(
     }
 
     let live_in = compute_live_in_blocks(allocation, function, cfg, &definitions, uses)?;
-    frontier.calculate(&definitions, Some(&live_in)).map(Some)
+    frontier.calculate_pruned(&definitions, &live_in).map(Some)
 }
 
 // PromoteMem2Reg::ComputeLiveInBlocks in PromoteMemoryToRegister.cpp.

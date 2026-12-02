@@ -1,8 +1,9 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, BodyEditor, Dominators, DynBrand, FunctionPhases, FunctionView, InstructionView,
-    IrError, IrResult, PatchBody, PhiBatchIndex, PhiIncoming, PhiIncomingValue, PhiInsertion,
-    PhiInsertionError, User, iterative_patch, run_function_pass,
+    Analyses, BodyEditor, Dominators, DynBrand, FunctionPhases, FunctionView, InlineAsmOptions,
+    InstructionView, IrError, IrResult, PatchBody, PhiBatchIndex, PhiCoherenceViolation,
+    PhiIncoming, PhiIncomingValue, PhiInsertion, PhiInsertionError, User, iterative_patch,
+    run_function_pass,
 };
 
 const CYCLIC_PHIS: &str =
@@ -156,4 +157,103 @@ fn rejects_non_dominating_phi_before_insertion() -> IrResult<()> {
             pred_block: "BB13".into(),
         },
     )
+}
+
+/// Exercises the duplicate-predecessor rule from
+/// `llvm/test/Verifier/AmbiguousPhi.ll` through the batch editor.
+#[test]
+fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
+    let source = include_str!("fixtures/upstream/Verifier/AmbiguousPhi.ll");
+    // Use the fixture's CFG and arguments, then attempt the invalid phi edit.
+    let baseline: String = source
+        .split_inclusive('\n')
+        .filter(|line| !line.trim_start().starts_with("%a ="))
+        .collect();
+    let module = parse_dynamic(baseline.replace("ret i32 %a", "ret i32 %i"))
+        .unwrap()
+        .verify()?;
+    let original = module.to_string();
+    let function = module.function_dyn("test").unwrap();
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            phases.edit(|editor| {
+                let function = editor.module().view(editor.function().id());
+                let mut blocks = editor.function().basic_blocks();
+                let predecessor = blocks.next().unwrap().id();
+                let target = blocks.next().unwrap().id();
+                let mut arguments = function.params();
+                let first = arguments.next().unwrap().as_erased();
+                let second = arguments.next().unwrap().as_erased();
+                let insertion = PhiInsertion::new(
+                    target,
+                    first.ty(),
+                    "a",
+                    vec![
+                        PhiIncoming::new(PhiIncomingValue::ExistingValue(first.id()), predecessor),
+                        PhiIncoming::new(PhiIncomingValue::ExistingValue(second.id()), predecessor),
+                    ],
+                );
+                let error = editor.insert_phi_batch_erased(&[insertion]).unwrap_err();
+                assert_eq!(
+                    error,
+                    IrError::PhiCoherence(PhiCoherenceViolation::AmbiguousValues {
+                        block: "0".into(),
+                    }),
+                );
+                assert_eq!(
+                    error.to_string(),
+                    "phi has multiple entries for block %0 with different values",
+                );
+                assert!(!editor.is_dirty());
+                Ok(())
+            })
+        },
+    );
+    let result = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert_eq!(result.to_string(), original);
+    Ok(())
+}
+
+/// llvmkit-specific editor test for the inline assembly operand check in
+/// `llvm/lib/IR/Verifier.cpp::Verifier::visitInstruction`.
+#[test]
+fn rejects_inline_assembly_as_a_phi_incoming_value() -> IrResult<()> {
+    let module = parse_dynamic(CYCLIC_PHIS).unwrap();
+    let signature = module.function_type_no_parameters(module.void_type())?;
+    let assembly = module
+        .inline_asm(signature, "", "", InlineAsmOptions::new())
+        .as_erased()
+        .id();
+    let module = module.verify()?;
+    let original = module.to_string();
+    let function = module.function_dyn("func_105").unwrap();
+    let pass = iterative_patch(
+        move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            phases.edit(|editor| {
+                let mut blocks = editor.function().basic_blocks();
+                let predecessor = blocks.next().unwrap().id();
+                let target = blocks.next().unwrap().id();
+                let insertion = PhiInsertion::new(
+                    target,
+                    editor.module().view(assembly).ty(),
+                    "invalid_asm",
+                    vec![PhiIncoming::new(
+                        PhiIncomingValue::ExistingValue(assembly),
+                        predecessor,
+                    )],
+                );
+                assert_eq!(
+                    editor.insert_phi_batch_erased(&[insertion]),
+                    Err(IrError::PhiCoherence(
+                        PhiCoherenceViolation::InlineAssemblyOperand
+                    )),
+                );
+                assert!(!editor.is_dirty());
+                Ok(())
+            })
+        },
+    );
+    let result = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert_eq!(result.to_string(), original);
+    Ok(())
 }

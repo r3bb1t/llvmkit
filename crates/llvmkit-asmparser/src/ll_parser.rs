@@ -16732,7 +16732,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
                 .map(|(_, span)| *span)
                 .unwrap_or_else(Span::default);
             return Err(ParseError::Expected {
-                expected: e.message.into(),
+                expected: e.violation.to_string().into(),
                 loc,
             });
         }

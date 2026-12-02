@@ -19,11 +19,13 @@
 use std::collections::HashMap;
 
 use crate::Branded;
+use crate::asm_writer::block_slot_label;
 use crate::capability::Capability;
+use crate::error::PhiCoherenceViolation;
 use crate::function::FunctionValue;
 use crate::instruction::InstructionKindData;
 use crate::marker::Dyn;
-use crate::module::{Module, ModuleBrand, Unverified};
+use crate::module::{Module, ModuleBrand, ModuleRef, Unverified};
 use crate::r#type::{Type, TypeSlot, TypeSlotAccess};
 use crate::value::{IsValue, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::ValueId;
@@ -121,6 +123,18 @@ pub(super) fn valid_phi_result_type<B: ModuleBrand, C: Capability>(ty: Type<'_, 
         || (ty.is_struct() && ty.is_first_class())
 }
 
+/// The inline assembly arm of `Verifier::visitInstruction` (Verifier.cpp).
+/// A phi's operands can only be used as values, never as a call target.
+pub(super) fn check_phi_operand_kind<B: ModuleBrand, C: Capability>(
+    module: ModuleRef<'_, B, C>,
+    operand: ValueSlot,
+) -> Result<(), PhiCoherenceViolation> {
+    if matches!(module.value_data(operand).kind, ValueKindData::InlineAsm(_)) {
+        return Err(PhiCoherenceViolation::InlineAssemblyOperand);
+    }
+    Ok(())
+}
+
 /// A phi-coherence failure surfaced across the crate boundary.
 ///
 /// Internal contract for llvmkit-asmparser; not public API, may change
@@ -134,42 +148,39 @@ pub struct PhiCoherenceError<B: ModuleBrand> {
     /// named or numbered. Tagged rather than a bare slot, so a phi of another
     /// module can never match the caller's.
     pub phi: ValueId<B>,
-    /// Rendered coherence-failure message.
-    pub message: String,
+    /// The coherence rule that failed.
+    pub violation: PhiCoherenceViolation,
 }
 
-/// Render a [`PhiViolation`] to its human-readable message. Shared by the
-/// parser's end-of-function coherence check and the pass-side
-/// [`FnReshape::insert_phi`](crate::FnReshape::insert_phi), so the two report
-/// the same diagnostic for the same failure and cannot drift.
-pub(crate) fn render_phi_violation<B: ModuleBrand>(
-    violation: &PhiViolation,
+/// Describe an internal violation using labels and types from its module.
+/// The parser and pass editors use the same error text.
+pub(crate) fn describe_phi_violation<B: ModuleBrand>(
+    violation: PhiViolation,
     result_ty: TypeSlot,
     module: &Module<B, Unverified>,
-) -> String {
+) -> PhiCoherenceViolation {
     let module_ref = module.module_ref();
     match violation {
-        PhiViolation::CountMismatch { entries, preds } => {
-            format!("phi has {entries} incoming entries but block has {preds} predecessors")
+        PhiViolation::CountMismatch { entries, preds } => PhiCoherenceViolation::CountMismatch {
+            entries,
+            predecessors: preds,
+        },
+        PhiViolation::NotAPredecessor { block } => PhiCoherenceViolation::NotAPredecessor {
+            block: block_slot_label(module_ref, block),
+        },
+        PhiViolation::TooManyFromBlock { block } => PhiCoherenceViolation::TooManyFromBlock {
+            block: block_slot_label(module_ref, block),
+        },
+        PhiViolation::AmbiguousValues { block } => PhiCoherenceViolation::AmbiguousValues {
+            block: block_slot_label(module_ref, block),
+        },
+        PhiViolation::IncomingTypeMismatch { block, value_ty } => {
+            PhiCoherenceViolation::IncomingTypeMismatch {
+                block: block_slot_label(module_ref, block),
+                expected: Type::new(result_ty, module_ref).rendered(),
+                found: Type::new(value_ty, module_ref).rendered(),
+            }
         }
-        PhiViolation::NotAPredecessor { block } => format!(
-            "phi incoming block %{} is not a predecessor",
-            crate::asm_writer::block_slot_label(module_ref, *block)
-        ),
-        PhiViolation::TooManyFromBlock { block } => format!(
-            "phi has too many incoming entries from block %{}",
-            crate::asm_writer::block_slot_label(module_ref, *block)
-        ),
-        PhiViolation::AmbiguousValues { block } => format!(
-            "phi has multiple entries for block %{} with different values",
-            crate::asm_writer::block_slot_label(module_ref, *block)
-        ),
-        PhiViolation::IncomingTypeMismatch { block, value_ty } => format!(
-            "phi expects {} but incoming from %{} is {}",
-            Type::new(result_ty, module_ref),
-            crate::asm_writer::block_slot_label(module_ref, *block),
-            Type::new(*value_ty, module_ref),
-        ),
     }
 }
 
@@ -230,7 +241,7 @@ pub fn check_function_phi_coherence<'ctx, B: ModuleBrand, C: Capability>(
             if let Err(violation) = check_phi_incoming(result_ty, &incoming, preds, &value_ty_of) {
                 return Err(PhiCoherenceError {
                     phi: inst.to_erased().id(),
-                    message: render_phi_violation(&violation, result_ty, module),
+                    violation: describe_phi_violation(violation, result_ty, module),
                 });
             }
         }
