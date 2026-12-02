@@ -448,7 +448,7 @@ define void @second() {
     ));
 }
 
-/// Mirrors the zero-index access pairs in
+/// Structural translation of the zero-index access pairs in
 /// `llvm/test/Analysis/BasicAA/vscale.ll::gep_alloca_const_offset_4`.
 #[test]
 fn basic_aa_strips_zero_index_geps() {
@@ -468,12 +468,18 @@ fn basic_aa_strips_zero_index_geps() {
     let [base, first, second] = locations.as_slice() else {
         panic!("the fixture has one load per pointer");
     };
+    for (location, name) in [(base, "alloc"), (first, "gep1"), (second, "gep2")] {
+        assert_eq!(
+            module.view(location.pointer()).name().as_deref(),
+            Some(name)
+        );
+    }
     assert_eq!(alias.alias(base, first).unwrap(), AliasResult::Must);
     assert_eq!(alias.alias(base, second).unwrap(), AliasResult::Must);
     assert_eq!(alias.alias(first, second).unwrap(), AliasResult::Must);
 }
 
-/// Mirrors the pointer-pair checks in
+/// Translates the pointer-pair checks in
 /// `llvm/test/Analysis/BasicAA/phi-aa.ll::single_arg_phi`.
 #[test]
 fn basic_aa_strips_single_incoming_phis() {
@@ -491,6 +497,21 @@ fn basic_aa_strips_single_incoming_phis() {
     let [pointer, next, pointer_phi, next_phi] = locations.as_slice() else {
         panic!("the fixture has a load for each original and each forwarded pointer");
     };
+    for (location, name) in [
+        (pointer, "ptr"),
+        (next, "ptr.next"),
+        (pointer_phi, "ptr.phi"),
+        (next_phi, "ptr.next.phi"),
+    ] {
+        assert_eq!(
+            module
+                .view(location.pointer())
+                .as_erased()
+                .name()
+                .as_deref(),
+            Some(name)
+        );
+    }
     assert_eq!(alias.alias(pointer, next).unwrap(), AliasResult::No);
     assert_eq!(
         alias.alias(pointer, pointer_phi).unwrap(),
@@ -516,21 +537,31 @@ fn basic_aa_partial_alias_offset_reverses() {
     let read = module.verified_read();
     let function = read.module().functions().next().unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
-    let locations = single_accesses(&read, function);
-    let [base, interior] = locations.as_slice() else {
-        panic!("the fixture has one load at each starting offset");
+    let location = |name| {
+        let load = function
+            .basic_blocks()
+            .flat_map(|block| block.instructions())
+            .find(|instruction| instruction.name().as_deref() == Some(name))
+            .unwrap();
+        read.memory_instruction(load)
+            .unwrap()
+            .single_access_location()
+            .unwrap()
     };
+    let base = location("L1");
+    let interior = location("L2");
     assert_eq!(
-        alias.alias(base, interior).unwrap(),
+        alias.alias(&base, &interior).unwrap(),
         AliasResult::Partial { offset: Some(1) }
     );
     assert_eq!(
-        alias.alias(interior, base).unwrap(),
+        alias.alias(&interior, &base).unwrap(),
         AliasResult::Partial { offset: Some(-1) }
     );
 }
 
-/// Mirrors `llvm/test/Analysis/BasicAA/index-size.ll::mustalias_due_to_index_size`.
+/// Structural translation of the alias-pair checks in
+/// `llvm/test/Analysis/BasicAA/index-size.ll::mustalias_due_to_index_size`.
 #[test]
 fn basic_aa_uses_pointer_index_size() {
     let module = verified(include_str!("fixtures/upstream/BasicAA/index-size.ll"));
@@ -541,9 +572,28 @@ fn basic_aa_uses_pointer_index_size() {
     let [base, wrapped, zero] = locations.as_slice() else {
         panic!("the fixture accesses the base and two modularly equal offsets");
     };
+    for (location, name) in [(base, "ptr"), (wrapped, "gep.1"), (zero, "gep.2")] {
+        assert_eq!(
+            module
+                .view(location.pointer())
+                .as_erased()
+                .name()
+                .as_deref(),
+            Some(name)
+        );
+    }
     assert_eq!(alias.alias(wrapped, base).unwrap(), AliasResult::Must);
     assert_eq!(alias.alias(zero, base).unwrap(), AliasResult::Must);
-    assert_eq!(alias.alias(zero, wrapped).unwrap(), AliasResult::Must);
+    assert_eq!(alias.alias(wrapped, zero).unwrap(), AliasResult::Must);
+    let report = evaluate_aliases(alias).unwrap();
+    assert_eq!(report.alias_count(AliasResult::Must), 3);
+    for result in [
+        AliasResult::No,
+        AliasResult::May,
+        AliasResult::Partial { offset: None },
+    ] {
+        assert_eq!(report.alias_count(result), 0);
+    }
     let function = function.id();
     parse_function_pass_pipeline("aa-eval")
         .unwrap()
@@ -551,7 +601,8 @@ fn basic_aa_uses_pointer_index_size() {
         .unwrap();
 }
 
-/// Mirrors `llvm/test/Analysis/BasicAA/gep-modulo.ll::may_overflow_mul_add_i8`.
+/// Structural translation of the alias-pair checks in
+/// `llvm/test/Analysis/BasicAA/gep-modulo.ll::may_overflow_mul_add_i8`.
 #[test]
 fn basic_aa_distinguishes_constant_and_unknown_offsets() {
     let module = verified(include_str!(
@@ -564,12 +615,36 @@ fn basic_aa_distinguishes_constant_and_unknown_offsets() {
     let [base, variable, constant] = locations.as_slice() else {
         panic!("the fixture accesses the base, a variable index, and a constant index");
     };
+    for (location, name) in [(base, "ptr"), (variable, "gep.idx"), (constant, "gep.6")] {
+        assert_eq!(
+            module
+                .view(location.pointer())
+                .as_erased()
+                .name()
+                .as_deref(),
+            Some(name)
+        );
+    }
     assert_eq!(alias.alias(variable, base).unwrap(), AliasResult::May);
     assert_eq!(
         alias.alias(constant, base).unwrap(),
         AliasResult::Partial { offset: Some(-6) }
     );
     assert_eq!(alias.alias(constant, variable).unwrap(), AliasResult::May);
+    let report = evaluate_aliases(alias).unwrap();
+    assert_eq!(report.alias_count(AliasResult::May), 2);
+    assert_eq!(report.alias_count(AliasResult::Partial { offset: None }), 1);
+    for result in [AliasResult::No, AliasResult::Must] {
+        assert_eq!(report.alias_count(result), 0);
+    }
+    for result in [
+        ModRefInfo::NoModRef,
+        ModRefInfo::Mod,
+        ModRefInfo::Ref,
+        ModRefInfo::ModRef,
+    ] {
+        assert_eq!(report.mod_ref_count(result), 0);
+    }
 }
 
 /// llvmkit-specific regression for saturated layouts (D42) in
@@ -594,7 +669,8 @@ fn basic_aa_declines_a_saturated_gep_stride() {
     assert_eq!(alias.alias(base, offset).unwrap(), AliasResult::May);
 }
 
-/// Mirrors `llvm/test/Analysis/BasicAA/smaller-index-size-overflow.ll::test`.
+/// Structural translation of the alias-pair check in
+/// `llvm/test/Analysis/BasicAA/smaller-index-size-overflow.ll::test`.
 #[test]
 fn basic_aa_keeps_modular_overlap_without_containment() {
     let module = verified(include_str!(
@@ -607,6 +683,16 @@ fn basic_aa_keeps_modular_overlap_without_containment() {
     let [first, second] = locations.as_slice() else {
         panic!("the fixture accesses two overlapping ranges");
     };
+    for (location, name) in [(first, "gep1"), (second, "gep2")] {
+        assert_eq!(
+            module
+                .view(location.pointer())
+                .as_erased()
+                .name()
+                .as_deref(),
+            Some(name)
+        );
+    }
     assert_eq!(
         alias.alias(first, second).unwrap(),
         AliasResult::Partial { offset: None }
@@ -644,7 +730,7 @@ fn basic_aa_identifies_noalias_and_byval_parameters() {
     }
 }
 
-/// Mirrors the pointer-pair checks and totals in
+/// Structural translation of the pointer-pair check and totals in
 /// `llvm/test/Analysis/BasicAA/2007-08-01-NoAliasAndGEP.ll`.
 #[test]
 fn basic_aa_finds_distinct_objects_under_variable_geps() {
@@ -658,6 +744,12 @@ fn basic_aa_finds_distinct_objects_under_variable_geps() {
     let [_, first_index, second_index, ..] = locations.as_slice() else {
         panic!("the fixture stores through both parameter bases and their GEPs");
     };
+    for (location, name) in [(first_index, "Ipointer"), (second_index, "Jpointer")] {
+        assert_eq!(
+            module.view(location.pointer()).name().as_deref(),
+            Some(name)
+        );
+    }
     assert_eq!(
         alias.alias(first_index, second_index).unwrap(),
         AliasResult::May
@@ -755,7 +847,9 @@ fn evaluator_keeps_access_type_and_ordered_call_pairs() -> IrResult<()> {
     Ok(())
 }
 
-/// Mirrors `llvm/test/Analysis/BasicAA/2008-11-23-NoaliasRet.ll`.
+/// Checks the evaluator's NoAlias count from
+/// `llvm/test/Analysis/BasicAA/2008-11-23-NoaliasRet.ll` and verifies the pair
+/// and ModRef answer through the analysis API.
 #[test]
 fn basic_aa_identifies_distinct_noalias_call_returns() {
     let module = verified(include_str!("fixtures/upstream/BasicAA/noalias-return.ll"));
@@ -783,6 +877,12 @@ fn basic_aa_identifies_distinct_noalias_call_returns() {
     assert_eq!(
         alias.mod_ref_at(store_a, second).unwrap(),
         ModRefInfo::NoModRef
+    );
+    assert_eq!(
+        evaluate_aliases(alias)
+            .unwrap()
+            .alias_count(AliasResult::No),
+        1
     );
 }
 

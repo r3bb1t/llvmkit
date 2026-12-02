@@ -49,6 +49,12 @@ fn eliminates_a_true_guard_and_its_deopt_argument() -> IrResult<()> {
             .return_value()
             .is_none()
     );
+    let output = module.to_string();
+    let mut function_lines = output
+        .lines()
+        .skip_while(|line| !line.starts_with("define void @f("));
+    assert!(function_lines.next().is_some(), "{output}");
+    assert_eq!(function_lines.next().map(str::trim), Some("ret void"));
     Ok(())
 }
 
@@ -58,22 +64,38 @@ fn eliminates_a_true_guard_and_its_deopt_argument() -> IrResult<()> {
 fn preserves_debug_labels_during_dead_code_elimination() -> IrResult<()> {
     let module = optimized(include_str!("fixtures/debug-label-bitcode.ll"))?;
     let output = module.to_string();
-    for label in ["top:", "done:"] {
-        let mut lines = output.lines().skip_while(|line| !line.starts_with(label));
-        assert!(lines.next().is_some(), "{label}");
-        let location = lines
-            .next()
+    for (name, line_number) in [("top", 4), ("done", 7)] {
+        let block = format!("{name}:");
+        let line = output
+            .lines()
+            .skip_while(|line| !line.starts_with(&block))
+            .nth(1)
             .expect("debug location at the block start")
             .trim();
+        let (label, location) = line
+            .strip_prefix("call void @llvm.dbg.label(metadata ")
+            .and_then(|operands| operands.split_once("), !dbg "))
+            .or_else(|| {
+                line.strip_prefix("#dbg_label(")?
+                    .strip_suffix(')')?
+                    .split_once(", ")
+            })
+            .expect("debug label and its location");
+        let label_definition = format!("{label} = !DILabel(");
+        let location_definition = format!("{location} = !DILocation(line: {line_number},");
         assert!(
-            location.starts_with("call void @llvm.dbg.label(metadata ")
-                || location.starts_with("#dbg_label("),
-            "{location}"
+            output
+                .lines()
+                .any(|line| line.starts_with(&label_definition)
+                    && line.contains(&format!("name: \"{name}\""))
+                    && line.ends_with(&format!("line: {line_number})")))
+        );
+        assert!(
+            output
+                .lines()
+                .any(|line| line.starts_with(&location_definition))
         );
     }
-    assert!(output.lines().any(|line| {
-        line.contains("!DILabel(") && line.contains("name: \"top\"") && line.contains("line: 4")
-    }));
     Ok(())
 }
 
@@ -91,10 +113,17 @@ fn eliminates_lifetime_only_allocations() -> IrResult<()> {
         .expect("integer return value");
     let zero = ConstantIntValue::<IntDyn, _, _>::try_from(Constant::try_from(value)?)?;
     assert!(zero.ap_int().is_zero());
+    assert!(
+        !module
+            .to_string()
+            .lines()
+            .any(|line| { line.trim_start().starts_with("call void @llvm.lifetime.") })
+    );
     Ok(())
 }
 
-/// Mirrors `llvm/test/Transforms/DCE/op_bundles.ll`.
+/// Subset of `llvm/test/Transforms/DCE/op_bundles.ll`. The output uses
+/// inline attributes, so the numbered attribute-group check is pending.
 #[test]
 fn revisits_a_definition_used_by_a_removed_operand_bundle() -> IrResult<()> {
     let module = optimized(include_str!("fixtures/op-bundles.ll"))?;
@@ -106,9 +135,12 @@ fn revisits_a_definition_used_by_a_removed_operand_bundle() -> IrResult<()> {
             .return_value()
             .is_none()
     );
-    assert!(module.to_string().lines().any(|line| {
-        line == "define void @dead_readfirstlane_convergencetoken(<2 x i32> %src) convergent {"
-    }));
+    let output = module.to_string();
+    let mut function_lines = output.lines().skip_while(|line| {
+        *line != "define void @dead_readfirstlane_convergencetoken(<2 x i32> %src) convergent {"
+    });
+    assert!(function_lines.next().is_some(), "{output}");
+    assert_eq!(function_lines.next().map(str::trim), Some("ret void"));
     Ok(())
 }
 

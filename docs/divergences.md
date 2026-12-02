@@ -1612,8 +1612,12 @@ and phi translation are being ported. The load-elimination pass requires two
 ordinary loads of the same type and address in a single block.
 
 **Guarded by:** `memory_phis_keep_loop_backedges_and_duplicate_edges`,
+`memory_phi_includes_a_forward_unreachable_predecessor`,
 `ordered_load_is_a_clobber`, and `eliminates_only_across_the_disjoint_array_slot`
-in `crates/llvmkit-asmparser/tests/memory_ssa.rs`.
+in `crates/llvmkit-asmparser/tests/memory_ssa.rs`. The MemorySSA tests check
+ordered graph structure. The upstream `print<memoryssa>` checks also
+observe numeric node IDs and annotation placement. Those checks await the
+printer.
 
 ---
 

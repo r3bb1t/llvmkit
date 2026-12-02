@@ -361,6 +361,56 @@ impl<B: ModuleBrand> DominanceOrder<B> {
             .copied()
             .unwrap_or(MemoryVersion::LiveOnEntry)
     }
+
+    fn phi_predecessors(
+        &self,
+        cfg: &FunctionCfg<'_, B>,
+        entry: Option<BlockId<Dyn, B>>,
+        phis: &HashSet<BlockId<Dyn, B>>,
+    ) -> HashMap<BlockId<Dyn, B>, Vec<BlockId<Dyn, B>>> {
+        if phis.is_empty() {
+            return HashMap::new();
+        }
+
+        // SemiNCAInfo::runDFS and attachNewSubtree
+        // (GenericDomTreeConstruction.h) append dominator-tree children in
+        // CFG discovery order. The existing tree supplies the parent links.
+        let mut children = HashMap::<_, Vec<_>>::new();
+        let mut pending: Vec<_> = entry.into_iter().collect();
+        let mut visited = HashSet::new();
+        while let Some(block) = pending.pop() {
+            if !visited.insert(block) {
+                continue;
+            }
+            if let Some(&parent) = self.parents.get(&block) {
+                children.entry(parent).or_default().push(block);
+            }
+            pending.extend(cfg.successors(block).rev());
+        }
+
+        let mut predecessors = HashMap::<_, Vec<_>>::new();
+        let mut append_edges = |block| {
+            for successor in cfg.successors(block).filter(|target| phis.contains(target)) {
+                predecessors.entry(successor).or_default().push(block);
+            }
+        };
+        // MemorySSA::renamePass fills successor phis in dominator preorder.
+        // markUnreachableAsLiveOnEntry then appends the remaining edges in
+        // function order, which the stable depth sort retains.
+        pending.extend(entry);
+        while let Some(block) = pending.pop() {
+            append_edges(block);
+            if let Some(children) = children.get(&block) {
+                pending.extend(children.iter().rev().copied());
+            }
+        }
+        for &block in &self.blocks {
+            if !visited.contains(&block) {
+                append_edges(block);
+            }
+        }
+        predecessors
+    }
 }
 
 impl<B: ModuleBrand> MemorySsa<B> {
@@ -435,12 +485,17 @@ impl<B: ModuleBrand> MemorySsa<B> {
             }
             ends.insert(id, current);
         }
+        let entry = function.entry_block().map(|block| block.id());
+        let mut predecessors = order.phi_predecessors(&cfg, entry, &phis);
         for id in phis {
             let data = blocks
                 .get_mut(&id)
                 .ok_or(MemorySsaViolation::IncomingEdges)?;
             data.phi = Some(
-                cfg.predecessors(id)
+                predecessors
+                    .remove(&id)
+                    .ok_or(MemorySsaViolation::IncomingEdges)?
+                    .into_iter()
                     .map(|predecessor| MemoryIncoming {
                         predecessor,
                         version: ends
@@ -529,13 +584,17 @@ impl<B: ModuleBrand> MemorySsa<B> {
             }
             ends.insert(id, current);
         }
+        let entry = function.entry_block().map(|block| block.id());
+        let mut predecessors = order.phi_predecessors(&cfg, entry, &phis);
         for id in phis {
             let incoming = self
                 .blocks
                 .get(&id)
                 .and_then(|data| data.phi.as_deref())
                 .ok_or(MemorySsaViolation::IncomingEdges)?;
-            let predecessors = cfg.predecessors(id);
+            let predecessors = predecessors
+                .remove(&id)
+                .ok_or(MemorySsaViolation::IncomingEdges)?;
             if incoming.len() != predecessors.len()
                 || incoming
                     .iter()
