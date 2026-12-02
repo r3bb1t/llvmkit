@@ -152,6 +152,8 @@ pub const GVN_LITE: PassName<FunctionPassScope> = PassName::new("gvn-lite");
 pub const REQUIRE_DOMTREE: PassName<FunctionPassScope> = PassName::new("require<domtree>");
 /// Built-in verifier for MemorySSA.
 pub const VERIFY_MEMORYSSA: PassName<FunctionPassScope> = PassName::new("verify<memoryssa>");
+/// Built-in printer for MemorySSA.
+pub const PRINT_MEMORYSSA: PassName<FunctionPassScope> = PassName::new("print<memoryssa>");
 /// Built-in function pass name: `no-op-function` (`PassBuilder.h::NoOpFunctionPass`).
 pub const NO_OP_FUNCTION: PassName<FunctionPassScope> = PassName::new("no-op-function");
 /// Built-in module pass name: `no-op-module` (`NoOpModulePass`).

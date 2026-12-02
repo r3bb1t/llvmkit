@@ -864,10 +864,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     where
         C: CanMutate,
     {
-        let mut groups = self.data().function_attr_groups.borrow_mut();
-        if !groups.contains(&group) {
-            groups.push(group);
-        }
+        self.data().function_attr_groups.borrow_mut().push(group);
     }
     pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attributes: AttributeStorage)
     where
@@ -932,11 +929,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// question `CallBase::hasFnAttrOnCalledFunction` asks as
     /// `F->getAttributes().hasFnAttr(Kind)`.
     ///
-    /// Upstream's list is one `AttributeList`; llvmkit's is the attributes
-    /// stored on the function plus its `#N` attribute groups, which
-    /// `LLParser::validateEndOfModule`'s `ForwardRefAttrGroups` loop merges
-    /// into the list upstream and llvmkit keeps beside the function, resolved
-    /// on lookup (`docs/divergences.md` D9).
+    /// Parsed groups are merged into the list during `validateEndOfModule`.
+    /// Modules under construction can still carry pending group numbers.
     ///
     /// An intrinsic declaration needs no third source: the attributes
     /// `Intrinsic::getAttributes` gives it — which upstream's `Function`

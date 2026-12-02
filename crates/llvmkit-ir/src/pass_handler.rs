@@ -4,7 +4,7 @@ use core::{any::type_name, marker::PhantomData};
 use std::io::{self, Write};
 
 use crate::alias_analysis::{AAManager, AAResults};
-use crate::alias_analysis_evaluator::evaluate_aliases;
+use crate::alias_analysis_evaluator::{evaluate_aliases, write_alias_queries};
 use crate::analysis::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
@@ -16,7 +16,7 @@ use crate::pass_context::{
 };
 use crate::pass_manager::{FunctionPass, ModulePass};
 use crate::pass_pipeline::{
-    AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
+    AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, PRINT_MEMORYSSA, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
 };
 use crate::{
     CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, Module, ModuleBrand, ModuleView,
@@ -364,6 +364,23 @@ pub fn alias_evaluator<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspec
     }
 }
 
+/// Evaluate alias analysis and write each query and its result to stderr,
+/// as requested by LLVM's `-print-all-alias-modref-info`.
+pub fn alias_evaluator_with_queries<B: ModuleBrand>()
+-> impl FunctionPass<B, Access = Inspect, Requires = ()> {
+    InspectFunction::<_, (AAResults<'static, B>,), _, AliasEvaluatorName> {
+        handler: write_detailed_alias_evaluation::<B>,
+        args: PhantomData,
+    }
+}
+
+fn write_detailed_alias_evaluation<B: ModuleBrand>(alias: AAResults<'_, B>) -> IrResult<()> {
+    let mut output = io::stderr().lock();
+    let report = write_alias_queries(alias, &mut output)?;
+    write!(output, "{report}")
+        .map_err(|error| IrError::AliasEvaluationOutput { kind: error.kind() })
+}
+
 fn write_alias_evaluation<B: ModuleBrand>(alias: AAResults<'_, B>) -> IrResult<()> {
     let report = evaluate_aliases(alias)?;
     write!(io::stderr().lock(), "{report}")
@@ -409,6 +426,26 @@ pub fn verify_memory_ssa<B: ModuleBrand>() -> impl FunctionPass<B, Access = Insp
 
 fn verify_graph<B: ModuleBrand>(graph: MemorySsaRead<'_, B>) -> IrResult<()> {
     graph.verify()
+}
+
+struct PrintMemorySsaName;
+
+impl HandlerName for PrintMemorySsaName {
+    const NAME: &'static str = PRINT_MEMORYSSA.as_str();
+}
+
+/// Print the current function and its MemorySSA access annotations.
+pub fn print_memory_ssa<B: ModuleBrand>() -> impl FunctionPass<B, Access = Inspect, Requires = ()> {
+    InspectFunction::<_, (MemorySsaRead<'static, B>,), _, PrintMemorySsaName> {
+        handler: print_graph::<B>,
+        args: PhantomData,
+    }
+}
+
+fn print_graph<B: ModuleBrand>(graph: MemorySsaRead<'_, B>) -> IrResult<()> {
+    let assembly = graph.assembly()?;
+    write!(io::stderr().lock(), "{assembly}")
+        .map_err(|error| IrError::MemorySsaOutput { kind: error.kind() })
 }
 
 /// The `require<domtree>` pass used by the typed and textual pipelines.

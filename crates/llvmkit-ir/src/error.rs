@@ -1921,6 +1921,12 @@ pub enum IrError {
         /// The I/O failure reported by the host.
         kind: ErrorKind,
     },
+    /// Writing MemorySSA annotations failed.
+    #[error("could not write the MemorySSA report: {kind}")]
+    MemorySsaOutput {
+        /// The I/O failure reported by the host.
+        kind: ErrorKind,
+    },
     /// A MemorySSA graph disagrees with verified IR.
     #[error(transparent)]
     MemorySsaVerification(#[from] MemorySsaViolation),
@@ -2430,6 +2436,7 @@ impl IrError {
             Self::PassRequiresManagedExecution
             | Self::VerificationGenerationExhausted
             | Self::AliasEvaluationOutput { .. }
+            | Self::MemorySsaOutput { .. }
             | Self::AnalysisNotRegistered { .. }
             | Self::AnalysisNotCached { .. }
             | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,

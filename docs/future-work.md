@@ -683,43 +683,14 @@ in [`fixture-coverage.md`](fixture-coverage.md) records.
 `let name = module.data_layout().address_space_name(addr_space); if
 !name.is_empty() { write!(f, "\"{name}\"") } else { write!(f, "{addr_space}") }`.
 
-## Printer — function attributes are never hoisted into an attribute group (found 2026-08-13, LLParser parity W5)
+## Parser and printer — global variable attribute groups
 
-`AssemblyWriter` prints function attributes **inline on the header**
-(`define void @f() alignstack(4)`), where upstream prints a group reference
-and emits the group at the end of the module:
-
-    define void @f23() #13
-    ...
-    attributes #13 = { alignstack=4 }
-
-Upstream does this in `SlotTracker::CreateAttributeSetSlot` (one slot per
-distinct `AttributeSet`) plus `AssemblyWriter::writeAllAttributeGroups`.
-llvmkit has neither: `asm_writer.rs` emits an `attributes #N = { … }` block
-only for groups the *input* already carried, kept in `Module`'s attribute-group
-table.
-
-Consequences, all real:
-
-- `test/Bitcode/attributes.ll` cannot be ported as a round-trip. It is the
-  fixture that pins the `InAttrGrp` spelling of all four kinds that have one,
-  and its CHECK lines are group lines. W5 ported the parse half and pins the
-  printed group spelling from group-carrying input instead
-  (`attribute_group_equals_grammar_round_trips`); the writer half is
-  unpinned.
-- llvmkit's output is bulkier than upstream's and diverges byte-for-byte from
-  `llvm-dis` for any module with function attributes, which the parser/printer
-  contract says should not happen.
-- The `align` hack has no visible effect yet: upstream moves a group's
-  `Alignment` to `Fn->setAlignment()` in `validateEndOfModule`, so
-  `attributes #0 = { align = 8 }` re-prints as `define void @f() align 8`
-  with the attribute gone from the group. llvmkit keeps it in the group.
-
-Land it with the `validateEndOfModule` group-merge work rather than alone — W13
-shipped without that merge, which is open as [`divergences.md`](divergences.md)
-D9, and this entry's printer half is entry 58 there: the merge is what decides
-which attributes survive into the printed group, so doing the writer first
-would pin output the merge then changes.
+Port the global variable branch of `LLParser::validateEndOfModule` and the
+registration and rendering in `SlotTracker::processModule` and
+`AssemblyWriter::printGlobal`. LLVM numbers those sets before the function
+sets. Exercise the original expectations in
+`test/Assembler/globalvariable-attributes.ll`. See entries D9 and 58 in
+[divergences.md](divergences.md).
 
 ## Parser — a misplaced `phi` is rejected at parse time, not by the verifier (found 2026-08-08, LLParser parity W1)
 

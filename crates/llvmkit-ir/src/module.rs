@@ -52,10 +52,10 @@ use std::collections::hash_map::Entry;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use super::addr_space::{AddressSpace, address_space};
-use super::align::MaybeAlign;
+use super::align::{Align, MaybeAlign};
 use super::ap_int::ApInt;
 use super::array_len::{ArrLen, ArrLenDyn};
-use super::attributes::AttributeStorage;
+use super::attributes::{AttrIndex, AttrKind, AttributeStorage};
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
 use super::capability::{CanMutate, Capability, ModuleState, Mutable, ReadOnly};
@@ -85,6 +85,7 @@ use super::global_ifunc::{GlobalIfunc, GlobalIfuncBuilder, GlobalIfuncData};
 use super::global_value::{DllStorageClass, Linkage, ThreadLocalMode, Visibility};
 use super::global_variable::{GlobalBuilder, GlobalVariable, GlobalVariableData};
 use super::inline_asm::{InlineAsm, InlineAsmData, InlineAsmOptions};
+use super::instruction::InstructionKindData;
 use super::int_width::{IntDyn, Width};
 use super::intrinsics::IntrinsicFunctionData;
 use super::intrinsics::{
@@ -3368,6 +3369,15 @@ impl<'ctx> ModuleCore {
             .find_map(|(slot, storage)| (*slot == id).then(|| storage.clone()))
     }
 
+    pub(super) fn merge_attribute_groups(&self, attributes: &mut AttributeStorage, groups: &[u32]) {
+        let definitions = self.attribute_groups.borrow();
+        for id in groups {
+            if let Some((_, group)) = definitions.iter().find(|(slot, _)| slot == id) {
+                attributes.merge_from(group);
+            }
+        }
+    }
+
     // ---- Metadata ----
     //
     // `ModuleCore` is brand-free, so these are generic in `B`: the brand rides
@@ -6299,6 +6309,50 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
 
     pub fn set_attribute_group(&'ctx self, id: u32, storage: AttributeStorage) {
         self.core().set_attribute_group(id, storage);
+    }
+
+    /// Resolve numbered function and call-site attribute groups in written
+    /// order, as in `LLParser::validateEndOfModule` (LLParser.cpp).
+    /// The numbered definitions remain available to textual slot mapping.
+    pub fn resolve_attribute_groups(&self) -> IrResult<()> {
+        let core = self.core();
+        for function in core.iter_functions::<B>() {
+            let data = function.data();
+            let mut groups = data.function_attr_groups.borrow_mut();
+            if !groups.is_empty() {
+                let mut attributes = data.attributes.borrow().clone();
+                core.merge_attribute_groups(&mut attributes, &groups);
+                if let Some(bytes) = attributes.int_value(AttrIndex::Function, AttrKind::Alignment)
+                {
+                    *data.align.borrow_mut() = MaybeAlign::new(Align::new(bytes)?);
+                    attributes.remove(AttrIndex::Function, AttrKind::Alignment);
+                }
+                *data.attributes.borrow_mut() = attributes;
+                groups.clear();
+            }
+            for block in function.basic_blocks() {
+                for instruction in block.instructions() {
+                    let ValueKindData::Instruction(data) = &instruction.to_erased().data().kind
+                    else {
+                        continue;
+                    };
+                    let slot = match &data.kind {
+                        InstructionKindData::Call(call) => &call.attrs,
+                        InstructionKindData::Invoke(invoke) => &invoke.attrs,
+                        InstructionKindData::CallBr(call) => &call.attrs,
+                        _ => continue,
+                    };
+                    let attributes = core.context().call_attributes(slot.get());
+                    if !attributes.function_attr_groups_slice().is_empty() {
+                        slot.set(
+                            core.context()
+                                .intern_call_attributes(attributes.resolving_groups(core)),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Verify the module and consume it into the `Verified` state.

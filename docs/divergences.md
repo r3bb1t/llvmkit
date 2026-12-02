@@ -271,83 +271,18 @@ only observable consequence is that the
 `type of blockaddress must be a pointer and not '…'` check, which upstream
 runs only when it creates a *fresh* placeholder, runs on every reference here.
 
-### D9 — Attribute groups are never merged, and the alignment move is half-ported — **ONE DUPLICATE MERGED (W11)**
+### D9 — Global variable attribute groups remain unmodeled
 
-**Severity:** wrong-output, model-gap
-**Where:** `crates/llvmkit-ir/src/function.rs` — `function_attr_groups`;
-`crates/llvmkit-asmparser/src/ll_parser.rs` — `parse_optional_function_suffix`,
-and the end-of-module sweep
+`LLParser::validateEndOfModule` merges numbered groups into a function,
+call, invoke, callbr, or global variable. In the function arm, it moves
+`Alignment` into the function's alignment field. The merge ignores a
+reference to an undefined group.
 
-This is the **parser** half of the attribute-group gap. Its printer twin is
-entry 58, which is where the group-*forming* side lives; neither entry
-restates the other. Former entry **41** ("`align` inside an attribute group is
-not moved onto the function") said only what this entry's alignment paragraph
-already says, and was deleted at W11 rather than left to be closed twice.
-
-**LLVM:** `validateEndOfModule`'s first step merges every referenced
-`#N` into the object's own attribute set, for five object kinds — `Function`,
-`CallInst`, `InvokeInst`, `CallBrInst`, `GlobalVariable`. In the `Function`
-arm only, an alignment that arrived as an *attribute* is moved to the
-alignment field and removed: `FnAttrs.getAlignment()` -> `Fn->setAlignment(*A)`
--> `FnAttrs.removeAttribute(Attribute::Alignment)`, so `attributes #0 = { align
-= 8 }` re-prints as `define void @f() align 8` with the attribute gone from the
-group. Upstream then discards the parsed numbering: `AsmWriter` re-derives
-`#N` from `SlotTracker`'s dedup, so `attributes #7` on input can print as `#0`.
-
-**llvmkit:** no merge. Group ids are kept on the object and resolved lazily on
-lookup and at print time, so the input numbering round-trips. The alignment
-move exists only for *inline* attributes — mirroring upstream's other copy of
-the same hack in `parseFunctionHeader`, ported in `parse_optional_function_suffix`
-with `check_attribute_position` carrying the matching `Alignment` exemption —
-so `define void @f() #0` with `attributes #0 = { align 8 }` leaves `align` as a
-plain function attribute instead of setting the field. The written text
-round-trips where `llvm-as | llvm-dis` normalises it.
-
-**Also:** an undefined `#N` is silently ignored by upstream (the
-`NumberedAttrBuilders` lookup simply misses). llvmkit likewise never errors,
-but then prints a dangling `#N` with no `attributes #N = { … }` line —
-output that does not re-parse.
-
-**Lookups that must resolve the groups themselves.** With no merge, every
-reader of a function-index attribute has to consult the group numbers too, as
-`FunctionValue::function_string_attribute` does. On 2026-09-19 (Task 24 fix
-round 3) the three `CallBase::hasFnAttr` copies and the two
-`Function::hasFnAttribute` copies (`speculation.rs::callee_is_speculatable`,
-`assumptions.rs::enclosing_function_has_attribute`) that did not were
-replaced by one port that does (`instr_types::call_site_has_fn_attr`, renamed
-`call_site_has_function_attribute` in Task 1b of the crash-proofing plan,
-`FunctionValue::has_fn_attribute`). One reader still skips the groups. It
-reads a *payload*, so the fix is a port of `getFnAttribute`, not of
-`hasFnAttr`:
-
-- `value_tracking.rs::function_vscale_range` (`llvm::getVScaleRange`, via
-  `F->getFnAttribute(Attribute::VScaleRange)`) reads the stored list only.
-
-It falls back to upstream's own answer for a missing attribute (no range), so
-the direction is conservative: an analysis learns less, never something
-false. A second such reader, `speculation.rs::call_site_memory_effects`, was
-replaced in Task 1b's second fix round of the crash-proofing plan by
-`CallBaseParts::memory_effects` in `instr_types.rs`, which reads each
-`memory(...)` through `merged_function_memory_effects`: the last named group
-carrying one, else the inline one, as `validateEndOfModule`'s `FnAttrs.merge(B)`
-leaves it
-(`crates/llvmkit-asmparser/tests/speculation.rs::a_memory_attribute_in_an_attribute_group_counts`).
-Found with
-`rg -n "\.attributes\.borrow\(\)|function_attrs\(\)" crates/llvmkit-ir/src/`
-on the commit that adds this paragraph (17 hits), reading each: besides these
-two, the hits read a parameter or return index, which a `#N` group cannot
-carry, resolve the groups themselves (`function_string_attribute`, the
-verifier's `function_attrs_with_groups`), or are the printer.
-
-**What pins the current behaviour:**
-`crates/llvmkit-asmparser/tests/parser_attribute_matrix.rs::attribute_group_equals_grammar_round_trips`
-asserts `attributes #0 = { align = 8 }` re-prints as `align=8` *inside* the
-group, so it turns red the day this entry closes.
-
-**Fix:** this is the item W7 blocked on, and it has to land with entry 58's
-group-*forming* half of the printer, because the merge decides what survives
-into the printed group. Brings `globalvariable-attributes.ll`'s `@g1`–`@g4`
-and `test/Bitcode/attributes.ll` with it.
+`Module::resolve_attribute_groups` now applies the merge and alignment move
+to parsed functions and call sites. `attribute_group_equals_grammar_round_trips`
+checks the resulting function header. The parser still needs the global
+variable arm and the IR model needs the corresponding attribute storage.
+Entry 58 tracks the global printer arm.
 
 ## Entry points and configuration
 
@@ -1583,8 +1518,10 @@ functions visited by a pass instance and prints on teardown.
 llvmkit's `alias_evaluator` in `pass_handler.rs` returns the outcome of
 writing each function's report during its read phase. It uses the default
 query set. Rust callers can opt into decorated pairs through
-`evaluate_aliases_with_metadata`. LLVM's per-query print flags have no
-textual pipeline equivalent here.
+`evaluate_aliases_with_metadata`. The textual pipeline builder offers
+`AliasEvaluationOutput::QueriesAndSummary` for LLVM's
+`-print-all-alias-modref-info`; reporting by individual result class remains
+an LLVM driver option.
 
 **Why:** the handler has an explicit, fallible run for each function.
 Reporting on destruction would hide write failures from the pipeline caller.
@@ -1602,7 +1539,8 @@ the typed and textual paths on LLVM's single-function
 **Severity:** analysis precision. LLVM's `MemorySSA::createNewAccess` can
 eagerly optimize invariant and read-only load uses to live on entry.
 `MemorySsaRead::access` exposes the unoptimized defining version and
-`load_clobber` works from that version. It stops at a phi or unmodeled
+`load_clobber` works from that version. The printer uses this walker to
+resolve ordinary load uses before rendering. It stops at a phi or unmodeled
 definition. LLVM's `ClobberWalker` can continue across phis and use more
 precise ModRef answers for calls. The initial llvmkit graph uses the current
 AA provider, which gives possible read/write effects for memory-touching calls.
@@ -1614,10 +1552,9 @@ ordinary loads of the same type and address in a single block.
 **Guarded by:** `memory_phis_keep_loop_backedges_and_duplicate_edges`,
 `memory_phi_includes_a_forward_unreachable_predecessor`,
 `ordered_load_is_a_clobber`, and `eliminates_only_across_the_disjoint_array_slot`
-in `crates/llvmkit-asmparser/tests/memory_ssa.rs`. The MemorySSA tests check
-ordered graph structure. The upstream `print<memoryssa>` checks also
-observe numeric node IDs and annotation placement. Those checks await the
-printer.
+in `crates/llvmkit-asmparser/tests/memory_ssa.rs`. The strict upstream
+`print<memoryssa>,verify<memoryssa>` fixtures also check numeric node IDs
+and annotation placement.
 
 ---
 
@@ -2538,69 +2475,18 @@ Upstream orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Support/APFloat.cpp, Doub
 
 </details>
 
-### 58. Attribute groups are never *formed* by the printer — **TWO DUPLICATES MERGED (W11)**
+### 58. Global variable attributes lack an assembler writer arm
 
-*printer (AsmWriter)* — crates/llvmkit-ir/src/asm_writer.rs (`fmt_function`, `fmt_global`, the `attributes #N = { … }` emitter), crates/llvmkit-ir/src/global_variable.rs, crates/llvmkit-asmparser/src/ll_parser.rs (`parse_global`)
+`SlotTracker::processModule` registers global variable attribute sets before
+function attribute sets. `AssemblyWriter::printGlobal` emits their slot
+references and `writeAllAttributeGroups` emits the definitions.
 
-This is the **printer** half of the attribute-group gap. Its parser twin is
-**D9** (the `validateEndOfModule` group merge and the `align`-out-of-group
-move); neither entry restates the other, and the two close together because
-the merge decides what survives into the printed group.
-
-**Two entries were deleted into this one at W11**, both saying the same thing
-from a different angle and neither adding a defect the other lacked:
-
-- former **40**, "Function attributes are never hoisted into an attribute
-  group" — the function-header framing, plus two facts kept below (upstream
-  mints a group slot per `CallBase` too, so *call sites* diverge as well; and
-  llvmkit never emits the `; Function Attrs: …` comment
-  `AssemblyWriter::printFunction` writes above a function carrying fn attrs);
-- former **57**, "No attribute-group printer, so half of two upstream fixtures
-  is unreachable" — the blocked-fixture framing, kept below with its test
-  citations and with its own correction: the fixture is
-  `test/Assembler/globalvariable-attributes.ll`, not the hyphenated
-  `global-variable-attributes.ll`, which does not exist upstream.
-
-- **LLVM:** `SlotTracker::CreateAttributeSetSlot` assigns one `#N` slot per
-  distinct `AttributeSet` — `processModule` calls it for every function's
-  `getAttributes().getFnAttrs()` and every global's `getAttributes()`, and
-  `processFunction` calls it for every `CallBase`'s function attributes — and
-  `AssemblyWriter::writeAllAttributeGroups` emits the groups at the end of the
-  module. `printFunction` therefore writes `define void @f23() #13`, never an
-  inline function attribute, with `attributes #13 = { alignstack=4 }` below and
-  a `; Function Attrs: alignstack(4)` comment above; `printGlobal` emits the
-  same `#N` for a global.
-- **llvmkit:** `asm_writer.rs` prints function attributes inline on the header
-  and at the call site, and emits an `attributes #N = { … }` block only for
-  groups the *input* already carried — the module's group table is written
-  only by `ModuleCore::set_attribute_group`, whose sole non-test caller is the
-  parser. Numbering is therefore input-preserved, not printer-derived. A
-  global's trailing attribute list is not printed at all, and is not *parsed*
-  either: `parse_global`'s property loop ends at `unknown global variable
-  property!` with no counterpart to upstream's trailing
-  `parseFnAttributeValuePairs`, and `GlobalVariableData` has no attribute
-  field. The `; Function Attrs:` comment is never emitted. Output is bulkier
-  than upstream's and diverges byte-for-byte from `llvm-dis` for any module
-  with function attributes — which the parser/printer contract says should not
-  happen.
-- **Why:** recorded in `docs/future-work.md` (W5/W7) and routed to W13
-  deliberately: D9's merge decides which attributes survive into the printed
-  group, so building the writer first would pin output the merge then changes.
-- **Fix:** port `CreateAttributeSetSlot` + `writeAllAttributeGroups` together
-  with D9's merge and alignment move, switch the function-header, call-site and
-  global printers to `#N`, add the `; Function Attrs:` comment line, accept the
-  trailing global attribute list in `parse_global`, and merge the input's own
-  groups into the same slot space.
-- **What is blocked by it:** `test/Bitcode/attributes.ll`'s `@f23` writes
-  `define void @f23() alignstack(4)` inline and CHECKs
-  `attributes #13 = { alignstack=4 }`, pinning both halves of the group
-  spelling at once; only the parse half is asserted, by
-  `crates/llvmkit-asmparser/tests/parser_attribute_matrix.rs::inline_alignstack_parses_and_round_trips`,
-  whose doc comment says so. `test/Assembler/globalvariable-attributes.ll`'s
-  `@g1`–`@g4` need the trailing global attribute list *and* the group printer
-  and are not ported at all
-  (`crates/llvmkit-asmparser/tests/parser_module_level.rs`, whose
-  `@g5`–`@g14` half is ported and whose doc comment names the gap).
+`AttributeGroupSlots` in `asm_writer.rs` numbers and deduplicates function
+and call-site sets for module output. The strict
+`test/Transforms/DCE/op_bundles.ll` fixture checks the resulting function
+reference. Global variable attribute sets still need storage and parser
+support. Their ordering and rendering are covered upstream by
+`test/Assembler/globalvariable-attributes.ll`.
 
 ### 99. Metadata is numbered by arena position, not reachability, so a node AutoUpgrade replaces still prints
 

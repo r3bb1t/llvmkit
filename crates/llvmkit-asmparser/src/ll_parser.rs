@@ -1485,10 +1485,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         //
         // One llvmkit-only step leads, standing in for something upstream does
         // earlier than this routine: the deferred intrinsic-attribute checks
-        // need a function's attribute groups merged, which is
-        // `validateEndOfModule`'s own first step (not yet ported — see
-        // `docs/future-work.md`), so they sit at that step's position.
+        // consult the parsed group definitions at the start of validation.
         self.validate_deferred_intrinsic_attribute_checks()?;
+        self.module
+            .resolve_attribute_groups()
+            .map_err(|error| self.builder_err("function align", error))?;
 
         // `if (!ForwardRefBlockAddresses.empty())` — before the type, comdat
         // and value leftovers, not after.

@@ -372,10 +372,10 @@ pub use pass_context::{
 };
 pub use pass_handler::{
     BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
-    ModulePhases, alias_evaluator, inspect_function, inspect_module, inspect_module_with_functions,
-    inspect_then_patch, inspect_then_reshape, inspect_then_rewrite, iterative_function,
-    iterative_module, iterative_patch, no_op_function, no_op_module, require_dominator_tree,
-    verify_memory_ssa,
+    ModulePhases, alias_evaluator, alias_evaluator_with_queries, inspect_function, inspect_module,
+    inspect_module_with_functions, inspect_then_patch, inspect_then_reshape, inspect_then_rewrite,
+    iterative_function, iterative_module, iterative_patch, no_op_function, no_op_module,
+    print_memory_ssa, require_dominator_tree, verify_memory_ssa,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::{

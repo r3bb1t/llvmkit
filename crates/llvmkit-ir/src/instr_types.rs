@@ -2447,11 +2447,20 @@ impl CallAttributeData {
         &self.function_attr_groups
     }
 
+    pub(super) fn resolving_groups(&self, module: &ModuleCore) -> Self {
+        let mut attributes = self.clone();
+        module.merge_attribute_groups(
+            &mut attributes.function_attrs,
+            &attributes.function_attr_groups,
+        );
+        attributes.function_attr_groups = Box::new([]);
+        attributes
+    }
+
     /// `Attrs.hasFnAttr(Kind)` — whether the call site's own attribute list
-    /// carries the function attribute `kind`. Upstream's list already holds
-    /// every `#N` group the call named (`LLParser::validateEndOfModule` merges
-    /// them); llvmkit keeps the group numbers beside the inline attributes and
-    /// resolves them here (`docs/divergences.md` D9).
+    /// carries the function attribute `kind`. Parsed groups are merged
+    /// into the list during `LLParser::validateEndOfModule`. Lookups also
+    /// consult pending group numbers on modules under construction.
     fn has_fn_attr_in(&self, module: &ModuleCore, kind: AttrKind) -> bool {
         self.function_attrs.has_kind(AttrIndex::Function, kind)
             || self.function_attr_groups.iter().any(|group| {
@@ -3090,9 +3099,8 @@ impl<'a> CallBaseParts<'a> {
     }
 }
 
-/// The `memory(...)` function attribute of a list llvmkit stores as inline
-/// attributes beside the `#N` group numbers they name, read as upstream reads
-/// the one merged list (`docs/divergences.md` D9).
+/// Read `memory(...)` with the merge precedence of inline attributes and any
+/// pending group references.
 ///
 /// `LLParser::validateEndOfModule` merges a holder's groups, in the order it
 /// names them, into one `AttrBuilder B`, then merges `B` over the inline

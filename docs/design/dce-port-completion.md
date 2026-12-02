@@ -35,9 +35,10 @@ diagnostic types. Passes use the same Rust handler adapters and editors as
 external callers. The transforms crate can use the assembly parser in its
 regression tests.
 
-The transforms crate's strict upstream suite runs `guards.ll`, `basic.ll`,
-and `op_bundles.ll` with their original optimizer pipelines and FileCheck
-directives. Unsupported pipeline steps and mismatched output fail the run.
+The transforms crate's strict upstream suite runs the original optimizer
+pipelines and FileCheck directives from `guards.ll`, `basic.ll`,
+`op_bundles.ll`, `calls-errno.ll`, and `basic-preservation.ll`.
+Unsupported pipeline steps and mismatched output fail the run.
 Local fixtures compare explicit allocation contracts and constrained floating
 point exception behavior against LLVM 22.1.4. The libcall, debug-salvage,
 knowledge-retention, and NVVM paths remain part of the completion gate below.

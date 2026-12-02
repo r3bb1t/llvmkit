@@ -9,7 +9,8 @@ pub mod redundant_loads;
 pub use dce::dce;
 pub use inst_simplify::InstSimplifyPass;
 pub use pass_builder::{
-    RegisteredFunctionPass, RegisteredModulePass, parse_function_pass_pipeline,
-    parse_module_pass_pipeline,
+    AliasEvaluationOutput, RegisteredFunctionPass, RegisteredModulePass,
+    parse_function_pass_pipeline, parse_module_pass_pipeline,
+    parse_module_pass_pipeline_with_alias_output,
 };
 pub use redundant_loads::eliminate_redundant_loads;

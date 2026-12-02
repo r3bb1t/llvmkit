@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{AAManager, Analyses};
-use llvmkit_transforms::parse_module_pass_pipeline;
+use llvmkit_transforms::{AliasEvaluationOutput, parse_module_pass_pipeline_with_alias_output};
 
 enum Output {
     Bitcode,
@@ -21,12 +21,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut basic_aa = false;
     let mut assembly = false;
     let mut disable_output = false;
+    let mut alias_output = AliasEvaluationOutput::Summary;
     let mut pending_options = Vec::new();
     for argument in env::args().skip(1) {
         match argument.as_str() {
             "-S" => assembly = true,
             "-disable-output" => disable_output = true,
             "-aa-pipeline=basic-aa" => basic_aa = true,
+            "-print-all-alias-modref-info" => {
+                alias_output = AliasEvaluationOutput::QueriesAndSummary
+            }
             "-" => {}
             _ if argument.starts_with("-passes=") => {
                 pipeline = argument.strip_prefix("-passes=").map(str::to_owned);
@@ -38,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let pipeline = pipeline.ok_or("missing -passes=")?;
-    let mut passes = parse_module_pass_pipeline(&pipeline)
+    let mut passes = parse_module_pass_pipeline_with_alias_output(&pipeline, alias_output)
         .map_err(|error| format!("-passes={pipeline}: {error}"))?;
     if !pending_options.is_empty() {
         return Err(format!(

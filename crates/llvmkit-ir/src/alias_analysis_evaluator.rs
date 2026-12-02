@@ -2,12 +2,17 @@
 
 use core::fmt;
 use std::collections::HashSet;
+use std::io::{self, Write};
 
+use crate::asm_writer::{SlotTracker, fmt_operand_ref};
 use crate::instruction::Classified::{Inst, Term};
 use crate::instruction::InstructionKind::{Call, Load, Store};
 use crate::instruction::TerminatorKind::{CallBr, Invoke};
-use crate::r#type::TypeSlotAccess;
-use crate::{AAResults, AliasResult, IrResult, ModRefInfo, ModuleBrand};
+use crate::r#type::{Type, TypeSlotAccess};
+use crate::{
+    AAResults, AddressSpace, AliasResult, IrError, IrResult, MemoryLocation, ModRefInfo,
+    ModuleBrand, ReadOnly, SpaceDyn, Value,
+};
 
 /// Counts from one invocation of LLVM's alias analysis evaluator.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,7 +54,7 @@ fn mod_ref_index(result: ModRefInfo) -> usize {
 
 /// Evaluate AA over one function using LLVM's default query set.
 pub fn evaluate_aliases<B: ModuleBrand>(alias: AAResults<'_, B>) -> IrResult<AliasEvaluation> {
-    evaluate(alias, MetadataQueries::Omit)
+    evaluate(alias, MetadataQueries::Omit, None::<&mut io::Sink>)
 }
 
 /// Evaluate AA with the additional decorated accesses selected by LLVM's
@@ -57,7 +62,16 @@ pub fn evaluate_aliases<B: ModuleBrand>(alias: AAResults<'_, B>) -> IrResult<Ali
 pub fn evaluate_aliases_with_metadata<B: ModuleBrand>(
     alias: AAResults<'_, B>,
 ) -> IrResult<AliasEvaluation> {
-    evaluate(alias, MetadataQueries::Include)
+    evaluate(alias, MetadataQueries::Include, None::<&mut io::Sink>)
+}
+
+/// Write the detail selected by LLVM's `-print-all-alias-modref-info`, and
+/// return the totals from the same queries.
+pub(super) fn write_alias_queries<B: ModuleBrand, Output: Write>(
+    alias: AAResults<'_, B>,
+    output: &mut Output,
+) -> IrResult<AliasEvaluation> {
+    evaluate(alias, MetadataQueries::Omit, Some(output))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +83,7 @@ enum MetadataQueries {
 fn evaluate<B: ModuleBrand>(
     alias: AAResults<'_, B>,
     metadata: MetadataQueries,
+    output: Option<&mut impl Write>,
 ) -> IrResult<AliasEvaluation> {
     let mut seen = HashSet::new();
     let mut pointers = Vec::new();
@@ -95,17 +110,40 @@ fn evaluate<B: ModuleBrand>(
         let access = alias.memory_instruction(instruction)?;
         let location = access.location_for_access(pointer, Some(access_type));
         if seen.insert((location.pointer(), access_type.slot_trusting_same_module())) {
-            pointers.push(location.without_alias_metadata());
+            pointers.push(PointerAccess {
+                location: location.without_alias_metadata(),
+                pointer: pointer.as_erased(),
+                access_type,
+            });
         }
         if metadata == MetadataQueries::Include {
             decorated.push(location);
         }
     }
 
+    let mut output = output.map(|writer| QueryOutput {
+        writer,
+        slots: SlotTracker::for_function(alias.function().as_function()),
+    });
+    if let Some(output) = &mut output {
+        let name = alias.function().name().unwrap_or_default();
+        writeln!(
+            output.writer,
+            "Function: {name}: {} pointers, {} call sites",
+            pointers.len(),
+            calls.len()
+        )
+        .map_err(output_error)?;
+    }
+
     let mut report = AliasEvaluation::default();
     for (index, left) in pointers.iter().enumerate() {
         for right in &pointers[..index] {
-            report.alias[alias_index(alias.alias(left, right)?)] += 1;
+            let result = alias.alias(&left.location, &right.location)?;
+            if let Some(output) = &mut output {
+                output.alias(result, left, right)?;
+            }
+            report.alias[alias_index(result)] += 1;
         }
     }
 
@@ -124,18 +162,124 @@ fn evaluate<B: ModuleBrand>(
 
     for call in &calls {
         for pointer in &pointers {
-            report.mod_ref[mod_ref_index(alias.mod_ref_at(call, pointer)?)] += 1;
+            let result = alias.mod_ref_at(call, &pointer.location)?;
+            if let Some(output) = &mut output {
+                let operand = output.operand(pointer);
+                let access_type = pointer.access_type;
+                let instruction = call.instruction();
+                writeln!(
+                    output.writer,
+                    "  {}:  Ptr: {access_type}* {operand}\t<->{instruction}",
+                    mod_ref_label(result)
+                )
+                .map_err(output_error)?;
+            }
+            report.mod_ref[mod_ref_index(result)] += 1;
         }
     }
     for (index, first) in calls.iter().enumerate() {
         for (other, second) in calls.iter().enumerate() {
             if index != other {
-                report.mod_ref[mod_ref_index(alias.call_mod_ref(first, second)?)] += 1;
+                let result = alias.call_mod_ref(first, second)?;
+                if let Some(output) = &mut output {
+                    writeln!(
+                        output.writer,
+                        "  {}: {} <-> {}",
+                        mod_ref_label(result),
+                        first.instruction(),
+                        second.instruction()
+                    )
+                    .map_err(output_error)?;
+                }
+                report.mod_ref[mod_ref_index(result)] += 1;
             }
         }
     }
 
     Ok(report)
+}
+
+struct PointerAccess<'read, B: ModuleBrand> {
+    location: MemoryLocation<'read, SpaceDyn, B>,
+    pointer: Value<'read, B, ReadOnly>,
+    access_type: Type<'read, B, ReadOnly>,
+}
+
+struct QueryOutput<Output> {
+    writer: Output,
+    slots: SlotTracker,
+}
+
+impl<Output: Write> QueryOutput<Output> {
+    fn operand<'read, B: ModuleBrand>(&self, access: &PointerAccess<'read, B>) -> String {
+        struct Operand<'slots, 'read, B: ModuleBrand> {
+            value: Value<'read, B, ReadOnly>,
+            slots: &'slots SlotTracker,
+        }
+        impl<B: ModuleBrand> fmt::Display for Operand<'_, '_, B> {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt_operand_ref(formatter, self.value, Some(self.slots))
+            }
+        }
+        Operand {
+            value: access.pointer,
+            slots: &self.slots,
+        }
+        .to_string()
+    }
+
+    fn alias<'access, 'read, B: ModuleBrand>(
+        &mut self,
+        mut result: AliasResult,
+        mut left: &'access PointerAccess<'read, B>,
+        mut right: &'access PointerAccess<'read, B>,
+    ) -> IrResult<()> {
+        let mut first = self.operand(left);
+        let mut second = self.operand(right);
+        // AAEvaluator::PrintResults sorts the rendered operands and changes
+        // the sign of a partial offset when it swaps them.
+        if second < first {
+            (first, second) = (second, first);
+            (left, right) = (right, left);
+            if let AliasResult::Partial { offset } = result {
+                result = AliasResult::Partial {
+                    offset: offset.and_then(i32::checked_neg),
+                };
+            }
+        }
+        write!(self.writer, "  {result}:\t").map_err(output_error)?;
+        self.typed_pointer(left, &first)?;
+        write!(self.writer, ", ").map_err(output_error)?;
+        self.typed_pointer(right, &second)?;
+        writeln!(self.writer).map_err(output_error)
+    }
+
+    fn typed_pointer<B: ModuleBrand>(
+        &mut self,
+        access: &PointerAccess<'_, B>,
+        operand: &str,
+    ) -> IrResult<()> {
+        write!(self.writer, "{}", access.access_type).map_err(output_error)?;
+        if let Some(address_space) = access.pointer.ty().pointer_address_space()
+            && address_space != AddressSpace::DEFAULT
+        {
+            write!(self.writer, " addrspace({address_space})").map_err(output_error)?;
+        }
+        write!(self.writer, "* {operand}").map_err(output_error)
+    }
+}
+
+fn mod_ref_label(result: ModRefInfo) -> &'static str {
+    match result {
+        ModRefInfo::NoModRef => "NoModRef",
+        ModRefInfo::Mod => "Just Mod",
+        ModRefInfo::Ref => "Just Ref",
+        ModRefInfo::ModRef => "Both ModRef",
+    }
+}
+
+fn output_error(error: io::Error) -> IrError {
+    IrError::AliasEvaluationOutput { kind: error.kind() }
 }
 
 impl fmt::Display for AliasEvaluation {

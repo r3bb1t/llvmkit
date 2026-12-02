@@ -25,16 +25,28 @@ use super::dce::dce;
 use super::inst_simplify::InstSimplifyPass;
 use llvmkit_ir::module::ModuleBrand;
 use llvmkit_ir::pass_handler::{
-    alias_evaluator, no_op_function, no_op_module, require_dominator_tree, verify_memory_ssa,
+    alias_evaluator, alias_evaluator_with_queries, no_op_function, no_op_module, print_memory_ssa,
+    require_dominator_tree, verify_memory_ssa,
 };
 use llvmkit_ir::pass_manager::{
     DynFunctionPipeline, DynModulePipeline, FunctionAdaptorInvalidation,
 };
 use llvmkit_ir::pass_pipeline::{
     AA_EVAL, DCE, FunctionPassScope, INSTSIMPLIFY, ModulePassScope, NO_OP_FUNCTION, NO_OP_MODULE,
-    PassName, PassPipelineElement, REQUIRE_DOMTREE, VERIFY_MEMORYSSA, parse_pass_pipeline_text,
+    PRINT_MEMORYSSA, PassName, PassPipelineElement, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
+    parse_pass_pipeline_text,
 };
 use llvmkit_ir::{IrError, IrResult, PassLayer, PipelineEntryKind, UnmodeledPassManager};
+
+/// Diagnostic output of a textual pipeline's `aa-eval` passes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AliasEvaluationOutput {
+    /// Print aggregate query counts.
+    #[default]
+    Summary,
+    /// Print individual query answers and the counts.
+    QueriesAndSummary,
+}
 
 /// Declares a closed name table: the enum, its every variant in declaration
 /// order (`all()`), each variant's spelling (`$spelling_fn`), and the lookup
@@ -123,6 +135,8 @@ name_table! {
         RequireDomtree => REQUIRE_DOMTREE,
         /// `verify<memoryssa>`: [`verify_memory_ssa`].
         VerifyMemorySsa => VERIFY_MEMORYSSA,
+        /// `print<memoryssa>`: [`print_memory_ssa`].
+        PrintMemorySsa => PRINT_MEMORYSSA,
     }
     /// The name a textual pipeline spells this pass with.
     pub const fn name(self) -> PassName<FunctionPassScope>;
@@ -134,13 +148,27 @@ impl RegisteredFunctionPass {
         self,
         pipeline: &mut DynFunctionPipeline<'ctx, B>,
     ) {
+        self.push_with_output(pipeline, AliasEvaluationOutput::Summary);
+    }
+
+    fn push_with_output<'ctx, B: ModuleBrand + 'ctx>(
+        self,
+        pipeline: &mut DynFunctionPipeline<'ctx, B>,
+        alias_output: AliasEvaluationOutput,
+    ) {
         match self {
-            Self::AliasEvaluator => pipeline.push(alias_evaluator::<B>()),
+            Self::AliasEvaluator => match alias_output {
+                AliasEvaluationOutput::Summary => pipeline.push(alias_evaluator::<B>()),
+                AliasEvaluationOutput::QueriesAndSummary => {
+                    pipeline.push(alias_evaluator_with_queries::<B>());
+                }
+            },
             Self::Dce => pipeline.push(dce::<B>()),
             Self::InstSimplify => pipeline.push(InstSimplifyPass),
             Self::NoOp => pipeline.push(no_op_function::<B>()),
             Self::RequireDomtree => pipeline.push(require_dominator_tree::<B>()),
             Self::VerifyMemorySsa => pipeline.push(verify_memory_ssa::<B>()),
+            Self::PrintMemorySsa => pipeline.push(print_memory_ssa::<B>()),
         }
     }
 }
@@ -156,19 +184,27 @@ impl RegisteredFunctionPass {
 pub fn parse_module_pass_pipeline<'ctx, B: ModuleBrand + 'ctx>(
     text: &str,
 ) -> IrResult<DynModulePipeline<'ctx, B>> {
+    parse_module_pass_pipeline_with_alias_output(text, AliasEvaluationOutput::Summary)
+}
+
+/// Build a module pipeline and select the diagnostic output of `aa-eval`.
+pub fn parse_module_pass_pipeline_with_alias_output<'ctx, B: ModuleBrand + 'ctx>(
+    text: &str,
+    alias_output: AliasEvaluationOutput,
+) -> IrResult<DynModulePipeline<'ctx, B>> {
     let pipeline = parse_pass_pipeline_text(text)?;
     let first = pipeline.first();
     let first_name = first.name().as_str();
     let mut module_pipeline = DynModulePipeline::new();
     if is_module_pass_name(first_name) {
-        parse_module_pass_elements(&mut module_pipeline, pipeline.elements())?;
+        parse_module_pass_elements(&mut module_pipeline, pipeline.elements(), alias_output)?;
     } else if is_function_pass_name(first_name) {
         // Upstream rewrites the pipeline as `function(<pipeline>)`, which
         // `parseModulePass` resolves through `parseFunctionPipelineName`
         // (`function` carries no parameters) into a module-to-function
         // adaptor over the parsed function pipeline: built here directly.
         let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
-        parse_function_pass_elements(&mut function_pipeline, pipeline.elements())?;
+        parse_function_pass_elements(&mut function_pipeline, pipeline.elements(), alias_output)?;
         module_pipeline
             .push_function_pipeline(function_pipeline, FunctionAdaptorInvalidation::FromReport)?;
     } else {
@@ -205,7 +241,11 @@ pub fn parse_function_pass_pipeline<'ctx, B: ModuleBrand + 'ctx>(
         });
     }
     let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
-    parse_function_pass_elements(&mut function_pipeline, pipeline.elements())?;
+    parse_function_pass_elements(
+        &mut function_pipeline,
+        pipeline.elements(),
+        AliasEvaluationOutput::Summary,
+    )?;
     Ok(function_pipeline)
 }
 
@@ -214,9 +254,10 @@ pub fn parse_function_pass_pipeline<'ctx, B: ModuleBrand + 'ctx>(
 fn parse_module_pass_elements<'ctx, B: ModuleBrand + 'ctx>(
     pipeline: &mut DynModulePipeline<'ctx, B>,
     elements: &[PassPipelineElement],
+    alias_output: AliasEvaluationOutput,
 ) -> IrResult<()> {
     for element in elements {
-        parse_module_pass(pipeline, element)?;
+        parse_module_pass(pipeline, element, alias_output)?;
     }
     Ok(())
 }
@@ -226,9 +267,10 @@ fn parse_module_pass_elements<'ctx, B: ModuleBrand + 'ctx>(
 fn parse_function_pass_elements<'ctx, B: ModuleBrand + 'ctx>(
     pipeline: &mut DynFunctionPipeline<'ctx, B>,
     elements: &[PassPipelineElement],
+    alias_output: AliasEvaluationOutput,
 ) -> IrResult<()> {
     for element in elements {
-        parse_function_pass(pipeline, element)?;
+        parse_function_pass(pipeline, element, alias_output)?;
     }
     Ok(())
 }
@@ -237,6 +279,7 @@ fn parse_function_pass_elements<'ctx, B: ModuleBrand + 'ctx>(
 fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
     pipeline: &mut DynModulePipeline<'ctx, B>,
     element: &PassPipelineElement,
+    alias_output: AliasEvaluationOutput,
 ) -> IrResult<()> {
     let name = element.name().as_str();
     let inner = element.inner_pipeline();
@@ -246,7 +289,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
     if !inner.is_empty() {
         if name == "module" {
             let mut nested = DynModulePipeline::new();
-            parse_module_pass_elements(&mut nested, inner)?;
+            parse_module_pass_elements(&mut nested, inner, alias_output)?;
             pipeline.push_pipeline(nested)?;
             return Ok(());
         }
@@ -255,7 +298,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
                 // Upstream parses the inner module pipeline before wrapping
                 // it, so an error inside is reported first.
                 let mut nested = DynModulePipeline::<'ctx, B>::new();
-                parse_module_pass_elements(&mut nested, inner)?;
+                parse_module_pass_elements(&mut nested, inner, alias_output)?;
                 return Err(IrError::UnmodeledPassManager {
                     manager: UnmodeledPassManager::CoroCond,
                 });
@@ -278,7 +321,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
                 return Err(IrError::NoRerunFunctionAdaptor);
             }
             let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
-            parse_function_pass_elements(&mut function_pipeline, inner)?;
+            parse_function_pass_elements(&mut function_pipeline, inner, alias_output)?;
             let invalidation = if parameters.eager_invalidate {
                 FunctionAdaptorInvalidation::Eager
             } else {
@@ -307,7 +350,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
         // and the pipeline's report adds only the function-analysis set the
         // adaptor preserves anyway.
         let mut function_pipeline = DynFunctionPipeline::with_opt_none_instrumentation();
-        pass.push_into(&mut function_pipeline);
+        pass.push_with_output(&mut function_pipeline, alias_output);
         pipeline
             .push_function_pipeline(function_pipeline, FunctionAdaptorInvalidation::FromReport)?;
         return Ok(());
@@ -322,6 +365,7 @@ fn parse_module_pass<'ctx, B: ModuleBrand + 'ctx>(
 fn parse_function_pass<'ctx, B: ModuleBrand + 'ctx>(
     pipeline: &mut DynFunctionPipeline<'ctx, B>,
     element: &PassPipelineElement,
+    alias_output: AliasEvaluationOutput,
 ) -> IrResult<()> {
     let name = element.name().as_str();
     let inner = element.inner_pipeline();
@@ -331,7 +375,7 @@ fn parse_function_pass<'ctx, B: ModuleBrand + 'ctx>(
     if !inner.is_empty() {
         if name == "function" {
             let mut nested = DynFunctionPipeline::new();
-            parse_function_pass_elements(&mut nested, inner)?;
+            parse_function_pass_elements(&mut nested, inner, alias_output)?;
             pipeline.push_pipeline(nested)?;
             return Ok(());
         }
@@ -351,7 +395,7 @@ fn parse_function_pass<'ctx, B: ModuleBrand + 'ctx>(
 
     // Now expand the registered passes.
     if let Some(pass) = RegisteredFunctionPass::from_name(name) {
-        pass.push_into(pipeline);
+        pass.push_with_output(pipeline, alias_output);
         return Ok(());
     }
     Err(IrError::UnknownPass {

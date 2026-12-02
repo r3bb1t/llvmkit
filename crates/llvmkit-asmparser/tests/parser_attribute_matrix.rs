@@ -6,7 +6,8 @@
 //! still contains the attribute's canonical spelling (no silent drop), and
 //! the printed module re-parses (round-trip).
 
-use llvmkit_asmparser::parse_dynamic;
+use llvmkit_asmparser::{parse_dynamic, parse_into};
+use llvmkit_ir::Module;
 
 fn parse_print_reparse(label: &str, src: &str, expect_printed: &str) {
     let m = parse_dynamic(src).unwrap_or_else(|e| panic!("{label}: parse failed: {e}\n{src}"));
@@ -193,14 +194,13 @@ fn inline_alignstack_parses_and_round_trips() {
     parse_dynamic(printed.as_str()).expect("round-trip");
 }
 
-/// The four kinds whose group spelling differs, each written in the form its
-/// context requires and printed back in the other. Anchored on
-/// `Attribute::getAsString`'s `InAttrGrp` arms and `parseEnumAttribute`'s
-/// `InAttrGroup` branches; only `alignstack` has an upstream fixture.
+/// The group grammars in `LLParser::parseEnumAttribute`, followed by the
+/// function alignment move in `LLParser::validateEndOfModule` and the stack
+/// alignment rendering in `Attribute::getAsString`.
 #[test]
 fn attribute_group_equals_grammar_round_trips() {
     for (group_body, printed) in [
-        ("align = 8", "align=8"),
+        ("align = 8", "define void @f() align 8 {"),
         ("alignstack = 16", "alignstack=16"),
     ] {
         let src =
@@ -217,6 +217,43 @@ fn attribute_group_equals_grammar_round_trips() {
     let m = parse_dynamic("define void @f(ptr dereferenceable(8) %p) { ret void }\n")
         .expect("parameter dereferenceable(8)");
     assert!(format!("{m}").contains("dereferenceable(8)"), "{m}");
+}
+
+/// Local regression for the ordered merge in `LLParser::validateEndOfModule`
+/// and structural deduplication in `SlotTracker::CreateAttributeSetSlot`.
+#[test]
+fn repeated_attribute_group_references_merge_in_written_order() {
+    let source = r#"source_filename = "group-merging.ll"
+
+declare void @leaf()
+
+define void @f() "a"="inline" #4 #5 #4 {
+  call void @leaf() "a"="inline" #4 #5 #4
+  ret void
+}
+
+attributes #4 = { "a"="first" }
+attributes #5 = { "a"="second" }
+"#;
+    let expected = r#"; ModuleID = '<stdin>'
+source_filename = "group-merging.ll"
+
+declare void @leaf()
+
+define void @f() #0 {
+  call void @leaf() #0
+  ret void
+}
+
+attributes #0 = { "a"="first" }
+"#;
+    let module = parse_into(Module::dynamic("<stdin>"), source).expect("parse the input");
+    module.verify_borrowed().expect("verify the input");
+    let printed = module.to_string();
+    assert_eq!(printed, expected);
+    let reparsed = parse_into(Module::dynamic("<stdin>"), printed).expect("reparse the output");
+    reparsed.verify_borrowed().expect("verify the output");
+    assert_eq!(reparsed.to_string(), expected);
 }
 
 /// `parseEnumAttribute`'s two `InAttrGroup` branches reject the inline
@@ -758,7 +795,7 @@ fn attributes_are_rejected_outside_their_declared_positions() {
     parse_print_reparse(
         "align in an attribute group",
         "define void @f() #0 { ret void }\nattributes #0 = { align = 8 }\n",
-        "align=8",
+        "define void @f() align 8 {",
     );
     parse_print_reparse(
         "align on a parameter",
