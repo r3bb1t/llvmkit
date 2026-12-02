@@ -143,6 +143,7 @@ pub mod pass_instrumentation;
 pub mod pass_manager;
 pub mod pass_pipeline;
 pub(crate) mod phi_check;
+mod phi_insertion;
 mod pipeline_diagnostic;
 
 /// Home of [`CrateOnly`], the crate's one call token (D5). Private, so the
@@ -274,8 +275,9 @@ pub use error::{
     AggregateInstruction, ArithmeticFamily, Blame, BlockError, BlockSplit, BrandError,
     BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
     EditedTerminator, GepConstantError, InvalidValueNameReason, IrError, IrResult, OperandCheck,
-    PtrAuthRequirement, RenderedType, SwitchSuccessorEdit, TargetExtParameterRule, TypeKindLabel,
-    TypePosition, ValueCategoryLabel, VerifierRule, VerifierSubject,
+    PhiInsertionError, PtrAuthRequirement, RenderedType, SwitchSuccessorEdit,
+    TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
+    VerifierSubject,
 };
 pub use fmf::FastMathFlags;
 pub use function::{FunctionBasicBlocks, FunctionBuilder, FunctionValue, IntoCallee};
@@ -416,6 +418,7 @@ pub use pass_pipeline::{
 // via this shared helper so the two cannot drift.
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
+pub use phi_insertion::{PhiBatchIndex, PhiIncoming, PhiIncomingValue, PhiInsertion};
 pub use ssa_builder::{
     FloatVariable, IntVariable, IntoIrResult, PointerVariable, SsaBlock, SsaBuilder, SsaBuilderId,
     SsaState,

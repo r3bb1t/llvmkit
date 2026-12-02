@@ -17,7 +17,7 @@ use super::function::FunctionValue;
 use super::instruction::{InstructionKindData, InstructionView};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::ModuleBrand;
-use super::pass_context::BasicBlockView;
+use super::pass_context::{BasicBlockView, FunctionView};
 use super::r#use::Use;
 use super::value::{IsValue, SealedValueSlot, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::BlockId;
@@ -211,6 +211,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> dominator_block_sealed::Sealed for BasicBlockV
 impl<'ctx, B: ModuleBrand + 'ctx> DominatorTreeBlock<'ctx> for BasicBlockView<'ctx, B> {}
 
 impl DominatorTree {
+    pub(super) fn refresh_instruction_maps<B: ModuleBrand>(
+        &mut self,
+        function: FunctionView<'_, B>,
+    ) {
+        (
+            self.instruction_parent,
+            self.instruction_order,
+            self.normal_dest,
+            self.phi_incoming_blocks,
+        ) = compute_instruction_maps(function.as_function());
+    }
+
     /// Recompute dominance for `function` — a function of either capability:
     /// the tree only reads it.
     pub fn new<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -465,6 +477,38 @@ impl DominatorTree {
         }
         let use_bb_id = self.use_block_id(user_id, use_index);
         self.dominates_edge_slots(start_id, end_id, use_bb_id)
+    }
+
+    // DominatorTree::dominates(Value, Use) specialized to an incoming of a
+    // phi that has not been inserted yet. A matching invoke normal edge
+    // dominates the incoming even if the edge does not dominate the block.
+    pub(super) fn dominates_phi_incoming(
+        &self,
+        definition: ValueSlot,
+        definition_block: ValueSlot,
+        predecessor: ValueSlot,
+        target: ValueSlot,
+    ) -> bool {
+        if !self.reachable.contains(&predecessor) {
+            return true;
+        }
+        if !self.reachable.contains(&definition_block) {
+            return false;
+        }
+        if let Some(&normal) = self.normal_dest.get(&definition) {
+            return (definition_block == predecessor && normal == target)
+                || self.dominates_edge_slots(definition_block, normal, predecessor);
+        }
+        self.dominates_block_ids(definition_block, predecessor)
+    }
+
+    pub(super) fn dominates_planned_phi_incoming(
+        &self,
+        definition_block: ValueSlot,
+        predecessor: ValueSlot,
+    ) -> bool {
+        !self.reachable.contains(&predecessor)
+            || self.dominates_block_ids(definition_block, predecessor)
     }
 
     /// Edge dominance over raw slots. Ports the `BasicBlockEdge` overload of

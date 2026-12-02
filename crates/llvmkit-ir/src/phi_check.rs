@@ -64,11 +64,11 @@ pub(crate) enum PhiViolation {
 /// then per-block multiplicity, then same-block/differing-value, then
 /// incoming/result type — and the first failure is returned, so every
 /// caller reports the same first violation.
-pub(crate) fn check_phi_incoming(
+pub(crate) fn check_phi_incoming<Incoming: Copy + Eq>(
     result_ty: TypeSlot,
-    incoming: &[(ValueSlot, ValueSlot)],
+    incoming: &[(Incoming, ValueSlot)],
     preds: &[ValueSlot],
-    value_ty_of: &dyn Fn(ValueSlot) -> TypeSlot,
+    value_ty_of: &dyn Fn(Incoming) -> TypeSlot,
 ) -> Result<(), PhiViolation> {
     // Entry-count must equal predecessor-count (with multiplicity).
     if incoming.len() != preds.len() {
@@ -83,7 +83,7 @@ pub(crate) fn check_phi_incoming(
     for p in preds {
         *pred_counts.entry(*p).or_insert(0) += 1;
     }
-    let mut seen: HashMap<ValueSlot, ValueSlot> = HashMap::new();
+    let mut seen: HashMap<ValueSlot, Incoming> = HashMap::new();
     for &(val_id, block_id) in incoming {
         let Some(slot) = pred_counts.get_mut(&block_id) else {
             return Err(PhiViolation::NotAPredecessor { block: block_id });
@@ -110,6 +110,15 @@ pub(crate) fn check_phi_incoming(
         }
     }
     Ok(())
+}
+
+pub(super) fn valid_phi_result_type<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
+    ty.is_integer()
+        || ty.is_floating_point()
+        || ty.is_pointer()
+        || ty.is_vector()
+        || ty.is_array()
+        || (ty.is_struct() && ty.is_first_class())
 }
 
 /// A phi-coherence failure surfaced across the crate boundary.

@@ -1,0 +1,257 @@
+//! Validation and insertion of mutually referring phis in an existing CFG.
+
+use super::asm_writer::block_slot_label;
+use super::basic_block::require_no_block_parameters;
+use super::capability::ReadOnly;
+use super::cfg::FunctionCfg;
+use super::dominator_tree::DominatorTree;
+use super::error::{BlockError, IrError, IrResult, PhiInsertionError};
+use super::instruction::{InstructionKindData, InstructionView};
+use super::ir_builder::IrBuilder;
+use super::marker::Dyn;
+use super::module::{Module, ModuleBrand, Unverified};
+use super::pass_context::FunctionView;
+use super::phi_check::{check_phi_incoming, render_phi_violation, valid_phi_result_type};
+use super::r#type::{Type, TypeSlot, TypeSlotAccess};
+use super::value::{ValueKindData, ValueSlot, ValueSlotAccess};
+use super::value_id::{BlockId, ValueId, ViewIn};
+use crate::Branded;
+
+/// A zero-based declaration index within a single phi insertion batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PhiBatchIndex(usize);
+
+impl PhiBatchIndex {
+    /// Refer to the declaration at `index` in the slice given to
+    /// [`FnPatch::insert_phi_batch_erased`](super::pass_context::FnPatch::insert_phi_batch_erased).
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+}
+
+/// The value carried by an incoming phi edge.
+#[derive(Branded)]
+pub enum PhiIncomingValue<B: ModuleBrand> {
+    /// A value that already exists in the module.
+    ExistingValue(ValueId<B>),
+    /// A declaration in this batch, including this phi itself or a later phi.
+    BatchPhi(PhiBatchIndex),
+}
+
+/// An incoming value and the predecessor edge that carries it.
+#[derive(Branded)]
+pub struct PhiIncoming<B: ModuleBrand> {
+    value: PhiIncomingValue<B>,
+    predecessor: BlockId<Dyn, B>,
+}
+
+impl<B: ModuleBrand> PhiIncoming<B> {
+    /// Describe a value on an incoming edge from `predecessor`.
+    pub const fn new(value: PhiIncomingValue<B>, predecessor: BlockId<Dyn, B>) -> Self {
+        Self { value, predecessor }
+    }
+}
+
+/// One phi to create in an existing block during a body edit.
+pub struct PhiInsertion<'edit, B: ModuleBrand> {
+    block: BlockId<Dyn, B>,
+    result_type: Type<'edit, B, ReadOnly>,
+    name: String,
+    incoming: Vec<PhiIncoming<B>>,
+}
+
+impl<'edit, B: ModuleBrand> PhiInsertion<'edit, B> {
+    /// Specify a phi and its incoming edges in the order to emit them.
+    pub fn new<Name: Into<String>>(
+        block: BlockId<Dyn, B>,
+        result_type: Type<'edit, B, ReadOnly>,
+        name: Name,
+        incoming: Vec<PhiIncoming<B>>,
+    ) -> Self {
+        Self {
+            block,
+            result_type,
+            name: name.into(),
+            incoming,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operand {
+    Existing {
+        slot: ValueSlot,
+        block: Option<ValueSlot>,
+        ty: TypeSlot,
+    },
+    Planned {
+        index: PhiBatchIndex,
+        block: ValueSlot,
+        ty: TypeSlot,
+    },
+}
+
+impl Operand {
+    fn ty(self) -> TypeSlot {
+        match self {
+            Self::Existing { ty, .. } | Self::Planned { ty, .. } => ty,
+        }
+    }
+}
+
+struct ValidatedPhi {
+    block: ValueSlot,
+    ty: TypeSlot,
+    incoming: Vec<(Operand, ValueSlot)>,
+}
+
+pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
+    module: &'edit Module<B, Unverified>,
+    function: FunctionView<'edit, B>,
+    declarations: &[PhiInsertion<'edit, B>],
+) -> IrResult<Vec<ValueId<B>>> {
+    if declarations.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owner = function.as_function().slot_trusting_same_module();
+    let module_ref = module.capability_ref();
+    let cfg = FunctionCfg::new(function.as_function());
+    let dominators = DominatorTree::new(function.as_function());
+    let mut validated = Vec::with_capacity(declarations.len());
+
+    // Validate types and target blocks first so forward references can use the
+    // exact same type and ownership checks as references to earlier phis.
+    for declaration in declarations {
+        let block = declaration.block.slot_in(module.id())?;
+        if !cfg.contains_block(declaration.block)? {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        require_no_block_parameters(module_ref, block)?;
+        let result_type = declaration.result_type;
+        let ty = result_type.slot_in(module.id())?;
+        if !valid_phi_result_type(result_type) {
+            return Err(PhiInsertionError::InvalidResultType {
+                result_type: result_type.rendered(),
+            }
+            .into());
+        }
+        validated.push(ValidatedPhi {
+            block,
+            ty,
+            incoming: Vec::new(),
+        });
+    }
+
+    for (index, declaration) in declarations.iter().enumerate() {
+        let target = &validated[index];
+        let mut incoming = Vec::with_capacity(declaration.incoming.len());
+        for edge in &declaration.incoming {
+            let predecessor = edge.predecessor.slot_in(module.id())?;
+            let operand = match edge.value {
+                PhiIncomingValue::ExistingValue(id) => {
+                    let value = id.resolve_in(module_ref).ok_or(IrError::ForeignValueId)?;
+                    if value
+                        .local_parent_function_id()
+                        .is_some_and(|parent| parent != owner)
+                    {
+                        return Err(BlockError::BlockNotInFunction.into());
+                    }
+                    let block = match InstructionView::try_from(value) {
+                        Ok(instruction) => Some(
+                            instruction
+                                .parent_slot()
+                                .ok_or(IrError::InstructionHasNoParent)?,
+                        ),
+                        Err(_) => None,
+                    };
+                    Operand::Existing {
+                        slot: value.slot_trusting_same_module(),
+                        block,
+                        ty: value.ty().slot_trusting_same_module(),
+                    }
+                }
+                PhiIncomingValue::BatchPhi(index) => {
+                    let phi =
+                        validated
+                            .get(index.0)
+                            .ok_or(PhiInsertionError::UnknownReference {
+                                index: index.0,
+                                count: declarations.len(),
+                            })?;
+                    Operand::Planned {
+                        index,
+                        block: phi.block,
+                        ty: phi.ty,
+                    }
+                }
+            };
+            incoming.push((operand, predecessor));
+        }
+
+        if let Err(violation) = check_phi_incoming(
+            target.ty,
+            &incoming,
+            cfg.predecessor_slots(target.block),
+            &Operand::ty,
+        ) {
+            return Err(IrError::PhiCoherence {
+                message: render_phi_violation(&violation, target.ty, module),
+            });
+        }
+
+        for &(operand, predecessor) in &incoming {
+            let (definition_block, dominates) = match operand {
+                Operand::Existing { block: None, .. } => continue,
+                Operand::Existing {
+                    slot,
+                    block: Some(block),
+                    ..
+                } => (
+                    block,
+                    dominators.dominates_phi_incoming(slot, block, predecessor, target.block),
+                ),
+                Operand::Planned { block, .. } => (
+                    block,
+                    dominators.dominates_planned_phi_incoming(block, predecessor),
+                ),
+            };
+            if !dominates {
+                return Err(IrError::PhiIncomingNotDominating {
+                    value_block: block_slot_label(module_ref, definition_block),
+                    pred_block: block_slot_label(module_ref, predecessor),
+                });
+            }
+        }
+        validated[index].incoming = incoming;
+    }
+
+    // QueuePhiNode prepends each declaration. Allocate the results in that
+    // order, then wire their operands. No caller can observe an open phi.
+    let builder = IrBuilder::new_for_unkeyed::<Dyn>(module);
+    let values: Vec<_> = validated
+        .iter()
+        .zip(declarations)
+        .map(|(phi, declaration)| {
+            builder.prepend_phi_in_block(phi.block, phi.ty, &declaration.name)
+        })
+        .collect();
+    for (phi, value) in validated.into_iter().zip(&values) {
+        let result = value.slot_trusting_same_module();
+        let ValueKindData::Instruction(instruction) = &value.data().kind else {
+            unreachable!("the phi builder creates an instruction");
+        };
+        let InstructionKindData::Phi(payload) = &instruction.kind else {
+            unreachable!("the phi builder creates a phi payload");
+        };
+        for (operand, predecessor) in phi.incoming {
+            let slot = match operand {
+                Operand::Existing { slot, .. } => slot,
+                // Every index was checked against the declaration slice, from
+                // which values was built without skipping any declarations.
+                Operand::Planned { index, .. } => values[index.0].slot_trusting_same_module(),
+            };
+            builder.append_checked_phi_incoming(payload, result, slot, predecessor);
+        }
+    }
+    Ok(values.into_iter().map(|value| value.id()).collect())
+}

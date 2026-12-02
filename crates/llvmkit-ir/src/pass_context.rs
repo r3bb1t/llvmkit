@@ -85,6 +85,7 @@ use super::pass_access::{
     FnAccess, ModAccess, MutatingFn, MutatingModule, PatchBody, ReshapeCfg, RewriteModule,
 };
 use super::phi_check::{check_phi_incoming, render_phi_violation};
+use super::phi_insertion::{PhiInsertion, insert_phi_batch};
 use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::value::{IntoErasedValue, IsValue, Typed, Value, ValueSlot, ValueSlotAccess};
 use super::value::{SealedValueSlot, ValueKindData, ValueUse};
@@ -872,6 +873,29 @@ where
     /// checked the body-patch restriction.
     pub(crate) fn record_body_edit(&self) {
         self.dirty.set(true);
+    }
+
+    /// Insert a group of complete phis without changing the CFG. Declarations
+    /// are prepended in order, and returned IDs follow declaration order.
+    ///
+    /// A phi may refer to another declaration in this group, including itself.
+    /// The editor checks types, ownership, predecessor multiplicity and edge
+    /// dominance before inserting anything. Blocks authored with block
+    /// parameters are refused to preserve their argument schema.
+    pub fn insert_phi_batch_erased(
+        &self,
+        declarations: &[PhiInsertion<'m, B>],
+    ) -> IrResult<Vec<ValueId<B>>> {
+        let values = insert_phi_batch(self.module_mut(), self.function(), declarations)?;
+        if !values.is_empty() {
+            self.record_body_edit();
+            if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+                for &value in &values {
+                    worklist.push(value);
+                }
+            }
+        }
+        Ok(values)
     }
 
     /// Read-only function view.

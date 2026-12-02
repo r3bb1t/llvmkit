@@ -88,7 +88,7 @@ use crate::metadata::{
 use crate::module::{Invariant, ModuleBrand, ModuleCore, ModuleView};
 use crate::module_flags::{ModuleFlagBehavior, module_flag_tuple, resolve_metadata_ref};
 use crate::named_md_node::NamedMetadataName;
-use crate::phi_check::{PhiViolation, check_phi_incoming};
+use crate::phi_check::{PhiViolation, check_phi_incoming, valid_phi_result_type};
 use crate::value_id::BlockId;
 // `Type::getScalarType` and the three scalar-or-vector predicates are ported
 // once, at the slot layer, in `type.rs`; these four names are imports, not
@@ -5180,13 +5180,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // runs before the coherence delegation so an invalid result type is
         // rejected regardless of incoming coherence.
         let rty = Type::<B, ReadOnly>::new(result_ty, self.module);
-        let valid_result = rty.is_integer()
-            || rty.is_floating_point()
-            || rty.is_pointer()
-            || rty.is_vector()
-            || rty.is_array()
-            || (rty.is_struct() && rty.is_first_class());
-        if !valid_result {
+        if !valid_phi_result_type(rty) {
             // Two upstream `Check`s answer this between them, and which one
             // fires depends on the type: `visitPHINode`'s
             // `Check(!PN.getType()->isTokenLikeTy(), …)` for a token, and

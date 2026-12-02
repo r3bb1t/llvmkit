@@ -708,6 +708,11 @@ where
         .collect()
 }
 
+enum PhiPlacement {
+    AfterPhis,
+    BlockStart,
+}
+
 /// Builder for a chain of [`Instruction`]s appended to a
 /// [`BasicBlock`].
 ///
@@ -1438,15 +1443,23 @@ where
                 block: crate::asm_writer::block_slot_label(self.mutable_ref(), block_id),
             });
         }
-        phi_payload
-            .incoming
+        self.append_checked_phi_incoming(phi_payload, phi_id, val_id, block_id);
+        Ok(())
+    }
+
+    pub(super) fn append_checked_phi_incoming(
+        &self,
+        phi: &PhiData,
+        result: ValueSlot,
+        incoming: ValueSlot,
+        predecessor: ValueSlot,
+    ) {
+        phi.incoming
             .borrow_mut()
-            .push((core::cell::Cell::new(val_id), block_id));
-        // Register phi as a user of the incoming value.
+            .push((core::cell::Cell::new(incoming), predecessor));
         self.module
             .context()
-            .add_use(val_id, ValueUse::Instruction(phi_id));
-        Ok(())
+            .add_use(incoming, ValueUse::Instruction(result));
     }
 
     /// Build a fresh, operandless phi at the phi head of the block with id
@@ -1465,6 +1478,25 @@ where
         block_id: ValueSlot,
         ty: TypeSlot,
         name: &str,
+    ) -> Value<'ctx, B> {
+        self.make_phi_in_block_at(block_id, ty, name, PhiPlacement::AfterPhis)
+    }
+
+    pub(super) fn prepend_phi_in_block(
+        &self,
+        block: ValueSlot,
+        ty: TypeSlot,
+        name: &str,
+    ) -> Value<'ctx, B> {
+        self.make_phi_in_block_at(block, ty, name, PhiPlacement::BlockStart)
+    }
+
+    fn make_phi_in_block_at(
+        &self,
+        block_id: ValueSlot,
+        ty: TypeSlot,
+        name: &str,
+        placement: PhiPlacement,
     ) -> Value<'ctx, B> {
         let payload = PhiData::new();
         let value =
@@ -1488,7 +1520,10 @@ where
             .slot_trusting_same_module();
         let bb =
             BasicBlock::<Dyn, Unterminated, B>::from_parts(block_id, self.mutable_ref(), label_ty);
-        bb.insert_instruction_at_phi_head(id);
+        match placement {
+            PhiPlacement::AfterPhis => bb.insert_instruction_at_phi_head(id),
+            PhiPlacement::BlockStart => bb.prepend_phi(id),
+        }
         if !name.is_empty()
             && !Type::new(ty, self.mutable_ref()).is_void()
             && let Some(parent_fn_id) = bb.parent_id()

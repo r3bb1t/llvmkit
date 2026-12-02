@@ -1114,6 +1114,20 @@ impl<
         }
     }
 
+    /// Prepend a phi before any existing phis, as in PromoteMem2Reg::QueuePhiNode.
+    pub(super) fn prepend_phi(&self, id: ValueSlot)
+    where
+        C: CanMutate,
+    {
+        let mut instructions = self.data().instructions.borrow_mut();
+        let first = instructions.iter().next();
+        if let Some(first) = first {
+            instructions.insert_before(first, id);
+        } else {
+            instructions.push_back(id);
+        }
+    }
+
     /// Record that this block was created with `count` **block parameters**.
     /// Crate-internal: only the three block-parameter constructors
     /// ([`IrBuilder::append_block_with_params`](crate::IrBuilder::append_block_with_params),

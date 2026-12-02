@@ -1633,7 +1633,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> PrefetchableAnalysis<'ctx, B> for DominatorTre
 impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for DominatorTree {
     fn invalidate<'v>(
         &mut self,
-        _function: FunctionView<'v, B>,
+        function: FunctionView<'v, B>,
         pa: &PreservedAnalyses,
         _inv: &mut FunctionAnalysisInvalidator<'_, 'ctx, B>,
     ) -> IrResult<bool>
@@ -1641,9 +1641,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for DominatorT
         'ctx: 'v,
     {
         let checker = pa.checker::<DominatorTreeAnalysis>();
-        Ok(!(checker.preserved()
-            || checker.preserved_set::<AllAnalysesOnFunction>()
-            || checker.preserved_set::<CfgAnalyses>()))
+        if checker.preserved() || checker.preserved_set::<AllAnalysesOnFunction>() {
+            return Ok(false);
+        }
+        if checker.preserved_set::<CfgAnalyses>() {
+            // Block dominance survives a body edit. Unlike LLVM's pointer
+            // queries, this tree also snapshots instruction and phi operands.
+            self.refresh_instruction_maps(function);
+            return Ok(false);
+        }
+        Ok(true)
     }
 }
 

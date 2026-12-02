@@ -2323,6 +2323,9 @@ pub enum IrError {
     /// A CFG edit the edited terminator cannot take; see [`CfgEditError`].
     #[error(transparent)]
     CfgEdit(#[from] CfgEditError),
+    /// A phi batch declaration cannot be resolved.
+    #[error(transparent)]
+    PhiBatch(#[from] PhiInsertionError),
 }
 
 impl IrError {
@@ -2495,8 +2498,28 @@ impl IrError {
             Self::Builder(_) => Blame::UsageError,
             Self::Block(error) => error.blame(),
             Self::CfgEdit(error) => error.blame(),
+            Self::PhiBatch(_) => Blame::UsageError,
         }
     }
+}
+
+/// Failure to resolve a declaration in a batch of new phis.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PhiInsertionError {
+    /// An incoming refers to a declaration outside the batch.
+    #[error("phi batch reference {index} is outside the batch of {count} phis")]
+    UnknownReference {
+        /// Zero-based index of the referenced declaration.
+        index: usize,
+        /// Number of declarations supplied.
+        count: usize,
+    },
+    /// A phi cannot have the requested result type.
+    #[error("invalid phi result type {result_type}")]
+    InvalidResultType {
+        /// The type requested by the caller.
+        result_type: RenderedType,
+    },
 }
 
 /// Crate-wide `Result` alias.
