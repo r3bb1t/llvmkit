@@ -1202,8 +1202,8 @@ is the honest record.
 | ~~6 speculation/UB~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/speculation.rs` |
 | ~~8 assumptions~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/assumption_cache.rs` |
 | ~~implied conditions~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/implied_conditions.rs` |
-| ~~7 FP class~~ | 0 | **done** — `fp_class.rs` (lattice + every `KnownFPClass.cpp` operation) and `known_fp_class.rs` (`computeKnownFPClass` + the nine predicates) |
-| ~~FP select arm~~ | 0 | **done** — `fp_predicate.rs` (`fcmpImpliesClass`) plus `adjust_known_fp_class_for_select_arm` and the `select` dispatch arm |
+| ~~7 FP class~~ | 0 | **done** — `support/known_fp_class.rs` (lattice + every `KnownFPClass.cpp` operation) and `known_fp_class.rs` (`computeKnownFPClass` + the nine predicates) |
+| ~~FP select arm~~ | 0 | **done** — `analysis/floating_point_predicate_utils.rs` (`fcmpImpliesClass`) plus `adjust_known_fp_class_for_select_arm` and the `select` dispatch arm |
 | dead upstream declaration | 1 | `analyzeKnownFPClassFromSelect`, see below |
 | residue | 3 | `analyzeKnownBitsFromAndXorOr`, `stripNullTest` and `collectPossibleValues` are done; see below for what the last three need |
 | expose-only | 2 | `matchSimpleRecurrence` and `computeKnownBitsFromRangeMetadata` already exist as crate-private helpers |
@@ -1216,7 +1216,7 @@ is the honest record.
 `getInverseMinMaxIntrinsic` was recorded as partially modeled on the grounds
 that "llvmkit models no floating-point min/max intrinsic". That was true when
 tranche 4b wrote it and **false since tranche 7a**: `MinMaxKind` in
-`fp_class.rs` has exactly the six variants upstream inverts — `Minimum`/
+`support/known_fp_class.rs` has exactly the six variants upstream inverts — `Minimum`/
 `Maximum`, `MinimumNum`/`MaximumNum`, `MinNum`/`MaxNum` — and
 `known_fp_class.rs` already maps intrinsic names onto them. The claim had been
 copied to three places: the ledger reason, `MinMaxIntrinsic::inverse`'s doc
@@ -1492,7 +1492,7 @@ filled in without re-scanning.
 **Run both doc gates per slice, not just fmt/clippy/tests.** Three tranches ran
 without them and a `private_intra_doc_links` error — a public doc linking the
 crate-private `ConstantData` — sat unnoticed until it was asked for. **It
-recurred on 2026-08-04** (`fp_predicate.rs`'s module header linking the
+recurred on 2026-08-04** (`analysis/floating_point_predicate_utils.rs`'s module header linking the
 crate-private `denormal_mode_of`), which is the argument for running the gate
 every slice rather than remembering to:
 
@@ -1607,8 +1607,8 @@ what the sizing looked like going in, with each row re-measured 2026-08-04.
 | Prerequisite | Upstream size | llvmkit now | Status |
 |---|---|---|---|
 | `ConstantRange` | 632 (`.h`) + 2314 (`.cpp`) | `constant_range.rs`, 3038 lines, 95 public methods | **done 2026-08-02** — all but `castOp`, `shlWithNoWrap` and the signedness-flipping helpers, each recorded in slice 3 below |
-| `KnownFPClass` / `FPClassTest` | `FloatingPointMode.h` 290 + `KnownFPClass.h` 324, plus ~1500 lines of `computeKnownFPClass` | `fp_class.rs` (lattice + every operation), `known_fp_class.rs` (`computeKnownFPClass` + predicates), `fp_predicate.rs` (`fcmpImpliesClass`) | **done 2026-08-04**; the dispatch is partial and its module header names each missing arm |
-| `AssumptionCache` | 280 + 310 | `assumptions.rs`, with `DomConditionCache` alongside | **done 2026-08-04** (tranche 8) |
+| `KnownFPClass` / `FPClassTest` | `FloatingPointMode.h` 290 + `KnownFPClass.h` 324, plus ~1500 lines of `computeKnownFPClass` | `support/known_fp_class.rs` (lattice + every operation), `known_fp_class.rs` (`computeKnownFPClass` + predicates), `analysis/floating_point_predicate_utils.rs` (`fcmpImpliesClass`) | **done 2026-08-04**; the dispatch is partial and its module header names each missing arm |
+| `AssumptionCache` | 280 + 310 | `analysis/assumption_cache.rs`, with `DomConditionCache` alongside | **done 2026-08-04** (tranche 8) |
 | `SelectPatternResult` | declared in `ValueTracking.h` | `select_pattern.rs` | **done 2026-08-03** (tranches 4a/4b) |
 | `TargetLibraryInfo` | 664 | `target_library_info.rs`, 427 lines | partial; check what it already answers before recording `getIntrinsicForCallSite` as blocked on it |
 | `ValueTracking.cpp` itself | 10535 | `value_tracking.rs`, 6062 | the remaining gaps are `VALUE_TRACKING_GAPS`'s rows, not a line-count gap |
@@ -1719,12 +1719,12 @@ sequenced:
    `pointer_analysis.rs`.
 6. ~~**Speculation safety**~~ ✅ **done 2026-08-03** (tranche 6) —
    `speculation.rs`; `isValidAssumeForContext` landed with tranche 8 in
-   `assumptions.rs`.
+   `analysis/assumption_cache.rs`.
 7. ~~**`KnownFPClass`**~~ ✅ **done 2026-08-04** (tranche 7a/7b/7c + the select
    arm). It was the largest single piece and the only one needing a new lattice,
    as predicted. `computeKnownFPClass`'s dispatch remains partial by design.
 8. ~~**`AssumptionCache`**~~ ✅ **done 2026-08-04** (tranche 8) —
-   `assumptions.rs`, and `compute_known_bits` now runs
+   `analysis/assumption_cache.rs`, and `compute_known_bits` now runs
    `computeKnownBitsFromContext` where upstream does.
 
 The ledger in `crates/llvmkit-ir/tests/value_tracking_parity.rs` tracks

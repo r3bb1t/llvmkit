@@ -109,13 +109,12 @@ Shipped today:
   every file that had copied it. Beyond `compute_known_bits` itself
   (with `KnownBitsAnalysis`, `ValueTrackingQuery`, recursion budgeting,
   dominator-tree hooks and a reusable per-analysis cache) this covers the
-  select-pattern vocabulary and matching (`select_pattern.rs`), pointer and
-  object analysis (`pointer_analysis.rs`), speculation safety and UB
-  reachability (`speculation.rs`), `@llvm.assume` with its dominating-condition
-  cache (`assumptions.rs`, `implied_conditions.rs`), and floating-point
-  classification — the `FPClassTest` / `KnownFPClass` lattice (`fp_class.rs`),
-  `computeKnownFPClass` and its predicates (`known_fp_class.rs`), and
-  `fcmpImpliesClass` (`fp_predicate.rs`). `computeKnownFPClass`'s opcode
+  select-pattern matching, pointer and object analysis, speculation safety,
+  and UB reachability in [value tracking](crates/llvmkit-ir/src/analysis/value_tracking/).
+  It also covers [`@llvm.assume` and the dominating-condition cache](crates/llvmkit-ir/src/analysis/assumption_cache.rs),
+  the [`FPClassTest` and `KnownFPClass` lattice](crates/llvmkit-ir/src/support/known_fp_class.rs),
+  [`computeKnownFPClass` and its predicates](crates/llvmkit-ir/src/analysis/value_tracking/known_fp_class.rs),
+  and [`fcmpImpliesClass`](crates/llvmkit-ir/src/analysis/floating_point_predicate_utils.rs). `computeKnownFPClass`'s opcode
   dispatch is deliberately partial; its module header names every arm that is
   not yet consulted, and an unconsulted arm only ever weakens an answer.
   Each gap carries its reason in its own ledger row, and the wider

@@ -32,7 +32,7 @@ not user guides, but they are where a specific kind of question is answered:
 
 ## Design records
 
-[`design/`](design/) holds proposals under review and dated decisions behind shipped subsystems. The source is authoritative for implemented APIs.
+[`design/`](design/) holds proposals under review and dated decisions behind shipped subsystems. These records can use filenames from before the workspace reorganization. See the [current workspace layout](../AGENTS.md#workspace-layout) to find the implementation.
 
 | Record | Subsystem |
 |---|---|

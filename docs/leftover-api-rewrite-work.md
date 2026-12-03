@@ -259,7 +259,7 @@ narrowing is what makes the residue small enough to name:
 - **Fixed here** (`097e405`, `62d43b2`, Task 24 fix round 3): the three
   `CallBase::hasFnAttr` copies and the two `Function::hasFnAttribute` copies —
   `speculation.rs::callee_is_speculatable` and
-  `assumptions.rs::enclosing_function_has_attribute` — were replaced by one port
+  `analysis/assumption_cache.rs::enclosing_function_has_attribute` — were replaced by one port
   each that does consult the groups (`instr_types::call_site_has_fn_attr`, since
   renamed `call_site_has_function_attribute`, and
   `FunctionValue::has_fn_attribute`).
@@ -288,7 +288,7 @@ Small, independent, each found while doing something else:
   returns `split_block` only.
 
 - **`value_from_slot` has seven copies, not two.** The program's handoff records
-  "the duplicate in `assumptions.rs` / `implied_conditions.rs`", which
+  "the duplicate in `analysis/assumption_cache.rs` / `implied_conditions.rs`", which
   undercounts it by five:
 
   ```

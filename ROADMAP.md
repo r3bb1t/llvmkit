@@ -799,12 +799,12 @@ let verified = unverified.verify()?;
 
 > Partly shipped: the named recipes (`cleanup-min`/`cleanup-lift`/`cleanup-o1-ish`,
 > `llvmkit-default<O0/O1>`) and a recursive-descent parser for the `name(a,b)`
-> syntax already ship (`pass_pipeline.rs`, tested in `pass_pipeline_data.rs`):
+> syntax already ship ([pipeline syntax](crates/llvmkit-ir/src/passes/pass_pipeline.rs), tested in `pass_pipeline_data.rs`):
 > the recipes as typed data, the parser's output as an erased AST
 > (`PassPipeline`). The names are scope-typed: `CLEANUP_MIN` /
 > `CLEANUP_LIFT` / `CLEANUP_O1_ISH` are `PipelineName<FunctionPipelineScope>`,
 > `DEFAULT_O0` / `DEFAULT_O1` are `PipelineName<ModulePipelineScope>`. The
-> name→pass registry and the textual `PassBuilder` ship (`pass_builder.rs`).
+> name→pass registry and the textual [`PassBuilder`](crates/llvmkit-transforms/src/passes/pass_builder.rs) ship.
 > What remains is resolving the recipe names, which waits on their passes.
 
 Named pipelines (the first three ship as recipe *names* today; the last two do
