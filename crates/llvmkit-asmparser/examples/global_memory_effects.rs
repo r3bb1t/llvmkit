@@ -3,8 +3,8 @@
 
 use llvmkit_asmparser::{ParseError, parse_dynamic};
 use llvmkit_ir::{
-    Analyses, DynBrand, GlobalsModRefAnalysis, GlobalsModRefRead, IrError, IrResult, ModRefInfo,
-    VerifiedRead, inspect_module, run_module_pass,
+    AAResults, Analyses, DynBrand, GlobalsModRefAnalysis, GlobalsModRefRead, IrError, IrResult,
+    ModRefInfo, VerifiedRead, inspect_module, run_module_pass,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +28,9 @@ fn main() -> Result<(), ExampleError> {
     let dispatch = module
         .function::<()>("dispatch")?
         .expect("sample defines @dispatch");
+    let read_untouched = module
+        .function::<i32>("read_untouched")?
+        .expect("sample defines @read_untouched");
     let counter = module.global("counter").expect("sample defines @counter");
     let untouched = module
         .global("untouched")
@@ -91,6 +94,22 @@ fn main() -> Result<(), ExampleError> {
                 .call_mod_ref(&update_call, &counter_location)?
                 .expect("call instruction");
             println!("@update's call to @increment on @counter: {call_effect:?}");
+
+            // A pass checking whether a call clobbers a load can ask the
+            // normal function AA query. The module input supplies GlobalsModRef
+            // only for this read, so its facts cannot live across an edit.
+            let alias = AAResults::with_basic_aa(&read, read_untouched.as_dyn())?
+                .with_globals_mod_ref(&effects)?;
+            let body = module
+                .view(read_untouched)
+                .entry_block()
+                .expect("function body");
+            let mut instructions = body.instructions();
+            let call = alias.memory_instruction(instructions.next().expect("call"))?;
+            let load = alias.memory_instruction(instructions.next().expect("load"))?;
+            let location = load.single_access_location().expect("load location");
+            let call_effect = alias.mod_ref_at(&call, &location)?;
+            println!("@read_untouched's call to @increment on @untouched: {call_effect:?}");
             Ok(())
         },
     );
@@ -103,5 +122,6 @@ fn main() -> Result<(), ExampleError> {
     // @update on @published: unknown
     // @dispatch on @counter: unknown
     // @update's call to @increment on @counter: ModRef
+    // @read_untouched's call to @increment on @untouched: NoModRef
     Ok(())
 }

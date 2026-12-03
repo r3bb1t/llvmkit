@@ -3045,8 +3045,9 @@ printed nothing (exit 1).
   `test/Transforms/InstSimplify/load-relative.ll` and `load-relative-32.ll`.
 - **GlobalsAA provider composition.** `GlobalsModRefRead` exposes the
   global-variable summaries and call-site query from `GlobalsModRef.cpp`.
-  The function-level alias-analysis pipeline still needs the provider and
-  its module analysis dependency. Remaining precision work in
+  A typed module handler can attach its cached result to a function query
+  using `AAResults::with_globals_mod_ref`. The standalone function driver
+  still needs LLVM's cached outer-analysis dependency path. Remaining precision work in
   `GlobalsModRef.cpp` includes alias queries involving function symbols
   and heap ownership behind `AnalyzeIndirectGlobalMemory`.
   The pointer walk understands the explicit `allockind("free")` and

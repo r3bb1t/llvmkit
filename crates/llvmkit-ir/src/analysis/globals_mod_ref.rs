@@ -44,6 +44,14 @@ pub struct GlobalsModRef<B: ModuleBrand> {
 }
 
 impl<B: ModuleBrand> GlobalsModRef<B> {
+    pub(super) fn check_module(&self, module: ModuleId) -> IrResult<()> {
+        if self.module == module {
+            Ok(())
+        } else {
+            Err(IrError::ForeignValueId)
+        }
+    }
+
     /// Globals for which the use walk could account for the address.
     pub fn tracked_globals(&self) -> impl ExactSizeIterator<Item = GlobalId<B>> + '_ {
         self.tracked_globals.iter().copied()
@@ -87,6 +95,26 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
             .get(&function.as_dyn())
             .filter(|_| self.tracked_globals.contains(&global))
             .map(|info| info.global_mod_ref(global)))
+    }
+
+    pub(super) fn call_mod_ref<A: AddrSpace>(
+        &self,
+        instruction: &MemoryInstruction<'_, B>,
+        location: &MemoryLocation<'_, A, B>,
+    ) -> IrResult<Option<ModRefInfo>> {
+        let site = instruction.instruction();
+        let module = site.module();
+        self.check_module(module.id())?;
+        let pointer = module
+            .try_view(location.pointer())
+            .ok_or(IrError::ForeignValueId)?;
+        let Some(call) = site.call_parts() else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.mod_ref_for_call(instruction, call, pointer.as_erased())
+                .unwrap_or(ModRefInfo::ModRef),
+        ))
     }
 
     /// GlobalsAAResult::getModRefInfo for locations based on global variables.
@@ -728,23 +756,7 @@ impl<B: ModuleBrand> GlobalsModRefRead<'_, B> {
         instruction: &MemoryInstruction<'_, B>,
         location: &MemoryLocation<'_, A, B>,
     ) -> IrResult<Option<ModRefInfo>> {
-        let effects = self.result();
-        let site = instruction.instruction();
-        let module = site.module();
-        if module.id() != effects.module {
-            return Err(IrError::ForeignValueId);
-        }
-        let pointer = module
-            .try_view(location.pointer())
-            .ok_or(IrError::ForeignValueId)?;
-        let Some(call) = site.call_parts() else {
-            return Ok(None);
-        };
-        Ok(Some(
-            effects
-                .mod_ref_for_call(instruction, call, pointer.as_erased())
-                .unwrap_or(ModRefInfo::ModRef),
-        ))
+        self.result().call_mod_ref(instruction, location)
     }
 }
 

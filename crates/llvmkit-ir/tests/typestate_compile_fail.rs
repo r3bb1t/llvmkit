@@ -392,6 +392,7 @@ fn handler_compile_fail() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/compile_fail/handler_read_cannot_return_analysis.rs");
     t.compile_fail("tests/compile_fail/handler_read_cannot_return_alias_results.rs");
+    t.compile_fail("tests/compile_fail/alias_results_cannot_outlive_globals_mod_ref.rs");
     t.compile_fail("tests/compile_fail/handler_read_cannot_return_memory_ssa.rs");
     t.compile_fail("tests/compile_fail/handler_read_cannot_return_forward_idf.rs");
     t.compile_fail("tests/compile_fail/handler_read_cannot_return_verified_read.rs");

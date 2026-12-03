@@ -2,8 +2,9 @@
 
 use core::fmt;
 
-use crate::analysis::basic_alias_analysis;
-use crate::analysis::memory_location::{MemoryInstruction, MemoryLocation, VerifiedRead};
+use super::basic_alias_analysis;
+use super::globals_mod_ref::{GlobalsModRef, GlobalsModRefRead};
+use super::memory_location::{MemoryInstruction, MemoryLocation, VerifiedRead};
 use crate::error::{BlockError, IrError, IrResult};
 use crate::instruction::Classified::{Inst, Term};
 use crate::instruction::InstructionKind::{AtomicCmpXchg, AtomicRmw, Call, Load, Store, VaArg};
@@ -55,10 +56,14 @@ impl fmt::Display for AliasResult {
 ///
 /// Request this type as a function handler parameter, or open a standalone
 /// query with [`Self::without_providers`] or [`Self::with_basic_aa`].
+/// A typed module handler can compose its cached global effects with the
+/// function query using [`Self::with_globals_mod_ref`].
 #[derive(Branded)]
+#[branded(Clone, Copy, Debug)]
 pub struct AAResults<'read, B: ModuleBrand> {
     function: FunctionView<'read, B>,
     provider: Provider,
+    globals: Option<&'read GlobalsModRef<B>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -180,6 +185,30 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         Ok(Self {
             function: FunctionView::from(function),
             provider,
+            globals: None,
+        })
+    }
+
+    /// Add GlobalsModRef to a function query during a typed module read.
+    ///
+    /// The function query borrows the module handler's cached analysis. Its
+    /// lifetime ends before an edit phase can invalidate that analysis.
+    ///
+    /// # Errors
+    /// Returns [`IrError::ForeignValueId`] for an analysis from another module.
+    pub fn with_globals_mod_ref<'scope>(
+        self,
+        globals: &'scope GlobalsModRefRead<'_, B>,
+    ) -> IrResult<AAResults<'scope, B>>
+    where
+        'read: 'scope,
+    {
+        let globals = globals.result();
+        globals.check_module(self.function.module().id())?;
+        Ok(AAResults {
+            function: self.function,
+            provider: self.provider,
+            globals: Some(globals),
         })
     }
 
@@ -275,7 +304,17 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
             Inst(AtomicRmw(rmw)) if matches!(rmw.ordering(), NotAtomic | Unordered | Monotonic) => {
                 ModRefInfo::ModRef
             }
-            Inst(Load(_) | Store(_) | Call(_)) | Term(Invoke(_) | CallBr(_)) => {
+            Inst(Call(_)) | Term(Invoke(_) | CallBr(_)) => {
+                // AAResults::getModRefInfo(Call, Loc) intersects providers'
+                // bounds. BasicAA currently supplies the lattice top here.
+                if let (Some(globals), Some(location)) = (self.globals, location) {
+                    return Ok(globals
+                        .call_mod_ref(access, location)?
+                        .unwrap_or(ModRefInfo::ModRef));
+                }
+                return Ok(ModRefInfo::ModRef);
+            }
+            Inst(Load(_) | Store(_)) => {
                 return Ok(ModRefInfo::ModRef);
             }
             _ => return Ok(access.effects()),

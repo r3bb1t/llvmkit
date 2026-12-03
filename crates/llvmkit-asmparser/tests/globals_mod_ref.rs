@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
-    Analyses, CallGraph, Dyn, DynBrand, FunctionId, GlobalsModRefAnalysis, GlobalsModRefRead,
-    IrError, IrResult, MemoryEffects, ModRefInfo, ModulePhases, VerifiedRead, inspect_module,
-    iterative_module, run_module_pass,
+    AAResults, Analyses, CallGraph, Dyn, DynBrand, FunctionId, GlobalsModRefAnalysis,
+    GlobalsModRefRead, IrError, IrResult, MemoryEffects, ModRefInfo, ModulePhases, VerifiedRead,
+    inspect_module, iterative_module, run_module_pass,
 };
 
 const EXAMPLE: &str = include_str!("../examples/global_memory_effects.ll");
@@ -130,7 +130,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
     let pass = iterative_module(move |phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
         let query = |read: VerifiedRead<'_, DynBrand>,
                      input: GlobalsModRefRead<'_, DynBrand>|
-         -> IrResult<Option<ModRefInfo>> {
+         -> IrResult<ModRefInfo> {
             let effects = input.result();
             assert_eq!(
                 effects.global_mod_ref(update, untouched)?,
@@ -149,9 +149,15 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
                 .unwrap();
             let bound = input.call_mod_ref(&call, &location)?;
             assert_eq!(bound, effects.global_mod_ref(update, counter)?);
-            Ok(bound)
+            let alias = AAResults::with_basic_aa(&read, update)?.with_globals_mod_ref(&input)?;
+            let block = read.module().view(update).entry_block().unwrap();
+            let load = alias.memory_instruction(block.instructions().nth(1).unwrap())?;
+            let caller_location = load.single_access_location().unwrap();
+            let combined = alias.mod_ref_at(&call, &caller_location)?;
+            assert_eq!(Some(combined), bound);
+            Ok(combined)
         };
-        assert_eq!(phases.read(query)??, Some(ModRefInfo::ModRef));
+        assert_eq!(phases.read(query)??, ModRefInfo::ModRef);
         phases.edit(|editor| {
             let mut functions = editor.patch_functions();
             let body = functions.step().expect("increment is first");
@@ -167,7 +173,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
                 .unwrap();
             body.erase(&store)
         })?;
-        assert_eq!(phases.read(query)??, Some(ModRefInfo::Ref));
+        assert_eq!(phases.read(query)??, ModRefInfo::Ref);
         Ok(())
     });
     run_module_pass(pass, module, &mut analyses)?.verify()?;
@@ -439,6 +445,12 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
                 input.call_mod_ref(&foreign_call, &location),
                 Err(IrError::ForeignValueId)
             ));
+            let foreign_alias =
+                AAResults::with_basic_aa(&foreign.verified_read(), foreign_update.as_dyn())?;
+            assert!(matches!(
+                foreign_alias.with_globals_mod_ref(&input),
+                Err(IrError::ForeignValueId)
+            ));
             Ok(())
         },
     );
@@ -448,7 +460,8 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
 
 /// Structural counterpart to llvm/test/Analysis/GlobalsModRef/no-escape.ll.
 /// LICM can hoist the load from @c across @foo because the pointer loaded
-/// from @e cannot refer to @c. The direct store in @bar still modifies @c.
+/// from @e cannot refer to @c. LLVM's AA evaluator with globals-aa reports
+/// NoModRef for @foo and Mod for @bar on @c in the original fixture.
 #[test]
 fn call_effects_rule_out_a_pointer_loaded_from_another_global() -> IrResult<()> {
     let module = parse_dynamic(include_str!(
@@ -485,6 +498,14 @@ fn call_effects_rule_out_a_pointer_loaded_from_another_global() -> IrResult<()> 
                 Some(ModRefInfo::Mod)
             );
             assert_eq!(effects.call_mod_ref(&load, &location)?, None);
+            let local = AAResults::with_basic_aa(&read, main.as_dyn())?;
+            let foo = local.memory_instruction(foo)?;
+            let bar = local.memory_instruction(bar)?;
+            assert_eq!(local.mod_ref_at(&foo, &location)?, ModRefInfo::ModRef);
+            let combined = local.with_globals_mod_ref(&effects)?;
+            assert_eq!(combined.mod_ref_at(&foo, &location)?, ModRefInfo::NoModRef);
+            assert_eq!(combined.mod_ref_at(&bar, &location)?, ModRefInfo::Mod);
+            assert_eq!(combined.mod_ref(&foo)?, ModRefInfo::ModRef);
             Ok(())
         },
     );
