@@ -1911,6 +1911,9 @@ pub enum IrError {
         /// The I/O failure reported by the host.
         kind: ErrorKind,
     },
+    /// A callback attachment does not encode a 64-bit callee operand index.
+    #[error("invalid callback callee metadata")]
+    InvalidCallbackCalleeMetadata,
     /// An analysis result was requested before its analysis pass was registered.
     #[error("analysis {name} is not registered")]
     AnalysisNotRegistered {
@@ -2448,6 +2451,7 @@ impl IrError {
             // IR the caller built, parsed, or asked a pass to insert breaks a
             // LangRef rule.
             Self::VerifierFailure { .. }
+            | Self::InvalidCallbackCalleeMetadata
             | Self::AmbiguousPhiIncoming { .. }
             | Self::PhiIncomingNotDominating { .. }
             | Self::PhiCoherence(_) => Blame::UsageError,

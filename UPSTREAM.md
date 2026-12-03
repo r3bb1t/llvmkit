@@ -3118,3 +3118,17 @@ fixtures. Paths in that directory are relative to upstream's `llvm/test/`.
 through the llvmkit test adapter and LLVM FileCheck. The separate command is
 documented in the transforms crate README. Rust API regressions in the table
 above cover typed queries independently of these driver and output checks.
+
+## Eager call graph
+
+| llvmkit test | LLVM source | Fidelity |
+|---|---|---|
+| `crates/llvmkit-asmparser/tests/call_graph.rs::callback_edges_follow_the_broker_call` | `llvm/test/Analysis/CallGraph/callback-calls.ll` and `CallGraph.cpp::populateCallGraphNode` | llvmkit-specific structural counterpart to printer checks |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::callback_only_uses_are_not_external_entries` | `llvm/test/Analysis/CallGraph/ignore-callback-uses.ll` | llvmkit-specific structural counterpart to printer checks |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::direct_callee_used_as_argument_can_be_called_externally` | `llvm/test/Analysis/CallGraph/2008-09-09-DirectCall.ll` | llvmkit-specific structural counterpart to printer checks |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::assume_like_calls_and_unused_pointer_casts_do_not_take_addresses` | `llvm/test/Analysis/CallGraph/ignore-assumelike-calls.ll` | llvmkit-specific graph membership and module-relative ordering check. Intrinsic declaration order differs because of parser divergence 37 |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::global_initializer_references_are_external_entries` | `llvm/test/Analysis/CallGraph/llvm-used.ll` | llvmkit-specific structural counterpart to printer checks |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::indirect_call_targets_external_node` | `llvm/test/Other/2002-01-31-CallGraph.ll` | llvmkit-specific graph assertion on the crash reproducer |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::recursive_components_are_in_upstream_postorder` | `llvm/test/Analysis/CallGraph/printer.ll` | llvmkit-specific structural counterpart to SCC printer checks |
+| `crates/llvmkit-asmparser/tests/call_graph.rs::editing_the_module_refreshes_handler_call_graph_queries` | `llvm/test/Analysis/CallGraph/callback-calls.ll` and `CallGraph.cpp::CallGraph::invalidate` | llvmkit-specific handler freshness check |
+| `crates/llvmkit-ir/src/adt/scc_iterator.rs::all_small_graphs` | `llvm/unittests/ADT/SCCIteratorTest.cpp::AllSmallGraphs` | port |

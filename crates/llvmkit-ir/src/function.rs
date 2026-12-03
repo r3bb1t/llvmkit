@@ -69,6 +69,8 @@ use super::value::{
 use super::value_id::ViewIn;
 use super::value_id::{FunctionId, TypedFunctionId};
 use super::value_symbol_table::ValueSymbolTable;
+pub(crate) mod address_taken;
+
 use crate::Branded;
 use crate::support::alignment::MaybeAlign;
 use crate::support::ap_float::ApFloatSemantics;

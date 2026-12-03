@@ -120,7 +120,7 @@ debug record all land on it, and a wrapper's own list stays empty.
 `uselistorder ptr @f` covers a function's calls, `ptr @f` operands,
 initializers and constant expressions
 (`crates/llvmkit-asmparser/tests/parser_use_list.rs::a_function_called_and_named_by_constants_orders_every_use`),
-and the Verifier's port of `F.hasAddressTaken` (`function_address_is_taken`)
+and the shared port of `Function::hasAddressTaken` (`address_is_taken`)
 sees a call that passes an intrinsic as an argument
 (`crates/llvmkit-ir/tests/verifier_basic.rs::intrinsic_declaration_used_as_non_callee_operand_is_rejected`).
 A cell may still hold the wrapper, so a reader asking "is this operand that
@@ -2333,6 +2333,12 @@ elsewhere and worded differently: `unknown intrinsic '<name>'` becomes
 signature` becomes `expected intrinsic signature mismatch`. Both are blocked
 fixtures — `test/Assembler/implicit-intrinsic-declaration-invalid.ll` and
 `-invalid3.ll`, gaps **G1** and **G3** in `docs/fixture-coverage.md`.
+
+The earlier insertion also changes function order when a call precedes its
+intrinsic declaration. `llvm/test/Analysis/CallGraph/ignore-assumelike-calls.ll`
+exposes this in `CallGraph::addToCallGraph`'s external entry order. The
+[graph test](../crates/llvmkit-asmparser/tests/call_graph.rs) checks the
+upstream edge membership and the order relative to llvmkit's input module.
 
 - **Why not now:** moving auto-declaration into the sweep means a call to an
   undeclared `llvm.` name must mint `getGlobalVal`'s untyped placeholder and

@@ -4,6 +4,7 @@ pub mod alias_analysis;
 pub mod alias_analysis_evaluator;
 pub mod assumption_cache;
 pub(crate) mod basic_alias_analysis;
+pub mod call_graph;
 pub mod constant_folding;
 pub mod demanded_bits;
 pub mod floating_point_predicate_utils;

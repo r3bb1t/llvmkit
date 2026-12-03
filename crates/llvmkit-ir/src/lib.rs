@@ -52,7 +52,9 @@
 //! textual pipeline construction. Pipeline recipes and textual syntax are
 //! in [`passes::pass_pipeline`].
 
+mod abstract_call_site;
 pub mod addr_space;
+mod adt;
 pub mod analysis;
 pub mod argument;
 pub mod array_len;

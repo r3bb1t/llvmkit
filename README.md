@@ -119,6 +119,10 @@ Shipped today:
   not yet consulted, and an unconsulted arm only ever weakens an answer.
   Each gap carries its reason in its own ledger row, and the wider
   not-yet-modeled picture is in [`docs/future-work.md`](docs/future-work.md).
+- **Eager call graph** — `CallGraphAnalysis` records call sites, callback
+  references, and external edges. `CallGraphRead` lends the cached result as
+  a typed module handler input. Traverse recursive components in callee-first
+  order from the external entry or from a selected function. [Call graph API](crates/llvmkit-ir/src/analysis/call_graph.rs)
 - **Intrinsic signatures and facts** — every intrinsic ID and name in the
   vendored `Intrinsics*.td` files is generated at build time
   (`llvmkit-tablegen`), and a recognized `llvm.*` name is checked against the

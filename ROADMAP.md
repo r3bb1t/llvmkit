@@ -700,7 +700,7 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
    dependencies across scopes and test invalidation after a callee edit.
 2. Extend the evaluator's reporting and add BasicAA, CaptureTracking and
    metadata providers in tested slices.
-3. Build module summaries over direct and unresolved calls and recursive components. Add GlobalsAA precision where linkage, escape and callback rules justify it.
+3. Use the eager `CallGraphAnalysis` and SCC traversal to build module summaries over direct and unresolved calls. Add GlobalsAA precision where linkage, escape and callback rules justify it.
 4. Extend MemorySSA clobber reasoning across phis and model more precise call
    effects. An updater and MemoryDependenceAnalysis are separate,
    consumer-driven additions.

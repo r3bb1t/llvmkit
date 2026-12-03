@@ -43,8 +43,7 @@ use std::collections::{HashMap, HashSet};
 use super::asm_writer::slot_label;
 use super::cfg::FunctionCfg;
 use super::constant::{
-    Constant, ConstantAggregateKind, ConstantData, ConstantDataKind, ConstantExprOpcode,
-    ConstantKind,
+    Constant, ConstantAggregateKind, ConstantData, ConstantDataKind, ConstantKind,
 };
 use super::eh_personalities::{
     classify_eh_personality, color_eh_funclets, first_non_phi_kind, is_funclet_pad_kind,
@@ -65,12 +64,11 @@ use super::instr_types::{
 use super::instructions::ShuffleVectorInst;
 use super::intrinsics::{IntrinsicId, IntrinsicNameResolution};
 use super::module::ModuleRef;
-use super::value::{Value, ValueSlotAccess, ValueUse};
+use super::value::{Value, ValueSlotAccess};
 use crate::analysis::value_tracking::pointer_analysis::{
     global_value_or_self, strip_in_bounds_offsets, strip_pointer_casts,
     strip_pointer_casts_and_aliases,
 };
-use crate::analysis::value_tracking::speculation::is_assume_like_intrinsic;
 use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, AttributeStored};
 use crate::basic_block::BasicBlock;
 use crate::block_params::BlockParamsDyn;
@@ -81,6 +79,7 @@ use crate::derived_types::SizedType;
 use crate::dominators::DominatorTree;
 use crate::error::{IrError, IrResult, VerifierRule, VerifierSubject};
 use crate::function::FunctionValue;
+use crate::function::address_taken::{AddressTakenQuery, address_is_taken};
 use crate::instr_types::{
     BinaryOpData, BranchInstData, BranchKind, CallBaseParts, CastOpData, CastOpcode, CmpInstData,
     FcmpInstData, GepInstData, PhiData, ReturnOpData,
@@ -1299,155 +1298,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         ) {
             return Ok(());
         }
-        if !self.function_address_is_taken(f) {
+        if !address_is_taken(f, AddressTakenQuery::IntrinsicVerifier)? {
             return Ok(());
         }
         Err(IrError::VerifierFailure {
             rule: VerifierRule::IntrinsicAddressTaken,
             subject: VerifierSubject::Function { name },
             message: "Invalid user of intrinsic instruction!".to_owned(),
-        })
-    }
-
-    /// `Function::hasAddressTaken` (`lib/IR/Function.cpp`), at the one flag
-    /// combination llvmkit's single caller passes —
-    /// `IgnoreCallbackUses = false`, `IgnoreAssumeLikeCalls = true`,
-    /// `IgnoreLLVMUsed = false`, `IgnoreARCAttachedCall = true`,
-    /// `IgnoreCastedDirectCall = false` (its default). Upstream also hands the
-    /// offending `User` back through `PutOffender`; the one caller passes it
-    /// only to `Check`'s value-rendering tail, which llvmkit's
-    /// [`IrError::VerifierFailure`] has no slot for, so the answer here is the
-    /// bare predicate.
-    ///
-    /// Two spellings differ from upstream's `Use` walk, both forced by
-    /// llvmkit's use list:
-    ///
-    /// * `U.getOperandNo()` has no counterpart — llvmkit's use list records
-    ///   the user, not the operand index (`docs/divergences.md` D4). Both
-    ///   places upstream reads it are therefore answered from the call's own
-    ///   operands instead: `Call->isCallee(&U)` becomes "the callee operand
-    ///   *is* this function", and `isOperandBundleOfType(OB_…, OperandNo)`
-    ///   becomes "this function is an input of a `clang.arc.attachedcall`
-    ///   bundle on that call". A call that names the function both as its
-    ///   callee and as an argument therefore answers `false` here where
-    ///   upstream answers `true` for the argument use.
-    /// * Upstream's `uses()` covers metadata-borne references through no
-    ///   `Use` at all, while llvmkit records an edge for each
-    ///   (`docs/divergences.md` D5); those edges are skipped so the two sets
-    ///   agree.
-    fn function_address_is_taken(&self, f: FunctionValue<'ctx, Dyn, B, ReadOnly>) -> bool {
-        let value = f.as_erased();
-        let signature = f.signature();
-        let context = self.module.context();
-        // An operand cell may hold the interned `ptr @f` wrapper while its edge
-        // sits on the function's own list (`docs/divergences.md` D3), so "this
-        // operand is the function" reads the cell through the wrapper.
-        let names_function = |operand: ValueSlot| {
-            context.use_edge_target(operand) == value.slot_trusting_same_module()
-        };
-        let edges: Vec<ValueUse> = context
-            .use_list_of(value.slot_trusting_same_module())
-            .borrow()
-            .to_vec();
-        for edge in edges {
-            // `IgnoreCallbackUses` is false at this call site, so the
-            // `AbstractCallSite` arm never runs.
-            let user = match edge {
-                // Upstream models neither as a `Use`.
-                ValueUse::Metadata(_) | ValueUse::DebugRecord { .. } => continue,
-                ValueUse::Instruction(user)
-                | ValueUse::Constant(user)
-                | ValueUse::GlobalField { owner: user, .. } => user,
-            };
-            // `const auto *Call = dyn_cast<CallBase>(FU); if (!Call) { … }`
-            let Some(call) = self.as_call_base(user) else {
-                // The `IgnoreAssumeLikeCalls` arm exempts a `bitcast` /
-                // `addrspacecast` operator whose every user is an
-                // assume-like intrinsic call; `IgnoreLLVMUsed` is false here,
-                // so its arm never runs.
-                if self.is_cast_operator_used_only_by_assume_like_calls(user) {
-                    continue;
-                }
-                return true;
-            };
-            // `if (IgnoreAssumeLikeCalls) { if (const auto *I =
-            //    dyn_cast<IntrinsicInst>(Call)) if (I->isAssumeLikeIntrinsic())
-            //    continue; }`
-            if is_assume_like_intrinsic(&InstructionView::<B, ReadOnly>::from_parts(
-                user,
-                self.module,
-            )) {
-                continue;
-            }
-            // `if (!Call->isCallee(&U) || (!IgnoreCastedDirectCall &&
-            //      Call->getFunctionType() != getFunctionType()))`
-            if names_function(call.callee)
-                && call.function_type == signature.slot_trusting_same_module()
-            {
-                continue;
-            }
-            // `if (IgnoreARCAttachedCall &&
-            //      Call->isOperandBundleOfType(OB_clang_arc_attachedcall,
-            //                                  U.getOperandNo())) continue;`
-            if call.operand_bundles.iter().any(|bundle| {
-                bundle.tag() == &OperandBundleTag::ClangArcAttachedCall
-                    && bundle.inputs().any(names_function)
-            }) {
-                continue;
-            }
-            return true;
-        }
-        false
-    }
-
-    /// `dyn_cast<CallBase>(V)` — a `call`, `invoke` or `callbr`, projected
-    /// onto the fields the `CallBase` interface exposes.
-    fn as_call_base(&self, slot: ValueSlot) -> Option<CallBaseParts<'_>> {
-        let context = self.module.context();
-        let ValueKindData::Instruction(instruction) = &context.value_data(slot).kind else {
-            return None;
-        };
-        match &instruction.kind {
-            InstructionKindData::Call(c) => Some(CallBaseParts::of_call(context, c)),
-            InstructionKindData::Invoke(i) => Some(CallBaseParts::of_invoke(context, i)),
-            InstructionKindData::CallBr(c) => Some(CallBaseParts::of_call_branch(context, c)),
-            _ => None,
-        }
-    }
-
-    /// `hasAddressTaken`'s `IgnoreAssumeLikeCalls` arm for a non-`CallBase`
-    /// user: `isa<BitCastOperator, AddrSpaceCastOperator>(FU) &&
-    /// all_of(FU->users(), [](const User *U) { if (const auto *I =
-    /// dyn_cast<IntrinsicInst>(U)) return I->isAssumeLikeIntrinsic(); return
-    /// false; })`.
-    ///
-    /// Only the `addrspacecast` half has a reachable trigger here: llvmkit's
-    /// pointers are opaque, so a `bitcast` constant expression between two
-    /// pointer types does not exist to be written.
-    fn is_cast_operator_used_only_by_assume_like_calls(&self, slot: ValueSlot) -> bool {
-        let data = self.module.context().value_data(slot);
-        let ValueKindData::Constant(constant) = &data.kind else {
-            return false;
-        };
-        let ConstantData::Expr(expr) = constant else {
-            return false;
-        };
-        if expr.opcode != ConstantExprOpcode::AddrSpaceCast {
-            return false;
-        }
-        let users: Vec<ValueSlot> = data
-            .use_list
-            .borrow()
-            .iter()
-            .filter_map(|edge| edge.user())
-            .collect();
-        // `all_of` over an empty range is true, so a cast operator with no
-        // users of its own is exempt upstream too.
-        users.iter().all(|user| {
-            is_assume_like_intrinsic(&InstructionView::<B, ReadOnly>::from_parts(
-                *user,
-                self.module,
-            ))
         })
     }
 
@@ -7430,6 +7287,7 @@ mod tests {
     use crate::constant::ConstantData;
     use crate::data_layout::DataLayout;
     use crate::function::FunctionValue;
+    use crate::function::address_taken::{AddressTakenQuery, address_is_taken};
     use crate::instr_types::{BinaryOpData, BranchInstData, BranchKind, PhiData, ReturnOpData};
     use crate::instruction::{InstructionKindData, build_instruction_value};
     use crate::marker::Dyn;
