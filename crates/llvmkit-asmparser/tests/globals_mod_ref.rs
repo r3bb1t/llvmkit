@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 
 use llvmkit_asmparser::parse_dynamic;
+use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
-    Analyses, CallGraph, DynBrand, GlobalsModRefAnalysis, GlobalsModRefRead, IrError, IrResult,
-    MemoryEffects, ModRefInfo, ModulePhases, inspect_module, iterative_module, run_module_pass,
+    Analyses, CallGraph, Dyn, DynBrand, FunctionId, GlobalsModRefAnalysis, GlobalsModRefRead,
+    IrError, IrResult, MemoryEffects, ModRefInfo, ModulePhases, VerifiedRead, inspect_module,
+    iterative_module, run_module_pass,
 };
 
 const EXAMPLE: &str = include_str!("../examples/global_memory_effects.ll");
@@ -126,15 +128,28 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
     analyses.register_module_analysis(GlobalsModRefAnalysis);
 
     let pass = iterative_module(move |phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
-        let query = |effects: GlobalsModRefRead<'_, DynBrand>| {
-            let effects = effects.result();
+        let query = |read: VerifiedRead<'_, DynBrand>,
+                     input: GlobalsModRefRead<'_, DynBrand>|
+         -> IrResult<Option<ModRefInfo>> {
+            let effects = input.result();
             assert_eq!(
                 effects.global_mod_ref(update, untouched)?,
                 Some(ModRefInfo::NoModRef)
             );
             assert_eq!(effects.global_mod_ref(update, published)?, None);
             assert_eq!(effects.global_mod_ref(dispatch, counter)?, None);
-            effects.global_mod_ref(update, counter)
+            let read_instruction = |function: FunctionId<Dyn, DynBrand>| {
+                let function = read.module().view(function);
+                let block = function.entry_block().unwrap();
+                read.memory_instruction(block.instructions().next().unwrap())
+            };
+            let call = read_instruction(update)?;
+            let location = read_instruction(increment)?
+                .single_access_location()
+                .unwrap();
+            let bound = input.call_mod_ref(&call, &location)?;
+            assert_eq!(bound, effects.global_mod_ref(update, counter)?);
+            Ok(bound)
         };
         assert_eq!(phases.read(query)??, Some(ModRefInfo::ModRef));
         phases.edit(|editor| {
@@ -252,6 +267,7 @@ fn effectful_operand_bundle_prevents_a_callers_summary() -> IrResult<()> {
 
         define void @caller() {
           call void @callee() [ "opaque"() ]
+          %value = load i32, ptr @counter
           ret void
         }
         "#,
@@ -264,12 +280,23 @@ fn effectful_operand_bundle_prevents_a_callers_summary() -> IrResult<()> {
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
     let pass = inspect_module(
-        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+        move |read: VerifiedRead<'_, DynBrand>,
+              effects: GlobalsModRefRead<'_, DynBrand>|
+              -> IrResult<()> {
             assert_eq!(
                 effects.result().global_mod_ref(callee, counter)?,
                 Some(ModRefInfo::NoModRef)
             );
             assert_eq!(effects.result().global_mod_ref(caller, counter)?, None);
+            let block = read.module().view(caller).entry_block().unwrap();
+            let mut instructions = block.instructions();
+            let call = read.memory_instruction(instructions.next().unwrap())?;
+            let load = read.memory_instruction(instructions.next().unwrap())?;
+            let location = load.single_access_location().unwrap();
+            assert_eq!(
+                effects.call_mod_ref(&call, &location)?,
+                Some(ModRefInfo::ModRef)
+            );
             Ok(())
         },
     );
@@ -348,6 +375,7 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
     let foreign = parse_dynamic(EXAMPLE).expect("example parses").verify()?;
     let update = module.function::<()>("update")?.unwrap();
     let dispatch = module.function::<()>("dispatch")?.unwrap();
+    let increment = module.function::<()>("increment")?.unwrap();
     let foreign_update = foreign.function::<()>("update")?.unwrap();
     let counter = module.global("counter").unwrap();
     let foreign_counter = foreign.global("counter").unwrap();
@@ -366,8 +394,10 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
     let pass = inspect_module(
-        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
-            let effects = effects.result();
+        move |read: VerifiedRead<'_, DynBrand>,
+              input: GlobalsModRefRead<'_, DynBrand>|
+              -> IrResult<()> {
+            let effects = input.result();
             assert_eq!(effects.global_mod_ref(dispatch, counter)?, None);
             assert_eq!(
                 effects.global_mod_ref(update, counter)?,
@@ -385,9 +415,137 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
                 effects.global_mod_ref(dispatch, foreign_counter),
                 Err(IrError::ForeignValueId)
             ));
+            let foreign_instruction = foreign
+                .view(foreign_update)
+                .entry_block()
+                .unwrap()
+                .instructions()
+                .next()
+                .unwrap();
+            let foreign_call = foreign.memory_instruction(foreign_instruction)?;
+            let load = read
+                .module()
+                .view(increment)
+                .entry_block()
+                .unwrap()
+                .instructions()
+                .next()
+                .unwrap();
+            let location = read
+                .memory_instruction(load)?
+                .single_access_location()
+                .unwrap();
+            assert!(matches!(
+                input.call_mod_ref(&foreign_call, &location),
+                Err(IrError::ForeignValueId)
+            ));
             Ok(())
         },
     );
     run_module_pass(pass, module, &mut analyses)?;
+    Ok(())
+}
+
+/// Structural counterpart to llvm/test/Analysis/GlobalsModRef/no-escape.ll.
+/// LICM can hoist the load from @c across @foo because the pointer loaded
+/// from @e cannot refer to @c. The direct store in @bar still modifies @c.
+#[test]
+fn call_effects_rule_out_a_pointer_loaded_from_another_global() -> IrResult<()> {
+    let module = parse_dynamic(include_str!(
+        "fixtures/upstream/Analysis/GlobalsModRef/no-escape.ll"
+    ))
+    .expect("upstream assembly parses")
+    .verify()?;
+    let main = module.function::<i32>("main")?.unwrap();
+    let mut analyses = Analyses::new();
+    analyses.register_module_analysis(GlobalsModRefAnalysis);
+    let pass = inspect_module(
+        move |read: VerifiedRead<'_, DynBrand>,
+              effects: GlobalsModRefRead<'_, DynBrand>|
+              -> IrResult<()> {
+            let function = read.module().view(main);
+            let blocks = function.basic_blocks().collect::<Vec<_>>();
+            let mut loop_instructions = blocks[1].instructions();
+            let load = loop_instructions.nth(1).unwrap();
+            let load = read.memory_instruction(load)?;
+            let location = load.single_access_location().unwrap();
+            let foo = loop_instructions
+                .find(|instruction| instruction.opcode() == Opcode::Call)
+                .unwrap();
+            let bar = blocks[0]
+                .instructions()
+                .find(|instruction| instruction.opcode() == Opcode::Call)
+                .unwrap();
+            assert_eq!(
+                effects.call_mod_ref(&read.memory_instruction(foo)?, &location)?,
+                Some(ModRefInfo::NoModRef)
+            );
+            assert_eq!(
+                effects.call_mod_ref(&read.memory_instruction(bar)?, &location)?,
+                Some(ModRefInfo::Mod)
+            );
+            assert_eq!(effects.call_mod_ref(&load, &location)?, None);
+            Ok(())
+        },
+    );
+    run_module_pass(pass, module, &mut analyses)?;
+    Ok(())
+}
+
+/// llvmkit-specific query regression with no upstream counterpart. The bound
+/// uses the actual argument even when the declaration contributes no named
+/// global effects. An escaping local function disables the same query.
+#[test]
+fn call_effects_include_the_actual_argument_and_guard_escaping_local_functions() -> IrResult<()> {
+    const SOURCE: &str = "
+        @counter = internal global i32 0
+
+        declare void @read_arg(ptr captures(none)) nocallback nosync memory(argmem: read)
+
+        define internal void @local() {
+          ret void
+        }
+
+        define i32 @read() {
+          call void @read_arg(ptr @counter)
+          %value = load i32, ptr @counter
+          ret i32 %value
+        }
+    ";
+    for (source, expected) in [
+        (SOURCE.to_owned(), ModRefInfo::Ref),
+        (
+            format!("{SOURCE}\n@escape = global ptr @local\n"),
+            ModRefInfo::ModRef,
+        ),
+    ] {
+        let module = parse_dynamic(source)
+            .expect("query fixture parses")
+            .verify()?;
+        let reader = module.function::<i32>("read")?.unwrap();
+        let declaration = module.function::<()>("read_arg")?.unwrap();
+        let global = module.global("counter").unwrap();
+        let mut analyses = Analyses::new();
+        analyses.register_module_analysis(GlobalsModRefAnalysis);
+        let pass = inspect_module(
+            move |read: VerifiedRead<'_, DynBrand>,
+                  effects: GlobalsModRefRead<'_, DynBrand>|
+                  -> IrResult<()> {
+                let function = read.module().view(reader);
+                let block = function.entry_block().unwrap();
+                let mut instructions = block.instructions();
+                let call = read.memory_instruction(instructions.next().unwrap())?;
+                let load = read.memory_instruction(instructions.next().unwrap())?;
+                let location = load.single_access_location().unwrap();
+                assert_eq!(
+                    effects.result().global_mod_ref(declaration, global)?,
+                    Some(ModRefInfo::NoModRef)
+                );
+                assert_eq!(effects.call_mod_ref(&call, &location)?, Some(expected));
+                Ok(())
+            },
+        );
+        run_module_pass(pass, module, &mut analyses)?;
+    }
     Ok(())
 }

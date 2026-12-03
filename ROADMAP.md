@@ -698,7 +698,8 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   propagates effects on tracked globals through recursive components. It
   reports a missing summary separately from a proven lack of effects. The
   [example IR and typed handler](crates/llvmkit-asmparser/examples/global_memory_effects.rs)
-  show how to read a summary for a selected function.
+  show how to read a function summary and query a call against a memory
+  location, accounting for the call's arguments.
 
 ### Proposed work
 
@@ -706,9 +707,9 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
    dependencies across scopes and test invalidation after a callee edit.
 2. Extend the evaluator's reporting and add BasicAA, CaptureTracking and
    metadata providers in tested slices.
-3. Extend the global summaries to call-site GlobalsAA queries with argument
-   effects and alias reasoning. Model owned indirect globals once the
-   allocation and deallocation contracts are available.
+3. Compose the GlobalsAA queries with the function alias-analysis pipeline.
+   Model owned indirect globals once the allocation and deallocation
+   contracts are available.
 4. Extend MemorySSA clobber reasoning across phis and model more precise call
    effects. An updater and MemoryDependenceAnalysis are separate,
    consumer-driven additions.

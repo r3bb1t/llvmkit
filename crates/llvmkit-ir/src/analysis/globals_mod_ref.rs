@@ -5,8 +5,14 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 use super::call_graph::{CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallTarget};
+use super::value_tracking::pointer_analysis::{
+    MAX_LOOKUP_SEARCH_DEPTH, is_identified_object, strip_pointer_casts_for_alias_analysis,
+    underlying_object, underlying_objects,
+};
+use super::value_tracking::{instruction_kind, value_from_slot};
 use crate::attributes::{AllocFnKind, AttrKind, MemoryClass, MemoryEffects, ModRefInfo};
-use crate::constant::{ConstantData, ConstantExprOpcode};
+use crate::constant::{ConstantData, ConstantExprOpcode, null_pointer_address_space};
+use crate::global_value::GlobalValue;
 use crate::instr_types::{CallBaseParts, CastOpcode, Opcode, merged_function_memory_effects};
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::module::ModuleRef;
@@ -15,10 +21,14 @@ use crate::pass_manager::analysis_manager::{
 };
 use crate::value::{ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::{
-    Branded, Dyn, FunctionId, FunctionValue, GlobalId, IntrinsicId, IrResult, ModuleAnalysisInput,
+    AddrSpace, AddressSpace, Branded, Dyn, FunctionId, FunctionValue, GlobalId, GlobalVariable,
+    IntrinsicId, IrError, IrResult, MemoryInstruction, MemoryLocation, ModuleAnalysisInput,
     ModuleAnalysisManager, ModuleBrand, ModuleId, ModuleView, PreservedAnalyses, ReadOnly,
-    ReturnMarker, Type, VerifiedRead,
+    ReturnMarker, SizedType, Type, Value, ValueId, VerifiedRead,
 };
+
+// Shared by LLVM's non-escaping global and load walks (GlobalsModRef.cpp).
+const NON_ESCAPING_GLOBAL_LOOKUP_LIMIT: u32 = 4;
 
 /// Interprocedural summaries for memory effects and non-escaping global
 /// variables. Like LLVM's FunctionInfo, the result is per function, with
@@ -28,6 +38,7 @@ use crate::{
 #[branded(Debug)]
 pub struct GlobalsModRef<B: ModuleBrand> {
     module: ModuleId,
+    local_function_addresses: LocalFunctionAddresses,
     tracked_globals: HashSet<GlobalId<B>>,
     functions: HashMap<FunctionId<Dyn, B>, Arc<FunctionInfo<B>>>,
 }
@@ -78,12 +89,109 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
             .map(|info| info.global_mod_ref(global)))
     }
 
+    /// GlobalsAAResult::getModRefInfo for locations based on global variables.
+    fn mod_ref_for_call(
+        &self,
+        instruction: &MemoryInstruction<'_, B>,
+        call: CallBaseParts<'_>,
+        pointer: Value<'_, B, ReadOnly>,
+    ) -> Option<ModRefInfo> {
+        let global = underlying_object(pointer, MAX_LOOKUP_SEARCH_DEPTH);
+        let Some(GlobalValue::Variable(global)) = GlobalValue::of(global) else {
+            return None;
+        };
+        if !global.linkage().is_local()
+            || matches!(
+                self.local_function_addresses,
+                LocalFunctionAddresses::MayEscape
+            )
+        {
+            return None;
+        }
+        let site = instruction.instruction();
+        let callee = call.called_function(site.module)?;
+        if !self.tracked_globals.contains(&global.id()) {
+            return None;
+        }
+        let info = self.functions.get(&callee.id())?;
+        let caller = site.module().try_view(instruction.function())?;
+        let effects = call.memory_effects(site.module);
+        // Effects introduced at the call site are outside the callee summary.
+        if !effects.does_not_access_memory()
+            && (call.has_reading_operand_bundles(site.module)
+                || call.has_clobbering_operand_bundles(site.module))
+        {
+            return None;
+        }
+        Some(
+            info.global_mod_ref(global.id())
+                | self.argument_mod_ref(site.to_erased(), call, caller, global, effects),
+        )
+    }
+
+    /// GlobalsAAResult::getModRefInfoForArgument.
+    fn argument_mod_ref<'read>(
+        &self,
+        site: Value<'read, B, ReadOnly>,
+        call: CallBaseParts<'_>,
+        caller: FunctionValue<'read, Dyn, B, ReadOnly>,
+        global: GlobalVariable<'read, B, ReadOnly>,
+        effects: MemoryEffects,
+    ) -> ModRefInfo {
+        if effects.does_not_access_memory() {
+            return ModRefInfo::NoModRef;
+        }
+        let conservative = if effects.only_reads_memory() {
+            ModRefInfo::Ref
+        } else {
+            ModRefInfo::ModRef
+        };
+        for argument in call.args {
+            let argument = value_from_slot(site, argument.get());
+            let objects = underlying_objects(argument, MAX_LOOKUP_SEARCH_DEPTH);
+            if !objects.iter().copied().all(is_identified_object)
+                && !objects.iter().copied().all(|object| {
+                    let object = underlying_object(
+                        strip_pointer_casts_for_alias_analysis(object),
+                        MAX_LOOKUP_SEARCH_DEPTH,
+                    );
+                    if let Some(GlobalValue::Variable(other)) = GlobalValue::of(object)
+                        && other.id() != global.id()
+                        && self.tracked_globals.contains(&other.id())
+                    {
+                        return true;
+                    }
+                    is_non_escaping_global_no_alias(global, object, caller)
+                })
+            {
+                return conservative;
+            }
+            if objects.iter().any(|object| *object == global.as_erased()) {
+                return conservative;
+            }
+        }
+        ModRefInfo::NoModRef
+    }
+
     fn analyze(read: VerifiedRead<'_, B>, graph: &CallGraph<B>) -> Self {
         let module = ModuleRef::from(read.module());
         let mut tracked_globals = HashSet::new();
         let mut direct = HashMap::<_, FunctionInfo<B>>::new();
 
-        // GlobalsAAResult::AnalyzeGlobals.
+        // GlobalsAAResult::AnalyzeGlobals. Its local-function test uses the
+        // same operand walk as globals, not CallGraph's address-taken policy.
+        let local_function_addresses = if read
+            .module()
+            .functions()
+            .map(|view| view.as_function())
+            .filter(|function| function.linkage().is_local())
+            .any(|function| {
+                analyze_uses_of_pointer(module, function.slot_trusting_same_module()).is_none()
+            }) {
+            LocalFunctionAddresses::MayEscape
+        } else {
+            LocalFunctionAddresses::DoNotEscape
+        };
         for global in module
             .globals()
             .filter(|global| global.linkage().is_local())
@@ -123,10 +231,17 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
         }
         Self {
             module: module.id(),
+            local_function_addresses,
             tracked_globals,
             functions,
         }
     }
+}
+
+#[derive(Debug)]
+enum LocalFunctionAddresses {
+    DoNotEscape,
+    MayEscape,
 }
 
 #[derive(Branded)]
@@ -464,6 +579,131 @@ fn constant_is_used<B: ModuleBrand>(
     false
 }
 
+/// GlobalsAAResult::isNonEscapingGlobalNoAlias (GlobalsModRef.cpp).
+fn is_non_escaping_global_no_alias<B: ModuleBrand>(
+    global: GlobalVariable<'_, B, ReadOnly>,
+    other: Value<'_, B, ReadOnly>,
+    caller: FunctionValue<'_, Dyn, B, ReadOnly>,
+) -> bool {
+    if GlobalValue::of(other).is_none() && !other.ty().is_pointer() {
+        return true;
+    }
+
+    let mut pending = vec![other];
+    let mut seen = HashSet::from([other.id()]);
+    // Both walks share LLVM's budget for loads, selects and phis.
+    let mut depth = 0;
+    while let Some(input) = pending.pop() {
+        if let Some(other) = GlobalValue::of(input) {
+            if let GlobalValue::Variable(other) = other
+                && global.id() != other.id()
+                && is_nonempty_global_definition(global)
+                && is_nonempty_global_definition(other)
+            {
+                continue;
+            }
+            return false;
+        }
+        if is_escaping_root(input)
+            || (null_pointer_address_space(input) == Some(AddressSpace::DEFAULT)
+                && !caller.has_fn_attribute(AttrKind::NullPointerIsValid))
+        {
+            continue;
+        }
+        depth += 1;
+        if depth > NON_ESCAPING_GLOBAL_LOOKUP_LIMIT {
+            return false;
+        }
+        if let Some(InstructionKindData::Load(load)) = instruction_kind(input) {
+            let pointer = underlying_object(
+                value_from_slot(input, load.ptr.get()),
+                MAX_LOOKUP_SEARCH_DEPTH,
+            );
+            if !non_escaping_global_no_alias_through_load(pointer, &mut depth) {
+                return false;
+            }
+        } else if !enqueue_select_or_phi_inputs(input, &mut pending, &mut seen) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_nonempty_global_definition<B: ModuleBrand>(global: GlobalVariable<'_, B, ReadOnly>) -> bool {
+    global.initializer().is_some_and(|initializer| {
+        !GlobalValue::Variable(global).is_interposable()
+            && SizedType::try_from(initializer.ty()).is_ok_and(|sized| {
+                global
+                    .module()
+                    .data_layout()
+                    .type_alloc_size(sized)
+                    .known_min_value()
+                    != 0
+            })
+    })
+}
+
+fn is_escaping_root<B: ModuleBrand>(value: Value<'_, B, ReadOnly>) -> bool {
+    matches!(value.data().kind, ValueKindData::Argument { .. })
+        || matches!(
+            instruction_kind(value),
+            Some(InstructionKindData::Call(_) | InstructionKindData::Invoke(_))
+        )
+}
+
+/// isNonEscapingGlobalNoAliasWithLoad (GlobalsModRef.cpp).
+fn non_escaping_global_no_alias_through_load<B: ModuleBrand>(
+    pointer: Value<'_, B, ReadOnly>,
+    depth: &mut u32,
+) -> bool {
+    let mut pending = vec![pointer];
+    let mut seen = HashSet::from([pointer.id()]);
+    while let Some(input) = pending.pop() {
+        if GlobalValue::of(input).is_some() || is_escaping_root(input) {
+            continue;
+        }
+        *depth += 1;
+        if *depth > NON_ESCAPING_GLOBAL_LOOKUP_LIMIT {
+            return false;
+        }
+        if let Some(InstructionKindData::Load(load)) = instruction_kind(input) {
+            pending.push(underlying_object(
+                value_from_slot(input, load.ptr.get()),
+                MAX_LOOKUP_SEARCH_DEPTH,
+            ));
+        } else if !enqueue_select_or_phi_inputs(input, &mut pending, &mut seen) {
+            return false;
+        }
+    }
+    true
+}
+
+fn enqueue_select_or_phi_inputs<'read, B: ModuleBrand>(
+    value: Value<'read, B, ReadOnly>,
+    pending: &mut Vec<Value<'read, B, ReadOnly>>,
+    seen: &mut HashSet<ValueId<B>>,
+) -> bool {
+    let mut enqueue = |slot| {
+        let input = underlying_object(value_from_slot(value, slot), MAX_LOOKUP_SEARCH_DEPTH);
+        if seen.insert(input.id()) {
+            pending.push(input);
+        }
+    };
+    match instruction_kind(value) {
+        Some(InstructionKindData::Select(select)) => {
+            enqueue(select.true_val.get());
+            enqueue(select.false_val.get());
+        }
+        Some(InstructionKindData::Phi(phi)) => {
+            for (incoming, _) in phi.incoming.borrow().iter() {
+                enqueue(incoming.get());
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Module analysis implementing the global-variable effect portion of LLVM's
 /// GlobalsAA. The manager supplies the existing eager [CallGraphAnalysis].
 #[derive(Debug, Clone, Copy, Default)]
@@ -473,6 +713,40 @@ pub struct GlobalsModRefAnalysis;
 /// [Analyses](crate::Analyses) before running the handler.
 pub type GlobalsModRefRead<'read, B> =
     ModuleAnalysisInput<'read, B, GlobalsModRefAnalysis, GlobalsModRef<B>>;
+
+impl<B: ModuleBrand> GlobalsModRefRead<'_, B> {
+    /// Bounds the effects of a call, invoke, or callbr on a memory location.
+    ///
+    /// Returns `Ok(None)` for a non-call instruction. A call whose effects
+    /// cannot be narrowed returns `Some(ModRefInfo::ModRef)`, the GlobalsAA
+    /// fallback. The query combines callee effects with the actual arguments.
+    ///
+    /// # Errors
+    /// Rejects an instruction or location from a different module.
+    pub fn call_mod_ref<A: AddrSpace>(
+        &self,
+        instruction: &MemoryInstruction<'_, B>,
+        location: &MemoryLocation<'_, A, B>,
+    ) -> IrResult<Option<ModRefInfo>> {
+        let effects = self.result();
+        let site = instruction.instruction();
+        let module = site.module();
+        if module.id() != effects.module {
+            return Err(IrError::ForeignValueId);
+        }
+        let pointer = module
+            .try_view(location.pointer())
+            .ok_or(IrError::ForeignValueId)?;
+        let Some(call) = site.call_parts() else {
+            return Ok(None);
+        };
+        Ok(Some(
+            effects
+                .mod_ref_for_call(instruction, call, pointer.as_erased())
+                .unwrap_or(ModRefInfo::ModRef),
+        ))
+    }
+}
 
 impl<'ctx, B: ModuleBrand> ModuleAnalysis<'ctx, B> for GlobalsModRefAnalysis {
     type Result = GlobalsModRef<B>;

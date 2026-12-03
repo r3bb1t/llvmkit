@@ -22,6 +22,9 @@ fn main() -> Result<(), ExampleError> {
     let update = module
         .function::<()>("update")?
         .expect("sample defines @update");
+    let increment = module
+        .function::<()>("increment")?
+        .expect("sample defines @increment");
     let dispatch = module
         .function::<()>("dispatch")?
         .expect("sample defines @dispatch");
@@ -60,7 +63,35 @@ fn main() -> Result<(), ExampleError> {
             report(update, counter)?;
             report(update, untouched)?;
             report(update, published)?;
-            report(dispatch, counter)
+            report(dispatch, counter)?;
+
+            // Ask about one call and one concrete access. Read the location
+            // from the load of @counter and the call from @update's body.
+            let module = read.module();
+            let counter_load = module
+                .view(increment)
+                .entry_block()
+                .expect("increment has a body")
+                .instructions()
+                .next()
+                .expect("load");
+            let update_call = module
+                .view(update)
+                .entry_block()
+                .expect("update has a body")
+                .instructions()
+                .next()
+                .expect("call");
+            let counter_load = read.memory_instruction(counter_load)?;
+            let counter_location = counter_load
+                .single_access_location()
+                .expect("load location");
+            let update_call = read.memory_instruction(update_call)?;
+            let call_effect = effects
+                .call_mod_ref(&update_call, &counter_location)?
+                .expect("call instruction");
+            println!("@update's call to @increment on @counter: {call_effect:?}");
+            Ok(())
         },
     );
     run_module_pass(pass, module, &mut analyses)?;
@@ -71,5 +102,6 @@ fn main() -> Result<(), ExampleError> {
     // @update on @untouched: no effect
     // @update on @published: unknown
     // @dispatch on @counter: unknown
+    // @update's call to @increment on @counter: ModRef
     Ok(())
 }

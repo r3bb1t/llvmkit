@@ -3043,12 +3043,12 @@ printed nothing (exit 1).
   call is simplified at all; the routine has no caller to sit under, and the call
   is kept. **The first tests that would show it:**
   `test/Transforms/InstSimplify/load-relative.ll` and `load-relative-32.ll`.
-- **Call-site GlobalsAA.** `GlobalsModRefRead` implements the global-variable
-  effect summaries from `GlobalsModRef.cpp`. Its per-global result is the
-  function summary's contribution. `GlobalsAAResult::getModRefInfo` also
-  needs to identify the call's argument objects and account for untracked
-  local callbacks. Other remaining work in `GlobalsModRef.cpp` includes the
-  alias provider and heap ownership behind `AnalyzeIndirectGlobalMemory`.
+- **GlobalsAA provider composition.** `GlobalsModRefRead` exposes the
+  global-variable summaries and call-site query from `GlobalsModRef.cpp`.
+  The function-level alias-analysis pipeline still needs the provider and
+  its module analysis dependency. Remaining precision work in
+  `GlobalsModRef.cpp` includes alias queries involving function symbols
+  and heap ownership behind `AnalyzeIndirectGlobalMemory`.
   The pointer walk understands the explicit `allockind("free")` and
   `allocptr` attributes. Library-name deallocator recognition in
   `MemoryBuiltins.cpp::getFreedOperand` needs the corresponding

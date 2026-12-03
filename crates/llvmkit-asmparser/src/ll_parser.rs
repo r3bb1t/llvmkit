@@ -1853,6 +1853,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             };
             group_attrs.merge_from(attrs);
         }
+        // UpgradeIntrinsicFunction replaces the function memory contract with
+        // its generated one, including contracts spelled by legacy keywords.
+        group_attrs.remove(AttrIndex::Function, AttrKind::Memory);
         group_attrs.has_only_index_attributes_subset_of(expected_attrs, AttrIndex::Function)
     }
 
@@ -11681,6 +11684,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 let expected_attrs = descriptor
                     .declaration_attributes(fn_ty)
                     .map_err(|e| self.intrinsic_parse_error(decl_loc, e))?;
+                // UpgradeIntrinsicFunction uses the generated contract for a
+                // valid signature. Textual memory effects may differ.
+                attrs.remove(AttrIndex::Function, AttrKind::Memory);
                 if !attrs.is_subset_of(&expected_attrs) {
                     return Err(self.intrinsic_attribute_error(decl_loc));
                 }

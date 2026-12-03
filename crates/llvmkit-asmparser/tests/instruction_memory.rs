@@ -163,6 +163,15 @@ define i32 @f(i32 %x) {
     let annotated = verified(&format!(
         "declare i32 @llvm.bswap.i32(i32) memory(none)\n{body}"
     ));
+    let replaced_inline = verified(&format!(
+        "declare i32 @llvm.bswap.i32(i32) memory(readwrite)\n{body}"
+    ));
+    let replaced_group = verified(&format!(
+        "attributes #0 = {{ memory(readwrite) }}\ndeclare i32 @llvm.bswap.i32(i32) #0\n{body}"
+    ));
+    let replaced_forward_group = verified(&format!(
+        "declare i32 @llvm.bswap.i32(i32) #0\n{body}\nattributes #0 = {{ memory(readwrite) }}"
+    ));
 
     let generated = Module::dynamic("generated");
     let declaration = generated
@@ -178,6 +187,12 @@ define i32 @f(i32 %x) {
 
     assert_eq!(effects(&bare), Some(MemoryEffects::none()));
     assert_eq!(effects(&annotated), Some(MemoryEffects::none()));
+    assert_eq!(effects(&replaced_inline), Some(MemoryEffects::none()));
+    assert_eq!(effects(&replaced_group), Some(MemoryEffects::none()));
+    assert_eq!(
+        effects(&replaced_forward_group),
+        Some(MemoryEffects::none())
+    );
     assert_eq!(effects(&generated), Some(MemoryEffects::none()));
 
     let generated = generated.unverify();

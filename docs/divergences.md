@@ -1120,11 +1120,15 @@ declaration written in text. Later in-memory edits can remove the bound.
 
 **Resolution:** `CallBaseParts::memory_effects` uses effective attributes and
 widens a missing bound to unknown. The verifier allows an intrinsic's memory
-contract to be removed. Other generated attributes remain subject to entry 139.
+contract to be removed. The parser canonicalizes the declaration's textual
+memory contract, including inline and grouped legacy attributes. Other
+generated attributes remain subject to entry 139.
 
 **Guarded by:** `intrinsic_call_effects_follow_declaration_attributes` checks
-a bare parsed declaration, an explicitly annotated declaration, a generated
-declaration, and an in-memory declaration after removing `memory(...)`.
+parsed and generated declarations, conflicting inline and grouped contracts,
+and an in-memory declaration after removing `memory(...)`.
+The original declaration in `llvm/test/Analysis/GlobalsModRef/no-escape.ll`
+exercises a legacy intrinsic memory contract.
 
 ### D39 — A fixed splat of a value with a use list is one use of it, not one per lane
 
@@ -3201,6 +3205,8 @@ answered by `Constant::kind` as `ConstantKind::ForwardReference`
   carries memory effects. A callee summary does not cover effects attached
   to the call site. See LLVM's `LangRef.rst` operand bundle rules and
   `effectful_operand_bundle_prevents_a_callers_summary`.
+  The same restriction applies to the call-site query, which also combines
+  the call arguments with the callee summary.
 - `GlobalsAAResult::AnalyzeUsesOfPointer` treats a store as a write when
   the pointer matches its destination. llvmkit checks both roles before
   tracking a global. `storing_an_address_in_its_own_global_is_a_pointer_escape`
