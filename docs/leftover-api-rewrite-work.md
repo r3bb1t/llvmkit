@@ -1,5 +1,9 @@
 # Leftover work from the handle-and-error API rewrite
 
+> Historical record. Its API sketches and gap counts describe the commits
+> named below. See the [type-safety guide](type-safety-vs-llvm.md) for
+> current usage and [future work](future-work.md) for the active backlog.
+
 What the handle-safety and error-surface rewrite left undone, and why each piece
 stopped where it did. Every item below is a **known** gap — something the rewrite
 reached, understood, and deliberately did not close — not a survey of unexplored

@@ -1,5 +1,8 @@
 # Memory and alias analysis architecture
 
+> Design record. For current handler APIs and working memory queries, see
+> the [pass and analysis guide](../pass-authoring.md).
+
 The design builds on `dev` at `35128416ee4562a0c17d20783fb7e92170216f72`. Stage A supplies uncached instruction queries. The proposal for managed analyses, passes and transformations follows the implemented surface.
 
 llvmkit aims to replace LLVM in pure Rust. This proposal covers the IR and middle end. A pass deciding whether it can move a load and a tool asking which globals a function might modify should be able to ask the same memory questions. Each consumer still has to establish the conditions specific to its operation.

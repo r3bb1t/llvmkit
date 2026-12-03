@@ -1,19 +1,14 @@
 # Inkwell → llvmkit migration guide
 
-`llvmkit` is a from-scratch Rust IR data model. It is **not** a wrapper
-around `libLLVM`. Migration from
-[`inkwell`](https://github.com/TheDan64/inkwell) is mostly renames of the crate
-path plus a few intentional API tightenings, with three places where the shape
-of the calling code genuinely changes; this page lists every difference so the
-diff stays mechanical.
+llvmkit implements LLVM IR in Rust and builds independently of `libLLVM`.
+When moving code from inkwell, start with the ownership, ID, and builder
+differences below. The mappings cover common IR operations.
 
 Migration is feasible for the shipped textual-IR and IR-construction surface:
 types, constants, functions, globals, instructions, the modeled IrBuilder,
-parser entry points, verifier typestate, and pass / analysis infrastructure. A
-small set of built-in analyses (`DominatorTreeAnalysis`, `KnownBitsAnalysis`,
-`DemandedBitsAnalysis`) and cleanup transforms (`dce()`, `InstSimplifyPass`,
-`simplify_demanded_bits_pass()`) ship, but a broad transform library,
-`PassBuilder`-style runnable pipelines, bitcode, and code generation do not.
+parser entry points, verifier typestate, and pass infrastructure. For
+typed analysis inputs, transformations, and textual pipelines, use the
+[pass and analysis guide](pass-authoring.md).
 
 The API described here is the unreleased **0.0.4** surface, tracking LLVM 22.1.4.
 
@@ -69,9 +64,9 @@ consuming it is what makes "append past a terminator" unrepresentable.
 + use llvmkit::ir::{Module, IntType};
 ```
 
-`llvmkit` is a thin umbrella that re-exports the implementation crates under
-stable module names: `llvmkit::ir` is the IR data model, `llvmkit::asmparser`
-the `.ll` lexer / parser, `llvmkit::support` the shared span utilities.
+`llvmkit` re-exports the implementation crates. Use `llvmkit::ir` for the
+IR data model, `llvmkit::asmparser` for the `.ll` lexer and parser,
+`llvmkit::transforms` for passes, and `llvmkit::support` for span utilities.
 Depending on an implementation crate directly works just as well, and is the
 spelling the snippets below use — `use llvmkit_ir::{Module, IntType};`. The
 `IrStruct` derive rides along behind the `macros` feature, which both
@@ -271,7 +266,7 @@ takes the typed route, which is why its call reads
 |—|`m.function_builder::<R, _>(name, fn_ty)`|chainable: `.linkage()` / `.calling_conv()` / `.unnamed_addr()` / `.attribute()` / `.return_attribute(kind)` / `.param_attribute(slot, kind)` / `.param_name(slot, name)` / `.build()?`|
 ||`m.view(f).with_typed_params::<Params>()?`|wraps functions built through the existing `function_builder` path; yields `IrResult<TypedFunctionId<R, Params, B>>`|
 ||`m.view(f).with_typed_signature::<fn(i32) -> i32>()?`|wraps an existing raw function with a function-pointer schema, yielding the same kind of id|
-||`IrBuilder::new_for_return::<fn(i32) -> i32>(&m)`|creates a builder whose return typestate is taken from the function-pointer alias|
+||`IrBuilder::new_for_return::<fn(i32) -> i32>(&mut key)`|creates a builder whose return typestate is taken from the function-pointer alias|
 |`Builder::build_int_truncate(v, dst, name)`|`b.trunc(value, dst_ty, name)?`|`Src` / `Dst` are inferred from the value and the `IntType<'ctx, Dst, B>` argument; widths checked at compile time via `Src: WiderThan<Dst>` — widening fails to compile. Returns `IrResult<IntValueId<Dst, B>>`|
 |—|`b.trunc_dyn(value, dst_ty, name)?`|runtime-checked fallback for `IntDyn`-width paths; errors with `IrError::OperandWidthMismatch`|
 |`Builder::build_int_z_extend(v, dst, name)`|`b.zext(value, dst_ty, name)?`|widths checked at compile time via `Dst: WiderThan<Src>`|
@@ -283,7 +278,7 @@ takes the typed route, which is why its call reads
 |`Builder::build_unreachable()`|`b.unreachable()`|infallible (no operands); returns the (`Terminated` block, instruction) pair directly|
 |`Builder::build_phi(ty, name)` + `phi.add_incoming(&[...])`|`b.append_block_with_named_params(m.view(f), [(i32_ty.as_type(), "acc")], "loop")?` returns the block plus its head-phi parameter values; each edge then supplies them, e.g. `b.cond_br_with_args(cond, other_id, &[], loop_id, &[init.as_erased()])?`|**Replaced, not renamed.** The marker-typed phi builders and `PhiInst::add_incoming` are crate-internal; block arguments are the public phi-authoring surface. A block declares its head-phis as *parameters* and each incoming edge supplies *block arguments*, so an edge and its phi operands are written together instead of being patched afterwards. `append_block_with_params` is the unnamed form; `IrBuilder::append_block_typed::<Params>` is the compile-time-checked form, whose `label.call(args)` edge — consumed by `br_call` / `cond_br_call` — makes a wrong-arity or wrong-typed block argument a compile error. `crates/llvmkit-ir/examples/factorial.rs` builds a loop this way end to end.|
 |—|`b.phi_dyn(ty, name)?` / `int_phi_dyn` / `fp_phi_dyn` / `pointer_phi_in_addrspace`|the erased phi builders that remain public for parser- and pass-shaped code that must materialise a bare phi. They return a phi id; `m.view(id).remove_incoming(&m, index)?` mirrors `PHINode::removeIncomingValue`. Prefer block arguments in new construction code|
-|manual `builder.build_phi` + `phi.add_incoming` for loop-carried values|`SsaState::for_function(m, m.view(f))?` then `SsaBuilder::for_function(&mut key, m.view(f), &mut state)?`, plus `declare_int_var::<W, _>` / `declare_float_var` / `declare_pointer_var` and `def_*_var` / `use_*_var`|no direct inkwell counterpart. Braun et al. on-the-fly SSA construction: declare a typed variable once, then read/write it like a mutable local. The engine inserts, completes, and trivial-phi-eliminates the phis itself as blocks are sealed (`seal_block` / `finish`); no manual phi pre-declaration or incoming-edge patching. `SsaState<B>` is owned, `'static`, `Send` and `Clone`, so a lifter can park it in a struct field between steps. See the README's "Auto-SSA" section and `crates/llvmkit-ir/examples/factorial_auto_ssa.rs`.|
+|manual `builder.build_phi` + `phi.add_incoming` for loop-carried values|`SsaState::for_function(m, m.view(f))?` then `SsaBuilder::for_function(&mut key, m.view(f), &mut state)?`, plus `declare_int_var::<W, _>` / `declare_float_var` / `declare_pointer_var` and `def_*_var` / `use_*_var`|no direct inkwell counterpart. Braun et al. on-the-fly SSA construction: declare a typed variable once, then read/write it like a mutable local. The engine inserts, completes, and trivial-phi-eliminates the phis itself as blocks are sealed (`seal_block` / `finish`); no manual phi pre-declaration or incoming-edge patching. `SsaState<B>` is owned, `'static`, `Send` and `Clone`, so a lifter can park it in a struct field between steps. See the [Auto-SSA factorial example](../crates/llvmkit-ir/examples/factorial_auto_ssa.rs).|
 |`value.into_pointer_value()` narrowing plus manual bookkeeping of "what this pointer points to"|`ptr.with_pointee::<T>()` → `TypedPointerValue<'ctx, T, A, B>`|no direct inkwell counterpart. Rust-side-only pointee-schema overlay on an opaque pointer, keeping its address-space marker `A`; `typed_alloca::<T, _>(name)` / `typed_load` / `typed_store` / `field_gep::<S, _, I, _>` skip the runtime type-narrow the erased path needs. `typed_alloca` and `field_gep` return the `TypedPointerValue` handle, `typed_load` the loaded value, and `typed_store` the `StoreInst` handle, rather than an id; the pointee schema is a Rust-side overlay. Printed IR is byte-identical to the erased path — this is a compile-time ergonomics layer, not a new IR construct.|
 
 ## Error model
@@ -357,10 +352,9 @@ resolves an id back to its node.
   that capability.
 - **No code generation.** llvmkit ends at IR; lowering / linking still
   goes through upstream LLVM.
-- **No bitcode, and no runnable optimization pipeline.** `.bc` reading and
-  writing are unimplemented, and there is no `PassBuilder` / `default<O2>` to
-  run — the capability-graded pass API and a small set of built-in analyses and
-  cleanup passes ship, but not a transform library.
+- **Bitcode and full optimization presets.** Textual module and function
+  pipelines can run registered passes. Bitcode and LLVM's `default<O2>`
+  pipeline are beyond the current surface.
 
 
 ## AsmWriter (`format!("{module}")`)

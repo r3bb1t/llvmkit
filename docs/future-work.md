@@ -19,66 +19,20 @@ actually landed".
 It began as the residue of the `feature-1/irbuilder-type-safety` audits and has
 accumulated every cycle since; the oldest sections are still organised that way.
 
-## A placement witness proves *was placed*, not *is placed* — the layout session that would close it (found 2026-09-20, error-surface cleanup Task 24)
+## A placement witness proves *was placed*, not *is placed*
 
-> **Partly closed (2026-11-14) by the layout token.** See
-> [`design/layout-token-design.md`](design/layout-token-design.md).
-> `Module::layout_token` hands out the module's one `LayoutToken`, borrowing
-> the module `&mut`. Every builder, and every edit that can move a position
-> (inserting, erasing, detaching or moving an instruction; splitting or
-> splicing a block), takes it `&mut`. So a *builder's* position can no
-> longer go stale: erasing its anchor, or terminating its block from a
-> second builder, is a borrow error (`E0499`). What stays as this entry
-> describes is the *witness* half. The five witness entries take the token
-> `&mut`, so a witness borrowing it shared cannot be passed to them, and they
-> keep their run-time re-check. Folding the token into the witness is
-> recorded in that design's §8, decision 6.
+`PlacedInstruction` is a witness that an instruction was in a block when
+observed. It can be retained between layout edits. If the anchor is
+detached in the meantime, positioning, insertion, and movement check its
+current parent and reject the stale anchor.
 
-`PlacedInstruction<'ctx, B>` (`crates/llvmkit-ir/src/instruction.rs`) pairs an
-instruction with the block it was in, and the five entries that insert or move
-relative to an instruction take it, so "this instruction was never in a block"
-is a compile error. What it cannot rule out is *staleness*.
-
-[`leftover-api-rewrite-work.md`](leftover-api-rewrite-work.md) §1 records the
-same hole from the rewrite's side, with the shape of the type and the mutation
-check. This entry is the backlog half: what closing it would cost, and why that
-is not scheduled. Read that one first; the summary here is deliberately short.
-
-```rust
-let witness = view.placed().ok_or(IrError::InstructionHasNoParent)?;
-anchor.detach_from_parent(&m);            // nothing in the type system stops this
-builder.position_before(witness)?;        // must still refuse, at run time
-```
-
-llvmkit mutates through `&Module<B, Unverified>` plus a linear handle, never
-`&mut`, so no borrow ends when the anchor leaves its block. The five entries
-therefore re-read the anchor's current block and return
-`IrError::InstructionHasNoParent` for the stale case — the only way to reach
-that variant there. A mutation check pins that the re-read is load-bearing:
-making `IrBuilder::position_before` trust the witness's stored block fails
-`mutation_basic::position_before_refuses_an_anchor_in_no_block_without_mutating`.
-
-**What would close it, and why it is not built.** Only exclusive access freezes
-mutable state in Rust, so the witness would have to be scoped to a session that
-holds the function's layout by `&mut`:
-
-```rust
-let mut layout = function.layout_mut(&m);   // exclusive over this function's layout
-let placed = layout.first(block)?;          // proof scoped to the session
-layout.detach(placed);                      // a structural edit needs &mut layout
-builder.position_before(placed);            // cannot compile after a detach: the borrow ended
-```
-
-`iter::BlockCursor` is already this shape in miniature (it consumes the block
-handle and threads it), and it is how Cranelift's `Layout` works, so there is
-precedent in-crate and out. The cost is the mutation model itself: every
-structural edit would move from `&Module` plus a linear handle to a session
-token, which touches `Instruction`'s lifecycle methods, `BasicBlock::split_at` /
-`splice_into`, `FnReshape`, and the `IrBuilder` positioning surface. That is its
-own program, not a rider on the witness, and it is **not scheduled**. Recorded
-here so the run-time refusal is known-deferred rather than mistaken for an
-oversight; the guarantee as it stands is stated in `README.md` § *Instruction
-lifecycle safety* and in `docs/type-safety-vs-llvm.md`.
+A positioned `IrBuilder` borrows `&mut LayoutToken`. A separate operation
+cannot concurrently move or erase the builder's anchor through the same
+layout token. A stronger placement witness would itself need to remain
+scoped to the layout session and interact with operations borrowing the
+token mutably. That design remains open. See
+[the layout-token design](design/layout-token-design.md) and
+[the current instruction lifecycle guide](type-safety-vs-llvm.md#8-instruction-lifecycle-is-linear).
 
 ## LLParser diagnostics — 46 real gaps left of 516 messages (recounted 2026-08-16, LLParser parity W14d; 9 closed since, see below)
 
@@ -2597,120 +2551,31 @@ deliberately deferred; each cites its upstream anchor.
 
 ## Pass API — deferred
 
-The `feature-4/pass-api-v2` branch shipped the capability-graded pass API
-(rungs, contexts/mutators, `FunctionPass`/`ModulePass`, single-pass drivers,
-static tuple pipelines, `Analyses` bundle, `Dyn` containers, and the
-`#[function_pass]`/`#[module_pass]` sugar). What it deliberately scoped out:
+Use the [pass and analysis guide](pass-authoring.md) for the current handlers
+and textual pipeline surface. Remaining pass infrastructure includes:
 
-- ~~**Executable textual / string pipelines**~~ -- **closed 2026-11-14.**
-  `pass_builder.rs` ports `PassBuilder::parsePassPipeline` (module and
-  function overloads), `parseModulePass` and `parseFunctionPass` over a
-  closed registry (`RegisteredModulePass`, `RegisteredFunctionPass`), and
-  builds the `Dyn` containers. The containers gained nested pipelines and
-  the module-to-function adaptor, with its `eager-inv` parameter
-  (`push_pipeline`, `push_function_pipeline`). `parse_pass_pipeline_text`
-  was rewritten as a port of `parsePipelineText`: an empty element name is
-  now an element, as upstream's is, and no longer a parse error. Guarded by
-  `crates/llvmkit-asmparser/tests/pass_pipeline_parsing.rs`, the port of
-  `test/Other/pass-pipeline-parsing.ll`. What remains:
-  - **The named recipes do not resolve.** `cleanup-min`, `cleanup-lift`,
-    `cleanup-o1-ish` and `llvmkit-default<O0/O1>` stay data. All but
-    `llvmkit-default<O0>` name passes that are not ported, and that one
-    alone is not worth a resolution path.
-  - **`simplify_demanded_bits_pass()` is available through the Rust API.** Upstream registers no
-    pass by its name (`simplify-demanded-bits`; `rg -n
-    '"simplify-demanded-bits"' llvm/lib/Passes/PassRegistry.def` in the
-    vendored tree prints nothing), so registering it would invent a name.
-  - **No analysis pseudo-passes.** `require<…>` and `invalidate<…>` resolve
-    upstream through the analysis rows of `PassRegistry.def`. llvmkit's
-    analyses carry no registry names, so those spellings are unknown passes
-    here.
-  - **The `-debug-pass-manager` trace** that most of
-    `pass-pipeline-parsing.ll` checks needs the instrumentation below.
-- **Per-function analyses in `ModRewrite::patch_functions` /
-  `reshape_functions`** -- the module->function cursors (`PatchFunctions` /
-  `ReshapeFunctions` in `pass_context.rs`, whose `step` lends one mutator at a
-  time) build each per-function mutator with empty results `()`, so a
-  `FnPatch::analysis` call inside the loop has no members to select. A future
-  revision threads a per-function `Requires` list (prefetched per lent
-  function) through them.
-- **Instrumentation wiring** -- the `const NAME` / `const REQUIRED` pass
-  members and `PassInstrumentationCallbacks` (`pass_instrumentation.rs`) exist,
-  but the single-pass drivers and pipelines (`pass_manager.rs`) do not yet fire
-  before/after-pass instrumentation callbacks or honor skip decisions. The
-  `pass_names()` / `has_required_pass()` accessors on the `Dyn` containers are
-  the surfaced hooks awaiting a consumer.
-- **Loop and CGSCC rungs** -- the capability lattice (`pass_access.rs`) covers
-  single-function-body and whole-module rungs only; loop-nest and
-  call-graph-SCC pass rungs (upstream `LoopPassManager` / `CGSCCPassManager`)
-  are unmodeled.
-- **Typed `BlockCall` redirect twins -- REFUTED, not deferred.** A typed
-  `redirect_*_call(BlockCall<Params>)` surface on the pass-side edit handles
-  (`BrEdit`/`SwitchEdit`/`InvokeEdit`/`CallBrEdit`, `pass_context.rs`) would
-  move the phi-seeding arity/type check from run time to compile time, the
-  redirect analog of the shipped typed *creation* path
-  (`br_call`/`cond_br_call`). It was planned for cycle D and cut
-  after a four-source audit found it out-types every relevant consumer:
-  - **LLVM** has no atomic redirect at all -- the idiom is a manual two-step
-    (`replaceSuccessorWith` / `SwitchInst::setSuccessor` then
-    `BasicBlock::removePredecessor` to fix phis by hand). llvmkit's *erased*
-    `redirect_*(new_to, phi_values)` is already stronger (atomic, validated).
-  - **MLIR** -- the one upstream built around block arguments -- passes
-    successor operands *dynamically* (`BranchOpInterface::getSuccessorOperands`
-    returns a mutable `SuccessorOperands` range checked by the runtime
-    `verifyBranchSuccessorOperands`), not by a static per-block signature.
-  - **Mergen** (the C++ lifter this project's `bin_lift` consumer reimplements
-    and extends) redirects/rebuilds edges only on *runtime-recovered* CFGs:
-    `CustomPasses.hpp` rebuilds a `switch` with a runtime case count
-    (`CreateSwitch(op, default, newNumCases)` + `addCase` over discovered
-    constants) and seeds phis by looping `addIncoming(v, cb)` over runtime
-    predecessor vectors, returning `PreservedAnalyses::none()` -- the erased
-    `ReshapeCfg` floor. A static `BasicBlockLabel<Params>` schema is unknowable
-    in principle there: case counts, targets, and phi incomings are *recovered*,
-    not *authored*.
-  - **`bin_lift`'s `lift-core` `IrBuilder`** is creation-only (`new_block` /
-    `br` / `cond_br` / `switch`), with no redirect/split/phi/block-param surface.
+- **Named and default pipelines.** The textual registry runs the modeled
+  module and function passes. Recipe data such as `cleanup-min` still needs
+  executable pass coverage. Analysis pseudo-passes resolve for selected
+  registrations such as `require<domtree>` and `verify<memoryssa>`; the
+  general upstream registration surface remains open.
+- **Loop and CGSCC passes.** The capability lattice covers function and
+  module passes. Loop-nest and call-graph-SCC scheduling remain open.
+- **Module-to-function analysis dependencies.** Module handlers can borrow
+  selected function analyses during inspection. Editors can walk functions
+  through `patch_functions` and `reshape_functions`. Standalone function
+  pipelines still need a scoped, cached outer-analysis dependency path.
+- **Upstream pipeline traces.** The drivers expose in-process pass and
+  analysis callbacks. A complete `opt -debug-pass-manager` trace still
+  needs coverage against the upstream pipeline fixtures.
+- **Module editing helpers.** Code can declare functions and globals through
+  `ModuleEditor::module_mut`. Higher-level helpers for managing
+  `llvm.global_ctors` need an in-tree consumer and the corresponding IR
+  support.
 
-  Because pass-side labels arrive erased-by-origin (from
-  `FunctionView::basic_blocks()`), a typed twin would also force a narrowing
-  round-trip back to `BasicBlockLabel<Params>` (a conversion no llvmkit method
-  offers) that the erased redirect avoids. Typed
-  `BlockCall` earns its keep at block *creation*, where the typed label is in
-  hand; it has no consumer at pass-side redirect. Revisit only if a pass appears
-  that authors fresh, statically-shaped merge blocks *and* redirects existing
-  edges into them -- a shape none of the four surveyed systems exhibits.
-- **First-class `ModRewrite` runtime-symbol/global/ctor triple** -- the
-  `RewriteModule` mutator (`ModRewrite`, `pass_context.rs`) exposes only the raw
-  `module_mut()` token today; a sanitizer reaches the
-  function/global/constructor "triple" through it by hand. The author sugar for
-  that pattern -- `declare_runtime_fn` / `append_ctor` / `add_global` helpers
-  plus the `llvm.global_ctors` machinery -- is deferred until an in-tree
-  consumer needs it.
-- ~~**`Module::scratch_unverified` footgun**~~ -- **done (2026-07-26, cycle
-  cycle C1)**. `scratch_unverified` doesn't exist anymore. `feat(cycle C1): Module
-  owns its ModuleCore` replaced it with `Module<B, Unverified>::assume_verified`
-  (`module.rs`, still `pub(crate)`), called from the read-only `Dyn`
-  pipelines' `run` methods (`DynReadOnlyFunctionPipeline::run` /
-  `DynReadOnlyModulePipeline::run`, `pass_manager.rs`):
-  `module.unverify()` hands out the token, every queued pass is
-  `Inspect` so it projects to `()` and never reaches a mutator, and
-  `unverified.assume_verified()` re-stamps that same token `Verified` with no
-  re-verification. The original footgun doesn't apply anymore: a `Module` now
-  *owns* its core by move rather than pointing at shared storage, so there is
-  no way to mint a second live token over the same data. `assume_verified`
-  round-trips the one token the pipeline already holds -- it doesn't conjure a
-  throwaway one, so the caller-marker gap the old bullet worried about has
-  nothing left to guard against.
-- ~~**Compile-fail `.stderr` canonical-rustc bless**~~ -- **done (2026-07-26,
-  cycle cycle D/E)**. There were never two "environmental" drifts: gated on the
-  pinned CI toolchain (`cargo +1.96.0`), `folder_typed_wrong_width` and
-  `extract_value_empty_indices` both pass, and the whole suite's baseline is
-  **0 failures** across the registered fixtures. No file carries a live count —
-  `CLAUDE.md` says to run the gate instead; this entry used to carry one and
-  had let it drift to 83. The
-  mismatch only ever appeared
-  when the suite was run on a *newer* rustc than the pin. Every `.stderr` in
-  the tree is blessed on 1.96.0; re-bless there and nowhere else.
+Earlier decisions about block redirects and the legacy pass contexts are
+available in the [pass design record](design/pass-facing-type-safety.md) and
+the [backlog history](https://github.com/r3bb1t/llvmkit/blob/f12c85b04de9cf10581fc23df389182118632e0e/docs/future-work.md#pass-api--deferred).
 
 ## Package 4 (analysis preservation) — deferred
 
@@ -2737,9 +2602,10 @@ driver marks preserved exactly what it watched repair). What remains deferred:
   workload.
 - **`PrefetchableModuleAnalysis` (module `Requires` without `Default`).** The
   function side dropped the `Default` bound via `PrefetchableAnalysis`; the
-  module analysis-list macros still bound `+ Default`. There are no concrete
-  module analyses yet, so a mirror trait would be untestable dead machinery —
-  introduce it (same shape) with the first non-`Default` module analysis.
+  module analysis-list macros still require `Default`. The eager call graph
+  and global memory-effect analyses use defaultable registrations. Revisit
+  this trait when a non-defaultable module analysis needs the legacy
+  `Requires` path.
 - **Value-analysis update vocabulary.** `CfgUpdate` is CFG-shaped only.
   Instruction-level events for value analyses (KnownBits/DemandedBits) are a
   possible extension, not designed here -- every mutating rung's floor already
