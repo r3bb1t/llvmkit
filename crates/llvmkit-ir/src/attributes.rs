@@ -71,6 +71,14 @@ impl ModRefInfo {
     }
 }
 
+impl core::ops::BitOr for ModRefInfo {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self::from_bits(self.bits() | rhs.bits())
+    }
+}
+
 /// Memory location class used by the `memory(...)` function attribute.
 /// Mirrors `llvm::IRMemLocation`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -156,7 +164,8 @@ impl MemoryEffects {
             .with_mod_ref(MemoryClass::InaccessibleMem, ModRefInfo::ModRef)
     }
 
-    pub const fn create_from_int_value(data: u32) -> Self {
+    /// Decode the canonical packed value emitted by intrinsic TableGen.
+    pub(crate) const fn create_from_int_value(data: u32) -> Self {
         Self { data }
     }
 
@@ -972,6 +981,14 @@ impl core::ops::BitOr for CaptureComponents {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
         Self(self.0 | rhs.0)
+    }
+}
+
+impl core::ops::BitAnd for CaptureComponents {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
     }
 }
 
@@ -1867,6 +1884,18 @@ impl AttributeStorage {
                 AttributeStored::Memory(effects) => Some(*effects),
                 _ => None,
             })
+    }
+
+    /// `AttributeSet::getCaptureInfo` (`Attributes.cpp`).
+    pub(crate) fn capture_info(&self, index: AttrIndex) -> CaptureInfo {
+        self.get(index)
+            .into_iter()
+            .flatten()
+            .find_map(|attribute| match attribute {
+                AttributeStored::Captures(info) => Some(*info),
+                _ => None,
+            })
+            .unwrap_or_else(CaptureInfo::all)
     }
 
     /// The allocation contract recorded on the function, when present.

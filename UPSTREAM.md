@@ -3132,3 +3132,16 @@ above cover typed queries independently of these driver and output checks.
 | `crates/llvmkit-asmparser/tests/call_graph.rs::recursive_components_are_in_upstream_postorder` | `llvm/test/Analysis/CallGraph/printer.ll` | llvmkit-specific structural counterpart to SCC printer checks |
 | `crates/llvmkit-asmparser/tests/call_graph.rs::editing_the_module_refreshes_handler_call_graph_queries` | `llvm/test/Analysis/CallGraph/callback-calls.ll` and `CallGraph.cpp::CallGraph::invalidate` | llvmkit-specific handler freshness check |
 | `crates/llvmkit-ir/src/adt/scc_iterator.rs::all_small_graphs` | `llvm/unittests/ADT/SCCIteratorTest.cpp::AllSmallGraphs` | port |
+
+## Global memory effects
+
+| llvmkit test | LLVM source | Fidelity |
+|---|---|---|
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::optnone_uses_memory_attributes` | `llvm/unittests/Analysis/GlobalsModRefTest.cpp::GlobalsModRef.OptNone` | port |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::disjoint_function_does_not_modify_the_global` | `llvm/test/Analysis/GlobalsModRef/modreftest.ll` | llvmkit-specific summary check on the GVN fixture |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::noncapturing_noncallback_calls_keep_globals_trackable` | `llvm/test/Analysis/GlobalsModRef/noescape-nocapture-nocallback.ll` | llvmkit-specific pointer-use check on the LICM fixture |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::editing_a_callee_refreshes_global_effects` | None | llvmkit-specific invalidation test |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::interposable_member_makes_a_component_unknown` | None | llvmkit-specific regression for the exact-definition check on each SCC member |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::recursive_members_share_the_union_of_global_effects` | None | llvmkit-specific summary check for recursive known callees |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::effectful_operand_bundle_prevents_a_callers_summary` | None | llvmkit-specific guard for call-site operand effects |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::storing_an_address_in_its_own_global_is_a_pointer_escape` | None | llvmkit-specific guard for a pointer used in both operand roles |

@@ -3043,18 +3043,16 @@ printed nothing (exit 1).
   call is simplified at all; the routine has no caller to sit under, and the call
   is kept. **The first tests that would show it:**
   `test/Transforms/InstSimplify/load-relative.ll` and `load-relative-32.ll`.
-- **`GlobalValue::mayBeDerefined`** (`include/llvm/IR/GlobalValue.h`), with
-  `isDefinitionExact` and `Function::hasExactDefinition` over it: `weak_odr`,
-  `linkonce_odr` and `available_externally` may be derefined, and every other
-  linkage is when `isInterposable()` holds or the function is a `nobuiltin`
-  definition (`isNobuiltinFnDef`). llvmkit has none of the three. Its readers
-  upstream are interprocedural (`GlobalsModRef.cpp`, `ValueLatticeUtils.cpp`,
-  `IPO/FunctionAttrs.cpp`), which llvmkit has not got either. **The first test
-  that would show it:** none upstream isolates the predicate (`rg -n
-  "mayBeDerefined|isDefinitionExact|hasExactDefinition"
-  orig_cpp/llvm-project-llvmorg-22.1.4/llvm/unittests` prints nothing); a port
-  lands with a test of each linkage arm, then the first
-  `test/Transforms/FunctionAttrs` fixture that turns on an inexact definition.
+- **Call-site GlobalsAA.** `GlobalsModRefRead` implements the global-variable
+  effect summaries from `GlobalsModRef.cpp`. Its per-global result is the
+  function summary's contribution. `GlobalsAAResult::getModRefInfo` also
+  needs to identify the call's argument objects and account for untracked
+  local callbacks. Other remaining work in `GlobalsModRef.cpp` includes the
+  alias provider and heap ownership behind `AnalyzeIndirectGlobalMemory`.
+  The pointer walk understands the explicit `allockind("free")` and
+  `allocptr` attributes. Library-name deallocator recognition in
+  `MemoryBuiltins.cpp::getFreedOperand` needs the corresponding
+  `TargetLibraryInfo` entries and target/prototype checks.
 
 ## Tests — two CHECK oracles in one crate, and the ordered one cannot express CHECK-NEXT (found 2026-08-20, fix round 3)
 

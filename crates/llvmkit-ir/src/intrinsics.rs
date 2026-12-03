@@ -325,6 +325,8 @@ impl IntrinsicId {
     pub const READ_REGISTER: Self = checked_intrinsic_id(generated::SEMANTIC_READ_REGISTER);
     pub const WRITE_REGISTER: Self = checked_intrinsic_id(generated::SEMANTIC_WRITE_REGISTER);
     pub const ASSUME: Self = checked_intrinsic_id(generated::SEMANTIC_ASSUME);
+    pub(crate) const THREADLOCAL_ADDRESS: Self =
+        checked_intrinsic_id(generated::SEMANTIC_THREADLOCAL_ADDRESS);
     pub const FAKE_USE: Self = checked_intrinsic_id(generated::SEMANTIC_FAKE_USE);
     pub(crate) const ALLOW_RUNTIME_CHECK: Self =
         checked_intrinsic_id(generated::SEMANTIC_ALLOW_RUNTIME_CHECK);

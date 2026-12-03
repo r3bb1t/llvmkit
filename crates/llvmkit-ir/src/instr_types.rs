@@ -19,7 +19,9 @@ use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::cmp_predicate::{FloatPredicate, IntPredicate};
 use super::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::Branded;
-use crate::attributes::{AllocFnKind, AttrIndex, AttrKind, AttributeStorage, MemoryEffects};
+use crate::attributes::{
+    AllocFnKind, AttrIndex, AttrKind, AttributeStorage, CaptureInfo, MemoryEffects,
+};
 use crate::capability::{Capability, Mutable};
 use crate::constant::ConstantData;
 use crate::constant_range::{ConstantRange, PreferredRangeType};
@@ -2879,7 +2881,7 @@ impl<'a> CallBaseParts<'a> {
     /// function-type test. `None` is `not_intrinsic`. The called operand is
     /// read through the `GlobalValueRef` wrapper a forward reference left in
     /// the cell, as [`called_function`] reads it.
-    fn intrinsic_id<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pub(crate) fn intrinsic_id<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> Option<IntrinsicId> {
@@ -2924,8 +2926,16 @@ impl<'a> CallBaseParts<'a> {
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> Option<Value<'ctx, B, C>> {
-        let index = self
-            .attributes
+        let index = self.allocated_pointer_index(module)?;
+        let id = self.args.get(index)?.get();
+        Some(Value::from_parts(id, module, module.value_data(id).ty))
+    }
+
+    pub(crate) fn allocated_pointer_index<B: ModuleBrand, C: Capability>(
+        &self,
+        module: ModuleRef<'_, B, C>,
+    ) -> Option<usize> {
+        self.attributes
             .arg_attrs
             .iter()
             .position(|set| set.has_kind(AttrIndex::Param(0), AttrKind::AllocatedPointer))
@@ -2937,9 +2947,38 @@ impl<'a> CallBaseParts<'a> {
                         attributes.has_kind(AttrIndex::Param(parameter), AttrKind::AllocatedPointer)
                     })
                 })
-            })?;
-        let id = self.args.get(index)?.get();
-        Some(Value::from_parts(id, module, module.value_data(id).ty))
+            })
+    }
+
+    /// The argument arm of `CallBase::getCaptureInfo` (`Instructions.cpp`),
+    /// restricted to the `doesNotCapture` predicate.
+    pub(crate) fn argument_does_not_capture<B: ModuleBrand, C: Capability>(
+        &self,
+        module: ModuleRef<'_, B, C>,
+        argument: usize,
+    ) -> bool {
+        if argument >= self.args.len() {
+            return false;
+        }
+        if self.has_parameter_attribute(module, argument, AttrKind::ByVal) {
+            return true;
+        }
+        let site = self
+            .attributes
+            .arg_attrs
+            .get(argument)
+            .map_or_else(CaptureInfo::all, |attributes| {
+                attributes.capture_info(AttrIndex::Param(0))
+            });
+        let callee = module.context().use_edge_target(self.callee);
+        let declared = match (&module.value_data(callee).kind, u32::try_from(argument)) {
+            (ValueKindData::Function(data), Ok(parameter)) => data
+                .attributes
+                .borrow()
+                .capture_info(AttrIndex::Param(parameter)),
+            _ => CaptureInfo::all(),
+        };
+        ((site.other & declared.other) | (site.ret & declared.ret)).captures_nothing()
     }
 
     /// `CallBase::getMemoryEffects()` (`Instructions.cpp`), in its order:
@@ -3099,7 +3138,7 @@ impl<'a> CallBaseParts<'a> {
     /// "Implementation note: this is a conservative implementation of operand
     /// bundle semantics, where *any* non-assume operand bundle (other than
     /// ptrauth) forces a callsite to be at least readonly."
-    fn has_reading_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pub(crate) fn has_reading_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> bool {
@@ -3112,7 +3151,7 @@ impl<'a> CallBaseParts<'a> {
     }
 
     /// `CallBase::hasClobberingOperandBundles()` (`Instructions.cpp`).
-    fn has_clobbering_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pub(crate) fn has_clobbering_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> bool {
@@ -3138,7 +3177,7 @@ impl<'a> CallBaseParts<'a> {
 /// counts only when no group carries one. `AttributeSetNode::getMemoryEffects`
 /// then reads that one attribute; `None` here is its `MemoryEffects::unknown()`
 /// fallback, left to the caller.
-fn merged_function_memory_effects(
+pub(crate) fn merged_function_memory_effects(
     module: &ModuleCore,
     inline: &AttributeStorage,
     groups: &[u32],

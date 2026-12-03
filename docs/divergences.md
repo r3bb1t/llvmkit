@@ -3183,6 +3183,34 @@ answered by `Constant::kind` as `ConstantKind::ForwardReference`
   initializer, removed when replaced), so `kind()` answers `GlobalValue` as
   upstream does — or keep the bare constant as deliberate and say so here.
 
+## Interprocedural analysis
+
+### 146. GlobalsModRef conservatively declines some summaries
+
+**Severity:** model-gap
+**Where:** `analysis/globals_mod_ref.rs::summarize_component` and
+`analyze_uses_of_pointer` against `GlobalsModRef.cpp`.
+
+- `GlobalsAAResult::AnalyzeCallGraph` selects `F` from the first SCC member
+  for its exact-definition and attribute checks. llvmkit checks each member.
+  An interposable member may run a different body regardless of its position
+  in the component. `interposable_member_makes_a_component_unknown` exercises
+  the interposable callee when the first member has an exact definition.
+- `AnalyzeCallGraph` skips call instructions in its body scan and joins
+  callee summaries through the graph. llvmkit declines when an operand bundle
+  carries memory effects. A callee summary does not cover effects attached
+  to the call site. See LLVM's `LangRef.rst` operand bundle rules and
+  `effectful_operand_bundle_prevents_a_callers_summary`.
+- `GlobalsAAResult::AnalyzeUsesOfPointer` treats a store as a write when
+  the pointer matches its destination. llvmkit checks both roles before
+  tracking a global. `storing_an_address_in_its_own_global_is_a_pointer_escape`
+  covers a store that also saves the pointer.
+
+These are conservative choices. Matching the corresponding LLVM branches
+would require an independent argument that those cases justify the tighter
+bound. Deallocator recognition and the call-site GlobalsAA queries are
+tracked in [future work](future-work.md).
+
 ## Coverage, tooling and provenance
 
 Nothing changes for a well-formed module; these are gaps in what is measured, guarded or recorded.

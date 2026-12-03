@@ -694,13 +694,21 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
   a textual pipeline. The Rust pass `eliminate_redundant_loads` reuses a load
   from the same block when both loads see the same memory version.
 
+- **Global memory effects.** `GlobalsModRefRead` uses the eager call graph and
+  propagates effects on tracked globals through recursive components. It
+  reports a missing summary separately from a proven lack of effects. The
+  [example IR and typed handler](crates/llvmkit-asmparser/examples/global_memory_effects.rs)
+  show how to read a summary for a selected function.
+
 ### Proposed work
 
 1. Port the remaining context-based passes. Establish memory-analysis
    dependencies across scopes and test invalidation after a callee edit.
 2. Extend the evaluator's reporting and add BasicAA, CaptureTracking and
    metadata providers in tested slices.
-3. Use the eager `CallGraphAnalysis` and SCC traversal to build module summaries over direct and unresolved calls. Add GlobalsAA precision where linkage, escape and callback rules justify it.
+3. Extend the global summaries to call-site GlobalsAA queries with argument
+   effects and alias reasoning. Model owned indirect globals once the
+   allocation and deallocation contracts are available.
 4. Extend MemorySSA clobber reasoning across phis and model more precise call
    effects. An updater and MemoryDependenceAnalysis are separate,
    consumer-driven additions.

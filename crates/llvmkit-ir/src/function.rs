@@ -515,21 +515,25 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// with a differently optimized definition. Mirrors
     /// `GlobalValue::hasExactDefinition` and `mayBeDerefined`.
     pub fn has_exact_definition(self) -> bool {
-        self.entry_block().is_some()
-            && match self.linkage() {
-                Linkage::WeakOdr | Linkage::LinkOnceOdr | Linkage::AvailableExternally => false,
-                Linkage::WeakAny
-                | Linkage::LinkOnceAny
-                | Linkage::Common
-                | Linkage::ExternalWeak
-                | Linkage::External
-                | Linkage::Appending
-                | Linkage::Internal
-                | Linkage::Private => {
-                    !GlobalValue::Function(self.as_dyn()).is_interposable()
-                        && !self.has_fn_attribute(AttrKind::NoBuiltin)
-                }
+        self.entry_block().is_some() && self.definition_is_exact()
+    }
+
+    /// `GlobalValue::isDefinitionExact`, which also classifies declarations.
+    pub(crate) fn definition_is_exact(self) -> bool {
+        match self.linkage() {
+            Linkage::WeakOdr | Linkage::LinkOnceOdr | Linkage::AvailableExternally => false,
+            Linkage::WeakAny
+            | Linkage::LinkOnceAny
+            | Linkage::Common
+            | Linkage::ExternalWeak
+            | Linkage::External
+            | Linkage::Appending
+            | Linkage::Internal
+            | Linkage::Private => {
+                !GlobalValue::Function(self.as_dyn()).is_interposable()
+                    && (self.entry_block().is_none() || !self.has_fn_attribute(AttrKind::NoBuiltin))
             }
+        }
     }
 
     /// Mirrors `GlobalValue::isImplicitDSOLocal`: a local linkage, or a
