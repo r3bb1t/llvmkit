@@ -528,7 +528,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoBasicBlockLabel<'ctx, R, 
 ///
 /// The arguments are lowered eagerly at construction (the typed label carries
 /// its owning module), so `.call()` stays infallible and ergonomic. Any
-/// *value-level* lowering failure — the fallibility [`CallArgs::lower`] carries,
+/// *value-level* lowering failure — the fallibility `CallArgs::lower` carries,
 /// e.g. a cross-module constant — is captured and re-surfaced when the bundle
 /// is consumed by
 /// [`IrBuilder::br_call`](crate::IrBuilder::br_call) /
@@ -542,7 +542,7 @@ pub struct BlockCall<R: ReturnMarker, B: ModuleBrand, Params: BlockParams = Bloc
     /// order, or the deferred lowering error to surface at build time. The
     /// arity and per-position types are already fixed by the compile-time
     /// [`CallArgs<Params>`](crate::CallArgs) bound, so this only carries the
-    /// value-level fallibility of [`CallArgs::lower`].
+    /// value-level fallibility of `CallArgs::lower`.
     lowered: IrResult<Box<[ValueSlot]>>,
 }
 

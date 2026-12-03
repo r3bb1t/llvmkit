@@ -1560,7 +1560,7 @@ where
 mod call_args_sealed {
     pub trait Sealed {}
 
-    /// The operand list [`CallArgs::lower`](super::CallArgs::lower) produces:
+    /// The operand list `CallArgs::lower` produces:
     /// each argument's arena slot, admitted by its lift. The method takes the
     /// crate-only token, so no caller outside llvmkit can obtain one; the
     /// declaring module is private and the slots are crate-private all the

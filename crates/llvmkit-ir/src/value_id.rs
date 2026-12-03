@@ -22,7 +22,7 @@
 //! One naming rule holds across the whole surface: `handle.id()` mints the
 //! storable, module-tagged id. The bare arena slot a handle or an id names is
 //! crate-internal, and leaves either only through a checked door (`slot_in`,
-//! or [`ViewIn::resolve_in`] for the ids) or the named unchecked one
+//! or `ViewIn::resolve_in` for the ids) or the named unchecked one
 //! (`slot_trusting_same_module`, which a value id has on the storage brand
 //! only and a block id not at all). A caller's block id read at a counted F1
 //! / F2 boundary site goes through the one named exception,
@@ -594,7 +594,7 @@ mod sealed {
 ///
 /// This is the shared machinery behind [`Module::view`](crate::Module::view)
 /// and [`Module::try_view`](crate::Module::try_view): each id type maps to the
-/// handle type it mints via [`ViewIn::View`], and [`resolve_in`](ViewIn::resolve_in)
+/// handle type it mints via [`ViewIn::View`], and `resolve_in`
 /// performs the module-tag check (the choke point that keeps a foreign id from
 /// mis-resolving) before recovering the handle from the arena.
 ///

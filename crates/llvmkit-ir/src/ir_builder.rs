@@ -12352,7 +12352,7 @@ pub use select_narrow_token::SelectNarrow;
 /// round trip through the module. An id arm resolves like every other operand
 /// position — module-checked and fallible, yielding
 /// [`IrError::ForeignValueId`] for an id minted elsewhere — which is why
-/// [`arm_value`](Self::arm_value) takes a [`ModuleRef`] and returns
+/// The internal `arm_value` method takes a [`ModuleRef`] and returns
 /// [`IrResult`], exactly as
 /// [`IntoBasicBlockLabel`] does at branch targets.
 /// `Output` is unchanged by that: an `IntValueId<W, B>` arm yields the same

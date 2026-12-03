@@ -2745,7 +2745,7 @@ crates/llvmkit-ir/src/instr_types.rs:2575-2613 — `pub enum ShuffleMaskElem { L
 > `ap_int_upstream.rs`'s header no longer calls GCD, clmul and the rotate family
 > "APIs llvmkit does not have"; `ap_float_upstream_predicates.rs`'s no longer
 > says `FPClassTest` is unmodelled (it is `llvmkit_ir::support::known_fp_class::FpClassTest`,
-> and the `classify()` assertions live beside it in `fp_class.rs`);
+> and the `classify()` assertions live beside it in [the same module](../crates/llvmkit-ir/src/support/known_fp_class.rs));
 > `ap_float_from_string.rs`'s no longer cites a `docs/future-work.md` entry that
 > did not exist, no longer counts `makeNaN` among the unported fixtures, and the
 > backlog entry it claimed has now been written.
