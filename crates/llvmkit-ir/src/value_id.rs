@@ -216,6 +216,22 @@ impl<B: ModuleBrand> ValueId<B> {
     }
 }
 
+impl<R: ReturnMarker, B: ModuleBrand> FunctionId<R, B> {
+    pub(crate) fn check_module(self, owner: ModuleId) -> IrResult<()> {
+        slot_admitted_by(self.tag, self.slot, owner)
+            .map(|_| ())
+            .ok_or(IrError::ForeignValueId)
+    }
+}
+
+impl<B: ModuleBrand> GlobalId<B> {
+    pub(crate) fn check_module(self, owner: ModuleId) -> IrResult<()> {
+        slot_admitted_by(self.tag, self.slot, owner)
+            .map(|_| ())
+            .ok_or(IrError::ForeignValueId)
+    }
+}
+
 impl ValueId<StoredBrand> {
     /// Crate-internal: the module tag a **stored** id carries, so the metadata
     /// layer can re-mint it — retargeted to another slot of the same module

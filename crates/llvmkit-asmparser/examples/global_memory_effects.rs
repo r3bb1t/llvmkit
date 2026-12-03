@@ -1,19 +1,29 @@
 //! Report per-global effects of functions and their callees.
 //! Run with `cargo run -p llvmkit-asmparser --example global_memory_effects`.
 
-use llvmkit_asmparser::parse_dynamic;
-use llvmkit_ir::analysis::globals_mod_ref::{GlobalsModRefAnalysis, GlobalsModRefRead};
-use llvmkit_ir::{Analyses, DynBrand, ModRefInfo, VerifiedRead, inspect_module, run_module_pass};
+use llvmkit_asmparser::{ParseError, parse_dynamic};
+use llvmkit_ir::{
+    Analyses, DynBrand, GlobalsModRefAnalysis, GlobalsModRefRead, IrError, IrResult, ModRefInfo,
+    VerifiedRead, inspect_module, run_module_pass,
+};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[derive(Debug, thiserror::Error)]
+enum ExampleError {
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+    #[error(transparent)]
+    Ir(#[from] IrError),
+}
+
+fn main() -> Result<(), ExampleError> {
     // The sample IR has a direct call to @increment and an indirect call
     // through %callback. Every name below comes from that input.
     let module = parse_dynamic(include_str!("global_memory_effects.ll"))?.verify()?;
     let update = module
-        .function_dyn("update")
+        .function::<()>("update")?
         .expect("sample defines @update");
     let dispatch = module
-        .function_dyn("dispatch")
+        .function::<()>("dispatch")?
         .expect("sample defines @dispatch");
     let counter = module.global("counter").expect("sample defines @counter");
     let untouched = module
@@ -30,9 +40,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The closure captures storable IDs. Its analysis view is read-only and
     // lives for the duration of this handler invocation.
     let pass = inspect_module(
-        move |read: VerifiedRead<'_, DynBrand>, effects: GlobalsModRefRead<'_, DynBrand>| {
-            let report = |function, global| {
-                let description = match effects.result().global_mod_ref(function, global) {
+        move |read: VerifiedRead<'_, DynBrand>,
+              effects: GlobalsModRefRead<'_, DynBrand>|
+              -> IrResult<()> {
+            let report = |function, global| -> IrResult<()> {
+                let description = match effects.result().global_mod_ref(function, global)? {
                     Some(ModRefInfo::NoModRef) => "no effect",
                     Some(ModRefInfo::Ref) => "may read",
                     Some(ModRefInfo::Mod) => "may write",
@@ -43,11 +55,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let function_name = module.view(function).name().expect("named sample function");
                 let global_name = module.view(global).name().expect("named sample global");
                 println!("@{function_name} on @{global_name}: {description}");
+                Ok(())
             };
-            report(update, counter);
-            report(update, untouched);
-            report(update, published);
-            report(dispatch, counter);
+            report(update, counter)?;
+            report(update, untouched)?;
+            report(update, published)?;
+            report(dispatch, counter)
         },
     );
     run_module_pass(pass, module, &mut analyses)?;

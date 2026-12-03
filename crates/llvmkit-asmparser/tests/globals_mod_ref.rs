@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
 use llvmkit_asmparser::parse_dynamic;
-use llvmkit_ir::analysis::globals_mod_ref::{GlobalsModRefAnalysis, GlobalsModRefRead};
 use llvmkit_ir::{
-    Analyses, DynBrand, IrResult, MemoryEffects, ModRefInfo, ModulePhases, inspect_module,
-    iterative_module, run_module_pass,
+    Analyses, CallGraph, DynBrand, GlobalsModRefAnalysis, GlobalsModRefRead, IrError, IrResult,
+    MemoryEffects, ModRefInfo, ModulePhases, inspect_module, iterative_module, run_module_pass,
 };
+
+const EXAMPLE: &str = include_str!("../examples/global_memory_effects.ll");
 
 /// Ports GlobalsModRef.OptNone from llvm/unittests/Analysis/GlobalsModRefTest.cpp.
 #[test]
@@ -36,17 +37,20 @@ fn optnone_uses_memory_attributes() -> IrResult<()> {
 
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
-    let pass = inspect_module(move |effects: GlobalsModRefRead<'_, DynBrand>| {
-        let query = |function| {
-            effects
-                .result()
-                .memory_effects(function)
-                .unwrap_or_else(MemoryEffects::unknown)
-        };
-        assert_eq!(MemoryEffects::unknown(), query(first));
-        assert_eq!(MemoryEffects::none(), query(second));
-        assert_eq!(MemoryEffects::read_only(), query(third));
-    });
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            let query = |function| -> IrResult<MemoryEffects> {
+                Ok(effects
+                    .result()
+                    .memory_effects(function)?
+                    .unwrap_or_else(MemoryEffects::unknown))
+            };
+            assert_eq!(MemoryEffects::unknown(), query(first)?);
+            assert_eq!(MemoryEffects::none(), query(second)?);
+            assert_eq!(MemoryEffects::read_only(), query(third)?);
+            Ok(())
+        },
+    );
     run_module_pass(pass, module, &mut analyses)?;
     Ok(())
 }
@@ -65,17 +69,20 @@ fn disjoint_function_does_not_modify_the_global() -> IrResult<()> {
     let callee = module.function_dyn("doesnotmodX").unwrap();
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
-    let pass = inspect_module(move |effects: GlobalsModRefRead<'_, DynBrand>| {
-        let effects = effects.result();
-        assert_eq!(
-            effects.global_mod_ref(callee, global),
-            Some(ModRefInfo::NoModRef)
-        );
-        assert_eq!(
-            effects.global_mod_ref(caller, global),
-            Some(ModRefInfo::ModRef)
-        );
-    });
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            let effects = effects.result();
+            assert_eq!(
+                effects.global_mod_ref(callee, global)?,
+                Some(ModRefInfo::NoModRef)
+            );
+            assert_eq!(
+                effects.global_mod_ref(caller, global)?,
+                Some(ModRefInfo::ModRef)
+            );
+            Ok(())
+        },
+    );
     run_module_pass(pass, module, &mut analyses)?;
     Ok(())
 }
@@ -108,9 +115,7 @@ fn noncapturing_noncallback_calls_keep_globals_trackable() -> IrResult<()> {
 /// store in a callee changes the caller's summary while the call edge remains.
 #[test]
 fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
-    let module = parse_dynamic(include_str!("../examples/global_memory_effects.ll"))
-        .expect("example parses")
-        .verify()?;
+    let module = parse_dynamic(EXAMPLE).expect("example parses").verify()?;
     let increment = module.function_dyn("increment").unwrap();
     let update = module.function_dyn("update").unwrap();
     let dispatch = module.function_dyn("dispatch").unwrap();
@@ -124,14 +129,14 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
         let query = |effects: GlobalsModRefRead<'_, DynBrand>| {
             let effects = effects.result();
             assert_eq!(
-                effects.global_mod_ref(update, untouched),
+                effects.global_mod_ref(update, untouched)?,
                 Some(ModRefInfo::NoModRef)
             );
-            assert_eq!(effects.global_mod_ref(update, published), None);
-            assert_eq!(effects.global_mod_ref(dispatch, counter), None);
+            assert_eq!(effects.global_mod_ref(update, published)?, None);
+            assert_eq!(effects.global_mod_ref(dispatch, counter)?, None);
             effects.global_mod_ref(update, counter)
         };
-        assert_eq!(phases.read(query)?, Some(ModRefInfo::ModRef));
+        assert_eq!(phases.read(query)??, Some(ModRefInfo::ModRef));
         phases.edit(|editor| {
             let mut functions = editor.patch_functions();
             let body = functions.step().expect("increment is first");
@@ -147,7 +152,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
                 .unwrap();
             body.erase(&store)
         })?;
-        assert_eq!(phases.read(query)?, Some(ModRefInfo::Ref));
+        assert_eq!(phases.read(query)??, Some(ModRefInfo::Ref));
         Ok(())
     });
     run_module_pass(pass, module, &mut analyses)?.verify()?;
@@ -180,9 +185,12 @@ fn interposable_member_makes_a_component_unknown() -> IrResult<()> {
     let counter = module.global("counter").unwrap();
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
-    let pass = inspect_module(move |effects: GlobalsModRefRead<'_, DynBrand>| {
-        assert_eq!(effects.result().global_mod_ref(exact, counter), None);
-    });
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            assert_eq!(effects.result().global_mod_ref(exact, counter)?, None);
+            Ok(())
+        },
+    );
     run_module_pass(pass, module, &mut analyses)?;
     Ok(())
 }
@@ -215,14 +223,17 @@ fn recursive_members_share_the_union_of_global_effects() -> IrResult<()> {
     let counter = module.global("counter").unwrap();
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
-    let pass = inspect_module(move |effects: GlobalsModRefRead<'_, DynBrand>| {
-        for member in [reader, writer] {
-            assert_eq!(
-                effects.result().global_mod_ref(member, counter),
-                Some(ModRefInfo::ModRef)
-            );
-        }
-    });
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            for member in [reader, writer] {
+                assert_eq!(
+                    effects.result().global_mod_ref(member, counter)?,
+                    Some(ModRefInfo::ModRef)
+                );
+            }
+            Ok(())
+        },
+    );
     run_module_pass(pass, module, &mut analyses)?;
     Ok(())
 }
@@ -252,13 +263,16 @@ fn effectful_operand_bundle_prevents_a_callers_summary() -> IrResult<()> {
     let counter = module.global("counter").unwrap();
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
-    let pass = inspect_module(move |effects: GlobalsModRefRead<'_, DynBrand>| {
-        assert_eq!(
-            effects.result().global_mod_ref(callee, counter),
-            Some(ModRefInfo::NoModRef)
-        );
-        assert_eq!(effects.result().global_mod_ref(caller, counter), None);
-    });
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            assert_eq!(
+                effects.result().global_mod_ref(callee, counter)?,
+                Some(ModRefInfo::NoModRef)
+            );
+            assert_eq!(effects.result().global_mod_ref(caller, counter)?, None);
+            Ok(())
+        },
+    );
     run_module_pass(pass, module, &mut analyses)?;
     Ok(())
 }
@@ -283,9 +297,97 @@ fn storing_an_address_in_its_own_global_is_a_pointer_escape() -> IrResult<()> {
     let save = module.function_dyn("save").unwrap();
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(GlobalsModRefAnalysis);
-    let pass = inspect_module(move |effects: GlobalsModRefRead<'_, DynBrand>| {
-        assert_eq!(effects.result().global_mod_ref(save, pointer), None);
-    });
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            assert_eq!(effects.result().global_mod_ref(save, pointer)?, None);
+            Ok(())
+        },
+    );
+    run_module_pass(pass, module, &mut analyses)?;
+    Ok(())
+}
+
+/// Structural counterpart to llvm/test/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll.
+/// The two calls to @e stay separate because it can read @g through a callback.
+#[test]
+fn readonly_declaration_can_read_through_a_callback() -> IrResult<()> {
+    let module = parse_dynamic(include_str!(
+        "fixtures/upstream/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll"
+    ))
+    .expect("upstream assembly parses")
+    .verify()?;
+    let declaration = module.function::<i32>("e")?.unwrap();
+    let caller = module.function::<i32>("f")?.unwrap();
+    let global = module.global("g").unwrap();
+    let mut analyses = Analyses::new();
+    analyses.register_module_analysis(GlobalsModRefAnalysis);
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            let effects = effects.result();
+            assert_eq!(
+                effects.global_mod_ref(declaration, global)?,
+                Some(ModRefInfo::Ref)
+            );
+            assert_eq!(
+                effects.global_mod_ref(caller, global)?,
+                Some(ModRefInfo::ModRef)
+            );
+            Ok(())
+        },
+    );
+    run_module_pass(pass, module, &mut analyses)?;
+    Ok(())
+}
+
+/// llvmkit-specific branding regression with no upstream counterpart. Two
+/// copies of the same IR have matching slots and brand types but distinct
+/// module identities. The queries accept typed function IDs directly.
+#[test]
+fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
+    let module = parse_dynamic(EXAMPLE).expect("example parses").verify()?;
+    let foreign = parse_dynamic(EXAMPLE).expect("example parses").verify()?;
+    let update = module.function::<()>("update")?.unwrap();
+    let dispatch = module.function::<()>("dispatch")?.unwrap();
+    let foreign_update = foreign.function::<()>("update")?.unwrap();
+    let counter = module.global("counter").unwrap();
+    let foreign_counter = foreign.global("counter").unwrap();
+
+    let graph = CallGraph::new(module.verified_read())?;
+    assert!(matches!(graph.callees(update)?, Some([_])));
+    assert!(matches!(
+        graph.callees(foreign_update),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        graph.components_from(foreign_update),
+        Err(IrError::ForeignValueId)
+    ));
+
+    let mut analyses = Analyses::new();
+    analyses.register_module_analysis(GlobalsModRefAnalysis);
+    let pass = inspect_module(
+        move |effects: GlobalsModRefRead<'_, DynBrand>| -> IrResult<()> {
+            let effects = effects.result();
+            assert_eq!(effects.global_mod_ref(dispatch, counter)?, None);
+            assert_eq!(
+                effects.global_mod_ref(update, counter)?,
+                Some(ModRefInfo::ModRef)
+            );
+            assert!(matches!(
+                effects.memory_effects(foreign_update),
+                Err(IrError::ForeignValueId)
+            ));
+            assert!(matches!(
+                effects.global_mod_ref(foreign_update, counter),
+                Err(IrError::ForeignValueId)
+            ));
+            assert!(matches!(
+                effects.global_mod_ref(dispatch, foreign_counter),
+                Err(IrError::ForeignValueId)
+            ));
+            Ok(())
+        },
+    );
     run_module_pass(pass, module, &mut analyses)?;
     Ok(())
 }

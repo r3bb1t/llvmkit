@@ -2,16 +2,16 @@
 
 use std::collections::HashMap;
 
+use super::value_tracking::pointer_analysis::strip_pointer_casts;
+use super::value_tracking::value_from_slot;
 use crate::abstract_call_site::callback_callee_indices;
 use crate::adt::scc_iterator::SccIterator;
-use crate::analysis::value_tracking::pointer_analysis::strip_pointer_casts;
-use crate::analysis::value_tracking::value_from_slot;
 use crate::attributes::AttrKind;
 use crate::function::address_taken::{AddressTakenQuery, address_is_taken};
 use crate::pass_manager::analysis_manager::{ModuleAnalysis, ModuleAnalysisResult};
 use crate::{
     Branded, Dyn, FunctionId, FunctionValue, IrResult, ModuleAnalysisInput, ModuleAnalysisManager,
-    ModuleBrand, ModuleView, ValueId, VerifiedRead,
+    ModuleBrand, ModuleId, ModuleView, ReturnMarker, ValueId, VerifiedRead,
 };
 
 /// Target of a real call instruction in the eager graph.
@@ -55,6 +55,7 @@ pub enum CallGraphEdge<B: ModuleBrand> {
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct CallGraph<B: ModuleBrand> {
+    module: ModuleId,
     callees: HashMap<FunctionId<Dyn, B>, Vec<CallGraphEdge<B>>>,
     external_entries: Vec<FunctionId<Dyn, B>>,
 }
@@ -111,6 +112,7 @@ impl<B: ModuleBrand> CallGraph<B> {
             callees.insert(id, edges);
         }
         Ok(Self {
+            module: read.module().id(),
             callees,
             external_entries,
         })
@@ -121,9 +123,24 @@ impl<B: ModuleBrand> CallGraph<B> {
         self.callees.keys().copied()
     }
 
-    /// Edges leaving the function in upstream traversal order. Returns `None`
-    /// when the function ID is absent, including IDs from other modules.
-    pub fn callees(&self, function: FunctionId<Dyn, B>) -> Option<&[CallGraphEdge<B>]> {
+    /// Edges leaving the function in upstream traversal order. Returns
+    /// `Ok(None)` when the function is absent from the snapshot.
+    ///
+    /// # Errors
+    /// Rejects a function ID from a different module.
+    pub fn callees<R: ReturnMarker>(
+        &self,
+        function: FunctionId<R, B>,
+    ) -> IrResult<Option<&[CallGraphEdge<B>]>> {
+        function.check_module(self.module)?;
+        Ok(self.function_callees(function.as_dyn()))
+    }
+
+    /// Edges for an ID obtained from this graph.
+    pub(super) fn function_callees(
+        &self,
+        function: FunctionId<Dyn, B>,
+    ) -> Option<&[CallGraphEdge<B>]> {
         self.callees.get(&function).map(Vec::as_slice)
     }
 
@@ -139,14 +156,21 @@ impl<B: ModuleBrand> CallGraph<B> {
     }
 
     /// Components reachable from a selected function, including a local
-    /// function with no callers. Returns `None` for an ID outside the graph.
-    pub fn components_from(
+    /// function with no callers. Returns `Ok(None)` when the function is
+    /// absent from the snapshot.
+    ///
+    /// # Errors
+    /// Rejects a function ID from a different module.
+    pub fn components_from<R: ReturnMarker>(
         &self,
-        root: FunctionId<Dyn, B>,
-    ) -> Option<impl Iterator<Item = Vec<CallGraphNode<B>>> + '_> {
-        self.callees
+        root: FunctionId<R, B>,
+    ) -> IrResult<Option<impl Iterator<Item = Vec<CallGraphNode<B>>> + '_>> {
+        root.check_module(self.module)?;
+        let root = root.as_dyn();
+        Ok(self
+            .callees
             .contains_key(&root)
-            .then(|| SccIterator::new(CallGraphNode::Function(root), |node| self.successors(node)))
+            .then(|| SccIterator::new(CallGraphNode::Function(root), |node| self.successors(node))))
     }
 
     fn successors(&self, node: CallGraphNode<B>) -> impl Iterator<Item = CallGraphNode<B>> + '_ {
@@ -155,7 +179,9 @@ impl<B: ModuleBrand> CallGraph<B> {
             CallGraphNode::Function(_) | CallGraphNode::CallsExternal => &[],
         };
         let edges = match node {
-            CallGraphNode::Function(function) => self.callees(function).unwrap_or_default(),
+            CallGraphNode::Function(function) => {
+                self.function_callees(function).unwrap_or_default()
+            }
             CallGraphNode::ExternalCalling | CallGraphNode::CallsExternal => &[],
         };
         entries

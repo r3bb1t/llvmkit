@@ -3,11 +3,9 @@
 use std::collections::HashSet;
 
 use llvmkit_asmparser::parse_dynamic;
-use llvmkit_ir::analysis::call_graph::{
-    CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallGraphRead, CallTarget,
-};
 use llvmkit_ir::{
-    Analyses, Dyn, DynBrand, FunctionId, IrResult, Module, ModulePhases, Verified,
+    Analyses, CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallGraphRead,
+    CallTarget, Dyn, DynBrand, FunctionId, IrResult, Module, ModulePhases, Verified,
     iterative_module, run_module_pass,
 };
 
@@ -38,7 +36,7 @@ fn callback_edges_follow_the_broker_call() -> IrResult<()> {
         .unwrap();
     let graph = CallGraph::new(module.verified_read())?;
     assert_eq!(
-        graph.callees(caller),
+        graph.callees(caller)?,
         Some(
             [
                 CallGraphEdge::Call {
@@ -51,7 +49,7 @@ fn callback_edges_follow_the_broker_call() -> IrResult<()> {
         )
     );
     assert_eq!(
-        graph.callees(broker),
+        graph.callees(broker)?,
         Some([CallGraphEdge::ExternalDeclaration].as_slice())
     );
     Ok(())
@@ -73,7 +71,7 @@ fn callback_only_uses_are_not_external_entries() -> IrResult<()> {
         ]
     );
     assert_eq!(
-        graph.callees(function(&module, "f")).unwrap().last(),
+        graph.callees(function(&module, "f"))?.unwrap().last(),
         Some(&CallGraphEdge::Callback(function(&module, "f..omp_par")))
     );
     Ok(())
@@ -91,7 +89,7 @@ fn direct_callee_used_as_argument_can_be_called_externally() -> IrResult<()> {
     let graph = CallGraph::new(module.verified_read())?;
     assert_eq!(graph.external_entries(), [callee, caller]);
     assert!(
-        matches!(graph.callees(caller), Some([CallGraphEdge::Call { target: CallTarget::Function(id), .. }]) if *id == callee)
+        matches!(graph.callees(caller)?, Some([CallGraphEdge::Call { target: CallTarget::Function(id), .. }]) if *id == callee)
     );
     Ok(())
 }
@@ -139,15 +137,15 @@ fn assume_like_calls_and_unused_pointer_casts_do_not_take_addresses() -> IrResul
         (function(&module, "used_by_lifetime"), lifetime),
     ] {
         assert!(
-            matches!(graph.callees(caller), Some([CallGraphEdge::Call { target: CallTarget::Function(id), .. }]) if *id == callee)
+            matches!(graph.callees(caller)?, Some([CallGraphEdge::Call { target: CallTarget::Function(id), .. }]) if *id == callee)
         );
-        assert_eq!(graph.callees(callee), Some([].as_slice()));
+        assert_eq!(graph.callees(callee)?, Some([].as_slice()));
     }
     for name in ["addrspacecast_only", "bitcast_only"] {
         let id = function(&module, name);
-        assert_eq!(graph.callees(id), Some([].as_slice()));
+        assert_eq!(graph.callees(id)?, Some([].as_slice()));
         assert_eq!(
-            graph.components_from(id).unwrap().collect::<Vec<_>>(),
+            graph.components_from(id)?.unwrap().collect::<Vec<_>>(),
             [vec![CallGraphNode::Function(id)]]
         );
     }
@@ -166,7 +164,7 @@ fn global_initializer_references_are_external_entries() -> IrResult<()> {
         ["used1", "used2", "used_addrspace1", "unused"].map(|name| function(&module, name));
     assert_eq!(graph.external_entries(), expected);
     for id in expected {
-        assert_eq!(graph.callees(id), Some([].as_slice()));
+        assert_eq!(graph.callees(id)?, Some([].as_slice()));
     }
     Ok(())
 }
@@ -180,7 +178,7 @@ fn indirect_call_targets_external_node() -> IrResult<()> {
     ))?;
     let graph = CallGraph::new(module.verified_read())?;
     assert!(matches!(
-        graph.callees(function(&module, "invoke")),
+        graph.callees(function(&module, "invoke"))?,
         Some([CallGraphEdge::Call {
             target: CallTarget::External,
             ..
@@ -218,9 +216,10 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(CallGraphAnalysis);
     let pass = iterative_module(move |phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
-        let query =
-            |graph: CallGraphRead<'_, DynBrand>| graph.result().callees(caller).unwrap().len();
-        assert_eq!(phases.read(query)?, 2);
+        let query = |graph: CallGraphRead<'_, DynBrand>| -> IrResult<usize> {
+            Ok(graph.result().callees(caller)?.unwrap().len())
+        };
+        assert_eq!(phases.read(query)??, 2);
         phases.edit(|editor| {
             let mut functions = editor.patch_functions();
             let body = functions.step().expect("caller is the first definition");
@@ -236,7 +235,7 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
                 .unwrap();
             body.erase(&call)
         })?;
-        assert_eq!(phases.read(query)?, 0);
+        assert_eq!(phases.read(query)??, 0);
         Ok(())
     });
     run_module_pass(pass, module, &mut analyses)?.verify()?;

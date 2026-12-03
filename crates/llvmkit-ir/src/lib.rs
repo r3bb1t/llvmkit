@@ -162,6 +162,9 @@ pub mod vec_len;
 pub mod verifier;
 
 pub mod unnamed_addr;
+pub use analysis::call_graph::{
+    CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallGraphRead, CallTarget,
+};
 pub use analysis::constant_folding::{
     ConstantOffsetFromGlobal, FoldNonDeterminism, PreservedCastFlags, can_constant_fold_call_to,
     constant_fold_binary_intrinsic, constant_fold_binary_op_operands, constant_fold_call,
@@ -177,6 +180,7 @@ pub use analysis::demanded_bits::{
     DemandedBits, DemandedBitsAnalysis, SimplifyDemandedBitsResult, simplify_demanded_bits,
     simplify_demanded_bits_pass,
 };
+pub use analysis::globals_mod_ref::{GlobalsModRef, GlobalsModRefAnalysis, GlobalsModRefRead};
 pub use analysis::iterated_dominance_frontier::ForwardIdfCalculator;
 pub use analysis::memory_location::{
     AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation, VerifiedRead,

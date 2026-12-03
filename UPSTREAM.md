@@ -3068,7 +3068,7 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::caught_unwind_during_an_edit_evicts_its_cached_result` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D8, D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::failed_edit_recomputes_before_the_next_read` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::direct_manager_cache_expires_when_module_is_reverified` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getCachedResult` | llvmkit-specific regression (D11) |
-| `crates/llvmkit-ir/tests/typestate_compile_fail.rs::handler_compile_fail` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult` | llvmkit-specific compile-fail (D1, D8, D11) |
+| `crates/llvmkit-ir/tests/typestate_compile_fail.rs::handler_compile_fail` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult` | llvmkit-specific compile-fail, including the module analysis query brand check (D1, D7, D8, D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::function_pipeline_edit_expires_module_summary` | `llvm/include/llvm/IR/PassManager.h::AnalysisManager::invalidate` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::observers_enter_in_order_and_finish_in_reverse` | `llvm/include/llvm/IR/PassInstrumentation.h::PassInstrumentation` | llvmkit-specific regression (D11) |
 | `crates/llvmkit-asmparser/tests/typed_pass_handlers.rs::function_handler_refuses_a_foreign_function_with_the_same_brand` | `llvm/lib/IR/Verifier.cpp::Verifier::visitInstruction` | llvmkit-specific regression (D7, D11) |
@@ -3145,3 +3145,5 @@ above cover typed queries independently of these driver and output checks.
 | `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::recursive_members_share_the_union_of_global_effects` | None | llvmkit-specific summary check for recursive known callees |
 | `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::effectful_operand_bundle_prevents_a_callers_summary` | None | llvmkit-specific guard for call-site operand effects |
 | `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::storing_an_address_in_its_own_global_is_a_pointer_escape` | None | llvmkit-specific guard for a pointer used in both operand roles |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::module_analyses_reject_foreign_ids_with_the_same_brand` | None | llvmkit-specific branded analysis query regression |
+| `crates/llvmkit-asmparser/tests/globals_mod_ref.rs::readonly_declaration_can_read_through_a_callback` | `llvm/test/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll` | llvmkit-specific summary check on the GVN fixture |

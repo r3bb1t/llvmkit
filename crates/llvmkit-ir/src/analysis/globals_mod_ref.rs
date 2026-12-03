@@ -4,9 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
-use crate::analysis::call_graph::{
-    CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallTarget,
-};
+use super::call_graph::{CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallTarget};
 use crate::attributes::{AllocFnKind, AttrKind, MemoryClass, MemoryEffects, ModRefInfo};
 use crate::constant::{ConstantData, ConstantExprOpcode};
 use crate::instr_types::{CallBaseParts, CastOpcode, Opcode, merged_function_memory_effects};
@@ -18,8 +16,8 @@ use crate::pass_manager::analysis_manager::{
 use crate::value::{ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::{
     Branded, Dyn, FunctionId, FunctionValue, GlobalId, IntrinsicId, IrResult, ModuleAnalysisInput,
-    ModuleAnalysisManager, ModuleBrand, ModuleView, PreservedAnalyses, ReadOnly, Type,
-    VerifiedRead,
+    ModuleAnalysisManager, ModuleBrand, ModuleId, ModuleView, PreservedAnalyses, ReadOnly,
+    ReturnMarker, Type, VerifiedRead,
 };
 
 /// Interprocedural summaries for memory effects and non-escaping global
@@ -29,6 +27,7 @@ use crate::{
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct GlobalsModRef<B: ModuleBrand> {
+    module: ModuleId,
     tracked_globals: HashSet<GlobalId<B>>,
     functions: HashMap<FunctionId<Dyn, B>, Arc<FunctionInfo<B>>>,
 }
@@ -41,10 +40,18 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
 
     /// LLVM's GlobalsAAResult::getMemoryEffects bound. An absent summary
     /// must be interpreted as [MemoryEffects::unknown].
-    pub fn memory_effects(&self, function: FunctionId<Dyn, B>) -> Option<MemoryEffects> {
-        self.functions
-            .get(&function)
-            .map(|info| MemoryEffects::from_mod_ref(info.effects))
+    ///
+    /// # Errors
+    /// Rejects a function ID from a different module.
+    pub fn memory_effects<R: ReturnMarker>(
+        &self,
+        function: FunctionId<R, B>,
+    ) -> IrResult<Option<MemoryEffects>> {
+        function.check_module(self.module)?;
+        Ok(self
+            .functions
+            .get(&function.as_dyn())
+            .map(|info| MemoryEffects::from_mod_ref(info.effects)))
     }
 
     /// The contribution of a tracked global to the function's summary.
@@ -53,25 +60,22 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
     /// An actual call can also access the global through an incoming argument.
     /// To bound that call's effects, combine this contribution with an
     /// argument mod/ref query, as LLVM's GlobalsAAResult::getModRefInfo does.
-    /// Returns None when either the global or function lacks a summary.
-    pub fn global_mod_ref(
+    /// Returns `Ok(None)` when either the global or function lacks a summary.
+    ///
+    /// # Errors
+    /// Rejects a function or global ID from a different module.
+    pub fn global_mod_ref<R: ReturnMarker>(
         &self,
-        function: FunctionId<Dyn, B>,
+        function: FunctionId<R, B>,
         global: GlobalId<B>,
-    ) -> Option<ModRefInfo> {
-        let info = self.functions.get(&function)?;
-        self.tracked_globals.contains(&global).then(|| {
-            let named = info
-                .globals
-                .get(&global)
-                .copied()
-                .unwrap_or(ModRefInfo::NoModRef);
-            if info.may_read_any_global {
-                named | ModRefInfo::Ref
-            } else {
-                named
-            }
-        })
+    ) -> IrResult<Option<ModRefInfo>> {
+        function.check_module(self.module)?;
+        global.check_module(self.module)?;
+        Ok(self
+            .functions
+            .get(&function.as_dyn())
+            .filter(|_| self.tracked_globals.contains(&global))
+            .map(|info| info.global_mod_ref(global)))
     }
 
     fn analyze(read: VerifiedRead<'_, B>, graph: &CallGraph<B>) -> Self {
@@ -118,6 +122,7 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
             }
         }
         Self {
+            module: module.id(),
             tracked_globals,
             functions,
         }
@@ -128,28 +133,51 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
 #[branded(Debug)]
 struct FunctionInfo<B: ModuleBrand> {
     effects: ModRefInfo,
-    may_read_any_global: bool,
+    global_reads: GlobalReadScope,
     globals: HashMap<GlobalId<B>, ModRefInfo>,
+}
+
+/// FunctionInfo::MayReadAnyGlobal in GlobalsModRef.cpp.
+#[derive(Clone, Copy, Debug)]
+enum GlobalReadScope {
+    TrackedEffects,
+    AnyGlobal,
 }
 
 impl<B: ModuleBrand> Default for FunctionInfo<B> {
     fn default() -> Self {
         Self {
             effects: ModRefInfo::NoModRef,
-            may_read_any_global: false,
+            global_reads: GlobalReadScope::TrackedEffects,
             globals: HashMap::new(),
         }
     }
 }
 
 impl<B: ModuleBrand> FunctionInfo<B> {
+    /// FunctionInfo::getModRefInfoForGlobal in GlobalsModRef.cpp.
+    fn global_mod_ref(&self, global: GlobalId<B>) -> ModRefInfo {
+        let fallback = match self.global_reads {
+            GlobalReadScope::TrackedEffects => ModRefInfo::NoModRef,
+            GlobalReadScope::AnyGlobal => ModRefInfo::Ref,
+        };
+        fallback
+            | self
+                .globals
+                .get(&global)
+                .copied()
+                .unwrap_or(ModRefInfo::NoModRef)
+    }
+
     fn add_global(&mut self, global: GlobalId<B>, effect: ModRefInfo) {
         union_effect(&mut self.globals, global, effect);
     }
 
     fn union(&mut self, other: &Self) {
         self.effects = self.effects | other.effects;
-        self.may_read_any_global |= other.may_read_any_global;
+        if let GlobalReadScope::AnyGlobal = other.global_reads {
+            self.global_reads = GlobalReadScope::AnyGlobal;
+        }
         for (&global, &effect) in &other.globals {
             self.add_global(global, effect);
         }
@@ -180,13 +208,17 @@ impl<B: ModuleBrand> FunctionInfo<B> {
         }
         if effects.only_reads_memory() {
             self.effects = self.effects | ModRefInfo::Ref;
-            self.may_read_any_global |= !arg_memory_only && may_sync_or_callback;
+            if !arg_memory_only && may_sync_or_callback {
+                self.global_reads = GlobalReadScope::AnyGlobal;
+            }
         } else {
             if may_sync_or_callback {
                 return None;
             }
             self.effects = ModRefInfo::ModRef;
-            self.may_read_any_global |= !arg_memory_only;
+            if !arg_memory_only {
+                self.global_reads = GlobalReadScope::AnyGlobal;
+            }
         }
         Some(())
     }
@@ -230,7 +262,7 @@ fn summarize_component<B: ModuleBrand>(
             info.add_attribute_effects(function)?;
             continue;
         }
-        for edge in graph.callees(id)? {
+        for edge in graph.function_callees(id)? {
             let callee = match *edge {
                 CallGraphEdge::Call {
                     target: CallTarget::Function(callee),
