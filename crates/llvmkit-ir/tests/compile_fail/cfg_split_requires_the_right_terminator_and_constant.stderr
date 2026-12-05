@@ -1,0 +1,27 @@
+error[E0599]: no method named `split_then` found for reference `&BrEdit<'_, '_, '_, '_, DynBrand, ()>` in the current scope
+  --> tests/compile_fail/cfg_split_requires_the_right_terminator_and_constant.rs:10:20
+   |
+10 |     let _ = branch.split_then("forward");
+   |                    ^^^^^^^^^^
+   |
+help: there is a method `split` with a similar name
+   |
+10 -     let _ = branch.split_then("forward");
+10 +     let _ = branch.split("forward");
+   |
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/cfg_split_requires_the_right_terminator_and_constant.rs:11:31
+   |
+11 |     let _ = switch.split_case(value, "forward");
+   |                    ---------- ^^^^^ expected `ConstantIntValue<'_, _, DynBrand, _>`, found `IntValue<'_, i32, DynBrand>`
+   |                    |
+   |                    arguments to this method are incorrect
+   |
+   = note: expected struct `ConstantIntValue<'_, _, DynBrand, _>`
+              found struct `IntValue<'_, i32, DynBrand>`
+note: method defined here
+  --> src/pass_context.rs
+   |
+   |     pub fn split_case<W: IntWidth, C: Capability>(
+   |            ^^^^^^^^^^

@@ -2625,12 +2625,6 @@ pub enum OperandEditError {
 /// A checked instruction clone was refused before insertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum InstructionCloneError {
-    /// The instruction is outside the supported computation opcodes.
-    #[error("cloning {opcode:?} requires an opcode-specific editor")]
-    UnsupportedOpcode {
-        /// Opcode of the source instruction.
-        opcode: Opcode,
-    },
     /// The anchor's PHI, EH pad or musttail placement forbids the insertion.
     #[error("an ordinary instruction cannot be inserted at this anchor")]
     InvalidAnchor,
@@ -3099,12 +3093,20 @@ impl BlockSplit {
 /// variant's `Display` is the text the condition was reported with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum CfgEditError {
-    /// The selected branch or switch occurrence does not exist on the terminator.
-    #[error("split_branch_edge: successor occurrence is absent from the terminator")]
+    /// The selected successor occurrence does not exist on the terminator.
+    #[error("successor occurrence is absent from the terminator")]
     MissingSuccessorOccurrence,
     /// Splitting this edge needs loop metadata remapping.
-    #[error("split_branch_edge: the terminator has loop metadata")]
+    #[error("the terminator has loop metadata")]
     SplitEdgeWithLoopMetadata,
+    /// An intrinsic callbr's indirect destination has opcode-specific
+    /// requirements that a forwarding branch may not meet.
+    #[error("splitting the indirect edge of an intrinsic callbr requires a specialized editor")]
+    SplitCallBrIntrinsicEdge,
+    /// The indirect destination starts with an intrinsic that must stay
+    /// directly reachable from the callbr.
+    #[error("splitting this edge requires relocating llvm.callbr.landingpad")]
+    SplitCallBrLandingPadEdge,
     /// Replacing the terminator would change its outgoing edge multiset.
     #[error("replace_with_branch: replacement must preserve successor occurrences")]
     ReplacementChangesSuccessors,
@@ -3182,6 +3184,8 @@ impl CfgEditError {
             | Self::EntryBlockTarget
             | Self::MissingSuccessorOccurrence
             | Self::SplitEdgeWithLoopMetadata
+            | Self::SplitCallBrIntrinsicEdge
+            | Self::SplitCallBrLandingPadEdge
             | Self::ReplacementChangesSuccessors
             | Self::ReplacementRequiresMetadataRemapping
             | Self::ReplacementConditionNotDominating

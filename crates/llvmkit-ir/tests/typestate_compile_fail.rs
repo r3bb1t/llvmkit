@@ -80,6 +80,10 @@ fn typestate_compile_fail() {
     // that the builder itself cannot be named.
     t.compile_fail("tests/compile_fail/raw_phi_builder_is_unnameable.rs");
     t.compile_fail("tests/compile_fail/global_id_cannot_be_a_phi_result.rs");
+    t.compile_fail("tests/compile_fail/cfg_block_reserved_for_one_terminator.rs");
+    t.compile_fail("tests/compile_fail/cfg_replacement_requires_a_terminator_witness.rs");
+    t.compile_fail("tests/compile_fail/cfg_split_requires_the_right_terminator_and_constant.rs");
+    t.compile_fail("tests/compile_fail/clone_requires_a_computation_witness.rs");
     t.compile_fail("tests/compile_fail/retained_open_switch_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_indirectbr_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_landingpad_cannot_add_after_finish.rs");

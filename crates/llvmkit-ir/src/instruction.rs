@@ -599,6 +599,19 @@ pub struct InstructionView<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     ty: TypeSlot,
 }
 
+/// An instruction whose opcode supports computation cloning.
+#[derive(Branded)]
+pub struct ComputationInstruction<'ctx, B: ModuleBrand, C: Capability = Mutable> {
+    view: InstructionView<'ctx, B, C>,
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> ComputationInstruction<'ctx, B, C> {
+    /// The classified instruction.
+    pub fn instruction(self) -> InstructionView<'ctx, B, C> {
+        self.view
+    }
+}
+
 /// An instruction together with the block it was in when this value was made
 /// — what the entries that insert or move relative to an instruction take,
 /// so "this instruction was never in a block" cannot reach them (D1).
@@ -649,6 +662,21 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PlacedInstruction<'ctx, B, C> {
     #[inline]
     pub fn block(self) -> BlockId<Dyn, B> {
         self.block
+    }
+}
+
+/// A branch or switch observed in a block.
+///
+/// CFG editors check that it is still the current terminator before replacing it.
+#[derive(Branded)]
+pub struct ReplaceableTerminator<'ctx, B: ModuleBrand, C: Capability = Mutable> {
+    placed: PlacedInstruction<'ctx, B, C>,
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> ReplaceableTerminator<'ctx, B, C> {
+    /// The observed terminator and its placement.
+    pub fn placed(self) -> PlacedInstruction<'ctx, B, C> {
+        self.placed
     }
 }
 
@@ -1247,6 +1275,24 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
             | InstructionKindData::CatchSwitch(_)
             | InstructionKindData::Unreachable(_) => None,
         }
+    }
+
+    /// Classify an instruction for checked computation cloning.
+    pub fn as_computation(&self) -> Option<ComputationInstruction<'ctx, B, C>> {
+        super::region_clone::is_computation(self.opcode())
+            .then_some(ComputationInstruction { view: *self })
+    }
+
+    /// Observe a placed branch or switch for a checked CFG replacement.
+    pub fn replaceable_terminator(&self) -> Option<ReplaceableTerminator<'ctx, B, C>> {
+        if !matches!(
+            self.terminator_kind(),
+            Some(TerminatorKind::Br(_) | TerminatorKind::Switch(_))
+        ) {
+            return None;
+        }
+        let placed = self.placed()?;
+        Some(ReplaceableTerminator { placed })
     }
 
     /// Read-only opcode discriminator for terminators.

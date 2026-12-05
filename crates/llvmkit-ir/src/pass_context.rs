@@ -62,6 +62,7 @@ use super::basic_block::IntoBasicBlockLabel;
 use super::block_params::BlockParamsDyn;
 use super::block_state::Terminated;
 use super::capability::{Capability, ReadOnly};
+use super::constants::ConstantIntValue;
 use super::error::{
     BlockError, CfgEditError, EditedTerminator, InstructionCloneError, IrError, OperandEditError,
     PhiEditError, PhiInsertionError, SwitchSuccessorEdit,
@@ -70,8 +71,10 @@ use super::function::{BlockPlacement, FunctionBasicBlocks, FunctionValue};
 use super::instr_types::{BranchInstData, BranchKind, Opcode};
 use super::instruction::InstructionKindData;
 use super::instruction::{
-    Instruction, InstructionView, NonTerminator, PhiKind, PlacedInstruction, TerminatorKind, state,
+    ComputationInstruction, Instruction, InstructionView, NonTerminator, PhiKind,
+    PlacedInstruction, ReplaceableTerminator, TerminatorKind, state,
 };
+use super::intrinsics::IntrinsicId;
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
 use super::marker::{Dyn, ReturnMarker};
@@ -96,7 +99,7 @@ use crate::pass_manager::analysis_manager::{
 use crate::support::cfg_update::CfgUpdate;
 use crate::transforms::utils::instruction_worklist::Worklist;
 use crate::transforms::utils::local::{is_trivially_dead_after_debug_salvage, salvage_debug_info};
-use crate::{IntDyn, MetadataAttachmentKind, TailCallKind, Use, User};
+use crate::{IntWidth, MetadataAttachmentKind, TailCallKind, Use, User};
 
 /// Read-only view of a basic block under its owning module brand.
 ///
@@ -942,19 +945,16 @@ where
     /// Other metadata attachments require a remapping policy.
     pub fn clone_computation_before<C: Capability, A: Capability>(
         &mut self,
-        source: &InstructionView<'m, B, C>,
+        source: ComputationInstruction<'m, B, C>,
         anchor: PlacedInstruction<'m, B, A>,
         name: &str,
     ) -> IrResult<ValueId<B>> {
-        let source_slot = self.admit_instruction(source)?;
+        let source = source.instruction();
+        let source_slot = self.admit_instruction(&source)?;
         let before = anchor.instruction();
         let before_slot = self.admit_instruction(&before)?;
         if before.parent() != Some(anchor.block()) {
             return Err(BlockError::AnchorNotInBlock.into());
-        }
-        let opcode = source.opcode();
-        if !super::region_clone::is_computation(opcode) {
-            return Err(InstructionCloneError::UnsupportedOpcode { opcode }.into());
         }
         if before.opcode() == Opcode::Phi || before.opcode().is_eh_pad() {
             return Err(InstructionCloneError::InvalidAnchor.into());
@@ -1586,28 +1586,15 @@ enum EditSlot {
     CallBrIndirect(usize),
 }
 
-/// One successor occurrence of an ordinary branch or switch.
-///
-/// Switch cases are identified by their integer constant, so multiple cases
-/// with the same destination can be edited independently.
-#[derive(Branded)]
-#[branded(Debug, Clone, Copy)]
-pub enum BranchSuccessor<B: ModuleBrand> {
-    /// The destination of an unconditional branch.
+enum SplitSuccessor {
     Unconditional,
-    /// The true destination of a conditional branch.
     Then,
-    /// The false destination of a conditional branch.
     Else,
-    /// The default destination of a switch.
     SwitchDefault,
-    /// The case with this integer constant.
-    SwitchCase(IntValueId<IntDyn, B>),
-}
-
-enum SplitSuccessor<B: ModuleBrand> {
-    Branch(BranchSuccessor<B>),
+    SwitchCase(ValueSlot),
     InvokeNormal,
+    CallBrDefault,
+    CallBrIndirect(usize),
 }
 
 /// A branch to install in place of an ordinary branch or switch.
@@ -1762,27 +1749,10 @@ where
         Ok(result)
     }
 
-    /// Split one existing branch or switch edge by inserting a forwarding
-    /// block after its source. Returns the new block's branded ID. The destination's PHIs retain the
-    /// selected occurrence's values and name the forwarding block as their
-    /// predecessor for that occurrence.
-    ///
-    /// The terminator must belong to this function. The selected occurrence
-    /// must exist on that terminator. Terminators with loop metadata require
-    /// a metadata-aware edit and are refused before any mutation.
-    pub fn split_branch_edge<C: Capability>(
-        &mut self,
-        terminator: &InstructionView<'m, B, C>,
-        occurrence: BranchSuccessor<B>,
-        name: &str,
-    ) -> IrResult<BlockId<Dyn, B>> {
-        self.split_selected_edge(terminator, SplitSuccessor::Branch(occurrence), name)
-    }
-
     fn split_selected_edge<C: Capability>(
         &self,
         terminator: &InstructionView<'m, B, C>,
-        occurrence: SplitSuccessor<B>,
+        occurrence: SplitSuccessor,
         name: &str,
     ) -> IrResult<BlockId<Dyn, B>> {
         let terminator_slot = self.patch.admit_instruction(terminator)?;
@@ -1816,23 +1786,23 @@ where
         let target;
         let forwarding;
         match (&instruction.kind, occurrence) {
-            (InstructionKindData::Br(branch), SplitSuccessor::Branch(occurrence)) => {
+            (InstructionKindData::Br(branch), occurrence) => {
                 let mut kind = branch.kind.borrow_mut();
                 let destination = match (&mut *kind, occurrence) {
-                    (BranchKind::Unconditional(destination), BranchSuccessor::Unconditional)
+                    (BranchKind::Unconditional(destination), SplitSuccessor::Unconditional)
                     | (
                         BranchKind::Conditional {
                             then_bb: destination,
                             ..
                         },
-                        BranchSuccessor::Then,
+                        SplitSuccessor::Then,
                     )
                     | (
                         BranchKind::Conditional {
                             else_bb: destination,
                             ..
                         },
-                        BranchSuccessor::Else,
+                        SplitSuccessor::Else,
                     ) => destination,
                     _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
@@ -1840,22 +1810,14 @@ where
                 forwarding = self.forwarding_block(source, terminator_slot, target, name);
                 *destination = forwarding.slot_trusting_same_module();
             }
-            (
-                InstructionKindData::Switch(switch),
-                SplitSuccessor::Branch(BranchSuccessor::SwitchDefault),
-            ) => {
+            (InstructionKindData::Switch(switch), SplitSuccessor::SwitchDefault) => {
                 target = switch.default_bb.get();
                 forwarding = self.forwarding_block(source, terminator_slot, target, name);
                 switch
                     .default_bb
                     .set(forwarding.slot_trusting_same_module());
             }
-            (
-                InstructionKindData::Switch(switch),
-                SplitSuccessor::Branch(BranchSuccessor::SwitchCase(case)),
-            ) => {
-                let case = case.resolve_in(module_ref).ok_or(IrError::ForeignValueId)?;
-                let case = case.slot_trusting_same_module();
+            (InstructionKindData::Switch(switch), SplitSuccessor::SwitchCase(case)) => {
                 let mut cases = switch.cases.borrow_mut();
                 let (_, destination) = cases
                     .iter_mut()
@@ -1871,6 +1833,41 @@ where
                 invoke
                     .normal_dest
                     .set(forwarding.slot_trusting_same_module());
+            }
+            (
+                InstructionKindData::CallBr(call),
+                occurrence @ (SplitSuccessor::CallBrDefault | SplitSuccessor::CallBrIndirect(_)),
+            ) => {
+                let destination = if let SplitSuccessor::CallBrIndirect(index) = occurrence {
+                    let destination = call
+                        .indirect_dests
+                        .get(index)
+                        .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
+                    // Intrinsic callbr can require an unreachable indirect
+                    // target (Verifier::visitCallBrInst).
+                    if !matches!(
+                        &context.value_data(call.callee.get()).kind,
+                        ValueKindData::InlineAsm(_)
+                    ) {
+                        return Err(CfgEditError::SplitCallBrIntrinsicEdge.into());
+                    }
+                    destination
+                } else {
+                    &call.default_dest
+                };
+                target = destination.get();
+                let target_id = BlockId::from_raw(module.id(), target);
+                let target_block = self.resolve_basic_block(target_id)?;
+                // Verifier::visitIntrinsicCall requires this intrinsic to be
+                // first in an indirect destination reached only by its callbr.
+                // Splitting a shared fallthrough edge can also violate that.
+                if target_block.instructions().next().is_some_and(|first| {
+                    first.called_intrinsic() == Some(IntrinsicId::CALLBR_LANDINGPAD)
+                }) {
+                    return Err(CfgEditError::SplitCallBrLandingPadEdge.into());
+                }
+                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                destination.set(forwarding.slot_trusting_same_module());
             }
             _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
         }
@@ -1909,6 +1906,21 @@ where
         Ok(forwarding.id())
     }
 
+    fn split_edited_edge(
+        &self,
+        from: &BasicBlockView<'m, B>,
+        expected_terminator: ValueSlot,
+        occurrence: SplitSuccessor,
+        name: &str,
+    ) -> IrResult<BlockId<Dyn, B>> {
+        let terminator = from
+            .as_basic_block()
+            .terminator()
+            .filter(|terminator| terminator.slot_trusting_same_module() == expected_terminator)
+            .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
+        self.split_selected_edge(&terminator, occurrence, name)
+    }
+
     fn forwarding_block(
         &self,
         source: ValueSlot,
@@ -1943,14 +1955,15 @@ where
     /// depend on the opcode or order of the successors.
     pub fn replace_with_branch<C: Capability>(
         &mut self,
-        terminator: &InstructionView<'m, B, C>,
+        terminator: ReplaceableTerminator<'m, B, C>,
         replacement: BranchReplacement<B>,
     ) -> IrResult<ValueId<B>> {
-        let old = self.patch.admit_instruction(terminator)?;
+        let placed = terminator.placed();
+        let terminator = placed.instruction();
+        let old = self.patch.admit_instruction(&terminator)?;
         let module = self.patch.module_mut();
         let module_ref = module.capability_ref();
-        let block =
-            self.resolve_basic_block(terminator.parent().ok_or(IrError::InstructionHasNoParent)?)?;
+        let block = self.resolve_basic_block(placed.block())?;
         if block
             .terminator()
             .is_none_or(|current| current.slot_trusting_same_module() != old)
@@ -1995,7 +2008,8 @@ where
                     if instruction.parent_slot().is_none() {
                         return Err(IrError::InstructionHasNoParent);
                     }
-                    if !DominatorTree::new(function).dominates_instruction(&instruction, terminator)
+                    if !DominatorTree::new(function)
+                        .dominates_instruction(&instruction, &terminator)
                     {
                         return Err(CfgEditError::ReplacementConditionNotDominating.into());
                     }
@@ -2118,7 +2132,7 @@ where
     /// [`FnPatch::clone_computation_before`], using the current CFG.
     pub fn clone_computation_before<C: Capability, A: Capability>(
         &mut self,
-        source: &InstructionView<'m, B, C>,
+        source: ComputationInstruction<'m, B, C>,
         anchor: PlacedInstruction<'m, B, A>,
         name: &str,
     ) -> IrResult<ValueId<B>> {
@@ -3324,8 +3338,7 @@ where
 // edge validation as the legacy edge ops for free.
 
 /// Typed edit handle for an unconditional `br` terminator. Its sole edge cannot
-/// be removed (the block would be left with no successor), so this handle offers
-/// only [`redirect`](Self::redirect).
+/// be removed. This handle can split or redirect it.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct BrEdit<'e, 'm, 'r, 'ctx, B, R>
@@ -3347,6 +3360,17 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Insert a forwarding block and retarget the destination's PHI incomings.
+    /// A terminator carrying loop metadata requires a specialized edit.
+    pub fn split(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::Unconditional,
+            name,
+        )
+    }
+
     /// Retarget the branch's sole edge onto `new_to`, seeding `new_to`'s leading
     /// phis with `phi_values`. Runs through the shared, single-validated redirect
     /// path; see [`SwitchEdit::redirect_successor`] for the phi-values contract
@@ -3388,6 +3412,20 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Insert a forwarding block on the true edge and retarget its PHIs.
+    /// A terminator carrying loop metadata requires a specialized edit.
+    pub fn split_then(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape
+            .split_edited_edge(&self.from, self.term_id, SplitSuccessor::Then, name)
+    }
+
+    /// Insert a forwarding block on the false edge and retarget its PHIs.
+    /// A terminator carrying loop metadata requires a specialized edit.
+    pub fn split_else(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape
+            .split_edited_edge(&self.from, self.term_id, SplitSuccessor::Else, name)
+    }
+
     /// Retarget the `then` arm onto `new_to`, seeding `new_to`'s leading phis
     /// with `phi_values`. See [`SwitchEdit::redirect_successor`] for the
     /// phi-values contract and errors.
@@ -3470,6 +3508,36 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Insert a forwarding block on the default edge and retarget its PHIs.
+    /// A terminator carrying loop metadata requires a specialized edit.
+    pub fn split_default(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::SwitchDefault,
+            name,
+        )
+    }
+
+    /// Insert a forwarding block for the case identified by this integer
+    /// constant. Other cases with the same destination keep their edges.
+    /// A terminator carrying loop metadata requires a specialized edit.
+    pub fn split_case<W: IntWidth, C: Capability>(
+        &self,
+        case: ConstantIntValue<'_, W, B, C>,
+        name: &str,
+    ) -> IrResult<BlockId<Dyn, B>> {
+        let case = case
+            .as_erased()
+            .slot_in(self.reshape.patch.module_mut().id())?;
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::SwitchCase(case),
+            name,
+        )
+    }
+
     /// Retarget every case whose destination is `old_to` onto `new_to`,
     /// dropping `old_to`'s `from`-incomings and seeding `new_to`'s leading phis
     /// with `phi_values` — all as one op. This is the **canonical redirect
@@ -3620,14 +3688,8 @@ where
     /// block as the predecessor for this edge. The unwind edge is left intact.
     /// Loop metadata requires a metadata-aware edit and is refused.
     pub fn split_normal(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
-        let terminator = self
-            .from
-            .as_basic_block()
-            .terminator()
-            .filter(|terminator| terminator.slot_trusting_same_module() == self.term_id)
-            .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
         self.reshape
-            .split_selected_edge(&terminator, SplitSuccessor::InvokeNormal, name)
+            .split_edited_edge(&self.from, self.term_id, SplitSuccessor::InvokeNormal, name)
     }
 
     /// Retarget the normal (non-unwind) edge onto `new_to`, seeding `new_to`'s
@@ -3668,8 +3730,8 @@ where
 }
 
 /// Typed edit handle for a `callbr`. The default (fallthrough) edge and each
-/// indirect edge may be redirected; none may be removed, so this handle carries
-/// only `redirect_*`.
+/// indirect edge may be redirected. The fallthrough and eligible indirect
+/// edges may also be split. A `callbr` keeps its successor count.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct CallBrEdit<'e, 'm, 'r, 'ctx, B, R>
@@ -3691,6 +3753,35 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Insert a forwarding block on the fallthrough edge, retargeting the
+    /// destination's PHIs for that occurrence.
+    ///
+    /// A target shared with an indirect edge that begins with
+    /// `llvm.callbr.landingpad` needs a specialized edit.
+    pub fn split_default(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::CallBrDefault,
+            name,
+        )
+    }
+
+    /// Insert a forwarding block on one inline-assembly label edge. The
+    /// destination's PHIs retain the original value for this occurrence.
+    ///
+    /// The index is zero-based among the indirect destinations only.
+    /// Intrinsic terminators and targets with `llvm.callbr.landingpad`
+    /// require an editor that preserves their placement contracts.
+    pub fn split_indirect(&self, index: usize, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::CallBrIndirect(index),
+            name,
+        )
+    }
+
     /// Retarget the default (fallthrough) edge onto `new_to`, seeding `new_to`'s
     /// leading phis with `phi_values`. See [`SwitchEdit::redirect_successor`] for
     /// the phi-values contract and errors.
