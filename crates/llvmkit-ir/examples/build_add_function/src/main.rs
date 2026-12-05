@@ -15,7 +15,7 @@
 //! ```
 //!
 //! Prints real `.ll` thanks to the [`Display`](core::fmt::Display) impl
-//! on [`Module`].
+//! on [`Module`](llvmkit_ir::Module).
 
 use llvmkit_ir::{IrBuilder, IrError, Linkage, module_new};
 

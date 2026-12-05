@@ -7,15 +7,15 @@
 //! - **Cycle A/B (ids).** Every IR reference the session stores between steps
 //!   is a `Copy`, module-tagged id: the `HashMap<u64, SsaBlock<..>>` mapping
 //!   guest addresses to blocks, the register file of
-//!   [`IntVariable`](llvmkit_ir::IntVariable)s, the cursor. Nothing in the
+//!   [`IntVariable`]s, the cursor. Nothing in the
 //!   struct borrows anything.
 //! - **Cycle C (owned modules).** The struct *owns* its
-//!   [`Module`](llvmkit_ir::Module). Under `Module::with_new` the module was a
+//!   [`Module`]. Under `Module::with_new` the module was a
 //!   local of a closure's frame, so a lifter could only ever be a closure body
 //!   — never a value a host calls back into.
 //! - **Cycle D (the cursor model).** [`SsaState`] holds the Braun bookkeeping
 //!   and lives in a struct field; the working
-//!   [`SsaBuilder`](llvmkit_ir::SsaBuilder) is minted inside `step`, used, and
+//!   [`SsaBuilder`] is minted inside `step`, used, and
 //!   dropped before `step` returns. Because the builder no longer changes type
 //!   on `switch_to_block`, `step` can be an ordinary `&mut self` method: there
 //!   is no half-built value to park in an `Option` and take back out.
