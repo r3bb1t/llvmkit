@@ -31,6 +31,7 @@ use core::iter::FusedIterator;
 use core::num::NonZeroUsize;
 
 use super::argument::Argument;
+use super::attributes::{AttrIndex, AttrKind};
 use super::basic_block::BasicBlockData;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
 use super::constant::{Constant, ConstantData};
@@ -41,7 +42,9 @@ use super::derived_types::{
 };
 use super::error::{InvalidValueNameReason, IrError, IrResult, TypeKindLabel, ValueCategoryLabel};
 use super::function::FunctionData;
-use super::instruction::{Instruction, InstructionData, InstructionView, state::Attached};
+use super::instruction::{
+    Instruction, InstructionData, InstructionKindData, InstructionView, state::Attached,
+};
 use super::module::{Module, ModuleBrand, ModuleId, ModuleRef, ModuleView, Unverified};
 use super::struct_body_state::StructBodyDyn;
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
@@ -738,6 +741,26 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// `ValueSymbolTable` has returned the final unique name.
     pub(super) fn set_name_internal(self, name: Option<String>) {
         *self.data().name.borrow_mut() = name;
+    }
+
+    /// `Value::isSwiftError` (`llvm/lib/IR/Value.cpp`).
+    pub(super) fn is_swift_error(self) -> bool {
+        match &self.data().kind {
+            ValueKindData::Argument { parent_fn, slot } => {
+                let ValueKindData::Function(function) = &self.module.value_data(*parent_fn).kind
+                else {
+                    unreachable!("argument parent is a function");
+                };
+                function
+                    .attributes
+                    .borrow()
+                    .has_kind(AttrIndex::Param(*slot), AttrKind::SwiftError)
+            }
+            ValueKindData::Instruction(instruction) => {
+                matches!(&instruction.kind, InstructionKindData::Alloca(alloca) if alloca.flags.is_swifterror())
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn local_parent_function_id(self) -> Option<ValueSlot> {

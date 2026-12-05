@@ -79,6 +79,7 @@ fn typestate_compile_fail() {
     // the Open phi those fixtures needed, so the load-bearing guarantee is now
     // that the builder itself cannot be named.
     t.compile_fail("tests/compile_fail/raw_phi_builder_is_unnameable.rs");
+    t.compile_fail("tests/compile_fail/global_id_cannot_be_a_phi_result.rs");
     t.compile_fail("tests/compile_fail/retained_open_switch_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_indirectbr_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_landingpad_cannot_add_after_finish.rs");

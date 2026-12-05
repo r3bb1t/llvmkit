@@ -82,6 +82,8 @@ runtime module tag. See [the ownership and capability model](docs/type-safety-vs
 | Build typed vectors and arrays | `cargo +1.96.0 run -p llvmkit-ir --example typed_vector_array` |
 | Write a pass and query alias analysis | `cargo +1.96.0 run -p llvmkit-ir --example authored_pass` |
 | Query a function and its callees for global memory effects | `cargo +1.96.0 run -p llvmkit-asmparser --example global_memory_effects` |
+| Spill an invoke result and update a successor PHI | `cargo +1.96.0 run -p llvmkit --example spill_invoke_result` |
+| Clone a loop and remap its PHIs and debug values | `cargo +1.96.0 run -p llvmkit --example clone_loop_region` |
 
 For the Rust struct schema API, see the [IrStruct guide](docs/ir-struct-derive.md).
 For users coming from inkwell, see the [migration guide](docs/inkwell-migration.md).

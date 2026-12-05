@@ -1,0 +1,1061 @@
+//! Project and validate a CFG edit before allocating or changing IR.
+
+use core::cell::{Cell, RefCell};
+use core::marker::PhantomData;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::cfg::{FunctionCfg, instruction_successor_ids};
+use crate::dominators::{BlockDominance, compute_block_dominance, edge_dominates};
+use crate::function::BlockPlacement;
+use crate::instr_types::{BranchInstData, BranchKind, SwitchInstData};
+use crate::instruction::{InstructionKindData, copy_debug_location, push_instruction, state};
+use crate::phi_check::check_phi_operand_kind;
+use crate::support::cfg_update::CfgUpdate;
+use crate::r#type::TypeSlotAccess;
+use crate::value::{ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
+use crate::{
+    BasicBlock, BlockError, BlockId, Branded, Capability, ConstantIntValue, Dyn, FunctionView,
+    Instruction, InstructionView, IntDyn, IntValueId, IrError, IrResult, MetadataAttachmentKind,
+    Module, ModuleBrand, TerminatorKind, Unverified, ValueId, ViewIn,
+};
+
+/// A block reserved by a particular CFG plan.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlannedBlock<B: ModuleBrand> {
+    plan: u64,
+    position: usize,
+    brand: PhantomData<fn(B) -> B>,
+}
+
+/// A successor in a CFG plan.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub enum CfgTarget<B: ModuleBrand> {
+    /// An existing block of the function.
+    Existing(BlockId<Dyn, B>),
+    /// A block reserved by this plan.
+    Planned(PlannedBlock<B>),
+}
+
+/// Placement of a new block relative to the function's existing layout.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub enum CfgBlockPlacement<B: ModuleBrand> {
+    /// Append to the function.
+    End,
+    /// Insert before a non-entry block of the function.
+    Before(BlockId<Dyn, B>),
+    /// Insert after a block of the function.
+    After(BlockId<Dyn, B>),
+}
+
+/// A planned successor occurrence and the values it carries to the
+/// destination's existing PHIs, in PHI order.
+#[derive(Branded)]
+#[branded(Debug)]
+pub struct CfgEdgeTarget<B: ModuleBrand> {
+    target: CfgTarget<B>,
+    incoming: Vec<ValueId<B>>,
+}
+
+impl<B: ModuleBrand> CfgEdgeTarget<B> {
+    /// Describe an edge. A new block has no PHIs, so its incoming list is empty.
+    pub fn new(target: CfgTarget<B>, incoming: Vec<ValueId<B>>) -> Self {
+        Self { target, incoming }
+    }
+}
+
+/// A case of a planned switch.
+#[derive(Branded)]
+#[branded(Debug)]
+pub struct CfgSwitchCase<B: ModuleBrand> {
+    value: ValueId<B>,
+    destination: CfgEdgeTarget<B>,
+}
+
+impl<B: ModuleBrand> CfgSwitchCase<B> {
+    /// Describe a case. Its value must be an integer constant of the condition's type.
+    pub fn new<C: Capability>(
+        value: ConstantIntValue<'_, IntDyn, B, C>,
+        destination: CfgEdgeTarget<B>,
+    ) -> Self {
+        Self {
+            value: value.as_erased().id(),
+            destination,
+        }
+    }
+}
+
+/// A complete terminator to install through the checked CFG plan.
+pub enum CfgTerminator<B: ModuleBrand> {
+    /// An unconditional branch.
+    Branch(CfgEdgeTarget<B>),
+    /// A conditional branch with a scalar `i1` condition.
+    Conditional {
+        /// The branch condition.
+        condition: IntValueId<bool, B>,
+        /// Destination when true.
+        then_target: CfgEdgeTarget<B>,
+        /// Destination when false.
+        else_target: CfgEdgeTarget<B>,
+    },
+    /// A switch on a scalar integer with dynamically checked width.
+    Switch {
+        /// The switch condition.
+        condition: IntValueId<IntDyn, B>,
+        /// Destination for values outside the cases.
+        default: CfgEdgeTarget<B>,
+        /// Cases in instruction order.
+        cases: Vec<CfgSwitchCase<B>>,
+    },
+}
+
+struct BlockDeclaration<B: ModuleBrand> {
+    name: String,
+    placement: CfgBlockPlacement<B>,
+    terminator: Option<CfgTerminator<B>>,
+}
+
+struct TerminatorReplacement<B: ModuleBrand> {
+    expected: ValueId<B>,
+    parent: Option<BlockId<Dyn, B>>,
+    successors: Vec<ValueSlot>,
+    terminator: CfgTerminator<B>,
+}
+
+/// An owned description of a set of block additions and terminator changes.
+/// A plan is consumed by [`FnReshape::apply_cfg_edit`](crate::FnReshape::apply_cfg_edit).
+pub struct CfgEditPlan<B: ModuleBrand> {
+    identity: u64,
+    blocks: Vec<BlockDeclaration<B>>,
+    replacements: Vec<TerminatorReplacement<B>>,
+    removals: Vec<BlockId<Dyn, B>>,
+}
+
+impl<B: ModuleBrand> Default for CfgEditPlan<B> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<B: ModuleBrand> CfgEditPlan<B> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.replacements.is_empty() && self.removals.is_empty()
+    }
+
+    /// Start a fresh edit.
+    pub fn new() -> Self {
+        static NEXT_PLAN: AtomicU64 = AtomicU64::new(0);
+        let identity = NEXT_PLAN
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("CFG plan identifiers exhausted");
+        Self {
+            identity,
+            blocks: Vec::new(),
+            replacements: Vec::new(),
+            removals: Vec::new(),
+        }
+    }
+
+    /// Reserve a block's identity before describing edges, including cycles.
+    pub fn reserve_block(
+        &mut self,
+        placement: CfgBlockPlacement<B>,
+        name: impl Into<String>,
+    ) -> PlannedBlock<B> {
+        let block = PlannedBlock {
+            plan: self.identity,
+            position: self.blocks.len(),
+            brand: PhantomData,
+        };
+        self.blocks.push(BlockDeclaration {
+            name: name.into(),
+            placement,
+            terminator: None,
+        });
+        block
+    }
+
+    /// Provide the terminator for a reserved block.
+    pub fn terminate_block(
+        &mut self,
+        block: PlannedBlock<B>,
+        terminator: CfgTerminator<B>,
+    ) -> IrResult<()> {
+        if block.plan != self.identity {
+            return Err(CfgPlanError::ForeignPlannedBlock.into());
+        }
+        let declaration = &mut self.blocks[block.position];
+        if declaration.terminator.is_some() {
+            return Err(CfgPlanError::RepeatedTerminator.into());
+        }
+        declaration.terminator = Some(terminator);
+        Ok(())
+    }
+
+    /// Replace the observed branch or switch. Application rejects a terminator
+    /// which has moved or whose successor occurrences have changed.
+    pub fn replace_terminator<C: Capability>(
+        &mut self,
+        expected: &InstructionView<'_, B, C>,
+        terminator: CfgTerminator<B>,
+    ) {
+        self.replacements.push(TerminatorReplacement {
+            expected: expected.to_erased().id(),
+            parent: expected.parent(),
+            successors: instruction_successor_ids(expected),
+            terminator,
+        });
+    }
+
+    /// Remove a block with no incoming edge from a retained block and no
+    /// surviving references. The entry block and EH pads are ineligible.
+    pub fn remove_dead_block(&mut self, block: BlockId<Dyn, B>) {
+        self.removals.push(block);
+    }
+}
+
+/// The block identities created by applying a CFG edit.
+pub struct CfgEditResult<B: ModuleBrand> {
+    identity: u64,
+    blocks: Vec<BlockId<Dyn, B>>,
+}
+
+impl<B: ModuleBrand> CfgEditResult<B> {
+    /// Get the block created for this reservation, if it belongs to this edit.
+    pub fn block(&self, planned: PlannedBlock<B>) -> Option<BlockId<Dyn, B>> {
+        (planned.plan == self.identity).then(|| self.blocks[planned.position])
+    }
+}
+
+/// A CFG plan that failed validation before editing the function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum CfgPlanError {
+    /// A block is modified or used as an insertion anchor after it was scheduled for removal.
+    #[error("CFG plan edits or refers to a block scheduled for removal")]
+    RemovedBlock,
+    /// A retained edge, value, or metadata node still references a removed block or instruction.
+    #[error("CFG plan cannot remove a block with a surviving reference")]
+    LiveBlockReference,
+    /// A block's EH or debug information requires a specialized deletion.
+    #[error("removing this block requires EH or debug record repair")]
+    UnsupportedBlockRemoval,
+    /// The block belongs to another plan.
+    #[error("block reservation belongs to another CFG plan")]
+    ForeignPlannedBlock,
+    /// A reservation is missing its terminator.
+    #[error("planned block has no terminator")]
+    UnterminatedBlock,
+    /// Two edits try to install a terminator in the same block.
+    #[error("multiple terminators specified for the same block")]
+    RepeatedTerminator,
+    /// The expected instruction moved or its successor list changed.
+    #[error("expected terminator or its successor occurrences changed")]
+    StaleTerminator,
+    /// Only ordinary branch and switch terminators can be replaced.
+    #[error("CFG plan can replace only an ordinary branch or switch")]
+    UnsupportedTerminator,
+    /// The existing terminator has attachments other than a debug location.
+    #[error("existing terminator has attachments that require metadata remapping")]
+    TerminatorMetadata,
+    /// The plan targets, removes, or would place a block before the entry.
+    #[error("CFG plan must preserve the predecessor-free entry block")]
+    EntryBlock,
+    /// An ordinary branch or switch cannot transfer control to an EH pad.
+    #[error("an ordinary edge cannot enter an exception handling pad")]
+    ExceptionHandlingTarget,
+    /// A switch condition and case value have different integer types.
+    #[error("switch case type differs from its condition type")]
+    SwitchCaseType,
+    /// Two cases have the same constant value.
+    #[error("switch case value is repeated")]
+    RepeatedSwitchCase,
+    /// Parallel edges from a source disagree about a PHI incoming.
+    #[error("parallel edges carry different values to the same phi")]
+    InconsistentIncoming,
+    /// A PHI would lose its last incoming.
+    #[error("CFG plan would leave an existing phi without incoming values")]
+    EmptyPhi,
+    /// An existing or newly introduced use lacks a dominating definition.
+    #[error("a value does not dominate its use in the planned CFG")]
+    UseNotDominated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Block {
+    Existing(ValueSlot),
+    Planned(usize),
+}
+
+enum Terminator {
+    Branch(Block),
+    Conditional {
+        condition: ValueSlot,
+        then_target: Block,
+        else_target: Block,
+    },
+    Switch {
+        condition: ValueSlot,
+        default: Block,
+        cases: Vec<SwitchCase>,
+    },
+}
+
+struct SwitchCase {
+    value: ValueSlot,
+    destination: Block,
+}
+
+enum BlockEntry {
+    Ordinary(Vec<ValueSlot>),
+    ExceptionPad,
+}
+
+struct RewrittenPhi {
+    instruction: ValueSlot,
+    incoming: Vec<(ValueSlot, Block)>,
+}
+
+struct Projection {
+    successors: HashMap<Block, Vec<Block>>,
+    predecessors: HashMap<Block, Vec<Block>>,
+    terminators: HashMap<Block, Terminator>,
+    phi_incoming: HashMap<ValueSlot, Vec<(ValueSlot, Block)>>,
+    entries: HashMap<Block, BlockEntry>,
+}
+
+impl Projection {
+    fn edge<'m, B: ModuleBrand>(
+        &mut self,
+        validation: &Validation<'m, B>,
+        source: Block,
+        destination: CfgEdgeTarget<B>,
+    ) -> IrResult<Block> {
+        let target = match destination.target {
+            CfgTarget::Existing(block) => Block::Existing(validation.block(block)?),
+            CfgTarget::Planned(block) => {
+                if block.plan != validation.identity {
+                    return Err(CfgPlanError::ForeignPlannedBlock.into());
+                }
+                Block::Planned(block.position)
+            }
+        };
+        if target == validation.entry {
+            return Err(CfgPlanError::EntryBlock.into());
+        }
+        if let Block::Existing(slot) = target
+            && validation.removed.contains(&slot)
+        {
+            return Err(CfgPlanError::RemovedBlock.into());
+        }
+        let phis = match self.entries.get(&target) {
+            Some(BlockEntry::ExceptionPad) => {
+                return Err(CfgPlanError::ExceptionHandlingTarget.into());
+            }
+            Some(BlockEntry::Ordinary(phis)) => phis.as_slice(),
+            None => &[],
+        };
+        if phis.len() != destination.incoming.len() {
+            return Err(IrError::PhiArgArityMismatch {
+                expected: phis.len(),
+                got: destination.incoming.len(),
+            });
+        }
+        for (&phi, incoming) in phis.iter().zip(destination.incoming) {
+            let value = validation.value(incoming)?;
+            let module = validation.module.capability_ref();
+            let expected = module.value_data(phi).ty;
+            let actual = module.value_data(value).ty;
+            if expected != actual {
+                return Err(IrError::TypeIdentityMismatch {
+                    expected: crate::Type::new(expected, module).rendered(),
+                    got: crate::Type::new(actual, module).rendered(),
+                });
+            }
+            let entries = self.phi_incoming.entry(phi).or_default();
+            if entries
+                .iter()
+                .any(|&(old, predecessor)| predecessor == source && old != value)
+            {
+                return Err(CfgPlanError::InconsistentIncoming.into());
+            }
+            entries.push((value, source));
+        }
+        self.successors.entry(source).or_default().push(target);
+        self.predecessors.entry(target).or_default().push(source);
+        Ok(target)
+    }
+
+    fn terminate<B: ModuleBrand>(
+        &mut self,
+        validation: &Validation<'_, B>,
+        source: Block,
+        plan: CfgTerminator<B>,
+    ) -> IrResult<()> {
+        let module = validation.module.capability_ref();
+        let terminator = match plan {
+            CfgTerminator::Branch(destination) => {
+                Terminator::Branch(self.edge(validation, source, destination)?)
+            }
+            CfgTerminator::Conditional {
+                condition,
+                then_target,
+                else_target,
+            } => {
+                let condition = condition
+                    .resolve_in(module)
+                    .ok_or(IrError::ForeignValueId)?;
+                Terminator::Conditional {
+                    condition: validation.value(condition.as_erased().id())?,
+                    then_target: self.edge(validation, source, then_target)?,
+                    else_target: self.edge(validation, source, else_target)?,
+                }
+            }
+            CfgTerminator::Switch {
+                condition,
+                default,
+                cases,
+            } => {
+                let condition = condition
+                    .resolve_in(module)
+                    .ok_or(IrError::ForeignValueId)?;
+                let value = validation.value(condition.as_erased().id())?;
+                let default = self.edge(validation, source, default)?;
+                let mut seen = HashSet::new();
+                let mut resolved_cases = Vec::with_capacity(cases.len());
+                for case in cases {
+                    let case_value = case.value.slot_in(module.id())?;
+                    if module.value_data(value).ty != module.value_data(case_value).ty {
+                        return Err(CfgPlanError::SwitchCaseType.into());
+                    }
+                    if !seen.insert(case_value) {
+                        return Err(CfgPlanError::RepeatedSwitchCase.into());
+                    }
+                    resolved_cases.push(SwitchCase {
+                        value: case_value,
+                        destination: self.edge(validation, source, case.destination)?,
+                    });
+                }
+                Terminator::Switch {
+                    condition: value,
+                    default,
+                    cases: resolved_cases,
+                }
+            }
+        };
+        self.terminators.insert(source, terminator);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Definition {
+    block: Block,
+    order: usize,
+    invoke_normal: Option<Block>,
+}
+
+enum UseSite {
+    Instruction { block: Block, order: usize },
+    Incoming { predecessor: Block, target: Block },
+}
+
+struct Validation<'m, B: ModuleBrand> {
+    module: &'m Module<B, Unverified>,
+    function: FunctionView<'m, B>,
+    cfg: FunctionCfg<'m, B>,
+    identity: u64,
+    entry: Block,
+    removed: HashSet<ValueSlot>,
+}
+
+impl<B: ModuleBrand> Validation<'_, B> {
+    fn block(&self, id: BlockId<Dyn, B>) -> IrResult<ValueSlot> {
+        if !self.cfg.contains_block(id)? {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        id.slot_in(self.module.id())
+    }
+
+    fn value(&self, id: ValueId<B>) -> IrResult<ValueSlot> {
+        let module = self.module.capability_ref();
+        let value = id.resolve_in(module).ok_or(IrError::ForeignValueId)?;
+        let slot = value.slot_trusting_same_module();
+        check_phi_operand_kind(module, slot)?;
+        let function = self.function.as_function().slot_trusting_same_module();
+        if value
+            .local_parent_function_id()
+            .is_some_and(|parent| parent != function)
+        {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        if let ValueKindData::Instruction(instruction) = &module.value_data(slot).kind
+            && instruction.parent.get().is_none()
+        {
+            return Err(IrError::InstructionHasNoParent);
+        }
+        Ok(slot)
+    }
+}
+
+fn check_use(
+    dominance: &BlockDominance<Block>,
+    predecessors: &HashMap<Block, Vec<Block>>,
+    definition: Definition,
+    site: UseSite,
+) -> IrResult<()> {
+    let use_block = match site {
+        UseSite::Instruction { block, .. } => block,
+        UseSite::Incoming { predecessor, .. } => predecessor,
+    };
+    if !dominance.reachable.contains(&use_block) {
+        return Ok(());
+    }
+    if !dominance.reachable.contains(&definition.block) {
+        return Err(CfgPlanError::UseNotDominated.into());
+    }
+    let dominates = if let Some(normal) = definition.invoke_normal {
+        // DominatorTree::dominates(Value, Use) and its BasicBlockEdge overload
+        // (Dominators.cpp). The normal edge defines the invoke result.
+        matches!(site, UseSite::Incoming { predecessor, target } if predecessor == definition.block && target == normal)
+            || edge_dominates(
+                definition.block,
+                normal,
+                use_block,
+                predecessors.get(&normal).map_or(&[], Vec::as_slice),
+                |definition, use_block| dominance.dominates(definition, use_block),
+            )
+    } else if definition.block != use_block {
+        dominance.dominates(definition.block, use_block)
+    } else {
+        match site {
+            UseSite::Instruction { order, .. } => definition.order < order,
+            UseSite::Incoming { .. } => true,
+        }
+    };
+    if dominates {
+        Ok(())
+    } else {
+        Err(CfgPlanError::UseNotDominated.into())
+    }
+}
+
+struct ValidatedBlock {
+    name: String,
+    placement: BlockPlacement,
+}
+
+struct ValidatedEdit {
+    identity: u64,
+    blocks: Vec<ValidatedBlock>,
+    terminators: Vec<(Block, Terminator)>,
+    phis: Vec<RewrittenPhi>,
+    removals: Vec<ValueSlot>,
+}
+
+impl<B: ModuleBrand> CfgEditPlan<B> {
+    fn validate(self, validation: &Validation<'_, B>) -> IrResult<ValidatedEdit> {
+        let module = validation.module.capability_ref();
+        let function = validation.function;
+        let cfg = &validation.cfg;
+        let mut projection = Projection {
+            successors: HashMap::new(),
+            predecessors: HashMap::new(),
+            terminators: HashMap::new(),
+            phi_incoming: HashMap::new(),
+            entries: HashMap::new(),
+        };
+        let mut replacements = HashMap::new();
+        for replacement in self.replacements {
+            let value = replacement
+                .expected
+                .resolve_in(module)
+                .ok_or(IrError::ForeignValueId)?;
+            let instruction =
+                InstructionView::try_from(value).map_err(|_| CfgPlanError::StaleTerminator)?;
+            let parent = instruction.parent().ok_or(CfgPlanError::StaleTerminator)?;
+            if replacement.parent != Some(parent)
+                || replacement.successors != instruction_successor_ids(&instruction)
+            {
+                return Err(CfgPlanError::StaleTerminator.into());
+            }
+            let block = validation.block(parent)?;
+            if validation.removed.contains(&block) {
+                return Err(CfgPlanError::RemovedBlock.into());
+            }
+            let block_handle = validation
+                .module
+                .view(parent)
+                .to_block::<crate::Terminated>();
+            if block_handle
+                .terminator()
+                .is_none_or(|current| current.to_erased().id() != replacement.expected)
+            {
+                return Err(CfgPlanError::StaleTerminator.into());
+            }
+            if !matches!(
+                instruction.terminator_kind(),
+                Some(TerminatorKind::Br(_) | TerminatorKind::Switch(_))
+            ) {
+                return Err(CfgPlanError::UnsupportedTerminator.into());
+            }
+            if instruction
+                .metadata()
+                .iter()
+                .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
+            {
+                return Err(CfgPlanError::TerminatorMetadata.into());
+            }
+            if replacements.insert(block, replacement.terminator).is_some() {
+                return Err(CfgPlanError::RepeatedTerminator.into());
+            }
+        }
+
+        let mut blocks = Vec::new();
+        let mut definitions = HashMap::new();
+        let mut removed_values = HashSet::new();
+        let mut removals = Vec::new();
+        for block in function.basic_blocks() {
+            let raw = block.as_basic_block().slot_trusting_same_module();
+            if validation.removed.contains(&raw) {
+                let context = validation.module.core_ref().context();
+                if context
+                    .value_data(raw)
+                    .use_list
+                    .borrow()
+                    .iter()
+                    .any(|edge| !matches!(edge, ValueUse::Instruction(_)))
+                {
+                    return Err(CfgPlanError::LiveBlockReference.into());
+                }
+                for instruction in block.instructions() {
+                    let slot = instruction.slot_trusting_same_module();
+                    let data = context.value_data(slot);
+                    let ValueKindData::Instruction(instruction) = &data.kind else {
+                        unreachable!("instructions in a function block");
+                    };
+                    if matches!(
+                        instruction.kind,
+                        InstructionKindData::LandingPad(_)
+                            | InstructionKindData::CatchPad(_)
+                            | InstructionKindData::CleanupPad(_)
+                            | InstructionKindData::CatchSwitch(_)
+                            | InstructionKindData::CatchReturn(_)
+                            | InstructionKindData::CleanupReturn(_)
+                            | InstructionKindData::Resume(_)
+                    ) || !instruction.debug_records.borrow().is_empty()
+                    {
+                        return Err(CfgPlanError::UnsupportedBlockRemoval.into());
+                    }
+                    if data
+                        .use_list
+                        .borrow()
+                        .iter()
+                        .any(|edge| !matches!(edge, ValueUse::Instruction(_)))
+                    {
+                        return Err(CfgPlanError::LiveBlockReference.into());
+                    }
+                    removed_values.insert(slot);
+                }
+                removals.push(raw);
+                continue;
+            }
+            let from = Block::Existing(raw);
+            blocks.push(from);
+            if !replacements.contains_key(&raw) {
+                for &successor in cfg.successor_slots(raw) {
+                    if validation.removed.contains(&successor) {
+                        return Err(CfgPlanError::LiveBlockReference.into());
+                    }
+                    let target = Block::Existing(successor);
+                    projection.successors.entry(from).or_default().push(target);
+                    projection
+                        .predecessors
+                        .entry(target)
+                        .or_default()
+                        .push(from);
+                }
+            }
+            let mut entry = BlockEntry::Ordinary(Vec::new());
+            for (order, instruction) in block.instructions().enumerate() {
+                let slot = instruction.slot_trusting_same_module();
+                let ValueKindData::Instruction(data) = &module.value_data(slot).kind else {
+                    unreachable!("instructions in a function block");
+                };
+                let invoke_normal = match &data.kind {
+                    InstructionKindData::Invoke(invoke) => {
+                        Some(Block::Existing(invoke.normal_dest.get()))
+                    }
+                    _ => None,
+                };
+                definitions.insert(
+                    slot,
+                    Definition {
+                        block: from,
+                        order,
+                        invoke_normal,
+                    },
+                );
+                match &data.kind {
+                    InstructionKindData::Phi(phi) => {
+                        if let BlockEntry::Ordinary(phis) = &mut entry {
+                            phis.push(slot);
+                        }
+                        projection.phi_incoming.insert(
+                            slot,
+                            phi.incoming
+                                .borrow()
+                                .iter()
+                                .filter(|(_, predecessor)| {
+                                    !replacements.contains_key(predecessor)
+                                        && !validation.removed.contains(predecessor)
+                                })
+                                .map(|(value, predecessor)| {
+                                    (value.get(), Block::Existing(*predecessor))
+                                })
+                                .collect(),
+                        );
+                    }
+                    InstructionKindData::LandingPad(_)
+                    | InstructionKindData::CatchPad(_)
+                    | InstructionKindData::CleanupPad(_)
+                    | InstructionKindData::CatchSwitch(_) => {
+                        entry = BlockEntry::ExceptionPad;
+                    }
+                    _ => {}
+                }
+            }
+            projection.entries.insert(from, entry);
+        }
+
+        let mut declarations = Vec::with_capacity(self.blocks.len());
+        for (index, declaration) in self.blocks.into_iter().enumerate() {
+            let source = Block::Planned(index);
+            blocks.push(source);
+            let placement = match declaration.placement {
+                CfgBlockPlacement::End => BlockPlacement::End,
+                CfgBlockPlacement::Before(anchor) => {
+                    let anchor = validation.block(anchor)?;
+                    if validation.removed.contains(&anchor) {
+                        return Err(CfgPlanError::RemovedBlock.into());
+                    }
+                    if Block::Existing(anchor) == validation.entry {
+                        return Err(CfgPlanError::EntryBlock.into());
+                    }
+                    BlockPlacement::Before(anchor)
+                }
+                CfgBlockPlacement::After(anchor) => {
+                    let anchor = validation.block(anchor)?;
+                    if validation.removed.contains(&anchor) {
+                        return Err(CfgPlanError::RemovedBlock.into());
+                    }
+                    BlockPlacement::After(anchor)
+                }
+            };
+            declarations.push(ValidatedBlock {
+                name: declaration.name,
+                placement,
+            });
+            projection.terminate(
+                validation,
+                source,
+                declaration
+                    .terminator
+                    .ok_or(CfgPlanError::UnterminatedBlock)?,
+            )?;
+        }
+        // Walk in layout order so rejection and PHI entry ordering are stable.
+        for &source in &blocks {
+            if let Block::Existing(raw) = source
+                && let Some(replacement) = replacements.remove(&raw)
+            {
+                projection.terminate(validation, source, replacement)?;
+            }
+        }
+        let dominance = compute_block_dominance(
+            &blocks,
+            |block| projection.successors.get(&block).map_or(&[], Vec::as_slice),
+            |block| {
+                projection
+                    .predecessors
+                    .get(&block)
+                    .map_or(&[], Vec::as_slice)
+            },
+        );
+        let check = |value, site| {
+            if removed_values.contains(&value) {
+                return Err(CfgPlanError::LiveBlockReference.into());
+            }
+            if let Some(&definition) = definitions.get(&value) {
+                check_use(&dominance, &projection.predecessors, definition, site)?;
+            }
+            Ok::<_, IrError>(())
+        };
+        let mut phis = Vec::new();
+        for block in function.basic_blocks() {
+            let raw = block.as_basic_block().slot_trusting_same_module();
+            if validation.removed.contains(&raw) {
+                continue;
+            }
+            let from = Block::Existing(raw);
+            for (order, instruction) in block.instructions().enumerate() {
+                let slot = instruction.slot_trusting_same_module();
+                let ValueKindData::Instruction(data) = &module.value_data(slot).kind else {
+                    unreachable!("instructions in a function block");
+                };
+                if let InstructionKindData::Phi(phi) = &data.kind {
+                    let incoming = projection
+                        .phi_incoming
+                        .remove(&slot)
+                        .expect("projected PHI");
+                    let existing = phi.incoming.borrow();
+                    if incoming.is_empty() && !existing.is_empty() {
+                        return Err(CfgPlanError::EmptyPhi.into());
+                    }
+                    for &(value, predecessor) in &incoming {
+                        check(
+                            value,
+                            UseSite::Incoming {
+                                predecessor,
+                                target: from,
+                            },
+                        )?;
+                    }
+                    if !incoming.iter().copied().eq(existing
+                        .iter()
+                        .map(|(value, block)| (value.get(), Block::Existing(*block))))
+                    {
+                        phis.push(RewrittenPhi {
+                            instruction: slot,
+                            incoming,
+                        });
+                    }
+                } else if instruction.is_terminator() && projection.terminators.contains_key(&from)
+                {
+                    if let Some(condition) = projection.terminators[&from].condition() {
+                        check(condition, UseSite::Instruction { block: from, order })?;
+                    }
+                } else {
+                    for value in data.kind.operand_ids() {
+                        check(value, UseSite::Instruction { block: from, order })?;
+                    }
+                }
+            }
+        }
+        for index in 0..declarations.len() {
+            let source = Block::Planned(index);
+            if let Some(condition) = projection.terminators[&source].condition() {
+                check(
+                    condition,
+                    UseSite::Instruction {
+                        block: source,
+                        order: 0,
+                    },
+                )?;
+            }
+        }
+        let terminators = blocks
+            .into_iter()
+            .filter_map(|block| {
+                projection
+                    .terminators
+                    .remove(&block)
+                    .map(|terminator| (block, terminator))
+            })
+            .collect();
+        Ok(ValidatedEdit {
+            identity: self.identity,
+            blocks: declarations,
+            terminators,
+            phis,
+            removals,
+        })
+    }
+}
+
+impl Terminator {
+    fn condition(&self) -> Option<ValueSlot> {
+        match *self {
+            Self::Branch(_) => None,
+            Self::Conditional { condition, .. } | Self::Switch { condition, .. } => Some(condition),
+        }
+    }
+
+    fn lower(self, resolve: impl Fn(Block) -> ValueSlot) -> InstructionKindData {
+        match self {
+            Self::Branch(target) => InstructionKindData::Br(BranchInstData {
+                kind: RefCell::new(BranchKind::Unconditional(resolve(target))),
+            }),
+            Self::Conditional {
+                condition,
+                then_target,
+                else_target,
+            } => InstructionKindData::Br(BranchInstData {
+                kind: RefCell::new(BranchKind::Conditional {
+                    cond: Cell::new(condition),
+                    then_bb: resolve(then_target),
+                    else_bb: resolve(else_target),
+                }),
+            }),
+            Self::Switch {
+                condition,
+                default,
+                cases,
+            } => {
+                let payload = SwitchInstData::new(condition, resolve(default));
+                *payload.cases.borrow_mut() = cases
+                    .into_iter()
+                    .map(|case| (Cell::new(case.value), resolve(case.destination)))
+                    .collect();
+                InstructionKindData::Switch(payload)
+            }
+        }
+    }
+}
+
+pub(super) fn apply<B: ModuleBrand>(
+    module: &Module<B, Unverified>,
+    function: FunctionView<'_, B>,
+    plan: CfgEditPlan<B>,
+    updates: &mut Vec<CfgUpdate<B>>,
+) -> IrResult<CfgEditResult<B>> {
+    if plan.is_empty() {
+        return Ok(CfgEditResult {
+            identity: plan.identity,
+            blocks: Vec::new(),
+        });
+    }
+    let function = module.view(function.id());
+    let entry = function
+        .entry_block()
+        .ok_or(BlockError::BlockNotInFunction)?;
+    let mut validation = Validation {
+        module,
+        function: FunctionView::new(function),
+        cfg: FunctionCfg::new(function),
+        entry: Block::Existing(entry.slot_trusting_same_module()),
+        identity: plan.identity,
+        removed: HashSet::new(),
+    };
+    for &block in &plan.removals {
+        let slot = validation.block(block)?;
+        if Block::Existing(slot) == validation.entry {
+            return Err(CfgPlanError::EntryBlock.into());
+        }
+        validation.removed.insert(slot);
+    }
+    let plan = plan.validate(&validation)?;
+
+    // Nothing below can reject caller input. Allocate all block identities
+    // before installing the terminators so that cycles need no placeholders.
+    let mut created = Vec::with_capacity(plan.blocks.len());
+    let mut after = HashMap::new();
+    for declaration in plan.blocks {
+        let insertion = match declaration.placement {
+            BlockPlacement::After(anchor) => {
+                BlockPlacement::After(*after.get(&anchor).unwrap_or(&anchor))
+            }
+            placement => placement,
+        };
+        let block = function.insert_basic_block_unchecked(insertion, declaration.name);
+        if let BlockPlacement::After(anchor) = declaration.placement {
+            after.insert(anchor, block.slot_trusting_same_module());
+        }
+        created.push(block);
+    }
+    let resolve = |block| match block {
+        Block::Existing(raw) => raw,
+        Block::Planned(index) => created[index].slot_trusting_same_module(),
+    };
+    let module_ref = module.capability_ref();
+    let label = module.label_type().as_type().slot_trusting_same_module();
+    let void = module.void_type().as_type().slot_trusting_same_module();
+    let context = module.core_ref().context();
+    for (source, terminator) in plan.terminators {
+        let source = resolve(source);
+        let block =
+            BasicBlock::<Dyn, crate::Unterminated, B>::from_parts(source, module_ref, label);
+        let previous = block.terminator();
+        let kind = terminator.lower(resolve);
+        let old_successors = previous
+            .as_ref()
+            .map(instruction_successor_ids)
+            .unwrap_or_default();
+        let new_successors = crate::cfg::kind_successor_ids(&kind);
+        let replacement = push_instruction(module.core_ref(), void, Some(source), kind, None);
+        block.append_instruction(replacement);
+        if let Some(previous) = previous {
+            let old = previous.slot_trusting_same_module();
+            copy_debug_location(module.core_ref(), old, replacement);
+            Instruction::<state::Attached, B>::from_parts(old, module_ref)
+                .erase_from_parent_in(module);
+        }
+        let id = |slot| BlockId::from_raw(module.id(), slot);
+        let mut unmatched = new_successors;
+        for target in old_successors {
+            if let Some(index) = unmatched.iter().position(|&candidate| candidate == target) {
+                unmatched.remove(index);
+            } else {
+                updates.push(CfgUpdate::delete(id(source), id(target)));
+            }
+        }
+        for target in unmatched {
+            updates.push(CfgUpdate::insert(id(source), id(target)));
+        }
+    }
+    for phi in plan.phis {
+        let ValueKindData::Instruction(data) = &context.value_data(phi.instruction).kind else {
+            unreachable!("validated phi instruction");
+        };
+        let InstructionKindData::Phi(data) = &data.kind else {
+            unreachable!("validated phi payload");
+        };
+        let use_edge = ValueUse::Instruction(phi.instruction);
+        let incoming: Vec<_> = phi
+            .incoming
+            .into_iter()
+            .map(|(value, predecessor)| (Cell::new(value), resolve(predecessor)))
+            .collect();
+        let mut existing = data.incoming.borrow_mut();
+        // PHI predecessor labels are not use edges. Keep the existing use
+        // list positions when a value merely changes predecessor.
+        let mut unmatched: Vec<_> = incoming.iter().map(|(value, _)| value.get()).collect();
+        for (value, _) in existing.iter() {
+            if let Some(index) = unmatched
+                .iter()
+                .position(|&candidate| candidate == value.get())
+            {
+                unmatched.remove(index);
+            } else {
+                context.remove_use(value.get(), use_edge);
+            }
+        }
+        for value in unmatched {
+            context.add_use(value, use_edge);
+        }
+        *existing = incoming;
+    }
+    for slot in plan.removals {
+        let block = BasicBlock::<Dyn, crate::Unterminated, B>::from_parts(slot, module_ref, label);
+        for successor in crate::cfg::successor_ids(&block) {
+            let id = |slot| BlockId::from_raw(module.id(), slot);
+            updates.push(CfgUpdate::delete(id(slot), id(successor)));
+        }
+        for instruction in block.instruction_ids() {
+            Instruction::<state::Attached, B>::from_parts(instruction, module_ref)
+                .erase_from_parent_in(module);
+        }
+        function.remove_local_value_name(slot);
+        function.data().basic_blocks.borrow_mut().remove(slot);
+        let ValueKindData::BasicBlock(data) = &context.value_data(slot).kind else {
+            unreachable!("validated block removal");
+        };
+        *data.parent.borrow_mut() = None;
+    }
+    Ok(CfgEditResult {
+        identity: plan.identity,
+        blocks: created.iter().map(BasicBlock::id).collect(),
+    })
+}

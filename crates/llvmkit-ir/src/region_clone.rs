@@ -1,0 +1,450 @@
+//! Checked same-function cloning of a single-entry computation region.
+
+use core::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+
+use super::cfg::{FunctionCfg, kind_successor_ids, replace_successor_with, successor_ids};
+use super::dominators::DominatorTree;
+use super::instr_types::{BranchInstData, BranchKind, Opcode};
+use super::instruction::{
+    InstructionKindData, build_instruction_value, copy_debug_location, push_instruction,
+    register_debug_record_uses, register_instruction_uses, rewrite_operand_cells, state,
+};
+use super::metadata::{DebugMetadataOperand, DebugRecord, DebugVariableRecordKind};
+use super::support::cfg_update::CfgUpdate;
+use super::r#type::TypeSlotAccess;
+use super::value::{ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
+use crate::{
+    BasicBlock, BlockError, BlockId, Dyn, FunctionView, Instruction, InstructionView, IntValueId,
+    IrError, IrResult, MetadataAttachmentKind, Module, ModuleBrand, Mutable, Unterminated,
+    Unverified, ValueId, ViewIn,
+};
+
+/// Branded identities of the newly cloned blocks and instructions.
+pub struct ClonedRegion<B: ModuleBrand> {
+    blocks: HashMap<BlockId<Dyn, B>, BlockId<Dyn, B>>,
+    values: HashMap<ValueId<B>, ValueId<B>>,
+}
+
+impl<B: ModuleBrand> ClonedRegion<B> {
+    /// Find a cloned block by its original ID.
+    pub fn block(&self, original: BlockId<Dyn, B>) -> Option<BlockId<Dyn, B>> {
+        self.blocks.get(&original).copied()
+    }
+
+    /// Find a cloned instruction by its original ID.
+    pub fn instruction(&self, original: ValueId<B>) -> Option<ValueId<B>> {
+        self.values.get(&original).copied()
+    }
+}
+
+/// A checked region clone was refused before allocating any IR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum RegionCloneError {
+    /// The entry edge is not a direct branch from outside the region.
+    #[error("region must have an unconditional branch coming from outside")]
+    InvalidEntryEdge,
+    /// The selected blocks are not reachable from the selected entry within the region.
+    #[error("region is empty or contains blocks disconnected from its entry")]
+    DisconnectedRegion,
+    /// Another edge enters the region from outside.
+    #[error("region has another incoming edge")]
+    AdditionalEntryEdge,
+    /// The dispatch condition is unavailable at the incoming branch.
+    #[error("dispatch condition must dominate the region's incoming branch")]
+    ConditionNotDominating,
+    /// Instructions outside the region use a definition that requires SSA repair.
+    #[error("region value escapes through a use other than an exit phi")]
+    EscapingDefinition,
+    /// A source instruction requires specialized cloning.
+    #[error("region instruction {opcode:?} requires specialized cloning")]
+    UnsupportedOpcode {
+        /// The first unsupported source opcode in layout order.
+        opcode: Opcode,
+    },
+    /// A source has debug records or attachments requiring a metadata mapper.
+    #[error("region has metadata or debug records requiring remapping")]
+    MetadataRequiresRemapping,
+    /// A block's identity is referenced by a value such as blockaddress.
+    #[error("region block has a reference outside ordinary CFG edges")]
+    ReferencedBlock,
+}
+
+pub(super) fn is_computation(opcode: Opcode) -> bool {
+    opcode.is_binary_op()
+        || opcode.is_cast()
+        || matches!(
+            opcode,
+            Opcode::Fneg
+                | Opcode::Icmp
+                | Opcode::Fcmp
+                | Opcode::Select
+                | Opcode::Freeze
+                | Opcode::ExtractValue
+                | Opcode::InsertValue
+                | Opcode::ExtractElement
+                | Opcode::InsertElement
+                | Opcode::ShuffleVector
+        )
+}
+
+struct ValidatedRegion<'m, B: ModuleBrand> {
+    blocks: Vec<BasicBlock<'m, Dyn, Unterminated, B>>,
+    entry: ValueSlot,
+    dispatch: BasicBlock<'m, Dyn, Unterminated, B>,
+    branch: ValueSlot,
+    condition: ValueSlot,
+}
+
+impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
+    fn new(
+        module: &'m Module<B, Unverified>,
+        function: FunctionView<'m, B>,
+        blocks: &[BlockId<Dyn, B>],
+        dispatch: BlockId<Dyn, B>,
+        condition: IntValueId<bool, B>,
+    ) -> IrResult<Self> {
+        let module_ref = module.capability_ref();
+        let function = function.as_function();
+        let graph = FunctionCfg::new(function);
+        let admit = |block| {
+            if graph.contains_block(block)? {
+                block.slot_in(module.id())
+            } else {
+                Err(BlockError::BlockNotInFunction.into())
+            }
+        };
+        let dispatch_slot = admit(dispatch)?;
+        let selected = blocks
+            .iter()
+            .copied()
+            .map(admit)
+            .collect::<IrResult<HashSet<_>>>()?;
+        let dispatch = module.view(dispatch).to_block::<Unterminated>();
+        let branch = dispatch
+            .terminator()
+            .ok_or(RegionCloneError::InvalidEntryEdge)?;
+        let ValueKindData::Instruction(branch_data) = &module_ref
+            .value_data(branch.slot_trusting_same_module())
+            .kind
+        else {
+            unreachable!("terminator view");
+        };
+        let InstructionKindData::Br(branch_kind) = &branch_data.kind else {
+            return Err(RegionCloneError::InvalidEntryEdge.into());
+        };
+        let BranchKind::Unconditional(entry) = *branch_kind.kind.borrow() else {
+            return Err(RegionCloneError::InvalidEntryEdge.into());
+        };
+        if selected.contains(&dispatch_slot) || !selected.contains(&entry) {
+            return Err(RegionCloneError::InvalidEntryEdge.into());
+        }
+        let condition = condition
+            .resolve_in(module_ref)
+            .ok_or(IrError::ForeignValueId)?
+            .as_erased();
+        let owner = function.slot_trusting_same_module();
+        if condition
+            .local_parent_function_id()
+            .is_some_and(|parent| parent != owner)
+        {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        if let Ok(definition) = InstructionView::try_from(condition)
+            && (definition.parent_slot().is_none()
+                || !DominatorTree::new(function).dominates_instruction(&definition, &branch))
+        {
+            return Err(RegionCloneError::ConditionNotDominating.into());
+        }
+        if branch
+            .metadata()
+            .iter()
+            .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
+        {
+            return Err(RegionCloneError::MetadataRequiresRemapping.into());
+        }
+        let mut reached = HashSet::new();
+        let mut work = vec![entry];
+        while let Some(block) = work.pop() {
+            if reached.insert(block) {
+                work.extend(
+                    graph
+                        .successor_slots(block)
+                        .iter()
+                        .copied()
+                        .filter(|target| selected.contains(target)),
+                );
+            }
+        }
+        if reached != selected {
+            return Err(RegionCloneError::DisconnectedRegion.into());
+        }
+        let blocks: Vec<_> = module
+            .view(function.id())
+            .basic_blocks()
+            .filter(|block| selected.contains(&block.slot_trusting_same_module()))
+            .map(BasicBlock::retag_termination::<Unterminated>)
+            .collect();
+        for block in &blocks {
+            let slot = block.slot_trusting_same_module();
+            if graph.predecessor_slots(slot).iter().any(|predecessor| {
+                !(selected.contains(predecessor) || slot == entry && *predecessor == dispatch_slot)
+            }) {
+                return Err(RegionCloneError::AdditionalEntryEdge.into());
+            }
+            if module_ref
+                .value_data(slot)
+                .use_list
+                .borrow()
+                .iter()
+                .any(|edge| !matches!(edge, ValueUse::Instruction(_)))
+            {
+                return Err(RegionCloneError::ReferencedBlock.into());
+            }
+            for instruction in block.instructions() {
+                let opcode = instruction.opcode();
+                if !is_computation(opcode)
+                    && !matches!(
+                        opcode,
+                        Opcode::Phi
+                            | Opcode::Br
+                            | Opcode::Switch
+                            | Opcode::Ret
+                            | Opcode::Unreachable
+                    )
+                {
+                    return Err(RegionCloneError::UnsupportedOpcode { opcode }.into());
+                }
+                if instruction.debug_records().any(|record| match record {
+                    DebugRecord::Label { .. } => false,
+                    DebugRecord::Variable(record) => {
+                        record.kind() == DebugVariableRecordKind::Assign
+                            || !matches!(record.location(), DebugMetadataOperand::Value(_))
+                    }
+                }) || instruction
+                    .metadata()
+                    .iter()
+                    .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
+                {
+                    return Err(RegionCloneError::MetadataRequiresRemapping.into());
+                }
+                let value = instruction.slot_trusting_same_module();
+                for edge in module_ref.value_data(value).use_list.borrow().iter() {
+                    let user = match edge {
+                        ValueUse::Instruction(user) => user,
+                        ValueUse::DebugRecord { inst, .. } => {
+                            if instruction_data(module_ref, inst)
+                                .parent
+                                .get()
+                                .is_some_and(|parent| selected.contains(&parent))
+                            {
+                                continue;
+                            }
+                            return Err(RegionCloneError::EscapingDefinition.into());
+                        }
+                        _ => return Err(RegionCloneError::EscapingDefinition.into()),
+                    };
+                    let ValueKindData::Instruction(user) = &module_ref.value_data(user).kind else {
+                        unreachable!("instruction use");
+                    };
+                    if user
+                        .parent
+                        .get()
+                        .is_some_and(|parent| selected.contains(&parent))
+                    {
+                        continue;
+                    }
+                    let InstructionKindData::Phi(phi) = &user.kind else {
+                        return Err(RegionCloneError::EscapingDefinition.into());
+                    };
+                    if phi.incoming.borrow().iter().any(|(incoming, predecessor)| {
+                        incoming.get() == value && !selected.contains(predecessor)
+                    }) {
+                        return Err(RegionCloneError::EscapingDefinition.into());
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            blocks,
+            entry,
+            dispatch,
+            branch: branch.slot_trusting_same_module(),
+            condition: condition.slot_trusting_same_module(),
+        })
+    }
+}
+
+pub(super) fn clone_region<'m, B: ModuleBrand>(
+    module: &'m Module<B, Unverified>,
+    function: FunctionView<'m, B>,
+    blocks: &[BlockId<Dyn, B>],
+    dispatch: BlockId<Dyn, B>,
+    condition: IntValueId<bool, B>,
+    suffix: &str,
+    updates: &mut Vec<CfgUpdate<B>>,
+) -> IrResult<ClonedRegion<B>> {
+    let region = ValidatedRegion::new(module, function, blocks, dispatch, condition)?;
+    let function = module.view(function.id());
+    let core = module.core_ref();
+    let context = core.context();
+    let module_ref = module.capability_ref();
+    let mut block_map = HashMap::with_capacity(region.blocks.len());
+    let mut value_map = HashMap::new();
+    let mut instructions = Vec::new();
+
+    // CloneBasicBlock (CloneFunction.cpp): clone the payloads and assign
+    // fresh identities first. Register uses after the remap pass, so a
+    // forward reference never enters an original value's reverse-use list.
+    for source in &region.blocks {
+        let name = source.name().map_or_else(String::new, |name| name + suffix);
+        let cloned = function.append_basic_block(module, name);
+        let cloned_slot = cloned.slot_trusting_same_module();
+        block_map.insert(source.slot_trusting_same_module(), cloned_slot);
+        for source in source.instructions() {
+            let origin = source.slot_trusting_same_module();
+            let data = context.value_data(origin);
+            let ValueKindData::Instruction(payload) = &data.kind else {
+                unreachable!("source was validated");
+            };
+            let id = context.push_value(build_instruction_value(
+                data.ty,
+                Some(cloned_slot),
+                payload.kind.clone(),
+                None,
+            ));
+            cloned.append_instruction(id);
+            if let Some(name) = source.name() {
+                function.set_local_value_name(id, Some(&(name + suffix)));
+            }
+            value_map.insert(origin, id);
+            instructions.push((origin, id));
+        }
+    }
+
+    // RemapInstruction (ValueMapper.cpp) for same-function operands and CFG
+    // references. Clone targets have new slots and cannot match any old slot.
+    for (origin, cloned) in instructions {
+        let payload = instruction_data(module_ref, cloned);
+        let operands: HashSet<_> = payload.kind.operand_ids().into_iter().collect();
+        for old in operands {
+            if let Some(&mapped) = value_map.get(&old) {
+                rewrite_operand_cells(&payload.kind, old, mapped);
+            }
+        }
+        let successors: HashSet<_> = kind_successor_ids(&payload.kind).into_iter().collect();
+        for old in successors {
+            if let Some(&mapped) = block_map.get(&old) {
+                replace_successor_with(&payload.kind, old, mapped);
+            }
+        }
+        if let InstructionKindData::Phi(phi) = &payload.kind {
+            for (_, predecessor) in phi.incoming.borrow_mut().iter_mut() {
+                if let Some(&mapped) = block_map.get(predecessor) {
+                    *predecessor = mapped;
+                }
+            }
+        }
+        register_instruction_uses(core, cloned, &payload.kind);
+        copy_debug_location(core, origin, cloned);
+        // Same-function records share their variable, expression and location
+        // metadata. Remap their direct value operands as in RemapDbgRecord.
+        let records = instruction_data(module_ref, origin).debug_records.borrow();
+        let mut copied = payload.debug_records.borrow_mut();
+        for (index, record) in records.iter().enumerate() {
+            let mut record = record.clone();
+            let mut operands = Vec::new();
+            record.for_each_value(|value| operands.push(value));
+            for value in operands {
+                if let Some(&mapped) = value_map.get(&value) {
+                    record.replace_value_slot(value, mapped);
+                }
+            }
+            register_debug_record_uses(cloned, index, &record, core);
+            copied.push(record);
+        }
+    }
+
+    let raw_block = |slot| BlockId::from_raw(module.id(), slot);
+    let label = module.label_type().as_type().slot_trusting_same_module();
+    for source in &region.blocks {
+        let origin = source.slot_trusting_same_module();
+        let cloned = block_map[&origin];
+        let original_edges = successor_ids(source);
+        let mut patched_exits = HashSet::new();
+        for target in original_edges {
+            let new_target = block_map.get(&target).copied().unwrap_or(target);
+            updates.push(CfgUpdate::insert(raw_block(cloned), raw_block(new_target)));
+            if new_target != target || !patched_exits.insert(target) {
+                continue;
+            }
+            let destination =
+                BasicBlock::<Dyn, Unterminated, B>::from_parts(target, module_ref, label);
+            for result in destination.instruction_ids() {
+                let InstructionKindData::Phi(phi) = &instruction_data(module_ref, result).kind
+                else {
+                    break;
+                };
+                let mut incoming = phi.incoming.borrow_mut();
+                let cloned_values: Vec<_> = incoming
+                    .iter()
+                    .filter(|(_, source)| *source == origin)
+                    .map(|(incoming, _)| {
+                        value_map
+                            .get(&incoming.get())
+                            .copied()
+                            .unwrap_or(incoming.get())
+                    })
+                    .collect();
+                for value in cloned_values {
+                    incoming.push((Cell::new(value), cloned));
+                    context.add_use(value, ValueUse::Instruction(result));
+                }
+            }
+        }
+    }
+    let cloned_entry = block_map[&region.entry];
+    let dispatch = region.dispatch.slot_trusting_same_module();
+    let branch = push_instruction(
+        core,
+        module.void_type().as_type().slot_trusting_same_module(),
+        Some(dispatch),
+        InstructionKindData::Br(BranchInstData {
+            kind: RefCell::new(BranchKind::Conditional {
+                cond: Cell::new(region.condition),
+                then_bb: cloned_entry,
+                else_bb: region.entry,
+            }),
+        }),
+        None,
+    );
+    copy_debug_location(core, region.branch, branch);
+    region.dispatch.append_instruction(branch);
+    Instruction::<state::Attached, B>::from_parts(region.branch, module_ref)
+        .erase_from_parent_in(module);
+    updates.push(CfgUpdate::insert(
+        raw_block(dispatch),
+        raw_block(cloned_entry),
+    ));
+    let raw_value = |slot| ValueId::from_raw(module.id(), slot);
+    Ok(ClonedRegion {
+        blocks: block_map
+            .into_iter()
+            .map(|(old, new)| (raw_block(old), raw_block(new)))
+            .collect(),
+        values: value_map
+            .into_iter()
+            .map(|(old, new)| (raw_value(old), raw_value(new)))
+            .collect(),
+    })
+}
+
+fn instruction_data<'m, B: ModuleBrand>(
+    module: crate::ModuleRef<'m, B, Mutable>,
+    slot: ValueSlot,
+) -> &'m super::instruction::InstructionData {
+    let ValueKindData::Instruction(instruction) = &module.value_data(slot).kind else {
+        unreachable!("validated instruction");
+    };
+    instruction
+}

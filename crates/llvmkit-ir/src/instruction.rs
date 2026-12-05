@@ -1788,14 +1788,38 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
 /// `from`, replace it with `to`. The match arms are exhaustive so
 /// future opcodes will fail to compile until they are added here.
 pub(super) fn rewrite_operand_cells(kind: &InstructionKindData, from: ValueSlot, to: ValueSlot) {
+    rewrite_matching_operand_cells(kind, from, to, OperandSelection::All);
+}
+
+/// Selection of value operands in llvmkit's `User` operand order.
+pub(super) enum OperandSelection {
+    All,
+    One(u32),
+}
+
+pub(super) fn rewrite_matching_operand_cells(
+    kind: &InstructionKindData,
+    from: ValueSlot,
+    to: ValueSlot,
+    selection: OperandSelection,
+) {
     use super::instr_types::BranchKind;
+    let position = core::cell::Cell::new(0);
+    let selected = || match selection {
+        OperandSelection::All => true,
+        OperandSelection::One(wanted) => {
+            let current = position.get();
+            position.set(current + 1);
+            current == wanted
+        }
+    };
     let swap = |c: &core::cell::Cell<ValueSlot>| {
-        if c.get() == from {
+        if selected() && c.get() == from {
             c.set(to);
         }
     };
     let swap_opt = |c: &core::cell::Cell<Option<ValueSlot>>| {
-        if c.get() == Some(from) {
+        if c.get().is_some() && selected() && c.get() == Some(from) {
             c.set(Some(to));
         }
     };
@@ -2734,15 +2758,29 @@ pub(crate) fn push_instruction(
     kind: InstructionKindData,
     name: Option<String>,
 ) -> ValueSlot {
-    let mut operand_ids = kind.operand_ids();
-    operand_ids.extend(kind.block_operand_ids());
     let id = module
         .context()
         .push_value(build_instruction_value(ty, parent, kind, name));
-    for operand in operand_ids {
+    let ValueKindData::Instruction(instruction) = &module.context().value_data(id).kind else {
+        unreachable!("new instruction slot");
+    };
+    register_instruction_uses(module, id, &instruction.kind);
+    id
+}
+
+/// Register the operands of an instruction whose operands are finalized.
+pub(super) fn register_instruction_uses(
+    module: &ModuleCore,
+    id: ValueSlot,
+    kind: &InstructionKindData,
+) {
+    for operand in kind
+        .operand_ids()
+        .into_iter()
+        .chain(kind.block_operand_ids())
+    {
         module.context().add_use(operand, ValueUse::Instruction(id));
     }
-    id
 }
 
 /// Crate-internal: create `kind` named `name` in no block, as an `Instruction`

@@ -21,13 +21,14 @@ use std::collections::HashMap;
 use crate::Branded;
 use crate::asm_writer::block_slot_label;
 use crate::capability::Capability;
-use crate::error::PhiCoherenceViolation;
+use crate::dominators::DominatorTree;
+use crate::error::{BlockError, IrError, IrResult, PhiCoherenceViolation};
 use crate::function::FunctionValue;
-use crate::instruction::InstructionKindData;
+use crate::instruction::{InstructionKindData, InstructionView};
 use crate::marker::Dyn;
 use crate::module::{Module, ModuleBrand, ModuleRef, Unverified};
 use crate::r#type::{Type, TypeSlot, TypeSlotAccess};
-use crate::value::{IsValue, ValueKindData, ValueSlot, ValueSlotAccess};
+use crate::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::ValueId;
 
 /// A single coherence violation for one phi, identified by the raw
@@ -133,6 +134,49 @@ pub(super) fn check_phi_operand_kind<B: ModuleBrand, C: Capability>(
         return Err(PhiCoherenceViolation::InlineAssemblyOperand);
     }
     Ok(())
+}
+
+/// Validate an existing value at a PHI incoming edge before editing IR.
+pub(super) fn check_incoming_availability<B: ModuleBrand, C: Capability>(
+    dominators: &DominatorTree,
+    function: ValueSlot,
+    value: Value<'_, B, C>,
+    predecessor: ValueSlot,
+    target: ValueSlot,
+) -> IrResult<()> {
+    let slot = value.slot_trusting_same_module();
+    check_phi_operand_kind(value.module, slot)?;
+    if value
+        .local_parent_function_id()
+        .is_some_and(|owner| owner != function)
+    {
+        return Err(BlockError::BlockNotInFunction.into());
+    }
+    if let Ok(instruction) = InstructionView::try_from(value) {
+        let block = instruction
+            .parent_slot()
+            .ok_or(IrError::InstructionHasNoParent)?;
+        check_incoming_dominance(dominators, value.module, slot, block, predecessor, target)?;
+    }
+    Ok(())
+}
+
+/// Check the availability of an already admitted instruction.
+pub(super) fn check_incoming_dominance<B: ModuleBrand, C: Capability>(
+    dominators: &DominatorTree,
+    module: ModuleRef<'_, B, C>,
+    instruction: ValueSlot,
+    definition: ValueSlot,
+    predecessor: ValueSlot,
+    target: ValueSlot,
+) -> IrResult<()> {
+    if dominators.dominates_phi_incoming(instruction, definition, predecessor, target) {
+        return Ok(());
+    }
+    Err(IrError::PhiIncomingNotDominating {
+        value_block: block_slot_label(module, definition),
+        pred_block: block_slot_label(module, predecessor),
+    })
 }
 
 /// A phi-coherence failure surfaced across the crate boundary.

@@ -11,7 +11,8 @@ use super::marker::Dyn;
 use super::module::{Module, ModuleBrand, Unverified};
 use super::pass_context::FunctionView;
 use super::phi_check::{
-    check_phi_incoming, check_phi_operand_kind, describe_phi_violation, valid_phi_result_type,
+    check_incoming_dominance, check_phi_incoming, check_phi_operand_kind, describe_phi_violation,
+    valid_phi_result_type,
 };
 use super::r#type::{Type, TypeSlot, TypeSlotAccess};
 use super::value::{ValueKindData, ValueSlot, ValueSlotAccess};
@@ -28,6 +29,10 @@ impl PhiBatchIndex {
     /// [`FnPatch::insert_phi_batch_erased`](super::pass_context::FnPatch::insert_phi_batch_erased).
     pub const fn new(index: usize) -> Self {
         Self(index)
+    }
+
+    pub(super) const fn position(self) -> usize {
+        self.0
     }
 }
 
@@ -60,6 +65,13 @@ pub struct PhiInsertion<'edit, B: ModuleBrand> {
     result_type: Type<'edit, B, ReadOnly>,
     name: String,
     incoming: Vec<PhiIncoming<B>>,
+    debug_location: PhiDebugLocation,
+}
+
+#[derive(Clone, Copy)]
+enum PhiDebugLocation {
+    Unknown,
+    FirstNonPhi,
 }
 
 impl<'edit, B: ModuleBrand> PhiInsertion<'edit, B> {
@@ -75,7 +87,13 @@ impl<'edit, B: ModuleBrand> PhiInsertion<'edit, B> {
             result_type,
             name: name.into(),
             incoming,
+            debug_location: PhiDebugLocation::Unknown,
         }
+    }
+
+    pub(super) fn with_debug_location_from_body(mut self) -> Self {
+        self.debug_location = PhiDebugLocation::FirstNonPhi;
+        self
     }
 }
 
@@ -203,26 +221,28 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
             if let Operand::Existing { slot, .. } = operand {
                 check_phi_operand_kind(module_ref, slot)?;
             }
-            let (definition_block, dominates) = match operand {
-                Operand::Existing { block: None, .. } => continue,
+            match operand {
+                Operand::Existing { block: None, .. } => {}
                 Operand::Existing {
                     slot,
                     block: Some(block),
                     ..
-                } => (
+                } => check_incoming_dominance(
+                    &dominators,
+                    module_ref,
+                    slot,
                     block,
-                    dominators.dominates_phi_incoming(slot, block, predecessor, target.block),
-                ),
-                Operand::Planned { block, .. } => (
-                    block,
-                    dominators.dominates_planned_phi_incoming(block, predecessor),
-                ),
-            };
-            if !dominates {
-                return Err(IrError::PhiIncomingNotDominating {
-                    value_block: block_slot_label(module_ref, definition_block),
-                    pred_block: block_slot_label(module_ref, predecessor),
-                });
+                    predecessor,
+                    target.block,
+                )?,
+                Operand::Planned { block, .. } => {
+                    if !dominators.dominates_planned_phi_incoming(block, predecessor) {
+                        return Err(IrError::PhiIncomingNotDominating {
+                            value_block: block_slot_label(module_ref, block),
+                            pred_block: block_slot_label(module_ref, predecessor),
+                        });
+                    }
+                }
             }
         }
         validated[index].incoming = incoming;
@@ -235,7 +255,23 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
         .iter()
         .zip(declarations)
         .map(|(phi, declaration)| {
-            builder.prepend_phi_in_block(phi.block, phi.ty, &declaration.name)
+            let value = builder.prepend_phi_in_block(phi.block, phi.ty, &declaration.name);
+            if matches!(declaration.debug_location, PhiDebugLocation::FirstNonPhi) {
+                let block = module
+                    .view(declaration.block)
+                    .to_block::<crate::Terminated>();
+                if let Some(first) = block
+                    .instructions()
+                    .find(|view| !matches!(view.kind(), Some(crate::InstructionKind::Phi(_))))
+                {
+                    crate::instruction::copy_debug_location(
+                        module.core_ref(),
+                        first.slot_trusting_same_module(),
+                        value.slot_trusting_same_module(),
+                    );
+                }
+            }
+            value
         })
         .collect();
     for (phi, value) in validated.into_iter().zip(&values) {

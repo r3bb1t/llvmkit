@@ -71,6 +71,7 @@ pub mod builtin_gcs;
 pub mod calling_conv;
 pub mod capability;
 pub mod cfg;
+mod cfg_edit_plan;
 pub mod cmp_predicate;
 pub mod comdat;
 pub mod constant;
@@ -123,6 +124,7 @@ pub mod passes;
 pub mod pattern_match;
 pub(crate) mod phi_check;
 mod phi_insertion;
+mod region_clone;
 pub mod support;
 pub mod transforms;
 
@@ -144,6 +146,7 @@ pub(crate) use crate_only::CrateOnly;
 mod phi_raw_tests;
 pub(crate) mod slot_hash;
 pub mod ssa_builder;
+mod ssa_repair;
 pub mod struct_body_state;
 pub mod struct_schema;
 pub mod sync_scope;
@@ -203,6 +206,10 @@ pub use block_state::{BlockTerminationState, Terminated, Unterminated};
 pub use calling_conv::CallingConv;
 pub use capability::{CanMutate, Capability, CapabilityOf, ModuleState, Mutable, ReadOnly};
 pub use cfg::{BasicBlockEdge, FunctionCfg};
+pub use cfg_edit_plan::{
+    CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgEditResult, CfgPlanError, CfgSwitchCase,
+    CfgTarget, CfgTerminator, PlannedBlock,
+};
 pub use cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate, PredicateWithSameSign};
 pub use comdat::{ComdatRef, SelectionKind};
 pub use constant::{
@@ -241,10 +248,11 @@ pub use dominators::{DominatorTree, DominatorTreeAnalysis, DominatorTreeBlock};
 pub use error::{
     AggregateInstruction, ArithmeticFamily, Blame, BlockError, BlockSplit, BrandError,
     BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
-    EditedTerminator, GepConstantError, InvalidValueNameReason, IrError, IrResult, OperandCheck,
-    PhiCoherenceViolation, PhiInsertionError, PtrAuthRequirement, RenderedType,
-    SwitchSuccessorEdit, TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel,
-    VerifierRule, VerifierSubject,
+    EditedTerminator, GepConstantError, InstructionCloneError, InvalidValueNameReason, IrError,
+    IrResult, OperandCheck, OperandEditError, PhiCoherenceViolation, PhiEditError,
+    PhiInsertionError, PtrAuthRequirement, RenderedType, SwitchSuccessorEdit,
+    TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
+    VerifierSubject,
 };
 pub use fmf::FastMathFlags;
 pub use function::{FunctionBasicBlocks, FunctionBuilder, FunctionValue, IntoCallee};
@@ -323,10 +331,10 @@ pub use pass_access::{
     PipelineVerdict, ReshapeCfg, RewriteModule, StaysVerified, VerdictFold,
 };
 pub use pass_context::{
-    BasicBlockView, BlockInstructionViews, BrEdit, CallBrEdit, CondBrEdit, FnCx, FnPatch, FnReport,
-    FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView, IntoFunctionId, InvokeEdit,
-    ModCx, ModReport, ModuleEditor, ModuleFunctionViews, PatchFunctions, ReshapeFunctions,
-    SwitchEdit, TermEdit,
+    BasicBlockView, BlockInstructionViews, BrEdit, BranchReplacement, BranchSuccessor, CallBrEdit,
+    CondBrEdit, FnCx, FnPatch, FnReport, FnReshape, FunctionBasicBlockViews, FunctionBody,
+    FunctionView, IntoFunctionId, InvokeEdit, ModCx, ModReport, ModuleEditor, ModuleFunctionViews,
+    PatchFunctions, ReshapeFunctions, SwitchEdit, TermEdit,
 };
 pub use pass_handler::{
     BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
@@ -361,6 +369,7 @@ pub use passes::pass_pipeline::{
     MAX_COMPOSED_PASS_PIPELINE_NESTING, MAX_PASS_PIPELINE_NESTING, PipelineNestingBound,
 };
 pub use passes::pipeline_diagnostic::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
+pub use region_clone::{ClonedRegion, RegionCloneError};
 pub use support::ap_float::{
     ApFloat, ApFloatCategory, ApFloatCmpResult, ApFloatNextDirection, ApFloatSemantics,
     ApFloatSign, ApFloatStatus, BinaryExponent, Exactness, LosesInfo, NanPayload, RoundingMode,
@@ -400,6 +409,7 @@ pub use ssa_builder::{
     FloatVariable, IntVariable, IntoIrResult, PointerVariable, SsaBlock, SsaBuilder, SsaBuilderId,
     SsaState,
 };
+pub use ssa_repair::{SsaDefinition, SsaPosition, SsaRepairError, SsaRepairResult};
 pub use struct_body_state::{BodySet, Opaque, StructBodyDyn, StructBodyState};
 pub use struct_schema::{
     ArrayElementLayout, FieldArg, FieldLayout, FieldList, FieldOf, IntoIrField, IntoLayoutValue,
@@ -424,8 +434,8 @@ pub use value::{
 pub use value_id::{
     AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
     FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IntValueId, IntrinsicInstId,
-    OtherPhiInstId, PhiInstId, PointerPhiInstId, PointerValueId, TypedCallInstId, TypedFunctionId,
-    TypedVarArgsFunctionId, VaArgInstId, ValueId, ViewIn,
+    OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, TypedCallInstId,
+    TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId, ValueId, ViewIn,
 };
 
 pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};

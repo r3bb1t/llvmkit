@@ -22,7 +22,7 @@ use std::io::ErrorKind;
 use crate::addr_space::AddressSpace;
 use crate::analysis::memory_ssa::MemorySsaViolation;
 use crate::constant::ConstantExprOpcode;
-use crate::instr_types::{CastOpcode, OperandBundleTag};
+use crate::instr_types::{CastOpcode, Opcode, OperandBundleTag};
 use crate::passes::pass_pipeline::PipelineNestingBound;
 use crate::passes::pipeline_diagnostic::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
 
@@ -419,6 +419,9 @@ pub enum VerifierRule {
     /// Conditional `br` was given a non-`i1` condition operand.
     /// Mirrors `Verifier::visitBranchInst`.
     BranchConditionNotI1,
+    /// A function's entry block has a predecessor.
+    /// Mirrors `Verifier::visitFunction`.
+    EntryBlockHasPredecessors,
     /// A basic block has no terminator at all.
     /// Mirrors `Verifier::visitBasicBlock`.
     MissingTerminator,
@@ -869,6 +872,7 @@ impl fmt::Display for VerifierRule {
             }
             Self::ReturnTypeMismatch => "return value does not match function result type",
             Self::BranchConditionNotI1 => "conditional branch condition is not i1",
+            Self::EntryBlockHasPredecessors => "entry block has predecessors",
             Self::MissingTerminator => "basic block has no terminator",
             Self::MisplacedTerminator => "terminator is not the last instruction in its block",
             Self::PhiNotAtTop => "PHI nodes not grouped at top of block",
@@ -2316,9 +2320,27 @@ pub enum IrError {
     /// A CFG edit the edited terminator cannot take; see [`CfgEditError`].
     #[error(transparent)]
     CfgEdit(#[from] CfgEditError),
+    /// An atomic CFG plan failed validation.
+    #[error(transparent)]
+    CfgPlan(#[from] crate::CfgPlanError),
     /// A phi batch declaration cannot be resolved.
     #[error(transparent)]
     PhiBatch(#[from] PhiInsertionError),
+    /// A request to change a PHI incoming value did not match the live PHI.
+    #[error(transparent)]
+    PhiEdit(#[from] PhiEditError),
+    /// An operand occurrence could not be replaced through a body editor.
+    #[error(transparent)]
+    OperandEdit(#[from] OperandEditError),
+    /// An SSA definition could not be registered for repair.
+    #[error(transparent)]
+    SsaRepair(#[from] crate::SsaRepairError),
+    /// An instruction cannot be cloned at the requested position.
+    #[error(transparent)]
+    InstructionClone(#[from] InstructionCloneError),
+    /// A clone of a same-function region failed validation.
+    #[error(transparent)]
+    RegionClone(#[from] crate::RegionCloneError),
 }
 
 impl IrError {
@@ -2492,7 +2514,13 @@ impl IrError {
             Self::Builder(_) => Blame::UsageError,
             Self::Block(error) => error.blame(),
             Self::CfgEdit(error) => error.blame(),
-            Self::PhiBatch(_) => Blame::UsageError,
+            Self::CfgPlan(_)
+            | Self::PhiBatch(_)
+            | Self::PhiEdit(_)
+            | Self::OperandEdit(_)
+            | Self::SsaRepair(_)
+            | Self::InstructionClone(_)
+            | Self::RegionClone(_) => Blame::UsageError,
         }
     }
 }
@@ -2562,6 +2590,60 @@ pub enum PhiInsertionError {
 
 /// Crate-wide `Result` alias.
 pub type IrResult<T> = core::result::Result<T, IrError>;
+
+/// Failure to identify the incoming value to change on a PHI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PhiEditError {
+    /// The named block contributes no incoming edge to the PHI.
+    #[error("the block is not an incoming predecessor of the phi")]
+    MissingPredecessor,
+    /// The incoming has changed since the caller observed it.
+    #[error("the phi incoming no longer references the expected value")]
+    StaleIncomingValue,
+}
+
+/// A checked replacement for one instruction operand was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum OperandEditError {
+    /// The observed operand no longer occupies the index for this user.
+    #[error("the observed instruction operand changed")]
+    StaleUse,
+    /// The requested opcode requires a more specific editor.
+    #[error("operand replacement for {opcode:?} requires an opcode-specific editor")]
+    UnsupportedOpcode {
+        /// Opcode of the user.
+        opcode: Opcode,
+    },
+    /// The replacement is unavailable at the use.
+    #[error("replacement does not dominate the instruction operand use")]
+    NotDominating,
+    /// A store would use a swifterror value without that value as its address.
+    #[error("a swifterror value used by a store must be its address operand")]
+    SwiftErrorStoreOperand,
+}
+
+/// A checked instruction clone was refused before insertion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum InstructionCloneError {
+    /// The instruction is outside the supported computation opcodes.
+    #[error("cloning {opcode:?} requires an opcode-specific editor")]
+    UnsupportedOpcode {
+        /// Opcode of the source instruction.
+        opcode: Opcode,
+    },
+    /// The anchor's PHI, EH pad or musttail placement forbids the insertion.
+    #[error("an ordinary instruction cannot be inserted at this anchor")]
+    InvalidAnchor,
+    /// The clone needs a metadata policy other than copying the debug location.
+    #[error("source instruction has attachments that require metadata remapping")]
+    MetadataRequiresRemapping,
+    /// A cloned operand is unavailable at the requested position.
+    #[error("operand {index} does not dominate the clone position")]
+    OperandNotDominating {
+        /// Operand occurrence in llvmkit's `User` order.
+        index: u32,
+    },
+}
 
 /// A constant that cannot be built as asked: refused where upstream's
 /// constant constructors (`ConstantInt::get`, `ConstantExpr::get*`,
@@ -3017,6 +3099,24 @@ impl BlockSplit {
 /// variant's `Display` is the text the condition was reported with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum CfgEditError {
+    /// The selected branch or switch occurrence does not exist on the terminator.
+    #[error("split_branch_edge: successor occurrence is absent from the terminator")]
+    MissingSuccessorOccurrence,
+    /// Splitting this edge needs loop metadata remapping.
+    #[error("split_branch_edge: the terminator has loop metadata")]
+    SplitEdgeWithLoopMetadata,
+    /// Replacing the terminator would change its outgoing edge multiset.
+    #[error("replace_with_branch: replacement must preserve successor occurrences")]
+    ReplacementChangesSuccessors,
+    /// Terminator metadata must be remapped when the branch shape changes.
+    #[error("replace_with_branch: terminator has metadata that requires remapping")]
+    ReplacementRequiresMetadataRemapping,
+    /// A branch condition must dominate the terminator it replaces.
+    #[error("replace_with_branch: condition does not dominate the terminator")]
+    ReplacementConditionNotDominating,
+    /// Adding an edge to the entry block would give it a predecessor.
+    #[error("redirect: the entry block cannot have predecessors")]
+    EntryBlockTarget,
     /// `redirect` to a block the source already branches to.
     #[error("redirect: `from` already reaches `new_to`")]
     AlreadyReaches,
@@ -3079,6 +3179,12 @@ impl CfgEditError {
         match self {
             Self::NoTerminator | Self::LastInstructionNotTerminator => Blame::LlvmkitInvariant,
             Self::AlreadyReaches
+            | Self::EntryBlockTarget
+            | Self::MissingSuccessorOccurrence
+            | Self::SplitEdgeWithLoopMetadata
+            | Self::ReplacementChangesSuccessors
+            | Self::ReplacementRequiresMetadataRemapping
+            | Self::ReplacementConditionNotDominating
             | Self::IndirectDestinationOutOfRange { .. }
             | Self::TerminatorKindMismatch { .. }
             | Self::PhiWithoutIncoming

@@ -452,6 +452,14 @@ impl Opcode {
         matches!(self.group(), OpcodeGroup::Terminator)
     }
 
+    /// Ports `Instruction::isEHPad`.
+    pub(crate) const fn is_eh_pad(self) -> bool {
+        matches!(
+            self,
+            Self::CatchSwitch | Self::CatchPad | Self::CleanupPad | Self::LandingPad
+        )
+    }
+
     /// Ports `Instruction::isUnaryOp`.
     pub const fn is_unary_op(self) -> bool {
         matches!(self.group(), OpcodeGroup::Unary)

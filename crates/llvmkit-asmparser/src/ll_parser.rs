@@ -5723,6 +5723,20 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         type_msg: &'static str,
         pfs: Option<&PerFunctionState<'ctx, B>>,
     ) -> ParseResult<MetadataId<B>> {
+        let value = self.parse_metadata_value(type_msg, pfs)?;
+        // `MD = ValueAsMetadata::get(V);`
+        Ok(own_metadata(
+            self.module.metadata_node(MetadataKind::Constant(value)),
+        ))
+    }
+
+    /// The type and value evaluation in `LLParser::parseValueAsMetadata`,
+    /// before the caller chooses how to store the parsed reference.
+    fn parse_metadata_value(
+        &mut self,
+        type_msg: &'static str,
+        pfs: Option<&PerFunctionState<'ctx, B>>,
+    ) -> ParseResult<llvmkit_ir::ValueId<B>> {
         // `LocTy Loc;` then `if (parseType(Ty, TypeMsg, Loc)) return true;` —
         // upstream records `Loc` before the parse, so the guard below anchors
         // at the type token rather than wherever the type parse ended.
@@ -5742,14 +5756,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Err(self.message_at(type_loc, "invalid metadata-value-metadata roundtrip"));
         }
         // `Value *V; if (parseValue(Ty, V, PFS)) return true;`
-        let value_id = match pfs {
+        Ok(match pfs {
             Some(state) => self.parse_value(state, ty)?.id(),
             None => self.parse_global_value(ty)?.as_erased().id(),
-        };
-        // `MD = ValueAsMetadata::get(V);`
-        Ok(own_metadata(
-            self.module.metadata_node(MetadataKind::Constant(value_id)),
-        ))
+        })
     }
 
     /// `metadata i32 %local` / `metadata !0` / `metadata !"string"` — the
@@ -6817,20 +6827,16 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         &mut self,
         state: &PerFunctionState<'ctx, B>,
     ) -> ParseResult<DebugMetadataOperand<B>> {
-        let is_value_as_metadata = !matches!(self.peek(), Token::Exclaim | Token::MetadataVar(_));
-        let md = self.parse_metadata(Some(state))?;
-        if !is_value_as_metadata {
-            return Ok(DebugMetadataOperand::Metadata(md));
+        if matches!(self.peek(), Token::Exclaim | Token::MetadataVar(_)) {
+            return self
+                .parse_metadata(Some(state))
+                .map(DebugMetadataOperand::Metadata);
         }
-        // `parseMetadata`'s non-`!` fall-through is
-        // `parseValueAsMetadata(MD, "expected metadata operand", PFS)`, whose
-        // only success statement is `MD = ValueAsMetadata::get(V);`, so the
-        // `else` is dead by construction — the same unwrap
-        // `parse_di_arg_list` performs on the same routine.
-        let Some(MetadataKind::Constant(value_id)) = self.module.metadata_get(md) else {
-            unreachable!("parse_value_as_metadata yields MetadataKind::Constant")
-        };
-        Ok(DebugMetadataOperand::Value(value_id))
+        // The non-`!` fall-through uses the same parsing guards as
+        // `parseValueAsMetadata`. The record stores the reference itself,
+        // so creating a metadata node here would register a second use.
+        self.parse_metadata_value("metadata operand", Some(state))
+            .map(DebugMetadataOperand::Value)
     }
 
     fn parse_debug_record(

@@ -189,6 +189,24 @@ fn a_debug_record_value_operand_goes_through_parse_metadata() {
     );
 }
 
+/// A direct debug operand is stored by its record. LLVM's equivalent is
+/// `DbgVariableRecord` tracking the `ValueAsMetadata` from
+/// `LLParser::parseDebugRecord` (`llvm/lib/AsmParser/LLParser.cpp`).
+#[test]
+fn a_direct_debug_operand_registers_one_record_use() {
+    let source = DEBUG_MODULE.replace(
+        "  ret i32 0, !dbg !4",
+        "  %local = add i32 0, 0\n  #dbg_value(i32 %local, !5, !6, !4)\n  ret i32 0, !dbg !4",
+    );
+    let module = llvmkit_asmparser::parse_dynamic(&source).unwrap();
+    let function = module.view(module.function_dyn("f").unwrap());
+    let block = function.basic_blocks().next().unwrap();
+    let local = block.instructions().next().unwrap().to_erased();
+    assert_eq!(local.users().count(), 0);
+    assert_eq!(local.num_uses(), 1);
+    assert!(module.to_string().contains("#dbg_value(i32 %local,"));
+}
+
 /// Regression (broad-review Critical): an align-less alloca with attached
 /// `!dbg` metadata parses. The metadata comma must not be mis-consumed as an
 /// array size (`LLParser::parseAlloc` branches on `MetadataVar` before the

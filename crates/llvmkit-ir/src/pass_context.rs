@@ -61,13 +61,16 @@ use super::IrResult;
 use super::basic_block::IntoBasicBlockLabel;
 use super::block_params::BlockParamsDyn;
 use super::block_state::Terminated;
-use super::capability::{Capability, Mutable, ReadOnly};
-use super::error::{BlockError, CfgEditError, EditedTerminator, IrError, SwitchSuccessorEdit};
-use super::function::{FunctionBasicBlocks, FunctionValue};
-use super::instr_types::BranchKind;
+use super::capability::{Capability, ReadOnly};
+use super::error::{
+    BlockError, CfgEditError, EditedTerminator, InstructionCloneError, IrError, OperandEditError,
+    PhiEditError, PhiInsertionError, SwitchSuccessorEdit,
+};
+use super::function::{BlockPlacement, FunctionBasicBlocks, FunctionValue};
+use super::instr_types::{BranchInstData, BranchKind, Opcode};
 use super::instruction::InstructionKindData;
 use super::instruction::{
-    Instruction, InstructionView, NonTerminator, PlacedInstruction, TerminatorKind, state,
+    Instruction, InstructionView, NonTerminator, PhiKind, PlacedInstruction, TerminatorKind, state,
 };
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
@@ -76,13 +79,15 @@ use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
 use super::pass_access::{
     FnAccess, ModAccess, MutatingFn, MutatingModule, PatchBody, ReshapeCfg, RewriteModule,
 };
-use super::phi_check::{check_phi_incoming, check_phi_operand_kind, describe_phi_violation};
+use super::phi_check::{
+    check_incoming_availability, check_phi_incoming, describe_phi_violation, valid_phi_result_type,
+};
 use super::phi_insertion::{PhiInsertion, insert_phi_batch};
 use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::value::{IntoErasedValue, IsValue, Typed, Value, ValueSlot, ValueSlotAccess};
 use super::value::{SealedValueSlot, ValueKindData, ValueUse};
-use super::value_id::{BlockId, FunctionId, ValueId, ViewIn};
-use crate::dominators::DominatorTreeAnalysis;
+use super::value_id::{BlockId, FunctionId, IntValueId, PhiValueId, ValueId, ViewIn};
+use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
 use crate::pass_manager::analysis_manager::{
     AnalysisSelector, CfgIncremental, FunctionAnalysis, FunctionAnalysisList,
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisList, ModuleAnalysisManager,
@@ -91,6 +96,7 @@ use crate::pass_manager::analysis_manager::{
 use crate::support::cfg_update::CfgUpdate;
 use crate::transforms::utils::instruction_worklist::Worklist;
 use crate::transforms::utils::local::{is_trivially_dead_after_debug_salvage, salvage_debug_info};
+use crate::{IntDyn, MetadataAttachmentKind, TailCallKind, Use, User};
 
 /// Read-only view of a basic block under its owning module brand.
 ///
@@ -204,6 +210,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlockView<'ctx, B> {
     + FusedIterator
     + use<'ctx, B> {
         self.as_basic_block().placed_instructions()
+    }
+
+    /// The first instruction anchor after PHIs and an EH pad, if present.
+    /// See [`BasicBlock::first_insertion_anchor`] for the placement contract.
+    #[inline]
+    pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, ReadOnly>> {
+        self.as_basic_block().first_insertion_anchor()
     }
 
     /// `true` if the block currently has no instructions.
@@ -898,6 +911,286 @@ where
         Ok(values)
     }
 
+    /// Resolve a value from block-end definitions, inserting any required
+    /// PHIs as one checked batch. The current CFG is read on each call.
+    /// A query before a local definition merges the values from its
+    /// predecessors. Paths with no reaching definition contribute poison.
+    pub fn repair_ssa_erased(
+        &self,
+        position: crate::SsaPosition<B>,
+        result_type: Type<'m, B, ReadOnly>,
+        name: &str,
+        definitions: &[crate::SsaDefinition<B>],
+    ) -> IrResult<crate::SsaRepairResult<B>> {
+        crate::ssa_repair::resolve(
+            self.module,
+            self.function,
+            position,
+            result_type,
+            name,
+            definitions,
+            |declarations| self.insert_phi_batch_erased(declarations),
+        )
+    }
+
+    /// Clone a computation before a placed instruction in this function.
+    ///
+    /// Supports unary and binary arithmetic, comparisons, casts, select,
+    /// freeze, and vector and aggregate element operations. The clone has
+    /// a fresh ID, the source's opcode and flags, and the same operands
+    /// and debug location. Operands must dominate the insertion point.
+    /// Other metadata attachments require a remapping policy.
+    pub fn clone_computation_before<C: Capability, A: Capability>(
+        &mut self,
+        source: &InstructionView<'m, B, C>,
+        anchor: PlacedInstruction<'m, B, A>,
+        name: &str,
+    ) -> IrResult<ValueId<B>> {
+        let source_slot = self.admit_instruction(source)?;
+        let before = anchor.instruction();
+        let before_slot = self.admit_instruction(&before)?;
+        if before.parent() != Some(anchor.block()) {
+            return Err(BlockError::AnchorNotInBlock.into());
+        }
+        let opcode = source.opcode();
+        if !super::region_clone::is_computation(opcode) {
+            return Err(InstructionCloneError::UnsupportedOpcode { opcode }.into());
+        }
+        if before.opcode() == Opcode::Phi || before.opcode().is_eh_pad() {
+            return Err(InstructionCloneError::InvalidAnchor.into());
+        }
+        let block = self.module.view(anchor.block()).to_block::<Terminated>();
+        // Verifier::verifyMustTailCall requires the suffix to stay contiguous.
+        if block
+            .instructions()
+            .take_while(|instruction| instruction.slot_trusting_same_module() != before_slot)
+            .any(|instruction| {
+                matches!(instruction.kind(), Some(crate::InstructionKind::Call(call))
+                    if call.tail_call_kind() == TailCallKind::MustTail)
+            })
+        {
+            return Err(InstructionCloneError::InvalidAnchor.into());
+        }
+        if source
+            .metadata()
+            .iter()
+            .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
+        {
+            return Err(InstructionCloneError::MetadataRequiresRemapping.into());
+        }
+        let function = self.function.as_function();
+        let dominance = DominatorTree::new(function);
+        for index in 0..source.operand_count() {
+            let operand = source
+                .operand(index)
+                .expect("operand count and order share one representation");
+            if let Ok(definition) = InstructionView::try_from(operand)
+                && (definition.parent_slot().is_none()
+                    || !dominance.dominates_instruction(&definition, &before))
+            {
+                return Err(InstructionCloneError::OperandNotDominating { index }.into());
+            }
+        }
+
+        let module = self.module.capability_ref();
+        let context = self.module.core_ref().context();
+        let ValueKindData::Instruction(instruction) = &context.value_data(source_slot).kind else {
+            unreachable!("source was admitted as an instruction");
+        };
+        let id = super::instruction::push_instruction(
+            self.module.core_ref(),
+            source.ty().slot_trusting_same_module(),
+            Some(block.slot_trusting_same_module()),
+            instruction.kind.clone(),
+            None,
+        );
+        super::instruction::copy_debug_location(self.module.core_ref(), source_slot, id);
+        block
+            .insert_instruction_before(id, before_slot)
+            .expect("validated placement");
+        self.module
+            .view(self.function.id())
+            .set_local_value_name(id, Some(name));
+        let id = ValueId::from_raw(module.id(), id);
+        if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+            worklist.push(id);
+        }
+        self.record_body_edit();
+        Ok(id)
+    }
+
+    /// Replace the value at one observed operand occurrence.
+    ///
+    /// Supports binary operations, floating-point negation and comparisons,
+    /// and load and store operands. The editor checks ownership, type, the
+    /// expected operand, dominance, and the swifterror rule for stores before
+    /// changing the use. Memory alignment and access flags are carried over.
+    /// PHIs use [`Self::replace_phi_incoming_erased`].
+    pub fn replace_operand_erased<C: Capability>(
+        &self,
+        observed: Use<'m, B, C>,
+        replacement: ValueId<B>,
+    ) -> IrResult<()> {
+        let user = InstructionView::try_from(observed.user())?;
+        let user_slot = self.admit_instruction(&user)?;
+        let opcode = user.opcode();
+        if !opcode.is_binary_op()
+            && !matches!(
+                opcode,
+                Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store
+            )
+        {
+            return Err(OperandEditError::UnsupportedOpcode { opcode }.into());
+        }
+        let current = user
+            .operand_use(observed.index())
+            .ok_or(OperandEditError::StaleUse)?;
+        if current.operand().id() != observed.operand().id() {
+            return Err(OperandEditError::StaleUse.into());
+        }
+        let old = current.operand();
+        let module = self.module.capability_ref();
+        let replacement = replacement
+            .resolve_in(module)
+            .ok_or(IrError::ForeignValueId)?;
+        if old.id() == replacement.id() {
+            return Ok(());
+        }
+        if old.ty().slot_trusting_same_module() != replacement.ty().slot_trusting_same_module() {
+            return Err(IrError::TypeIdentityMismatch {
+                expected: old.ty().rendered(),
+                got: replacement.ty().rendered(),
+            });
+        }
+        let function = self.function.as_function();
+        let owner = function.slot_trusting_same_module();
+        if replacement
+            .local_parent_function_id()
+            .is_some_and(|parent| parent != owner)
+        {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        if !DominatorTree::new(function).dominates_use(replacement, current) {
+            return Err(OperandEditError::NotDominating.into());
+        }
+        let context = self.module.core_ref().context();
+        let ValueKindData::Instruction(instruction) = &context.value_data(user_slot).kind else {
+            unreachable!("the admitted view names an instruction");
+        };
+        let from = old.slot_trusting_same_module();
+        let to = replacement.slot_trusting_same_module();
+        if let InstructionKindData::Store(store) = &instruction.kind {
+            // Verifier::verifySwiftErrorValue requires any swifterror user
+            // that is a store to use that value as its address.
+            let invalid = if observed.index() == 0 {
+                replacement.is_swift_error() && store.ptr.get() != to
+            } else {
+                let stored = user.operand(0).expect("store has a value operand");
+                stored.id() != replacement.id() && stored.is_swift_error()
+            };
+            if invalid {
+                return Err(OperandEditError::SwiftErrorStoreOperand.into());
+            }
+        }
+        super::instruction::rewrite_matching_operand_cells(
+            &instruction.kind,
+            from,
+            to,
+            super::instruction::OperandSelection::One(observed.index()),
+        );
+        context.remove_use(from, ValueUse::Instruction(user_slot));
+        context.add_use(to, ValueUse::Instruction(user_slot));
+        if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+            worklist.push(old.id());
+            worklist.push(ValueId::from_raw(module.id(), user_slot));
+        }
+        self.record_body_edit();
+        Ok(())
+    }
+
+    /// Replace the value supplied to a PHI by one predecessor, preserving
+    /// the result type, predecessor multiset, and incoming order. Parallel
+    /// edges from that predecessor receive the same value.
+    ///
+    /// `expected` identifies the observed incoming value. A stale
+    /// observation or unavailable replacement is rejected before mutation.
+    pub fn replace_phi_incoming_erased<C: Capability>(
+        &self,
+        phi: &PhiKind<'m, B, C>,
+        predecessor: BlockId<Dyn, B>,
+        expected: ValueId<B>,
+        replacement: ValueId<B>,
+    ) -> IrResult<()> {
+        let view = match phi {
+            PhiKind::Int(phi) => phi.as_view(),
+            PhiKind::Fp(phi) => phi.as_view(),
+            PhiKind::Ptr(phi) => phi.as_view(),
+            PhiKind::Other(phi) => phi.as_view(),
+        };
+        let result = self.admit_instruction(&view)?;
+        let module = self.module.capability_ref();
+        let predecessor = predecessor.into_basic_block_label(module)?;
+        let predecessor_slot = predecessor.slot_trusting_same_module();
+        let old = expected.slot_in(module.id())?;
+        let replacement = replacement
+            .resolve_in(module)
+            .ok_or(IrError::ForeignValueId)?;
+        let replacement_slot = replacement.slot_trusting_same_module();
+        let function = self.function.as_function();
+        let owner = function.slot_trusting_same_module();
+        if predecessor.to_erased().local_parent_function_id() != Some(owner) {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        let target = view.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
+        let context = self.module.core_ref().context();
+        let ValueKindData::Instruction(instruction) = &context.value_data(result).kind else {
+            unreachable!("a PHI view names an instruction");
+        };
+        let InstructionKindData::Phi(data) = &instruction.kind else {
+            unreachable!("a PHI view names a PHI payload");
+        };
+        let incoming = data.incoming.borrow();
+        let values = || {
+            incoming
+                .iter()
+                .filter(|(_, block)| *block == predecessor_slot)
+        };
+        if values().next().is_none() {
+            return Err(PhiEditError::MissingPredecessor.into());
+        }
+        if values().any(|(value, _)| value.get() != old) {
+            return Err(PhiEditError::StaleIncomingValue.into());
+        }
+        if old == replacement_slot {
+            return Ok(());
+        }
+        if replacement.ty().slot_trusting_same_module() != view.ty().slot_trusting_same_module() {
+            return Err(IrError::TypeIdentityMismatch {
+                expected: view.ty().rendered(),
+                got: replacement.ty().rendered(),
+            });
+        }
+        check_incoming_availability(
+            &DominatorTree::new(function),
+            owner,
+            replacement,
+            predecessor_slot,
+            target,
+        )?;
+        for (value, _) in values() {
+            // Mirrors PHINode::setIncomingValue and Use::set.
+            value.set(replacement_slot);
+            context.remove_use(old, ValueUse::Instruction(result));
+            context.add_use(replacement_slot, ValueUse::Instruction(result));
+        }
+        if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+            worklist.push(expected);
+            worklist.push(ValueId::from_raw(module.id(), result));
+        }
+        self.record_body_edit();
+        Ok(())
+    }
+
     /// Read-only function view.
     #[inline]
     pub fn function(&self) -> FunctionView<'m, B> {
@@ -1293,6 +1586,47 @@ enum EditSlot {
     CallBrIndirect(usize),
 }
 
+/// One successor occurrence of an ordinary branch or switch.
+///
+/// Switch cases are identified by their integer constant, so multiple cases
+/// with the same destination can be edited independently.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub enum BranchSuccessor<B: ModuleBrand> {
+    /// The destination of an unconditional branch.
+    Unconditional,
+    /// The true destination of a conditional branch.
+    Then,
+    /// The false destination of a conditional branch.
+    Else,
+    /// The default destination of a switch.
+    SwitchDefault,
+    /// The case with this integer constant.
+    SwitchCase(IntValueId<IntDyn, B>),
+}
+
+enum SplitSuccessor<B: ModuleBrand> {
+    Branch(BranchSuccessor<B>),
+    InvokeNormal,
+}
+
+/// A branch to install in place of an ordinary branch or switch.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub enum BranchReplacement<B: ModuleBrand> {
+    /// Branch to the sole successor.
+    Direct(BlockId<Dyn, B>),
+    /// Branch to one of two successor occurrences.
+    Conditional {
+        /// The scalar `i1` condition.
+        condition: IntValueId<bool, B>,
+        /// The destination when the condition is true.
+        then_target: BlockId<Dyn, B>,
+        /// The destination when the condition is false.
+        else_target: BlockId<Dyn, B>,
+    },
+}
+
 /// CFG-rewriting mutator for the [`ReshapeCfg`] rung — minimal but real. It has
 /// everything [`FnPatch`] exposes (by composition) **plus** at least one genuine
 /// control-flow operation ([`FnReshape::split_block`], wired to
@@ -1378,6 +1712,330 @@ where
         self.cfg_updates.borrow().clone().into_iter()
     }
 
+    /// Apply a group of new blocks and terminator changes in one checked edit.
+    /// Ownership, PHI inputs and dominance are checked against the resulting
+    /// graph. A rejected plan leaves the function and analysis update log intact.
+    pub fn apply_cfg_edit(
+        &mut self,
+        plan: crate::CfgEditPlan<B>,
+    ) -> IrResult<crate::CfgEditResult<B>> {
+        let changed = !plan.is_empty();
+        let result = crate::cfg_edit_plan::apply(
+            self.patch.module_mut(),
+            self.function(),
+            plan,
+            self.cfg_updates.get_mut(),
+        )?;
+        if changed {
+            self.patch.record_body_edit();
+        }
+        Ok(result)
+    }
+
+    /// Clone a single-entry computation region and branch to the clone when
+    /// `condition` is true. The dispatch block must originally branch
+    /// unconditionally to the region entry. Other incoming edges must
+    /// originate inside the region.
+    ///
+    /// Supported bodies contain computations and PHIs. Terminators can be
+    /// branches, switches, returns or `unreachable`. A value used outside
+    /// the region must flow through an exit PHI. Debug locations and
+    /// same-function debug records with direct value operands are retained.
+    /// The caller supplies a condition safe to evaluate as a branch.
+    pub fn clone_computation_region(
+        &mut self,
+        blocks: &[BlockId<Dyn, B>],
+        dispatch: BlockId<Dyn, B>,
+        condition: IntValueId<bool, B>,
+        suffix: &str,
+    ) -> IrResult<crate::ClonedRegion<B>> {
+        let result = super::region_clone::clone_region(
+            self.patch.module_mut(),
+            self.function(),
+            blocks,
+            dispatch,
+            condition,
+            suffix,
+            self.cfg_updates.get_mut(),
+        )?;
+        self.patch.record_body_edit();
+        Ok(result)
+    }
+
+    /// Split one existing branch or switch edge by inserting a forwarding
+    /// block after its source. Returns the new block's branded ID. The destination's PHIs retain the
+    /// selected occurrence's values and name the forwarding block as their
+    /// predecessor for that occurrence.
+    ///
+    /// The terminator must belong to this function. The selected occurrence
+    /// must exist on that terminator. Terminators with loop metadata require
+    /// a metadata-aware edit and are refused before any mutation.
+    pub fn split_branch_edge<C: Capability>(
+        &mut self,
+        terminator: &InstructionView<'m, B, C>,
+        occurrence: BranchSuccessor<B>,
+        name: &str,
+    ) -> IrResult<BlockId<Dyn, B>> {
+        self.split_selected_edge(terminator, SplitSuccessor::Branch(occurrence), name)
+    }
+
+    fn split_selected_edge<C: Capability>(
+        &self,
+        terminator: &InstructionView<'m, B, C>,
+        occurrence: SplitSuccessor<B>,
+        name: &str,
+    ) -> IrResult<BlockId<Dyn, B>> {
+        let terminator_slot = self.patch.admit_instruction(terminator)?;
+        let module = self.patch.module_mut();
+        let module_ref = module.capability_ref();
+        let source = terminator
+            .parent_slot()
+            .ok_or(IrError::InstructionHasNoParent)?;
+        let source_block = self.resolve_basic_block(BlockId::from_raw(module.id(), source))?;
+        if source_block
+            .terminator()
+            .is_none_or(|current| current.slot_trusting_same_module() != terminator_slot)
+        {
+            return Err(CfgEditError::MissingSuccessorOccurrence.into());
+        }
+        if terminator
+            .metadata()
+            .get(&MetadataAttachmentKind::Loop)
+            .is_some()
+        {
+            return Err(CfgEditError::SplitEdgeWithLoopMetadata.into());
+        }
+
+        let context = module.core_ref().context();
+        let ValueKindData::Instruction(instruction) = &context.value_data(terminator_slot).kind
+        else {
+            unreachable!("the terminator view names an instruction");
+        };
+        // Resolve the destination and preserve the exact occurrence to change.
+        // Each cell is written only after the new block has its terminator.
+        let target;
+        let forwarding;
+        match (&instruction.kind, occurrence) {
+            (InstructionKindData::Br(branch), SplitSuccessor::Branch(occurrence)) => {
+                let mut kind = branch.kind.borrow_mut();
+                let destination = match (&mut *kind, occurrence) {
+                    (BranchKind::Unconditional(destination), BranchSuccessor::Unconditional)
+                    | (
+                        BranchKind::Conditional {
+                            then_bb: destination,
+                            ..
+                        },
+                        BranchSuccessor::Then,
+                    )
+                    | (
+                        BranchKind::Conditional {
+                            else_bb: destination,
+                            ..
+                        },
+                        BranchSuccessor::Else,
+                    ) => destination,
+                    _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
+                };
+                target = *destination;
+                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                *destination = forwarding.slot_trusting_same_module();
+            }
+            (
+                InstructionKindData::Switch(switch),
+                SplitSuccessor::Branch(BranchSuccessor::SwitchDefault),
+            ) => {
+                target = switch.default_bb.get();
+                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                switch
+                    .default_bb
+                    .set(forwarding.slot_trusting_same_module());
+            }
+            (
+                InstructionKindData::Switch(switch),
+                SplitSuccessor::Branch(BranchSuccessor::SwitchCase(case)),
+            ) => {
+                let case = case.resolve_in(module_ref).ok_or(IrError::ForeignValueId)?;
+                let case = case.slot_trusting_same_module();
+                let mut cases = switch.cases.borrow_mut();
+                let (_, destination) = cases
+                    .iter_mut()
+                    .find(|(value, _)| value.get() == case)
+                    .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
+                target = *destination;
+                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                *destination = forwarding.slot_trusting_same_module();
+            }
+            (InstructionKindData::Invoke(invoke), SplitSuccessor::InvokeNormal) => {
+                target = invoke.normal_dest.get();
+                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                invoke
+                    .normal_dest
+                    .set(forwarding.slot_trusting_same_module());
+            }
+            _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
+        }
+
+        let forwarding_slot = forwarding.slot_trusting_same_module();
+        let destination = BasicBlock::<Dyn, Terminated, B>::from_parts(
+            target,
+            module_ref,
+            forwarding.to_erased().ty().slot_trusting_same_module(),
+        );
+        for instruction in destination.instruction_ids() {
+            let ValueKindData::Instruction(data) = &context.value_data(instruction).kind else {
+                break;
+            };
+            let InstructionKindData::Phi(phi) = &data.kind else {
+                break;
+            };
+            if let Some((_, predecessor)) = phi
+                .incoming
+                .borrow_mut()
+                .iter_mut()
+                .find(|(_, predecessor)| *predecessor == source)
+            {
+                *predecessor = forwarding_slot;
+            }
+        }
+        crate::cfg::sync_block_uses(module_ref, terminator_slot, target);
+        crate::cfg::sync_block_uses(module_ref, terminator_slot, forwarding_slot);
+
+        let raw_id = |slot| BlockId::from_raw(module.id(), slot);
+        let mut updates = self.cfg_updates.borrow_mut();
+        updates.push(CfgUpdate::delete(raw_id(source), raw_id(target)));
+        updates.push(CfgUpdate::insert(raw_id(source), forwarding.id()));
+        updates.push(CfgUpdate::insert(forwarding.id(), raw_id(target)));
+        self.patch.dirty.set(true);
+        Ok(forwarding.id())
+    }
+
+    fn forwarding_block(
+        &self,
+        source: ValueSlot,
+        source_terminator: ValueSlot,
+        target: ValueSlot,
+        name: &str,
+    ) -> BasicBlock<'m, Dyn, Terminated, B> {
+        let module = self.patch.module_mut();
+        let function = module.view(self.function().id());
+        let block = function.insert_basic_block_unchecked(BlockPlacement::After(source), name);
+        let terminator = super::instruction::push_instruction(
+            module.core_ref(),
+            module.void_type().as_type().slot_trusting_same_module(),
+            Some(block.slot_trusting_same_module()),
+            InstructionKindData::Br(BranchInstData {
+                kind: core::cell::RefCell::new(BranchKind::Unconditional(target)),
+            }),
+            None,
+        );
+        // Same location rule as SplitKnownCriticalEdge (BreakCriticalEdges.cpp).
+        super::instruction::copy_debug_location(module.core_ref(), source_terminator, terminator);
+        block.append_instruction(terminator);
+        block.retag_termination()
+    }
+
+    /// Replace an ordinary branch or switch with a branch while preserving
+    /// its successor multiset. The existing PHI entries remain valid.
+    ///
+    /// The condition must belong to this function or be a module-level value,
+    /// and must dominate the replaced terminator. Debug location and records
+    /// are preserved. Other terminator metadata is refused because it can
+    /// depend on the opcode or order of the successors.
+    pub fn replace_with_branch<C: Capability>(
+        &mut self,
+        terminator: &InstructionView<'m, B, C>,
+        replacement: BranchReplacement<B>,
+    ) -> IrResult<ValueId<B>> {
+        let old = self.patch.admit_instruction(terminator)?;
+        let module = self.patch.module_mut();
+        let module_ref = module.capability_ref();
+        let block =
+            self.resolve_basic_block(terminator.parent().ok_or(IrError::InstructionHasNoParent)?)?;
+        if block
+            .terminator()
+            .is_none_or(|current| current.slot_trusting_same_module() != old)
+            || !matches!(
+                terminator.terminator_kind(),
+                Some(TerminatorKind::Br(_) | TerminatorKind::Switch(_))
+            )
+        {
+            return Err(CfgEditError::MissingSuccessorOccurrence.into());
+        }
+        let metadata = terminator.metadata();
+        if metadata
+            .iter()
+            .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
+        {
+            return Err(CfgEditError::ReplacementRequiresMetadataRemapping.into());
+        }
+
+        let resolve = |target| {
+            self.resolve_basic_block(target)
+                .map(|block| block.slot_trusting_same_module())
+        };
+        let branch = match replacement {
+            BranchReplacement::Direct(target) => BranchKind::Unconditional(resolve(target)?),
+            BranchReplacement::Conditional {
+                condition,
+                then_target,
+                else_target,
+            } => {
+                let condition = condition
+                    .resolve_in(module_ref)
+                    .ok_or(IrError::ForeignValueId)?;
+                let value = condition.as_erased();
+                let function = self.function().as_function();
+                if value
+                    .local_parent_function_id()
+                    .is_some_and(|owner| owner != function.slot_trusting_same_module())
+                {
+                    return Err(BlockError::BlockNotInFunction.into());
+                }
+                if let Ok(instruction) = InstructionView::try_from(value) {
+                    if instruction.parent_slot().is_none() {
+                        return Err(IrError::InstructionHasNoParent);
+                    }
+                    if !DominatorTree::new(function).dominates_instruction(&instruction, terminator)
+                    {
+                        return Err(CfgEditError::ReplacementConditionNotDominating.into());
+                    }
+                }
+                BranchKind::Conditional {
+                    cond: core::cell::Cell::new(value.slot_trusting_same_module()),
+                    then_bb: resolve(then_target)?,
+                    else_bb: resolve(else_target)?,
+                }
+            }
+        };
+        let kind = InstructionKindData::Br(BranchInstData {
+            kind: core::cell::RefCell::new(branch),
+        });
+        let mut old_successors = crate::cfg::successor_ids(&block);
+        let mut new_successors = crate::cfg::kind_successor_ids(&kind);
+        old_successors.sort_unstable();
+        new_successors.sort_unstable();
+        if old_successors != new_successors {
+            return Err(CfgEditError::ReplacementChangesSuccessors.into());
+        }
+
+        let parent = block.slot_trusting_same_module();
+        let id = super::instruction::push_instruction(
+            module.core_ref(),
+            module.void_type().as_type().slot_trusting_same_module(),
+            Some(parent),
+            kind,
+            None,
+        );
+        let new = InstructionView::from_parts(id, module_ref);
+        super::instruction::copy_debug_location(module.core_ref(), old, id);
+        block
+            .insert_instruction_after(id, old)
+            .expect("the replaced terminator is the block's last instruction");
+        Instruction::<state::Attached, B>::from_parts(old, module_ref).erase_from_parent_in(module);
+        self.patch.record_body_edit();
+        Ok(new.to_erased().id())
+    }
+
     // Delegate the in-block operations that preserve CFG analyses. CFG
     // results can be read through `analysis_repaired`, whose `&mut self`
     // borrow prevents a reshape while the result is in use.
@@ -1454,6 +2112,54 @@ where
     #[inline]
     pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
         self.patch.erase(target)
+    }
+
+    /// Clone a computation before a placed instruction, as in
+    /// [`FnPatch::clone_computation_before`], using the current CFG.
+    pub fn clone_computation_before<C: Capability, A: Capability>(
+        &mut self,
+        source: &InstructionView<'m, B, C>,
+        anchor: PlacedInstruction<'m, B, A>,
+        name: &str,
+    ) -> IrResult<ValueId<B>> {
+        self.patch.clone_computation_before(source, anchor, name)
+    }
+
+    /// Resolve a value from block-end definitions in the current CFG, as in
+    /// [`FnPatch::repair_ssa_erased`].
+    pub fn repair_ssa_erased(
+        &self,
+        position: crate::SsaPosition<B>,
+        result_type: Type<'m, B, ReadOnly>,
+        name: &str,
+        definitions: &[crate::SsaDefinition<B>],
+    ) -> IrResult<crate::SsaRepairResult<B>> {
+        self.patch
+            .repair_ssa_erased(position, result_type, name, definitions)
+    }
+
+    /// Replace one observed operand, as in
+    /// [`FnPatch::replace_operand_erased`], using the current CFG.
+    pub fn replace_operand_erased<C: Capability>(
+        &self,
+        observed: Use<'m, B, C>,
+        replacement: ValueId<B>,
+    ) -> IrResult<()> {
+        self.patch.replace_operand_erased(observed, replacement)
+    }
+
+    /// Replace the value contributed to a PHI by one predecessor, as in
+    /// [`FnPatch::replace_phi_incoming_erased`]. Checks availability against
+    /// the current CFG, including edits made earlier in this pass.
+    pub fn replace_phi_incoming_erased<C: Capability>(
+        &self,
+        phi: &PhiKind<'m, B, C>,
+        predecessor: BlockId<Dyn, B>,
+        expected: ValueId<B>,
+        replacement: ValueId<B>,
+    ) -> IrResult<()> {
+        self.patch
+            .replace_phi_incoming_erased(phi, predecessor, expected, replacement)
     }
 
     /// Replace every use of `view`'s result with `replacement`. Delegated from
@@ -1901,6 +2607,14 @@ where
         if crate::cfg::successor_ids(&from_block).contains(&new_id) {
             return Err(CfgEditError::AlreadyReaches.into());
         }
+        let function = self.function().as_function();
+        if function
+            .basic_blocks()
+            .next()
+            .is_some_and(|entry| entry.slot_trusting_same_module() == new_id)
+        {
+            return Err(CfgEditError::EntryBlockTarget.into());
+        }
 
         // Collect `new_to`'s leading phis (its block parameters) and validate
         // `phi_values` against them BEFORE mutating — all-or-nothing, mirroring
@@ -1930,6 +2644,24 @@ where
                     expected: Type::new(phi_ty, from_block.module_ref()).kind_label(),
                     got: Type::new(value_ty, from_block.module_ref()).kind_label(),
                 });
+            }
+        }
+
+        if !phi_values.is_empty() {
+            // Paths reaching the predecessor are unaffected by a redirect
+            // of its outgoing edge. Its own invoke result moves with the
+            // normal edge, identified here by its current destination.
+            let mut dominance_target = new_id;
+            if matches!(slot, EditSlot::InvokeNormal)
+                && let ValueKindData::Instruction(instruction) = &ctx.value_data(term_id).kind
+                && let InstructionKindData::Invoke(invoke) = &instruction.kind
+            {
+                dominance_target = invoke.normal_dest.get();
+            }
+            let dominators = DominatorTree::new(function);
+            let owner = function.slot_trusting_same_module();
+            for &value in phi_values {
+                check_incoming_availability(&dominators, owner, value, from_id, dominance_target)?;
             }
         }
 
@@ -2057,10 +2789,9 @@ where
         // target.
         let old_block =
             BasicBlock::<Dyn, Terminated, B>::from_parts(old_id, from_block.module, from.ty);
-        let surviving = crate::cfg::successor_ids(&from_block)
-            .iter()
-            .filter(|succ| **succ == old_id)
-            .count();
+        let successors = crate::cfg::successor_ids(&from_block);
+        let surviving = successors.iter().filter(|succ| **succ == old_id).count();
+        let redirected = successors.iter().filter(|succ| **succ == new_id).count();
         crate::cfg::sync_block_uses(from_block.module_ref(), term_id, old_id);
         crate::cfg::sync_block_uses(from_block.module_ref(), term_id, new_id);
         self.drop_incoming_from_pred(&old_block, from_id, surviving)?;
@@ -2074,7 +2805,9 @@ where
             // proven not to already reach `new_to`. The `?` is defensive — if
             // either precondition ever weakens, an error here would leave a
             // partial redirect, so keep both guards ahead of this loop.
-            builder.phi_add_incoming_from_value(phi_val, *value, from_block.copy_handle())?;
+            for _ in 0..redirected {
+                builder.phi_add_incoming_from_value(phi_val, *value, from_block.copy_handle())?;
+            }
         }
 
         {
@@ -2334,17 +3067,8 @@ where
     /// otherwise the same errors as [`Self::insert_phi_dyn`] (dominance /
     /// coherence).
     ///
-    /// `Id` must be an id whose view narrows from a [`Value`] by **type**
-    /// alone. An id whose view is determined by value category --
-    /// [`GlobalId`](crate::GlobalId), [`GlobalAliasId`](crate::GlobalAliasId),
-    /// [`GlobalIfuncId`](crate::GlobalIfuncId), `FunctionId<Dyn>` -- type-checks
-    /// here but can never succeed, because the value this method builds is a
-    /// phi instruction. Such a call is rejected with the narrow's own
-    /// [`IrError::ValueCategoryMismatch`] **after** the phi has been created and
-    /// the mutator marked dirty: unlike [`Self::insert_phi_dyn`], whose
-    /// obligations are all witnessed before any mutation, this one obligation
-    /// cannot be witnessed until the phi exists. Prefer
-    /// [`Self::insert_phi_dyn`] when the result id is not type-marked.
+    /// [`PhiValueId`] restricts `Id` to typed value IDs that a PHI can produce.
+    /// Use [`Self::insert_phi_dyn`] when the incoming values are erased.
     #[inline]
     pub fn insert_phi<Id, I>(
         &mut self,
@@ -2352,10 +3076,7 @@ where
         incomings: &[(Id, BlockId<Dyn, B>)],
     ) -> IrResult<Id>
     where
-        Id: ViewIn<'m, B>,
-        Id::View<Mutable>: IsValue<'m, B, Capability = Mutable>
-            + Typed<'m, B>
-            + TryFrom<Value<'m, B>, Error = IrError>,
+        Id: PhiValueId<'m, B>,
         R: AnalysisSelector<'ctx, B, DominatorTreeAnalysis, I>,
     {
         let module_ref = self.patch.module_mut().capability_ref();
@@ -2372,18 +3093,7 @@ where
             .ok_or(IrError::ForeignValueId)?
             .ty();
         let phi = self.insert_phi_value::<I, _>(block, ty, &erased)?;
-        // NOT total: `ty` matches `Id`'s type, but a narrow to `Id::View` is
-        // type-driven only for the type-marker views (`IntValue<W>`,
-        // `FloatValue<K>`, `PointerValue`, `VectorValue`, `ArrayValue`,
-        // `StructValue`). An `Id` whose view is determined by value *category*
-        // -- `GlobalId`, `GlobalAliasId`, `GlobalIfuncId`, `FunctionId<Dyn>` --
-        // satisfies every bound above and can never narrow back from a phi,
-        // because a phi is an instruction. That is the caller's choice of `Id`,
-        // so the narrow's own error is propagated unchanged: it already names
-        // the category (or the type) required and the one supplied. Rewriting
-        // it here replaced a matchable finding with prose.
-        Id::View::<Mutable>::try_from(phi)?;
-        // Internal: the phi was minted in this module just above.
+        // The PHI has the first incoming's exact type, which witnesses Id.
         Ok(Id::id_from_raw(
             module_ref.id(),
             SealedValueSlot(phi.slot_trusting_same_module()),
@@ -2410,10 +3120,8 @@ where
     ///    per-phi coherence check the verifier and parser share is run over the
     ///    incomings.
     /// 2. **Incoming-value dominance** — each incoming value must dominate the
-    ///    edge it flows in on. A value defined in an instruction must have its
-    ///    defining block dominate the incoming's predecessor (inclusive: a value
-    ///    defined *in* the predecessor dominates the edge); a non-instruction
-    ///    operand (parameter / constant / global) dominates every block. The
+    ///    edge it flows in on. An invoke result is available through the
+    ///    normal edge, including a PHI incoming on that edge. The
     ///    verdicts are read from the **repaired** dominator tree via
     ///    [`Self::analysis_repaired`].
     ///
@@ -2481,11 +3189,19 @@ where
     {
         // Boundary: the caller's phi type (from `insert_phi_dyn`), admitted
         // before any coherence, dominance or arena work reads it.
-        let ty_id = ty.as_type().slot_in(self.patch.module_mut().id())?;
+        let ty = ty.as_type();
+        let ty_id = ty.slot_in(self.patch.module_mut().id())?;
+        if !valid_phi_result_type(ty) {
+            return Err(PhiInsertionError::InvalidResultType {
+                result_type: ty.rendered(),
+            }
+            .into());
+        }
         let target_block = self.resolve_basic_block(block)?;
         // Internal: resolved against this module by `resolve_basic_block`. The
         // incoming values below were resolved from tagged ids by both callers.
         let target_id = target_block.slot_trusting_same_module();
+        crate::basic_block::require_no_block_parameters(target_block.module_ref(), target_id)?;
         // Resolve every predecessor id against this function's module up front:
         // a foreign `BlockId` is rejected before any coherence, dominance, or
         // arena work runs. The resolved labels are the ephemeral views the rest
@@ -2531,47 +3247,20 @@ where
             // same failure.
             return Err(describe_phi_violation(violation, ty_id, self.patch.module_mut()).into());
         }
-        // (3) SSA dominance. `dt` borrows `&mut self`, so settle every verdict
-        // into owned ids and drop the borrow BEFORE any IR mutation runs.
-        let mut dom_failure: Option<(ValueSlot, ValueSlot)> = None;
-        let mut unplaced_incoming = false;
-        let module_id = self.patch.module_mut().id();
+        // (3) SSA dominance, witnessed before any IR mutation.
+        let owner = self.function().as_function().slot_trusting_same_module();
         {
             let dt = self.analysis_repaired::<DominatorTreeAnalysis, _>();
             for (value, pred) in incomings {
-                check_phi_operand_kind(module_ref, value.slot_trusting_same_module())?;
-                // Only instruction operands carry a dominance obligation; a
-                // parameter / constant / global dominates every block.
-                if let Ok(inst) = InstructionView::try_from(*value) {
-                    // An incoming instruction that is in no block has no
-                    // block to dominate the edge from, and none to name in
-                    // the diagnostic.
-                    let Some(def_block_slot) = inst.parent_slot() else {
-                        unplaced_incoming = true;
-                        break;
-                    };
-                    // Internal: `value` and `pred` were both resolved against
-                    // this module above, so the block it names is this
-                    // module's.
-                    let def_block = BlockId::<Dyn, B>::from_raw(module_id, def_block_slot);
-                    if !dt.dominates_block(def_block, *pred) {
-                        dom_failure = Some((def_block_slot, pred.slot_trusting_same_module()));
-                        break;
-                    }
-                }
+                check_incoming_availability(
+                    dt,
+                    owner,
+                    *value,
+                    pred.slot_trusting_same_module(),
+                    target_id,
+                )?;
             }
         }
-        if unplaced_incoming {
-            return Err(IrError::InstructionHasNoParent);
-        }
-        if let Some((value_block, pred_block)) = dom_failure {
-            let module = self.patch.module_mut().module_ref();
-            return Err(IrError::PhiIncomingNotDominating {
-                value_block: crate::asm_writer::block_slot_label(module, value_block),
-                pred_block: crate::asm_writer::block_slot_label(module, pred_block),
-            });
-        }
-
         // (4) All witnessed — create the phi at `block`'s phi head and record
         // every incoming. `make_phi_in_block` is cursor-independent, so an
         // Unpositioned builder is fine.
@@ -2793,16 +3482,15 @@ where
     /// against this module first, so a foreign one is rejected with
     /// [`IrError::ForeignValueId`]. All three checks run, together with the edge
     /// precondition, *before* any mutation, so a rejected call leaves the
-    /// terminator and every phi untouched. Dominance of each supplied value over
-    /// the new edge is the caller's obligation, settled at
-    /// [`Module::verify`](crate::Module::verify).
+    /// terminator and every phi untouched. The editor also checks each supplied
+    /// value's availability on the redirected edge before mutating.
     ///
     /// **Phi maintenance.** `old_to`'s leading phis lose their `from` incomings;
     /// if `from` was `old_to`'s only predecessor, a phi thereby emptied is
     /// replaced with poison of its own type and erased (LLVM `removePredecessor`
     /// parity, keeping the result round-trippable). `new_to`'s leading phis each
-    /// gain a `(phi_values[i], from)` incoming, registered in the value's
-    /// use-list so RAUW stays correct.
+    /// gain a `(phi_values[i], from)` incoming for each redirected case,
+    /// with a corresponding use-list entry per incoming.
     ///
     /// Records a [`CfgUpdate`] delete + insert pair and marks the mutator dirty.
     ///
@@ -2902,8 +3590,8 @@ where
 }
 
 /// Typed edit handle for an `invoke`. Both destinations (normal and unwind) may
-/// be redirected; neither may be removed — an `invoke` always has exactly two
-/// edges — so this handle carries only `redirect_*`.
+/// be redirected. The normal edge may also be split. An `invoke` always has
+/// exactly two edges.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct InvokeEdit<'e, 'm, 'r, 'ctx, B, R>
@@ -2925,6 +3613,23 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Insert a forwarding block on the normal (non-unwind) edge.
+    ///
+    /// The invoke result is available in the forwarding block. PHIs in the
+    /// original destination keep their incoming values and name the forwarding
+    /// block as the predecessor for this edge. The unwind edge is left intact.
+    /// Loop metadata requires a metadata-aware edit and is refused.
+    pub fn split_normal(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        let terminator = self
+            .from
+            .as_basic_block()
+            .terminator()
+            .filter(|terminator| terminator.slot_trusting_same_module() == self.term_id)
+            .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
+        self.reshape
+            .split_selected_edge(&terminator, SplitSuccessor::InvokeNormal, name)
+    }
+
     /// Retarget the normal (non-unwind) edge onto `new_to`, seeding `new_to`'s
     /// leading phis with `phi_values`. See [`SwitchEdit::redirect_successor`] for
     /// the phi-values contract and errors.

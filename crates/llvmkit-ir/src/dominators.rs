@@ -7,6 +7,7 @@
 //! [`CfgIncremental`]: crate::pass_manager::analysis_manager::CfgIncremental
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::Hash;
 
 use super::basic_block::{BasicBlock, BasicBlockLabel};
 use super::block_params::BlockParamsDyn;
@@ -519,26 +520,13 @@ impl DominatorTree {
         end_id: ValueSlot,
         use_bb_id: ValueSlot,
     ) -> bool {
-        if !self.dominates_block_ids(end_id, use_bb_id) {
-            return false;
-        }
-        let Some(preds) = self.predecessors.get(&end_id) else {
-            return false;
-        };
-        let mut start_edge_seen = false;
-        for pred in preds {
-            if *pred == start_id {
-                if start_edge_seen {
-                    return false;
-                }
-                start_edge_seen = true;
-                continue;
-            }
-            if !self.dominates_block_ids(end_id, *pred) {
-                return false;
-            }
-        }
-        start_edge_seen
+        edge_dominates(
+            start_id,
+            end_id,
+            use_bb_id,
+            self.predecessors.get(&end_id).map_or(&[], Vec::as_slice),
+            |definition, use_block| self.dominates_block_ids(definition, use_block),
+        )
     }
 
     /// Every block that *strictly* dominates `block`.
@@ -582,20 +570,7 @@ impl DominatorTree {
     }
 
     fn dominates_block_ids(&self, a_id: ValueSlot, b_id: ValueSlot) -> bool {
-        if a_id == b_id {
-            return true;
-        }
-        let a_reachable = self.reachable.contains(&a_id);
-        let b_reachable = self.reachable.contains(&b_id);
-        if !b_reachable {
-            return a_reachable;
-        }
-        if !a_reachable {
-            return false;
-        }
-        self.dominators
-            .get(&b_id)
-            .is_some_and(|doms| doms.contains(&a_id))
+        block_dominates(&self.reachable, &self.dominators, a_id, b_id)
     }
 
     fn use_block_id(&self, user_id: ValueSlot, use_index: u32) -> ValueSlot {
@@ -626,14 +601,21 @@ fn compute<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     function: FunctionValue<'ctx, Dyn, B, C>,
 ) -> DominatorTree {
     let cfg = FunctionCfg::new(function);
-    let reachable = compute_reachable(function, &cfg);
-    let dominators = compute_dominators(function, &cfg, &reachable);
+    let blocks: Vec<_> = function
+        .basic_blocks()
+        .map(|block| block.to_erased().slot_trusting_same_module())
+        .collect();
+    let dominance = compute_block_dominance(
+        &blocks,
+        |block| cfg.successor_slots(block),
+        |block| cfg.predecessor_slots(block),
+    );
     let predecessors = compute_predecessors(function, &cfg);
     let (instruction_parent, instruction_order, normal_dest, phi_incoming_blocks) =
         compute_instruction_maps(function);
     DominatorTree {
-        reachable,
-        dominators,
+        reachable: dominance.reachable,
+        dominators: dominance.dominators,
         predecessors,
         normal_dest,
         phi_incoming_blocks,
@@ -642,64 +624,89 @@ fn compute<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
 }
 
-fn compute_reachable<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    function: FunctionValue<'ctx, Dyn, B, C>,
-    cfg: &FunctionCfg<'ctx, B>,
-) -> HashSet<ValueSlot> {
+pub(super) struct BlockDominance<Block> {
+    pub reachable: HashSet<Block>,
+    dominators: HashMap<Block, HashSet<Block>>,
+}
+
+/// DominatorTree::dominates(BasicBlockEdge, BasicBlock) in Dominators.cpp.
+pub(super) fn edge_dominates<Block: Copy + Eq>(
+    source: Block,
+    destination: Block,
+    use_block: Block,
+    incoming: &[Block],
+    dominates: impl Fn(Block, Block) -> bool,
+) -> bool {
+    if !dominates(destination, use_block) {
+        return false;
+    }
+    let mut source_seen = false;
+    for &predecessor in incoming {
+        if predecessor == source {
+            if source_seen {
+                return false;
+            }
+            source_seen = true;
+        } else if !dominates(destination, predecessor) {
+            return false;
+        }
+    }
+    source_seen
+}
+
+impl<Block: Copy + Eq + Hash> BlockDominance<Block> {
+    pub(super) fn dominates(&self, definition: Block, use_block: Block) -> bool {
+        block_dominates(&self.reachable, &self.dominators, definition, use_block)
+    }
+}
+
+// The same computation is used for a live function and for a projected CFG
+// whose new blocks have no arena identities yet.
+pub(super) fn compute_block_dominance<'graph, Block: Copy + Eq + Hash + 'graph>(
+    blocks: &[Block],
+    successors: impl Fn(Block) -> &'graph [Block],
+    predecessors: impl Fn(Block) -> &'graph [Block],
+) -> BlockDominance<Block> {
     let mut reachable = HashSet::new();
-    let Some(entry) = function
-        .entry_block()
-        .map(|bb| bb.to_erased().slot_trusting_same_module())
-    else {
-        return reachable;
+    let Some(&entry) = blocks.first() else {
+        return BlockDominance {
+            reachable,
+            dominators: HashMap::new(),
+        };
     };
     let mut worklist = VecDeque::from([entry]);
     while let Some(block_id) = worklist.pop_front() {
         if !reachable.insert(block_id) {
             continue;
         }
-        for succ in cfg.successor_slots(block_id) {
+        for succ in successors(block_id) {
             if !reachable.contains(succ) {
                 worklist.push_back(*succ);
             }
         }
     }
-    reachable
-}
-
-fn compute_dominators<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    function: FunctionValue<'ctx, Dyn, B, C>,
-    cfg: &FunctionCfg<'ctx, B>,
-    reachable: &HashSet<ValueSlot>,
-) -> HashMap<ValueSlot, HashSet<ValueSlot>> {
-    let Some(entry) = function.entry_block().map(|bb| bb.as_dyn()) else {
-        return HashMap::new();
-    };
-    let all_reachable = reachable.clone();
-    let mut doms: HashMap<ValueSlot, HashSet<ValueSlot>> = HashMap::new();
-    let entry_id = entry.to_erased().slot_trusting_same_module();
-    for block in function.basic_blocks().map(|bb| bb.as_dyn()) {
-        let id = block.to_erased().slot_trusting_same_module();
-        if !reachable.contains(&id) {
-            continue;
-        }
-        if id == entry_id {
-            doms.insert(id, HashSet::from([id]));
-        } else {
-            doms.insert(id, all_reachable.clone());
+    let mut doms = HashMap::new();
+    for &block in blocks {
+        if reachable.contains(&block) {
+            doms.insert(
+                block,
+                if block == entry {
+                    HashSet::from([block])
+                } else {
+                    reachable.clone()
+                },
+            );
         }
     }
 
     let mut changed = true;
     while changed {
         changed = false;
-        for block in function.basic_blocks().map(|bb| bb.as_dyn()) {
-            let block_id = block.to_erased().slot_trusting_same_module();
-            if block_id == entry_id || !reachable.contains(&block_id) {
+        for &block_id in blocks {
+            if block_id == entry || !reachable.contains(&block_id) {
                 continue;
             }
-            let mut pred_sets = cfg
-                .predecessor_slots(block_id)
+            let mut pred_sets = predecessors(block_id)
                 .iter()
                 .filter(|pred| reachable.contains(pred))
                 .filter_map(|pred| doms.get(pred).cloned());
@@ -714,7 +721,28 @@ fn compute_dominators<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             }
         }
     }
-    doms
+    BlockDominance {
+        reachable,
+        dominators: doms,
+    }
+}
+
+fn block_dominates<Block: Copy + Eq + Hash>(
+    reachable: &HashSet<Block>,
+    dominators: &HashMap<Block, HashSet<Block>>,
+    definition: Block,
+    use_block: Block,
+) -> bool {
+    if definition == use_block {
+        return true;
+    }
+    if !reachable.contains(&use_block) {
+        return reachable.contains(&definition);
+    }
+    reachable.contains(&definition)
+        && dominators
+            .get(&use_block)
+            .is_some_and(|blocks| blocks.contains(&definition))
 }
 
 /// The predecessor map, read off [`FunctionCfg`] rather than re-derived by

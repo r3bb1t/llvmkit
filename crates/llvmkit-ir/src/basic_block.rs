@@ -25,6 +25,7 @@ use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
 use super::error::{BlockError, BlockSplit, ValueCategoryLabel};
 use super::function::FunctionValue;
 use super::function_signature::{CallArgs, FunctionParamList};
+use super::instr_types::Opcode;
 use super::instruction::{
     DebugRecordPlacement, InstructionKindData, InstructionView, PlacedInstruction,
     absorb_debug_records,
@@ -977,6 +978,27 @@ impl<
         ids.into_iter().map(move |id| {
             PlacedInstruction::in_block(InstructionView::from_parts(id, module), block)
         })
+    }
+
+    /// The instruction anchor after this block's leading PHIs and EH pad.
+    ///
+    /// Selects the instruction at LLVM's `BasicBlock::getFirstInsertionPt`.
+    /// Returns `None` if that position is at the end of the block, including
+    /// when a `catchswitch` is both the pad and terminator. The anchor uses
+    /// llvmkit's usual builder placement for any attached debug records.
+    pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
+        let list = self.data().instructions.borrow();
+        let mut instructions = list
+            .iter()
+            .map(|id| InstructionView::from_parts(id, self.module));
+        let first = instructions.find(|view| view.opcode() != Opcode::Phi)?;
+        let anchor = if first.opcode().is_eh_pad() {
+            instructions.next()?
+        } else {
+            first
+        };
+        let block = BlockId::<Dyn, B>::from_raw(self.module.id(), self.id);
+        Some(PlacedInstruction::in_block(anchor, block))
     }
 
     /// `true` if the block currently has no instructions.

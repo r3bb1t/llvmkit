@@ -73,6 +73,84 @@ state follows the pass capability. A read-only pipeline returns
 `Module<B, Unverified>`, which needs `verify()` before another
 verified-only driver call. See [the type-safety guarantees](type-safety-vs-llvm.md#11-passes-cannot-lie-about-what-they-preserve).
 
+### Edit a branch or PHI
+
+Use `FnReshape::apply_cfg_edit` when a change spans blocks. Reserve new
+blocks with `CfgEditPlan::reserve_block`, assign their terminators, and
+describe replacements for existing branches or switches. Every replacement
+edge supplies values for the destination's existing PHIs in instruction
+order. Use the same value on parallel edges. A reserved block can be an
+edge target before it has an arena ID, which lets the plan describe loops.
+`CfgEditResult::block` resolves a reservation after a successful edit.
+
+The editor validates the projected graph and its ordinary SSA operands
+before publishing changes. It records edge changes for analysis repair.
+`remove_dead_block` accepts a block whose remaining references are confined
+to the removal set or eliminated by the edit. The editor rejects new edges
+into the entry block, surviving references such as `blockaddress`, and PHIs that
+would lose their last incoming. EH and metadata changes that require
+specialized repair use separate editing paths.
+
+`FnReshape::split_branch_edge` takes a `BranchSuccessor` that identifies an
+ordinary branch arm, a switch's default, or an integer switch case. It adds
+a forwarding block and moves that occurrence's PHI predecessor entries.
+`FnReshape::replace_with_branch` installs a direct or conditional branch
+with the same successor multiset as the existing branch or switch. Both
+work on parsed IR. The replacement accepts an `i1` condition and checks its
+availability at the terminator. Terminators with loop metadata require a
+metadata-aware split. Branch replacement accepts debug locations and
+refuses other attachments that may depend on the opcode or edge order.
+
+Use `edit_invoke(block)?.split_normal(name)` to insert a forwarding block
+on the normal edge. The invoke result is available there. The edit retargets
+the normal destination's PHIs and keeps the unwind edge and its PHIs intact.
+To start building after a block's PHIs and EH pad, pass
+`block.first_insertion_anchor()` to `builder_before` when it returns an
+anchor. A block ending in `catchswitch` has no such anchor.
+The [invoke spill example](../llvmkit/examples/spill_invoke_result.rs) uses
+these APIs to allocate a stack slot, spill and reload on the normal edge,
+and supply the reload to a successor PHI.
+
+Use `FnPatch::replace_phi_incoming_erased` to change the value contributed
+by one predecessor. It checks the expected old value and the new value's
+type and availability. Parallel edges from that predecessor receive the
+same replacement.
+
+Use `replace_operand_erased` with the observed `Use` from a supported
+instruction to edit one occurrence. It checks the original operand and
+the replacement's exact type and dominance before updating the use lists.
+This entry supports binary arithmetic, floating-point negation and
+comparison, and load and store operands. For a memory access, the
+replacement must satisfy the alignment and access flags on the instruction.
+
+Use `repair_ssa_erased` on a body or CFG editor to compute a value from
+`SsaDefinition`s. Choose `SsaPosition::EndOfBlock` for a block-end value and
+`SsaPosition::BeforeLocalDefinition` for its live-in value. For a PHI
+incoming, query the predecessor and use the checked PHI editor to install
+the result. The query reuses matching PHIs and inserts any missing PHIs as
+one batch. A path with no supplied definition contributes poison.
+Supply definitions that are available at the end of their block. An
+`invoke` result is available through its normal edge, so register it in a
+block dominated by that edge. Debug-variable records and general opcode
+rewriting have their own rules and are outside the reaching-value query.
+
+Use `FnPatch::clone_computation_before` to copy a supported computation
+inside its function. The clone has independent operands and use-list
+entries. It retains the original flags and debug location. The checked
+entry accepts the computation opcodes listed in its API documentation.
+
+`FnReshape::clone_computation_region` duplicates a single-entry region
+behind an existing unconditional branch. Supply the included blocks
+and an `i1` condition safe to evaluate as a branch. The editor installs
+the cloned blocks, remaps their PHIs and operands, and extends the exit
+PHIs. The result maps original block and instruction IDs to their
+clones. Debug locations and direct-value debug records travel with the
+cloned instructions. Escaping SSA definitions require an exit PHI.
+Assignment-tracking records and attachments requiring metadata remapping
+are rejected before editing.
+The [loop cloning example](../llvmkit/examples/clone_loop_region.rs) shows
+the remapped loop-carried PHI, exit PHI, and direct debug value.
+
 ## Analyze memory and calls
 
 | Input or query | What it provides |

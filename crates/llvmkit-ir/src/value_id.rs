@@ -652,6 +652,25 @@ pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed {
     fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self;
 }
 
+/// A typed value ID whose marker describes the value's type and can be
+/// preserved when a PHI produces a new value of that type.
+///
+/// IDs for a specific entity, such as a global or a call instruction, do not
+/// meet this bound. A pointer-typed global can contribute its pointer value
+/// through a [`PointerValueId`], or through an erased [`ValueId`].
+pub trait PhiValueId<'ctx, B: ModuleBrand>:
+    ViewIn<
+        'ctx,
+        B,
+        View<crate::Mutable>: IsValue<'ctx, B, Capability = crate::Mutable> + crate::Typed<'ctx, B>,
+    >
+{
+}
+
+impl<'ctx, W: IntWidth, B: ModuleBrand> PhiValueId<'ctx, B> for IntValueId<W, B> {}
+impl<'ctx, K: FloatKind, B: ModuleBrand> PhiValueId<'ctx, B> for FloatValueId<K, B> {}
+impl<'ctx, A: AddrSpace, B: ModuleBrand> PhiValueId<'ctx, B> for PointerValueId<A, B> {}
+
 impl<B: ModuleBrand> sealed::Sealed for ValueId<B> {}
 impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
     type View<C: Capability> = Value<'ctx, B, C>;

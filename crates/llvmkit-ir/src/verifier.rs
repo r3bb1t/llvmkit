@@ -1143,6 +1143,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // every terminator. Mirrors `Verifier::predecessorMultiset`
         // in `Verifier.cpp`.
         let predecessors = build_predecessors(f);
+        // Verifier::visitFunction checks pred_empty before visiting the body.
+        let entry = f
+            .basic_blocks()
+            .next()
+            .map(BasicBlock::retag_termination::<Unterminated>);
+        if let Some(entry) = entry.as_ref() {
+            let entry_slot = entry.to_erased().slot_trusting_same_module();
+            self.verifier_check(
+                f,
+                entry,
+                predecessors.get(&entry_slot).is_none_or(Vec::is_empty),
+                VerifierRule::EntryBlockHasPredecessors,
+                "Entry block to function must not have predecessors!",
+            )?;
+        }
         // Collect block ids in declaration order so use-before-def
         // can check forward references between blocks (cross-block
         // checks are conservative -- see deferred-coverage note).
@@ -1182,10 +1197,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             // A declaration has no block to anchor a diagnostic at, and none
             // of its arguments can have a user inside one either, so the walk
             // would raise nothing.
-            let entry = f
-                .basic_blocks()
-                .next()
-                .map(BasicBlock::retag_termination::<Unterminated>);
             for argument in f.params() {
                 if !attrs.has_kind(AttrIndex::Param(argument.slot()), AttrKind::SwiftError) {
                     continue;
@@ -7287,7 +7298,6 @@ mod tests {
     use crate::constant::ConstantData;
     use crate::data_layout::DataLayout;
     use crate::function::FunctionValue;
-    use crate::function::address_taken::{AddressTakenQuery, address_is_taken};
     use crate::instr_types::{BinaryOpData, BranchInstData, BranchKind, PhiData, ReturnOpData};
     use crate::instruction::{InstructionKindData, build_instruction_value};
     use crate::marker::Dyn;
