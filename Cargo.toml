@@ -5,6 +5,7 @@ members  = [
     "crates/llvmkit-support",
     "crates/llvmkit-asmparser",
     "crates/llvmkit-ir",
+    "crates/llvmkit-ir/examples/checked-transforms",
     "crates/llvmkit-macros",
     "crates/llvmkit-tablegen",
     "crates/llvmkit-transforms",

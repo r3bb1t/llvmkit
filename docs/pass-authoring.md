@@ -58,6 +58,13 @@ the plan and resolve them inside the editor as needed. Iterative handlers
 use `read` and `edit` on the same phase object. The borrow checker prevents
 live analysis views from crossing into an editor.
 
+Use `FunctionPass::run` for the direct counterpart to LLVM's
+`run(Function &, FunctionAnalysisManager &)`. The
+[checked transformations example project](../crates/llvmkit-ir/examples/checked-transforms/README.md)
+shows passes written this way. The iterative adapters are for a pass that
+needs to read analyses again after editing. Traverse instructions and blocks
+with their ordinary Rust iterators.
+
 | Capability | What it permits |
 |---|---|
 | `Inspect` | Read a function or module |
@@ -107,7 +114,7 @@ the normal destination's PHIs and keeps the unwind edge and its PHIs intact.
 To start building after a block's PHIs and EH pad, pass
 `block.first_insertion_anchor()` to `builder_before` when it returns an
 anchor. A block ending in `catchswitch` has no such anchor.
-The [invoke spill example](../llvmkit/examples/spill_invoke_result.rs) uses
+The [invoke spill example](../crates/llvmkit-ir/examples/checked-transforms/src/spill_invoke.rs) uses
 these APIs to allocate a stack slot, spill and reload on the normal edge,
 and supply the reload to a successor PHI.
 
@@ -148,7 +155,7 @@ clones. Debug locations and direct-value debug records travel with the
 cloned instructions. Escaping SSA definitions require an exit PHI.
 Assignment-tracking records and attachments requiring metadata remapping
 are rejected before editing.
-The [loop cloning example](../llvmkit/examples/clone_loop_region.rs) shows
+The [loop cloning example](../crates/llvmkit-ir/examples/checked-transforms/src/clone_loop.rs) shows
 the remapped loop-carried PHI, exit PHI, and direct debug value.
 
 ## Analyze memory and calls

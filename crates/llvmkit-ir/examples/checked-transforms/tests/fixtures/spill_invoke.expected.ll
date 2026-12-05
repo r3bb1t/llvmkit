@@ -1,14 +1,14 @@
-; ModuleID = '<string>'
-source_filename = "spill_invoke_result.ll"
+; ModuleID = 'spill-invoke'
+source_filename = "spill-invoke"
 
 ; Function Attrs: nounwind
-define i32 @callee(i32 %input) #0 {
+define internal i32 @callee(i32 %input) #0 {
 entry:
-  %result = add i32 %input, 2
-  ret i32 %result
+  %sum = add i32 %input, 2
+  ret i32 %sum
 }
 
-define i32 @personality(...) {
+define internal i32 @personality(...) {
 entry:
   ret i32 0
 }
@@ -26,16 +26,19 @@ call:                                             ; preds = %entry
 normal.edge:                                      ; preds = %call
   store i32 %value, ptr %spill, align 4
   %reload = load i32, ptr %spill, align 4
-  br label %join
+  br label %normal
 
-join:                                             ; preds = %normal.edge, %entry
-  %result = phi i32 [ %reload, %normal.edge ], [ 7, %entry ]
-  ret i32 %result
+normal:                                           ; preds = %normal.edge
+  br label %join
 
 unwind:                                           ; preds = %call
   %exception = landingpad { ptr, i32 }
           cleanup
   ret i32 99
+
+join:                                             ; preds = %normal, %entry
+  %result = phi i32 [ 7, %entry ], [ %reload, %normal ]
+  ret i32 %result
 }
 
 attributes #0 = { nounwind }
