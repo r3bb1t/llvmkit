@@ -118,6 +118,14 @@ The [invoke spill example](../crates/llvmkit-ir/examples/checked-transforms/src/
 these APIs to allocate a stack slot, spill and reload on the normal edge,
 and supply the reload to a successor PHI.
 
+Use `FunctionCfg::critical_edges` to find edges that may need a forwarding
+block before inserting a spill or reload. `ParallelPredecessors` controls
+whether repeated incoming edges count separately. For `callbr`, use
+`edit_callbr(block)?.split_default(name)` or
+`edit_callbr(block)?.split_indirect(index, name)`. The indirect editor
+accepts inline-assembly label edges. Targets requiring
+`llvm.callbr.landingpad` remain direct destinations.
+
 Use `FnPatch::replace_phi_incoming_erased` to change the value contributed
 by one predecessor. It checks the expected old value and the new value's
 type and availability. Parallel edges from that predecessor receive the

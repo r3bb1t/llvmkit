@@ -2,10 +2,185 @@ use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
     Analyses, BranchReplacement, BranchSuccessor, CfgEditError, DominatorTree,
-    DominatorTreeAnalysis, Dominators, DynBrand, FnCx, FnReport, FunctionPass, FunctionPhases,
-    FunctionView, IntDyn, IntPredicate, IntValue, IrError, IrResult, ReshapeCfg, TerminatorKind,
-    VerifierRule, iterative_function, run_function_pass,
+    DominatorTreeAnalysis, Dominators, DynBrand, FnCx, FnReport, FunctionCfg, FunctionPass,
+    FunctionPhases, FunctionView, IntDyn, IntPredicate, IntValue, IrError, IrResult,
+    ParallelPredecessors, ReshapeCfg, TerminatorKind, VerifierRule, iterative_function,
+    run_function_pass,
 };
+
+/// No upstream unit test names the two predecessor policies directly.
+/// Covers the branches of `isCriticalEdge` in `llvm/lib/Analysis/CFG.cpp`.
+#[test]
+fn critical_edges_distinguish_parallel_and_distinct_predecessors() -> IrResult<()> {
+    let source = r"
+define void @f(i1 %condition, i8 %selector) {
+entry:
+  br i1 %condition, label %parallel, label %alternate
+parallel:
+  switch i8 %selector, label %only [
+    i8 1, label %only
+    i8 2, label %join
+    i8 3, label %join
+  ]
+alternate:
+  br label %join
+only:
+  ret void
+join:
+  ret void
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.view(module.function_dyn("f").unwrap());
+    let cfg = FunctionCfg::new(function);
+    let [_, parallel, _, only, join] = function
+        .basic_blocks()
+        .map(|block| block.id())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let edges = |policy| {
+        cfg.critical_edges(policy)
+            .map(|edge| (edge.start(), edge.end()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        edges(ParallelPredecessors::CountOccurrences),
+        [
+            (parallel, only),
+            (parallel, only),
+            (parallel, join),
+            (parallel, join)
+        ]
+    );
+    assert_eq!(
+        edges(ParallelPredecessors::CountBlocks),
+        [(parallel, join), (parallel, join)]
+    );
+    Ok(())
+}
+
+/// No upstream test for the typed editor. The critical indirect edge shape
+/// follows `llvm/test/Transforms/Reg2Mem/callbr-crash.ll`. The PHI retargeting
+/// follows `SplitKnownCriticalEdge` in `llvm/lib/Transforms/Utils/BreakCriticalEdges.cpp`.
+#[test]
+fn splits_callbr_edges_and_preserves_phi_inputs() -> IrResult<()> {
+    let input = r#"
+define i32 @f(i1 %skip) {
+entry:
+  br i1 %skip, label %join, label %assembly
+assembly:
+  %value = callbr i32 asm "", "=r,!i"() to label %fallthrough [label %join]
+fallthrough:
+  ret i32 %value
+join:
+  %result = phi i32 [ 0, %entry ], [ %value, %assembly ]
+  ret i32 %result
+}
+"#;
+    let module = parse_dynamic(input).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let assembly = function.basic_blocks().nth(1).unwrap();
+            let call = editor.edit_callbr(assembly.id())?;
+            assert!(matches!(
+                call.split_indirect(1, "absent"),
+                Err(IrError::CfgEdit(CfgEditError::MissingSuccessorOccurrence))
+            ));
+            assert!(!editor.is_dirty());
+            call.split_default("forward.fallthrough")?;
+            call.split_indirect(0, "forward.indirect")?;
+            assert_eq!(editor.pending_cfg_updates().len(), 6);
+            Ok(())
+        })
+    });
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    let text = output.to_string();
+    assert!(text.contains("to label %forward.fallthrough [label %forward.indirect]"));
+    assert!(text.contains("phi i32 [ 0, %entry ], [ %value, %forward.indirect ]"));
+    Ok(())
+}
+
+/// No upstream test for atomic rejection at this editor boundary. The
+/// placement constraints come from `Verifier::visitCallBrInst` and
+/// `Verifier::visitIntrinsicCall` in `llvm/lib/IR/Verifier.cpp`.
+#[test]
+fn refuses_callbr_edges_with_intrinsic_placement_requirements() -> IrResult<()> {
+    let landingpad = r#"
+declare i32 @llvm.callbr.landingpad.i32(i32)
+define i32 @f() {
+entry:
+  %value = callbr i32 asm "", "=r,!i"() to label %fallthrough [ label %indirect ]
+fallthrough:
+  ret i32 1
+indirect:
+  %result = call i32 @llvm.callbr.landingpad.i32(i32 %value)
+  ret i32 %result
+}
+"#;
+    let shared_landingpad = landingpad.replace(
+        "to label %fallthrough [ label %indirect ]",
+        "to label %indirect [ label %indirect ]",
+    );
+    let target_intrinsic = r"
+declare void @llvm.amdgcn.kill(i1)
+define void @f(i1 %condition) {
+entry:
+  callbr void @llvm.amdgcn.kill(i1 %condition) to label %fallthrough [label %indirect]
+fallthrough:
+  ret void
+indirect:
+  unreachable
+}
+";
+    enum Edge {
+        Fallthrough,
+        Indirect,
+    }
+    for (input, edge, expected) in [
+        (
+            landingpad,
+            Edge::Indirect,
+            CfgEditError::SplitCallBrLandingPadEdge,
+        ),
+        (
+            shared_landingpad.as_str(),
+            Edge::Fallthrough,
+            CfgEditError::SplitCallBrLandingPadEdge,
+        ),
+        (
+            target_intrinsic,
+            Edge::Indirect,
+            CfgEditError::SplitCallBrIntrinsicEdge,
+        ),
+    ] {
+        let module = parse_dynamic(input).unwrap().verify()?;
+        let original = module.to_string();
+        let function = module.function_dyn("f").unwrap();
+        let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+            phases.edit(|editor| {
+                let entry = editor.function().entry_block().unwrap();
+                let call = editor.edit_callbr(entry.id())?;
+                let result = match edge {
+                    Edge::Fallthrough => call.split_default("rejected"),
+                    Edge::Indirect => call.split_indirect(0, "rejected"),
+                };
+                assert!(matches!(
+                    result,
+                    Err(IrError::CfgEdit(error)) if error == expected
+                ));
+                assert!(!editor.is_dirty());
+                assert_eq!(editor.pending_cfg_updates().len(), 0);
+                Ok(())
+            })
+        });
+        let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+        assert_eq!(output.to_string(), original);
+    }
+    Ok(())
+}
 
 /// Focused regression for `Verifier::visitFunction` in `llvm/lib/IR/Verifier.cpp`.
 #[test]

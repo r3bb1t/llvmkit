@@ -52,6 +52,16 @@ impl<B: ModuleBrand> BasicBlockEdge<B> {
     }
 }
 
+/// How to count parallel incoming edges when identifying critical edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParallelPredecessors {
+    /// Two edges from the same predecessor count as two incoming edges.
+    CountOccurrences,
+    /// A destination reached only from one predecessor is non-critical, even
+    /// when that predecessor reaches it more than once.
+    CountBlocks,
+}
+
 /// Recomputed CFG view for one function. Successor/predecessor lists
 /// preserve duplicate edges, matching LLVM's CFG iterators.
 #[derive(Branded)]
@@ -209,6 +219,40 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
     ) -> impl ExactSizeIterator<Item = BasicBlockEdge<B>> + DoubleEndedIterator + FusedIterator + '_
     {
         self.edges.iter().cloned()
+    }
+
+    /// Critical edge occurrences in the same order as [`Self::edges`].
+    ///
+    /// The source must have multiple successor occurrences. The destination
+    /// must have multiple incoming edges under the given predecessor policy.
+    /// This is a graph query, so an edge can be critical even when splitting
+    /// it requires a specialized editor.
+    ///
+    /// Mirrors `isCriticalEdge` in `llvm/lib/Analysis/CFG.cpp`.
+    pub fn critical_edges(
+        &self,
+        parallel: ParallelPredecessors,
+    ) -> impl Iterator<Item = BasicBlockEdge<B>> + '_ {
+        let module = self.function.module().id();
+        self.edges().filter(move |edge| {
+            // Both IDs were minted by the snapshot. Its edges originate at
+            // terminators, so LLVM's edge-existence asserts need no input check.
+            let (Ok(source), Ok(destination)) =
+                (edge.start().slot_in(module), edge.end().slot_in(module))
+            else {
+                return false;
+            };
+            if self.successor_slots(source).len() == 1 {
+                return false;
+            }
+            let Some((first, rest)) = self.predecessor_slots(destination).split_first() else {
+                return false;
+            };
+            match parallel {
+                ParallelPredecessors::CountOccurrences => !rest.is_empty(),
+                ParallelPredecessors::CountBlocks => rest.iter().any(|other| other != first),
+            }
+        })
     }
 }
 

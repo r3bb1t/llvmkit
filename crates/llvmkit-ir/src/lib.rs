@@ -205,7 +205,7 @@ pub use block_params::{BlockParams, BlockParamsDyn};
 pub use block_state::{BlockTerminationState, Terminated, Unterminated};
 pub use calling_conv::CallingConv;
 pub use capability::{CanMutate, Capability, CapabilityOf, ModuleState, Mutable, ReadOnly};
-pub use cfg::{BasicBlockEdge, FunctionCfg};
+pub use cfg::{BasicBlockEdge, FunctionCfg, ParallelPredecessors};
 pub use cfg_edit_plan::{
     CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgEditResult, CfgPlanError, CfgSwitchCase,
     CfgTarget, CfgTerminator, PlannedBlock,

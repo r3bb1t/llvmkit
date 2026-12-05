@@ -72,6 +72,7 @@ use super::instruction::InstructionKindData;
 use super::instruction::{
     Instruction, InstructionView, NonTerminator, PhiKind, PlacedInstruction, TerminatorKind, state,
 };
+use super::intrinsics::IntrinsicId;
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
 use super::marker::{Dyn, ReturnMarker};
@@ -1608,6 +1609,8 @@ pub enum BranchSuccessor<B: ModuleBrand> {
 enum SplitSuccessor<B: ModuleBrand> {
     Branch(BranchSuccessor<B>),
     InvokeNormal,
+    CallBrDefault,
+    CallBrIndirect(usize),
 }
 
 /// A branch to install in place of an ordinary branch or switch.
@@ -1872,6 +1875,41 @@ where
                     .normal_dest
                     .set(forwarding.slot_trusting_same_module());
             }
+            (
+                InstructionKindData::CallBr(call),
+                occurrence @ (SplitSuccessor::CallBrDefault | SplitSuccessor::CallBrIndirect(_)),
+            ) => {
+                let destination = if let SplitSuccessor::CallBrIndirect(index) = occurrence {
+                    let destination = call
+                        .indirect_dests
+                        .get(index)
+                        .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
+                    // Intrinsic callbr can require an unreachable indirect
+                    // target (Verifier::visitCallBrInst).
+                    if !matches!(
+                        &context.value_data(call.callee.get()).kind,
+                        ValueKindData::InlineAsm(_)
+                    ) {
+                        return Err(CfgEditError::SplitCallBrIntrinsicEdge.into());
+                    }
+                    destination
+                } else {
+                    &call.default_dest
+                };
+                target = destination.get();
+                let target_id = BlockId::from_raw(module.id(), target);
+                let target_block = self.resolve_basic_block(target_id)?;
+                // Verifier::visitIntrinsicCall requires this intrinsic to be
+                // first in an indirect destination reached only by its callbr.
+                // Splitting a shared fallthrough edge can also violate that.
+                if target_block.instructions().next().is_some_and(|first| {
+                    first.called_intrinsic() == Some(IntrinsicId::CALLBR_LANDINGPAD)
+                }) {
+                    return Err(CfgEditError::SplitCallBrLandingPadEdge.into());
+                }
+                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                destination.set(forwarding.slot_trusting_same_module());
+            }
             _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
         }
 
@@ -1907,6 +1945,21 @@ where
         updates.push(CfgUpdate::insert(forwarding.id(), raw_id(target)));
         self.patch.dirty.set(true);
         Ok(forwarding.id())
+    }
+
+    fn split_edited_edge(
+        &self,
+        from: &BasicBlockView<'m, B>,
+        expected_terminator: ValueSlot,
+        occurrence: SplitSuccessor<B>,
+        name: &str,
+    ) -> IrResult<BlockId<Dyn, B>> {
+        let terminator = from
+            .as_basic_block()
+            .terminator()
+            .filter(|terminator| terminator.slot_trusting_same_module() == expected_terminator)
+            .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
+        self.split_selected_edge(&terminator, occurrence, name)
     }
 
     fn forwarding_block(
@@ -3620,14 +3673,8 @@ where
     /// block as the predecessor for this edge. The unwind edge is left intact.
     /// Loop metadata requires a metadata-aware edit and is refused.
     pub fn split_normal(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
-        let terminator = self
-            .from
-            .as_basic_block()
-            .terminator()
-            .filter(|terminator| terminator.slot_trusting_same_module() == self.term_id)
-            .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
         self.reshape
-            .split_selected_edge(&terminator, SplitSuccessor::InvokeNormal, name)
+            .split_edited_edge(&self.from, self.term_id, SplitSuccessor::InvokeNormal, name)
     }
 
     /// Retarget the normal (non-unwind) edge onto `new_to`, seeding `new_to`'s
@@ -3668,8 +3715,8 @@ where
 }
 
 /// Typed edit handle for a `callbr`. The default (fallthrough) edge and each
-/// indirect edge may be redirected; none may be removed, so this handle carries
-/// only `redirect_*`.
+/// indirect edge may be redirected. The fallthrough and eligible indirect
+/// edges may also be split. A `callbr` keeps its successor count.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct CallBrEdit<'e, 'm, 'r, 'ctx, B, R>
@@ -3691,6 +3738,35 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Insert a forwarding block on the fallthrough edge, retargeting the
+    /// destination's PHIs for that occurrence.
+    ///
+    /// A target shared with an indirect edge that begins with
+    /// `llvm.callbr.landingpad` needs a specialized edit.
+    pub fn split_default(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::CallBrDefault,
+            name,
+        )
+    }
+
+    /// Insert a forwarding block on one inline-assembly label edge. The
+    /// destination's PHIs retain the original value for this occurrence.
+    ///
+    /// The index is zero-based among the indirect destinations only.
+    /// Intrinsic terminators and targets with `llvm.callbr.landingpad`
+    /// require an editor that preserves their placement contracts.
+    pub fn split_indirect(&self, index: usize, name: &str) -> IrResult<BlockId<Dyn, B>> {
+        self.reshape.split_edited_edge(
+            &self.from,
+            self.term_id,
+            SplitSuccessor::CallBrIndirect(index),
+            name,
+        )
+    }
+
     /// Retarget the default (fallthrough) edge onto `new_to`, seeding `new_to`'s
     /// leading phis with `phi_values`. See [`SwitchEdit::redirect_successor`] for
     /// the phi-values contract and errors.
