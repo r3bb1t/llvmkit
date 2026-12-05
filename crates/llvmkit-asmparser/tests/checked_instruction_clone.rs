@@ -27,9 +27,12 @@ entry:
                 let base = instructions.next().unwrap();
                 let original = instructions.next().unwrap();
                 let ret = instructions.next().unwrap();
+                let computation = original.as_computation().unwrap();
+                assert!(ret.as_computation().is_none());
+                assert!(ret.replaceable_terminator().is_none());
                 let base_value = base.to_erased();
                 assert!(matches!(
-                    editor.clone_computation_before(&original, base.placed().unwrap(), "early"),
+                    editor.clone_computation_before(computation, base.placed().unwrap(), "early"),
                     Err(IrError::InstructionClone(
                         InstructionCloneError::OperandNotDominating { index: 0 }
                     ))
@@ -37,7 +40,7 @@ entry:
                 assert!(!editor.is_dirty());
                 assert_eq!(base_value.users().count(), 2);
                 let cloned =
-                    editor.clone_computation_before(&original, ret.placed().unwrap(), "copy")?;
+                    editor.clone_computation_before(computation, ret.placed().unwrap(), "copy")?;
                 assert_ne!(cloned, original.to_erased().id());
                 assert_eq!(base_value.users().count(), 4);
                 let view = InstructionView::try_from(editor.module().view(cloned))?;
@@ -77,10 +80,15 @@ entry:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let source = entry.instructions().next().unwrap();
+                let source = entry
+                    .instructions()
+                    .next()
+                    .unwrap()
+                    .as_computation()
+                    .unwrap();
                 let anchor = entry.instructions().last().unwrap().placed().unwrap();
                 assert!(matches!(
-                    editor.clone_computation_before(&source, anchor, "invalid"),
+                    editor.clone_computation_before(source, anchor, "invalid"),
                     Err(IrError::InstructionClone(
                         InstructionCloneError::InvalidAnchor
                     ))

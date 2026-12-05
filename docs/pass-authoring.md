@@ -82,13 +82,14 @@ verified-only driver call. See [the type-safety guarantees](type-safety-vs-llvm.
 
 ### Edit a branch or PHI
 
-Use `FnReshape::apply_cfg_edit` when a change spans blocks. Reserve new
-blocks with `CfgEditPlan::reserve_block`, assign their terminators, and
-describe replacements for existing branches or switches. Every replacement
-edge supplies values for the destination's existing PHIs in instruction
-order. Use the same value on parallel edges. A reserved block can be an
-edge target before it has an arena ID, which lets the plan describe loops.
-`CfgEditResult::block` resolves a reservation after a successful edit.
+Use `FnReshape::apply_cfg_edit` when a change spans blocks. Each call to
+`CfgEditPlan::reserve_block` returns a reservation. Save its `id()` for edges
+to the new block, then pass the reservation to `terminate_block` exactly once.
+The ID lets the plan describe loops before allocating blocks. Obtain the old
+terminator with `instruction.replaceable_terminator()` before recording a
+replacement. Supply values for each existing destination's PHIs
+in instruction order. Use the same value on parallel edges.
+`CfgEditResult::block` resolves a planned block ID after a successful edit.
 
 The editor validates the projected graph and its ordinary SSA operands
 before publishing changes. It records edge changes for analysis repair.
@@ -98,9 +99,12 @@ into the entry block, surviving references such as `blockaddress`, and PHIs that
 would lose their last incoming. EH and metadata changes that require
 specialized repair use separate editing paths.
 
-`FnReshape::split_branch_edge` takes a `BranchSuccessor` that identifies an
-ordinary branch arm, a switch's default, or an integer switch case. It adds
-a forwarding block and moves that occurrence's PHI predecessor entries.
+The typed terminator editors split an edge by adding a forwarding block
+and moving that occurrence's PHI predecessor entries. Use
+`edit_br(block)?.split(name)` or `edit_cond_br(block)?.split_then(name)` and
+`split_else(name)` for a branch. For a switch, use
+`edit_switch(block)?.split_default(name)` or `split_case(constant, name)`
+with a `ConstantIntValue`.
 `FnReshape::replace_with_branch` installs a direct or conditional branch
 with the same successor multiset as the existing branch or switch. Both
 work on parsed IR. The replacement accepts an `i1` condition and checks its
@@ -149,10 +153,9 @@ Supply definitions that are available at the end of their block. An
 block dominated by that edge. Debug-variable records and general opcode
 rewriting have their own rules and are outside the reaching-value query.
 
-Use `FnPatch::clone_computation_before` to copy a supported computation
-inside its function. The clone has independent operands and use-list
-entries. It retains the original flags and debug location. The checked
-entry accepts the computation opcodes listed in its API documentation.
+Use `instruction.as_computation()` to recognize a supported computation,
+then pass it to `FnPatch::clone_computation_before`. The clone has independent
+operands and use-list entries. It retains the original flags and debug location.
 
 `FnReshape::clone_computation_region` duplicates a single-entry region
 behind an existing unconditional branch. Supply the included blocks

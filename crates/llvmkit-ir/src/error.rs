@@ -2625,12 +2625,6 @@ pub enum OperandEditError {
 /// A checked instruction clone was refused before insertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum InstructionCloneError {
-    /// The instruction is outside the supported computation opcodes.
-    #[error("cloning {opcode:?} requires an opcode-specific editor")]
-    UnsupportedOpcode {
-        /// Opcode of the source instruction.
-        opcode: Opcode,
-    },
     /// The anchor's PHI, EH pad or musttail placement forbids the insertion.
     #[error("an ordinary instruction cannot be inserted at this anchor")]
     InvalidAnchor,

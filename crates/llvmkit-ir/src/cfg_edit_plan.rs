@@ -17,10 +17,10 @@ use crate::value::{ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use crate::{
     BasicBlock, BlockError, BlockId, Branded, Capability, ConstantIntValue, Dyn, FunctionView,
     Instruction, InstructionView, IntDyn, IntValueId, IrError, IrResult, MetadataAttachmentKind,
-    Module, ModuleBrand, TerminatorKind, Unverified, ValueId, ViewIn,
+    Module, ModuleBrand, ReplaceableTerminator, TerminatorKind, Unverified, ValueId, ViewIn,
 };
 
-/// A block reserved by a particular CFG plan.
+/// A copyable edge target reserved by a particular CFG plan.
 #[derive(Branded)]
 #[branded(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlannedBlock<B: ModuleBrand> {
@@ -29,13 +29,57 @@ pub struct PlannedBlock<B: ModuleBrand> {
     brand: PhantomData<fn(B) -> B>,
 }
 
-/// A successor in a CFG plan.
+/// A reservation that can be given a terminator once.
+///
+/// Use [`Self::id`] to refer to the block from edges before its terminator
+/// is known.
 #[derive(Branded)]
-#[branded(Debug, Clone, Copy)]
-pub enum CfgTarget<B: ModuleBrand> {
-    /// An existing block of the function.
-    Existing(BlockId<Dyn, B>),
-    /// A block reserved by this plan.
+#[branded(Debug)]
+#[must_use = "pass the reservation to CfgEditPlan::terminate_block"]
+pub struct UnterminatedPlannedBlock<B: ModuleBrand> {
+    id: PlannedBlock<B>,
+}
+
+impl<B: ModuleBrand> UnterminatedPlannedBlock<B> {
+    /// The copyable identity for edges targeting this block.
+    pub fn id(&self) -> PlannedBlock<B> {
+        self.id
+    }
+}
+
+/// A reservation passed to the wrong CFG plan.
+#[derive(Branded, thiserror::Error)]
+#[branded(Debug)]
+#[error("block reservation belongs to another CFG plan")]
+pub struct ForeignBlockReservation<B: ModuleBrand> {
+    reservation: UnterminatedPlannedBlock<B>,
+}
+
+impl<B: ModuleBrand> ForeignBlockReservation<B> {
+    /// Recover the reservation to use it with its own plan.
+    pub fn into_reservation(self) -> UnterminatedPlannedBlock<B> {
+        self.reservation
+    }
+}
+
+impl<B: ModuleBrand> From<ForeignBlockReservation<B>> for IrError {
+    fn from(_: ForeignBlockReservation<B>) -> Self {
+        CfgPlanError::ForeignPlannedBlock.into()
+    }
+}
+
+/// A planned successor and the values it carries to existing PHIs.
+#[derive(Branded)]
+#[branded(Debug)]
+pub enum CfgEdgeTarget<B: ModuleBrand> {
+    /// An existing block and its incoming values in PHI order.
+    Existing {
+        /// Destination in the function being edited.
+        block: BlockId<Dyn, B>,
+        /// One incoming value per existing PHI.
+        incoming: Vec<ValueId<B>>,
+    },
+    /// A block reserved by this plan. New blocks have no PHIs.
     Planned(PlannedBlock<B>),
 }
 
@@ -49,22 +93,6 @@ pub enum CfgBlockPlacement<B: ModuleBrand> {
     Before(BlockId<Dyn, B>),
     /// Insert after a block of the function.
     After(BlockId<Dyn, B>),
-}
-
-/// A planned successor occurrence and the values it carries to the
-/// destination's existing PHIs, in PHI order.
-#[derive(Branded)]
-#[branded(Debug)]
-pub struct CfgEdgeTarget<B: ModuleBrand> {
-    target: CfgTarget<B>,
-    incoming: Vec<ValueId<B>>,
-}
-
-impl<B: ModuleBrand> CfgEdgeTarget<B> {
-    /// Describe an edge. A new block has no PHIs, so its incoming list is empty.
-    pub fn new(target: CfgTarget<B>, incoming: Vec<ValueId<B>>) -> Self {
-        Self { target, incoming }
-    }
 }
 
 /// A case of a planned switch.
@@ -120,7 +148,7 @@ struct BlockDeclaration<B: ModuleBrand> {
 
 struct TerminatorReplacement<B: ModuleBrand> {
     expected: ValueId<B>,
-    parent: Option<BlockId<Dyn, B>>,
+    parent: BlockId<Dyn, B>,
     successors: Vec<ValueSlot>,
     terminator: CfgTerminator<B>,
 }
@@ -164,7 +192,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
         &mut self,
         placement: CfgBlockPlacement<B>,
         name: impl Into<String>,
-    ) -> PlannedBlock<B> {
+    ) -> UnterminatedPlannedBlock<B> {
         let block = PlannedBlock {
             plan: self.identity,
             position: self.blocks.len(),
@@ -175,23 +203,20 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             placement,
             terminator: None,
         });
-        block
+        UnterminatedPlannedBlock { id: block }
     }
 
-    /// Provide the terminator for a reserved block.
+    /// Consume the reservation and provide the new block's terminator.
     pub fn terminate_block(
         &mut self,
-        block: PlannedBlock<B>,
+        reservation: UnterminatedPlannedBlock<B>,
         terminator: CfgTerminator<B>,
-    ) -> IrResult<()> {
+    ) -> Result<(), ForeignBlockReservation<B>> {
+        let block = reservation.id;
         if block.plan != self.identity {
-            return Err(CfgPlanError::ForeignPlannedBlock.into());
+            return Err(ForeignBlockReservation { reservation });
         }
-        let declaration = &mut self.blocks[block.position];
-        if declaration.terminator.is_some() {
-            return Err(CfgPlanError::RepeatedTerminator.into());
-        }
-        declaration.terminator = Some(terminator);
+        self.blocks[block.position].terminator = Some(terminator);
         Ok(())
     }
 
@@ -199,13 +224,15 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
     /// which has moved or whose successor occurrences have changed.
     pub fn replace_terminator<C: Capability>(
         &mut self,
-        expected: &InstructionView<'_, B, C>,
+        expected: ReplaceableTerminator<'_, B, C>,
         terminator: CfgTerminator<B>,
     ) {
+        let placed = expected.placed();
+        let expected = placed.instruction();
         self.replacements.push(TerminatorReplacement {
             expected: expected.to_erased().id(),
-            parent: expected.parent(),
-            successors: instruction_successor_ids(expected),
+            parent: placed.block(),
+            successors: instruction_successor_ids(&expected),
             terminator,
         });
     }
@@ -333,13 +360,15 @@ impl Projection {
         source: Block,
         destination: CfgEdgeTarget<B>,
     ) -> IrResult<Block> {
-        let target = match destination.target {
-            CfgTarget::Existing(block) => Block::Existing(validation.block(block)?),
-            CfgTarget::Planned(block) => {
+        let (target, incoming) = match destination {
+            CfgEdgeTarget::Existing { block, incoming } => {
+                (Block::Existing(validation.block(block)?), incoming)
+            }
+            CfgEdgeTarget::Planned(block) => {
                 if block.plan != validation.identity {
                     return Err(CfgPlanError::ForeignPlannedBlock.into());
                 }
-                Block::Planned(block.position)
+                (Block::Planned(block.position), Vec::new())
             }
         };
         if target == validation.entry {
@@ -357,13 +386,13 @@ impl Projection {
             Some(BlockEntry::Ordinary(phis)) => phis.as_slice(),
             None => &[],
         };
-        if phis.len() != destination.incoming.len() {
+        if phis.len() != incoming.len() {
             return Err(IrError::PhiArgArityMismatch {
                 expected: phis.len(),
-                got: destination.incoming.len(),
+                got: incoming.len(),
             });
         }
-        for (&phi, incoming) in phis.iter().zip(destination.incoming) {
+        for (&phi, incoming) in phis.iter().zip(incoming) {
             let value = validation.value(incoming)?;
             let module = validation.module.capability_ref();
             let expected = module.value_data(phi).ty;
@@ -576,7 +605,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             let instruction =
                 InstructionView::try_from(value).map_err(|_| CfgPlanError::StaleTerminator)?;
             let parent = instruction.parent().ok_or(CfgPlanError::StaleTerminator)?;
-            if replacement.parent != Some(parent)
+            if replacement.parent != parent
                 || replacement.successors != instruction_successor_ids(&instruction)
             {
                 return Err(CfgPlanError::StaleTerminator.into());

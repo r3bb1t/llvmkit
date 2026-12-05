@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `block`
+  --> tests/compile_fail/cfg_block_reserved_for_one_terminator.rs:10:34
+   |
+ 7 |     let block = plan.reserve_block(CfgBlockPlacement::End, "loop");
+   |         ----- move occurs because `block` has type `UnterminatedPlannedBlock<DynBrand>`, which does not implement the `Copy` trait
+ 8 |     let target = block.id();
+ 9 |     let _ = plan.terminate_block(block, CfgTerminator::Branch(CfgEdgeTarget::Planned(target)));
+   |                                  ----- value moved here
+10 |     let _ = plan.terminate_block(block, CfgTerminator::Branch(CfgEdgeTarget::Planned(target)));
+   |                                  ^^^^^ value used here after move

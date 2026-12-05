@@ -1,8 +1,8 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
     Analyses, CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgPlanError, CfgSwitchCase,
-    CfgTarget, CfgTerminator, DominatorTree, Dominators, DynBrand, FunctionPhases, FunctionView,
-    IntDyn, IntValue, IrError, IrResult, iterative_function, run_function_pass,
+    CfgTerminator, DominatorTree, Dominators, DynBrand, FunctionPhases, FunctionView, IntDyn,
+    IntValue, IrError, IrResult, iterative_function, run_function_pass,
 };
 
 /// No upstream counterpart for projecting edits. Checks the rule in
@@ -28,20 +28,26 @@ use:
         phases.edit(|editor| {
             let function = editor.function();
             let entry = function.entry_block().unwrap();
-            let terminator = entry.instructions().last().unwrap();
+            let terminator = entry
+                .instructions()
+                .last()
+                .unwrap()
+                .replaceable_terminator()
+                .unwrap();
             let target = function.basic_blocks().last().unwrap();
             let mut plan = CfgEditPlan::new();
             let forward = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "forward");
+            let forward_id = forward.id();
             plan.terminate_block(
                 forward,
-                CfgTerminator::Branch(CfgEdgeTarget::new(
-                    CfgTarget::Existing(target.id()),
-                    Vec::new(),
-                )),
+                CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                    block: target.id(),
+                    incoming: Vec::new(),
+                }),
             )?;
             plan.replace_terminator(
-                &terminator,
-                CfgTerminator::Branch(CfgEdgeTarget::new(CfgTarget::Planned(forward), Vec::new())),
+                terminator,
+                CfgTerminator::Branch(CfgEdgeTarget::Planned(forward_id)),
             );
             assert!(matches!(
                 editor.apply_cfg_edit(plan),
@@ -79,7 +85,12 @@ result:
         let new_dispatch = phases.edit(|editor| {
             let function = editor.function();
             let entry = function.entry_block().unwrap();
-            let old = entry.instructions().last().unwrap();
+            let old = entry
+                .instructions()
+                .last()
+                .unwrap()
+                .replaceable_terminator()
+                .unwrap();
             let result = function.basic_blocks().last().unwrap();
             let handle = editor.module().view(function.id());
             let selector = IntValue::<IntDyn, _, _>::try_from(handle.param(0)?.as_erased())?;
@@ -88,14 +99,19 @@ result:
             let mut plan = CfgEditPlan::new();
             let dispatch = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "dispatch");
             let backedge = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "backedge");
-            let to_dispatch = || CfgEdgeTarget::new(CfgTarget::Planned(dispatch), Vec::new());
-            let to_result = || CfgEdgeTarget::new(CfgTarget::Existing(result.id()), vec![answer]);
-            plan.replace_terminator(&old, CfgTerminator::Branch(to_dispatch()));
+            let dispatch_id = dispatch.id();
+            let backedge_id = backedge.id();
+            let to_dispatch = || CfgEdgeTarget::Planned(dispatch_id);
+            let to_result = || CfgEdgeTarget::Existing {
+                block: result.id(),
+                incoming: vec![answer],
+            };
+            plan.replace_terminator(old, CfgTerminator::Branch(to_dispatch()));
             plan.terminate_block(
                 dispatch,
                 CfgTerminator::Switch {
                     condition: selector.id(),
-                    default: CfgEdgeTarget::new(CfgTarget::Planned(backedge), Vec::new()),
+                    default: CfgEdgeTarget::Planned(backedge_id),
                     cases: vec![
                         CfgSwitchCase::new(selector.ty().const_zero(), to_result()),
                         CfgSwitchCase::new(selector.ty().const_all_ones(), to_result()),
@@ -113,13 +129,13 @@ result:
             let edit = editor.apply_cfg_edit(plan)?;
             assert_eq!(
                 function.basic_blocks().nth(1).unwrap().id(),
-                edit.block(dispatch).unwrap()
+                edit.block(dispatch_id).unwrap()
             );
             assert_eq!(
                 function.basic_blocks().nth(2).unwrap().id(),
-                edit.block(backedge).unwrap()
+                edit.block(backedge_id).unwrap()
             );
-            Ok(edit.block(dispatch).unwrap())
+            Ok(edit.block(dispatch_id).unwrap())
         })?;
         phases.read(
             move |function: FunctionView<'_, DynBrand>, repaired: Dominators<'_, DynBrand>| {
@@ -229,17 +245,30 @@ replacement:
             let function = editor.function();
             let entry = function.entry_block().unwrap();
             let replacement = function.basic_blocks().last().unwrap().id();
-            let observed = entry.instructions().last().unwrap();
+            let observed = entry
+                .instructions()
+                .last()
+                .unwrap()
+                .replaceable_terminator()
+                .unwrap();
 
             let mut foreign_plan = CfgEditPlan::<DynBrand>::new();
             let foreign_reservation = foreign_plan.reserve_block(CfgBlockPlacement::End, "foreign");
             let mut plan = CfgEditPlan::new();
+            let foreign_id = foreign_reservation.id();
+            let failure = plan
+                .terminate_block(
+                    foreign_reservation,
+                    CfgTerminator::Branch(CfgEdgeTarget::Planned(foreign_id)),
+                )
+                .unwrap_err();
+            foreign_plan.terminate_block(
+                failure.into_reservation(),
+                CfgTerminator::Branch(CfgEdgeTarget::Planned(foreign_id)),
+            )?;
             plan.replace_terminator(
-                &observed,
-                CfgTerminator::Branch(CfgEdgeTarget::new(
-                    CfgTarget::Planned(foreign_reservation),
-                    Vec::new(),
-                )),
+                observed,
+                CfgTerminator::Branch(CfgEdgeTarget::Planned(foreign_id)),
             );
             assert!(matches!(
                 editor.apply_cfg_edit(plan),
@@ -248,11 +277,11 @@ replacement:
 
             let mut plan = CfgEditPlan::new();
             plan.replace_terminator(
-                &observed,
-                CfgTerminator::Branch(CfgEdgeTarget::new(
-                    CfgTarget::Existing(foreign_block),
-                    Vec::new(),
-                )),
+                observed,
+                CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                    block: foreign_block,
+                    incoming: Vec::new(),
+                }),
             );
             assert!(matches!(
                 editor.apply_cfg_edit(plan),
@@ -262,11 +291,11 @@ replacement:
 
             let mut stale = CfgEditPlan::new();
             stale.replace_terminator(
-                &observed,
-                CfgTerminator::Branch(CfgEdgeTarget::new(
-                    CfgTarget::Existing(replacement),
-                    Vec::new(),
-                )),
+                observed,
+                CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                    block: replacement,
+                    incoming: Vec::new(),
+                }),
             );
             editor.edit_br(entry.id())?.redirect(replacement, &[])?;
             let update_count = editor.pending_cfg_updates().len();

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/compile_fail/cfg_replacement_requires_a_terminator_witness.rs:10:29
+   |
+10 |     plan.replace_terminator(instruction, replacement);
+   |          ------------------ ^^^^^^^^^^^ expected `ReplaceableTerminator<'_, DynBrand, _>`, found `InstructionView<'_, DynBrand>`
+   |          |
+   |          arguments to this method are incorrect
+   |
+   = note: expected struct `ReplaceableTerminator<'_, DynBrand, _>`
+              found struct `InstructionView<'_, DynBrand>`
+note: method defined here
+  --> src/cfg_edit_plan.rs
+   |
+   |     pub fn replace_terminator<C: Capability>(
+   |            ^^^^^^^^^^^^^^^^^^

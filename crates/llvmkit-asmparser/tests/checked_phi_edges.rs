@@ -1,7 +1,7 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
-    Analyses, BranchReplacement, BranchSuccessor, CfgEditError, DominatorTree,
+    Analyses, BranchReplacement, CfgEditError, Constant, ConstantIntValue, DominatorTree,
     DominatorTreeAnalysis, Dominators, DynBrand, FnCx, FnReport, FunctionCfg, FunctionPass,
     FunctionPhases, FunctionView, IntDyn, IntPredicate, IntValue, IrError, IrResult,
     ParallelPredecessors, ReshapeCfg, TerminatorKind, VerifierRule, iterative_function,
@@ -436,25 +436,31 @@ exit:
             };
             let (case, _) = switch.cases().next().unwrap();
             let condition = IntValue::<IntDyn, _, _>::try_from(switch.condition())?.id();
+            let case_constant =
+                ConstantIntValue::<IntDyn, _, _>::try_from(Constant::try_from(case)?)?;
             let case = IntValue::<IntDyn, _, _>::try_from(case)?.id();
             let default = switch.default_destination();
+            let replaceable = terminator.replaceable_terminator().unwrap();
             let rejected =
-                editor.replace_with_branch(&terminator, BranchReplacement::Direct(default));
+                editor.replace_with_branch(replaceable, BranchReplacement::Direct(default));
             assert!(matches!(
                 rejected,
                 Err(IrError::CfgEdit(CfgEditError::ReplacementChangesSuccessors))
             ));
             assert!(!editor.is_dirty());
-            let forward = editor.split_branch_edge(
-                &terminator,
-                BranchSuccessor::SwitchCase(case),
-                "forward",
-            )?;
+            let switch_editor = editor.edit_switch(header.id())?;
+            let absent_case = editor.module().i32_type().const_zero();
+            assert!(matches!(
+                switch_editor.split_case(absent_case, "absent"),
+                Err(IrError::CfgEdit(CfgEditError::MissingSuccessorOccurrence))
+            ));
+            assert!(!editor.is_dirty());
+            let forward = switch_editor.split_case(case_constant, "forward")?;
             let builder = editor.builder_before(terminator.placed().unwrap())?;
             let matches_case =
                 builder.int_cmp(IntPredicate::Eq, condition, case, "matches.case")?;
             editor.replace_with_branch(
-                &terminator,
+                replaceable,
                 BranchReplacement::Conditional {
                     condition: matches_case,
                     then_target: forward,

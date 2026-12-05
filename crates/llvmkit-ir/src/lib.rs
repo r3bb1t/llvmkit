@@ -208,7 +208,7 @@ pub use capability::{CanMutate, Capability, CapabilityOf, ModuleState, Mutable, 
 pub use cfg::{BasicBlockEdge, FunctionCfg, ParallelPredecessors};
 pub use cfg_edit_plan::{
     CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgEditResult, CfgPlanError, CfgSwitchCase,
-    CfgTarget, CfgTerminator, PlannedBlock,
+    CfgTerminator, ForeignBlockReservation, PlannedBlock, UnterminatedPlannedBlock,
 };
 pub use cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate, PredicateWithSameSign};
 pub use comdat::{ComdatRef, SelectionKind};
@@ -277,8 +277,8 @@ pub use instr_types::{
     TruncFlags, UdivFlags, UiToFpFlags, UnaryOpcode, ZextFlags,
 };
 pub use instruction::{
-    CastKind, Classified, Instruction, InstructionKind, InstructionView, NonTerminator, PhiKind,
-    PlacedInstruction, TerminatorKind,
+    CastKind, Classified, ComputationInstruction, Instruction, InstructionKind, InstructionView,
+    NonTerminator, PhiKind, PlacedInstruction, ReplaceableTerminator, TerminatorKind,
 };
 pub use instructions::{
     AddInst, AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst,
@@ -331,9 +331,9 @@ pub use pass_access::{
     PipelineVerdict, ReshapeCfg, RewriteModule, StaysVerified, VerdictFold,
 };
 pub use pass_context::{
-    BasicBlockView, BlockInstructionViews, BrEdit, BranchReplacement, BranchSuccessor, CallBrEdit,
-    CondBrEdit, FnCx, FnPatch, FnReport, FnReshape, FunctionBasicBlockViews, FunctionBody,
-    FunctionView, IntoFunctionId, InvokeEdit, ModCx, ModReport, ModuleEditor, ModuleFunctionViews,
+    BasicBlockView, BlockInstructionViews, BrEdit, BranchReplacement, CallBrEdit, CondBrEdit, FnCx,
+    FnPatch, FnReport, FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView,
+    IntoFunctionId, InvokeEdit, ModCx, ModReport, ModuleEditor, ModuleFunctionViews,
     PatchFunctions, ReshapeFunctions, SwitchEdit, TermEdit,
 };
 pub use pass_handler::{
