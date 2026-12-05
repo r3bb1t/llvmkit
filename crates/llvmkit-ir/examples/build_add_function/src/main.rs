@@ -11,7 +11,7 @@
 //! programmatically via the `IrBuilder` analog. Run with:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example build_add_function
+//! cargo +1.96.0 run --locked -p build_add_function
 //! ```
 //!
 //! Prints real `.ll` thanks to the [`Display`](core::fmt::Display) impl

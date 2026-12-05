@@ -46,7 +46,7 @@ jobs:
           done
 
       - name: Check examples compile
-        run: cargo check --workspace --examples
+        run: cargo check --workspace --bins
 
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -98,7 +98,7 @@ jobs:
 
       - name: Run upstream opt fixtures
         run: |
-          cargo build --release -p llvmkit-transforms --example upstream-pass-driver
+          cargo build --release -p upstream-pass-driver
           python3 crates/llvmkit-transforms/tests/upstream_pass_parity.py \
-            --optimizer target/release/examples/upstream-pass-driver \
+            --optimizer target/release/upstream-pass-driver \
             --filecheck /usr/lib/llvm-18/bin/FileCheck

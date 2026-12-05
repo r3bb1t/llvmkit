@@ -1,0 +1,16 @@
+[package]
+name = "upstream-pass-driver"
+description = "Run an upstream optimizer fixture"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-asmparser = { workspace = true }
+llvmkit-ir = { workspace = true }
+llvmkit-transforms = { workspace = true }
+
+[lints]
+workspace = true

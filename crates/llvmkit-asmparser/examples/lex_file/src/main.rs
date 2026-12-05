@@ -3,7 +3,7 @@
 //! `Vec<u8>`, hand the slice to the lexer, drive `next_token` to EOF.
 //!
 //! Usage:
-//!     cargo run -p llvmkit-asmparser --example lex_file -- path/to/file.ll
+//!     cargo +1.96.0 run --locked -p lex_file -- path/to/file.ll
 //!
 //! On a [`LexError`], the example prints a `path:line:col: message` diagnostic
 //! (line and column pulled from a [`SourceMap`]), then the offending source

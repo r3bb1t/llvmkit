@@ -1,0 +1,14 @@
+[package]
+name = "typed_vector_array"
+description = "Build typed vectors and arrays"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-ir = { workspace = true }
+
+[lints]
+workspace = true

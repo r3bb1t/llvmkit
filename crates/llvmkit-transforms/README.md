@@ -35,9 +35,9 @@ The mem2reg pass entry belongs in `src/utils/mem2reg.rs`, matching
 From the workspace root, with LLVM FileCheck installed:
 
 ```sh
-cargo +1.96.0 build --release -p llvmkit-transforms --example upstream-pass-driver
+cargo +1.96.0 build --release -p upstream-pass-driver
 python3 crates/llvmkit-transforms/tests/upstream_pass_parity.py \
-  --optimizer target/release/examples/upstream-pass-driver \
+  --optimizer target/release/upstream-pass-driver \
   --filecheck FileCheck
 ```
 

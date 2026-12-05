@@ -1,0 +1,14 @@
+[package]
+name = "module_per_batch"
+description = "Build and hand off one module per batch"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-ir = { workspace = true }
+
+[lints]
+workspace = true

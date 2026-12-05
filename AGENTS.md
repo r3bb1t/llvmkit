@@ -270,11 +270,13 @@ derived cases can use the original fixture's stem as a subdirectory.
 | `crates/llvmkit-macros/src/` | `Branded`, `IrStruct`, and pass macros |
 | `crates/llvmkit-support/src/` | Spans and source locations |
 
-Crate examples live under `examples/`. Tests live under `tests/` or beside
-the implementation. The [documentation index](docs/README.md) points to
-current guides and design records. Add source files when they implement
-behavior. Record future implementation work in [the roadmap](ROADMAP.md)
-or [the backlog](docs/future-work.md).
+Crate examples live in Cargo projects under `examples/<name>/`. Each has a
+manifest, a README with run instructions, and an entry point under `src/`.
+Tests live under `tests/` or beside the implementation. The
+[documentation index](docs/README.md) points to current guides and design
+records. Add source files when they implement behavior. Record future
+implementation work in [the roadmap](ROADMAP.md) or
+[the backlog](docs/future-work.md).
 
 ## Type-Safety Doctrine (D1-D11)
 
@@ -543,7 +545,7 @@ cargo +1.96.0 build                                                   # compile
 cargo +1.96.0 build --release                                         # optimized build
 cargo +1.96.0 test --workspace --all-targets --all-features           # run all tests
 cargo +1.96.0 test <name>                                             # run tests matching a name
-cargo +1.96.0 check --workspace --examples                            # type-check (fastest feedback)
+cargo +1.96.0 check --workspace --bins                                # type-check (fastest feedback)
 cargo +1.96.0 clippy --workspace --all-targets --all-features -- -D warnings
 cargo +1.96.0 fmt                                                     # format
 cargo +1.96.0 fmt -- --check                                          # CI-style format check
@@ -554,7 +556,7 @@ cargo +1.96.0 doc --workspace --no-deps --all-features                # rustdoc 
 The CI gate is a *subset* of that list, in this order
 (`.github/workflows/ci.yml`): `fmt -- --check`; a per-package license check
 (`cmp LICENSE <dir>/LICENSE` for each workspace package in the workflow);
-`check --workspace --examples`; `clippy`; `doc`
+`check --workspace --bins`; `clippy`; `doc`
 under `RUSTDOCFLAGS=-D warnings`; `test --workspace --all-targets
 --all-features`; `test --workspace --doc --all-features`; `cargo audit`. The
 two `test` steps run on a push to `master`, a pull request, the merge queue and

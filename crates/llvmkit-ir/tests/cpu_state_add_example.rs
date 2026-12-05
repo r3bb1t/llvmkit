@@ -2,7 +2,7 @@
 //!
 //! ## Upstream provenance
 //!
-//! example: locks output of `examples/cpu_state_add/main.rs`. Closest upstream
+//! example: locks output of `examples/cpu_state_add/src/main.rs`. Closest upstream
 //! functional pattern: `unittests/IR/IRBuilderTest.cpp` (multi-instruction
 //! function building via IrBuilder).
 //!
@@ -12,10 +12,10 @@
 
 use llvmkit_ir::module_new;
 
-#[path = "../examples/cpu_state_add/main.rs"]
+#[path = "../examples/cpu_state_add/src/main.rs"]
 mod example;
 
-/// example: locks `examples/cpu_state_add/main.rs` output byte-for-byte.
+/// example: locks `examples/cpu_state_add/src/main.rs` output byte-for-byte.
 /// Closest upstream functional reference: `unittests/IR/IRBuilderTest.cpp`
 /// (trunc + add + ret IrBuilder patterns).
 #[test]

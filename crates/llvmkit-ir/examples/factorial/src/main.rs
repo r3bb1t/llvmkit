@@ -47,7 +47,7 @@
 //! Run:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example factorial
+//! cargo +1.96.0 run --locked -p factorial
 //! ```
 
 use llvmkit_ir::{

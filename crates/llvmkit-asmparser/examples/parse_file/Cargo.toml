@@ -1,0 +1,16 @@
+[package]
+name = "parse_file"
+description = "Parse and print textual LLVM IR"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-asmparser = { workspace = true }
+llvmkit-ir = { workspace = true }
+llvmkit-support = { workspace = true }
+
+[lints]
+workspace = true

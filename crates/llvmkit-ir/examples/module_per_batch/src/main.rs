@@ -25,7 +25,7 @@
 //! Run:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example module_per_batch
+//! cargo +1.96.0 run --locked -p module_per_batch
 //! ```
 
 use llvmkit_ir::{

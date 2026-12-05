@@ -39,7 +39,7 @@ Use Rust 1.96.0 explicitly. Run targeted checks while editing and use the
 
 ```sh
 cargo +1.96.0 fmt --all -- --check
-cargo +1.96.0 check --workspace --examples
+cargo +1.96.0 check --workspace --bins
 cargo +1.96.0 clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --workspace --no-deps --all-features
 ```

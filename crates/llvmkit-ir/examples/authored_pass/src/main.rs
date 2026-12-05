@@ -4,7 +4,7 @@
 //! Run with:
 //!
 //! ```text
-//! cargo +1.96.0 run -p llvmkit-ir --example authored_pass
+//! cargo +1.96.0 run --locked -p authored_pass
 //! ```
 //!
 //! The report lists each access in program order. `Mod` marks a write and

@@ -15,7 +15,7 @@
 //! parity of the example binary against the same upstream fixtures
 //! the per-opcode tests cite.
 
-#[path = "../examples/concurrent_counter/main.rs"]
+#[path = "../examples/concurrent_counter/src/main.rs"]
 mod concurrent_counter_example;
 
 use llvmkit_ir::{IrError, module_new};

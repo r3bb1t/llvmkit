@@ -68,10 +68,10 @@ fn build() -> Result<String, IrError> {
 }
 ```
 
-See the [runnable struct example](../crates/llvmkit-ir/examples/derived_struct_function/main.rs).
+See the [runnable struct example](../crates/llvmkit-ir/examples/derived_struct_function/README.md).
 
 ```sh
-cargo +1.96.0 run -p llvmkit-ir --example derived_struct_function
+cargo +1.96.0 run --locked -p derived_struct_function
 ```
 
 The emitted IR is ordinary LLVM IR:

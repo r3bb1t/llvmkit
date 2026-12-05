@@ -24,7 +24,7 @@
 //! Run with:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example typed_vector_array
+//! cargo +1.96.0 run --locked -p typed_vector_array
 //! ```
 
 use llvmkit_ir::{

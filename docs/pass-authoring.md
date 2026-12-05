@@ -42,7 +42,7 @@ to the handler. The driver prepares built-in function inputs such as
 Register module inputs such as `CallGraphAnalysis` and
 `GlobalsModRefAnalysis` with `Analyses::register_module_analysis` before
 requesting their typed views. For a build-and-run example that also edits
-the IR, see [the authored pass example](../crates/llvmkit-ir/examples/authored_pass/main.rs).
+the IR, see [the authored pass example](../crates/llvmkit-ir/examples/authored_pass/README.md).
 
 ## Choose an adapter
 
@@ -176,12 +176,12 @@ read. Standalone function handlers currently use their configured function
 providers. Automatic module-provider access from those handlers is
 [future work](future-work.md).
 
-Run the [global memory effects example](../crates/llvmkit-asmparser/examples/global_memory_effects/main.rs)
+Run the [global memory effects example](../crates/llvmkit-asmparser/examples/global_memory_effects/README.md)
 to see a call modify one global and leave another alone. The example
 distinguishes an unknown summary from a proven lack of effects.
 
 ```sh
-cargo +1.96.0 run -p llvmkit-asmparser --example global_memory_effects
+cargo +1.96.0 run --locked -p global_memory_effects
 ```
 
 ## Run a pipeline
@@ -223,7 +223,7 @@ context-based implementation, `Access` chooses the capability and
 `Requires` names the prefetched analyses. The `#[function_pass]` and
 `#[module_pass]` macros reduce that trait boilerplate. See the
 [function and module pass traits](../crates/llvmkit-ir/src/pass_manager.rs)
-and [capability example](../crates/llvmkit-ir/examples/pass_manager_demo/main.rs).
+and [capability example](../crates/llvmkit-ir/examples/pass_manager_demo/README.md).
 
 `PassInstrumentationCallbacks` can observe pass and analysis events. A
 before-pass callback can skip optional passes. The traits' `REQUIRED`

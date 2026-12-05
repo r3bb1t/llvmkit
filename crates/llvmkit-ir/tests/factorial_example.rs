@@ -2,19 +2,19 @@
 //!
 //! ## Upstream provenance
 //!
-//! example: locks output of `examples/factorial/main.rs`. Closest upstream
+//! example: locks output of `examples/factorial/src/main.rs`. Closest upstream
 //! functional pattern: `unittests/IR/IRBuilderTest.cpp` (recursive /
 //! looped function building via IrBuilder).
 //!
 //! Mirrors the `cpu_state_add_example.rs` pattern: `#[path]`-import the
 //! example body, build into a fresh module, assert on the format result.
 
-#[path = "../examples/factorial/main.rs"]
+#[path = "../examples/factorial/src/main.rs"]
 mod factorial_example;
 
 use llvmkit_ir::{IrError, module_new};
 
-/// example: locks `examples/factorial/main.rs` output byte-for-byte.
+/// example: locks `examples/factorial/src/main.rs` output byte-for-byte.
 /// Closest upstream functional reference: `unittests/IR/IRBuilderTest.cpp`
 /// (loop+phi construction patterns).
 #[test]

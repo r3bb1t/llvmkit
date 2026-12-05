@@ -110,7 +110,7 @@ A `ported` positive asserts the fixture **parses**, **verifies**, and is
 for byte). It does **not** assert that llvmkit's print matches the fixture's own
 `CHECK` lines: those are `llvm-dis`' output, and comparing against them is the
 separate byte-for-byte AsmWriter job the byte-lock tests do on
-`examples/<name>/main.rs`. Where a `ported` row's fixture also has a focused excerpt test
+`examples/<name>/src/main.rs`. Where a `ported` row's fixture also has a focused excerpt test
 elsewhere under `tests/fixtures/upstream/`, that test is unchanged and still
 runs; the corpus row is additional coverage of the whole file, not a
 replacement.

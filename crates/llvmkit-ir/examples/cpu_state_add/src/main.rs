@@ -32,7 +32,7 @@
 //! Run:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example cpu_state_add
+//! cargo +1.96.0 run --locked -p cpu_state_add
 //! ```
 
 use llvmkit_ir::{

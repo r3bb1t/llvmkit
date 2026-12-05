@@ -1,11 +1,11 @@
 //! Parse an LLVM IR `.ll` file from disk and print the round-tripped module.
 //!
-//! Companion to [`lex_file`](../lex_file/main.rs); the same single-I/O-round-trip
+//! Companion to `lex_file`; the same single-I/O-round-trip
 //! pattern (read into `Vec<u8>`, hand the slice to the parser) but exercising
 //! the full module-level grammar instead of stopping at the token stream.
 //!
 //! Usage:
-//!     cargo run -p llvmkit-asmparser --example parse_file -- path/to/file.ll
+//!     cargo +1.96.0 run --locked -p parse_file -- path/to/file.ll
 //!
 //! On success: prints the parsed [`llvmkit_ir::Module`] via its `Display`
 //! impl (the AsmWriter), giving a textual round-trip of the module (a `^N`

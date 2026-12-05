@@ -11,7 +11,7 @@
 //! Run with:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example pass_manager_demo
+//! cargo +1.96.0 run --locked -p pass_manager_demo
 //! ```
 
 use std::cell::RefCell;

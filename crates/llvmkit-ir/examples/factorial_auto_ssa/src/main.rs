@@ -1,11 +1,11 @@
-//! Auto-SSA twin of `examples/factorial/main.rs`: the SAME factorial loop,
+//! Auto-SSA twin of `examples/factorial/src/main.rs`: the SAME factorial loop,
 //! built through [`SsaBuilder`]'s Braun on-the-fly SSA layer instead of
 //! the block-parameter head-phis and `cond_br_with_args` block arguments
 //! the manual example authors by hand. Byte-parity locked
 //! against the manual example by `tests/factorial_auto_ssa_example.rs`
 //! (see that file for why this is the flagship D11 example-lock).
 //!
-//! Target IR -- IDENTICAL to `examples/factorial/main.rs`'s:
+//! Target IR -- IDENTICAL to `examples/factorial/src/main.rs`'s:
 //!
 //! ```llvm
 //! ; ModuleID = 'factorial'
@@ -54,7 +54,7 @@
 //! Run:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example factorial_auto_ssa
+//! cargo +1.96.0 run --locked -p factorial_auto_ssa
 //! ```
 
 use llvmkit_ir::{

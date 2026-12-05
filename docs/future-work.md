@@ -3004,10 +3004,11 @@ hole they leave is the harness's, not those rows'.
 **How big it is.** No figure is given here on purpose. The population is every
 `error=` row in `parser_corpus_manifest.txt`, which grows with the corpus, and a
 number written into a backlog paragraph is re-derived by nothing. Derive it when
-you do the work: run `target/release/examples/parse_file.exe` over each `error=`
-row's fixture, take the first stderr line, strip the `<path>:<line>:<col>: `
+you do the work. Build `parse_file` with
+`cargo +1.96.0 build --release -p parse_file` and run the binary over each
+`error=` row's fixture. Take the first stderr line, strip the `<path>:<line>:<col>: `
 prefix (which yields exactly the harness's `rendered`, since
-`crates/llvmkit-asmparser/examples/parse_file/main.rs` prints
+`crates/llvmkit-asmparser/examples/parse_file/src/main.rs` prints
 `eprintln!("{path}:{at}: {err}")`, `at` being a `LineCol` that displays as
 `line:column`, and the harness compares `format!("{error}")`), and bucket
 against the pin.

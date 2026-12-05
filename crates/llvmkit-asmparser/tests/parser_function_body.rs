@@ -80,7 +80,7 @@ fn parses_unreachable_terminator() {
 }
 
 /// Conditional branch with `icmp eq` predicate. Mirrors the entry-block
-/// arm of `crates/llvmkit-ir/examples/factorial/main.rs`.
+/// arm of `crates/llvmkit-ir/examples/factorial/src/main.rs`.
 #[test]
 fn parses_icmp_and_cond_br() {
     let printed = parse_and_print(
@@ -393,7 +393,7 @@ fn an_unreachable_block_prints_no_predecessors() {
 }
 
 /// Sub / mul arms of `parse_int_binop`. Mirrors the loop body of
-/// `crates/llvmkit-ir/examples/factorial/main.rs` (next_acc / next_i lines).
+/// `crates/llvmkit-ir/examples/factorial/src/main.rs` (next_acc / next_i lines).
 #[test]
 fn parses_sub_and_mul() {
     let printed = parse_and_print(

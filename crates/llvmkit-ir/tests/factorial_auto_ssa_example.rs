@@ -4,7 +4,7 @@
 //!
 //! ## Upstream provenance
 //!
-//! example: locks output of `examples/factorial_auto_ssa/main.rs`. Closest
+//! example: locks output of `examples/factorial_auto_ssa/src/main.rs`. Closest
 //! upstream functional pattern: `unittests/IR/IRBuilderTest.cpp`
 //! (recursive / looped function building via IrBuilder) -- same
 //! reference `tests/factorial_example.rs` cites, since this is the same
@@ -12,7 +12,7 @@
 //!
 //! This is the flagship D11 example-lock: [`SsaBuilder`]'s Braun
 //! on-the-fly SSA engine and the block-parameter construction
-//! (`cond_br_with_args`) in `examples/factorial/main.rs` print IDENTICAL `.ll` for the
+//! (`cond_br_with_args`) in `examples/factorial/src/main.rs` print IDENTICAL `.ll` for the
 //! same factorial loop. The expected string below is DUPLICATED from
 //! `tests/factorial_example.rs::factorial_example_emits_locked_ir`
 //! rather than shared via a common `include!` -- the manual test's own
@@ -26,12 +26,12 @@
 //! pattern: `#[path]`-import the example body, build into a fresh
 //! module, assert on the format result.
 
-#[path = "../examples/factorial_auto_ssa/main.rs"]
+#[path = "../examples/factorial_auto_ssa/src/main.rs"]
 mod factorial_auto_ssa_example;
 
 use llvmkit_ir::{IrError, module_new};
 
-/// example: locks `examples/factorial_auto_ssa/main.rs` output byte-for-byte
+/// example: locks `examples/factorial_auto_ssa/src/main.rs` output byte-for-byte
 /// against `tests/factorial_example.rs`'s target string. Closest upstream
 /// functional reference: `unittests/IR/IRBuilderTest.cpp` (loop+phi
 /// construction patterns) -- see that test's own doc comment.

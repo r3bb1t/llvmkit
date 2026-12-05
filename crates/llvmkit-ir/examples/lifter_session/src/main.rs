@@ -37,7 +37,7 @@
 //! Run:
 //!
 //! ```text
-//! cargo run -p llvmkit-ir --example lifter_session
+//! cargo +1.96.0 run --locked -p lifter_session
 //! ```
 
 use std::collections::{HashMap, HashSet};
