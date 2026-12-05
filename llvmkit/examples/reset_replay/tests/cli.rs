@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use llvmkit_asmparser::parse_dynamic;
+use llvmkit::asmparser::parse_dynamic;
 
 /// No upstream equivalent to wrapper generation. The memory summary used by
 /// the example follows `GlobalsAAResult::AnalyzeCallGraph` in

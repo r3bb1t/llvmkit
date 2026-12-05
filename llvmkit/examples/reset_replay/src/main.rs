@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use llvmkit_asmparser::{ParseError, parse_dynamic};
-use llvmkit_ir::{
+use llvmkit::asmparser::{ParseError, parse_dynamic};
+use llvmkit::ir::{
     AddressSpace, Align, Analyses, CallingConv, ConstantIntValue, DynBrand, FunctionParamList,
     GlobalId, GlobalVariable, GlobalsModRefAnalysis, GlobalsModRefRead, IntPredicate, IntValueId,
     IrError, IrResult, Linkage, ModRefInfo, Module, PointerValue, ReadOnly, Space, ThreadLocalMode,

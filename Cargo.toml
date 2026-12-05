@@ -2,6 +2,7 @@
 resolver = "3"
 members  = [
     "llvmkit",
+    "llvmkit/examples/*",
     "crates/llvmkit-support",
     "crates/llvmkit-asmparser",
     "crates/llvmkit-ir",
