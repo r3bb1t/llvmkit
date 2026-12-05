@@ -195,6 +195,10 @@ distinguishes an unknown summary from a proven lack of effects.
 cargo +1.96.0 run --locked -p global_memory_effects
 ```
 
+The [global reset replay example](../crates/llvmkit-asmparser/examples/reset_replay/README.md)
+uses those summaries to report which globals it can reset and adds a
+wrapper to a standalone textual IR module.
+
 ## Run a pipeline
 
 - **Single pass.** Use `run_function_pass` or `run_module_pass` with an

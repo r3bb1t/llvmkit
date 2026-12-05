@@ -1,0 +1,16 @@
+[package]
+name = "reset_replay"
+description = "Generate deterministic replay wrappers with global state reset"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-asmparser = { workspace = true }
+llvmkit-ir = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
