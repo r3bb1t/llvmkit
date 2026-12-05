@@ -25,12 +25,13 @@
 //!   [`IsValue`] / [`Typed`] / [`HasName`] / [`HasDebugLoc`] traits.
 
 use crate::Branded;
+use crate::analysis::value_tracking::pointer_analysis::global_value_or_self;
 use core::cell::RefCell;
 use core::iter::FusedIterator;
 use core::num::NonZeroUsize;
-use std::collections::VecDeque;
 
 use super::argument::Argument;
+use super::attributes::{AttrIndex, AttrKind};
 use super::basic_block::BasicBlockData;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
 use super::constant::{Constant, ConstantData};
@@ -41,7 +42,9 @@ use super::derived_types::{
 };
 use super::error::{InvalidValueNameReason, IrError, IrResult, TypeKindLabel, ValueCategoryLabel};
 use super::function::FunctionData;
-use super::instruction::{Instruction, InstructionData, InstructionView, state::Attached};
+use super::instruction::{
+    Instruction, InstructionData, InstructionKindData, InstructionView, state::Attached,
+};
 use super::module::{Module, ModuleBrand, ModuleId, ModuleRef, ModuleView, Unverified};
 use super::struct_body_state::StructBodyDyn;
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
@@ -51,7 +54,6 @@ use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
 use super::addr_space::{AddrSpace, Space, SpaceDyn};
-use super::ap_int::ApInt;
 use super::array_len::{ArrLen, ArrLenDyn, ArrayLen};
 use super::constants::ConstantIntValue;
 use super::element::{ElemDyn, StaticVecElem, VecElem};
@@ -65,6 +67,7 @@ use super::int_width::{IntDyn, IntWidth, Width};
 use super::marker::Dyn;
 use super::metadata::MetadataSlot;
 use super::vec_len::{Len, LenDyn, VecLen};
+use crate::support::ap_int::ApInt;
 
 // --------------------------------------------------------------------------
 // ValueSlot
@@ -176,14 +179,7 @@ impl ValueData {
     }
 }
 
-/// A value's use list, newest edge first.
-///
-/// A deque because the hot operation is upstream's `Use::addToList`
-/// (`Use.h`), a constant-time prepend: a `Vec` would shift every edge
-/// already there, making a value with K uses cost K squared to build.
-/// `push_front` keeps that constant (amortised) while every reader still
-/// sees the head at index 0, so a position means what it meant before.
-pub(super) type UseList = VecDeque<ValueUse>;
+pub(super) use crate::use_list::UseList;
 
 /// One reverse use-list edge for a value. Instruction operands, constants,
 /// metadata nodes, and debug records have different mutation paths, so the
@@ -747,6 +743,26 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         *self.data().name.borrow_mut() = name;
     }
 
+    /// `Value::isSwiftError` (`llvm/lib/IR/Value.cpp`).
+    pub(super) fn is_swift_error(self) -> bool {
+        match &self.data().kind {
+            ValueKindData::Argument { parent_fn, slot } => {
+                let ValueKindData::Function(function) = &self.module.value_data(*parent_fn).kind
+                else {
+                    unreachable!("argument parent is a function");
+                };
+                function
+                    .attributes
+                    .borrow()
+                    .has_kind(AttrIndex::Param(*slot), AttrKind::SwiftError)
+            }
+            ValueKindData::Instruction(instruction) => {
+                matches!(&instruction.kind, InstructionKindData::Alloca(alloca) if alloca.flags.is_swifterror())
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn local_parent_function_id(self) -> Option<ValueSlot> {
         match &self.data().kind {
             ValueKindData::Argument { parent_fn, .. } => Some(*parent_fn),
@@ -759,7 +775,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
                 let parent_block = self.module.value_data(parent_block_id);
                 match &parent_block.kind {
                     ValueKindData::BasicBlock(block) => {
-                        if block.instructions.borrow().contains(&self.id) {
+                        if block.instructions.borrow().contains(self.id) {
                             *block.parent.borrow()
                         } else {
                             None
@@ -809,6 +825,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         }
     }
 
+    /// Resolve a constant global reference to the global it names.
+    /// Other values are returned unchanged.
+    pub fn resolve_global_reference(self) -> Self {
+        global_value_or_self(self)
+    }
+
     /// Snapshot the instruction views that use this value, at this value's
     /// capability. Metadata and debug-record uses are tracked structurally and
     /// counted by [`Self::num_uses`], but are intentionally omitted here
@@ -831,7 +853,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             .borrow()
             .iter()
             .filter_map(|edge| match edge {
-                ValueUse::Instruction(id) => Some(*id),
+                ValueUse::Instruction(id) => Some(id),
                 ValueUse::Constant(_)
                 | ValueUse::Metadata(_)
                 | ValueUse::DebugRecord { .. }
@@ -915,7 +937,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             let data = module.value_data(slot);
             Value::from_parts(slot, module, data.ty)
         };
-        let mut uses = self.use_list().borrow_mut();
+        // Head first, by position; the list itself is not borrowed while
+        // `compare` runs, so a comparator may read any use list.
+        let mut uses = self.use_list().borrow().to_vec();
         let positions: Vec<usize> = uses
             .iter()
             .enumerate()
@@ -938,6 +962,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         for (position, edge) in positions.iter().zip(selected) {
             uses[*position] = edge;
         }
+        self.use_list().borrow_mut().replace_head_first(uses);
     }
 
     /// Permute this value's use list so that the use currently sitting at
@@ -958,7 +983,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         if !self.has_use_list() {
             return Ok(());
         }
-        let mut uses = self.use_list().borrow_mut();
+        // Head first, by position.
+        let mut uses = self.use_list().borrow().to_vec();
         // Only the edges upstream models as `Use`s take part, and the ones
         // that do not keep their slots — see [`ValueUse::is_operand_use`].
         let positions: Vec<usize> = uses
@@ -997,6 +1023,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         for (position, (_, edge)) in positions.iter().zip(keyed_uses) {
             uses[*position] = edge;
         }
+        self.use_list().borrow_mut().replace_head_first(uses);
         Ok(())
     }
 

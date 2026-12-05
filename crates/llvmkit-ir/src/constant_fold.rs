@@ -10,16 +10,13 @@
 //! error, so under D7 each public entry that takes more than one handle admits
 //! every later one against its first handle's module through the checked door
 //! (`slot_in`), before anything is read, and returns
-//! [`IrError::ForeignValueId`] or [`IrError::ForeignType`]. It then calls its
+//! [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) or [`IrError::ForeignType`](crate::IrError::ForeignType). It then calls its
 //! crate-private `_trusting_same_module` core, which is the one crate code
 //! calls with operands it minted or has already admitted — so each entry's
 //! check is the only one on its path.
 
 use core::num::NonZeroU32;
 
-use super::align::Align;
-use super::ap_float::{ApFloatCmpResult, ApFloatSemantics, ApFloatSign, NanPayload};
-use super::ap_int::{ApInt, Signedness};
 use super::array_len::ArrLenDyn;
 use super::capability::Capability;
 use super::cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate};
@@ -27,7 +24,7 @@ use super::constant::{
     Constant, ConstantData, ConstantExprData, ConstantExprFlags, ConstantExprInRange,
     ConstantExprOpcode, aggregate_element_count, is_poison, is_undef, is_undef_or_poison,
 };
-use super::constants::{ConstantExprOptions, ConstantFloatValue, ConstantIntValue};
+use super::constants::{ConstantExprOptions, ConstantFloatValue, ConstantIntValue, gep_lane_count};
 use super::data_layout::FunctionPtrAlignType;
 use super::derived_types::{ArrayType, FloatType, IntType, StructType, VectorType, erase_sized};
 use super::element::ElemDyn;
@@ -39,22 +36,25 @@ use super::global_value::Linkage;
 use super::global_variable::GlobalVariable;
 use super::instr_types::{BinaryOpcode, CastOpcode, ShuffleMaskElem, UnaryOpcode};
 use super::instruction::{InstructionKindData, InstructionView};
-use super::instructions::is_eliminable_cast_pair;
+use super::instructions::{cast_is_valid, is_eliminable_cast_pair};
 use super::int_width::IntDyn;
 use super::module::{ModuleBrand, ModuleRef, ModuleView};
-use super::r#type::{ElementCount, IrType, Type, TypeData, TypeSlotAccess};
+use super::r#type::{IrType, Type, TypeData, TypeSlotAccess};
 use super::type_components::lanes;
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::vec_len::LenDyn;
-use super::{Dyn, FunctionValue, IrError, IrResult, RoundingMode};
+use super::{Dyn, FunctionValue, GepConstantError, IrResult, RoundingMode};
+use crate::support::alignment::Align;
+use crate::support::ap_float::{ApFloatCmpResult, ApFloatSemantics, ApFloatSign, NanPayload};
+use crate::support::ap_int::{ApInt, Signedness};
 
 /// Dispatch an instruction to the target-independent pure-constant folds
 /// mirrored from `llvm/lib/IR/ConstantFold.cpp`.
 ///
 /// Callers get `Ok(None)` when an operand is non-constant or the opcode has no
 /// pure-constant fold. DataLayout / TLI analysis folds live in
-/// [`crate::constant_folding`].
+/// [`crate::analysis::constant_folding`].
 pub fn constant_fold_instruction<'ctx, B, C>(
     instruction: &InstructionView<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>>
@@ -205,7 +205,7 @@ where
             if source_ty.is_scalable() {
                 return Ok(None);
             }
-            constant_fold_get_element_ptr_trusting_same_module(source_ty, pointer, &indices, None)
+            constant_fold_get_element_ptr_trusting_same_module(pointer, &indices, None)
         }
         InstructionKindData::Add(_)
         | InstructionKindData::Sub(_)
@@ -416,7 +416,7 @@ pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabilit
 
 /// Fold a binary instruction with constant operands.
 ///
-/// Errors with [`IrError::ForeignValueId`] if `rhs` belongs to a module other
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_binary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: BinaryOpcode,
@@ -579,7 +579,7 @@ fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capabil
         }
         return Ok(None);
     };
-    if !opcode.is_associative() || constant_expr_binary_opcode(expr.opcode) != Some(opcode) {
+    if !opcode.is_associative() || expr.opcode.binary_opcode() != Some(opcode) {
         return Ok(None);
     }
     let [operand0, operand1] = expr.operands.as_ref() else {
@@ -604,10 +604,7 @@ fn build_binary_constant_or_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    if opcode.is_desirable_constant_expr() {
-        let Some(expr_opcode) = binary_constant_expr_opcode(opcode) else {
-            return Ok(None);
-        };
+    if let Some(expr_opcode) = ConstantExprOpcode::from_binary_opcode(opcode) {
         return lhs
             .module
             .constant_expr(
@@ -630,53 +627,15 @@ fn constant_expr_binary_opcode_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     else {
         return None;
     };
-    constant_expr_binary_opcode(expr.opcode)
+    expr.opcode.binary_opcode()
 }
 
-fn constant_expr_binary_opcode(opcode: ConstantExprOpcode) -> Option<BinaryOpcode> {
-    match opcode {
-        ConstantExprOpcode::Add => Some(BinaryOpcode::Add),
-        ConstantExprOpcode::Sub => Some(BinaryOpcode::Sub),
-        ConstantExprOpcode::Xor => Some(BinaryOpcode::Xor),
-        ConstantExprOpcode::GetElementPtr
-        | ConstantExprOpcode::ShuffleVector
-        | ConstantExprOpcode::InsertElement
-        | ConstantExprOpcode::ExtractElement
-        | ConstantExprOpcode::Trunc
-        | ConstantExprOpcode::PtrToAddr
-        | ConstantExprOpcode::PtrToInt
-        | ConstantExprOpcode::IntToPtr
-        | ConstantExprOpcode::BitCast
-        | ConstantExprOpcode::AddrSpaceCast => None,
-    }
-}
-
-fn binary_constant_expr_opcode(opcode: BinaryOpcode) -> Option<ConstantExprOpcode> {
-    match opcode {
-        BinaryOpcode::Add => Some(ConstantExprOpcode::Add),
-        BinaryOpcode::Sub => Some(ConstantExprOpcode::Sub),
-        BinaryOpcode::Xor => Some(ConstantExprOpcode::Xor),
-        BinaryOpcode::Mul
-        | BinaryOpcode::Udiv
-        | BinaryOpcode::Sdiv
-        | BinaryOpcode::Urem
-        | BinaryOpcode::Srem
-        | BinaryOpcode::Shl
-        | BinaryOpcode::Lshr
-        | BinaryOpcode::Ashr
-        | BinaryOpcode::And
-        | BinaryOpcode::Or
-        | BinaryOpcode::Fadd
-        | BinaryOpcode::Fsub
-        | BinaryOpcode::Fmul
-        | BinaryOpcode::Fdiv
-        | BinaryOpcode::Frem => None,
-    }
-}
-
-/// Fold a cast instruction with a constant operand.
+/// Fold a cast instruction with a constant operand. A cast
+/// `CastInst::castIsValid` refuses does not fold (`Ok(None)`): upstream's
+/// `ConstantFoldCastInstruction` is only reached with a valid cast, which its
+/// callers guarantee.
 ///
-/// Errors with [`IrError::ForeignType`] if `dest_ty` belongs to a module other
+/// Errors with [`IrError::ForeignType`](crate::IrError::ForeignType) if `dest_ty` belongs to a module other
 /// than `operand`'s.
 pub fn constant_fold_cast_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: CastOpcode,
@@ -695,6 +654,28 @@ pub(crate) fn constant_fold_cast_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    opcode: CastOpcode,
+    operand: Constant<'ctx, B, C>,
+    dest_ty: Type<'ctx, B, C>,
+) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    // Upstream's callers guarantee `CastInst::castIsValid` before
+    // `ConstantFoldCastInstruction`; here every route in (the public entry,
+    // the builder's folder, the constant evaluator, the analyses) passes
+    // through this one check, so no arm below folds an invalid cast.
+    if !cast_is_valid(opcode, operand.ty(), dest_ty) {
+        return Ok(None);
+    }
+    fold_valid_cast(opcode, operand, dest_ty)
+}
+
+/// `ConstantFoldCastInstruction` for a cast already known valid: the entry
+/// above checked it, the cast-pair fold checked the pair's cast, or it is a
+/// lane of a valid same-lane vector cast. Each of `cast_is_valid`'s vector
+/// rules asks that the element counts agree and then applies the scalar rule
+/// to the elements — `bitcast`'s equal total size, over equal lane counts, is
+/// equal element size — so each lane of a valid same-lane vector cast is a
+/// valid cast, and the per-lane recursion does not re-validate it.
+fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -819,10 +800,7 @@ pub(crate) fn constant_cast_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     else {
         return None;
     };
-    if !expr.opcode.is_cast() {
-        return None;
-    }
-    let opcode = cast_opcode_from_constant_expr(expr.opcode)?;
+    let opcode = expr.opcode.cast_opcode()?;
     let [source] = expr.operands.as_ref() else {
         return None;
     };
@@ -849,6 +827,11 @@ fn fold_constant_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     ) else {
         return Ok(None);
     };
+    // The pair's cast is `isEliminableCastPair`'s table answer, not a cast
+    // that follows from the one the entry checked, so it is checked itself.
+    if !cast_is_valid(new_opcode, source.ty(), dest_ty) {
+        return Ok(None);
+    }
     fold_maybe_undesirable_cast(new_opcode, source, dest_ty)
 }
 
@@ -857,10 +840,7 @@ fn fold_maybe_undesirable_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    if opcode.is_desirable_constant_expr() {
-        let Some(expr_opcode) = constant_expr_opcode_from_cast(opcode) else {
-            return Ok(None);
-        };
+    if let Some(expr_opcode) = ConstantExprOpcode::from_cast_opcode(opcode) {
         return value
             .module
             .constant_expr(
@@ -873,49 +853,12 @@ fn fold_maybe_undesirable_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             )
             .map(Some);
     }
-    constant_fold_cast_instruction_trusting_same_module(opcode, value, dest_ty)
-}
-
-fn cast_opcode_from_constant_expr(opcode: ConstantExprOpcode) -> Option<CastOpcode> {
-    match opcode {
-        ConstantExprOpcode::Trunc => Some(CastOpcode::Trunc),
-        ConstantExprOpcode::PtrToAddr => Some(CastOpcode::PtrToAddr),
-        ConstantExprOpcode::PtrToInt => Some(CastOpcode::PtrToInt),
-        ConstantExprOpcode::IntToPtr => Some(CastOpcode::IntToPtr),
-        ConstantExprOpcode::BitCast => Some(CastOpcode::BitCast),
-        ConstantExprOpcode::AddrSpaceCast => Some(CastOpcode::AddrSpaceCast),
-        ConstantExprOpcode::Add
-        | ConstantExprOpcode::Sub
-        | ConstantExprOpcode::Xor
-        | ConstantExprOpcode::GetElementPtr
-        | ConstantExprOpcode::ShuffleVector
-        | ConstantExprOpcode::InsertElement
-        | ConstantExprOpcode::ExtractElement => None,
-    }
-}
-
-fn constant_expr_opcode_from_cast(opcode: CastOpcode) -> Option<ConstantExprOpcode> {
-    match opcode {
-        CastOpcode::Trunc => Some(ConstantExprOpcode::Trunc),
-        CastOpcode::PtrToAddr => Some(ConstantExprOpcode::PtrToAddr),
-        CastOpcode::PtrToInt => Some(ConstantExprOpcode::PtrToInt),
-        CastOpcode::IntToPtr => Some(ConstantExprOpcode::IntToPtr),
-        CastOpcode::BitCast => Some(ConstantExprOpcode::BitCast),
-        CastOpcode::AddrSpaceCast => Some(ConstantExprOpcode::AddrSpaceCast),
-        CastOpcode::Zext
-        | CastOpcode::Sext
-        | CastOpcode::FpTrunc
-        | CastOpcode::FpExt
-        | CastOpcode::FpToUi
-        | CastOpcode::FpToSi
-        | CastOpcode::UiToFp
-        | CastOpcode::SiToFp => None,
-    }
+    fold_valid_cast(opcode, value, dest_ty)
 }
 
 /// Fold an integer or floating-point compare instruction.
 ///
-/// Errors with [`IrError::ForeignValueId`] if `rhs` belongs to a module other
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_compare_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     predicate: CmpPredicate,
@@ -1469,7 +1412,7 @@ fn type_is_empty<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
 
 /// Fold a `select` with constant condition/arms.
 ///
-/// Errors with [`IrError::ForeignValueId`] if either arm belongs to a module
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if either arm belongs to a module
 /// other than `condition`'s.
 pub fn constant_fold_select_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     condition: Constant<'ctx, B, C>,
@@ -1603,7 +1546,7 @@ pub(crate) fn constant_fold_select_instruction_trusting_same_module<
 
 /// Fold an `extractelement` with constant vector and index operands.
 ///
-/// Errors with [`IrError::ForeignValueId`] if `index` belongs to a module other
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `index` belongs to a module other
 /// than `vector`'s.
 pub fn constant_fold_extract_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     vector: Constant<'ctx, B, C>,
@@ -1750,7 +1693,7 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
 
 /// Fold an `insertelement` with constant operands.
 ///
-/// Errors with [`IrError::ForeignValueId`] if `value` or `index` belongs to a
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `value` or `index` belongs to a
 /// module other than `vector`'s.
 pub fn constant_fold_insert_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     vector: Constant<'ctx, B, C>,
@@ -1817,7 +1760,7 @@ pub(crate) fn constant_fold_insert_element_instruction_trusting_same_module<
 
 /// Fold a `shufflevector` with constant operands.
 ///
-/// Errors with [`IrError::ForeignValueId`] if `rhs` belongs to a module other
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_shuffle_vector_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     lhs: Constant<'ctx, B, C>,
@@ -2054,7 +1997,7 @@ pub fn constant_fold_extract_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: C
 
 /// Fold an `insertvalue` with constant operands.
 ///
-/// Errors with [`IrError::ForeignValueId`] if `value` belongs to a module
+/// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `value` belongs to a module
 /// other than `aggregate`'s.
 pub fn constant_fold_insert_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     aggregate: Constant<'ctx, B, C>,
@@ -2101,8 +2044,8 @@ pub(crate) fn constant_fold_insert_value_instruction_trusting_same_module<
 
 /// Fold a `getelementptr` with constant operands.
 ///
-/// Errors with [`IrError::ForeignType`] if `source_ty`, or
-/// [`IrError::ForeignValueId`] if an index, belongs to a module other than
+/// Errors with [`IrError::ForeignType`](crate::IrError::ForeignType) if `source_ty`, or
+/// [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if an index, belongs to a module other than
 /// `pointer`'s.
 pub fn constant_fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     source_ty: Type<'ctx, B, C>,
@@ -2117,7 +2060,10 @@ pub fn constant_fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     for index in indices {
         index.slot_in(owner)?;
     }
-    constant_fold_get_element_ptr_trusting_same_module(source_ty, pointer, indices, in_range)
+    // `source_ty` is upstream's `PointeeTy`: `ConstantFoldGetElementPtr` takes
+    // it and reads it in none of its folds (`ConstantFold.cpp`), so it is
+    // admitted above and kept for the signature, not forwarded.
+    constant_fold_get_element_ptr_trusting_same_module(pointer, indices, in_range)
 }
 
 /// [`constant_fold_get_element_ptr`] for operands of one module.
@@ -2126,26 +2072,51 @@ pub(crate) fn constant_fold_get_element_ptr_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
-    _source_ty: Type<'ctx, B, C>,
     pointer: Constant<'ctx, B, C>,
     indices: &[Constant<'ctx, B, C>],
     in_range: Option<&ConstantExprInRange>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    if indices.is_empty() {
-        return Ok(Some(pointer));
-    }
+    // A GEP whose result type cannot be formed does not fold. The refusal is
+    // a `GepConstantError` and nothing else, so every refusal declines.
+    Ok(match fold_get_element_ptr(pointer, indices, in_range)? {
+        GepFold::Folded(folded) => Some(folded),
+        GepFold::Unfolded { .. } | GepFold::NoResultType(_) => None,
+    })
+}
 
+/// What `ConstantFoldGetElementPtr` found for a constant `getelementptr`.
+pub(crate) enum GepFold<'ctx, B: ModuleBrand, C: Capability> {
+    /// The GEP folds to this constant.
+    Folded(Constant<'ctx, B, C>),
+    /// The GEP does not fold; an expression of it has this result type.
+    Unfolded {
+        /// The [`gep_result_type`] of the operands.
+        result_ty: Type<'ctx, B, C>,
+    },
+    /// The operands form no result type.
+    NoResultType(GepConstantError),
+}
+
+/// `ConstantFoldGetElementPtr`: the one copy of its folds, telling a caller
+/// that builds the expression when nothing folds the result type it computed.
+pub(crate) fn fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pointer: Constant<'ctx, B, C>,
+    indices: &[Constant<'ctx, B, C>],
+    in_range: Option<&ConstantExprInRange>,
+) -> IrResult<GepFold<'ctx, B, C>> {
+    if indices.is_empty() {
+        return Ok(GepFold::Folded(pointer));
+    }
     let result_ty = match gep_result_type(pointer.ty(), indices) {
-        Ok(ty) => ty,
-        Err(IrError::InvalidOperation { .. }) => return Ok(None),
-        Err(err) => return Err(err),
+        Ok(result_ty) => result_ty,
+        Err(error) => return Ok(GepFold::NoResultType(error)),
     };
 
     if is_poison(pointer) {
-        return Ok(Some(poison_for(result_ty)));
+        return Ok(GepFold::Folded(poison_for(result_ty)));
     }
     if is_undef(pointer) {
-        return Ok(Some(result_ty.undef().as_constant()));
+        return Ok(GepFold::Folded(result_ty.undef().as_constant()));
     }
 
     let is_noop = in_range.is_none()
@@ -2155,62 +2126,49 @@ pub(crate) fn constant_fold_get_element_ptr_trusting_same_module<
             .all(|index| Constant::is_null_value(index) || is_undef_or_poison(index));
     if is_noop {
         if result_ty.data().as_vector().is_some() && pointer.ty().data().as_vector().is_none() {
-            return vector_splat_constant(result_ty, pointer);
+            return Ok(match vector_splat_constant(result_ty, pointer)? {
+                Some(splat) => GepFold::Folded(splat),
+                None => GepFold::Unfolded { result_ty },
+            });
         }
-        return Ok(Some(pointer));
+        return Ok(GepFold::Folded(pointer));
     }
 
-    Ok(None)
+    Ok(GepFold::Unfolded { result_ty })
 }
 
 /// The result type of a constant-expression `getelementptr`, i.e.
 /// `ConstantExpr::getGetElementPtr`'s `ReqTy` — `getGEPReturnType` plus the
 /// lane agreement that routine's caller asserts
 /// (`"getelementptr index type missmatch"`, `Constants.cpp`). llvmkit ports
-/// no crash: the disagreement is an `IrError` instead, which is hardening
-/// rather than divergence — the input is IR the Verifier rejects either way.
+/// no crash: a base that is no pointer, or operands that disagree on their
+/// lane count, form no result type and are refused with the
+/// [`GepConstantError`] naming which, which is hardening rather than
+/// divergence — the input is IR the Verifier rejects either way.
 pub(crate) fn gep_result_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     pointer_ty: Type<'ctx, B, C>,
     indices: &[Constant<'ctx, B, C>],
-) -> IrResult<Type<'ctx, B, C>> {
+) -> Result<Type<'ctx, B, C>, GepConstantError> {
     let Some(addr_space) = pointer_address_space(pointer_ty) else {
-        return Err(IrError::InvalidOperation {
-            message: "invalid getelementptr constant expression",
-        });
+        return Err(GepConstantError::OperandTypes);
     };
     let scalar_ptr_ty = pointer_ty.module.ptr_type(addr_space).as_type();
-    let Some(count) = gep_operand_element_count(pointer_ty, indices)? else {
-        return Ok(scalar_ptr_ty);
-    };
-    Ok(
-        vector_type_with_scalability(pointer_ty.module, scalar_ptr_ty, count.min, count.scalable)
-            .as_type(),
-    )
-}
-
-/// The `ElementCount` the operands of a constant `getelementptr` agree on —
-/// the base's, else the first vector index's — or `None` when every operand
-/// is a scalar.
-fn gep_operand_element_count<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    pointer_ty: Type<'ctx, B, C>,
-    indices: &[Constant<'ctx, B, C>],
-) -> IrResult<Option<ElementCount>> {
-    let mut shape = pointer_ty.data().element_count();
-    for index in indices {
-        let Some(index_shape) = index.ty().data().element_count() else {
-            continue;
-        };
-        match shape {
-            Some(current) if current != index_shape => {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid getelementptr constant expression",
-                });
-            }
-            Some(_) => {}
-            None => shape = Some(index_shape),
-        }
-    }
-    Ok(shape)
+    let lanes = gep_lane_count(
+        pointer_ty.data().element_count(),
+        indices
+            .iter()
+            .map(|index| index.ty().data().element_count()),
+    )?;
+    Ok(match lanes {
+        None => scalar_ptr_ty,
+        Some(count) => vector_type_with_scalability(
+            pointer_ty.module,
+            scalar_ptr_ty,
+            count.min,
+            count.scalable,
+        )
+        .as_type(),
+    })
 }
 
 fn pointer_address_space<B: ModuleBrand, C: Capability>(
@@ -2648,19 +2606,20 @@ fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             lanes::<1>(),
             false,
         );
+        // The cast was checked valid on entry, and `<1 x T>` has `T`'s size,
+        // so this `ConstantExpr::getBitCast` is valid too.
         let vector = vector_ty.const_vector::<Constant<'ctx, B, C>, _>([operand])?;
-        return match operand.module.constant_expr(
-            dest_ty,
-            ConstantExprOpcode::BitCast,
-            [vector.as_erased()],
-            [],
-            [],
-            ConstantExprFlags::none(),
-        ) {
-            Ok(folded) => Ok(Some(folded)),
-            Err(IrError::InvalidOperation { .. }) => Ok(None),
-            Err(err) => Err(err),
-        };
+        return operand
+            .module
+            .constant_expr(
+                dest_ty,
+                ConstantExprOpcode::BitCast,
+                [vector.as_erased()],
+                [],
+                [],
+                ConstantExprFlags::none(),
+            )
+            .map(Some);
     }
     if let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from(operand)
         && let Ok(dst_ty) = IntType::<IntDyn, B, C>::try_from(dest_ty)
@@ -2776,12 +2735,17 @@ fn fold_undef_float_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             .const_ap_float(&value)
             .map(|value| value.as_constant())
     };
-    let nan = || {
+    let nan = || -> IrResult<Constant<'ctx, B, C>> {
         let scalar = nan_scalar()?;
         match vector_ty {
-            Some(ty) => vector_splat_constant(ty, scalar)?.ok_or(IrError::InvalidOperation {
-                message: "invalid vector NaN constant",
-            }),
+            // `ty` is `lhs.ty()`, a scalable vector whose element type is
+            // `float_ty`, and `scalar` is of `float_ty`, so the splat exists.
+            Some(ty) => match vector_splat_constant(ty, scalar)? {
+                Some(splat) => Ok(splat),
+                None => unreachable!(
+                    "a scalable vector of `float_ty` splats a `float_ty` NaN (invariant)"
+                ),
+            },
             None => Ok(scalar),
         }
     };

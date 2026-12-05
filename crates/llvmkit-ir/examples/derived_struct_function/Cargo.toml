@@ -1,0 +1,14 @@
+[package]
+name = "derived_struct_function"
+description = "Build a function over Rust struct schemas"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-ir = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

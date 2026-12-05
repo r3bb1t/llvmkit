@@ -1,0 +1,21 @@
+[package]
+name = "llvmkit-transforms"
+description = "LLVM optimization passes and textual pipeline registration in Rust."
+authors.workspace = true
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+llvmkit-ir = { workspace = true }
+
+[dev-dependencies]
+llvmkit-asmparser = { workspace = true }

@@ -1,28 +1,32 @@
 # Repository Guidelines
 
-This file is the **exhaustive reference**: API laws, translation idioms,
-per-workstream history, and the porting anchor tables for each LLVM subsystem.
-`CLAUDE.md` is the *operating manual* — what to run, how the pieces fit, and
-which rules fail CI or a review — and is deliberately a condensation of this
-file. When the two disagree, check the tree and fix whichever is stale.
+This file is the binding contributor reference for API design, LLVM ports,
+testing, and commits. [CLAUDE.md](CLAUDE.md) is a short entry point to these
+rules and the current guides.
 
 ## Project Overview
 
-`llvmkit` is a from-scratch Rust reimplementation of LLVM IR APIs. It is **not** an FFI binding to `libLLVM` — the build and runtime never depend on `libLLVM` or `llvm-sys`.
+`llvmkit` is an independent, pure-Rust reimplementation of LLVM. Its long-term
+goal is a complete LLVM replacement. The build and runtime are independent of
+`libLLVM` and `llvm-sys`.
 
-Goals, in priority order:
+Priorities for the current IR development program:
 
 1. **Read and write LLVM IR** (textual `.ll` first, bitcode later) with idiomatic Rust I/O traits.
 2. **Provide an `IRBuilder` analog** (llvmkit's `IrBuilder`) for programmatic IR construction.
 3. **Mirror LLVM's logic exactly**, using the C++ source under `orig_cpp/` as the canonical reference for behavior.
 4. **Make invalid IR unrepresentable** at the type level wherever LLVM uses runtime checks. Where C++ forces `if (v->getType()->isFloatTy())`, Rust should expose a sum type whose variants already encode the answer.
 
-What `llvmkit` is *not*:
+Pass and analysis infrastructure, textual module and function pipelines, and
+built-in transforms such as `dce()`, `InstSimplifyPass`, and
+`simplify_demanded_bits_pass()` are in-tree. Broader optimization coverage, loop
+and CGSCC pass managers, and bitcode remain future work. Code generation,
+target backends, object emission, and linking are unscheduled.
 
-- Not a binding crate (`llvm-sys`, `inkwell`, `llvm-ir`-style wrappers are all out of scope).
-- Not a code generator and not a target backend. `llvmkit` doesn't lower IR to machine code or link objects — use upstream LLVM (`llvm-sys`, `inkwell`) for that. Pass and analysis infrastructure plus a first set of built-in transforms (`DcePass`, `InstSimplifyPass`, `SimplifyDemandedBitsPass`) are in-tree; a broader optimization-transform library, `PassBuilder`-style pipeline builders, loop PM, and CGSCC PM remain future work.
-
-Note the direction of that first bullet: it means llvmkit does not *wrap* LLVM. It says nothing about wrapping llvmkit. **Python and Java bindings to `llvmkit` are planned** — they were blocked on an API stable enough to wrap, which is what 0.0.4 delivers. Never describe them as "out of scope" in a user-facing doc; that phrasing came from an internal plan and meant only "not part of this cycle". The design constraint the 0.0.4 surface was built under still holds and should be honoured by new API: nothing reachable only from inside a closure, no lifetime in any storable type, `DynBrand` as the rung a wrapper uses, and misuse of a handle or id an `IrError` or a deterministic panic rather than a dangling read.
+**Python and Java bindings to `llvmkit` are planned.** Keep the conditions
+that make wrappers possible. Storable types have no lifetime, owned entry
+points are available without closures, wrapper modules can use `DynBrand`,
+and handle or ID misuse yields an `IrError` or a deterministic panic.
 
 ## Project Status
 
@@ -30,10 +34,6 @@ The repo is a Cargo workspace at the repo root, at **0.0.4** (unreleased),
 tracking LLVM 22.1.4.
 
 ### The handle model — read this before writing new API
-
-The per-workstream summaries further down are a *historical* record, and parts
-of them predate the 0.0.4 reshape. Where the two disagree, this subsection
-wins. (`CLAUDE.md` carries the same section under the same name, condensed.)
 
 - `Module<B: ModuleBrand, S = Unverified>` has **no lifetime parameter**. It
   owns its storage (`Box<ModuleCore>`), is `Send` — the brand rides as
@@ -94,6 +94,11 @@ wins. (`CLAUDE.md` carries the same section under the same name, condensed.)
   spelling that omits `C` means `Mutable`, which is why signatures in this file
   write `IntValue<'ctx, W, B>`; the linear lifecycle handle
   `Instruction<'ctx, S, B>` has no `C` and is `Mutable` only.
+- **Layout edits borrow the layout token.** Builders and operations that move
+  or remove instructions borrow `&mut LayoutToken`. `PlacedInstruction`
+  witnesses that the anchor was placed when observed. Insertion and movement
+  check the anchor's current placement again. See the
+  [layout design](docs/design/layout-token-design.md).
 - Declarations and **value-producing** builders return ids —
   `Module::add_global -> IrResult<GlobalId<B>>`,
   `int_add -> IrResult<IntValueId<W, B>>`,
@@ -154,91 +159,18 @@ wins. (`CLAUDE.md` carries the same section under the same name, condensed.)
   (`phi_dyn`, `int_phi_dyn`, `fp_phi_dyn`,
   `pointer_phi_in_addrspace`) are public builder methods.
 
-Implemented today:
+### Navigation
 
-- The `.ll` lexer (`llvmkit-asmparser/src/ll_lexer.rs`).
-- The `.ll` parser (`llvmkit-asmparser/src/ll_parser.rs` and `parser.rs`): target datalayout/triple, module asm, types, globals, declarations/definitions, metadata records, use-list directives, summaries, and every shipped opcode. **Ordinary `clang -O0` / `-O2` output parses, verifies, and round-trips** (Milestone 0, closed 2026-07-31) — the attribute keyword table, `dso_local` on every global object, `c"..."` constants, and deferred alias/ifunc targets all landed, and `tests/attribute_td_drift.rs` fails CI if the keyword table drifts from the vendored `Attributes.td`.
-- The IR data model with **width-typed integers** (`IntType<'ctx, W, B>`, `W in { bool, i8, i16, i32, i64, i128, IntDyn, Width<const N: u32> }`) and **kind-typed floats** (`FloatType<'ctx, K, B>`, `K in { f32, f64, Half, Bfloat, Fp128, X86Fp80, PpcFp128, FloatDyn }`). Every borrowing handle carries the module brand `B` — followed, on the handles that take one, by the defaulted capability `C` (see **A view carries a capability**); call sites infer both from the `Module` or type receiver and never spell them.
-- Sealed marker traits: `IntWidth`, `StaticIntWidth`, `FloatKind`, `StaticFloatKind`, `WiderThan`, `FloatWiderThan`, `ReturnMarker`, `SelectArm`.
-- Multi-source operand traits: `IntoIntValue<W>`, `IntoFloatValue<K>`, `IntoPointerValue`, `IntoConstantInt<W>`, `IntoConstantFloat<K>`, `IntoReturnValue<R>`.
-- The full medium IrBuilder: every integer binop (`add`/`sub`/`mul`/`udiv`/`sdiv`/`urem`/`srem`/`shl`/`lshr`/`ashr`/`and`/`or`/`xor`) plus per-opcode flag types (`AddFlags`/`UdivFlags`/...), every float binop (`fadd`/`fsub`/`fmul`/`fdiv`/`frem`), every cast (`trunc`/`zext`/`sext`/`bitcast`/`ptrtoint`/`ptrtoaddr`/`inttoptr`/`fptrunc`/`fpext`/`fptosi`/`fptoui`/`sitofp`/`uitofp`/`addrspacecast`), `icmp`/`fcmp`, control flow (`br`/`cond_br`/`unreachable`), phi (**not** hand-authored: the typed constructors and `add_incoming` are `pub(crate)`; the public routes are block parameters, `SsaBuilder`, `FnReshape::insert_phi`, and the `_dyn` escape hatches — see **The handle model**), memory (`alloca`/`load`/`store`: the flat forms plus the `alloca_builder` / `load_from` / `store_to` chains), `getelementptr` (`gep`/`inbounds_gep`/`struct_gep`), `call` (flat + chainable `CallBuilder`), and `select` (sealed `SelectArm` for int/float/pointer arms).
-- AsmWriter producing real `.ll` output via `format!("{module}")` for every shipped opcode.
-- **Verifier** (`crates/llvmkit-ir/src/verifier.rs`): `Module::verify_borrowed(&self) -> IrResult<()>` validates without consuming, and `Module::verify(self) -> IrResult<Module<B, Verified>>` consumes an unverified token into the verified typestate. The verifier covers the shipped opcode surface, including CFG-backed PHI checks and cross-block SSA dominance through `DominatorTree`.
-- **Mutation API (T1)**: full instruction-lifecycle typestate. `Instruction<'ctx, S, B>` is parameterised by `S: state::InstructionState` (sealed; variants `Attached` / `Detached`) — there is no default for `S`. `Instruction` is intentionally **`!Copy` and `!Clone`** (Doctrine D2): the linear-typed handle prevents use-after-erase / double-erase at compile time. Copyable per-opcode handles (`AddInst`, `LoadInst`, ...) expose `as_view(&self) -> InstructionView` for read-only inspection; lifecycle mutation requires a builder-produced `Instruction<Attached>` or `iter::BlockCursor` rediscovery. Open variable-arity handles (`SwitchInst<Open>`, `IndirectBrInst<Open>`, `LandingPadInst<Open>`, `CatchSwitchInst<Open>`) are also linear and consumed by their mutators / `finish`, so retained open handles cannot mutate after finalisation. Every operand slot in `instr_types.rs` is wrapped in `core::cell::Cell<ValueSlot>` (and `Cell<Option<ValueSlot>>` for the optional `alloca` / `ret` operands) so RAUW can rewrite the operand wiring through `&self`. The shipped lifecycle methods are:
-    - `Instruction<Attached>::replace_all_uses_with(self, &Module<B, Unverified>, replacement)` --- `Value::replaceAllUsesWith` in `lib/IR/Value.cpp`.
-    - `Instruction<Attached>::erase_from_parent(self, &Module<B, Unverified>)` --- `Instruction::eraseFromParent`.
-    - `Instruction<Attached>::detach_from_parent(self, &Module<B, Unverified>) -> Instruction<'ctx, Detached, B>` --- `Instruction::removeFromParent`.
-    - `Instruction<Attached>::move_before(self, &Module<B, Unverified>, PlacedInstruction) -> IrResult<()>` / `move_after` --- `Instruction::moveBefore` / `moveAfter`.
-    - `Instruction<Detached>::insert_before(self, &Module<B, Unverified>, PlacedInstruction) -> IrResult<Instruction<Attached>>` / `insert_after` / `append_to(&Module<B, Unverified>, block)` --- `Instruction::insertBefore` / `insertAfter` / `insertInto`.
-    - **The placement witness.** Those four and `IrBuilder::position_before` take `PlacedInstruction<'ctx, B>` --- an instruction paired with the block it was in --- so an instruction that was never in a block cannot reach them (D1). It has no public constructor; the mints are `InstructionView::placed` (checked, `Option`), `Instruction<Attached>::placed` (total --- that typestate is only minted in a block), and `BasicBlock::placed_instructions` / `BasicBlockView::placed_instructions`, which need no check because the block is the one being walked. A witness proves *was placed*, never *is placed*: llvmkit mutates through `&Module` with interior mutability, so the five entries re-read the current block and refuse a witness stale by a `detach_from_parent` with `IrError::InstructionHasNoParent`. Freezing that would take exclusive access to the function's layout, which is unbuilt (`docs/future-work.md`).
-    - `Instruction<Detached>::drop_detached(self, &Module<B, Unverified>)` --- discard a detached instruction without inserting it (deregisters its operands' use-list entries).
-    - `BasicBlock::splice_into(self, &Module<B, Unverified>, dest)` --- `BasicBlock::splice`.
-    - `BasicBlock::split_at(self, &Module<B, Unverified>, &InstructionView, name) -> IrResult<BasicBlock<'ctx, R, Terminated, B>>` --- `BasicBlock::splitBasicBlock` with `Before = false`, and `split_before` is the `Before = true` form; both are defined on a `Terminated` block and return the new block, which ends in a terminator too.
-    - `iter::BlockCursor::at_start(block)` and `cursor.step() -> Option<(Instruction<Attached>, BlockCursor)>` --- the canonical advance-then-mutate iteration helper (Doctrine D9). Yields each instruction by value while consuming the cursor; the next call sees the precomputed snapshot, so erasing the yielded handle does not invalidate the iteration.
-  Note: `IsValue` keeps its `Copy` supertrait bound (every other implementer is a thin `Copy` handle); `Instruction<Attached>` is therefore *not* an `IsValue` impl. Callers that need an erased view use [`Instruction::to_erased`] (inherent, `&self` — it borrows, so the linear handle survives).
-- **Test provenance registry (T0)**: `UPSTREAM.md` (repo root) is the authoritative answer to "where does this llvmkit test come from?" for every test that has a row. Every new `#[test]` ships with a per-test doc comment citing the upstream `unittests/IR/*Test.cpp::TEST(...)` or `test/{Assembler,Verifier}/*.ll` fixture it ports, and with its row, in the same commit (Doctrine D11). That is the rule for a test being added, not a claim about the whole suite: the tests that predate it and still carry no row are listed in the frozen `crates/llvmkit-ir/tests/fixtures/upstream_provenance_debt.txt`, and `crates/llvmkit-ir/tests/upstream_registry_drift.rs` fails a test that has neither.
-- **Construction Lifecycle Typestate (T2)**: [`crate::BasicBlock`] gains a `Term: BlockTerminationState` parameter; today the handle reads `BasicBlock<'ctx, R, Term, B, Params = BlockParamsDyn, C: Capability = Mutable>` and `Term` has no default. The terminator-emitting builds (`br` / `cond_br` / `unreachable` / `ret` / `ret_void`) consume the `IrBuilder` by value and return the borrowing [`crate::TerminatedBlockInst`] pair `(BasicBlock<'ctx, R, Terminated, B>, Instruction<'ctx, Attached, B>)` — **not** an id. [`crate::IrBuilder::position_at_end`] only accepts an `Unterminated` block, so a builder cannot be re-positioned at a terminated block, and because each terminator takes `self` by value a second terminator on one block is a borrow-check error (locked by `tests/compile_fail/builder_cannot_terminate_twice.rs`). [`crate::PhiInst`] carried the same shape (`P: PhiState`, `add_incoming` gated to `Open`, `finish` producing a `Closed` view) until cycle B slice B1g retired it: the phi builders now return `Copy` ids, a view minted from a `Copy` id is re-mintable, and a linear open-capability marker on a re-mintable view guarantees nothing. Phi authoring is kept unobservable from outside the crate by *visibility* instead (the `int_phi` / `fp_phi` / `pointer_phi` constructors and `add_incoming` are `pub(crate)`); the variable-arity terminators (`switch`/`indirectbr`/`landingpad`/`catchswitch`) keep their own `term_open_state` Open/Closed typestate, which is still linear and still public.
-- **CallInst Typed Return (T3)**: [`crate::CallInst`] gains a `R: ReturnMarker` parameter that propagates the callee's return shape; today the handle reads `CallInst<'ctx, R, B, C: Capability = Mutable>` and `R` has no default. Per-marker accessors (`return_int_value`, `return_float_value`, `return_pointer_value`) are gated to the matching marker so a `()`-marked call exposes none of them -- the runtime narrowing on `return_value() -> Option<Value>` is gone for typed call sites. **Superseded (0.0.4):** the builder methods return *ids*, not handles -- `call_dyn` (the erased, `FunctionValue`-callee form) returns `IrResult<CallInstId<R, B>>` and `call` (the schema-typed form) returns `IrResult<TypedCallInstId<Ret, B>>`. `m.view(id)` mints the `CallInst` / `TypedCallInst` handle when you need the accessors.
-- **Aggregate Typing scaffolding (T4)**: [`crate::StructType`] gains a body-state parameter with `Opaque` / `BodySet` / `StructBodyDyn` markers; today the handle reads `StructType<'ctx, Body: StructBodyState, B, C: Capability = Mutable>` and `Body` has no default. `Module::opaque_struct(name) -> IrResult<StructType<'ctx, Opaque, B>>` and `Module::set_struct_body(opaque, elements, packed) -> IrResult<StructType<'ctx, BodySet, B>>` gate the body-set transition at the type level; the existing runtime-checked `set_struct_body_dyn` path stays for parsed / legacy code. The element/length scaffolding plus the const-generic parameterisation of [`crate::VectorType`] / [`crate::ArrayType`] have since **shipped** (`feature-17/const-generic-vec-array`, S1–S6): the old unwired `VectorElement` / `SizedElement` markers were replaced by [`crate::VecElem`] / [`crate::StaticVecElem`] / `ElemDyn` (`element.rs`; `VectorElement` has since returned as a different, wired trait — the sealed bound `VectorType::of` / `scalable_of` take, in `type_components.rs`), and the types now read `VectorType<'ctx, E, L, B>` / `ArrayType<'ctx, E, L, B>` (each with the trailing capability `C`) with a scalar element marker `E` and a length marker `L` (`Len<const N: u32>` / `LenDyn` in `vec_len.rs`; `ArrLen<const N: usize>` / `ArrLenDyn` in `array_len.rs`). The bare `<'ctx>` forms stay all-`Dyn`, so `m.array_type(elem, n)?` / `m.vector_type(elem, lanes)?` / `m.scalable_vector_type(elem, lanes)?` still yield erased handles (scalability is the method, not a trailing `bool`; the two vector constructors take a `NonZeroU32`, all three refuse an invalid or foreign element, and `ArrayType::of` / `VectorType::of` / `scalable_of` are their infallible typed routes); `Module::vector_type_n::<E, const N>()` / `array_type_n::<E, const N>()` mint the const-generic ones. See the roadmap below for the residual non-goals that stay erased.
+The [pass guide](docs/pass-authoring.md) is the source of truth for current
+pass authoring. Use typed handler parameters for new passes. The inspect,
+two-phase, and iterative adapters share the existing analysis managers and
+capability rungs. Specify an owned plan when passing data from inspection
+to mutation. Keep live query views within the read that minted them.
 
-- **Parser-1: full instruction set (Session 1)**. Every opcode the `.ll` parser will need is shipped end-to-end (handle struct, payload, exhaustive operand walker arm per Doctrine D5, IrBuilder method, AsmWriter byte-for-byte parity, verifier `visit_*` arm). The 21 new instruction families: `fneg` (with FMF), `freeze`, `va_arg`; `extractvalue`/`insertvalue` (compile-time `u32` index lists); `extractelement`/`insertelement`/`shufflevector` (`shufflevector` mask is a `Box<[ShuffleMaskElem]>` of `Lane(u32)` / `Poison`; it was a `Box<[i32]>` with a `-1` poison sentinel, `POISON_MASK_ELEM`, until the sentinel became a variant); `fence`/`cmpxchg`/`atomicrmw` (with new `AtomicOrdering`/`SyncScope`/`AtomicRmwBinOp` support modules and `AtomicCmpXchgConfig`/`AtomicRmwConfig` flag-bag structs); `switch`/`indirectbr` (Open/Closed typestate via new `term_open_state` mod, which mirrored the since-retired `phi_state`); `invoke<R>`/`callbr` (`InvokeInst<R>` mirrors `CallInst<R>` typed-return); `landingpad` (Open/Closed; `add_catch_clause`/`add_filter_clause`/`set_cleanup`)/`resume`; `cleanuppad`/`catchpad`/`catchret`/`cleanupret`/`catchswitch` (funclet pads with `Option<ValueId>` parent-pad slot for `within none`).
-- **Builder-A1: atomic load/store + typed bitcast**. `LoadInstData` / `StoreInstData` carry `ordering: AtomicOrdering` and `sync_scope: SyncScope` slots that mirror the `OrderingField` / `SSID` bitfields on the upstream `LoadInst` / `StoreInst` classes (`Instructions.h`). The IrBuilder originally shipped `int_load_atomic` / `load_atomic` / `store_atomic` keyed on `AtomicLoadConfig` / `AtomicStoreConfig` config bags, porting the upstream 5-arg `LoadInst::LoadInst(Type*, Value*, Twine&, bool, Align, AtomicOrdering, SyncScope::ID)` and 6-arg `StoreInst` constructors. **Superseded (0.0.4):** all five are **deleted**. The same constructors are now spelled by one chainable builder per op, so each `alloca` / `load` / `store` knob has exactly one spelling: [`crate::IrBuilder::load_from`]`(ptr)` opens a [`crate::LoadBuilder`], [`crate::IrBuilder::store_to`]`(value, ptr)` a [`crate::StoreBuilder`], and [`crate::IrBuilder::alloca_builder`]`(ty)` an [`crate::AllocaBuilder`]. Load and store share the setter set `.volatile()` / `.align(Align)` / `.atomic(AtomicOrdering)` / `.sync_scope(SyncScope)`; `.atomic(..)` defaults the scope to `SyncScope::System` (`.sync_scope(..)` overrides it, in either chain order), and an atomic load or store left without an explicit `.align(..)` is filled with the DataLayout ABI alignment on the way out — never zero, so LangRef's non-zero-alignment requirement holds — which is what upstream's own builder path produces (`computeLoadStoreDefaultAlign` at construction, `setAtomic` leaving the alignment alone). The retired config bags demanded an `Align` in their constructor and nothing else in the tree enforced it. A **typed terminal** picks the load's result shape and carries the result name — `.int::<W>(name)`, `.fp::<K>(name)`, `.pointer(name)`, `.typed::<T>(name)`, `.erased(ty, name)` — so `.int::<i32>("x")` needs no placeholder turbofish; a store produces no value, so `StoreBuilder` has the single terminal `.build()`. `AllocaBuilder` takes `.array(n)` / `.align(Align)` / `.addr_space(u32)` / `.inalloca()` / `.swifterror()` / `.name(n)` and emits with `.build()`, retiring `alloca_dyn`'s two `Option` mode parameters; the markers read back as [`crate::AllocaInst::is_inalloca`] / [`crate::AllocaInst::is_swifterror`] (`AllocaInst::isUsedWithInAlloca` / `isSwiftError`). The common flat forms are untouched (`load`, `load_with_align`, `int_load{,_dyn}`, `fp_load{,_dyn}`, `pointer_load`, `typed_load`, `store`, `store_with_align`, `typed_store`, `alloca`, `array_alloca`, `typed_alloca`, …), and `cmpxchg` / `atomicrmw` keep their `AtomicCmpXchgConfig` / `AtomicRmwConfig` bags — different ops, deliberately no builder. AsmWriter emits the canonical `load atomic [volatile] <ty>, ptr <p> [syncscope("...")] <ordering>, align N` form (mirrors `printInstruction` in `lib/IR/AsmWriter.cpp`). Verifier ports the atomic-rule arm of `Verifier::visit{Load,Store}Inst` and `checkAtomicMemAccessSize` (rejects Release on load, Acquire on store, non-power-of-two operand size, non-default sync scope on non-atomic ops). New typed bitcast methods (`bitcast_int_to_int`, `bitcast_int_to_fp`, `bitcast_fp_to_int`, `bitcast_fp_to_fp`) port `IRBuilder::CreateBitCast`'s `CreateCast(Instruction::BitCast, V, DestTy)` arm with width equality enforced statically through new `STATIC_BITS: u32` associated constants on `StaticIntWidth` / `StaticFloatKind` (compile-time `const { assert!(...) }`).
-- **Builder-A2: positioning + integer convenience**. The `IrBuilder` (today `IrBuilder<'m, 'ctx, B, F, S, R>`) gains an `insert_before: Option<ValueSlot>` slot (mirrors upstream `InsertPt`'s before-instruction iterator state) so `position_before(anchor)` and `position_past_allocas(f)` correctly thread `BasicBlock::insert_instruction_before` instead of always appending. `save_insert_point()` / `restore_insert_point(snapshot)` round-trip an [`InsertPoint<'ctx, R, B>`] (parallel to `IRBuilderBase::InsertPoint` in `IRBuilder.h`). Integer convenience methods `int_neg` / `int_neg_nsw` / `int_not` (mirror `IRBuilder::CreateNeg` / `CreateNSWNeg` / `CreateNot`). Pointer convenience methods `pointer_cast` (`CreatePointerBitCastOrAddrSpaceCast`), `pointer_cmp`, `is_null`, `is_not_null`. New `IntType::const_zero` / `IntType::const_all_ones` ports of `Constant::getNullValue` / `Constant::getAllOnesValue`. The `FastMathFlags` slot on the IrBuilder ships now (default `empty()`); the per-op auto-application lands in A3.
-- **Builder-A3: builder-context FMF + per-predicate fcmp + non-int phi**. The `IrBuilder` carries an `fmf: FastMathFlags` slot (default `empty()`); `with_fast_math_flags(fmf) -> Self`, `clear_fast_math_flags() -> Self`, and `fast_math_flags() -> FastMathFlags` mirror `IRBuilderBase::setFastMathFlags` / `clearFastMathFlags` / `getFastMathFlags`. `BinaryOpData` and `FcmpInstData` gain a `fmf` slot (printed by `fmt_binop` / `fmt_fcmp`) so the builder context auto-propagates to `fadd`/`fsub`/`fmul`/`fdiv`/`frem`/`fcmp` (and `fneg` via `fp_neg`). Fourteen named per-predicate fcmp wrappers (`fcmp_oeq` ... `fcmp_une`) mirror `IRBuilder::CreateFCmpOEQ` ... `CreateFCmpUNE`. New non-int phi handles: `FpPhiInst<'ctx, K, B>` (port of `PHINode` with `IntoFloatValue<K>` operands) and `PointerPhiInst<'ctx, B>` (pointer phi); IrBuilder methods `fp_phi::<K>` / `fp_phi_dyn` / `pointer_phi` / `pointer_phi_in_addrspace`. (The open/closed phi typestate these once carried was retired in cycle B slice B1g, as described above. The typed constructors `int_phi` / `fp_phi` / `pointer_phi` are `pub(crate)` and unnameable from outside the crate; the `_dyn` forms and `pointer_phi_in_addrspace` are public. All of them return ids -- `PhiInstId<W, B>`, `FpPhiInstId<K, B>`, `PointerPhiInstId<B>`. For the three public ways to author a phi today, see **The handle model**.)
-- **Builder-A4: vector splat + ptr_add convenience**. `IrBuilder::vector_splat_dyn(count, scalar, name)` mirrors `IRBuilderBase::CreateVectorSplat(unsigned, Value*, const Twine&)` (`lib/IR/IRBuilder.cpp`): inserts `scalar` at lane 0 of a poison `<count x T>` vector, then shufflevectors with a zero-mask. The intermediate `insertelement` is named `<name>.splatinsert` and the result `<name>.splat`, byte-for-byte matching upstream. `ptr_add(ptr, offset, name)` and `inbounds_ptr_add` mirror `IRBuilder::CreatePtrAdd` / `CreateInBoundsPtrAdd` (`IRBuilder.h`) -- thin wrappers around `CreateGEP(getInt8Ty(), Ptr, Offset, ...)`. New `VectorValue::from_value_unchecked` crate-internal constructor parallels the existing `PointerValue` / `IntValue` / `FloatValue` shapes for builder-result narrowing. `CreateAggregateRet` is deferred -- upstream lacks a dedicated `TEST_F` and the construct is genuinely niche (multi-value-return through poison + insertvalue chain).
-- **Globals-B1: GlobalVariable + Comdat + AsmWriter / Verifier hookup**. New [`crate::global_variable::GlobalVariable<'ctx, B>`] handle (Copy, slot-keyed, mirrors `class GlobalVariable` in `IR/GlobalVariable.h`) carries the full upstream slot set: `value_type`, `address_space`, `is_constant`, `externally_initialized`, optional `initializer`, [`Linkage`], [`Visibility`], [`DllStorageClass`], [`ThreadLocalMode`], [`UnnamedAddr`], [`MaybeAlign`], `section`, `partition`, optional comdat reference. Construction goes through [`Module::add_global`] / [`Module::add_global_constant`] / [`Module::add_external_global`] (one-shot ctors mirroring upstream's two `GlobalVariable::GlobalVariable` overloads) or the chainable [`crate::global_variable::GlobalBuilder`]. **Superseded (0.0.4):** all three ctors return `IrResult<GlobalId<B>>`, and [`Module::global`] returns `Option<GlobalId<B>>`; `m.view(id)` mints the `GlobalVariable` handle. Per-module storage mirrors the function shape (`globals: RefCell<Vec<ValueSlot>>` + `global_by_name: RefCell<HashMap<...>>`; **superseded:** one module `ValueSymbolTable` now names every kind of global value, as `Module::ValSymTab` does, so a rename uniques across kinds), and a new `ValueKindData::GlobalVariable(GlobalVariableData)` arm closes the value-kind enum (Doctrine D5 -- exhaustive operand/category matches updated). Comdat support ports `IR/Comdat.h`: [`crate::comdat::SelectionKind`] (`Any` / `ExactMatch` / `Largest` / `NoDeduplicate` / `SameSize`), [`crate::comdat::ComdatRef<'ctx, B>`] backed by a `boxcar::Vec<ComdatData>` arena (stable `&ComdatData` borrows under `&self`), and [`Module::get_or_insert_comdat`] / [`Module::comdat`] / [`ModuleView::comdats`] mirroring `Module::getOrInsertComdat`. Comdats are the one currency that stayed handle-shaped: `comdat` returns `Option<ComdatRef>`, `ComdatRef::id` was removed in cycle E, and comdat identity is compared through `ComdatRef`'s `PartialEq`. AsmWriter ships byte-for-byte parity with `lib/IR/AsmWriter.cpp::printGlobal` (linkage / visibility / DLL / TLS / unnamed-addr / addrspace / external_initialised / global-vs-constant / initializer / section / partition / comdat / align) and `Comdat::print` (`$<name> = comdat <kind>`). c-string detection in `fmt_aggregate_constant` mirrors `ConstantDataArray::isString`: `[N x i8]` constants of all `ConstantInt` elements emit as `c"..."` (with `printEscapedString` semantics). Verifier ships [`Verifier::visit_global_variable`] for the constructive subset (initializer-type-matches-value-type, initializer-must-be-sized, common-linkage zero-init/not-constant/no-comdat, scalable-vector rejection); new [`VerifierRule`] variants `GlobalInitializerTypeMismatch` / `GlobalInitializerUnsized` / `CommonLinkageInvariantViolated` / `GlobalScalableType` and a new [`ValueCategoryLabel::GlobalVariable`] arm complete the diagnostic surface. 43 new ported tests under `crates/llvmkit-ir/tests/globals_basic.rs`, all anchored on `test/Bitcode/compatibility.ll` or `unittests/IR/{Module,Constants}Test.cpp::TEST(...)` provenance (Doctrine D11).
-- **DataLayout-B2: target-datalayout / target-triple / module-asm directives**. New [`crate::data_layout::DataLayout`] ports `class DataLayout` from `IR/DataLayout.h` + the parser slice of `lib/IR/DataLayout.cpp`. The parser accepts every upstream specifier: endianness (`e` / `E`), mangling (`m:e` / `m:o` / `m:w` / `m:x` / `m:l` / `m:m` / `m:a`), per-bit-width primitive alignment (`i<N>:<abi>:<pref>` / `f<...>` / `v<...>`), aggregate alignment (`a<...>`), pointer specs with optional flags + symbolic name (`p[<flags>][<as>][(<name>)]:<size>:<abi>[:<pref>[:<idx>]]`), native integer widths (`n<...>`), stack-natural alignment (`S<n>`), function-pointer alignment + kind (`F[in]<n>`), program / alloca / globals address spaces (`P<n>` / `A<n>` / `G<n>`), and the trailing non-integral-AS post-pass (`ni:<as>...`). Error messages mirror upstream byte-for-byte ("unknown specifier '...'", "address space must be a 24-bit integer", "preferred alignment cannot be less than the ABI alignment", etc.). Accessor surface: [`DataLayout::is_little_endian`] / `is_big_endian`, [`mangling_mode`], [`stack_alignment`], [`function_ptr_align`] / [`function_ptr_align_type`], [`alloca_addr_space`] / [`program_addr_space`] / [`default_globals_addr_space`], [`is_legal_integer`] / [`is_illegal_integer`] / [`fits_in_legal_integer`] / [`largest_legal_int_type_size_in_bits`], [`address_space_name`] / [`named_address_space`] / [`is_non_integral_address_space`] / [`has_unstable_representation`] / [`has_external_state`], [`pointer_size`] / [`pointer_size_in_bits`] / [`index_size`] / [`index_size_in_bits`], [`pointer_abi_align`] / [`pointer_pref_align`], type-walking accessors [`type_size_in_bits`] / [`type_store_size`] / [`type_store_size_in_bits`] / [`type_alloc_size`] / [`type_alloc_size_in_bits`] / [`abi_type_align`] / [`pref_type_align`] / [`abi_integer_type_align`] / [`value_or_abi_type_align`], and a [`StructLayoutInfo`] returned from [`struct_layout`] (mirrors `StructLayout::StructLayout`'s field-placement walk including padding flags and per-field offsets). Target-extension layout-type table ports `getTargetTypeInfo` from `lib/IR/Type.cpp` end-to-end (SPIR-V image / typed / padding / IntegralConstant / Literal, AArch64 `svcount`, RISC-V `riscv.vector.tuple`, DirectX `dx.*`, AMDGPU `amdgcn.named.barrier`, the test extension `llvm.test.vectorelement`, void default). [`Module`] gains [`data_layout`] / [`set_data_layout`] (takes a parsed `DataLayout`; the old string-parsing overload is gone — callers parse with `DataLayout::parse` first) / [`target_triple`] / [`set_target_triple`] / [`module_asm`] / [`set_module_asm`] / [`append_module_asm`] mirroring the matching `Module::*` methods. AsmWriter emits `target datalayout = "..."` (when non-default), `target triple = "..."` (when set), and one `module asm "..."` line per newline-split entry, mirroring `lib/IR/AsmWriter.cpp::printModule`. New [`llvmkit_ir::DataLayoutError { reason }`] for parse failures (originally the flat `IrError::InvalidDataLayout { reason }`; narrowed off `IrError` into its own struct by the `ParseError` surface-narrowing program, with a wrapping `IrError::DataLayout(#[from] DataLayoutError)` left for `?`). 48 new ported tests under `crates/llvmkit-ir/tests/data_layout_round_trip.rs`, one per upstream `TEST(DataLayout*, ...)` block plus standard-target round-trip cases for x86_64-linux / aarch64-darwin / wasm32 (Doctrine D11).
-- **Pass-C1: capability-graded pass authoring + raw-core closure**. Public raw `ModuleCore` access is closed: `Module` exposes direct constructors/mutators, public handles return read-only `ModuleView`, and IR construction requires `&Module<B, Unverified>`. Saved-handle mutators (`FunctionValue`, globals, instruction lifecycle, block splice/split, names) require the matching unverified module token, so `verify(self)` consumes mutation capability. As of cycle E this holds without exception: `InstructionView::set_metadata`, `InstructionView::push_debug_record`, and their `Instruction` twins gained the leading `&Module<B, Unverified>` parameter they had been missing, which had let a `Verified` module be mutated through a read-only view and let an `Inspect`-rung pass rewrite `!dbg` while the driver reported everything preserved (locked by `tests/compile_fail/verified_module_metadata_is_immutable.rs`). **Authoring a pass** (`FunctionPass`, or the symmetric `ModulePass`): declare `type Access` — the pass's *capability rung* — plus `type Requires` (a tuple of analysis markers, prefetched before the run) and `const NAME`, then write one `fn run(cx) -> IrResult<FnReport<B>>` (a module pass returns `IrResult<ModReport>`; the `#[function_pass]` macro form writes the brand-free sentinel `IrResult<FnReport>` and fills the brand in). The rung is `Inspect` (read-only; the only rung valid at both function and module level), `PatchBody` (edit instructions, CFG intact), `ReshapeCfg` (rewire the CFG), or `RewriteModule` (module-level rewrite). **Preservation is derived, never declared** — over-claiming is *unspellable*: the report's constructor is `pub(crate)`, so the only report an author can obtain carries the floor the driver derives from the rung. An `Inspect` context has no `cx.mutate()` at all (`Inspect` is not `MutatingFn`); each mutating rung's `cx.mutate()` yields a mutator whose `done()` reports exactly that rung's floor (`PatchBody` ⇒ CFG analyses preserved; `ReshapeCfg`/`RewriteModule` ⇒ nothing). Declared analyses are read infallibly through `cx.analysis::<A, _>()`; an undeclared analysis has no `AnalysisSelector` impl and is a compile error. **Three run modes**, each threading one `&mut Analyses` (the bundled function + module analysis managers): a single pass via `run_function_pass` / `run_module_pass`; a compile-time tuple via `function_pipeline` / `module_pipeline` (with the `for_each_function` adaptor and nested pipelines) whose `Module<B, Verified>`-vs-`Module<B, Unverified>` output typestate is *derived* from the members' rungs — any mutating member downgrades it (D8), never a hand-written claim; and runtime-assembled `Dyn` containers — `DynFunctionPipeline` / `DynModulePipeline` (transform; always `Unverified` out) and `DynReadOnlyFunctionPipeline` / `DynReadOnlyModulePipeline` (read-only; `push` bounded to `Inspect`, so a mutating pass cannot enter and the module threads through `Verified`). The `#[function_pass]` / `#[module_pass]` attribute macros are zero-cost sugar expanding to exactly the raw trait impl (`name`/`access`/`requires`/`required` → `NAME`/`Access`/`Requires`/`REQUIRED`). Note two names that moved: a module pass walks its functions with `ModRewrite::patch_functions()` / `reshape_functions()` (the old `ModRewrite::for_each_function::<FnA>(visitor)` is gone), while the *pipeline adaptor* `for_each_function(function_pipeline((..)))` is very much alive — different thing, same words.
-- **Block-state rename (Workstream 0)**. `BlockSealState` (LLVM-terminator sense) is renamed `BlockTerminationState` end-to-end -- `Sealed`/`Unsealed` become [`Terminated`]/[`Unterminated`], `IS_SEALED` becomes `IS_TERMINATED`, `BasicBlock::retag_seal` becomes `retag_termination`, and the generic parameter conventionally named `Seal` is now `Term`. The `ir_builder.rs` aliases (`SealedBlockInst` and its `Switch`/`IndirectBr`/`Invoke`/`CatchSwitch` siblings) become `TerminatedBlockInst` etc. The private builder-positioning seal is promoted to `pub trait BuilderPositionState: state_sealed::Sealed` so the auto-SSA layer below can name it. This frees the word "seal" for its one remaining meaning: Braun-style predecessor-completeness sealing (`SsaBuilder::seal_block`) -- the unrelated `sealed::Sealed` privacy idiom is the only other surviving use of the word. Purely mechanical (LSP rename across ~111 occurrences in `llvmkit-ir` + 13 in `llvmkit-asmparser`); no behavior change, no printed-IR change.
-- **Hardening sweep (Workstream 2)**. Closes runtime-check seams in the IrBuilder/folder path. The [`crate::ir_builder::folder::IrBuilderFolder`] trait's 15 erased hooks are renamed `fold_*_dyn` (16 `_dyn` hooks total after the `fold_binary_intrinsic` split adds `fold_binary_intrinsic_with_fmf_source_dyn`; the two `create_pointer_cast`/`create_pointer_bitcast_or_addrspace_cast` hooks keep their pre-existing names) and gain default `Ok(None)` bodies, so `NoFolder` shrinks to a one-line `impl IrBuilderFolder for NoFolder {}`; new typed hooks (`fold_int_bin_op<W>`, `fold_fp_bin_op<K>`, `fold_int_cmp<W>`, `fold_cast_to_int<W>`, ...) let a custom folder return a statically-typed `IntValue<W>`/`FloatValue<K>` instead of an erased `Value`. The builder does **not** take that static marker on trust: its `accept_folded_*` helpers re-check the fold result's runtime type against the operand's (or the cast's destination) for *every* marker, static ones included -- a static `W` is only as honest as whoever built the handle, and the crate-internal `IntValue::from_value_unchecked` mints an `IntValue<W>` without consulting the payload's real type. `ConstantFolder`'s typed overrides delegate to the erased `*_dyn` hooks and re-type the result through `W::narrow`/`K::narrow` (checked at the point of construction), rather than rewrapping unchecked on the authority of a prose invariant audit. New `typed_pointer_value.rs` ships [`crate::TypedPointerValue<'ctx, T: IrField, B>`] (Rust-side pointee-schema overlay on a plain opaque pointer; `typed_alloca`/`typed_load`/`typed_store`/`field_gep::<S, I>` skip the erased path's runtime narrow entirely) -- distinct from the pre-existing IR-level [`crate::TypedPointerType`] (GPU-only typed-pointer *type*, which changes printed IR; the two now cross-link in their module docs). Fixed a real GEP address-space bug (`gep_inner` was hard-coding address space 0 instead of preserving the base pointer's address space) and a `SelectArm` forging hole (`SelectArm::from_select_value` now requires a `pub(crate)`-constructed evidence token). Flag parity additions: construction-time `samesign` (icmp), `nneg` (zext/uitofp), and `nuw`/`nsw` (trunc, never silently dropped per Doctrine D10) as typed variants alongside the pre-existing `_dyn` forms.
-- **End-to-end typed calls (Workstream 1)**. `call` previously accepted erased arguments with no compile-time arity or type checking, and `CallInst<R>`'s return marker was caller-asserted rather than derived. [`crate::IntoCallArg<'ctx, P: FunctionParam, B>`] is a deliberately **open** per-position lift trait (macro-generated blanket impls over the existing `IntoIntValue`/`IntoFloatValue`/`IntoPointerValue` families plus derive-emitted impls for struct-schema slots, `#[diagnostic::on_unimplemented]`-annotated); only [`crate::CallArgs<'ctx, Params: FunctionParamList, B>`] is sealed -- a tuple trait covering arities 0..=16, so a wrong argument count has no impl (compile error) and a wrong-typed position fails its `IntoCallArg` bound (compile error). `FunctionReturn` gained an associated `CallResult` type so the callee's schema derives the call's return shape; the new [`crate::TypedCallInst<'ctx, Ret: FunctionReturn, B>`] handle wraps `CallInst<'ctx, Ret::Marker, B>` with an infallible `result()` accessor -- no `try_into`. (Since the 0.0.4 reshape `call` hands back a `TypedCallInstId`, so the call site reads `m.view(call).result()`.) `call`/`call_with_config`/`varargs_call`/`indirect_call::<Sig>`/`invoke` all take the typed path by default; the `_dyn` fallbacks (`call_dyn`, `indirect_call_dyn`, `invoke_dyn`) keep the erased path but now run a new `validate_call_site_args` check at build time instead of deferring wrong-arity/wrong-type calls to the verifier.
-- **Auto-SSA frontend (Workstream 3)**. New `crates/llvmkit-ir/src/ssa_builder.rs` implements Braun et al.'s 2013 on-the-fly SSA construction on top of the typed `IrBuilder` (nearest LLVM relative: `lib/Transforms/Utils/SSAUpdater*.cpp`; nearest Rust relative: cranelift-frontend's `FunctionBuilder`). [`crate::SsaBuilder`] exposes `Copy` typed-variable handles (`IntVariable<W>`, `FloatVariable<K>`, `PointerVariable`) that `def_*_var`/`use_*_var` like mutable locals -- no manual `int_phi` + `add_incoming` wiring. `create_block` auto-seals the entry block; `seal_block` completes a block's incomplete phis once its predecessor set is fully known; `finish()` is the always-correct seal-everything fallback. Since 0.0.4 cycle D the builder is **one type whose insertion point is data** -- `switch_to_block` and every terminator take `&mut self`, and an operation without an insertion point is `SsaUnpositioned` rather than an absent method (the crate's `_dyn` convention, applied to the one tool whose job is a CFG discovered at run time; the plain `IrBuilder`'s linear block token and terminator-consuming cursor are untouched, and `SsaBuilder::ins()` still returns a *borrow*, so the plain builder's consuming terminators stay unreachable through this layer). The Braun bookkeeping lives in an owned, `Send`, `Clone`, lifetime-free `SsaState<B>` a caller stores in a struct field and snapshots per branch; working builders are minted from `(&module, function, &mut state)` — two steps, both spelled `for_function`: `SsaState::for_function(&m, m.view(f))?` opens the state, then `SsaBuilder::for_function(&m, m.view(f), &mut state)?` mints a builder over it (worked form in `examples/factorial_auto_ssa.rs`). `examples/lifter_session.rs` is the consumer proof: a suspend/resume lifter as a plain movable value. Braun sealing remains runtime state with typed errors (`SsaBlockAlreadySealed`, `SsaBranchToSealedBlock`, `SsaUseOfUndefinedVariable`, ...) because "all predecessors known" is inherently a property of future calls, not a type. `examples/factorial_auto_ssa.rs` is byte-parity locked against the pre-existing manual-phi `examples/factorial.rs` -- same printed `.ll`, no phi/label plumbing. Currently ships int/float/pointer variables and `br`/`cond_br`/`switch`/`ret`/`ret_void`/`unreachable` terminators (aggregate variables and invoke/EH terminators are future work, see `docs/future-work.md`).
-
-- **Numerics and analysis — the largest body of work after the IR model, and
-  the one the per-workstream list above predates.** `ApInt` / `ApFloat` are
-  bit-exact ports audited family-by-family against `APIntTest.cpp` /
-  `APFloatTest.cpp` (seven modeled semantics; `Float8*` / `Float6*` / `Float4*`
-  / `TF32` are out of scope). `ConstantRange` covers all but `castOp`,
-  `shlWithNoWrap` and the signedness-flipping helpers. **`KnownBits.h` is
-  complete** — the ledger asserts an *empty* gap list. `ValueTracking.h` is
-  modeled except for the symbols `VALUE_TRACKING_GAPS` lists, spread over
-  `value_tracking.rs`, `select_pattern.rs`, `pointer_analysis.rs`, `speculation.rs`,
-  `assumptions.rs`, `implied_conditions.rs`, and the floating-point trio
-  `fp_class.rs` / `known_fp_class.rs` / `fp_predicate.rs`.
-
-  **The parity ledger is the authority, not this file.**
-  `crates/llvmkit-ir/tests/value_tracking_parity.rs` is symbol-keyed and
-  asserts `MODELED_VALUE_TRACKING.len() + VALUE_TRACKING_GAPS.len()` equals
-  `VALUE_TRACKING_SURFACE_AUDITED`, so a symbol cannot be silently neither;
-  every gap carries its own recorded reason. Read it before claiming anything
-  in this area is missing — and note that `computeKnownFPClass` counts as one
-  modeled entry point while its opcode dispatch is deliberately partial, with
-  every unconsulted arm named in `known_fp_class.rs`'s module header.
-
-- **Pass-facing type safety** ([`docs/design/pass-facing-type-safety.md`](docs/design/pass-facing-type-safety.md)). Total `InstructionView::classify() -> Classified{Inst,Term}` over exhaustive `InstructionKind`/`TerminatorKind` with `CastKind`/`PhiKind` sub-enums and grammar-typed operands (`load.pointer() -> PointerValue`, `CallInst::classify_callee() -> Callee`). A `PatternMatch.h`-style combinator DSL whose matchers RETURN their bindings as a flat tuple (`matchers.rs`: `m_add`/`m_c_add`/`m_one_use`/`m_all_ones`/...). Pass ergonomics: a *witnessed* dirty-bit (`done()` reports the rung floor only when a mutation actually happened), `FnPatch::erase` accepts only a `NonTerminator` (terminator-erase is a compile error), and a mutation-driven worklist + erase-safe cursor that put `DcePass`/`InstSimplifyPass` on an O(n)-amortized seed-then-drain loop (byte-identical output). Framework-*witnessed* analysis preservation: `FnReshape` records `CfgUpdate`s, `CfgIncremental` analyses repair, the driver marks preserved only what it watched repair, and reading a stale CFG analysis mid-reshape is a compile error (`FnReshape::analysis_repaired`); a `Requires` list no longer needs `Default` (`PrefetchableAnalysis`).
-
-The const-generic `VectorType<E, Len<N>>` / `ArrayType<E, ArrLen<N>>` retrofit (T4 follow-up) **shipped** for fixed-length vectors and arrays (`feature-17`; element + length markers, `vector_int_*` / `vector_extract` / `vector_insert` / `vector_splat` / `array_extract` / `array_insert` making element/length mismatch a compile error). Its residual stays erased / `Dyn`: **scalable vectors** (always `Dyn`), **pointer-element vectors** (blocked on address-space markers), **composite-element arrays** (`[N x {..}]` / `[N x [..]]` / `[N x <..>]`), **float / div / rem vector binops and vector `icmp`/`fcmp`** (no erased `_dyn` lowering to reuse), and the length-relating ops (shufflevector output length, concat `N1+N2`, compile-time index-in-bounds, cross-`Len` widen/narrow) that are **blocked on `generic_const_exprs` (unstable)**. Still ahead beyond that: a broader optimization-transform library (`DcePass`, a fold-to-constant `InstSimplifyPass`, and `SimplifyDemandedBitsPass` ship today); a **runnable** textual pass pipeline — `pass_pipeline.rs` parses a pipeline string into an erased AST (`PassPipeline`), but there is no NAME→constructor registry, so nothing can execute one, and that is the gating item for the transform work; bitcode; debug info; and fuller intrinsics coverage. See [`docs/future-work.md`](docs/future-work.md) for the full session-end roadmap (killer-feature designs, upstream coverage gaps, ergonomics backlog, and this session's own punted items).
-
-Workspace shape (see each crate's `Cargo.toml` for details):
-
-- Root `Cargo.toml` carries `[workspace]` metadata plus the shared
-  `[workspace.package]` / `[workspace.dependencies]` tables. Every member
-  inherits `version` / `edition` / `rust-version` from it.
-- `llvmkit/` — the public umbrella crate; re-exports `llvmkit-ir`, `llvmkit-support`, and `llvmkit-asmparser` as `llvmkit::ir` / `llvmkit::support` / `llvmkit::asmparser`. `default-members` points at it so plain `cargo run` / `cargo doc` resolve here.
-- `crates/llvmkit-ir/` — the IR data model, builder, verifier, AsmWriter, analyses, and pass layer. The bulk of the workspace.
-- `crates/llvmkit-support/` — shared helpers (`Span`, `Spanned<T>`, `SourceMap`).
-- `crates/llvmkit-asmparser/` — textual IR lexer and `.ll` parser.
-- `crates/llvmkit-macros/` — the proc-macro crate behind `#[derive(Branded)]`, `#[derive(IrStruct)]`, `#[function_pass]`, and `#[module_pass]`. A **required** dependency of `llvmkit-ir` and `llvmkit-asmparser` (proc-macro crates are build-time only — they contribute nothing to the built artifact); the `macros` feature now gates only the *user-facing* re-exports `IrStruct` / `function_pass` / `module_pass`. `Branded` is re-exported crate-internally as `pub(crate) use llvmkit_macros::Branded` so every use site reads `use crate::Branded;`.
-- `crates/llvmkit-tablegen/` — the sixth workspace member: a port of LLVM's `lib/TableGen` front end plus the `utils/TableGen/Basic` intrinsic emitter, and the vendored `tablegen/llvm-22.1.4/` `.td` inputs it reads. `llvmkit-ir`'s `build.rs` calls it; it is a crate rather than an inlined build script so its own modules mirror the upstream files they port and its tests run under `cargo test`.
-
-Feature flags: `llvmkit` and `llvmkit-ir` both declare `default = ["macros"]`
-(the umbrella's `macros` forwards to `llvmkit-ir/macros`, which gates the
-user-facing macro re-exports only — the proc-macro crate compiles either way).
-`default-members = ["llvmkit"]`.
-
-Reference C++ tree at `orig_cpp/llvm-project-llvmorg-22.1.4/` is **read-only**:
-never modified, never built, never shipped. `compile_commands.json` for clangd
-navigation is generated under `build/llvm/` (also gitignored).
+See the [README](README.md) for user-facing capabilities, the
+[roadmap](ROADMAP.md) for milestones, and the [documentation index](docs/README.md)
+for design records and coverage ledgers. Earlier workstream summaries remain
+in the [repository history](https://github.com/r3bb1t/llvmkit/blob/f12c85b04de9cf10581fc23df389182118632e0e/AGENTS.md).
 
 ## Reference C++ Tree (`orig_cpp/`)
 
@@ -278,7 +210,7 @@ When porting, anchor the work on these files:
 | Slot numbering / mapping | `llvm/include/llvm/AsmParser/{SlotMapping,NumberedValues}.h`, `llvm/include/llvm/IR/ModuleSlotTracker.h` | `SlotTracker` lives **inside** `llvm/lib/IR/AsmWriter.cpp` (not exported) |
 | Optional source-location capture | `llvm/include/llvm/AsmParser/{AsmParserContext,FileLoc}.h` | `llvm/lib/AsmParser/AsmParserContext.cpp` |
 | Module summary index (`^N` entries) | `llvm/include/llvm/IR/ModuleSummaryIndex.h` | parsed by the summary members of `llvm/lib/AsmParser/LLParser.cpp`, printed by `AssemblyWriter::printModuleSummaryIndex` in `llvm/lib/IR/AsmWriter.cpp`. The **model** lives in `IR`, not in `AsmParser` — llvmkit follows: `crates/llvmkit-ir/src/module_summary_index.rs` |
-| Global value GUIDs | `llvm/include/llvm/Support/MD5.h`, `llvm/include/llvm/IR/GlobalValue.h` | `GlobalValue::getGUIDAssumingExternalLinkage` is `MD5Hash(getGlobalIdentifier(...))`; llvmkit ports MD5 into `crates/llvmkit-ir/src/md5.rs` because the index is keyed by it |
+| Global value GUIDs | `llvm/include/llvm/Support/MD5.h`, `llvm/include/llvm/IR/GlobalValue.h` | `GlobalValue::getGUIDAssumingExternalLinkage` is `MD5Hash(getGlobalIdentifier(...))`; llvmkit ports MD5 into `crates/llvmkit-ir/src/support/md5.rs` because the index is keyed by it |
 | Printer / `Module::print` / `Value::print` | `llvm/include/llvm/IR/AssemblyAnnotationWriter.h` | `llvm/lib/IR/AsmWriter.cpp` (~5.5k lines) |
 | Format-dispatch wrapper (sniffs bitcode magic, falls back to `.ll`) | `llvm/include/llvm/IRReader/IRReader.h` | `llvm/lib/IRReader/IRReader.cpp` |
 
@@ -316,222 +248,35 @@ If a translation unit genuinely benefits from a split, use the modern Rust
 containing private helper files — the parent `foo.rs` stays the canonical
 navigation entry-point.
 
-Current shape (abridged; files are listed when they are useful navigation
-anchors, not as an exhaustive inventory):
+A crate's primary LLVM library maps to its `src/` root. Files from other
+upstream groups use subdirectories named for those groups. For example,
+`llvmkit-ir/src/analysis/memory_ssa.rs` follows
+`llvm/lib/Analysis/MemorySSA.cpp`, while `llvmkit-ir/src/asm_writer.rs`
+follows `llvm/lib/IR/AsmWriter.cpp`. Keep Rust-specific files in the crate
+and module that own the feature. Vendored fixtures in `tests/upstream/`
+or `tests/fixtures/upstream/` use the suite path under `llvm/test/`, and
+derived cases can use the original fixture's stem as a subdirectory.
 
-```
-<repo root>/
-├── Cargo.toml                       # [workspace] + shared package/dependency tables
-├── README.md                        # user-facing docs + the Type-Safety Doctrine prose
-├── CHANGELOG.md                     # placeholder until the next release
-├── ROADMAP.md
-├── UPSTREAM.md                      # per-test provenance registry (Doctrine D11)
-├── LICENSE
-├── AGENTS.md                        # this file — the exhaustive reference
-├── CLAUDE.md                        # the operating manual: what to run, which rules gate CI
-├── docs/                            # user guides + design records; see docs/README.md
-│   ├── inkwell-migration.md         # per-API delta against inkwell
-│   ├── type-safety-vs-llvm.md       # the main technical reference
-│   ├── ir-struct-derive.md          # #[derive(IrStruct)] user guide
-│   ├── future-work.md               # the live backlog, with the reason per deferral
-│   └── design/                      # dated records — history, not current API docs
-├── llvmkit/                         # umbrella crate
-│   ├── Cargo.toml
-│   └── src/lib.rs
-└── crates/
-    ├── llvmkit-support/
-    │   └── src/
-    │       ├── lib.rs
-    │       ├── span.rs              # Span + Spanned<T>
-    │       └── source_map.rs        # byte-offset → (line, col)
-    ├── llvmkit-macros/              # proc macros: Branded, IrStruct, function_pass, module_pass
-    │   └── src/
-    │       ├── lib.rs
-    │       ├── branded.rs           # #[derive(Branded)] — bound-free std-trait impls
-    │       ├── ir_struct.rs
-    │       ├── function_pass.rs
-    │       ├── module_pass.rs
-    │       └── pass_macro_shared.rs
-    ├── llvmkit-tablegen/            # TableGen front end + intrinsic emitter
-    │   ├── src/
-    │   │   ├── lib.rs               # generate() / vendored_llvm_root()
-    │   │   ├── main.rs              # table_gen_main() — the standalone CLI driver
-    │   │   ├── tg_lexer.rs          # lib/TableGen lexer
-    │   │   ├── tg_parser.rs         # lib/TableGen parser
-    │   │   ├── record.rs            # record values + the def/class evaluation engine
-    │   │   └── basic/               # utils/TableGen/Basic intrinsic emitter
-    │   └── tablegen/llvm-22.1.4/    # vendored .td inputs (Intrinsics*, ValueTypes, SDNodeProperties)
-    ├── llvmkit-ir/                  # IR data model
-    │   ├── Cargo.toml
-    │   ├── build.rs                 # calls llvmkit_tablegen::generate()
-    │   ├── src/
-    │   │   ├── lib.rs
-    │   │   ├── type.rs              # Type + TypeData + IrType / TypeKind
-    │   │   ├── derived_types.rs     # IntType/FloatType/StructType/VectorType/ArrayType
-    │   │   ├── typed_pointer_type.rs # TypedPointerType (analysis-only; not an IR type)
-    │   │   ├── typed_pointer_value.rs # TypedPointerValue (Rust-side pointee schema)
-    │   │   ├── module.rs            # Module + ModuleId + ModuleRef + ModuleView + module_new!
-    │   │   ├── value_id.rs          # the storable id family + ViewIn (sealed)
-    │   │   ├── llvm_context.rs      # type/value arenas + intern maps
-    │   │   ├── calling_conv.rs      # CallingConv newtype
-    │   │   ├── cmp_predicate.rs     # IntPredicate + FloatPredicate
-    │   │   ├── attributes.rs        # AttrKind / Attribute / AttributeList / AttributeStorage
-    │   │   ├── attribute_mask.rs    # AttributeMask bitflags
-    │   │   ├── fmf.rs               # FastMathFlags
-    │   │   ├── gep_no_wrap_flags.rs # GepNoWrapFlags
-    │   │   ├── error.rs             # IrError + TypeKindLabel + ValueCategoryLabel
-    │   │   ├── value.rs             # Value + IntValue/FloatValue/… + sealed traits
-    │   │   ├── use.rs               # Use (transient view)
-    │   │   ├── user.rs              # sealed User trait
-    │   │   ├── debug_loc.rs         # opaque DebugLoc placeholder
-    │   │   ├── metadata.rs          # metadata arena (crate-internal MetadataSlot) + the public MetadataId<B>
-    │   │   ├── basic_block.rs       # BasicBlock + BasicBlockLabel + IntoBasicBlockLabel
-    │   │   ├── block_params.rs      # BlockParams schema markers
-    │   │   ├── value_symbol_table.rs # name lookup: per-function locals and the per-module table of global values
-    │   │   ├── constant.rs          # Constant + IsConstant
-    │   │   ├── constants.rs         # ConstantInt/Float/… refinements + ctors
-    │   │   ├── constant_fold.rs     # ConstantFold.cpp pure folds
-    │   │   ├── global_value.rs      # Linkage / Visibility / DllStorageClass / ThreadLocalMode
-    │   │   ├── global_variable.rs   # GlobalVariable + GlobalBuilder + GlobalVariableData
-    │   │   ├── global_alias.rs      # GlobalAlias
-    │   │   ├── global_ifunc.rs      # GlobalIfunc
-    │   │   ├── comdat.rs            # SelectionKind + ComdatRef + ComdatData + ComdatId
-    │   │   ├── unnamed_addr.rs      # GlobalValue::UnnamedAddr
-    │   │   ├── argument.rs          # Argument handle
-    │   │   ├── function.rs          # FunctionValue<'ctx, R, B> + FunctionBuilder<'ctx, R, B>
-    │   │   ├── function_signature.rs # FunctionParam(List) / FunctionReturn / CallArgs
-    │   │   ├── marker.rs            # ReturnMarker + Dyn + Ptr (top-level)
-    │   │   ├── align.rs             # Align + MaybeAlign (Support/Alignment.h)
-    │   │   ├── instruction.rs       # Instruction + InstructionView + Kind/TerminatorKind
-    │   │   ├── instr_types.rs       # BinaryOpData / CastOpData / CastOpcode / ReturnOpData payloads
-    │   │   ├── instructions.rs      # AddInst/SubInst/MulInst/BitCastInst/RetInst handles (one handle per opcode, casts included)
-    │   │   ├── operator.rs          # OverflowingBinaryOperator view
-    │   │   ├── ir_builder.rs        # IrBuilder<'m, 'ctx, B, F, S, R> typestate
-    │   │   ├── ir_builder/
-    │   │   │   ├── folder.rs        # IrBuilderFolder trait
-    │   │   │   ├── constant_folder.rs # default folder
-    │   │   │   └── no_folder.rs     # no-op folder
-    │   │   ├── ssa_builder.rs       # Braun-style auto-SSA over the typed IrBuilder
-    │   │   ├── asm_writer.rs        # AsmWriter.cpp — byte-identical printing
-    │   │   ├── verifier.rs          # Verifier.cpp
-    │   │   ├── cfg.rs               # predecessor/successor queries
-    │   │   ├── dominator_tree.rs    # recompute-on-demand dominance
-    │   │   ├── analysis.rs          # analysis managers + markers
-    │   │   ├── pass_access.rs       # the capability rungs
-    │   │   ├── pass_context.rs      # FnPatch / FnReshape / ModRewrite contexts
-    │   │   ├── pass_manager.rs      # run_*_pass, tuple pipelines, Dyn containers
-    │   │   ├── pass_pipeline.rs     # data-only textual pipeline names / recipes
-    │   │   ├── matchers.rs          # PatternMatch.h-style combinators
-    │   │   ├── dce.rs               # DcePass
-    │   │   ├── inst_simplify.rs     # InstSimplifyPass
-    │   │   │
-    │   │   │                        # --- numerics and analysis (see the ledger below) ---
-    │   │   ├── ap_int.rs            # APInt.h/.cpp
-    │   │   ├── ap_float.rs          # APFloat.h/.cpp — seven modeled semantics
-    │   │   ├── data_layout.rs       # DataLayout.h/.cpp
-    │   │   ├── constant_range.rs    # ConstantRange.h/.cpp
-    │   │   ├── constant_folding.rs  # Analysis/ConstantFolding.cpp
-    │   │   ├── intrinsics.rs        # intrinsic ids/signatures (generated from tablegen/)
-    │   │   ├── target_library_info.rs # TargetLibraryInfo.h
-    │   │   ├── known_bits.rs        # KnownBits.h/.cpp — complete, ledger asserts no gaps
-    │   │   ├── demanded_bits.rs     # DemandedBits.h/.cpp
-    │   │   ├── value_tracking.rs    # ValueTracking.cpp — computeKnownBits and the value predicates
-    │   │   ├── select_pattern.rs    # the SelectPatternResult vocabulary + matching
-    │   │   ├── pointer_analysis.rs  # getUnderlyingObjects, string info, object size
-    │   │   ├── speculation.rs       # isSafeToSpeculativelyExecute, poison/UB reachability
-    │   │   ├── assumptions.rs       # @llvm.assume + AssumptionCache/DomConditionCache
-    │   │   ├── implied_conditions.rs # isImpliedCondition and its dominating-branch form
-    │   │   ├── fp_class.rs          # FPClassTest + KnownFPClass lattice
-    │   │   ├── known_fp_class.rs    # computeKnownFPClass + its predicates
-    │   │   └── fp_predicate.rs      # fcmpImpliesClass / fcmpToClassTest
-    │   ├── examples/                # the printed-IR ones are byte-locked by a test
-    │   │   ├── build_add_function.rs # cargo run --example build_add_function
-    │   │   ├── cpu_state_add.rs     # multi-fn / params / unnamed_addr / trunc demo
-    │   │   ├── factorial.rs         # phi + br + icmp + mul + sub loop demo
-    │   │   ├── factorial_auto_ssa.rs # SsaBuilder twin, byte-locked against factorial.rs
-    │   │   ├── lifter_session.rs    # suspend/resume lifter — the owned-module proof
-    │   │   ├── module_per_batch.rs  # many modules, one brand rung
-    │   │   ├── concurrent_counter.rs # fence + atomicrmw + switch (Open/Closed) demo
-    │   │   ├── derived_struct_function.rs # #[derive(IrStruct)] schema demo
-    │   │   ├── typed_vector_array.rs # const-generic vector / array ops
-    │   │   ├── pass_manager_demo.rs  # capability-graded single-pass driver demo (DominatorTreeAnalysis + Inspect/PatchBody rungs)
-    │   │   └── authored_pass.rs      # #[function_pass] / #[module_pass] authoring-sugar demo
-    │   └── tests/                   # integration files; a few anchors:
-    │       ├── asm_writer_basic.rs
-    │       ├── vertical_slice.rs
-    │       ├── module_brands.rs     # the three brand rungs + registry errors
-    │       ├── module_ownership.rs  # owned / movable / Send module
-    │       ├── id_roundtrip.rs      # id → view → id
-    │       ├── globals_basic.rs
-    │       ├── typestate_compile_fail.rs # the trybuild driver
-    │       └── compile_fail/        # trybuild fixtures, each registered in typestate_compile_fail.rs
-    └── llvmkit-asmparser/
-        ├── README.md
-        ├── tablegen/                # vendored upstream sources, tracked (orig_cpp/ is not):
-        │                            #   Attributes.td, CallingConv.h, Dwarf.def,
-        │                            #   DebugInfoFlags.def, FixedMetadataKinds.def,
-        │                            #   LLLexer.cpp, LLToken.h — read by the five drift guards —
-        │                            #   and LLParser.cpp, read by parse_error_upstream_inventory.rs
-        ├── src/
-        │   ├── lib.rs
-        │   ├── ll_lexer.rs          # LLLexer.h + LLLexer.cpp
-        │   ├── ll_lexer_tests.rs    # #[path]-included unit tests for the lexer
-        │   ├── ll_parser.rs         # LLParser.h + LLParser.cpp
-        │   ├── parser.rs            # Parser.h + Parser.cpp facade
-        │   ├── asm_parser_context.rs # AsmParserContext.{h,cpp}
-        │   ├── file_loc.rs          # FileLoc.h
-        │   ├── slot_mapping.rs      # SlotMapping.h
-        │   ├── numbered_values.rs   # NumberedValues.h
-        │   ├── parse_error.rs       # parser diagnostics
-        │   ├── ll_token.rs          # LLToken.h
-        │   └── ll_lexer/            # private lexer helpers
-        ├── examples/
-        │   ├── demo.ll
-        │   ├── parser_demo.ll
-        │   ├── lex_file.rs          # cargo run --example lex_file -- file.ll
-        │   └── parse_file.rs        # cargo run --example parse_file -- file.ll
-        └── tests/
-            ├── lexer_integration.rs
-            ├── parser_*.rs          # facade, module, function-body, metadata, EH, summary coverage
-            ├── parser_corpus.rs     # manifest-driven round-trip corpus
-            └── fixtures/            # parser corpus inputs and expected output
-```
+| Location | Responsibility |
+|---|---|
+| `llvmkit/` | Umbrella crate re-exporting IR, parsing, transforms, and support |
+| `crates/llvmkit-ir/src/` | IR model, builders, verifier, printer, and pass infrastructure |
+| `crates/llvmkit-ir/src/analysis/` | LLVM analysis ports and typed query APIs |
+| `crates/llvmkit-ir/src/pass_handler.rs` | Handler adapters and phased reads and edits |
+| `crates/llvmkit-ir/src/pass_manager/` | Analysis managers, caches, and preservation |
+| `crates/llvmkit-transforms/src/` | LLVM transformation ports and textual pass registry |
+| `crates/llvmkit-asmparser/src/` | Textual IR lexer and parser |
+| `crates/llvmkit-tablegen/` | Build-time intrinsic emitter and vendored TableGen inputs |
+| `crates/llvmkit-macros/src/` | `Branded`, `IrStruct`, and pass macros |
+| `crates/llvmkit-support/src/` | Spans and source locations |
 
-Future work — each entry pairs to a single LLVM C++ file or subsystem:
-
-| Future Rust file / subsystem                         | LLVM source                          |
-|------------------------------------------------------|--------------------------------------|
-| `crates/llvmkit-ir/src/assembly_annotation_writer.rs` | `IR/AssemblyAnnotationWriter.h` |
-| `crates/llvmkit-bitcode/` (new crate)                | `lib/Bitcode/`, `lib/Bitstream/`     |
-| optimization transforms / pipeline builders          | `lib/Transforms/`, new PM builders   |
-
-**Do not add empty stub files.** A file in the tree should reflect existing
-behavior; placeholders that pretend to do work are a smell. The future-files
-list above is the authoritative roadmap; consult it before introducing a new
-Rust filename.
-
-## Lexer API at a glance
-
-```rust
-use llvmkit_asmparser::ll_lexer::{Lexer, LexError};
-use llvmkit_asmparser::ll_token::Token;
-
-// In-memory string — the most ergonomic shape:
-let mut lex = Lexer::from("@x = i32 42");
-while let Some(tok) = lex.next() { /* Result<Spanned<Token>, LexError> */ }
-
-// Borrowed byte slice — the canonical constructor:
-let bytes: Vec<u8> = std::fs::read("foo.ll")?;
-let lex = Lexer::new(&bytes);
-
-// Any `Read` source — the caller drains it; the crate offers no helper:
-let mut bytes = Vec::new();
-some_reader.read_to_end(&mut bytes)?;
-let lex = Lexer::new(&bytes);
-```
-
-Token payloads borrow from the source via `Cow<[u8]>`; quoted forms with
-`\\xx` escapes are the only path that allocates.
+Crate examples live in Cargo projects under `examples/<name>/`. Each has a
+manifest, a README with run instructions, and an entry point under `src/`.
+Tests live under `tests/` or beside the implementation. The
+[documentation index](docs/README.md) points to current guides and design
+records. Add source files when they implement behavior. Record future
+implementation work in [the roadmap](ROADMAP.md) or
+[the backlog](docs/future-work.md).
 
 ## Type-Safety Doctrine (D1-D11)
 
@@ -734,6 +479,20 @@ And by `Module::int_type_n::<N>()` for the range check (`MIN_INT_BITS..=MAX_INT_
 
 ## Code Conventions
 
+- **Use types for semantic choices.** Closed sets are exhaustive enums. Use
+  named structs for fields that travel together, private fields for
+  ordinary public results, and `Option` for genuine absence. Do not use
+  `#[non_exhaustive]`, stringly typed errors, integer sentinels, or new
+  public tuple results. Use a named enum for a public behavior flag.
+  Boolean setters such as `set_dso_local(bool)` are the flag-setter
+  exception. `tests/loose_type_ratchet.rs` checks the existing patterns.
+- **Follow the porting and evidence skills.** Read
+  [porting-from-orig-cpp](.claude/skills/porting-from-orig-cpp/SKILL.md) before
+  changing upstream-derived behavior,
+  [claims-and-counts](.claude/skills/claims-and-counts/SKILL.md) before
+  publishing counts or completeness claims, and
+  [briefs-and-premises](.claude/skills/briefs-and-premises/SKILL.md) before
+  writing task briefs another agent will execute.
 - **Edition**: 2024. Use 2024-only features (e.g. `let chains` in stable form) when they help.
 - **Naming**: standard Rust (`snake_case` items, `PascalCase` types, `SCREAMING_SNAKE_CASE` consts). Drop the `LLVM` prefix from ported names — `LLVMContext` becomes `Context`, `LLVMModule` becomes `Module`. The crate name already namespaces them.
 - **Naming law: full words, no abbreviations.** Spell it out — `instruction`, not `inst`; `predecessor`, not `pred`; `metadata`, not `md` — in every new public and internal name. Upstream's abbreviated spellings are not a licence to copy them. The sanctioned suffix vocabulary is **three-tier**: the typed form carries **no suffix** (`int_add`, `int_load::<W>`); **`_dyn`** marks the `Dyn`-marker member of a typed/erased pair — the form whose result or operand marker is `IntDyn` / `FloatDyn` / `LenDyn` / `Dyn` (`int_load_dyn`, `call_dyn`); **`_erased`** marks the fully-erased third tier — `Value` operands, plus a runtime opcode or predicate where the family has one; these are the vector-capable forms (`int_binop_erased`, `fp_cmp_erased`, `select_erased`). Never abbreviate an unrelated name to `_dyn` or `_erased`, and never suffix the typed form. Internal arena indices are `*Slot` (`ValueSlot`, `TypeSlot`, `MetadataSlot`); the public tagged ids are `*Id`. Do not blur the two.
@@ -786,7 +545,7 @@ cargo +1.96.0 build                                                   # compile
 cargo +1.96.0 build --release                                         # optimized build
 cargo +1.96.0 test --workspace --all-targets --all-features           # run all tests
 cargo +1.96.0 test <name>                                             # run tests matching a name
-cargo +1.96.0 check --workspace --examples                            # type-check (fastest feedback)
+cargo +1.96.0 check --workspace --bins                                # type-check (fastest feedback)
 cargo +1.96.0 clippy --workspace --all-targets --all-features -- -D warnings
 cargo +1.96.0 fmt                                                     # format
 cargo +1.96.0 fmt -- --check                                          # CI-style format check
@@ -796,28 +555,26 @@ cargo +1.96.0 doc --workspace --no-deps --all-features                # rustdoc 
 
 The CI gate is a *subset* of that list, in this order
 (`.github/workflows/ci.yml`): `fmt -- --check`; a per-package license check
-(`cmp LICENSE <dir>/LICENSE` for all six members, so a new crate needs its own
-copy of the root `LICENSE`); `check --workspace --examples`; `clippy`; `doc`
+(`cmp LICENSE <dir>/LICENSE` for each workspace package in the workflow);
+`check --workspace --bins`; `clippy`; `doc`
 under `RUSTDOCFLAGS=-D warnings`; `test --workspace --all-targets
 --all-features`; `test --workspace --doc --all-features`; `cargo audit`. The
 two `test` steps run on a push to `master`, a pull request, the merge queue and
 the weekly schedule, and are skipped on a push to `dev` (they are most of a
 run's minutes), so a green `dev` run means the fast checks passed, not the
 suite. The plain `build` / `build --release` / `test <name>` lines above are
-local convenience, not gates. Reproduce the gate before pushing. Baseline on the pin:
-**zero failures, zero warnings, zero trybuild mismatches** — no totals given,
-because they moved on nearly every commit and were stale more often than not.
+local conveniences. Use the workflow as the check matrix before pushing.
+It also runs the strict upstream optimizer fixtures with FileCheck.
+Compare any failures against the same tests on the base commit before
+attributing them to a change.
 
 **Do not set `CARGO_INCREMENTAL=0`.** Leave the cache alone; the gates are fast
 enough without disabling it, and forcing full rebuilds on every run wastes
 wall-clock on a machine that may be running other work.
 
-`llvmkit-ir` has a **`build.rs`** — it calls `llvmkit-tablegen`, which
-expands the vendored `crates/llvmkit-tablegen/tablegen/` LLVM 22.1.4 `.td` files into
-the intrinsic tables (~2 s; measured, and cheaper than committing the ~13 MB
-expansion — see `ROADMAP.md`, "On the vendored TableGen"). There is no
-Make/CMake and there are no submodules. `orig_cpp/` is **not** built — never run
-`cmake` or `ninja` against it.
+`llvmkit-ir/build.rs` calls `llvmkit-tablegen` to generate the intrinsic
+tables from vendored LLVM 22.1.4 `.td` files. Keep `orig_cpp/` read-only and
+outside the build.
 
 ## Commits
 
@@ -828,7 +585,9 @@ Make/CMake and there are no submodules. `orig_cpp/` is **not** built — never r
 
 ## Testing & QA
 
-The workspace ships a substantial test suite — attribute-anchored `#[test]`s across `crates/*/tests/` plus per-module `#[cfg(test)]` blocks, plus doctests — all green on the pin. **No totals are written here.** A test count and a doctest count both stood here and both went stale within days; the gate prints them, `grep -rEc "^\s*#\[test\]" --include="*.rs" crates/ llvmkit/ | awk -F: '{sum+=$2} END {print sum}'` derives the first, and `cargo +1.96.0 test --release --workspace --doc --all-features` derives the second. Per-test provenance lives in `UPSTREAM.md`, whose header explains why it carries no totals either. The categories:
+The workspace has integration tests, module tests, and doctests. Per-test
+provenance lives in [UPSTREAM.md](UPSTREAM.md). Use the pinned test commands
+above for current results.
 
 **Tests are ported, not invented.** Every new opcode, predicate, or instruction lands with tests sourced from one of the upstream LLVM trees:
 

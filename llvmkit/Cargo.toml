@@ -25,3 +25,4 @@ macros = ["llvmkit-ir/macros"]
 llvmkit-support   = { workspace = true }
 llvmkit-asmparser = { workspace = true }
 llvmkit-ir        = { workspace = true, default-features = false }
+llvmkit-transforms = { workspace = true }

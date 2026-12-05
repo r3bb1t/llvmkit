@@ -21,8 +21,8 @@
 use core::fmt;
 use core::fmt::Write as _;
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use super::atomic_ordering::AtomicOrdering;
 use super::attributes::{AttrKind, AttributeStorage, AttributeStored};
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
@@ -41,13 +41,13 @@ use super::global_value::Linkage;
 use super::global_variable::GlobalVariable;
 use super::inline_asm::{AsmDialect, InlineAsmData};
 use super::instr_types::{
-    AllocaInstData, AtomicCmpXchgInstData, AtomicRmwInstData, CallBrInstData, CallInstData,
-    CatchReturnInstData, CatchSwitchInstData, CleanupReturnInstData, ExtractElementInstData,
-    ExtractValueInstData, FcmpInstData, FenceInstData, FnegInstData, FreezeInstData, GepInstData,
-    IndirectBrInstData, InsertElementInstData, InsertValueInstData, InvokeInstData,
-    LandingPadClauseKind, LandingPadInstData, LoadInstData, OperandBundleData, OperandBundleTag,
-    ResumeInstData, SelectInstData, ShuffleMaskElem, ShuffleVectorInstData, StoreInstData,
-    SwitchInstData, TailCallKind, VaArgInstData,
+    AllocaInstData, AtomicCmpXchgInstData, AtomicRmwInstData, CallAttributeData, CallBrInstData,
+    CallInstData, CatchReturnInstData, CatchSwitchInstData, CleanupReturnInstData,
+    ExtractElementInstData, ExtractValueInstData, FcmpInstData, FenceInstData, FnegInstData,
+    FreezeInstData, GepInstData, IndirectBrInstData, InsertElementInstData, InsertValueInstData,
+    InvokeInstData, LandingPadClauseKind, LandingPadInstData, LoadInstData, OperandBundleData,
+    OperandBundleTag, ResumeInstData, SelectInstData, ShuffleMaskElem, ShuffleVectorInstData,
+    StoreInstData, SwitchInstData, TailCallKind, VaArgInstData,
 };
 use super::instr_types::{
     BinaryOpData, BranchInstData, BranchKind, CastOpData, CastOpcode, CmpInstData, PhiData,
@@ -71,7 +71,9 @@ use super::module_summary_index::{
 use super::sync_scope::SyncScope;
 use super::r#type::{StructBody, Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
+use super::value_id::{BlockId, ValueId};
 use super::{ApInt, AttrIndex, Signedness};
+use crate::support::atomic_ordering::AtomicOrdering;
 
 /// What `AsmWriter.cpp` prints where a value has no slot: `Out << "<badref>"`.
 ///
@@ -95,6 +97,7 @@ pub(super) struct SlotTracker {
     local: HashMap<ValueSlot, u32>,
     /// Basic-block slots: unnamed blocks get `; <label>:N`.
     blocks: HashMap<ValueSlot, u32>,
+    attribute_groups: Option<Rc<AttributeGroupSlots>>,
 }
 
 impl SlotTracker {
@@ -104,6 +107,7 @@ impl SlotTracker {
         Self {
             local: HashMap::new(),
             blocks: HashMap::new(),
+            attribute_groups: None,
         }
     }
 
@@ -137,7 +141,11 @@ impl SlotTracker {
             }
         }
 
-        Self { local, blocks }
+        Self {
+            local,
+            blocks,
+            attribute_groups: None,
+        }
     }
 
     pub(super) fn local(&self, id: ValueSlot) -> Option<u32> {
@@ -146,6 +154,98 @@ impl SlotTracker {
 
     pub(super) fn block(&self, id: ValueSlot) -> Option<u32> {
         self.blocks.get(&id).copied()
+    }
+}
+
+/// Attribute-set numbering from SlotTracker::processModule and
+/// SlotTracker::processFunction (AsmWriter.cpp). The function pass over the
+/// module precedes the call-site pass, including calls in the first function.
+#[derive(Default)]
+struct AttributeGroupSlots {
+    sites: HashMap<ValueSlot, usize>,
+    groups: Vec<Vec<AttributeStored>>,
+    function_alignments: HashMap<ValueSlot, u64>,
+}
+
+#[derive(Clone, Copy)]
+enum AttributeGroupScope {
+    Module,
+    Function(ValueSlot),
+}
+
+impl AttributeGroupSlots {
+    fn new(module: &ModuleCore, scope: AttributeGroupScope) -> Self {
+        let mut slots = Self::default();
+        let mut by_set = HashMap::new();
+        for function in module.iter_functions::<DynBrand>() {
+            let site = function.as_erased().slot_trusting_same_module();
+            let mut attributes = function.data().attributes.borrow().clone();
+            module.merge_attribute_groups(&mut attributes, &function.function_attr_groups());
+            // LLParser::validateEndOfModule moves a function's alignment
+            // out of its merged attributes. The stored group remains
+            // available to the parser's SlotMapping.
+            if let Some(alignment) = attributes.int_value(AttrIndex::Function, AttrKind::Alignment)
+            {
+                slots.function_alignments.insert(site, alignment);
+                attributes.remove(AttrIndex::Function, AttrKind::Alignment);
+            }
+            slots.insert(&mut by_set, site, &attributes);
+        }
+        for function in module.iter_functions::<DynBrand>() {
+            if let AttributeGroupScope::Function(site) = scope
+                && function.as_erased().slot_trusting_same_module() != site
+            {
+                continue;
+            }
+            for block in function.basic_blocks() {
+                for instruction in block.instructions() {
+                    let attributes = match inst_kind_data(&instruction) {
+                        InstructionKindData::Call(call) => call.attrs.get(),
+                        InstructionKindData::Invoke(invoke) => invoke.attrs.get(),
+                        InstructionKindData::CallBr(call) => call.attrs.get(),
+                        _ => continue,
+                    };
+                    let attributes = module.context().call_attributes(attributes);
+                    let merged;
+                    let function_attributes = if attributes.function_attr_groups_slice().is_empty()
+                    {
+                        attributes.function_attrs()
+                    } else {
+                        merged = attributes.resolving_groups(module);
+                        merged.function_attrs()
+                    };
+                    slots.insert(
+                        &mut by_set,
+                        instruction.to_erased().slot_trusting_same_module(),
+                        function_attributes,
+                    );
+                }
+            }
+        }
+        slots
+    }
+
+    fn insert(
+        &mut self,
+        by_set: &mut HashMap<Vec<AttributeStored>, usize>,
+        site: ValueSlot,
+        attributes: &AttributeStorage,
+    ) {
+        let Some(set) = attributes
+            .get(AttrIndex::Function)
+            .filter(|set| !set.is_empty())
+        else {
+            return;
+        };
+        let number = if let Some(&number) = by_set.get(set) {
+            number
+        } else {
+            let number = self.groups.len();
+            by_set.insert(set.to_vec(), number);
+            self.groups.push(set.to_vec());
+            number
+        };
+        self.sites.insert(site, number);
     }
 }
 
@@ -174,7 +274,7 @@ pub(super) fn slot_label<B: ModuleBrand, C: Capability>(
 /// [`slot_label`] for a *block* reached without its owning function in hand.
 ///
 /// The diagnostics that need this — the phi edge-add paths and
-/// [`crate::phi_check::render_phi_violation`] — hold only the block's arena
+/// [`crate::phi_check::describe_phi_violation`] — hold only the block's arena
 /// slot, so the owning function is recovered from the block itself. A block
 /// with no parent has no `SlotTracker` to ask and gets upstream's `<badref>`,
 /// the same answer `slot_label` gives a value its function cannot number.
@@ -2428,10 +2528,7 @@ fn fmt_call(
         }
     }
     f.write_str(")")?;
-    fmt_attribute_set(f, attrs.function_attrs(), AttrIndex::Function, true, module)?;
-    for group in attrs.function_attr_groups_slice() {
-        write!(f, " #{group}")?;
-    }
+    fmt_call_attributes(f, attrs, inst, slots)?;
     fmt_operand_bundles(f, &c.operand_bundles, module.core_ref(), slots)
 }
 
@@ -2563,6 +2660,7 @@ pub(crate) fn operand_bundle_tag_name(tag: &OperandBundleTag) -> &str {
         OperandBundleTag::ConvergenceCtrl => "convergencectrl",
         OperandBundleTag::Align => "align",
         OperandBundleTag::DeactivationSymbol => "deactivation-symbol",
+        OperandBundleTag::Ignore => "ignore",
         OperandBundleTag::Custom(name) => name.as_str(),
     }
 }
@@ -2860,10 +2958,7 @@ fn fmt_invoke(
         fmt_operand_ref(f, av, Some(slots))?;
     }
     f.write_str(")")?;
-    fmt_attribute_set(f, attrs.function_attrs(), AttrIndex::Function, true, module)?;
-    for group in attrs.function_attr_groups_slice() {
-        write!(f, " #{group}")?;
-    }
+    fmt_call_attributes(f, attrs, inst, slots)?;
     fmt_operand_bundles(f, &d.operand_bundles, module.core_ref(), slots)?;
     f.write_str("\n          to ")?;
     let nd = module.context().value_data(d.normal_dest.get());
@@ -2935,10 +3030,7 @@ fn fmt_callbr(
         fmt_operand_ref(f, av, Some(slots))?;
     }
     f.write_str(")")?;
-    fmt_attribute_set(f, attrs.function_attrs(), AttrIndex::Function, true, module)?;
-    for group in attrs.function_attr_groups_slice() {
-        write!(f, " #{group}")?;
-    }
+    fmt_call_attributes(f, attrs, inst, slots)?;
     fmt_operand_bundles(f, &d.operand_bundles, module.core_ref(), slots)?;
     f.write_str("\n          to ")?;
     let dd = module.context().value_data(d.default_dest.get());
@@ -3104,6 +3196,32 @@ fn fmt_br(
 /// insertion order. Returns `Ok(true)` if at least one attribute was
 /// printed (so callers can decide whether to add a separator before
 /// the next token), `Ok(false)` if the set was empty.
+fn fmt_call_attributes(
+    f: &mut fmt::Formatter<'_>,
+    attributes: &CallAttributeData,
+    instruction: &InstructionView<'_, impl ModuleBrand, impl Capability>,
+    slots: &SlotTracker,
+) -> fmt::Result {
+    if let Some(groups) = &slots.attribute_groups {
+        let site = instruction.to_erased().slot_trusting_same_module();
+        if let Some(number) = groups.sites.get(&site) {
+            write!(f, " #{number}")?;
+        }
+    } else {
+        fmt_attribute_set(
+            f,
+            attributes.function_attrs(),
+            AttrIndex::Function,
+            true,
+            instruction.module(),
+        )?;
+        for group in attributes.function_attr_groups_slice() {
+            write!(f, " #{group}")?;
+        }
+    }
+    Ok(())
+}
+
 fn fmt_attribute_set<'ctx, B: ModuleBrand + 'ctx>(
     f: &mut fmt::Formatter<'_>,
     storage: &AttributeStorage,
@@ -3347,6 +3465,42 @@ pub(super) fn fmt_basic_block<S: BlockTerminationState>(
     slots: &SlotTracker,
     is_entry_block: bool,
 ) -> fmt::Result {
+    fmt_basic_block_annotated(f, bb, slots, is_entry_block, &())
+}
+
+/// The assembly annotation hooks used by the MemorySSA printer.
+pub(super) trait AssemblyAnnotations<B: ModuleBrand> {
+    fn block(
+        &self,
+        output: &mut fmt::Formatter<'_>,
+        block: BlockId<Dyn, B>,
+        slots: &SlotTracker,
+    ) -> fmt::Result;
+    fn instruction(&self, output: &mut fmt::Formatter<'_>, instruction: ValueId<B>) -> fmt::Result;
+}
+
+impl<B: ModuleBrand> AssemblyAnnotations<B> for () {
+    fn block(
+        &self,
+        _: &mut fmt::Formatter<'_>,
+        _: BlockId<Dyn, B>,
+        _: &SlotTracker,
+    ) -> fmt::Result {
+        Ok(())
+    }
+
+    fn instruction(&self, _: &mut fmt::Formatter<'_>, _: ValueId<B>) -> fmt::Result {
+        Ok(())
+    }
+}
+
+fn fmt_basic_block_annotated<S: BlockTerminationState, B: ModuleBrand>(
+    f: &mut fmt::Formatter<'_>,
+    bb: BasicBlock<'_, Dyn, S, B, BlockParamsDyn, impl Capability>,
+    slots: &SlotTracker,
+    is_entry_block: bool,
+    annotations: &impl AssemblyAnnotations<B>,
+) -> fmt::Result {
     // `if (BB->hasName()) { Out << "\n"; printLLVMName(Out, BB->getName(),
     //  LabelPrefix); Out << ':'; } else if (!IsEntryBlock) { Out << "\n";
     //  int Slot = Machine.getLocalSlot(BB); if (Slot != -1) Out << Slot << ":";
@@ -3406,6 +3560,7 @@ pub(super) fn fmt_basic_block<S: BlockTerminationState>(
 
     // `Out << "\n";` — shared by every branch above.
     f.write_str("\n")?;
+    annotations.block(f, bb.id(), slots)?;
     let module_view = bb.module();
     let md = module_view.metadata_store();
     let md_slots = metadata_slot_map(md.nodes());
@@ -3414,6 +3569,7 @@ pub(super) fn fmt_basic_block<S: BlockTerminationState>(
             fmt_debug_record(f, record, module_view.core_ref(), &md, &md_slots, slots)?;
             f.write_str("\n")?;
         }
+        annotations.instruction(f, inst.to_erased().id())?;
         fmt_instruction(f, &inst, slots)?;
         f.write_str("\n")?;
     }
@@ -3424,7 +3580,19 @@ pub(super) fn fmt_function<B: ModuleBrand, C: Capability>(
     f: &mut fmt::Formatter<'_>,
     func: FunctionValue<'_, Dyn, B, C>,
 ) -> fmt::Result {
-    fmt_function_with_use_lists(f, func, None)
+    fmt_annotated_function(f, func, &())
+}
+
+pub(super) fn fmt_annotated_function<B: ModuleBrand>(
+    output: &mut fmt::Formatter<'_>,
+    function: FunctionValue<'_, Dyn, B, impl Capability>,
+    annotations: &impl AssemblyAnnotations<B>,
+) -> fmt::Result {
+    let groups = AttributeGroupSlots::new(
+        function.module().core_ref(),
+        AttributeGroupScope::Function(function.as_erased().slot_trusting_same_module()),
+    );
+    fmt_function_with_use_lists(output, function, None, Rc::new(groups), annotations)
 }
 
 /// `AssemblyWriter::printFunction`. `use_lists` carries the directives
@@ -3434,8 +3602,28 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     f: &mut fmt::Formatter<'_>,
     func: FunctionValue<'_, Dyn, B, C>,
     use_lists: Option<&Vec<UseListOrderDirective>>,
+    attribute_groups: Rc<AttributeGroupSlots>,
+    annotations: &impl AssemblyAnnotations<B>,
 ) -> fmt::Result {
-    let slots = SlotTracker::for_function(func);
+    let mut slots = SlotTracker::for_function(func);
+    let function_slot = func.as_erased().slot_trusting_same_module();
+    slots.attribute_groups = Some(Rc::clone(&attribute_groups));
+    let function_group = attribute_groups.sites.get(&function_slot);
+    if let Some(&number) = function_group {
+        let set = &attribute_groups.groups[number];
+        let mut attributes = set
+            .iter()
+            .filter(|attribute| !matches!(attribute, AttributeStored::String { .. }))
+            .peekable();
+        if attributes.peek().is_some() {
+            f.write_str("; Function Attrs:")?;
+            for attribute in attributes {
+                f.write_str(" ")?;
+                fmt_attribute_stored(f, attribute, func.module())?;
+            }
+            f.write_str("\n")?;
+        }
+    }
     let sig = func.signature();
     let linkage = func.linkage();
     let attrs = func.data().attributes.borrow();
@@ -3541,10 +3729,9 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     // space instead. llvmkit has no `!Mod` case: a function always has one.
     let force_address_space = func.module().data_layout().program_addr_space() != 0;
     print_address_space(f, func.address_space(), " ", "", force_address_space)?;
-    for group in func.function_attr_groups() {
-        write!(f, " #{group}")?;
+    if let Some(number) = function_group {
+        write!(f, " #{number}")?;
     }
-    fmt_attribute_set(f, &attrs, AttrIndex::Function, true, func.module())?;
     if let Some(section) = func.section() {
         f.write_str(" section \"")?;
         print_escaped_string(f, section.as_bytes())?;
@@ -3565,8 +3752,13 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
             f.write_str(")")?;
         }
     }
-    if let Some(a) = func.align().align() {
-        write!(f, " align {}", a.value())?;
+    let alignment = attribute_groups
+        .function_alignments
+        .get(&function_slot)
+        .copied()
+        .or_else(|| func.align().align().map(|alignment| alignment.value()));
+    if let Some(alignment) = alignment {
+        write!(f, " align {alignment}")?;
     }
     if let Some(gc) = func.gc() {
         f.write_str(" gc \"")?;
@@ -3616,7 +3808,7 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     f.write_str(" {")?;
     let mut is_entry_block = true;
     for bb in func.basic_blocks() {
-        fmt_basic_block(f, bb, &slots, is_entry_block)?;
+        fmt_basic_block_annotated(f, bb, &slots, is_entry_block, annotations)?;
         is_entry_block = false;
     }
     fmt_use_lists(f, func.module().core_ref(), use_lists, Some(&slots))?;
@@ -3661,6 +3853,7 @@ pub(super) fn fmt_module_with_options(
     preserve_use_list_order: bool,
 ) -> fmt::Result {
     let use_lists = preserve_use_list_order.then(|| predict_use_list_order(m));
+    let attribute_groups = Rc::new(AttributeGroupSlots::new(m, AttributeGroupScope::Module));
     // `if (!M->getModuleIdentifier().empty() &&
     //      M->getModuleIdentifier().find('\n') == std::string::npos)`, whose
     // own comment explains the second half: "Don't print the ID if it will
@@ -3836,6 +4029,8 @@ pub(super) fn fmt_module_with_options(
             use_lists
                 .as_ref()
                 .and_then(|lists| lists.get(&Some(func.as_erased().slot_trusting_same_module()))),
+            Rc::clone(&attribute_groups),
+            &(),
         )?;
     }
     // Module-level use-lists sit between the functions and the attribute
@@ -3846,39 +4041,20 @@ pub(super) fn fmt_module_with_options(
         use_lists.as_ref().and_then(|lists| lists.get(&None)),
         None,
     )?;
-    {
-        let mut groups = m.attribute_groups();
-        groups.sort_by_key(|(slot, _)| *slot);
-        if !groups.is_empty() {
-            f.write_str("\n")?;
-            for (slot, storage) in groups {
-                write!(f, "attributes #{slot} = {{")?;
-                if let Some(attrs) = storage.get(AttrIndex::Function)
-                    && !attrs.is_empty()
-                {
-                    f.write_str(" ")?;
-                    for (i, attr) in attrs.iter().enumerate() {
-                        if i != 0 {
-                            f.write_str(" ")?;
-                        }
-                        // Not `Display`: `preallocated(T)` is a type attribute
-                        // that `Attributes.td` also declares `FnAttr`, so an
-                        // attribute group can hold one, and printing a type
-                        // needs the module.
-                        //
-                        // `writeAllAttributeGroups` asks for the `InAttrGrp`
-                        // spelling, which is `align=8` and not `align 8`.
-                        fmt_attribute_stored_in(
-                            f,
-                            attr,
-                            ModuleView::<DynBrand>::new(m),
-                            AttrPrintContext::AttributeGroup,
-                        )?;
-                    }
-                    f.write_str(" ")?;
-                }
-                f.write_str("}\n")?;
+    if !attribute_groups.groups.is_empty() {
+        f.write_str("\n")?;
+        for (number, set) in attribute_groups.groups.iter().enumerate() {
+            write!(f, "attributes #{number} = {{")?;
+            for attribute in set {
+                f.write_str(" ")?;
+                fmt_attribute_stored_in(
+                    f,
+                    attribute,
+                    ModuleView::<DynBrand>::new(m),
+                    AttrPrintContext::AttributeGroup,
+                )?;
             }
+            f.write_str(" }\n")?;
         }
     }
 

@@ -6,7 +6,7 @@ use std::any::type_name;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use llvmkit_ir::analysis::{
+use llvmkit_ir::pass_manager::analysis_manager::{
     AnalysisKeyId, AnalysisSetKeyId, FunctionAnalysisInvalidator,
     FunctionAnalysisManagerModuleProxy, ModuleAnalysisInvalidator,
 };
@@ -143,6 +143,303 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B>
     }
 }
 
+/// A function analysis whose result keeps the default `invalidate` hook,
+/// which asks to be dropped whenever it is consulted.
+#[derive(Clone, Copy)]
+struct AlwaysStaleFunctionAnalysis;
+
+#[derive(Debug)]
+struct AlwaysStaleFunctionResult;
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for AlwaysStaleFunctionAnalysis {
+    type Result = AlwaysStaleFunctionResult;
+
+    fn run<'v>(
+        &self,
+        _function: FunctionView<'v, B>,
+        _am: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(AlwaysStaleFunctionResult)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for AlwaysStaleFunctionResult {
+    fn invalidate<'v>(
+        &mut self,
+        _function: FunctionView<'v, B>,
+        _pa: &PreservedAnalyses,
+        _inv: &mut FunctionAnalysisInvalidator<'_, 'ctx, B>,
+    ) -> IrResult<bool>
+    where
+        'ctx: 'v,
+    {
+        Ok(true)
+    }
+}
+
+/// The module-level twin of [`AlwaysStaleFunctionAnalysis`].
+#[derive(Clone, Copy)]
+struct AlwaysStaleModuleAnalysis;
+
+#[derive(Debug)]
+struct AlwaysStaleModuleResult;
+
+impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for AlwaysStaleModuleAnalysis {
+    type Result = AlwaysStaleModuleResult;
+
+    fn run<'v>(
+        &self,
+        _module: ModuleView<'v, B>,
+        _am: &mut ModuleAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(AlwaysStaleModuleResult)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisResult<'ctx, B> for AlwaysStaleModuleResult {
+    fn invalidate<'v>(
+        &mut self,
+        _module: ModuleView<'v, B>,
+        _pa: &PreservedAnalyses,
+        _inv: &mut ModuleAnalysisInvalidator<'_, 'ctx, B>,
+    ) -> IrResult<bool>
+    where
+        'ctx: 'v,
+    {
+        Ok(true)
+    }
+}
+
+/// A function analysis whose result keeps the default `invalidate` hook.
+#[derive(Clone, Copy)]
+struct DefaultHookFunctionAnalysis;
+
+#[derive(Debug)]
+struct DefaultHookFunctionResult;
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DefaultHookFunctionAnalysis {
+    type Result = DefaultHookFunctionResult;
+
+    fn run<'v>(
+        &self,
+        _function: FunctionView<'v, B>,
+        _am: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(DefaultHookFunctionResult)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for DefaultHookFunctionResult {}
+
+/// The module-level twin of [`DefaultHookFunctionAnalysis`].
+#[derive(Clone, Copy)]
+struct DefaultHookModuleAnalysis;
+
+#[derive(Debug)]
+struct DefaultHookModuleResult;
+
+impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for DefaultHookModuleAnalysis {
+    type Result = DefaultHookModuleResult;
+
+    fn run<'v>(
+        &self,
+        _module: ModuleView<'v, B>,
+        _am: &mut ModuleAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(DefaultHookModuleResult)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisResult<'ctx, B> for DefaultHookModuleResult {}
+
+/// A function analysis whose result depends on `D`'s: its hook answers
+/// whatever the invalidator says of `D`.
+struct DependsOn<D> {
+    _dependency: core::marker::PhantomData<fn() -> D>,
+}
+
+impl<D> Clone for DependsOn<D> {
+    fn clone(&self) -> Self {
+        Self::new()
+    }
+}
+
+impl<D> DependsOn<D> {
+    fn new() -> Self {
+        Self {
+            _dependency: core::marker::PhantomData,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct DependsOnResult<D> {
+    _dependency: core::marker::PhantomData<fn() -> D>,
+}
+
+impl<'ctx, B, D> FunctionAnalysis<'ctx, B> for DependsOn<D>
+where
+    B: ModuleBrand + 'ctx,
+    D: FunctionAnalysis<'ctx, B>,
+{
+    type Result = DependsOnResult<D>;
+
+    fn run<'v>(
+        &self,
+        _function: FunctionView<'v, B>,
+        _am: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(DependsOnResult {
+            _dependency: core::marker::PhantomData,
+        })
+    }
+}
+
+impl<'ctx, B, D> FunctionAnalysisResult<'ctx, B> for DependsOnResult<D>
+where
+    B: ModuleBrand + 'ctx,
+    D: FunctionAnalysis<'ctx, B>,
+{
+    fn invalidate<'v>(
+        &mut self,
+        _function: FunctionView<'v, B>,
+        _pa: &PreservedAnalyses,
+        inv: &mut FunctionAnalysisInvalidator<'_, 'ctx, B>,
+    ) -> IrResult<bool>
+    where
+        'ctx: 'v,
+    {
+        inv.invalidate::<D>()
+    }
+}
+
+/// A function analysis whose result counts how often its hook is asked.
+#[derive(Clone)]
+struct CountedHookAnalysis {
+    hooks: Rc<Cell<u32>>,
+}
+
+#[derive(Debug)]
+struct CountedHookResult {
+    hooks: Rc<Cell<u32>>,
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CountedHookAnalysis {
+    type Result = CountedHookResult;
+
+    fn run<'v>(
+        &self,
+        _function: FunctionView<'v, B>,
+        _am: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(CountedHookResult {
+            hooks: Rc::clone(&self.hooks),
+        })
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for CountedHookResult {
+    fn invalidate<'v>(
+        &mut self,
+        _function: FunctionView<'v, B>,
+        _pa: &PreservedAnalyses,
+        inv: &mut FunctionAnalysisInvalidator<'_, 'ctx, B>,
+    ) -> IrResult<bool>
+    where
+        'ctx: 'v,
+    {
+        self.hooks.set(self.hooks.get() + 1);
+        Ok(!inv.consulted_result_preserved())
+    }
+}
+
+/// One half of a dependency cycle: its result asks [`CycleB`]'s.
+#[derive(Clone, Copy)]
+struct CycleA;
+/// The other half: its result asks [`CycleA`]'s.
+#[derive(Clone, Copy)]
+struct CycleB;
+#[derive(Debug)]
+struct CycleAResult;
+#[derive(Debug)]
+struct CycleBResult;
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CycleA {
+    type Result = CycleAResult;
+
+    fn run<'v>(
+        &self,
+        _function: FunctionView<'v, B>,
+        _am: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(CycleAResult)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CycleB {
+    type Result = CycleBResult;
+
+    fn run<'v>(
+        &self,
+        _function: FunctionView<'v, B>,
+        _am: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<Self::Result>
+    where
+        'ctx: 'v,
+    {
+        Ok(CycleBResult)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for CycleAResult {
+    fn invalidate<'v>(
+        &mut self,
+        _function: FunctionView<'v, B>,
+        _pa: &PreservedAnalyses,
+        inv: &mut FunctionAnalysisInvalidator<'_, 'ctx, B>,
+    ) -> IrResult<bool>
+    where
+        'ctx: 'v,
+    {
+        inv.invalidate::<CycleB>()
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for CycleBResult {
+    fn invalidate<'v>(
+        &mut self,
+        _function: FunctionView<'v, B>,
+        _pa: &PreservedAnalyses,
+        inv: &mut FunctionAnalysisInvalidator<'_, 'ctx, B>,
+    ) -> IrResult<bool>
+    where
+        'ctx: 'v,
+    {
+        inv.invalidate::<CycleA>()
+    }
+}
+
 /// The shared fixture is a helper, not a `#[test]` body: the harness runs
 /// tests in parallel, so a `module_new!` brand minted here would be claimed by
 /// several threads at once. [`DynBrand`] is registry-exempt and admits any
@@ -151,27 +448,29 @@ fn with_sample_module<R, F>(run: F) -> Result<R, IrError>
 where
     F: FnOnce(Module<DynBrand, Unverified>) -> Result<R, IrError>,
 {
-    let module = Module::dynamic("analysis");
-    let f = module
+    let mut module = Module::dynamic("analysis");
+    let mut key = module.layout_token();
+    let m = key.module();
+    let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
-    let g = module
+    let g = m
         .add_typed_function::<(), (), _>("g", Linkage::External)?
         .as_function();
-    let h = module
+    let h = m
         .add_typed_function::<(), (), _>("h", Linkage::External)?
         .as_function();
 
-    let entry = module.view(f).append_basic_block(&module, "entry");
-    let b = IrBuilder::new_for::<()>(&module).position_at_end(entry);
+    let entry = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::new_for::<()>(&mut key).try_position_at_end(entry)?;
     b.call_dyn(g, Vec::<Value<'_, _>>::new(), "")?;
     b.call_dyn(h, Vec::<Value<'_, _>>::new(), "")?;
     b.ret_void();
 
     for function in [g, h] {
-        let entry = module.view(function).append_basic_block(&module, "entry");
-        IrBuilder::new_for::<()>(&module)
-            .position_at_end(entry)
+        let entry = m.view(function).append_basic_block(m, "entry");
+        IrBuilder::new_for::<()>(&mut key)
+            .try_position_at_end(entry)?
             .ret_void();
     }
     run(module)
@@ -540,6 +839,235 @@ fn function_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
         assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_none());
         assert_eq!(fam.result::<CountFunctionAnalysis, _>(f)?.instructions, 3);
         assert_eq!(runs.get(), 2);
+        Ok(())
+    })
+}
+
+/// When a report preserves every analysis of the unit, invalidation consults
+/// no result: a result whose hook always asks to be dropped survives a report
+/// that preserves the whole set, and is dropped by `none()`.
+///
+/// **No upstream test isolates it.** It pins the first statement of
+/// `AnalysisManager::invalidate` (`llvm/include/llvm/IR/PassManagerImpl.h`),
+/// `if (PA.allAnalysesInSetPreserved<AllAnalysesOn<IRUnitT>>()) return;`, for
+/// the function and the module manager.
+#[test]
+fn invalidation_returns_early_when_the_whole_set_is_preserved() -> Result<(), IrError> {
+    with_sample_module(|m| {
+        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let mut fam = FunctionAnalysisManager::new();
+        fam.register_pass(AlwaysStaleFunctionAnalysis);
+        fam.result::<AlwaysStaleFunctionAnalysis, _>(f)?;
+        let mut whole_function_set = PreservedAnalyses::none();
+        whole_function_set.preserve_set::<AllAnalysesOnFunction>();
+        fam.invalidate(f, &PreservedAnalyses::all())?;
+        fam.invalidate(f, &whole_function_set)?;
+        assert!(
+            fam.cached_result::<AlwaysStaleFunctionAnalysis, _>(f)
+                .is_some()
+        );
+        fam.invalidate(f, &PreservedAnalyses::none())?;
+        assert!(
+            fam.cached_result::<AlwaysStaleFunctionAnalysis, _>(f)
+                .is_none()
+        );
+
+        let mut mam = ModuleAnalysisManager::new();
+        mam.register_pass(AlwaysStaleModuleAnalysis);
+        let verified = m.verify()?;
+        mam.result::<AlwaysStaleModuleAnalysis>(&verified)?;
+        let mut whole_module_set = PreservedAnalyses::none();
+        whole_module_set.preserve_set::<AllAnalysesOnModule>();
+        mam.invalidate(verified.as_view(), &PreservedAnalyses::all())?;
+        mam.invalidate(verified.as_view(), &whole_module_set)?;
+        assert!(
+            mam.cached_result::<AlwaysStaleModuleAnalysis, _>(verified.as_view())
+                .is_some()
+        );
+        mam.invalidate(verified.as_view(), &PreservedAnalyses::none())?;
+        assert!(
+            mam.cached_result::<AlwaysStaleModuleAnalysis, _>(verified.as_view())
+                .is_none()
+        );
+        Ok(())
+    })
+}
+
+/// A result that keeps the default `invalidate` hook survives a report that
+/// preserves its analysis by name, or through the unit's whole set while
+/// another analysis is abandoned (so the manager does not return early). It
+/// is dropped when its own analysis is abandoned under the preserved set,
+/// and by a report that preserves neither.
+///
+/// **No upstream test isolates it.** It pins the default hook,
+/// `AnalysisResultModel::invalidate`
+/// (`llvm/include/llvm/IR/PassManagerInternal.h`):
+/// `!PAC.preserved() && !PAC.preservedSet<AllAnalysesOn<IRUnitT>>()`.
+#[test]
+fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<(), IrError> {
+    with_sample_module(|m| {
+        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let mut fam = FunctionAnalysisManager::new();
+        fam.register_pass(DefaultHookFunctionAnalysis);
+        fam.result::<DefaultHookFunctionAnalysis, _>(f)?;
+        let mut by_name = PreservedAnalyses::none();
+        by_name.preserve::<DefaultHookFunctionAnalysis>();
+        fam.invalidate(f, &by_name)?;
+        let mut by_set = PreservedAnalyses::none();
+        by_set.preserve_set::<AllAnalysesOnFunction>();
+        by_set.abandon::<CountFunctionAnalysis>();
+        fam.invalidate(f, &by_set)?;
+        assert!(
+            fam.cached_result::<DefaultHookFunctionAnalysis, _>(f)
+                .is_some()
+        );
+        // Abandoning the analysis itself overrides the preserved set.
+        let mut abandoned = PreservedAnalyses::none();
+        abandoned.preserve_set::<AllAnalysesOnFunction>();
+        abandoned.abandon::<DefaultHookFunctionAnalysis>();
+        fam.invalidate(f, &abandoned)?;
+        assert!(
+            fam.cached_result::<DefaultHookFunctionAnalysis, _>(f)
+                .is_none()
+        );
+        fam.result::<DefaultHookFunctionAnalysis, _>(f)?;
+        let mut other = PreservedAnalyses::none();
+        other.preserve::<CountFunctionAnalysis>();
+        fam.invalidate(f, &other)?;
+        assert!(
+            fam.cached_result::<DefaultHookFunctionAnalysis, _>(f)
+                .is_none()
+        );
+
+        let verified = m.verify()?;
+        let mut mam = ModuleAnalysisManager::new();
+        mam.register_pass(DefaultHookModuleAnalysis);
+        mam.result::<DefaultHookModuleAnalysis>(&verified)?;
+        let mut by_name = PreservedAnalyses::none();
+        by_name.preserve::<DefaultHookModuleAnalysis>();
+        mam.invalidate(verified.as_view(), &by_name)?;
+        let mut by_set = PreservedAnalyses::none();
+        by_set.preserve_set::<AllAnalysesOnModule>();
+        by_set.abandon::<CountModuleAnalysis>();
+        mam.invalidate(verified.as_view(), &by_set)?;
+        assert!(
+            mam.cached_result::<DefaultHookModuleAnalysis, _>(verified.as_view())
+                .is_some()
+        );
+        let mut abandoned = PreservedAnalyses::none();
+        abandoned.preserve_set::<AllAnalysesOnModule>();
+        abandoned.abandon::<DefaultHookModuleAnalysis>();
+        mam.invalidate(verified.as_view(), &abandoned)?;
+        assert!(
+            mam.cached_result::<DefaultHookModuleAnalysis, _>(verified.as_view())
+                .is_none()
+        );
+        mam.result::<DefaultHookModuleAnalysis>(&verified)?;
+        let mut other = PreservedAnalyses::none();
+        other.preserve::<CountModuleAnalysis>();
+        mam.invalidate(verified.as_view(), &other)?;
+        assert!(
+            mam.cached_result::<DefaultHookModuleAnalysis, _>(verified.as_view())
+                .is_none()
+        );
+        Ok(())
+    })
+}
+
+/// A result that asks the invalidator about its dependency gets the
+/// dependency's own hook's answer: under a report that preserves only
+/// `CfgAnalyses`, the dominator tree's hook keeps the tree, so a result
+/// depending on it is kept too.
+///
+/// **No upstream test isolates it.** It pins `Invalidator::invalidateImpl`
+/// (`llvm/include/llvm/IR/PassManager.h`), which answers with
+/// `Result.invalidate(IR, PA, *this)` of the dependency's cached result,
+/// not with the report's checker alone.
+#[test]
+fn a_dependency_is_asked_through_its_own_hook() -> Result<(), IrError> {
+    with_sample_module(|m| {
+        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let mut fam = FunctionAnalysisManager::new();
+        fam.register_pass(DominatorTreeAnalysis);
+        fam.register_pass(DependsOn::<DominatorTreeAnalysis>::new());
+        fam.result::<DominatorTreeAnalysis, _>(f)?;
+        fam.result::<DependsOn<DominatorTreeAnalysis>, _>(f)?;
+        let mut cfg_only = PreservedAnalyses::none();
+        cfg_only.preserve_set::<CfgAnalyses>();
+        fam.invalidate(f, &cfg_only)?;
+        assert!(
+            fam.cached_result::<DominatorTreeAnalysis, _>(f).is_some(),
+            "the tree's hook keeps it under CfgAnalyses"
+        );
+        assert!(
+            fam.cached_result::<DependsOn<DominatorTreeAnalysis>, _>(f)
+                .is_some(),
+            "a result depending on a kept tree is kept"
+        );
+        fam.invalidate(f, &PreservedAnalyses::none())?;
+        assert!(
+            fam.cached_result::<DependsOn<DominatorTreeAnalysis>, _>(f)
+                .is_none()
+        );
+        Ok(())
+    })
+}
+
+/// One invalidation asks each result's hook once: a result asked by a
+/// dependent and again for itself answers from the run's memo.
+///
+/// **No upstream test isolates it.** It pins `Invalidator::invalidateImpl`'s
+/// `IsResultInvalidated` lookup and the manager loop's skip of an already
+/// decided result (`llvm/include/llvm/IR/PassManagerImpl.h`,
+/// `AnalysisManager::invalidate`).
+#[test]
+fn each_hook_is_asked_once_per_invalidation() -> Result<(), IrError> {
+    with_sample_module(|m| {
+        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let hooks = Rc::new(Cell::new(0));
+        let mut fam = FunctionAnalysisManager::new();
+        fam.register_pass(CountedHookAnalysis {
+            hooks: Rc::clone(&hooks),
+        });
+        fam.register_pass(DependsOn::<CountedHookAnalysis>::new());
+        fam.result::<CountedHookAnalysis, _>(f)?;
+        fam.result::<DependsOn<CountedHookAnalysis>, _>(f)?;
+        fam.invalidate(f, &PreservedAnalyses::none())?;
+        assert_eq!(hooks.get(), 1);
+        assert!(fam.cached_result::<CountedHookAnalysis, _>(f).is_none());
+        assert!(
+            fam.cached_result::<DependsOn<CountedHookAnalysis>, _>(f)
+                .is_none()
+        );
+        Ok(())
+    })
+}
+
+/// Results whose hooks ask for each other are refused as a cycle, where
+/// upstream asserts.
+///
+/// **No upstream test isolates it.** It pins the assert in
+/// `Invalidator::invalidateImpl` ("likely indicates a dependency cycle",
+/// `llvm/include/llvm/IR/PassManager.h`) as
+/// `IrError::AnalysisInvalidationCycle`.
+#[test]
+fn hooks_that_ask_for_each_other_are_a_cycle() -> Result<(), IrError> {
+    with_sample_module(|m| {
+        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let mut fam = FunctionAnalysisManager::new();
+        fam.register_pass(CycleA);
+        fam.register_pass(CycleB);
+        fam.result::<CycleA, _>(f)?;
+        fam.result::<CycleB, _>(f)?;
+        match fam.invalidate(f, &PreservedAnalyses::none()) {
+            Err(IrError::AnalysisInvalidationCycle { name }) => {
+                assert!(
+                    name.ends_with("CycleA") || name.ends_with("CycleB"),
+                    "{name}"
+                );
+            }
+            other => panic!("expected AnalysisInvalidationCycle, got {other:?}"),
+        }
         Ok(())
     })
 }

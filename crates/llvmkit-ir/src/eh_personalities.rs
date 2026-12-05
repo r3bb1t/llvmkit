@@ -11,13 +11,13 @@
 
 use std::collections::HashMap;
 
+use crate::analysis::value_tracking::pointer_analysis::strip_pointer_casts;
 use crate::capability::Capability;
 use crate::constant::ConstantData;
 use crate::function::FunctionValue;
 use crate::instruction::InstructionKindData;
 use crate::marker::Dyn;
 use crate::module::ModuleBrand;
-use crate::pointer_analysis::strip_pointer_casts;
 use crate::r#type::TypeSlot;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::BlockId;
@@ -199,7 +199,7 @@ pub(crate) fn first_non_phi_slot<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return None;
     };
     let instructions = data.instructions.borrow();
-    instructions.iter().copied().find(|slot| {
+    instructions.iter().find(|slot| {
         !matches!(
             instruction_kind(anchor, *slot),
             Some(InstructionKindData::Phi(_)) | None
@@ -225,7 +225,7 @@ fn terminator_kind<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     else {
         return None;
     };
-    let last = *data.instructions.borrow().last()?;
+    let last = data.instructions.borrow().last()?;
     instruction_kind(anchor, last)
 }
 

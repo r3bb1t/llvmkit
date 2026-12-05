@@ -1,0 +1,22 @@
+error[E0308]: mismatched types
+  --> tests/compile_fail/memory_instruction_wrong_brand.rs:10:38
+   |
+ 6 | fn admit<'a, A: ModuleBrand, B: ModuleBrand>(
+   |              -               - found type parameter
+   |              |
+   |              expected type parameter
+...
+10 |     let _ = owner.memory_instruction(inst);
+   |                   ------------------ ^^^^ expected `InstructionView<'_, A, ReadOnly>`, found `InstructionView<'_, B, ReadOnly>`
+   |                   |
+   |                   arguments to this method are incorrect
+   |
+   = note: expected struct `InstructionView<'_, A, llvmkit_ir::ReadOnly>`
+              found struct `InstructionView<'a, B, llvmkit_ir::ReadOnly>`
+   = note: a type parameter was expected, but a different one was found; you might be missing a type parameter or trait bound
+   = note: for more information, visit https://doc.rust-lang.org/book/ch10-02-traits.html#traits-as-parameters
+note: method defined here
+  --> src/analysis/memory_location.rs
+   |
+   |     pub fn memory_instruction<'read>(
+   |            ^^^^^^^^^^^^^^^^^^

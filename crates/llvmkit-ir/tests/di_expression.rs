@@ -9,10 +9,10 @@
 //! the same element arrays, written the same way.
 //!
 //! The `dwarf::DW_OP_*` constants upstream names are looked up through
-//! `llvmkit_ir::dwarf::operation_encoding`, which is the drift-locked
+//! `llvmkit_ir::binary_format::dwarf::operation_encoding`, which is the drift-locked
 //! transcription of the same `Dwarf.def` file.
 
-use llvmkit_ir::dwarf::operation_encoding;
+use llvmkit_ir::binary_format::dwarf::operation_encoding;
 use llvmkit_ir::metadata::{DwarfExpressionOperand, expression_elements, expression_is_valid};
 
 /// `dwarf::DW_OP_<name>` as a `u64` element, by the name upstream writes.
@@ -105,7 +105,8 @@ fn operand_spellings_map_to_upstream_elements() {
             op("DW_OP_LLVM_convert"),
             16,
             u64::from(
-                llvmkit_ir::dwarf::attribute_encoding("DW_ATE_signed").expect("DW_ATE_signed")
+                llvmkit_ir::binary_format::dwarf::attribute_encoding("DW_ATE_signed")
+                    .expect("DW_ATE_signed")
             )
         ])
     );

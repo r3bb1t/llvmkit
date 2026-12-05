@@ -34,5 +34,6 @@ thiserror = { workspace = true }
 llvmkit-tablegen = { workspace = true }
 
 [dev-dependencies]
+llvmkit-transforms = { workspace = true }
 proptest = "1"
 trybuild = "1"

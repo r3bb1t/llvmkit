@@ -28,9 +28,10 @@ use crate::capability::{Capability, CapabilityOf, Mutable};
 /// `V` at operand index `i`".
 ///
 /// Lifetimes match the originating [`User`](crate::user::User) borrow.
-/// The view is `Copy`; mutating the use-graph goes through `User`'s
-/// own (yet-to-land) editing methods. Both ends carry the capability `C`
-/// of the user the edge was read from.
+/// The view is `Copy` and both ends carry the capability `C` of the
+/// user the edge was read from. In a pass, a checked editor can use this
+/// observation to verify an operand still occupies the same position before
+/// replacing it. See [`FnPatch::replace_operand_erased`](crate::FnPatch::replace_operand_erased).
 #[derive(Branded)]
 pub struct Use<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     user: Value<'ctx, B, C>,

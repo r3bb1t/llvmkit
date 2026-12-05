@@ -11,5 +11,9 @@ rust-version.workspace = true
 keywords.workspace     = true
 categories.workspace   = true
 
+[[bin]]
+name = "llvmkit-tablegen"
+path = "src/utils/table_gen/basic/table_gen.rs"
+
 [lints]
 workspace = true

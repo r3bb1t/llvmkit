@@ -39,16 +39,16 @@ mod record;
 mod tg_lexer;
 mod tg_parser;
 
-pub(crate) mod basic;
+mod utils;
 
 // The modules above mirror one upstream file each and are mutually visible, as
 // they were when this was one file. Re-exporting at the root keeps every
 // module's `use crate::*` seeing the same names.
-pub(crate) use basic::code_gen_intrinsics::*;
-pub(crate) use basic::intrinsic_emitter::*;
 pub(crate) use record::*;
 pub(crate) use tg_lexer::*;
 pub(crate) use tg_parser::*;
+pub(crate) use utils::table_gen::basic::code_gen_intrinsics::*;
+pub(crate) use utils::table_gen::basic::intrinsic_emitter::*;
 
 pub(crate) use error::GenResult;
 pub use error::TableGenError;

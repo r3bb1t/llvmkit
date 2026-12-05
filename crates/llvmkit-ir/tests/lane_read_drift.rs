@@ -17,7 +17,7 @@
 //! No upstream counterpart: upstream stores every lane of a fixed vector, so
 //! a walk over them costs what building them already did.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Reads one lane, at an index it is given.
 const ONE_LANE: &str = "reads one lane";
@@ -87,48 +87,98 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
         1,
         CAPPED,
     ),
-    ("constant_folding.rs", "aggregate_first_element", 3, SIZED),
-    ("constant_folding.rs", "constant_at_offset", 1, SIZED),
     (
-        "constant_folding.rs",
+        "analysis/constant_folding.rs",
+        "aggregate_first_element",
+        3,
+        SIZED,
+    ),
+    (
+        "analysis/constant_folding.rs",
+        "constant_at_offset",
+        1,
+        SIZED,
+    ),
+    (
+        "analysis/constant_folding.rs",
         "fold_const_vector_to_ap_int",
         2,
         CAPPED,
     ),
-    ("constant_folding.rs", "merge_vector_lanes", 1, CAPPED),
     (
-        "constant_folding.rs",
+        "analysis/constant_folding.rs",
+        "merge_vector_lanes",
+        1,
+        CAPPED,
+    ),
+    (
+        "analysis/constant_folding.rs",
         "read_sequence_data_from_global",
         1,
         SIZED,
     ),
     (
-        "constant_folding.rs",
+        "analysis/constant_folding.rs",
         "read_struct_data_from_global",
         1,
         SIZED,
     ),
-    ("constant_folding.rs", "split_vector_lanes", 1, CAPPED),
-    ("pointer_analysis.rs", "find_inserted_value", 1, ONE_LANE),
     (
-        "value_tracking.rs",
+        "analysis/constant_folding.rs",
+        "split_vector_lanes",
+        1,
+        CAPPED,
+    ),
+    (
+        "analysis/value_tracking/pointer_analysis.rs",
+        "find_inserted_value",
+        1,
+        ONE_LANE,
+    ),
+    (
+        "analysis/value_tracking.rs",
         "constant_int_predicate_matches",
         1,
         ASKS,
     ),
-    ("value_tracking.rs", "contains_constant_expression", 1, ASKS),
-    ("value_tracking.rs", "contains_undefined_element", 1, ASKS),
     (
-        "value_tracking.rs",
+        "analysis/value_tracking.rs",
+        "contains_constant_expression",
+        1,
+        ASKS,
+    ),
+    (
+        "analysis/value_tracking.rs",
+        "contains_undefined_element",
+        1,
+        ASKS,
+    ),
+    (
+        "analysis/value_tracking.rs",
         "expression_shuffle_mask_has_poison_lane",
         1,
         ONE_LANE,
     ),
-    ("value_tracking.rs", "shift_amount_known_in_range", 1, ASKS),
-    ("vector_utils.rs", "constant_mask_lanes_satisfy", 1, ASKS),
-    ("vector_utils.rs", "find_scalar_element", 2, ONE_LANE),
     (
-        "vector_utils.rs",
+        "analysis/value_tracking.rs",
+        "shift_amount_known_in_range",
+        1,
+        ASKS,
+    ),
+    (
+        "analysis/vector_utils.rs",
+        "constant_mask_lanes_satisfy",
+        1,
+        ASKS,
+    ),
+    (
+        "analysis/vector_utils.rs",
+        "find_scalar_element",
+        2,
+        ONE_LANE,
+    ),
+    (
+        "analysis/vector_utils.rs",
         "possibly_demanded_elements_in_mask",
         1,
         STORED,
@@ -145,10 +195,10 @@ const FILL_FILES: [&str; 7] = [
     "constant.rs",
     "constants.rs",
     "constant_fold.rs",
-    "constant_folding.rs",
-    "value_tracking.rs",
-    "vector_utils.rs",
-    "pointer_analysis.rs",
+    "analysis/constant_folding.rs",
+    "analysis/value_tracking.rs",
+    "analysis/vector_utils.rs",
+    "analysis/value_tracking/pointer_analysis.rs",
 ];
 
 /// How many repeat-fills `code` holds: `vec![x; n]` or `.map(|_| x)`.
@@ -164,26 +214,9 @@ fn fills(code: &str) -> usize {
     repeats + code.matches(".map(|_|").count()
 }
 
-/// Every `.rs` file under `dir`, recursively, sorted.
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, &mut out);
-    out.sort();
-    out
-}
+#[path = "support/source_files.rs"]
+mod source_files;
+use source_files::rust_files;
 
 /// The name of the function whose body holds line `index`: the nearest
 /// earlier line that declares one, comments skipped.

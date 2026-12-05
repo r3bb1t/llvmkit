@@ -32,6 +32,42 @@ fn typestate_compile_fail() {
     // is gone, because every terminator-emitting build takes `self` by value.
     // Primary error is rustc's stable `E0382`.
     t.compile_fail("tests/compile_fail/builder_cannot_terminate_twice.rs");
+    // A builder holds the module's `LayoutToken` `&mut` while it lives, so a
+    // second builder over the same module cannot be minted beside it. Primary
+    // error is rustc's stable `E0499`.
+    t.compile_fail("tests/compile_fail/second_builder_while_first_lives.rs");
+    // Erasing an instruction takes the `LayoutToken` `&mut` a live builder
+    // holds, so a builder's anchor cannot be erased under it. Primary error is
+    // rustc's stable `E0499`.
+    t.compile_fail("tests/compile_fail/erase_anchor_while_builder_lives.rs");
+    // A module pass's function cursor lends one mutator at a time, so it
+    // cannot hold two (each could hand out a builder). Primary error is
+    // rustc's stable `E0499`.
+    t.compile_fail("tests/compile_fail/module_pass_holds_one_function_mutator.rs");
+    // `position_at_end` is unchecked only on a `UniqueBrand` module, so a
+    // `Module::dynamic` builder cannot take a block unchecked. Primary error
+    // is `E0277` with `UniqueBrand`'s own `on_unimplemented` message.
+    t.compile_fail("tests/compile_fail/position_at_end_needs_a_unique_brand.rs");
+    // The reshape cursor lends one mutator at a time too. Primary error is
+    // rustc's stable `E0499`.
+    t.compile_fail("tests/compile_fail/module_pass_holds_one_reshape_mutator.rs");
+    // A pass's lent builder is not `Terminating`, at any rung, so the
+    // terminator builds are absent. Primary error is rustc's stable `E0599`.
+    t.compile_fail("tests/compile_fail/pass_builder_cannot_terminate.rs");
+    // Where code names the bound itself, a lent builder fails it with
+    // `Terminating`'s own `on_unimplemented` message (`E0277`).
+    t.compile_fail("tests/compile_fail/terminating_bound_names_its_rule.rs");
+    // A pass's lent builder is not `Repositionable`, at any rung. Primary
+    // error is `E0277` with `Repositionable`'s own `on_unimplemented` message.
+    t.compile_fail("tests/compile_fail/pass_builder_cannot_reposition.rs");
+    // A pass's lent builder borrows its context `&mut`, so the context
+    // cannot erase its anchor under it. Primary error is rustc's stable
+    // `E0502`.
+    t.compile_fail("tests/compile_fail/pass_builder_holds_its_context.rs");
+    // An unpositioned builder has no insert point to save, so a snapshot
+    // always names a block. Primary error is rustc's stable `E0277`, the
+    // unmet `S::Place: InsertionPlace` bound.
+    t.compile_fail("tests/compile_fail/save_insert_point_unpositioned.rs");
     t.compile_fail("tests/compile_fail/retained_unterminated_block_cannot_reposition.rs");
     t.compile_fail("tests/compile_fail/terminated_block_cannot_start_cursor.rs");
     // Slice 7 "the break": the raw typed-phi builders and the open-phi
@@ -43,6 +79,7 @@ fn typestate_compile_fail() {
     // the Open phi those fixtures needed, so the load-bearing guarantee is now
     // that the builder itself cannot be named.
     t.compile_fail("tests/compile_fail/raw_phi_builder_is_unnameable.rs");
+    t.compile_fail("tests/compile_fail/global_id_cannot_be_a_phi_result.rs");
     t.compile_fail("tests/compile_fail/retained_open_switch_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_indirectbr_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_landingpad_cannot_add_after_finish.rs");
@@ -336,4 +373,33 @@ fn typestate_compile_fail() {
     // The same law for the value handles' `SetName` impls: one handle per
     // impl, a macro's handle standing for every handle the macro declares.
     t.compile_fail("tests/compile_fail/verified_value_set_name_trait_is_read_only.rs");
+}
+
+/// llvmkit-specific ownership and lifetime checks for
+/// `llvm/lib/Analysis/MemoryLocation.cpp::MemoryLocation::getOrNone`.
+#[test]
+fn memory_read_compile_fail() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile_fail/memory_instruction_wrong_brand.rs");
+    t.compile_fail("tests/compile_fail/memory_instruction_unverified.rs");
+    t.compile_fail("tests/compile_fail/memory_location_across_unverify.rs");
+    t.compile_fail("tests/compile_fail/alias_results_across_unverify.rs");
+}
+
+/// llvmkit-specific pass input scope and lifetime checks anchored at
+/// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult`.
+#[test]
+fn handler_compile_fail() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile_fail/handler_read_cannot_return_analysis.rs");
+    t.compile_fail("tests/compile_fail/handler_read_cannot_return_alias_results.rs");
+    t.compile_fail("tests/compile_fail/alias_results_cannot_outlive_globals_mod_ref.rs");
+    t.compile_fail("tests/compile_fail/handler_read_cannot_return_memory_ssa.rs");
+    t.compile_fail("tests/compile_fail/handler_read_cannot_return_forward_idf.rs");
+    t.compile_fail("tests/compile_fail/handler_read_cannot_return_verified_read.rs");
+    t.compile_fail("tests/compile_fail/manager_result_cannot_cross_unverify.rs");
+    t.compile_fail("tests/compile_fail/handler_inspect_cannot_request_editor.rs");
+    t.compile_fail("tests/compile_fail/handler_function_cannot_request_module_input.rs");
+    t.compile_fail("tests/compile_fail/handler_read_only_module_cannot_edit.rs");
+    t.compile_fail("tests/compile_fail/module_analysis_wrong_brand.rs");
 }

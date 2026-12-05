@@ -1,0 +1,231 @@
+# Pass and analysis guide
+
+Write a pass as an ordinary synchronous Rust function or closure. Its
+parameters name the IR views and analysis results it needs. The adapter
+prepares the requested analyses and lends their results for that read.
+
+## Read a function and its analyses
+
+```rust
+use llvmkit::asmparser::parse_dynamic;
+use llvmkit::ir::{
+    AAResults, Analyses, DynBrand, FunctionView, IrResult, inspect_function, run_function_pass,
+};
+
+fn report_memory<'read>(
+    function: FunctionView<'read, DynBrand>,
+    alias: AAResults<'read, DynBrand>,
+) -> IrResult<()> {
+    for block in function.basic_blocks() {
+        for instruction in block.instructions() {
+            let access = alias.memory_instruction(instruction)?;
+            println!("{:?}: {:?}", instruction.opcode(), alias.mod_ref(&access)?);
+        }
+    }
+    Ok(())
+}
+
+fn main() -> IrResult<()> {
+    let source = "define i32 @read(ptr %p) { %v = load i32, ptr %p ret i32 %v }";
+    let module = parse_dynamic(source).expect("sample parses").verify()?;
+    let function = module.function::<i32>("read")?.expect("sample defines @read");
+    let mut analyses = Analyses::new();
+    run_function_pass(inspect_function(report_memory), module, function, &mut analyses)?;
+    Ok(())
+}
+```
+
+Pass a storable function ID to `run_function_pass` when you move a verified
+module into the driver. The `FunctionView` and `AAResults` borrows are scoped
+to the handler. The driver prepares built-in function inputs such as
+`AAResults` and `Dominators`.
+Register module inputs such as `CallGraphAnalysis` and
+`GlobalsModRefAnalysis` with `Analyses::register_module_analysis` before
+requesting their typed views. For a build-and-run example that also edits
+the IR, see [the authored pass example](../crates/llvmkit-ir/examples/authored_pass/README.md).
+
+## Choose an adapter
+
+| What the pass needs to do | Adapter |
+|---|---|
+| Read a function or module | `inspect_function`, `inspect_module` |
+| Select functions in a read-only module pass and request their analyses | `inspect_module_with_functions`, then `ModulePhases::read_function` |
+| Inspect, then edit instructions, CFG, or module | `inspect_then_patch`, `inspect_then_reshape`, `inspect_then_rewrite` |
+| Alternate reads and edits | `iterative_patch`, `iterative_function`, `iterative_module` |
+
+Two-phase handlers return an optional owned edit plan. Use branded IDs in
+the plan and resolve them inside the editor as needed. Iterative handlers
+use `read` and `edit` on the same phase object. The borrow checker prevents
+live analysis views from crossing into an editor.
+
+Use `FunctionPass::run` for the direct counterpart to LLVM's
+`run(Function &, FunctionAnalysisManager &)`. The
+[checked transformations example project](../crates/llvmkit-ir/examples/checked-transforms/README.md)
+shows passes written this way. The iterative adapters are for a pass that
+needs to read analyses again after editing. Traverse instructions and blocks
+with their ordinary Rust iterators.
+
+| Capability | What it permits |
+|---|---|
+| `Inspect` | Read a function or module |
+| `PatchBody` | Change instructions inside existing blocks |
+| `ReshapeCfg` | Change blocks, terminators, and CFG edges |
+| `RewriteModule` | Change module contents, including globals and functions |
+
+The driver derives preservation from the capability and observed edits. A
+body edit can preserve CFG analyses. CFG edits can preserve an analysis
+when the driver observes its repair. The returned module's verification
+state follows the pass capability. A read-only pipeline returns
+`Module<B, Verified>`. A mutating pipeline returns
+`Module<B, Unverified>`, which needs `verify()` before another
+verified-only driver call. See [the type-safety guarantees](type-safety-vs-llvm.md#11-passes-cannot-lie-about-what-they-preserve).
+
+### Edit a branch or PHI
+
+Use `FnReshape::apply_cfg_edit` when a change spans blocks. Reserve new
+blocks with `CfgEditPlan::reserve_block`, assign their terminators, and
+describe replacements for existing branches or switches. Every replacement
+edge supplies values for the destination's existing PHIs in instruction
+order. Use the same value on parallel edges. A reserved block can be an
+edge target before it has an arena ID, which lets the plan describe loops.
+`CfgEditResult::block` resolves a reservation after a successful edit.
+
+The editor validates the projected graph and its ordinary SSA operands
+before publishing changes. It records edge changes for analysis repair.
+`remove_dead_block` accepts a block whose remaining references are confined
+to the removal set or eliminated by the edit. The editor rejects new edges
+into the entry block, surviving references such as `blockaddress`, and PHIs that
+would lose their last incoming. EH and metadata changes that require
+specialized repair use separate editing paths.
+
+`FnReshape::split_branch_edge` takes a `BranchSuccessor` that identifies an
+ordinary branch arm, a switch's default, or an integer switch case. It adds
+a forwarding block and moves that occurrence's PHI predecessor entries.
+`FnReshape::replace_with_branch` installs a direct or conditional branch
+with the same successor multiset as the existing branch or switch. Both
+work on parsed IR. The replacement accepts an `i1` condition and checks its
+availability at the terminator. Terminators with loop metadata require a
+metadata-aware split. Branch replacement accepts debug locations and
+refuses other attachments that may depend on the opcode or edge order.
+
+Use `edit_invoke(block)?.split_normal(name)` to insert a forwarding block
+on the normal edge. The invoke result is available there. The edit retargets
+the normal destination's PHIs and keeps the unwind edge and its PHIs intact.
+To start building after a block's PHIs and EH pad, pass
+`block.first_insertion_anchor()` to `builder_before` when it returns an
+anchor. A block ending in `catchswitch` has no such anchor.
+The [invoke spill example](../crates/llvmkit-ir/examples/checked-transforms/src/spill_invoke.rs) uses
+these APIs to allocate a stack slot, spill and reload on the normal edge,
+and supply the reload to a successor PHI.
+
+Use `FnPatch::replace_phi_incoming_erased` to change the value contributed
+by one predecessor. It checks the expected old value and the new value's
+type and availability. Parallel edges from that predecessor receive the
+same replacement.
+
+Use `replace_operand_erased` with the observed `Use` from a supported
+instruction to edit one occurrence. It checks the original operand and
+the replacement's exact type and dominance before updating the use lists.
+This entry supports binary arithmetic, floating-point negation and
+comparison, and load and store operands. For a memory access, the
+replacement must satisfy the alignment and access flags on the instruction.
+
+Use `repair_ssa_erased` on a body or CFG editor to compute a value from
+`SsaDefinition`s. Choose `SsaPosition::EndOfBlock` for a block-end value and
+`SsaPosition::BeforeLocalDefinition` for its live-in value. For a PHI
+incoming, query the predecessor and use the checked PHI editor to install
+the result. The query reuses matching PHIs and inserts any missing PHIs as
+one batch. A path with no supplied definition contributes poison.
+Supply definitions that are available at the end of their block. An
+`invoke` result is available through its normal edge, so register it in a
+block dominated by that edge. Debug-variable records and general opcode
+rewriting have their own rules and are outside the reaching-value query.
+
+Use `FnPatch::clone_computation_before` to copy a supported computation
+inside its function. The clone has independent operands and use-list
+entries. It retains the original flags and debug location. The checked
+entry accepts the computation opcodes listed in its API documentation.
+
+`FnReshape::clone_computation_region` duplicates a single-entry region
+behind an existing unconditional branch. Supply the included blocks
+and an `i1` condition safe to evaluate as a branch. The editor installs
+the cloned blocks, remaps their PHIs and operands, and extends the exit
+PHIs. The result maps original block and instruction IDs to their
+clones. Debug locations and direct-value debug records travel with the
+cloned instructions. Escaping SSA definitions require an exit PHI.
+Assignment-tracking records and attachments requiring metadata remapping
+are rejected before editing.
+The [loop cloning example](../crates/llvmkit-ir/examples/checked-transforms/src/clone_loop.rs) shows
+the remapped loop-carried PHI, exit PHI, and direct debug value.
+
+## Analyze memory and calls
+
+| Input or query | What it provides |
+|---|---|
+| `VerifiedRead` | Instruction effects and concrete access locations in verified IR |
+| `AAResults` | Function-scoped `alias`, `mod_ref`, and `mod_ref_at` queries |
+| `MemorySsaRead` | Memory versions, phi inputs, and conservative load clobbers |
+| `CallGraphRead` | Direct calls, callback edges, external edges, and recursive components |
+| `GlobalsModRefRead` | Function summaries and call-site effects for tracked globals |
+
+Within a module handler, open a function query with
+`AAResults::with_basic_aa` and lend it the cached module result with
+`with_globals_mod_ref(&globals)`. The composed function query can narrow
+a call's effects at a particular location. Its borrow ends with the module
+read. Standalone function handlers currently use their configured function
+providers. Automatic module-provider access from those handlers is
+[future work](future-work.md).
+
+Run the [global memory effects example](../crates/llvmkit-asmparser/examples/global_memory_effects/README.md)
+to see a call modify one global and leave another alone. The example
+distinguishes an unknown summary from a proven lack of effects.
+
+```sh
+cargo +1.96.0 run --locked -p global_memory_effects
+```
+
+## Run a pipeline
+
+- **Single pass.** Use `run_function_pass` or `run_module_pass` with an
+  `Analyses` bundle.
+- **Known sequence.** Use `function_pipeline((...))` or
+  `module_pipeline((...))`. The `for_each_function` adapter runs a
+  function pipeline inside a module pipeline.
+- **Runtime sequence.** Use the `DynFunctionPipeline` or
+  `DynModulePipeline` container. Their read-only counterparts accept
+  inspection passes and return a verified module. The transform
+  containers return an unverified module.
+
+The transforms crate parses textual pipelines over the registered subset:
+
+```rust
+use llvmkit::ir::DynBrand;
+use llvmkit::transforms::parse_module_pass_pipeline;
+
+fn main() {
+    let _pipeline = parse_module_pass_pipeline::<DynBrand>(
+        "function(require<domtree>,instsimplify,dce,verify<memoryssa>)",
+    )
+    .expect("registered pipeline");
+}
+```
+
+The [textual pass registry](../crates/llvmkit-transforms/src/passes/pass_builder.rs)
+also includes `aa-eval`, `print<memoryssa>`, and module-level `debugify`.
+Rust callers can use `evaluate_aliases` for an owned report and
+`eliminate_redundant_loads()` for the MemorySSA-based transform. The
+[roadmap](../ROADMAP.md) tracks work toward upstream optimization pipelines.
+
+## Lower-level pass API
+
+`FunctionPass` and `ModulePass` are the underlying traits. For a
+context-based implementation, `Access` chooses the capability and
+`Requires` names the prefetched analyses. The `#[function_pass]` and
+`#[module_pass]` macros reduce that trait boilerplate. See the
+[function and module pass traits](../crates/llvmkit-ir/src/pass_manager.rs)
+and [capability example](../crates/llvmkit-ir/examples/pass_manager_demo/README.md).
+
+`PassInstrumentationCallbacks` can observe pass and analysis events. A
+before-pass callback can skip optional passes. The traits' `REQUIRED`
+constant marks a pass that runs even when a callback requests a skip.
+See the [callback API](../crates/llvmkit-ir/src/pass_instrumentation.rs).

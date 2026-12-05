@@ -18,8 +18,8 @@
 use core::fmt;
 
 use crate::ApInt;
-use crate::ap_int::Signedness;
 use crate::constant_range::ConstantRange;
+use crate::support::ap_int::Signedness;
 
 /// A list of signed constant ranges, ordered and non-overlapping.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]

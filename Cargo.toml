@@ -5,8 +5,12 @@ members  = [
     "crates/llvmkit-support",
     "crates/llvmkit-asmparser",
     "crates/llvmkit-ir",
+    "crates/llvmkit-ir/examples/*",
+    "crates/llvmkit-asmparser/examples/*",
+    "crates/llvmkit-transforms/examples/*",
     "crates/llvmkit-macros",
     "crates/llvmkit-tablegen",
+    "crates/llvmkit-transforms",
 ]
 default-members = ["llvmkit"]
 
@@ -27,6 +31,7 @@ llvmkit-asmparser = { version = "0.0.4", path = "crates/llvmkit-asmparser" }
 llvmkit-ir        = { version = "0.0.4", path = "crates/llvmkit-ir", default-features = false }
 llvmkit-macros    = { version = "0.0.4", path = "crates/llvmkit-macros" }
 llvmkit-tablegen  = { version = "0.0.4", path = "crates/llvmkit-tablegen" }
+llvmkit-transforms = { version = "0.0.4", path = "crates/llvmkit-transforms" }
 thiserror         = "2"
 
 # Lints every member opts into with `[lints] workspace = true`.

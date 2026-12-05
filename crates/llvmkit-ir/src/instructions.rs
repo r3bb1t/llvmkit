@@ -27,8 +27,6 @@ use core::iter::FusedIterator;
 use core::num::NonZeroU32;
 
 use super::addr_space::AddrSpace;
-use super::align::Align;
-use super::atomic_ordering::AtomicOrdering;
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{BasicBlockLabel, IntoBasicBlockLabel, require_no_block_parameters};
 use super::calling_conv::CallingConv;
@@ -38,6 +36,8 @@ use super::data_layout::DataLayout;
 use super::derived_types::FunctionType;
 use super::float_kind::FloatKind;
 use super::{IrError, IrResult};
+use crate::support::alignment::Align;
+use crate::support::atomic_ordering::AtomicOrdering;
 // Only the crate-internal raw-phi authoring surface lifts through these, and
 // that surface is `#[cfg(test)]` — block arguments are the public way to
 // author a phi. See `docs/design/phi-type-guarantees-design.md`, slice 7.
@@ -92,6 +92,7 @@ use super::value_id::{
     AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FpPhiInstId, FreezeInstId,
     OtherPhiInstId, PhiInstId, PointerPhiInstId, TypedCallInstId, VaArgInstId,
 };
+use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
 
 macro_rules! decl_binop_handle {
     (
@@ -776,6 +777,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
             let data = module.context().value_data(id);
             Value::from_parts(id, self.module, data.ty)
         })
+    }
+    /// Whether each GEP index is a scalar integer constant equal to zero.
+    /// Mirrors `GetElementPtrInst::hasAllZeroIndices` in `Instructions.cpp`.
+    pub fn has_all_zero_indices(self) -> bool {
+        gep_has_all_zero_indices(self.to_erased(), self.payload())
     }
     pub fn flags(self) -> GepNoWrapFlags {
         self.payload().flags
@@ -5259,14 +5265,16 @@ mod tests {
     /// code at all).
     #[test]
     fn typed_call_inst_result_narrows_to_callresult() -> Result<(), IrError> {
-        let m = crate::module_new!("typed-call-inst-result")?;
+        let mut module = crate::module_new!("typed-call-inst-result")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let callee = m
             .add_typed_function::<i32, (), _>("callee", Linkage::External)?
             .as_function();
         let caller_ty = m.function_type_no_parameters(m.i32_type())?;
         let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-        let entry = m.view(caller).append_basic_block(&m, "entry");
-        let b = crate::IrBuilder::new_for::<Dyn>(&m).position_at_end(entry);
+        let entry = m.view(caller).append_basic_block(m, "entry");
+        let b = crate::IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
 
         let call: CallInst<'_, i32, _> =
             b.view(b.call_dyn(callee, Vec::<Value<'_, _>>::new(), "call")?);

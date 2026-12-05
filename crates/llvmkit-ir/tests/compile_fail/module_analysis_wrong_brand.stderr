@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+  --> tests/compile_fail/module_analysis_wrong_brand.rs:18:27
+   |
+18 |     let _ = graph.callees(foreign_function);
+   |                   ------- ^^^^^^^^^^^^^^^^ expected `FunctionId<_, Left>`, found `FunctionId<(), Right>`
+   |                   |
+   |                   arguments to this method are incorrect
+   |
+   = note: expected struct `FunctionId<_, Left>`
+              found struct `FunctionId<(), Right>`
+note: method defined here
+  --> src/analysis/call_graph.rs
+   |
+   |     pub fn callees<R: ReturnMarker>(
+   |            ^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/module_analysis_wrong_brand.rs:19:52
+   |
+19 |     let _ = effects.global_mod_ref(local_function, foreign_global);
+   |                     --------------                 ^^^^^^^^^^^^^^ expected `GlobalId<Left>`, found `GlobalId<Right>`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected struct `GlobalId<Left>`
+              found struct `GlobalId<Right>`
+note: method defined here
+  --> src/analysis/globals_mod_ref.rs
+   |
+   |     pub fn global_mod_ref<R: ReturnMarker>(
+   |            ^^^^^^^^^^^^^^

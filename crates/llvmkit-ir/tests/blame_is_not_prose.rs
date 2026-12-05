@@ -143,13 +143,15 @@ fn no_message_payload_repeats_what_blame_states() {
     files.sort_unstable();
 
     let mut offenders = Vec::new();
-    let mut pass_context_literals = 0;
+    let mut unread = Vec::new();
     for file in &files {
         let source = std::fs::read_to_string(file)
             .unwrap_or_else(|error| panic!("reading {}: {error}", file.display()));
         let literals = literals_after(&source, "message:");
-        if file.ends_with("pass_context.rs") {
-            pass_context_literals = literals.len();
+        // Per-file control on the extractor: a file that spells a
+        // `message: "` payload must yield at least one literal.
+        if source.contains("message: \"") && literals.is_empty() {
+            unread.push(file.display().to_string());
         }
         offenders.extend(
             literals
@@ -158,10 +160,21 @@ fn no_message_payload_repeats_what_blame_states() {
                 .map(|(line, literal)| format!("{}:{line}: {literal}", file.display())),
         );
     }
+    // The controls on the walk: it reaches the crate root and a module in a
+    // subdirectory, so it is not reading one file, nor only the top level.
+    // `pass_context.rs`, where the `insert_phi` defect lived, holds no
+    // `message:` literal since its refusals became `CfgEditError` variants,
+    // whose text the `#[error]` scan above reads in `error.rs`.
+    for expected in ["lib.rs", "ir_builder/constant_folder.rs"] {
+        assert!(
+            files.iter().any(|file| file.ends_with(expected)),
+            "the walk must reach `src/{expected}`, or this scan is blind"
+        );
+    }
     assert!(
-        pass_context_literals > 0,
-        "the walk must reach `pass_context.rs` and read its `message:` literals, \
-         or this scan is blind where the `insert_phi` defect lived"
+        unread.is_empty(),
+        "these files spell a `message: \"` payload the extractor read none of:\n{}",
+        unread.join("\n")
     );
     assert!(
         offenders.is_empty(),

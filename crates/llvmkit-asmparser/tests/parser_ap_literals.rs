@@ -7,8 +7,8 @@ use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_ir::Module;
 
 fn parse_and_render(module_name: &str, src: &[u8]) -> String {
-    let module = Module::dynamic(module_name);
-    Parser::new(src, &module)
+    let mut module = Module::dynamic(module_name);
+    Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -16,8 +16,8 @@ fn parse_and_render(module_name: &str, src: &[u8]) -> String {
 }
 
 fn parse_err(src: &[u8]) -> String {
-    let module = Module::dynamic("parser_ap_literals_error");
-    Parser::new(src, &module)
+    let mut module = Module::dynamic("parser_ap_literals_error");
+    Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect_err("literal is rejected")
@@ -233,8 +233,7 @@ fn hex_double_literal_converts_to_float_context() {
 /// the digits itself, so it is `writeAPFloatInternal` a porter should grep for.
 #[test]
 fn hex_float_constants_print_uppercase() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/2002-04-07-InfConstant.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/2002-04-07-InfConstant.ll");
 
     let text = parse_and_render("hex_float_constants_print_uppercase", FIXTURE);
     assert!(
@@ -263,7 +262,7 @@ fn hex_float_constants_print_uppercase() {
 #[test]
 fn hex_float_constants_are_not_zero_padded_past_their_width() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/2002-04-07-HexFloatConstants.ll");
+        include_bytes!("fixtures/upstream/Assembler/2002-04-07-HexFloatConstants.ll");
 
     let text = parse_and_render(
         "hex_float_constants_are_not_zero_padded_past_their_width",

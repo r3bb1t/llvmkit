@@ -4,14 +4,14 @@ use core::cmp::Ordering;
 use core::ops::Not;
 
 use crate::ApInt;
-use crate::ap_int::Signedness;
 use crate::cmp_predicate::IntPredicate;
 use crate::constant::ConstantData;
 use crate::error::{IrError, IrResult};
 use crate::instr_types::BinaryOpcode;
-use crate::known_bits::KnownBits;
 use crate::metadata::{MetadataKind, MetadataSlot, MetadataStore};
 use crate::module::ModuleCore;
+use crate::support::ap_int::Signedness;
+use crate::support::known_bits::KnownBits;
 use crate::r#type::{TypeData, TypeSlot};
 use crate::value::{ValueKindData, ValueSlot};
 
@@ -354,7 +354,7 @@ impl ConstantRange {
         }
         if lower.eq_ap_int(&upper) && !lower.is_min_value() && !lower.is_max_value() {
             return Err(IrError::DegenerateConstantRange {
-                value: lower.to_string_radix(10, crate::ap_int::Signedness::Unsigned),
+                value: lower.to_string_radix(10, Signedness::Unsigned),
                 bit_width: lower.bit_width(),
             });
         }

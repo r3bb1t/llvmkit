@@ -20,9 +20,9 @@ use std::rc::Rc;
 
 use llvmkit_ir::{
     Analyses, DominatorTreeAnalysis, Dyn, FnCx, FnPatch, FnReport, FunctionId, FunctionPass,
-    InstructionView, IrBuilder, IrError, IrResult, Linkage, ModCx, ModReport, Module, ModuleBrand,
-    ModulePass, NoFolder, PatchBody, ReadOnly, RewriteModule, Unverified, Verified, function_pass,
-    module_new, module_pass, run_function_pass, run_module_pass,
+    InstructionView, IrBuilder, IrError, IrResult, LayoutToken, Linkage, ModCx, ModReport, Module,
+    ModuleBrand, ModulePass, NoFolder, PatchBody, ReadOnly, RewriteModule, UniqueBrand, Unverified,
+    Verified, function_pass, module_new, module_pass, run_function_pass, run_module_pass,
 };
 
 // ==========================================================================
@@ -32,14 +32,15 @@ use llvmkit_ir::{
 /// `i32 @f()` with one unused `add` named `dead` before the terminator. Built
 /// with [`NoFolder`] so the constant add survives to be a real trivially-dead
 /// instruction (mirrors `tests/pipeline_basic.rs`).
-fn build_dead_add<'ctx, B: ModuleBrand + 'ctx>(
-    m: &'ctx Module<B, Unverified>,
+fn build_dead_add<'ctx, B: UniqueBrand + 'ctx>(
+    key: &mut LayoutToken<'ctx, B>,
 ) -> Result<FunctionId<Dyn, B>, IrError> {
+    let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(m, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(entry);
     let _dead =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(10_u32), i32_ty.const_int(20_u32), "dead")?;
     b.ret(i32_ty.const_int(1_u32))?;
@@ -47,14 +48,15 @@ fn build_dead_add<'ctx, B: ModuleBrand + 'ctx>(
 }
 
 /// `i32 @f()` whose entry just returns a constant — no dead instruction.
-fn build_ret_i32<'ctx, B: ModuleBrand + 'ctx>(
-    m: &'ctx Module<B, Unverified>,
+fn build_ret_i32<'ctx, B: UniqueBrand + 'ctx>(
+    key: &mut LayoutToken<'ctx, B>,
 ) -> Result<FunctionId<Dyn, B>, IrError> {
+    let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(m).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
     b.ret(i32_ty.const_int(1_u32))?;
     Ok(f)
 }
@@ -65,7 +67,7 @@ fn build_ret_i32<'ctx, B: ModuleBrand + 'ctx>(
 /// hides.
 fn erase_dead_instructions<'m, 'ctx, B: ModuleBrand + 'ctx>(
     patch: &mut FnPatch<'m, '_, 'ctx, B, ()>,
-) {
+) -> IrResult<()> {
     let mut dead: Vec<InstructionView<'m, B, ReadOnly>> = Vec::new();
     for block in patch.function_mut().basic_blocks() {
         for view in block.instructions() {
@@ -79,8 +81,9 @@ fn erase_dead_instructions<'m, 'ctx, B: ModuleBrand + 'ctx>(
             &view
                 .as_non_terminator()
                 .expect("filtered to non-terminators"),
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// Meta reader: yields a function pass's `NAME`/`REQUIRED` consts. The `witness`
@@ -115,7 +118,7 @@ struct MacroEraser;
 impl MacroEraser {
     fn run(&mut self, cx: FnCx<Self>) -> IrResult<FnReport> {
         let mut patch = cx.mutate();
-        erase_dead_instructions(&mut patch);
+        erase_dead_instructions(&mut patch)?;
         Ok(patch.done())
     }
 }
@@ -134,7 +137,7 @@ impl<B: ModuleBrand> FunctionPass<B> for HandEraser {
         Self: 'ctx,
     {
         let mut patch = cx.mutate();
-        erase_dead_instructions(&mut patch);
+        erase_dead_instructions(&mut patch)?;
         Ok(patch.done())
     }
 }
@@ -144,8 +147,8 @@ fn macro_function_pass_matches_handwritten() -> Result<(), IrError> {
     // Macro-authored pass: the `PatchBody` rung downgrades the module, so the
     // explicit `Unverified` binding is the compile-time half of the lock.
     let macro_ir: String = {
-        let m = module_new!("macro-fn")?;
-        let f = build_dead_add(&m)?;
+        let mut m = module_new!("macro-fn")?;
+        let f = build_dead_add(&mut m.layout_token())?;
         let verified = m.verify()?;
         let mut analyses = Analyses::new();
 
@@ -163,8 +166,8 @@ fn macro_function_pass_matches_handwritten() -> Result<(), IrError> {
 
     // Hand-written twin over an identical module.
     let hand_ir: String = {
-        let m = module_new!("hand-fn")?;
-        let f = build_dead_add(&m)?;
+        let mut m = module_new!("hand-fn")?;
+        let f = build_dead_add(&mut m.layout_token())?;
         let verified = m.verify()?;
         let mut analyses = Analyses::new();
         let out: Module<_, Unverified> = run_function_pass(HandEraser, verified, f, &mut analyses)?;
@@ -211,8 +214,8 @@ impl MacroAnalysisReader {
 
 #[test]
 fn macro_function_pass_with_requires_reads_analysis_and_stays_verified() -> Result<(), IrError> {
-    let m = module_new!("macro-requires")?;
-    let f = build_ret_i32(&m)?;
+    let mut m = module_new!("macro-requires")?;
+    let f = build_ret_i32(&mut m.layout_token())?;
     let verified = m.verify()?;
     let mut analyses = Analyses::new();
 
@@ -284,8 +287,8 @@ impl<B: ModuleBrand> ModulePass<B> for HandAddGlobal {
 #[test]
 fn macro_module_pass_matches_handwritten() -> Result<(), IrError> {
     let macro_ir: String = {
-        let m = module_new!("macro-mod")?;
-        let _f = build_ret_i32(&m)?;
+        let mut m = module_new!("macro-mod")?;
+        let _f = build_ret_i32(&mut m.layout_token())?;
         let verified = m.verify()?;
         assert_eq!(verified.globals().len(), 0);
         let mut analyses = Analyses::new();
@@ -305,8 +308,8 @@ fn macro_module_pass_matches_handwritten() -> Result<(), IrError> {
     };
 
     let hand_ir: String = {
-        let m = module_new!("hand-mod")?;
-        let _f = build_ret_i32(&m)?;
+        let mut m = module_new!("hand-mod")?;
+        let _f = build_ret_i32(&mut m.layout_token())?;
         let verified = m.verify()?;
         let mut analyses = Analyses::new();
         let out: Module<_, Unverified> = run_module_pass(HandAddGlobal, verified, &mut analyses)?;

@@ -26,13 +26,13 @@
 //!   rows that used to carry `xfail-parse` were upstream *negatives* misfiled
 //!   as llvmkit gaps, and are `reject` rows now.
 //!
-//! Fixtures under `fixtures/upstream/assembler-corpus/` are byte-for-byte copies of
+//! Fixtures under `fixtures/upstream/Assembler/` are byte-for-byte copies of
 //! `llvm/test/Assembler/*.ll`; the ones in a subdirectory are the exact
 //! `split-file` output for one part of a multi-part container, which is the
 //! text upstream's own `RUN` line feeds to `llvm-as`. That last sentence used
 //! to be an unchecked claim; `split_file_parts_are_what_split_file_emits`
 //! below now checks it against the vendored containers in
-//! `fixtures/upstream/assembler-corpus/split-file-containers/`.
+//! `fixtures/upstream/Assembler/split-file-containers/`.
 
 use llvmkit_asmparser::parser;
 use llvmkit_ir::Module;
@@ -325,7 +325,7 @@ fn split_file_part(container: &str, name: &str, leading_lines: bool) -> Option<S
 #[test]
 fn split_file_parts_are_what_split_file_emits() {
     let fixture_dir = fixture_dir();
-    let container_dir = fixture_dir.join("upstream/assembler-corpus/split-file-containers");
+    let container_dir = fixture_dir.join("upstream/Assembler/split-file-containers");
     let mut checked = 0usize;
 
     for entry in fixture_entries() {
@@ -378,7 +378,7 @@ fn split_file_parts_are_what_split_file_emits() {
 /// Two rows may not name one fixture, and two fixtures may not hold identical
 /// bytes. The second half is the one with teeth: `2004-11-28-InvalidTypeCrash.ll`
 /// sat in the corpus twice, once at `upstream/` as `status=xfail-parse` and
-/// once at `upstream/assembler-corpus/` as `status=reject | error=…`. The two
+/// once at `upstream/Assembler/` as `status=reject | error=…`. The two
 /// files were byte-identical, so the weaker row was asserting nothing the
 /// stronger one did not already assert, and the contradiction between their
 /// statuses went unnoticed for as long as nothing compared them.

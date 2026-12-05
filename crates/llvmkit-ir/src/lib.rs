@@ -37,7 +37,7 @@
 //! capability rungs, the three run modes, and mutating passes — is in the
 //! [`pass_manager`] module docs**; the `#[function_pass]` / `#[module_pass]`
 //! sugar is documented on [`macro@function_pass`]. Runnable end-to-end demos are
-//! in the crate's `examples/` (`pass_manager_demo.rs`, `authored_pass.rs`).
+//! in the crate's `examples/` (`pass_manager_demo`, `authored_pass`).
 //!
 //! # Where to look
 //!
@@ -48,67 +48,55 @@
 //! - [`pass_context`] — the pass-author contexts ([`FnCx`]/[`ModCx`]) and mutators.
 //! - [`analysis`] — built-in analyses and the bundled [`Analyses`] manager.
 //!
-//! A few transform passes ship today (`DcePass`, `InstSimplifyPass`,
-//! `SimplifyDemandedBitsPass`), and pipeline recipes plus a textual-pipeline
-//! parser are in [`pass_pipeline`]. The surface is still intentionally
-//! incomplete: a broad built-in transform library, bitcode, and a
-//! pipeline-*execution* engine (running a parsed pipeline) are ahead.
+//! The `llvmkit-transforms` crate provides built-in scalar transforms and
+//! textual pipeline construction. Pipeline recipes and textual syntax are
+//! in [`passes::pass_pipeline`].
 
+mod abstract_call_site;
 pub mod addr_space;
-pub mod align;
+mod adt;
 pub mod analysis;
-pub mod ap_float;
-pub mod ap_int;
 pub mod argument;
 pub mod array_len;
 pub mod asm_writer;
-pub mod assumptions;
-pub mod atomic_ordering;
 pub mod atomicrmw_binop;
 pub mod attribute_mask;
 pub mod attributes;
 pub mod auto_upgrade;
 pub mod basic_block;
+pub mod binary_format;
 pub mod block_params;
 pub mod block_state;
+pub mod builtin_gcs;
 pub mod calling_conv;
 pub mod capability;
 pub mod cfg;
-pub mod cfg_update;
+mod cfg_edit_plan;
 pub mod cmp_predicate;
 pub mod comdat;
 pub mod constant;
 pub mod constant_fold;
-pub mod constant_folding;
 pub mod constant_range;
 pub mod constant_range_list;
 pub mod constants;
 pub mod data_layout;
-pub mod dce;
 pub mod debug_loc;
-pub mod demanded_bits;
-pub mod denormal_mode;
 pub mod derived_types;
-pub mod dominator_tree;
-pub mod dwarf;
+mod di_expression_optimizer;
+pub mod dominators;
 pub mod eh_personalities;
 pub mod element;
 pub mod error;
 pub mod float_kind;
 pub mod fmf;
-pub mod fp_class;
-pub mod fp_predicate;
 pub mod function;
 pub mod function_signature;
-pub mod gc_strategy;
 pub mod gep_no_wrap_flags;
 pub mod global_alias;
 pub mod global_ifunc;
 pub mod global_value;
 pub mod global_variable;
-pub mod implied_conditions;
 pub mod inline_asm;
-pub mod inst_simplify;
 pub mod instr_types;
 pub mod instruction;
 pub mod instructions;
@@ -117,25 +105,28 @@ pub mod intrinsic_inst;
 pub mod intrinsics;
 pub mod ir_builder;
 pub mod iter;
-pub mod known_bits;
-pub mod known_fp_class;
+pub(crate) mod keyed_list;
+pub mod layout_token;
 pub(crate) mod llvm_context;
 pub mod marker;
-pub mod matchers;
-pub mod md5;
 pub mod metadata;
 pub mod module;
 pub mod module_flags;
 pub mod module_summary_index;
 pub mod named_md_node;
 pub mod operator;
-pub mod optimization_level;
 pub mod pass_access;
 pub mod pass_context;
+pub mod pass_handler;
 pub mod pass_instrumentation;
 pub mod pass_manager;
-pub mod pass_pipeline;
+pub mod passes;
+pub mod pattern_match;
 pub(crate) mod phi_check;
+mod phi_insertion;
+mod region_clone;
+pub mod support;
+pub mod transforms;
 
 /// Home of [`CrateOnly`], the crate's one call token (D5). Private, so the
 /// token is nameable nowhere outside llvmkit.
@@ -153,53 +144,60 @@ mod crate_only {
 pub(crate) use crate_only::CrateOnly;
 #[cfg(test)]
 mod phi_raw_tests;
-pub mod pointer_analysis;
-pub mod select_pattern;
-pub mod speculation;
+pub(crate) mod slot_hash;
 pub mod ssa_builder;
+mod ssa_repair;
 pub mod struct_body_state;
 pub mod struct_schema;
 pub mod sync_scope;
-pub mod target_library_info;
 pub mod term_open_state;
 pub mod r#type;
 pub mod type_components;
-pub mod type_size;
 pub mod typed_pointer_type;
 pub mod typed_pointer_value;
 pub mod r#use;
+pub(crate) mod use_list;
 pub mod user;
 pub mod value;
 pub mod value_id;
 pub mod value_symbol_table;
-pub mod value_tracking;
 pub mod vec_len;
-pub mod vector_utils;
 pub mod verifier;
-pub mod worklist;
 
 pub mod unnamed_addr;
-pub use analysis::{
-    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, AnalysisKeyId, AnalysisSelector,
-    AnalysisSetKeyId, CfgAnalyses, CfgIncremental, FunctionAnalysis, FunctionAnalysisInvalidator,
-    FunctionAnalysisList, FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy,
-    FunctionAnalysisResult, Idx0, Idx1, Idx2, Idx3, Idx4, Idx5, Idx6, Idx7, ModuleAnalysis,
-    ModuleAnalysisInvalidator, ModuleAnalysisList, ModuleAnalysisManager, ModuleAnalysisResult,
-    ModuleAnalysisSelector, PrefetchableAnalysis, PreservedAnalyses, PreservedAnalysisChecker,
-    RepairOutcome,
+pub use analysis::call_graph::{
+    CallGraph, CallGraphAnalysis, CallGraphEdge, CallGraphNode, CallGraphRead, CallTarget,
 };
-pub use ap_float::{
-    ApFloat, ApFloatCategory, ApFloatCmpResult, ApFloatNextDirection, ApFloatSemantics,
-    ApFloatSign, ApFloatStatus, BinaryExponent, Exactness, LosesInfo, NanPayload, RoundingMode,
+pub use analysis::constant_folding::{
+    ConstantOffsetFromGlobal, FoldNonDeterminism, PreservedCastFlags, can_constant_fold_call_to,
+    constant_fold_binary_intrinsic, constant_fold_binary_op_operands, constant_fold_call,
+    constant_fold_cast_operand, constant_fold_compare_inst_operands, constant_fold_constant,
+    constant_fold_fp_inst_operands, constant_fold_inst_operands, constant_fold_integer_cast,
+    constant_fold_load_from_const, constant_fold_load_from_const_ptr,
+    constant_fold_load_from_uniform_value, constant_fold_load_through_bitcast,
+    constant_fold_unary_op_operand, constant_offset_from_global, flush_fp_constant,
+    is_constant_offset_from_global, lossless_inv_cast, lossless_signed_trunc,
+    lossless_unsigned_trunc,
 };
-pub use ap_int::{ApInt, ApIntDivRem, ApIntRounding, ApIntTruncation, Signedness};
+pub use analysis::demanded_bits::{
+    DemandedBits, DemandedBitsAnalysis, SimplifyDemandedBitsResult, simplify_demanded_bits,
+    simplify_demanded_bits_pass,
+};
+pub use analysis::globals_mod_ref::{GlobalsModRef, GlobalsModRefAnalysis, GlobalsModRefRead};
+pub use analysis::iterated_dominance_frontier::ForwardIdfCalculator;
+pub use analysis::memory_location::{
+    AliasMetadata, LocationExtent, LocationSize, MemoryInstruction, MemoryLocation, VerifiedRead,
+};
+pub use analysis::memory_ssa::{
+    MemoryAccess, MemoryAccessKind, MemoryIncoming, MemorySsa, MemorySsaAnalysis, MemorySsaRead,
+    MemorySsaViolation, MemoryVersion,
+};
 pub use argument::Argument;
-pub use atomic_ordering::AtomicOrdering;
 pub use atomicrmw_binop::AtomicRmwBinOp;
 pub use attribute_mask::AttributeMask;
 pub use attributes::{
     AllocFnKind, AttrIndex, AttrKind, Attribute, AttributeList, AttributePositions, AttributeSet,
-    AttributeStorage, CaptureComponents, CaptureInfo, MemoryEffects, MemoryLocation, ModRefInfo,
+    AttributeStorage, CaptureComponents, CaptureInfo, MemoryClass, MemoryEffects, ModRefInfo,
     StrBoolAttrKind,
 };
 pub use basic_block::{BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel};
@@ -208,7 +206,10 @@ pub use block_state::{BlockTerminationState, Terminated, Unterminated};
 pub use calling_conv::CallingConv;
 pub use capability::{CanMutate, Capability, CapabilityOf, ModuleState, Mutable, ReadOnly};
 pub use cfg::{BasicBlockEdge, FunctionCfg};
-pub use cfg_update::{CfgEdge, CfgUpdate};
+pub use cfg_edit_plan::{
+    CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgEditResult, CfgPlanError, CfgSwitchCase,
+    CfgTarget, CfgTerminator, PlannedBlock,
+};
 pub use cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate, PredicateWithSameSign};
 pub use comdat::{ComdatRef, SelectionKind};
 pub use constant::{
@@ -225,17 +226,6 @@ pub use constant_fold::{
     constant_fold_shuffle_vector_instruction, constant_fold_unary_instruction,
     shufflevector_mask_from_constant,
 };
-pub use constant_folding::{
-    ConstantOffsetFromGlobal, FoldNonDeterminism, PreservedCastFlags, can_constant_fold_call_to,
-    constant_fold_binary_intrinsic, constant_fold_binary_op_operands, constant_fold_call,
-    constant_fold_cast_operand, constant_fold_compare_inst_operands, constant_fold_constant,
-    constant_fold_fp_inst_operands, constant_fold_inst_operands, constant_fold_integer_cast,
-    constant_fold_load_from_const, constant_fold_load_from_const_ptr,
-    constant_fold_load_from_uniform_value, constant_fold_load_through_bitcast,
-    constant_fold_unary_op_operand, constant_offset_from_global, flush_fp_constant,
-    is_constant_offset_from_global, lossless_inv_cast, lossless_signed_trunc,
-    lossless_unsigned_trunc,
-};
 pub use constant_range::{
     ConstantRange, EquivalentIcmp, NoWrapKind, OverflowResult, PosNegHalves, PreferredRangeType,
     RangeIntrinsic,
@@ -248,21 +238,19 @@ pub use constants::{
 pub use data_layout::{
     DataLayout, FunctionPtrAlignType, ManglingMode, PointerSpec, PrimitiveSpec, StructLayoutInfo,
 };
-pub use dce::DcePass;
 pub use debug_loc::DebugLoc;
-pub use demanded_bits::{
-    DemandedBits, DemandedBitsAnalysis, SimplifyDemandedBitsPass, SimplifyDemandedBitsResult,
-    simplify_demanded_bits,
-};
-pub use denormal_mode::{DenormalMode, DenormalModeKind, DenormalModeSide};
 pub use derived_types::{
     AggregateType, AnyTypeEnum, ArrayType, BasicMetadataTypeEnum, BasicTypeEnum, FloatType,
     FunctionType, IntType, LabelType, MetadataType, PointerType, SizedType, StructType,
     TargetExtProperty, TargetExtType, TokenType, VectorType, VoidType,
 };
-pub use dominator_tree::{DominatorTree, DominatorTreeAnalysis, DominatorTreeBlock};
+pub use dominators::{DominatorTree, DominatorTreeAnalysis, DominatorTreeBlock};
 pub use error::{
-    Blame, BrandError, DataLayoutError, InvalidValueNameReason, IrError, IrResult, RenderedType,
+    AggregateInstruction, ArithmeticFamily, Blame, BlockError, BlockSplit, BrandError,
+    BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
+    EditedTerminator, GepConstantError, InstructionCloneError, InvalidValueNameReason, IrError,
+    IrResult, OperandCheck, OperandEditError, PhiCoherenceViolation, PhiEditError,
+    PhiInsertionError, PtrAuthRequirement, RenderedType, SwitchSuccessorEdit,
     TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
     VerifierSubject,
 };
@@ -281,7 +269,6 @@ pub use inline_asm::{
     AsmDialect, ConstraintInfo, ConstraintKind, ConstraintParseError, InlineAsm, InlineAsmOptions,
     InlineAsmVerifyError, SubConstraint, parse_constraints, verify_inline_asm,
 };
-pub use inst_simplify::InstSimplifyPass;
 pub use instr_types::{
     AddFlags, AshrFlags, AtomicCmpXchgConfig, AtomicRmwConfig, AtomicRmwFlags, BinaryOpcode,
     CallAttributeData, CastOpcode, CastOperation, CmpXchgFlags, ExactFlags, IcmpFlags,
@@ -318,10 +305,11 @@ pub use ir_builder::constant_folder::ConstantFolder;
 pub use ir_builder::folder::{IrBuilderFolder, TrustedFolder};
 pub use ir_builder::no_folder::NoFolder;
 pub use ir_builder::{
-    AllocaBuilder, BuilderPositionState, CallBuilder, CallSiteConfig, InsertPoint, IrBuilder,
-    LoadBuilder, Positioned, SelectArm, SelectNarrow, StoreBuilder, Unpositioned,
+    AllocaBuilder, BuilderPositionState, CallBuilder, CallSiteConfig, InPass, InsertPoint,
+    InsertionPlace, IrBuilder, LoadBuilder, PastAllocas, PositionedAtEnd, PositionedBefore,
+    Positioning, Repositionable, SelectArm, SelectNarrow, StoreBuilder, Terminating, Unpositioned,
 };
-pub use known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
+pub use layout_token::LayoutToken;
 pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use metadata::{
     DwarfExpressionOperand, MetadataAttachmentKind, MetadataAttachmentSet, MetadataField,
@@ -338,63 +326,101 @@ pub use named_md_node::{NamedMetadataId, NamedMetadataName};
 pub use operator::{
     OverflowingBinaryOperator, PossiblyExactOperator, is_supported_floating_point_type,
 };
-pub use optimization_level::{
-    OptLevelO0, OptLevelO1, OptLevelO2, OptLevelO3, OptLevelOs, OptLevelOz, OptimizationLevel,
-    OptimizationLevelMarker, ThinOrFullLtoPhase,
-};
 pub use pass_access::{
     Downgrades, FnAccess, Inspect, ModAccess, MutatingFn, MutatingModule, PatchBody,
     PipelineVerdict, ReshapeCfg, RewriteModule, StaysVerified, VerdictFold,
 };
 pub use pass_context::{
-    BasicBlockView, BlockInstructionViews, BrEdit, CallBrEdit, CondBrEdit, FnCx, FnPatch, FnReport,
-    FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView, IntoFunctionId, InvokeEdit,
-    ModCx, ModReport, ModRewrite, ModuleFunctionViews, PatchFunctions, ReshapeFunctions,
-    SwitchEdit, TermEdit,
+    BasicBlockView, BlockInstructionViews, BrEdit, BranchReplacement, BranchSuccessor, CallBrEdit,
+    CondBrEdit, FnCx, FnPatch, FnReport, FnReshape, FunctionBasicBlockViews, FunctionBody,
+    FunctionView, IntoFunctionId, InvokeEdit, ModCx, ModReport, ModuleEditor, ModuleFunctionViews,
+    PatchFunctions, ReshapeFunctions, SwitchEdit, TermEdit,
+};
+pub use pass_handler::{
+    BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
+    ModulePhases, alias_evaluator, alias_evaluator_with_queries, inspect_function, inspect_module,
+    inspect_module_with_functions, inspect_then_patch, inspect_then_reshape, inspect_then_rewrite,
+    iterative_function, iterative_module, iterative_patch, no_op_function, no_op_module,
+    print_memory_ssa, require_dominator_tree, verify_memory_ssa,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
+pub use pass_manager::analysis_manager::{
+    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, AnalysisKeyId, AnalysisSelector,
+    AnalysisSetKeyId, CfgAnalyses, CfgIncremental, FunctionAnalysis, FunctionAnalysisInvalidator,
+    FunctionAnalysisList, FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy,
+    FunctionAnalysisResult, Idx0, Idx1, Idx2, Idx3, Idx4, Idx5, Idx6, Idx7, ModuleAnalysis,
+    ModuleAnalysisInvalidator, ModuleAnalysisList, ModuleAnalysisManager, ModuleAnalysisResult,
+    ModuleAnalysisSelector, PrefetchableAnalysis, PreservedAnalyses, PreservedAnalysisChecker,
+    RepairOutcome,
+};
 pub use pass_manager::{
     DynFunctionPipeline, DynModulePipeline, DynReadOnlyFunctionPipeline, DynReadOnlyModulePipeline,
-    ForEachFunction, FunctionPass, FunctionPassList, FunctionPipeline, FunctionPipelineExecute,
-    FunctionPipelineMember, ModulePass, ModulePassList, ModulePipeline, ModulePipelineExecute,
-    ModulePipelineMember, PassExecution, ProvidesToken, ReadOnlyFn, ReadOnlyMod, VerdictCarry,
-    for_each_function, function_pipeline, module_pipeline, run_function_pass, run_module_pass,
+    ForEachFunction, FunctionAdaptorInvalidation, FunctionPass, FunctionPassList, FunctionPipeline,
+    FunctionPipelineExecute, FunctionPipelineMember, ModulePass, ModulePassList, ModulePipeline,
+    ModulePipelineExecute, ModulePipelineMember, PassExecution, PipelineOutline, ProvidesToken,
+    ReadOnlyFn, ReadOnlyMod, VerdictCarry, for_each_function, function_pipeline, module_pipeline,
+    run_function_pass, run_module_pass,
 };
-// Data-only textual-pipeline recipe names and AST (not yet executable — they
-// mirror LLVM's pipeline strings but construct no passes). Kept importable from
-// the crate root, but hidden from the crate-root doc listing so the runnable
+pub use passes::optimization_level::{
+    OptLevelO0, OptLevelO1, OptLevelO2, OptLevelO3, OptLevelOs, OptLevelOz, OptimizationLevel,
+    OptimizationLevelMarker, ThinOrFullLtoPhase,
+};
+pub use passes::pass_pipeline::{
+    MAX_COMPOSED_PASS_PIPELINE_NESTING, MAX_PASS_PIPELINE_NESTING, PipelineNestingBound,
+};
+pub use passes::pipeline_diagnostic::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
+pub use region_clone::{ClonedRegion, RegionCloneError};
+pub use support::ap_float::{
+    ApFloat, ApFloatCategory, ApFloatCmpResult, ApFloatNextDirection, ApFloatSemantics,
+    ApFloatSign, ApFloatStatus, BinaryExponent, Exactness, LosesInfo, NanPayload, RoundingMode,
+};
+pub use support::ap_int::{ApInt, ApIntDivRem, ApIntRounding, ApIntTruncation, Signedness};
+pub use support::atomic_ordering::AtomicOrdering;
+pub use support::cfg_update::{CfgEdge, CfgUpdate};
+pub use support::floating_point_mode::{DenormalMode, DenormalModeKind, DenormalModeSide};
+pub use support::known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};
+pub use transforms::utils::local::{is_trivially_dead, is_trivially_dead_after_debug_salvage};
+// Textual-pipeline names, recipe data and the parsed AST. The text is made
+// runnable by `llvmkit_transforms` (`parse_module_pass_pipeline`,
+// `parse_function_pass_pipeline`); the recipes are data
+// only, since most of their passes are not ported. Kept importable from the
+// crate root, but hidden from the crate-root doc listing so the runnable
 // pass-authoring surface stays findable; browse them on the [`pass_pipeline`]
 // module page instead.
 #[doc(hidden)]
-pub use pass_pipeline::{
+pub use passes::pass_pipeline::{
     BDCE, CLEANUP_LIFT, CLEANUP_MIN, CLEANUP_O1_ISH, DCE, DEFAULT_O0, DEFAULT_O1, EARLY_CSE,
     FunctionPassScope, FunctionPipelineScope, FunctionPipelineStep, GVN_LITE, HasOptimizationLevel,
     INSTCOMBINE, INSTSIMPLIFY, ModulePassScope, ModulePipelineScope, ModulePipelineStep,
-    NoOptimizationLevel, PassName, PassPipeline, PassPipelineElement, PassPipelineRecipe,
-    PassPipelineTextName, PassScope, PipelineName, PipelineScope, RecipeLevelState, SCCP,
-    SIMPLIFYCFG, cleanup_lift_pipeline, cleanup_min_pipeline, cleanup_o1_ish_pipeline,
-    default_o0_pipeline, default_o1_pipeline, default_pipeline, parse_pass_pipeline_text,
+    NO_OP_FUNCTION, NO_OP_MODULE, NoOptimizationLevel, PassName, PassPipeline, PassPipelineElement,
+    PassPipelineRecipe, PassPipelineTextName, PassScope, PipelineName, PipelineScope,
+    RecipeLevelState, SCCP, SIMPLIFYCFG, cleanup_lift_pipeline, cleanup_min_pipeline,
+    cleanup_o1_ish_pipeline, default_o0_pipeline, default_o1_pipeline, default_pipeline,
+    parse_pass_pipeline_text,
 };
 // Internal contract for llvmkit-asmparser; not public API, may change
 // without notice. The parser runs the verifier's phi-coherence algorithm
 // via this shared helper so the two cannot drift.
+pub use analysis::target_library_info::{LibFunc, TargetLibraryInfo};
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
+pub use phi_insertion::{PhiBatchIndex, PhiIncoming, PhiIncomingValue, PhiInsertion};
 pub use ssa_builder::{
     FloatVariable, IntVariable, IntoIrResult, PointerVariable, SsaBlock, SsaBuilder, SsaBuilderId,
     SsaState,
 };
+pub use ssa_repair::{SsaDefinition, SsaPosition, SsaRepairError, SsaRepairResult};
 pub use struct_body_state::{BodySet, Opaque, StructBodyDyn, StructBodyState};
 pub use struct_schema::{
     ArrayElementLayout, FieldArg, FieldLayout, FieldList, FieldOf, IntoIrField, IntoLayoutValue,
     IrField, LayoutValue, LoweredField, SchemaValue, StructFieldAt, StructFields, StructOf,
     StructSchema, StructSchemaValue,
 };
+pub use support::type_size::TypeSize;
 pub use sync_scope::SyncScope;
-pub use target_library_info::{LibFunc, TargetLibraryInfo};
+pub use transforms::utils::instruction_worklist::Worklist;
 pub use r#type::{IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeKind};
 pub use type_components::{ArrayElement, VectorElement, lanes};
-pub use type_size::TypeSize;
 pub use typed_pointer_type::{TypedPointee, TypedPointerElement, TypedPointerType};
 pub use typed_pointer_value::TypedPointerValue;
 pub use unnamed_addr::UnnamedAddr;
@@ -408,45 +434,45 @@ pub use value::{
 pub use value_id::{
     AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
     FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IntValueId, IntrinsicInstId,
-    OtherPhiInstId, PhiInstId, PointerPhiInstId, PointerValueId, TypedCallInstId, TypedFunctionId,
-    TypedVarArgsFunctionId, VaArgInstId, ValueId, ViewIn,
+    OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, TypedCallInstId,
+    TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId, ValueId, ViewIn,
 };
-pub use worklist::Worklist;
 
-pub use align::{Align, MaybeAlign};
+pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};
+pub use analysis::alias_analysis_evaluator::{
+    AliasEvaluation, evaluate_aliases, evaluate_aliases_with_metadata,
+};
 pub use float_kind::{
     Bfloat, FloatDyn, FloatKind, FloatWiderThan, Fp128, Half, IntoConstantFloat, IntoFloatValue,
     PpcFp128, StaticFloatKind, X86Fp80,
 };
+pub use support::alignment::{Align, MaybeAlign};
 // `f32`/`f64` are std types — no re-export needed.
-pub use fp_class::{FloatUnitKind, FpClassTest, KnownFpClass, MinMaxKind, RoundingIntrinsic};
-pub use fp_predicate::{
+pub use analysis::floating_point_predicate_utils::{
     ImpliedFpClasses, fcmp_implies_class, fcmp_implies_class_of_class,
     fcmp_implies_class_of_constant, fcmp_to_class_test, fcmp_to_class_test_of_constant,
 };
-pub use known_fp_class::{
+pub use analysis::value_tracking::analyze_known_bits_from_and_xor_or;
+pub use analysis::value_tracking::known_fp_class::{
     adjust_known_fp_class_for_select_arm, can_ignore_sign_bit_of_nan, can_ignore_sign_bit_of_zero,
     cannot_be_negative_zero, cannot_be_ordered_less_than_zero, compute_known_fp_class,
     compute_known_fp_class_all, compute_known_fp_class_with_flags, compute_known_fp_sign_bit,
     is_known_never_infinity, is_known_never_infinity_or_nan, is_known_never_nan,
 };
-pub use value_tracking::analyze_known_bits_from_and_xor_or;
+pub use support::known_fp_class::{
+    FloatUnitKind, FpClassTest, KnownFpClass, MinMaxKind, RoundingIntrinsic,
+};
 
 pub use addr_space::{AddrSpace, AddressSpace, Space, SpaceDyn, address_space};
-pub use array_len::{ArrLen, ArrLenDyn, ArrayLen, StaticArrayLen};
-pub use assumptions::{
+pub use analysis::assumption_cache::{
     Assumption, AssumptionCache, AssumptionSource, DomConditionCache,
     find_values_affected_by_condition, is_valid_assume_for_context, will_not_free_between,
 };
-pub use element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
-pub use implied_conditions::{
+pub use analysis::value_tracking::implied_conditions::{
     is_implied_by_dom_condition, is_implied_by_dom_condition_decomposed, is_implied_condition,
     is_implied_condition_decomposed,
 };
-pub use int_width::{
-    IntDyn, IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth, WiderThan, Width,
-};
-pub use pointer_analysis::{
+pub use analysis::value_tracking::pointer_analysis::{
     BytewiseValue, ConstantDataArraySlice, MAX_LOOKUP_SEARCH_DEPTH,
     argument_aliasing_to_returned_pointer, constant_data_array_info, constant_string_info,
     find_alloca_for_value, find_inserted_value, is_bytewise_value,
@@ -455,12 +481,12 @@ pub use pointer_analysis::{
     pointer_base_with_constant_offset, string_length, underlying_object,
     underlying_object_aggressive, underlying_objects, underlying_objects_for_code_gen,
 };
-pub use select_pattern::{
+pub use analysis::value_tracking::select_pattern::{
     MinMaxIntrinsic, MinMaxOperation, SelectPatternFlavor, SelectPatternMatch,
     SelectPatternNanBehavior, SelectPatternResult, can_convert_to_min_or_max_intrinsic,
     match_decomposed_select_pattern, match_select_pattern, select_pattern,
 };
-pub use speculation::{
+pub use analysis::value_tracking::speculation::{
     DEFAULT_TRANSFER_SCAN_LIMIT, SpeculationOptions, block_transfers_execution_to_successor,
     instructions_transfer_execution_to_successor, intrinsic_propagates_poison,
     is_assume_like_intrinsic, is_guaranteed_to_execute_for_every_iteration,
@@ -470,7 +496,7 @@ pub use speculation::{
     must_execute_ub_if_poison_on_path_to, must_trigger_ub, program_undefined_if_poison,
     program_undefined_if_undef_or_poison,
 };
-pub use value_tracking::{
+pub use analysis::value_tracking::{
     CondContext, KnownBitsAnalysis, KnownBitsAnalysisResult, MAX_ANALYSIS_RECURSION_DEPTH,
     NswRequirement, PoisonPolicy, ValueTrackingQuery, adjust_known_bits_for_select_arm,
     can_create_poison, can_create_undef_or_poison, collect_possible_values, compute_constant_range,
@@ -486,8 +512,7 @@ pub use value_tracking::{
     is_sign_bit_check, known_bits_from_operator, masked_value_is_zero, propagates_poison,
     strip_null_test, vscale_range,
 };
-pub use vec_len::{Len, LenDyn, StaticVecLen, VecLen};
-pub use vector_utils::{
+pub use analysis::vector_utils::{
     DemandedOperandElements, MaskedSlide, ShuffleSource, create_interleave_mask,
     create_replicated_mask, create_sequential_mask, create_stride_mask, create_unary_mask,
     deinterleave_intrinsic_factor, find_scalar_element,
@@ -499,6 +524,12 @@ pub use vector_utils::{
     shuffle_demanded_elements, shuffle_mask_with_widest_elements, splat_index, splat_value,
     widen_shuffle_mask_elements, widen_shuffle_mask_elements_in_pairs,
 };
+pub use array_len::{ArrLen, ArrLenDyn, ArrayLen, StaticArrayLen};
+pub use element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
+pub use int_width::{
+    IntDyn, IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth, WiderThan, Width,
+};
+pub use vec_len::{Len, LenDyn, StaticVecLen, VecLen};
 // `bool`/`i8`/`i16`/`i32`/`i64`/`i128` are std types — no re-export.
 
 #[cfg(feature = "macros")]

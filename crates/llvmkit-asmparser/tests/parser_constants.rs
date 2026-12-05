@@ -6,13 +6,13 @@
 
 use llvmkit_asmparser::{ll_parser::Parser, parse_error::ParseError, parser};
 use llvmkit_ir::module_new;
-use llvmkit_ir::{ArrayType, Module};
+use llvmkit_ir::{ArrayType, ConstantError, Module, PtrAuthRequirement};
 
 pub mod support;
 
 fn parse_and_render(module_name: &str, src: &[u8]) -> String {
-    let module = Module::dynamic(module_name);
-    Parser::new(src, &module)
+    let mut module = Module::dynamic(module_name);
+    Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -48,8 +48,8 @@ fn assert_parse_print_parse_stable(text: &str) {
 /// messages that upstream prints bare.
 fn assert_parse_error(src: &[u8], expected_message: &str) {
     let err = {
-        let module = Module::dynamic("parser_constants_error");
-        Parser::new(src, &module)
+        let mut module = Module::dynamic("parser_constants_error");
+        Parser::new(src, module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .expect_err("fixture is rejected")
@@ -61,7 +61,7 @@ fn assert_parse_error(src: &[u8], expected_message: &str) {
 #[test]
 fn struct_constant_initializer_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/aggregate-constant-values/struct_constant_initializer_round_trips.ll"
+        "fixtures/upstream/Assembler/aggregate-constant-values/struct_constant_initializer_round_trips.ll"
     );
 
     let text = parse_and_render("struct_constant_initializer_round_trips", FIXTURE);
@@ -75,7 +75,7 @@ fn struct_constant_initializer_round_trips() {
 #[test]
 fn array_constant_initializer_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/aggregate-constant-values/array_constant_initializer_round_trips.ll"
+        "fixtures/upstream/Assembler/aggregate-constant-values/array_constant_initializer_round_trips.ll"
     );
 
     let text = parse_and_render("array_constant_initializer_round_trips", FIXTURE);
@@ -102,7 +102,7 @@ fn scalable_vector_splat_constant_round_trips() {
 #[test]
 fn getelementptr_constant_expr_initializer_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/getelementptr_constant_expr_initializer_round_trips.ll"
+        "fixtures/ll_parser/parse_value_id/getelementptr_constant_expr_initializer_round_trips.ll"
     );
 
     let text = parse_and_render(
@@ -119,8 +119,9 @@ fn getelementptr_constant_expr_initializer_round_trips() {
 /// Exact `addrspacecast` constant expression from `test/Assembler/ConstantExprNoFold.ll`.
 #[test]
 fn constant_expr_casts_round_trip() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/ConstantExprNoFold/constant_expr_casts_round_trip.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/ConstantExprNoFold/constant_expr_casts_round_trip.ll"
+    );
 
     let text = parse_and_render("constant_expr_casts_round_trip", FIXTURE);
     assert_check_lines(
@@ -136,7 +137,7 @@ fn constant_expr_casts_round_trip() {
 #[test]
 fn constant_expr_fold_full_vector_gep_and_bitcast_fixture() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/ConstantExprFold/constant_expr_fold_full_vector_gep_and_bitcast_fixture.ll"
+        "fixtures/upstream/Assembler/ConstantExprFold/constant_expr_fold_full_vector_gep_and_bitcast_fixture.ll"
     );
 
     let text = parse_and_render(
@@ -170,7 +171,7 @@ fn constant_expr_fold_full_vector_gep_and_bitcast_fixture() {
 #[test]
 fn constant_expr_fold_cast_fixture_matches_upstream() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/ConstantExprFoldCast/constant_expr_fold_cast_fixture_matches_upstream.ll"
+        "fixtures/upstream/Assembler/ConstantExprFoldCast/constant_expr_fold_cast_fixture_matches_upstream.ll"
     );
 
     let text = parse_and_render("constant_expr_fold_cast_fixture_matches_upstream", FIXTURE);
@@ -198,7 +199,7 @@ fn constant_expr_fold_cast_fixture_matches_upstream() {
 #[test]
 fn constant_select_survives_parsing_as_an_instruction() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/ConstantExprFoldSelect/constant_expr_fold_select_vector_fixture_matches_upstream.ll"
+        "fixtures/upstream/Assembler/ConstantExprFoldSelect/constant_expr_fold_select_vector_fixture_matches_upstream.ll"
     );
 
     let text = parse_and_render("constant_select_survives_parsing", FIXTURE);
@@ -215,7 +216,7 @@ fn constant_select_survives_parsing_as_an_instruction() {
 #[test]
 fn constant_expr_gep_round_trip() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseValID/constant_expr_gep_round_trip.ll");
+        include_bytes!("fixtures/ll_parser/parse_value_id/constant_expr_gep_round_trip.ll");
 
     let text = parse_and_render("constant_expr_gep_round_trip", FIXTURE);
     assert_check_lines(
@@ -228,8 +229,9 @@ fn constant_expr_gep_round_trip() {
 /// `test/Assembler/opaque-ptr.ll`.
 #[test]
 fn constant_expr_vector_gep_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/opaque-ptr/constexpr_vector_gep_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/opaque-ptr/constexpr_vector_gep_round_trips.ll"
+    );
 
     let text = parse_and_render("constant_expr_vector_gep_round_trips", FIXTURE);
     assert_check_lines(
@@ -242,7 +244,8 @@ fn constant_expr_vector_gep_round_trips() {
 /// Exact constant-expression GEP flag forms from `test/Assembler/flags.ll`.
 #[test]
 fn constant_expr_gep_flags_match_upstream_flags_fixture() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/flags/constant_expr_gep_flags.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Assembler/flags/constant_expr_gep_flags.ll");
 
     let text = parse_and_render("constant_expr_gep_flags", FIXTURE);
     assert_check_lines(
@@ -266,7 +269,7 @@ fn constant_expr_gep_flags_match_upstream_flags_fixture() {
 #[test]
 fn constant_expr_gep_flags_addrspace_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/flags/constant_expr_gep_flags_addrspace.ll");
+        include_bytes!("fixtures/upstream/Assembler/flags/constant_expr_gep_flags_addrspace.ll");
 
     let text = parse_and_render("constant_expr_gep_flags_addrspace", FIXTURE);
     assert_check_lines(
@@ -282,7 +285,7 @@ fn constant_expr_gep_flags_addrspace_round_trips() {
 #[test]
 fn constant_expr_gep_inrange_apint_bounds_truncate_to_index_width() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/constant_expr_gep_inrange_apint_trunc.ll"
+        "fixtures/ll_parser/parse_value_id/constant_expr_gep_inrange_apint_trunc.ll"
     );
 
     let text = parse_and_render("constant_expr_gep_inrange_apint_trunc", FIXTURE);
@@ -296,9 +299,8 @@ fn constant_expr_gep_inrange_apint_bounds_truncate_to_index_width() {
 /// branch: endpoints accept `s0x` / `u0x` hexadecimal APSInt tokens.
 #[test]
 fn constant_expr_gep_inrange_hex_apsint_bounds_round_trip() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/constant_expr_gep_inrange_hex_apsint.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_value_id/constant_expr_gep_inrange_hex_apsint.ll");
 
     let text = parse_and_render("constant_expr_gep_inrange_hex_apsint", FIXTURE);
     assert_check_lines(
@@ -314,7 +316,7 @@ fn constant_expr_gep_inrange_hex_apsint_bounds_round_trip() {
 #[test]
 fn constant_expr_gep_inrange_signed_hex_active_bits_are_preserved() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/constant_expr_gep_inrange_signed_hex_active_bits_invalid.ll"
+        "fixtures/ll_parser/parse_value_id/constant_expr_gep_inrange_signed_hex_active_bits_invalid.ll"
     );
 
     assert_parse_error(FIXTURE, "expected end to be larger than start");
@@ -374,7 +376,7 @@ fn an_inrange_bound_and_an_integer_literal_read_a_token_identically() {
 #[test]
 fn blockaddress_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseValID/blockaddress_round_trips.ll");
+        include_bytes!("fixtures/ll_parser/parse_value_id/blockaddress_round_trips.ll");
 
     let text = parse_and_render("blockaddress_round_trips", FIXTURE);
     assert_check_lines(&text, &["@addr = global ptr blockaddress(@f, %entry)"]);
@@ -386,7 +388,7 @@ fn blockaddress_round_trips() {
 #[test]
 fn dso_local_equivalent_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseValID/dso_local_equivalent_round_trips.ll");
+        include_bytes!("fixtures/ll_parser/parse_value_id/dso_local_equivalent_round_trips.ll");
 
     let text = parse_and_render("dso_local_equivalent_round_trips", FIXTURE);
     assert_check_lines(&text, &["@p = global ptr dso_local_equivalent @f"]);
@@ -398,7 +400,7 @@ fn dso_local_equivalent_round_trips() {
 #[test]
 fn no_cfi_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseValID/no_cfi_round_trips.ll");
+        include_bytes!("fixtures/ll_parser/parse_value_id/no_cfi_round_trips.ll");
 
     let text = parse_and_render("no_cfi_round_trips", FIXTURE);
     assert_check_lines(&text, &["@p = global ptr no_cfi @f"]);
@@ -508,8 +510,9 @@ fn token_zeroinitializer_is_the_token_none_constant() {
 /// Exact `ptrtoaddr` constant expression from `test/Assembler/ptrtoaddr.ll`.
 #[test]
 fn ptrtoaddr_constant_expr_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/ptrtoaddr/ptrtoaddr_constant_expr_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/ptrtoaddr/ptrtoaddr_constant_expr_round_trips.ll"
+    );
 
     let text = parse_and_render("ptrtoaddr_constant_expr_round_trips", FIXTURE);
     assert_check_lines(
@@ -543,42 +546,32 @@ fn unsupported_constant_expr_opcodes_are_rejected() {
     for (opcode, src) in [
         (
             "fadd",
-            include_bytes!(
-                "fixtures/upstream/LLParser-parseValID/unsupported_constant_expr_fadd.ll"
-            )
-            .as_slice(),
+            include_bytes!("fixtures/ll_parser/parse_value_id/unsupported_constant_expr_fadd.ll")
+                .as_slice(),
         ),
         (
             "zext",
-            include_bytes!(
-                "fixtures/upstream/LLParser-parseValID/unsupported_constant_expr_zext.ll"
-            )
-            .as_slice(),
+            include_bytes!("fixtures/ll_parser/parse_value_id/unsupported_constant_expr_zext.ll")
+                .as_slice(),
         ),
         (
             "mul",
-            include_bytes!(
-                "fixtures/upstream/LLParser-parseValID/unsupported_constant_expr_mul.ll"
-            )
-            .as_slice(),
+            include_bytes!("fixtures/ll_parser/parse_value_id/unsupported_constant_expr_mul.ll")
+                .as_slice(),
         ),
         (
             "select",
-            include_bytes!(
-                "fixtures/upstream/LLParser-parseValID/unsupported_constant_expr_select.ll"
-            )
-            .as_slice(),
+            include_bytes!("fixtures/ll_parser/parse_value_id/unsupported_constant_expr_select.ll")
+                .as_slice(),
         ),
         (
             "icmp",
-            include_bytes!(
-                "fixtures/upstream/LLParser-parseValID/unsupported_constant_expr_icmp.ll"
-            )
-            .as_slice(),
+            include_bytes!("fixtures/ll_parser/parse_value_id/unsupported_constant_expr_icmp.ll")
+                .as_slice(),
         ),
     ] {
-        let module = module_new!("parser_constants_unsupported").expect("fresh module");
-        let err = Parser::new(src, &module)
+        let mut module = module_new!("parser_constants_unsupported").expect("fresh module");
+        let err = Parser::new(src, module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .expect_err("unsupported constexpr is rejected");
@@ -610,6 +603,144 @@ fn constant_expr_shufflevector_rejects_out_of_range_mask() {
     );
 }
 
+/// Each refusal of `LLParser::parseValID`'s constant-expression and `ptrauth`
+/// arms is anchored at `ID.Loc`, the expression's first token, as every one of
+/// those `error(ID.Loc, ...)` calls is. Each expression ends its line and the
+/// next token is on the following line, so an anchor that drifted past the
+/// closing `)` reports the wrong line.
+///
+/// Ports the anchors of `LLParser::parseValID`'s `kw_ptrauth`,
+/// `kw_getelementptr`, `kw_extractelement`, `kw_insertelement` and
+/// `kw_shufflevector` arms; the texts are upstream's. The shufflevector case
+/// whose mask is out of range is the refusal the IR raises after the
+/// parser's own guard, which upstream's single `isValidOperands` call
+/// reports at the same `ID.Loc`.
+///
+/// The validators' sites are the 16 `message_at` / `expected_at` calls
+/// `fc2df246` re-anchored (`git diff 8a36e8be fc2df246 --
+/// crates/llvmkit-asmparser/src/ll_parser.rs | grep -cE
+/// '^\+.*(message_at|expected_at)\('`, measured at `416d6e37`). Each one parsed text
+/// can reach has a case below, the GEP base check on an empty operand list
+/// among them (`getelementptr (i8, )`, which `parse_global_value_vector`
+/// returns empty): 14 of the 16. The other two are unreachable from text: the
+/// `AnyTypeEnum::Vector` fallbacks that follow `is_valid_shufflevector` /
+/// `is_valid_extractelement`, which those guards already require to be
+/// vectors. The `ptrauth` and IR-refused shufflevector cases cover the two
+/// `ParseError::Constant` / shufflevector anchors in `build_constant_expr`
+/// and `parse_ptrauth_constant`.
+#[test]
+fn constant_expression_refusals_are_anchored_at_the_expression() {
+    for (source, message, anchor) in [
+        (
+            "@auth = global ptr ptrauth (i32 0, i32 0)\n@next = global i32 0\n",
+            "constant ptrauth base pointer must be a pointer",
+            "ptrauth",
+        ),
+        (
+            "@p = global ptr getelementptr (i8, i32 0, i64 1)\n@next = global i32 0\n",
+            "base of getelementptr must be a pointer",
+            "getelementptr",
+        ),
+        (
+            "@g = external global i8\n\
+             @p = global ptr getelementptr ({ i32, ptr }, ptr @g, i32 0, i32 1, i32 0)\n\
+             @next = global i32 0\n",
+            "invalid getelementptr indices",
+            "getelementptr",
+        ),
+        (
+            "@g = external global i8\n\
+             @p = global ptr getelementptr inrange(1, 1) (i8, ptr @g, i64 1)\n\
+             @next = global i32 0\n",
+            "expected end to be larger than start",
+            "getelementptr",
+        ),
+        (
+            "@p = global ptr getelementptr (i8, )\n@next = global i32 0\n",
+            "base of getelementptr must be a pointer",
+            "getelementptr",
+        ),
+        (
+            "@g = external global i8\n\
+             @p = global ptr getelementptr (i8, ptr @g, float 0.0)\n\
+             @next = global i32 0\n",
+            "getelementptr index must be an integer",
+            "getelementptr",
+        ),
+        (
+            "@p = global <2 x ptr> getelementptr (i8, <2 x ptr> zeroinitializer, \
+             <4 x i64> zeroinitializer)\n@next = global i32 0\n",
+            "getelementptr vector index has a wrong number of elements",
+            "getelementptr",
+        ),
+        (
+            "%T = type opaque\n@g = external global i8\n\
+             @p = global ptr getelementptr (%T, ptr @g, i64 1)\n\
+             @next = global i32 0\n",
+            "base element of getelementptr must be sized",
+            "getelementptr",
+        ),
+        (
+            "@g = external global i8\n\
+             @p = global ptr getelementptr (<vscale x 2 x i32>, ptr @g, i64 1)\n\
+             @next = global i32 0\n",
+            "invalid base element for constant getelementptr",
+            "getelementptr",
+        ),
+        (
+            "@x = global <2 x i32> shufflevector (<2 x i32> zeroinitializer, \
+             <2 x i32> zeroinitializer)\n@next = global i32 0\n",
+            "expected three operands to shufflevector",
+            "shufflevector",
+        ),
+        (
+            "@x = global <2 x i32> shufflevector (<2 x i32> zeroinitializer, \
+             <2 x i64> zeroinitializer, <2 x i32> zeroinitializer)\n@next = global i32 0\n",
+            "invalid operands to shufflevector",
+            "shufflevector",
+        ),
+        (
+            "@x = global i32 extractelement (<2 x i32> zeroinitializer)\n@next = global i32 0\n",
+            "expected two operands to extractelement",
+            "extractelement",
+        ),
+        (
+            "@x = global i32 extractelement (i32 0, i32 0)\n@next = global i32 0\n",
+            "invalid extractelement operands",
+            "extractelement",
+        ),
+        (
+            "@x = global <2 x i32> insertelement (<2 x i32> zeroinitializer, i32 0)\n\
+             @next = global i32 0\n",
+            "expected three operands to insertelement",
+            "insertelement",
+        ),
+        (
+            "@x = global <2 x i32> insertelement (<2 x i32> zeroinitializer, i64 0, i32 0)\n\
+             @next = global i32 0\n",
+            "invalid insertelement operands",
+            "insertelement",
+        ),
+        (
+            "define <2 x i32> @bad() {\n  ret <2 x i32> shufflevector (<2 x i32> <i32 1, i32 2>, \
+             <2 x i32> <i32 3, i32 4>, <2 x i32> <i32 0, i32 4>)\n}\n",
+            "invalid operands to shufflevector",
+            "shufflevector",
+        ),
+    ] {
+        let (found, at) = support::rejection_at(source);
+        assert_eq!(found, message, "{source:?}");
+        let offset = source
+            .find(anchor)
+            .unwrap_or_else(|| panic!("{anchor} is in {source:?}"));
+        assert_eq!(
+            at,
+            support::line_and_column(source.as_bytes(), offset),
+            "`{message}` is not anchored at `{anchor}`"
+        );
+    }
+}
+
 /// `test/Bitcode/vscale-round-trip.ll`, the whole file, asserting each of its
 /// four `CHECK-LABEL` / `CHECK` pairs in file order.
 ///
@@ -625,7 +756,7 @@ fn constant_expr_shufflevector_rejects_out_of_range_mask() {
 /// to give it a scalable result type.
 #[test]
 fn vscale_round_trip_fixture_matches_upstream() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/vscale-round-trip.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Bitcode/vscale-round-trip.ll");
 
     let text = parse_and_render("vscale_round_trip_fixture_matches_upstream", FIXTURE);
     assert_check_lines(
@@ -648,8 +779,9 @@ fn vscale_round_trip_fixture_matches_upstream() {
 /// `test/Assembler/constant-getelementptr-scalable_pointee.ll`.
 #[test]
 fn constant_expr_gep_rejects_scalable_vector_pointee() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/constant-getelementptr-scalable_pointee.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/constant-getelementptr-scalable_pointee/constant-getelementptr-scalable_pointee.ll"
+    );
 
     assert_parse_error(FIXTURE, "invalid base element for constant getelementptr");
 }
@@ -662,7 +794,7 @@ fn constant_expr_gep_rejects_scalable_vector_pointee() {
 #[test]
 fn constant_expr_gep_rejects_disagreeing_vector_index_widths() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/getelementptr-vec/getelementptr_vec_ce2.ll");
+        include_bytes!("fixtures/upstream/Assembler/getelementptr-vec/getelementptr_vec_ce2.ll");
 
     assert_parse_error(
         FIXTURE,
@@ -775,34 +907,44 @@ fn constant_splat_diagnostics_match_upstream_text() {
     const SPLITS: &[(&str, &[u8], &str)] = &[
         (
             "not_a_scalar",
-            include_bytes!("fixtures/upstream/constant-splat-diagnostics/not_a_sclar.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/constant-splat-diagnostics/not_a_sclar/not_a_sclar.ll"
+            ),
             "constant expression type mismatch: got type '<1 x i32>' but expected 'i32'",
         ),
         (
             "not_a_vector",
-            include_bytes!("fixtures/upstream/constant-splat-diagnostics/not_a_vector.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/constant-splat-diagnostics/not_a_vector/not_a_vector.ll"
+            ),
             "vector constant must have vector type",
         ),
         (
             "wrong_explicit_type",
-            include_bytes!("fixtures/upstream/constant-splat-diagnostics/wrong_explicit_type.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/constant-splat-diagnostics/wrong_explicit_type/wrong_explicit_type.ll"
+            ),
             "constant expression type mismatch: got type 'i8' but expected 'i32'",
         ),
         (
             "wrong_implicit_type",
-            include_bytes!("fixtures/upstream/constant-splat-diagnostics/wrong_implicit_type.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/constant-splat-diagnostics/wrong_implicit_type/wrong_implicit_type.ll"
+            ),
             "constant expression type mismatch: got type 'i8' but expected 'i32'",
         ),
         (
             "not_a_constant",
-            include_bytes!("fixtures/upstream/constant-splat-diagnostics/not_a_constant.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/constant-splat-diagnostics/not_a_constant/not_a_constant.ll"
+            ),
             "expected instruction opcode",
         ),
     ];
 
     for (name, fixture, expected) in SPLITS {
-        let module = Module::dynamic(*name);
-        let err = Parser::new(fixture, &module)
+        let mut module = Module::dynamic(*name);
+        let err = Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .expect_err("split is rejected");
@@ -954,8 +1096,8 @@ fn zeroinitializer_of_an_unzeroable_type_is_an_invalid_null_constant() {
         "define void @f() {\nentry:\n  %v = freeze exnref zeroinitializer\n  ret void\n}\n",
         "define void @f() {\nentry:\n  %v = freeze target(\"unknown_target_type\") zeroinitializer\n  ret void\n}\n",
     ] {
-        let module = module_new!("parser_constants_unzeroable").expect("fresh module");
-        let err = Parser::new(source.as_bytes(), &module)
+        let mut module = module_new!("parser_constants_unzeroable").expect("fresh module");
+        let err = Parser::new(source.as_bytes(), module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .expect_err("an unzeroable type is rejected");
@@ -1044,9 +1186,8 @@ fn an_array_of_an_unzeroable_target_type_has_a_zeroinitializer() {
 /// shape accepted by upstream.
 #[test]
 fn ptrauth_five_operands_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/ptrauth_five_operands_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_value_id/ptrauth_five_operands_round_trips.ll");
 
     let text = parse_and_render("ptrauth_five_operands_round_trips", FIXTURE);
     assert_check_lines(
@@ -1061,8 +1202,9 @@ fn ptrauth_five_operands_round_trips() {
 /// Exact default ptrauth operand elision from `test/Assembler/ptrauth-const.ll`.
 #[test]
 fn ptrauth_default_operands_are_elided() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/ptrauth-const/ptrauth_default_operands_are_elided.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/ptrauth-const/ptrauth_default_operands_are_elided.ll"
+    );
 
     let text = parse_and_render("ptrauth_default_operands_are_elided", FIXTURE);
     assert_check_lines(&text, &["@basic = global ptr ptrauth (ptr @var, i32 0)"]);
@@ -1074,36 +1216,116 @@ fn ptrauth_default_operands_are_elided() {
 fn ptrauth_invalid_operands_match_upstream_diagnostics() {
     for (fixture, expected) in [
         (
-            include_bytes!("fixtures/upstream/ptrauth-const/invalid_ptrauth_base_pointer.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_base_pointer.ll"
+            )
+            .as_slice(),
             "constant ptrauth base pointer must be a pointer",
         ),
         (
-            include_bytes!("fixtures/upstream/ptrauth-const/invalid_ptrauth_key.ll").as_slice(),
+            include_bytes!("fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_key.ll")
+                .as_slice(),
             "constant ptrauth key must be i32 constant",
         ),
         (
-            include_bytes!("fixtures/upstream/ptrauth-const/invalid_ptrauth_addr_disc.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_addr_disc.ll"
+            )
+            .as_slice(),
             "constant ptrauth address discriminator must be a pointer",
         ),
         (
-            include_bytes!("fixtures/upstream/ptrauth-const/invalid_ptrauth_disc_expr.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_disc_expr.ll"
+            )
+            .as_slice(),
             "constant ptrauth integer discriminator must be i64 constant",
         ),
         (
-            include_bytes!("fixtures/upstream/ptrauth-const/invalid_ptrauth_disc_type.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_disc_type.ll"
+            )
+            .as_slice(),
             "constant ptrauth integer discriminator must be i64 constant",
         ),
         (
-            include_bytes!("fixtures/upstream/ptrauth-const/invalid_ptrauth_deactivation.ll")
-                .as_slice(),
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_deactivation.ll"
+            )
+            .as_slice(),
             "constant ptrauth deactivation symbol must be a pointer",
         ),
     ] {
         assert_parse_error(fixture, expected);
+    }
+}
+
+/// The same `test/Assembler/invalid-ptrauth-const*.ll` fixtures, matched by
+/// the rule each breaks: the parser hands the IR's typed refusal over as
+/// `ParseError::Constant` instead of a string.
+///
+/// **llvmkit-specific**: upstream's diagnostics are text; the typed payload is
+/// llvmkit's. The text is pinned by
+/// [`ptrauth_invalid_operands_match_upstream_diagnostics`].
+#[test]
+fn ptrauth_invalid_operands_carry_the_typed_rule() {
+    for (fixture, rule) in [
+        (
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_base_pointer.ll"
+            )
+            .as_slice(),
+            PtrAuthRequirement::BasePointer,
+        ),
+        (
+            include_bytes!("fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_key.ll")
+                .as_slice(),
+            PtrAuthRequirement::Key,
+        ),
+        (
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_addr_disc.ll"
+            )
+            .as_slice(),
+            PtrAuthRequirement::AddressDiscriminator,
+        ),
+        (
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_disc_expr.ll"
+            )
+            .as_slice(),
+            PtrAuthRequirement::IntegerDiscriminator,
+        ),
+        (
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_disc_type.ll"
+            )
+            .as_slice(),
+            PtrAuthRequirement::IntegerDiscriminator,
+        ),
+        (
+            include_bytes!(
+                "fixtures/upstream/Assembler/ptrauth-const/invalid_ptrauth_deactivation.ll"
+            )
+            .as_slice(),
+            PtrAuthRequirement::DeactivationSymbolType,
+        ),
+    ] {
+        let mut module = Module::dynamic("parser_constants_ptrauth_rule");
+        let err = Parser::new(fixture, module.layout_token())
+            .expect("lexer primes")
+            .parse_module()
+            .expect_err("fixture is rejected");
+        assert!(
+            matches!(
+                err,
+                ParseError::Constant {
+                    error: ConstantError::PtrAuth(found),
+                    ..
+                } if found == rule
+            ),
+            "{rule:?}: got {err:?}"
+        );
     }
 }
 
@@ -1112,7 +1334,7 @@ fn ptrauth_invalid_operands_match_upstream_diagnostics() {
 #[test]
 fn forward_blockaddress_resolves_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/forward_blockaddress_resolves_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/forward_blockaddress_resolves_later_signature.ll"
     );
 
     let text = parse_and_render("forward_blockaddress_resolves_later_signature", FIXTURE);
@@ -1132,7 +1354,7 @@ fn forward_blockaddress_resolves_later_signature() {
 #[test]
 fn nested_forward_blockaddress_resolves_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/nested_forward_blockaddress_resolves_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/nested_forward_blockaddress_resolves_later_signature.ll"
     );
 
     let text = parse_and_render(
@@ -1158,7 +1380,7 @@ fn nested_forward_blockaddress_resolves_later_signature() {
 /// The IR shape is `test/Bitcode/blockaddress-addrspace.ll::return-self-good.ll`
 /// with its address spaces dropped. The fixture itself is in the corpus and
 /// passing — `parser_corpus_manifest.txt` drives
-/// `upstream/blockaddress-addrspace/return_self_good.ll` at `status=pass`,
+/// `upstream/Bitcode/blockaddress-addrspace/return_self_good.ll` at `status=pass`,
 /// program address space and all — so this is not a stand-in for a blocked
 /// fixture. Dropping the address spaces is what isolates the `BlockAddressPFS`
 /// route from `parseOptionalProgramAddrSpace`, which the corpus row exercises
@@ -1166,7 +1388,7 @@ fn nested_forward_blockaddress_resolves_later_signature() {
 #[test]
 fn same_function_forward_blockaddress_resolves_by_name() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/blockaddress-self/self_named_label.ll");
+        include_bytes!("fixtures/upstream/Assembler/blockaddress-self/self_named_label.ll");
 
     let text = parse_and_render("same_function_forward_blockaddress_by_name", FIXTURE);
     assert_check_lines(&text, &["ret ptr blockaddress(@take_self_named, %L3)"]);
@@ -1184,7 +1406,7 @@ fn same_function_forward_blockaddress_resolves_by_name() {
 #[test]
 fn same_function_forward_blockaddress_resolves_by_number() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/blockaddress-self/self_numbered_label.ll");
+        include_bytes!("fixtures/upstream/Assembler/blockaddress-self/self_numbered_label.ll");
 
     let text = parse_and_render("same_function_forward_blockaddress_by_number", FIXTURE);
     assert_check_lines(&text, &["ret ptr blockaddress(@take_self_numbered, %2)"]);
@@ -1199,7 +1421,9 @@ fn same_function_forward_blockaddress_resolves_by_number() {
 #[test]
 fn numeric_blockaddress_label_after_the_function_is_defined_is_rejected() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/blockaddress-self/numeric_label_after_definition.ll"),
+        include_bytes!(
+            "fixtures/upstream/Assembler/blockaddress-self/numeric_label_after_definition.ll"
+        ),
         "cannot take address of numeric label after the function is defined",
     );
 }
@@ -1209,7 +1433,7 @@ fn numeric_blockaddress_label_after_the_function_is_defined_is_rejected() {
 #[test]
 fn forward_dso_and_no_cfi_resolve_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/forward_dso_and_no_cfi_resolve_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/forward_dso_and_no_cfi_resolve_later_signature.ll"
     );
 
     let text = parse_and_render("forward_dso_and_no_cfi_resolve_later_signature", FIXTURE);
@@ -1230,7 +1454,7 @@ fn forward_dso_and_no_cfi_resolve_later_signature() {
 #[test]
 fn function_body_forward_blockaddress_resolves_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/function_body_forward_blockaddress_resolves_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/function_body_forward_blockaddress_resolves_later_signature.ll"
     );
 
     let text = parse_and_render("function_body_forward_blockaddress", FIXTURE);
@@ -1243,7 +1467,7 @@ fn function_body_forward_blockaddress_resolves_later_signature() {
 #[test]
 fn function_body_forward_aggregate_blockaddress_resolves_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/function_body_forward_aggregate_blockaddress_resolves_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/function_body_forward_aggregate_blockaddress_resolves_later_signature.ll"
     );
 
     let text = parse_and_render("function_body_forward_aggregate_blockaddress", FIXTURE);
@@ -1259,7 +1483,7 @@ fn function_body_forward_aggregate_blockaddress_resolves_later_signature() {
 #[test]
 fn function_body_forward_numbered_blockaddress_resolves_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/function_body_forward_numbered_blockaddress_resolves_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/function_body_forward_numbered_blockaddress_resolves_later_signature.ll"
     );
 
     let text = parse_and_render("function_body_forward_numbered_blockaddress", FIXTURE);
@@ -1272,7 +1496,7 @@ fn function_body_forward_numbered_blockaddress_resolves_later_signature() {
 #[test]
 fn forward_blockaddress_preserves_function_address_space() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/return_fwddecl_good.ll");
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/return_fwddecl_good.ll");
 
     let text = parse_and_render("forward_blockaddress_addrspace", FIXTURE);
     assert_check_lines(
@@ -1287,7 +1511,7 @@ fn forward_blockaddress_preserves_function_address_space() {
 #[test]
 fn nested_forward_dso_and_no_cfi_resolve_later_signature() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/nested_forward_dso_and_no_cfi_resolve_later_signature.ll"
+        "fixtures/ll_parser/parse_value_id/nested_forward_dso_and_no_cfi_resolve_later_signature.ll"
     );
 
     let text = parse_and_render(
@@ -1315,7 +1539,7 @@ fn nested_forward_dso_and_no_cfi_resolve_later_signature() {
 #[test]
 fn global_initializer_forward_blockaddress_takes_the_demanded_address_space() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/global_fwddecl_good.ll");
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/global_fwddecl_good.ll");
 
     let text = parse_and_render("global_fwddecl_good", FIXTURE);
     assert_check_lines(
@@ -1334,7 +1558,7 @@ fn global_initializer_forward_blockaddress_takes_the_demanded_address_space() {
 #[test]
 fn global_initializer_forward_blockaddress_address_space_mismatch_is_rejected() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/global_fwddecl_bad.ll"),
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/global_fwddecl_bad.ll"),
         "'bb' defined with type 'ptr addrspace(1)' but expected 'ptr addrspace(2)'",
     );
 }
@@ -1346,7 +1570,7 @@ fn global_initializer_forward_blockaddress_address_space_mismatch_is_rejected() 
 #[test]
 fn global_initializer_blockaddress_address_space_mismatch_is_rejected() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/global_use_bad.ll"),
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/global_use_bad.ll"),
         "constant expression type mismatch: got type 'ptr addrspace(1)' but expected 'ptr addrspace(2)'",
     );
 }
@@ -1358,7 +1582,7 @@ fn global_initializer_blockaddress_address_space_mismatch_is_rejected() {
 #[test]
 fn a_non_pointer_type_for_a_forward_blockaddress_is_rejected() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/bad_type_not_ptr.ll"),
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/bad_type_not_ptr.ll"),
         "type of blockaddress must be a pointer and not 'i8'",
     );
 }
@@ -1370,7 +1594,7 @@ fn a_non_pointer_type_for_a_forward_blockaddress_is_rejected() {
 #[test]
 fn a_global_initializer_blockaddress_naming_an_undefined_function_is_rejected() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/blockaddress-addrspace/bad_type_not_i8_ptr.ll"),
+        include_bytes!("fixtures/upstream/Bitcode/blockaddress-addrspace/bad_type_not_i8_ptr.ll"),
         "expected function name in blockaddress",
     );
 }
@@ -1381,7 +1605,7 @@ fn a_global_initializer_blockaddress_naming_an_undefined_function_is_rejected() 
 /// resolve `%0`, since the numbering exists solely while that body is open.
 #[test]
 fn global_initializer_forward_blockaddress_resolves_a_numbered_label() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/pr119818.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/pr119818/pr119818.ll");
 
     let text = parse_and_render("pr119818", FIXTURE);
     assert_check_lines(
@@ -1400,7 +1624,7 @@ fn global_initializer_forward_blockaddress_resolves_a_numbered_label() {
 #[test]
 fn dso_local_equivalent_naming_an_undefined_function_is_rejected() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/dso_local_equivalent_errors/undefined_func.ll"),
+        include_bytes!("fixtures/upstream/Assembler/dso_local_equivalent_errors/undefined_func.ll"),
         "unknown function 'undefined_func' referenced by dso_local_equivalent",
     );
 }
@@ -1413,7 +1637,7 @@ fn dso_local_equivalent_naming_an_undefined_function_is_rejected() {
 #[test]
 fn a_forward_dso_local_equivalent_referent_must_still_be_a_function() {
     assert_parse_error(
-        include_bytes!("fixtures/upstream/dso_local_equivalent_errors/invalid_arg.ll"),
+        include_bytes!("fixtures/upstream/Assembler/dso_local_equivalent_errors/invalid_arg.ll"),
         "expected a function, alias to function, or ifunc in dso_local_equivalent",
     );
 }
@@ -1451,9 +1675,8 @@ fn no_cfi_naming_an_undefined_global_is_rejected() {
 /// expands to fixed-vector element storage and prints as `splat (T C)`.
 #[test]
 fn constant_splat_vector_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseValID/constant_splat_vector_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_value_id/constant_splat_vector_round_trips.ll");
 
     let text = parse_and_render("constant_splat_vector_round_trips", FIXTURE);
     assert_check_lines(&text, &["@v = global <4 x i32> splat (i32 7)"]);

@@ -29,7 +29,7 @@ use std::fmt;
 
 use crate::constant_range::ConstantRange;
 use crate::global_value::{Linkage, Visibility};
-use crate::md5::md5_hash;
+use crate::support::md5::md5_hash;
 
 /// Separator between the source file name and the value name in the global
 /// identifier of a value with local linkage.

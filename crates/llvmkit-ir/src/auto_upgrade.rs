@@ -26,7 +26,6 @@
 //! spelling (an `unsigned` truncation, an `assert` on a malformed operand) the
 //! difference is called out at the site.
 
-use crate::ap_int::ApInt;
 use crate::attributes::{AttrIndex, AttrKind, Attribute};
 use crate::calling_conv::CallingConv;
 use crate::error::IrResult;
@@ -36,6 +35,7 @@ use crate::metadata::MetadataId;
 use crate::module::{Module, ModuleBrand, Unverified};
 use crate::module_flags::ModuleFlagBehavior;
 use crate::named_md_node::NamedMetadataName;
+use crate::support::ap_int::ApInt;
 
 /// Upgrade the module-flag tuples of `llvm.module.flags` in place. `true` when
 /// anything changed. Mirrors `llvm::UpgradeModuleFlags`

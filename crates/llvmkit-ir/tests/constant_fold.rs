@@ -122,6 +122,64 @@ fn fptosi_fp128_integer_keeps_low_bits() -> Result<(), IrError> {
     Ok(())
 }
 
+/// A `bitcast` of a scalar integer to a vector of a different size does not
+/// fold, whatever the operand: a constant, a `poison`, a null. The refusal is
+/// "no fold", not an error, and no early arm (poison, undef, null) folds the
+/// invalid cast before the validity check is reached.
+///
+/// **No upstream counterpart**: `ConstantFold.cpp::ConstantFoldCastInstruction`
+/// is reached only with a cast its callers checked with `castIsValid`;
+/// llvmkit's public fold accepts any types and answers `None`.
+#[test]
+fn an_invalid_scalar_to_vector_bitcast_does_not_fold() -> Result<(), IrError> {
+    let m = module_new!("fold-bitcast")?;
+    let i32_ty = m.i32_type();
+    let wider = VectorType::of(i32_ty, lanes::<2>());
+    let three_bytes = VectorType::of(m.i8_type(), lanes::<3>());
+    for (operand, dest_ty) in [
+        (i32_ty.const_int(7_i32).as_constant(), wider.as_type()),
+        (i32_ty.as_type().poison().as_constant(), wider.as_type()),
+        (i32_ty.const_zero().as_constant(), three_bytes.as_type()),
+    ] {
+        let folded = constant_fold_cast_instruction(CastOpcode::BitCast, operand, dest_ty)?;
+        assert_eq!(folded, None, "bitcast {operand} to {dest_ty}");
+    }
+    Ok(())
+}
+
+/// A `getelementptr` whose result type cannot be formed does not fold: a
+/// base that is not a pointer, and index vectors whose lane counts disagree,
+/// are "no fold", not errors.
+///
+/// **No upstream counterpart**: `ConstantFold.cpp::ConstantFoldGetElementPtr`
+/// is reached only with a valid GEP (its caller asserts); llvmkit's public
+/// fold accepts any operands and answers `None`.
+#[test]
+fn a_gep_without_a_result_type_does_not_fold() -> Result<(), IrError> {
+    let m = module_new!("fold-gep")?;
+    let i32_ty = m.i32_type();
+    let i64_ty = m.i64_type();
+    let one = i64_ty.const_int(1_i64).as_constant();
+    let not_a_pointer = i32_ty.const_int(7_i32).as_constant();
+    assert_eq!(
+        constant_fold_get_element_ptr(i32_ty.as_type(), not_a_pointer, &[one], None)?,
+        None
+    );
+
+    let ptr_ty = m.ptr_type_in::<0>();
+    let two_pointers = VectorType::of(ptr_ty, lanes::<2>())
+        .const_vector([ptr_ty.const_null(); 2])?
+        .as_constant();
+    let four_indices = VectorType::of(i64_ty, lanes::<4>())
+        .const_vector([i64_ty.const_int(1_i64); 4])?
+        .as_constant();
+    assert_eq!(
+        constant_fold_get_element_ptr(i32_ty.as_type(), two_pointers, &[four_indices], None)?,
+        None
+    );
+    Ok(())
+}
+
 /// Port of `Constants.cpp::ConstantFP::isNullValue` plus
 /// `ConstantFold.cpp::ConstantFoldCastInstruction`: `-0.0` is not a null
 /// floating constant, so bitcast preserves its sign bit.
@@ -799,12 +857,14 @@ fn gep_empty_indices_fold_to_base_pointer() -> Result<(), IrError> {
 /// as direct constant folding.
 #[test]
 fn analysis_instruction_fold_uses_apint_binary_folder() -> Result<(), IrError> {
-    let m = module_new!("analysis-fold")?;
+    let mut module = module_new!("analysis-fold")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let ty = m.int_type_n::<257>();
     let fn_ty = m.function_type_no_parameters(ty)?;
     let f = m.add_function_dyn("wide", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::with_folder(&m, NoFolder).position_at_end(entry);
+    let entry = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let high = ty.const_ap_int(&ApInt::one_bit_set(257, 256))?;
     let value = b.int_add(high, ty.const_zero(), "sum")?;
     let instruction = InstructionView::try_from(b.view(value).as_erased())?;
@@ -822,12 +882,14 @@ fn analysis_instruction_fold_uses_apint_binary_folder() -> Result<(), IrError> {
 /// poison, exactly like non-exact `udiv`.
 #[test]
 fn analysis_instruction_fold_exact_udiv_inexact_matches_plain_udiv() -> Result<(), IrError> {
-    let m = module_new!("analysis-exact-fold")?;
+    let mut module = module_new!("analysis-exact-fold")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(ty)?;
     let f = m.add_function_dyn("exact", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::with_folder(&m, NoFolder).position_at_end(entry);
+    let entry = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let value = b.int_udiv_with_flags::<i32, _, _, _>(
         ty.const_int(7_i32),
         ty.const_int(2_i32),
@@ -849,12 +911,14 @@ fn analysis_instruction_fold_exact_udiv_inexact_matches_plain_udiv() -> Result<(
 /// exactness-threading path did.
 #[test]
 fn analysis_instruction_fold_exact_udiv_undef_identity() -> Result<(), IrError> {
-    let m = module_new!("analysis-exact-fold-identity")?;
+    let mut module = module_new!("analysis-exact-fold-identity")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(ty)?;
     let f = m.add_function_dyn("exact", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::with_folder(&m, NoFolder).position_at_end(entry);
+    let entry = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let undef = IntValue::try_from(ty.as_type().undef().as_erased())?;
     let value = b.int_udiv_with_flags::<i32, _, _, _>(
         undef,

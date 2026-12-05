@@ -72,6 +72,25 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntrinsicInst<
         self.id
     }
 
+    /// Whether this call is a lifetime start or end marker.
+    pub fn is_lifetime_start_or_end(self) -> bool {
+        matches!(
+            self.id,
+            IntrinsicId::LIFETIME_START | IntrinsicId::LIFETIME_END
+        )
+    }
+
+    /// Whether LLVM allows transformations to drop this intrinsic's uses.
+    /// Mirrors `User::isDroppable` in `User.cpp`.
+    pub fn is_droppable(self) -> bool {
+        matches!(
+            self.id,
+            IntrinsicId::ASSUME
+                | IntrinsicId::PSEUDOPROBE
+                | IntrinsicId::EXPERIMENTAL_NOALIAS_SCOPE_DECL
+        )
+    }
+
     /// Storable, module-tagged [`IntrinsicInstId<R>`](crate::IntrinsicInstId)
     /// for this call (0.0.4) — the id its builder handed back,
     /// re-mintable from a handle recovered through

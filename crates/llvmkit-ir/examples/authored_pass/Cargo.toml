@@ -1,0 +1,15 @@
+[package]
+name = "authored_pass"
+description = "Author a function pass"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-ir = { workspace = true }
+llvmkit-transforms = { workspace = true }
+
+[lints]
+workspace = true

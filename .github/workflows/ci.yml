@@ -40,13 +40,13 @@ jobs:
         run: |
           for dir in llvmkit crates/llvmkit-support crates/llvmkit-asmparser \
                      crates/llvmkit-ir crates/llvmkit-macros \
-                     crates/llvmkit-tablegen; do
+                     crates/llvmkit-tablegen crates/llvmkit-transforms; do
             cmp LICENSE "$dir/LICENSE" \
               || { echo "::error::$dir/LICENSE differs from the root LICENSE"; exit 1; }
           done
 
       - name: Check examples compile
-        run: cargo check --workspace --examples
+        run: cargo check --workspace --bins
 
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -75,3 +75,30 @@ jobs:
 
       - name: Audit dependencies
         run: cargo audit
+
+  upstream-pass-parity:
+    name: Strict upstream optimizer tests
+    if: github.event_name != 'push' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.96 stable
+        uses: dtolnay/rust-toolchain@1.96.0
+
+      - name: Install FileCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-tools
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run upstream opt fixtures
+        run: |
+          cargo build --release -p upstream-pass-driver
+          python3 crates/llvmkit-transforms/tests/upstream_pass_parity.py \
+            --optimizer target/release/upstream-pass-driver \
+            --filecheck /usr/lib/llvm-18/bin/FileCheck

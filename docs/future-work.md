@@ -19,53 +19,20 @@ actually landed".
 It began as the residue of the `feature-1/irbuilder-type-safety` audits and has
 accumulated every cycle since; the oldest sections are still organised that way.
 
-## A placement witness proves *was placed*, not *is placed* — the layout session that would close it (found 2026-09-20, error-surface cleanup Task 24)
+## A placement witness proves *was placed*, not *is placed*
 
-`PlacedInstruction<'ctx, B>` (`crates/llvmkit-ir/src/instruction.rs`) pairs an
-instruction with the block it was in, and the five entries that insert or move
-relative to an instruction take it, so "this instruction was never in a block"
-is a compile error. What it cannot rule out is *staleness*.
+`PlacedInstruction` is a witness that an instruction was in a block when
+observed. It can be retained between layout edits. If the anchor is
+detached in the meantime, positioning, insertion, and movement check its
+current parent and reject the stale anchor.
 
-[`leftover-api-rewrite-work.md`](leftover-api-rewrite-work.md) §1 records the
-same hole from the rewrite's side, with the shape of the type and the mutation
-check. This entry is the backlog half: what closing it would cost, and why that
-is not scheduled. Read that one first; the summary here is deliberately short.
-
-```rust
-let witness = view.placed().ok_or(IrError::InstructionHasNoParent)?;
-anchor.detach_from_parent(&m);            // nothing in the type system stops this
-builder.position_before(witness)?;        // must still refuse, at run time
-```
-
-llvmkit mutates through `&Module<B, Unverified>` plus a linear handle, never
-`&mut`, so no borrow ends when the anchor leaves its block. The five entries
-therefore re-read the anchor's current block and return
-`IrError::InstructionHasNoParent` for the stale case — the only way to reach
-that variant there. A mutation check pins that the re-read is load-bearing:
-making `IrBuilder::position_before` trust the witness's stored block fails
-`mutation_basic::position_before_refuses_an_anchor_in_no_block_without_mutating`.
-
-**What would close it, and why it is not built.** Only exclusive access freezes
-mutable state in Rust, so the witness would have to be scoped to a session that
-holds the function's layout by `&mut`:
-
-```rust
-let mut layout = function.layout_mut(&m);   // exclusive over this function's layout
-let placed = layout.first(block)?;          // proof scoped to the session
-layout.detach(placed);                      // a structural edit needs &mut layout
-builder.position_before(placed);            // cannot compile after a detach: the borrow ended
-```
-
-`iter::BlockCursor` is already this shape in miniature (it consumes the block
-handle and threads it), and it is how Cranelift's `Layout` works, so there is
-precedent in-crate and out. The cost is the mutation model itself: every
-structural edit would move from `&Module` plus a linear handle to a session
-token, which touches `Instruction`'s lifecycle methods, `BasicBlock::split_at` /
-`splice_into`, `FnReshape`, and the `IrBuilder` positioning surface. That is its
-own program, not a rider on the witness, and it is **not scheduled**. Recorded
-here so the run-time refusal is known-deferred rather than mistaken for an
-oversight; the guarantee as it stands is stated in `README.md` § *Instruction
-lifecycle safety* and in `docs/type-safety-vs-llvm.md`.
+A positioned `IrBuilder` borrows `&mut LayoutToken`. A separate operation
+cannot concurrently move or erase the builder's anchor through the same
+layout token. A stronger placement witness would itself need to remain
+scoped to the layout session and interact with operations borrowing the
+token mutably. That design remains open. See
+[the layout-token design](design/layout-token-design.md) and
+[the current instruction lifecycle guide](type-safety-vs-llvm.md#8-instruction-lifecycle-is-linear).
 
 ## LLParser diagnostics — 46 real gaps left of 516 messages (recounted 2026-08-16, LLParser parity W14d; 9 closed since, see below)
 
@@ -670,43 +637,14 @@ in [`fixture-coverage.md`](fixture-coverage.md) records.
 `let name = module.data_layout().address_space_name(addr_space); if
 !name.is_empty() { write!(f, "\"{name}\"") } else { write!(f, "{addr_space}") }`.
 
-## Printer — function attributes are never hoisted into an attribute group (found 2026-08-13, LLParser parity W5)
+## Parser and printer — global variable attribute groups
 
-`AssemblyWriter` prints function attributes **inline on the header**
-(`define void @f() alignstack(4)`), where upstream prints a group reference
-and emits the group at the end of the module:
-
-    define void @f23() #13
-    ...
-    attributes #13 = { alignstack=4 }
-
-Upstream does this in `SlotTracker::CreateAttributeSetSlot` (one slot per
-distinct `AttributeSet`) plus `AssemblyWriter::writeAllAttributeGroups`.
-llvmkit has neither: `asm_writer.rs` emits an `attributes #N = { … }` block
-only for groups the *input* already carried, kept in `Module`'s attribute-group
-table.
-
-Consequences, all real:
-
-- `test/Bitcode/attributes.ll` cannot be ported as a round-trip. It is the
-  fixture that pins the `InAttrGrp` spelling of all four kinds that have one,
-  and its CHECK lines are group lines. W5 ported the parse half and pins the
-  printed group spelling from group-carrying input instead
-  (`attribute_group_equals_grammar_round_trips`); the writer half is
-  unpinned.
-- llvmkit's output is bulkier than upstream's and diverges byte-for-byte from
-  `llvm-dis` for any module with function attributes, which the parser/printer
-  contract says should not happen.
-- The `align` hack has no visible effect yet: upstream moves a group's
-  `Alignment` to `Fn->setAlignment()` in `validateEndOfModule`, so
-  `attributes #0 = { align = 8 }` re-prints as `define void @f() align 8`
-  with the attribute gone from the group. llvmkit keeps it in the group.
-
-Land it with the `validateEndOfModule` group-merge work rather than alone — W13
-shipped without that merge, which is open as [`divergences.md`](divergences.md)
-D9, and this entry's printer half is entry 58 there: the merge is what decides
-which attributes survive into the printed group, so doing the writer first
-would pin output the merge then changes.
+Port the global variable branch of `LLParser::validateEndOfModule` and the
+registration and rendering in `SlotTracker::processModule` and
+`AssemblyWriter::printGlobal`. LLVM numbers those sets before the function
+sets. Exercise the original expectations in
+`test/Assembler/globalvariable-attributes.ll`. See entries D9 and 58 in
+[divergences.md](divergences.md).
 
 ## Parser — a misplaced `phi` is rejected at parse time, not by the verifier (found 2026-08-08, LLParser parity W1)
 
@@ -981,7 +919,94 @@ Closing it means
 a mask type that can say "every lane is `k`" without listing the lanes, threaded
 through every reader of the mask.
 
-## Erasing many users of one value is quadratic (found 2026-11-13, resource-bounds Phase 0)
+## ~~Division of a wide integer walks every bit of its width~~ — closed (found 2026-11-13, resource-bounds review; closed 2026-11-14)
+
+**Closed.** `ApInt::udivrem` (`ap_int.rs`) was a bit-at-a-time long
+division that shifted the whole remainder once per bit, so every `udiv`,
+`sdiv`, `urem` and `srem` fold cost the width times its words whatever the
+values: at `i8388608` (2^23 bits, 2^17 words), `100 / 7` ran past a minute.
+It now ports `APInt::udivrem`, `APInt::divide` and `KnuthDiv` (`APInt.cpp`)
+with the same arms in the same order (single-word native division, the
+degenerate cases, a native one-word dividend, short division by one 32-bit
+digit, Algorithm D otherwise), so the cost follows the operands'
+significant digits as upstream's does. A wide dividend over a wide divisor
+still costs their digit counts multiplied, as upstream's does.
+
+Two size facts the port reads also walked the width, and were fixed in the
+review that followed:
+
+- `ApInt::count_leading_zeros` tested a bit at a time. It now ports
+  `APInt::countLeadingZerosSlowCase`, which works a word at a time.
+- `ApInt::unsigned_cmp` read every word of the width. Upstream's `tcCompare`
+  does the same, but llvmkit's stored words are trimmed, so comparing their
+  counts first gives the same answer without visiting the zero words.
+
+**Guarded by:**
+`crates/llvmkit-ir/tests/ap_int.rs::division_at_the_widest_integer_follows_the_significant_digits`,
+which runs 2^20 small divisions at that width. It exits on its one-minute
+deadline with the old `count_leading_zeros` restored, and again with the old
+`unsigned_cmp` restored. Each was restored separately and run with
+`cargo +1.96.0 test -p llvmkit-ir --test ap_int division`, on `d545776a`
+with the fixes applied. Its first version, one division of each kind in
+`crates/llvmkit-asmparser/tests/resource_bounds.rs`, exited on the same
+deadline with the bit-at-a-time loop restored (on `69736e00`). Each division
+under that loop walks all 2^23 bits.
+
+The ported `divrem_big1`, `divrem_big2`, `divrem_big6` and `divrem_big7`
+(`crates/llvmkit-ir/tests/ap_int_upstream_divrem.rs`) reach the D6 add-back
+step. With the add-back disabled, those four failed and the other five
+passed (`cargo +1.96.0 test -p llvmkit-ir --test ap_int_upstream_divrem`, on
+`69736e00` with the port applied).
+
+## Value tracking builds a demanded-lanes `ApInt` of one bit per lane (found 2026-11-13, resource-bounds review)
+
+`demanded_elements_for` (`value_tracking.rs`), `demanded_lanes`
+(`known_fp_class.rs`), `possibly_demanded_elements_in_mask`
+(`vector_utils.rs`), and the known-bits entries for fixed vectors build their
+default demanded set as `ApInt::all_ones(lanes)`. `ApInt` stores every word
+below its highest set bit, so `<4294967295 x i8>` costs 2^26 words (512 MiB)
+per set built. `demanded_elements_for` also clones the query's set on each
+call. This is upstream's cost too: `computeKnownBits`,
+`computeKnownFPClass` and `isKnownNonZero` each start from
+`APInt::getAllOnes(FVTy->getNumElements())` (`ValueTracking.cpp`). So it is
+not a divergence, and nothing here differs from upstream's answers.
+
+**Reach.** Only a caller that runs a value-tracking analysis on such a
+vector reaches it, through the analysis entries, `InstSimplifyPass` or the
+`constant_folding.rs` entries. Parsing, verifying, printing and building do
+not reach it.
+`rg -n 'compute_known_bits|compute_known_fp_class|known_fp_class\(|is_known_never|num_sign_bits|is_known_non_zero' crates/llvmkit-ir/src/verifier*.rs crates/llvmkit-ir/src/asm_writer*.rs crates/llvmkit-asmparser/src crates/llvmkit-ir/src/constant_fold*.rs crates/llvmkit-ir/src/ir_builder`
+printed nothing on `69736e00`. On the same tree,
+`rg -n 'inst_simplify::|simplify_instruction\(' crates/llvmkit-ir/src crates/llvmkit-asmparser/src`
+found only `inst_simplify.rs` itself and `lib.rs`'s re-export, and
+`rg -n 'constant_folding::' crates/llvmkit-ir/src crates/llvmkit-asmparser/src`
+found no caller in the parser, verifier, printer or builder.
+
+**Why it is open.** A bound has two forms, and neither is free:
+
+- A cap answers "unknown" past a lane limit, as D40 does for constant folds.
+  That is a new divergence: upstream answers there.
+- A demanded set that can say "every lane" without listing them keeps
+  upstream's answers, but replaces `ApInt` in public signatures that port
+  upstream's (`ValueTrackingQuery::with_demanded_elements`,
+  `shuffle_demanded_elements`, `possibly_demanded_elements_in_mask`), and
+  every per-lane reader must learn it.
+
+Which one, if either, is a design decision that has not been made.
+
+## ~~Erasing many users of one value is quadratic~~ — closed (found 2026-11-13, resource-bounds Phase 0; closed the same day)
+
+**Closed.** A value's use list is now `UseList` (`use_list.rs`): edges
+stored oldest first, a removed edge left as an empty slot and compacted
+away once empty slots outnumber edges, and a per-edge index from 32 slots
+up, so removing or replacing an edge is amortised constant time. A block's
+instruction list is a `KeyedList` (`keyed_list.rs`), a list linked through a
+map from each member to its neighbours, so removing an instruction is
+constant time. The readers that indexed the list by position, the two
+use-list sorts, take a head-first copy and write it back, linear as before.
+Pinned by `crates/llvmkit-asmparser/tests/resource_bounds.rs::erasing_every_user_of_one_value_is_linear`
+(200,000 users, front to back), which ran past its deadline with the old
+head-first scan put back. The record below is kept as the measurement.
 
 `Context::add_use` became a constant-time `push_front` on a `VecDeque`
 (`46362565`), as upstream's `Use::addToList` is. The other half was not:
@@ -999,11 +1024,13 @@ this probe (written for the measurement and not kept in the tree):
 use llvmkit_ir::{Dyn, IntValue, IrBuilder, IrError, Linkage, iter::BlockCursor, module_new};
 
 fn run(k: usize, reverse: bool) -> Result<(), IrError> {
-    let m = module_new!("e")?;
+    let mut module = module_new!("e")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let fn_ty = m.function_type(m.void_type(), [m.i32_type().as_type()])?;
     let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&m).position_at_end(bb);
+    let bb = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
     let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
     for _ in 0..k {
         b.int_add(x, 0_i32, "")?;
@@ -1020,7 +1047,7 @@ fn run(k: usize, reverse: bool) -> Result<(), IrError> {
     }
     let t = std::time::Instant::now();
     for inst in insts {
-        inst.erase_from_parent(&m);
+        inst.erase_from_parent(&mut key)?;
     }
     println!("k={k} reverse={reverse} erase={:?}", t.elapsed());
     Ok(())
@@ -1044,7 +1071,17 @@ or indices that removal keeps up to date. Not started because neither
 representation is a local change: every use-list reader indexes the list
 (`sort_use_list`, `predictValueUseListOrder`'s positions).
 
-## A block named before it is defined is moved from far from the end (found 2026-11-13, resource-bounds Phase 0)
+## ~~A block named before it is defined is moved from far from the end~~ — closed (found 2026-11-13, resource-bounds Phase 0; closed the same day)
+
+**Closed.** A function's block list is a `KeyedList` (`keyed_list.rs`), so
+`move_basic_block_to_end` is constant time wherever the block sits, as
+upstream's `splice` is; a new block is placed by `BlockPlacement` (`End`,
+`Before`, `After`) rather than by index. The same parse had a second cost:
+`parse_switch` searched a list of the case values seen so far, where
+`LLParser::parseSwitch` keeps a `SmallPtrSet`; it is a set now. Pinned by
+`crates/llvmkit-asmparser/tests/resource_bounds.rs::a_switch_naming_every_block_first_parses_in_linear_time`
+(200,000 labels), which ran past its deadline with either old search put
+back. The record below is kept as the measurement.
 
 `LLParser::PerFunctionState::defineBB` splices a block to the end of the
 function when its label is defined; `Function::splice` on the intrusive block
@@ -1114,13 +1151,13 @@ is the honest record.
 
 | Tranche | Left | Note |
 |---|---|---|
-| ~~4b select matching~~ | 0 | **done** — the matching half of `crates/llvmkit-ir/src/select_pattern.rs` |
-| ~~5 pointer/object~~ | 0 | **done** — `crates/llvmkit-ir/src/pointer_analysis.rs` |
-| ~~6 speculation/UB~~ | 0 | **done** — `crates/llvmkit-ir/src/speculation.rs` |
-| ~~8 assumptions~~ | 0 | **done** — `crates/llvmkit-ir/src/assumptions.rs` |
-| ~~implied conditions~~ | 0 | **done** — `crates/llvmkit-ir/src/implied_conditions.rs` |
-| ~~7 FP class~~ | 0 | **done** — `fp_class.rs` (lattice + every `KnownFPClass.cpp` operation) and `known_fp_class.rs` (`computeKnownFPClass` + the nine predicates) |
-| ~~FP select arm~~ | 0 | **done** — `fp_predicate.rs` (`fcmpImpliesClass`) plus `adjust_known_fp_class_for_select_arm` and the `select` dispatch arm |
+| ~~4b select matching~~ | 0 | **done** — the matching half of `crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs` |
+| ~~5 pointer/object~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/pointer_analysis.rs` |
+| ~~6 speculation/UB~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/speculation.rs` |
+| ~~8 assumptions~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/assumption_cache.rs` |
+| ~~implied conditions~~ | 0 | **done** — `crates/llvmkit-ir/src/analysis/value_tracking/implied_conditions.rs` |
+| ~~7 FP class~~ | 0 | **done** — `support/known_fp_class.rs` (lattice + every `KnownFPClass.cpp` operation) and `known_fp_class.rs` (`computeKnownFPClass` + the nine predicates) |
+| ~~FP select arm~~ | 0 | **done** — `analysis/floating_point_predicate_utils.rs` (`fcmpImpliesClass`) plus `adjust_known_fp_class_for_select_arm` and the `select` dispatch arm |
 | dead upstream declaration | 1 | `analyzeKnownFPClassFromSelect`, see below |
 | residue | 3 | `analyzeKnownBitsFromAndXorOr`, `stripNullTest` and `collectPossibleValues` are done; see below for what the last three need |
 | expose-only | 2 | `matchSimpleRecurrence` and `computeKnownBitsFromRangeMetadata` already exist as crate-private helpers |
@@ -1133,7 +1170,7 @@ is the honest record.
 `getInverseMinMaxIntrinsic` was recorded as partially modeled on the grounds
 that "llvmkit models no floating-point min/max intrinsic". That was true when
 tranche 4b wrote it and **false since tranche 7a**: `MinMaxKind` in
-`fp_class.rs` has exactly the six variants upstream inverts — `Minimum`/
+`support/known_fp_class.rs` has exactly the six variants upstream inverts — `Minimum`/
 `Maximum`, `MinimumNum`/`MaximumNum`, `MinNum`/`MaxNum` — and
 `known_fp_class.rs` already maps intrinsic names onto them. The claim had been
 copied to three places: the ledger reason, `MinMaxIntrinsic::inverse`'s doc
@@ -1142,7 +1179,7 @@ behaviour* on the strength of it and answered `None` where upstream answers
 `maxnum` / `minnum`.
 
 The open design question was how one public entry point spans two enums. The
-answer is [`MinMaxOperation`](../crates/llvmkit-ir/src/select_pattern.rs), a
+answer is [`MinMaxOperation`](../crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs), a
 two-arm sum of `MinMaxIntrinsic` (the four integer intrinsics, exactly the
 range of `getMinMaxIntrinsic`) and `MinMaxKind` (the six floating-point ones,
 which port `KnownFPClass::MinMaxKind` and are deliberately IR-independent).
@@ -1409,7 +1446,7 @@ filled in without re-scanning.
 **Run both doc gates per slice, not just fmt/clippy/tests.** Three tranches ran
 without them and a `private_intra_doc_links` error — a public doc linking the
 crate-private `ConstantData` — sat unnoticed until it was asked for. **It
-recurred on 2026-08-04** (`fp_predicate.rs`'s module header linking the
+recurred on 2026-08-04** (`analysis/floating_point_predicate_utils.rs`'s module header linking the
 crate-private `denormal_mode_of`), which is the argument for running the gate
 every slice rather than remembering to:
 
@@ -1524,8 +1561,8 @@ what the sizing looked like going in, with each row re-measured 2026-08-04.
 | Prerequisite | Upstream size | llvmkit now | Status |
 |---|---|---|---|
 | `ConstantRange` | 632 (`.h`) + 2314 (`.cpp`) | `constant_range.rs`, 3038 lines, 95 public methods | **done 2026-08-02** — all but `castOp`, `shlWithNoWrap` and the signedness-flipping helpers, each recorded in slice 3 below |
-| `KnownFPClass` / `FPClassTest` | `FloatingPointMode.h` 290 + `KnownFPClass.h` 324, plus ~1500 lines of `computeKnownFPClass` | `fp_class.rs` (lattice + every operation), `known_fp_class.rs` (`computeKnownFPClass` + predicates), `fp_predicate.rs` (`fcmpImpliesClass`) | **done 2026-08-04**; the dispatch is partial and its module header names each missing arm |
-| `AssumptionCache` | 280 + 310 | `assumptions.rs`, with `DomConditionCache` alongside | **done 2026-08-04** (tranche 8) |
+| `KnownFPClass` / `FPClassTest` | `FloatingPointMode.h` 290 + `KnownFPClass.h` 324, plus ~1500 lines of `computeKnownFPClass` | `support/known_fp_class.rs` (lattice + every operation), `known_fp_class.rs` (`computeKnownFPClass` + predicates), `analysis/floating_point_predicate_utils.rs` (`fcmpImpliesClass`) | **done 2026-08-04**; the dispatch is partial and its module header names each missing arm |
+| `AssumptionCache` | 280 + 310 | `analysis/assumption_cache.rs`, with `DomConditionCache` alongside | **done 2026-08-04** (tranche 8) |
 | `SelectPatternResult` | declared in `ValueTracking.h` | `select_pattern.rs` | **done 2026-08-03** (tranches 4a/4b) |
 | `TargetLibraryInfo` | 664 | `target_library_info.rs`, 427 lines | partial; check what it already answers before recording `getIntrinsicForCallSite` as blocked on it |
 | `ValueTracking.cpp` itself | 10535 | `value_tracking.rs`, 6062 | the remaining gaps are `VALUE_TRACKING_GAPS`'s rows, not a line-count gap |
@@ -1636,12 +1673,12 @@ sequenced:
    `pointer_analysis.rs`.
 6. ~~**Speculation safety**~~ ✅ **done 2026-08-03** (tranche 6) —
    `speculation.rs`; `isValidAssumeForContext` landed with tranche 8 in
-   `assumptions.rs`.
+   `analysis/assumption_cache.rs`.
 7. ~~**`KnownFPClass`**~~ ✅ **done 2026-08-04** (tranche 7a/7b/7c + the select
    arm). It was the largest single piece and the only one needing a new lattice,
    as predicted. `computeKnownFPClass`'s dispatch remains partial by design.
 8. ~~**`AssumptionCache`**~~ ✅ **done 2026-08-04** (tranche 8) —
-   `assumptions.rs`, and `compute_known_bits` now runs
+   `analysis/assumption_cache.rs`, and `compute_known_bits` now runs
    `computeKnownBitsFromContext` where upstream does.
 
 The ledger in `crates/llvmkit-ir/tests/value_tracking_parity.rs` tracks
@@ -1933,10 +1970,9 @@ says that too rather than inventing one.
   vendor, OS or environment without re-splitting the string. A structured
   `Triple` needs a port of `llvm::Triple` (`llvm/TargetParser/Triple.h`) with
   its normalization rules and its several hundred enumerator spellings.
-  **Deliberately not started**: target parsing sits next to the code-generation
-  and target-backend work that is permanently out of scope, so the port would
-  have to justify itself on IR-level consumers alone (DataLayout consistency
-  checks are the only candidate today).
+  Target parsing and backend work are unscheduled in the current IR
+  milestones. Start a structured triple port when a concrete consumer, such
+  as a DataLayout consistency check, needs the decoded fields.
 - ~~**`SourceMap::line_col` returns a bare `(u32, u32)`** (`llvmkit-support`),
   so a caller can transpose line and column with no complaint from the
   compiler.~~ **Closed 2026-09-05** (`384a7f2`): it returns
@@ -2468,14 +2504,14 @@ unordered-atomic-load DCE + trivially-dead InstSimplify erase, and the
 folder-bypass item was already fixed on dev (`b06413e`). The items below remain
 deliberately deferred; each cites its upstream anchor.
 
-- **DCE removable calls / allocs** -- llvmkit still keeps `willReturn`+readnone
-  calls, removable allocation-function calls, `free(null)`, and lifetime-only
-  allocas that upstream `wouldInstructionBeTriviallyDead`
-  (`lib/Transforms/Utils/Local.cpp`) deletes. Porting these needs faithful
-  allocation-function / attribute modeling to avoid over-removal (a miscompile
-  if wrong), so the current DCE stays conservative-but-safe. `Value::has_uses`
-  also counts debug-record uses upstream ignores (upstream salvages debug info
-  instead). (Unordered atomic loads are now removed.)
+- **DCE library calls and retention** -- target-library inference for
+  allocators, deallocators, and math calls remains to be ported from
+  `Local.cpp::wouldInstructionBeTriviallyDead`. DCE still keeps definitions
+  when salvaging their debug records requires a multi-operand rewrite.
+  Optional knowledge retention needs the assumption builder and its module
+  mutation capability.
+  The [DCE completion plan](design/dce-port-completion.md) identifies the
+  remaining parity checks.
 - **InstSimplify freeze folds** -- `simplifyFreezeInst`
   (`InstructionSimplify.cpp`) is not ported. `InstSimplifyPass` reaches a
   `freeze` only through `constant_fold_instruction`, which returns `None` as
@@ -2515,100 +2551,31 @@ deliberately deferred; each cites its upstream anchor.
 
 ## Pass API — deferred
 
-The `feature-4/pass-api-v2` branch shipped the capability-graded pass API
-(rungs, contexts/mutators, `FunctionPass`/`ModulePass`, single-pass drivers,
-static tuple pipelines, `Analyses` bundle, `Dyn` containers, and the
-`#[function_pass]`/`#[module_pass]` sugar). What it deliberately scoped out:
+Use the [pass and analysis guide](pass-authoring.md) for the current handlers
+and textual pipeline surface. Remaining pass infrastructure includes:
 
-- **Executable textual / string pipelines** -- `pass_pipeline.rs` parses
-  opt-style pipeline strings into names and recipes
-  (`parse_pass_pipeline_text`, `PassPipelineRecipe`, `PassPipelineTextName`),
-  but there is no `NAME`->pass-constructor registry, so a parsed pipeline
-  cannot yet be *run*. A registry mapping each pass's `NAME` to a boxed-pass
-  constructor would let a textual pipeline drive the `Dyn` containers.
-- **Per-function analyses in `ModRewrite::patch_functions` /
-  `reshape_functions`** -- the module->function iterators (`pass_context.rs`)
-  build each per-function mutator with empty results `()`, so a
-  `FnPatch::analysis` call inside the loop has no members to select. A future
-  revision threads a per-function `Requires` list (prefetched per yielded
-  function) through them.
-- **Instrumentation wiring** -- the `const NAME` / `const REQUIRED` pass
-  members and `PassInstrumentationCallbacks` (`pass_instrumentation.rs`) exist,
-  but the single-pass drivers and pipelines (`pass_manager.rs`) do not yet fire
-  before/after-pass instrumentation callbacks or honor skip decisions. The
-  `pass_names()` / `has_required_pass()` accessors on the `Dyn` containers are
-  the surfaced hooks awaiting a consumer.
-- **Loop and CGSCC rungs** -- the capability lattice (`pass_access.rs`) covers
-  single-function-body and whole-module rungs only; loop-nest and
-  call-graph-SCC pass rungs (upstream `LoopPassManager` / `CGSCCPassManager`)
-  are unmodeled.
-- **Typed `BlockCall` redirect twins -- REFUTED, not deferred.** A typed
-  `redirect_*_call(BlockCall<Params>)` surface on the pass-side edit handles
-  (`BrEdit`/`SwitchEdit`/`InvokeEdit`/`CallBrEdit`, `pass_context.rs`) would
-  move the phi-seeding arity/type check from run time to compile time, the
-  redirect analog of the shipped typed *creation* path
-  (`br_call`/`cond_br_call`). It was planned for cycle D and cut
-  after a four-source audit found it out-types every relevant consumer:
-  - **LLVM** has no atomic redirect at all -- the idiom is a manual two-step
-    (`replaceSuccessorWith` / `SwitchInst::setSuccessor` then
-    `BasicBlock::removePredecessor` to fix phis by hand). llvmkit's *erased*
-    `redirect_*(new_to, phi_values)` is already stronger (atomic, validated).
-  - **MLIR** -- the one upstream built around block arguments -- passes
-    successor operands *dynamically* (`BranchOpInterface::getSuccessorOperands`
-    returns a mutable `SuccessorOperands` range checked by the runtime
-    `verifyBranchSuccessorOperands`), not by a static per-block signature.
-  - **Mergen** (the C++ lifter this project's `bin_lift` consumer reimplements
-    and extends) redirects/rebuilds edges only on *runtime-recovered* CFGs:
-    `CustomPasses.hpp` rebuilds a `switch` with a runtime case count
-    (`CreateSwitch(op, default, newNumCases)` + `addCase` over discovered
-    constants) and seeds phis by looping `addIncoming(v, cb)` over runtime
-    predecessor vectors, returning `PreservedAnalyses::none()` -- the erased
-    `ReshapeCfg` floor. A static `BasicBlockLabel<Params>` schema is unknowable
-    in principle there: case counts, targets, and phi incomings are *recovered*,
-    not *authored*.
-  - **`bin_lift`'s `lift-core` `IrBuilder`** is creation-only (`new_block` /
-    `br` / `cond_br` / `switch`), with no redirect/split/phi/block-param surface.
+- **Named and default pipelines.** The textual registry runs the modeled
+  module and function passes. Recipe data such as `cleanup-min` still needs
+  executable pass coverage. Analysis pseudo-passes resolve for selected
+  registrations such as `require<domtree>` and `verify<memoryssa>`; the
+  general upstream registration surface remains open.
+- **Loop and CGSCC passes.** The capability lattice covers function and
+  module passes. Loop-nest and call-graph-SCC scheduling remain open.
+- **Module-to-function analysis dependencies.** Module handlers can borrow
+  selected function analyses during inspection. Editors can walk functions
+  through `patch_functions` and `reshape_functions`. Standalone function
+  pipelines still need a scoped, cached outer-analysis dependency path.
+- **Upstream pipeline traces.** The drivers expose in-process pass and
+  analysis callbacks. A complete `opt -debug-pass-manager` trace still
+  needs coverage against the upstream pipeline fixtures.
+- **Module editing helpers.** Code can declare functions and globals through
+  `ModuleEditor::module_mut`. Higher-level helpers for managing
+  `llvm.global_ctors` need an in-tree consumer and the corresponding IR
+  support.
 
-  Because pass-side labels arrive erased-by-origin (from
-  `FunctionView::basic_blocks()`), a typed twin would also force a narrowing
-  round-trip back to `BasicBlockLabel<Params>` (a conversion no llvmkit method
-  offers) that the erased redirect avoids. Typed
-  `BlockCall` earns its keep at block *creation*, where the typed label is in
-  hand; it has no consumer at pass-side redirect. Revisit only if a pass appears
-  that authors fresh, statically-shaped merge blocks *and* redirects existing
-  edges into them -- a shape none of the four surveyed systems exhibits.
-- **First-class `ModRewrite` runtime-symbol/global/ctor triple** -- the
-  `RewriteModule` mutator (`ModRewrite`, `pass_context.rs`) exposes only the raw
-  `module_mut()` token today; a sanitizer reaches the
-  function/global/constructor "triple" through it by hand. The author sugar for
-  that pattern -- `declare_runtime_fn` / `append_ctor` / `add_global` helpers
-  plus the `llvm.global_ctors` machinery -- is deferred until an in-tree
-  consumer needs it.
-- ~~**`Module::scratch_unverified` footgun**~~ -- **done (2026-07-26, cycle
-  cycle C1)**. `scratch_unverified` doesn't exist anymore. `feat(cycle C1): Module
-  owns its ModuleCore` replaced it with `Module<B, Unverified>::assume_verified`
-  (`module.rs`, still `pub(crate)`), called from the read-only `Dyn`
-  pipelines' `run` methods (`DynReadOnlyFunctionPipeline::run` /
-  `DynReadOnlyModulePipeline::run`, `pass_manager.rs`):
-  `module.unverify()` hands out the token, every queued pass is
-  `Inspect` so it projects to `()` and never reaches a mutator, and
-  `unverified.assume_verified()` re-stamps that same token `Verified` with no
-  re-verification. The original footgun doesn't apply anymore: a `Module` now
-  *owns* its core by move rather than pointing at shared storage, so there is
-  no way to mint a second live token over the same data. `assume_verified`
-  round-trips the one token the pipeline already holds -- it doesn't conjure a
-  throwaway one, so the caller-marker gap the old bullet worried about has
-  nothing left to guard against.
-- ~~**Compile-fail `.stderr` canonical-rustc bless**~~ -- **done (2026-07-26,
-  cycle cycle D/E)**. There were never two "environmental" drifts: gated on the
-  pinned CI toolchain (`cargo +1.96.0`), `folder_typed_wrong_width` and
-  `extract_value_empty_indices` both pass, and the whole suite's baseline is
-  **0 failures** across the registered fixtures. No file carries a live count —
-  `CLAUDE.md` says to run the gate instead; this entry used to carry one and
-  had let it drift to 83. The
-  mismatch only ever appeared
-  when the suite was run on a *newer* rustc than the pin. Every `.stderr` in
-  the tree is blessed on 1.96.0; re-bless there and nowhere else.
+Earlier decisions about block redirects and the legacy pass contexts are
+available in the [pass design record](design/pass-facing-type-safety.md) and
+the [backlog history](https://github.com/r3bb1t/llvmkit/blob/f12c85b04de9cf10581fc23df389182118632e0e/docs/future-work.md#pass-api--deferred).
 
 ## Package 4 (analysis preservation) — deferred
 
@@ -2635,23 +2602,53 @@ driver marks preserved exactly what it watched repair). What remains deferred:
   workload.
 - **`PrefetchableModuleAnalysis` (module `Requires` without `Default`).** The
   function side dropped the `Default` bound via `PrefetchableAnalysis`; the
-  module analysis-list macros still bound `+ Default`. There are no concrete
-  module analyses yet, so a mirror trait would be untestable dead machinery —
-  introduce it (same shape) with the first non-`Default` module analysis.
+  module analysis-list macros still require `Default`. The eager call graph
+  and global memory-effect analyses use defaultable registrations. Revisit
+  this trait when a non-defaultable module analysis needs the legacy
+  `Requires` path.
 - **Value-analysis update vocabulary.** `CfgUpdate` is CFG-shaped only.
   Instruction-level events for value analyses (KnownBits/DemandedBits) are a
   possible extension, not designed here -- every mutating rung's floor already
   evicts them.
 - **`ModRewrite::reshape_functions` reshape flush.** The module→function
-  iterator yields `FnReshape` mutators whose `done()` (and thus `CfgUpdate` log)
+  cursor lends `FnReshape` mutators whose `done()` (and thus `CfgUpdate` log)
   never reaches the driver, so those reshapes do not run the witnessed flush.
   This is sound today: the enclosing `RewriteModule` floor is `none()`, which
   evicts every CFG analysis anyway. Reclaiming the lost *precision* means
   raising that floor above `none()`, which in turn means witnessing the
   module-structural mutation `ModRewrite::module_mut` deliberately hands out
   unwitnessed -- so this waits on a decision about `module_mut`, not on
-  plumbing alone. Wire the flush through the iterators if per-function analyses
+  plumbing alone. Wire the flush through the cursors if per-function analyses
   are ever threaded into them.
+- **A `ReshapeCfg` pass cannot change a terminator's kind.** A pass's lent
+  builder emits no terminator (`InPass`, `docs/design/layout-token-design.md`
+  decisions 9 and 10), and `FnReshape`'s CFG edits redirect or remove
+  successors. At `f10481fb`,
+  `grep -oE "    pub fn (edit_|redirect|remove_|split_block)[a-z_]*" crates/llvmkit-ir/src/pass_context.rs | awk '{print $3}' | sort -u`
+  lists them: `edit_br`, `edit_callbr`, `edit_cond_br`, `edit_invoke`,
+  `edit_switch`, `edit_terminator`, `redirect`, `redirect_default`,
+  `redirect_else`, `redirect_indirect`, `redirect_normal`,
+  `redirect_successor`, `redirect_then`, `redirect_unwind`, `remove_else`,
+  `remove_successor`, `remove_then` and `split_block`. Of these only
+  `remove_then` / `remove_else` change a kind (`cond_br` into `br`), so
+  `br` → `unreachable`,
+  `switch` → `cond_br` on a new condition, or `cond_br` → `switch` cannot be
+  written yet — SimplifyCFG (task 27) needs them. The shape that keeps the
+  `CfgUpdate` log honest is a context edit that replaces the terminator and
+  records the edge delta, as `split_block` does, not a terminating lent
+  builder.
+- **The builder's terminator law is a source scan, not a type.** Every
+  terminator build sits in an impl bounded `S: Terminating` (what
+  `tests/terminator_build_drift.rs` checks, over `ir_builder.rs` and
+  `src/ir_builder/`), but the shared
+  `append_instruction` (in a `S: Positioning` impl, which a lent builder
+  reaches) accepts any `InstructionKindData`, terminators included;
+  `tests/terminator_build_drift.rs` is what fails on a terminator payload
+  built outside such an impl. Making it a compile error needs
+  terminator-ness in the payload's type — `InstructionKindData` is one enum
+  whose variants share payload types (`Add(BinaryOpData)`,
+  `Sub(BinaryOpData)`) — for example a `TerminatorKind` enum split out of it
+  and an `append_terminator` door bounded `S: Terminating`.
 - ~~**New `.stderr` under the canonical-rustc bless caveat.**
   `reshape_stale_cfg_analysis_across_edit` is blessed on the local rustc like
   the pass-API fixtures above; its `E0502` borrow-error wording is stable
@@ -2912,18 +2909,17 @@ printed nothing (exit 1).
   call is simplified at all; the routine has no caller to sit under, and the call
   is kept. **The first tests that would show it:**
   `test/Transforms/InstSimplify/load-relative.ll` and `load-relative-32.ll`.
-- **`GlobalValue::mayBeDerefined`** (`include/llvm/IR/GlobalValue.h`), with
-  `isDefinitionExact` and `Function::hasExactDefinition` over it: `weak_odr`,
-  `linkonce_odr` and `available_externally` may be derefined, and every other
-  linkage is when `isInterposable()` holds or the function is a `nobuiltin`
-  definition (`isNobuiltinFnDef`). llvmkit has none of the three. Its readers
-  upstream are interprocedural (`GlobalsModRef.cpp`, `ValueLatticeUtils.cpp`,
-  `IPO/FunctionAttrs.cpp`), which llvmkit has not got either. **The first test
-  that would show it:** none upstream isolates the predicate (`rg -n
-  "mayBeDerefined|isDefinitionExact|hasExactDefinition"
-  orig_cpp/llvm-project-llvmorg-22.1.4/llvm/unittests` prints nothing); a port
-  lands with a test of each linkage arm, then the first
-  `test/Transforms/FunctionAttrs` fixture that turns on an inexact definition.
+- **GlobalsAA provider composition.** `GlobalsModRefRead` exposes the
+  global-variable summaries and call-site query from `GlobalsModRef.cpp`.
+  A typed module handler can attach its cached result to a function query
+  using `AAResults::with_globals_mod_ref`. The standalone function driver
+  still needs LLVM's cached outer-analysis dependency path. Remaining precision work in
+  `GlobalsModRef.cpp` includes alias queries involving function symbols
+  and heap ownership behind `AnalyzeIndirectGlobalMemory`.
+  The pointer walk understands the explicit `allockind("free")` and
+  `allocptr` attributes. Library-name deallocator recognition in
+  `MemoryBuiltins.cpp::getFreedOperand` needs the corresponding
+  `TargetLibraryInfo` entries and target/prototype checks.
 
 ## Tests — two CHECK oracles in one crate, and the ordered one cannot express CHECK-NEXT (found 2026-08-20, fix round 3)
 
@@ -2976,7 +2972,7 @@ re-widen the flattened needle lists to their fixtures' own CHECK blocks — usin
 since it already carries every directive; it needs only the `Check::Next` and
 `CHECK-LABEL` conversion. Doing that also unblocks
 pointing `parser_calls.rs::callbr_successor_structure_round_trips` at the whole
-`fixtures/upstream/assembler-corpus/callbr.ll` and asserting all eight of
+`fixtures/upstream/Assembler/callbr.ll` and asserting all eight of
 `@test_kill`'s directives, retiring the trimmed fixture and its
 `llvmkit-specific subset` row.
 
@@ -3008,10 +3004,11 @@ hole they leave is the harness's, not those rows'.
 **How big it is.** No figure is given here on purpose. The population is every
 `error=` row in `parser_corpus_manifest.txt`, which grows with the corpus, and a
 number written into a backlog paragraph is re-derived by nothing. Derive it when
-you do the work: run `target/release/examples/parse_file.exe` over each `error=`
-row's fixture, take the first stderr line, strip the `<path>:<line>:<col>: `
+you do the work. Build `parse_file` with
+`cargo +1.96.0 build --release -p parse_file` and run the binary over each
+`error=` row's fixture. Take the first stderr line, strip the `<path>:<line>:<col>: `
 prefix (which yields exactly the harness's `rendered`, since
-`crates/llvmkit-asmparser/examples/parse_file.rs` prints
+`crates/llvmkit-asmparser/examples/parse_file/src/main.rs` prints
 `eprintln!("{path}:{at}: {err}")`, `at` being a `LineCol` that displays as
 `line:column`, and the harness compares `format!("{error}")`), and bucket
 against the pin.
@@ -3370,7 +3367,7 @@ alone because no consumer lies about it yet.
   fixing it would mean threading a `Result` through call sites that cannot
   currently produce the error either.
 
-- **`append_decimal_zeros` (`crates/llvmkit-ir/src/ap_float.rs`).** Folds a
+- **`append_decimal_zeros` (`crates/llvmkit-ir/src/support/ap_float.rs`).** Folds a
   `TryReserveError` (genuine allocation failure) into the same `None` its
   caller already uses for "this value doesn't decimal-format this way" —
   observable only under real OOM, where "fall back to a different formatting
@@ -3378,7 +3375,7 @@ alone because no consumer lies about it yet.
   condition. No live consumer treats the two causes differently. Left as is.
 
 - **`bits_used_in_words` — two definitions, two idioms
-  (`crates/llvmkit-ir/src/ap_int.rs` and `crates/llvmkit-ir/src/constants.rs`).**
+  (`crates/llvmkit-ir/src/support/ap_int.rs` and `crates/llvmkit-ir/src/constants.rs`).**
   Both compute the same quantity from a `&[u64]` word slice, and both guard
   the same "value has more limbs than fit in a `u32` index" situation, which
   is unreachable for any realistically-sized constant — but they resolve it

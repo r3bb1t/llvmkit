@@ -12,6 +12,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use crate::Branded;
+use crate::analysis::value_tracking::pointer_analysis::global_value_or_self;
 use crate::capability::{Capability, Mutable};
 use crate::constant_fold::{global_is_dso_local, global_is_interposable};
 use crate::error::IrError;
@@ -21,7 +22,6 @@ use crate::global_ifunc::GlobalIfunc;
 use crate::global_variable::GlobalVariable;
 use crate::marker::Dyn;
 use crate::module::{ModuleBrand, ModuleView};
-use crate::pointer_analysis::global_value_or_self;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 
 /// A global of any kind: upstream's `GlobalValue *`, whose four subclasses are

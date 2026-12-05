@@ -1,0 +1,14 @@
+[package]
+name = "factorial_auto_ssa"
+description = "Build factorial with automatic SSA"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-ir = { workspace = true }
+
+[lints]
+workspace = true

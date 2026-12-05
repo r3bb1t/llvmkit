@@ -41,6 +41,7 @@
 use crate::Branded;
 use crate::CrateOnly;
 use core::any::TypeId;
+use core::cell::Cell;
 use core::hash::{Hash, Hasher};
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
@@ -51,10 +52,8 @@ use std::collections::hash_map::Entry;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use super::addr_space::{AddressSpace, address_space};
-use super::align::MaybeAlign;
-use super::ap_int::ApInt;
 use super::array_len::{ArrLen, ArrLenDyn};
-use super::attributes::AttributeStorage;
+use super::attributes::{AttrIndex, AttrKind, AttributeStorage};
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
 use super::capability::{CanMutate, Capability, ModuleState, Mutable, ReadOnly};
@@ -84,6 +83,7 @@ use super::global_ifunc::{GlobalIfunc, GlobalIfuncBuilder, GlobalIfuncData};
 use super::global_value::{DllStorageClass, Linkage, ThreadLocalMode, Visibility};
 use super::global_variable::{GlobalBuilder, GlobalVariable, GlobalVariableData};
 use super::inline_asm::{InlineAsm, InlineAsmData, InlineAsmOptions};
+use super::instruction::InstructionKindData;
 use super::int_width::{IntDyn, Width};
 use super::intrinsics::IntrinsicFunctionData;
 use super::intrinsics::{
@@ -125,6 +125,8 @@ use super::value_id::{
 use super::value_symbol_table::ValueSymbolTable;
 use super::vec_len::{Len, LenDyn};
 use super::verifier::Verifier;
+use crate::support::alignment::{Align, MaybeAlign};
+use crate::support::ap_int::ApInt;
 
 #[cfg(test)]
 mod brand_registry_tests;
@@ -1550,12 +1552,46 @@ impl<'ctx, B: ModuleBrand + 'ctx> ComdatView<'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
+    /// Look up a module-level named metadata node.
+    pub fn named_metadata(self, name: &NamedMetadataName) -> Option<NamedMetadataId<B>> {
+        self.core
+            .named_metadata(name)
+            .map(NamedMetadataId::from_stored)
+    }
+
     #[inline]
     pub(super) fn new(core: &'ctx ModuleCore) -> Self {
         Self {
             core,
             _brand: PhantomData,
         }
+    }
+
+    pub(crate) fn mark_edited(self) {
+        self.core.verification_state.set(PassVerification::Required);
+    }
+
+    pub(crate) fn verify_for_pass(self) -> IrResult<()> {
+        // The driver starts with verified IR and discards this witness when
+        // an edit phase can change it. Public unverify also discards it.
+        if self.core.verification_state.get() == PassVerification::Required {
+            Verifier::new(self).run()?;
+            self.restore_verified_for_pass();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verified_for_pass(self) -> bool {
+        self.core.verification_state.get() == PassVerification::Current
+    }
+
+    pub(crate) fn restore_verified_for_pass(self) {
+        self.core.verification_state.set(PassVerification::Current);
+    }
+
+    #[inline]
+    pub(crate) fn verification_generation(self) -> VerificationGeneration {
+        self.core.verification_generation
     }
 
     #[inline]
@@ -2344,9 +2380,23 @@ impl<B: ModuleBrand> core::fmt::Display for ModuleView<'_, B> {
 // Module
 // --------------------------------------------------------------------------
 
+/// Generation of freshly verified IR within one module identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct VerificationGeneration(u64);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PassVerification {
+    Required,
+    Current,
+}
+
 /// Top-level IR container.
 pub(super) struct ModuleCore {
     id: ModuleId,
+    // A verification generation is independent of the module's identity.
+    // Managed passes preserve results inside one generation via their reports.
+    verification_generation: VerificationGeneration,
+    verification_state: Cell<PassVerification>,
     name: String,
     /// `source_filename = "..."` directive. Optional; upstream stores an
     /// empty string for absence, but `Option` keeps the missing directive
@@ -2526,6 +2576,8 @@ impl<'ctx> ModuleCore {
     {
         Self {
             id: ModuleId::fresh(),
+            verification_generation: VerificationGeneration(0),
+            verification_state: Cell::new(PassVerification::Required),
             name: name.into(),
             source_filename: core::cell::RefCell::new(None),
             ctx: Context::new(),
@@ -3322,6 +3374,15 @@ impl<'ctx> ModuleCore {
             .iter()
             .rev()
             .find_map(|(slot, storage)| (*slot == id).then(|| storage.clone()))
+    }
+
+    pub(super) fn merge_attribute_groups(&self, attributes: &mut AttributeStorage, groups: &[u32]) {
+        let definitions = self.attribute_groups.borrow();
+        for id in groups {
+            if let Some((_, group)) = definitions.iter().find(|(slot, _)| slot == id) {
+                attributes.merge_from(group);
+            }
+        }
     }
 
     // ---- Metadata ----
@@ -4266,15 +4327,17 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// use llvmkit_ir::{Dyn, IrBuilder, IntValue, Linkage, Module};
     ///
     /// # fn main() -> Result<(), llvmkit_ir::IrError> {
-    /// let m = Module::dynamic("count");
+    /// let mut module = Module::dynamic("count");
+    /// let mut key = module.layout_token();
+    /// let m = key.module();
     /// assert_eq!(m.instruction_count(), 0);
     ///
     /// let i32_ty = m.i32_type();
     /// let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(&m, "entry");
+    /// let entry = m.view(f).append_basic_block(m, "entry");
     ///
-    /// let b = IrBuilder::new_for::<Dyn>(&m).position_at_end(entry);
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     /// let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
     /// let sum = b.int_add(n, 1_i32, "sum")?;
     /// b.ret(m.view(sum))?;
@@ -6255,16 +6318,68 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.core().set_attribute_group(id, storage);
     }
 
+    /// Resolve numbered function and call-site attribute groups in written
+    /// order, as in `LLParser::validateEndOfModule` (LLParser.cpp).
+    /// The numbered definitions remain available to textual slot mapping.
+    pub fn resolve_attribute_groups(&self) -> IrResult<()> {
+        let core = self.core();
+        for function in core.iter_functions::<B>() {
+            let data = function.data();
+            let mut groups = data.function_attr_groups.borrow_mut();
+            if !groups.is_empty() {
+                let mut attributes = data.attributes.borrow().clone();
+                core.merge_attribute_groups(&mut attributes, &groups);
+                if let Some(bytes) = attributes.int_value(AttrIndex::Function, AttrKind::Alignment)
+                {
+                    *data.align.borrow_mut() = MaybeAlign::new(Align::new(bytes)?);
+                    attributes.remove(AttrIndex::Function, AttrKind::Alignment);
+                }
+                *data.attributes.borrow_mut() = attributes;
+                groups.clear();
+            }
+            for block in function.basic_blocks() {
+                for instruction in block.instructions() {
+                    let ValueKindData::Instruction(data) = &instruction.to_erased().data().kind
+                    else {
+                        continue;
+                    };
+                    let slot = match &data.kind {
+                        InstructionKindData::Call(call) => &call.attrs,
+                        InstructionKindData::Invoke(invoke) => &invoke.attrs,
+                        InstructionKindData::CallBr(call) => &call.attrs,
+                        _ => continue,
+                    };
+                    let attributes = core.context().call_attributes(slot.get());
+                    if !attributes.function_attr_groups_slice().is_empty() {
+                        slot.set(
+                            core.context()
+                                .intern_call_attributes(attributes.resolving_groups(core)),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Verify the module and consume it into the `Verified` state.
     ///
     /// The owned core is **moved** into the new-state token; the `Unverified`
     /// token is gone, which is the whole point of the linear typestate. (This
     /// is also why `Module` must never grow a `Drop` impl — moving a field out
     /// of a `Drop` type is E0509.)
-    pub fn verify(self) -> IrResult<Module<B, Verified>> {
+    pub fn verify(mut self) -> IrResult<Module<B, Verified>> {
         // A *short* view, not `as_view()`: `self` is about to be moved from, so
         // it cannot lend a `'ctx`-long borrow of itself.
         Verifier::new(ModuleView::<B>::new(self.core())).run()?;
+        let next_generation = self
+            .core
+            .verification_generation
+            .0
+            .checked_add(1)
+            .ok_or(IrError::VerificationGenerationExhausted)?;
+        self.core.verification_generation = VerificationGeneration(next_generation);
+        self.as_view().restore_verified_for_pass();
         Ok(Module {
             core: self.core,
             registration: self.registration,
@@ -6278,6 +6393,12 @@ impl<B: ModuleBrand> Module<B, Verified> {
     /// Strip the verified state after mutation is required. Moves the owned
     /// core into the `Unverified` token.
     pub fn unverify(self) -> Module<B, Unverified> {
+        self.as_view().mark_edited();
+        self.into_pass_token()
+    }
+
+    // Only the driver may carry the last verification into a managed edit.
+    pub(crate) fn into_pass_token(self) -> Module<B, Unverified> {
         Module {
             core: self.core,
             registration: self.registration,
@@ -6288,6 +6409,28 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<B: ModuleBrand> Module<B, Unverified> {
+    /// The permission to change this module's layout: which instructions are
+    /// in which block and in what order. Every builder, and every edit that
+    /// can invalidate a position (inserting, erasing, detaching or moving an
+    /// instruction; splitting or splicing a block), borrows it `&mut`, so at
+    /// most one editor works on the module at a time and the borrow checker
+    /// says so. See `docs/design/layout-token-design.md`.
+    ///
+    /// The token borrows the module `&mut`, so it names exactly this module,
+    /// at most one exists at a time, it cannot outlive the module, and
+    /// [`verify`](Module::verify) cannot run while it is alive — all four by
+    /// the borrow checker, with nothing checked at run time. Read the module
+    /// through the token while it lives:
+    ///
+    /// ```ignore
+    /// let mut key = module.layout_token();
+    /// let m = key.module();          // `&Module`, usable while builders hold `key`
+    /// let b = IrBuilder::new(&mut key);
+    /// ```
+    pub fn layout_token(&mut self) -> crate::LayoutToken<'_, B> {
+        crate::LayoutToken::over(self)
+    }
+
     /// Re-stamp this token `Verified` **without re-running the verifier**.
     ///
     /// Crate-internal plumbing for the read-only `Dyn…` pass pipelines

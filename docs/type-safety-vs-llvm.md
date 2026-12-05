@@ -31,7 +31,7 @@ on user-visible API failure modes; D11's test-provenance rule is tracked in
 | Return a value from a `void` function, or `ret void` from a value-returning function | D1, D4 | `CreateRet(Value *)` / `CreateRetVoid()` are just methods; mismatch is verifier/runtime state | `IrBuilder<..., R>` exposes return methods according to the function return marker |
 | Read a typed result from a `void` call | D3, D4 | Caller must inspect the call/function type | `CallInst<'ctx, ()>` exposes no typed result accessor |
 | Use an instruction handle after erase | D2 | Raw pointer discipline | Lifecycle methods consume a non-`Copy`, non-`Clone` `Instruction` handle |
-| Insert or move relative to an instruction that is in no block | D1, D10 | `IRBuilderBase::SetInsertPoint(Instruction *I)` does `BB = I->getParent()`, and `Instruction::moveBefore` / `insertBefore` read `InsertPos->getParent()`; for an instruction built without an insert position, or one `removeFromParent` took out, that pointer is null and upstream dereferences it | `IrBuilder::position_before` and `Instruction::move_before` / `move_after` / `insert_before` / `insert_after` take a `PlacedInstruction<'ctx, B>` — an instruction paired with its block — which has no public constructor, so an instruction that was never in a block cannot be passed (`E0308`, locked by `tests/compile_fail/position_before_needs_a_placed_instruction.rs`). Mints: `InstructionView::placed` (checked), `Instruction<Attached>::placed` (total), `BasicBlock::placed_instructions` (checkless — the block is the one being walked). The residue is *staleness*: a witness proves was-placed, so a `detach_from_parent` between the mint and the call is refused at run time with `IrError::InstructionHasNoParent`. Freezing that needs exclusive access to the function layout (`docs/future-work.md`) |
+| Insert or move relative to an instruction that is in no block | D1, D10 | `IRBuilderBase::SetInsertPoint(Instruction *I)` does `BB = I->getParent()`, and `Instruction::moveBefore` / `insertBefore` read `InsertPos->getParent()`; for an instruction built without an insert position, or one `removeFromParent` took out, that pointer is null and upstream dereferences it | Positioning, moving, and inserting relative to an instruction require a `PlacedInstruction`, which can only be obtained from placed IR. A positioned builder borrows `&mut LayoutToken`. An earlier witness may outlive a separate edit, so the operation rechecks the anchor and rejects a detached instruction with `IrError::InstructionHasNoParent`. See [placement witnesses](future-work.md#a-placement-witness-proves-was-placed-not-is-placed) |
 | Recover lifecycle authority from a copyable value, block, or use-list | D2, D9 | Any retained `Instruction *` can be reused for mutation | Copyable rediscovery APIs return `InstructionView`; only builder output, `BlockCursor`, and detached reinsertion produce `Instruction<Attached>` |
 | Add more incoming edges or destinations after a variable-arity instruction is finalized | D1, D2 | Caller discipline plus verifier | `SwitchInst<Open>` / `IndirectBrInst<Open>` / `LandingPadInst<Open>` / `CatchSwitchInst<Open>` are linear; `finish()` returns closed views without mutators. Phis carry no such marker — theirs was retired in cycle B (§9); their seal is the `pub(crate)` raw builders instead |
 | Misplace a phi, mistype a phi incoming, or give one predecessor two different incoming values | D1, D4 | Builder accepts all three; the verifier later reports `PhiNotAtTop` or the type / predecessor mismatch | `*_phi` always insert at the block's PHI head (placement correct by construction); `add_incoming` — the typed path *and* the untyped parser/SSA-builder path — type-checks the incoming and rejects a differing duplicate for one predecessor as `IrError::AmbiguousPhiIncoming`; whole-graph incoming-vs-predecessor completeness stays in `Module::verify()` |
@@ -40,12 +40,12 @@ on user-visible API failure modes; D11's test-provenance rule is tracked in
 | Jump through a non-pointer `indirectbr` address | D4 | `CreateIndirectBr` accepts any `Value *`; a non-pointer address is caught later by `Verifier::visitIndirectBrInst` (`"Indirectbr operand must have pointer type!"`) | `indirectbr`'s address is bound `IntoPointerValue<'ctx, B>`, so a typed non-pointer address is a compile error. There is no erased overload: `IntoPointerValue` has no impl for a bare `Value`, so a parsed address must first be narrowed by `TryFrom` (`ll_parser.rs::parse_indirectbr` does exactly that), which is where the pointer check lands. Either way the rule is out of `Module::verify()` |
 | Make a structurally-invalid CFG edge edit — remove an `invoke`/`callbr` edge or the sole edge of an unconditional `br`, remove a `switch` default, or collapse a `cond_br` twice | D1, D2 | Edge edits are raw pointer manipulation (`setSuccessor` / `removePredecessor` / branch replacement); an edit that orphans a mandatory edge yields malformed IR the verifier catches later, if at all | `FnReshape::edit_terminator` narrows the terminator into a per-kind typed handle (`BrEdit` / `CondBrEdit` / `SwitchEdit` / `InvokeEdit` / `CallBrEdit`) whose method set fixes the legal edits: a removal that would orphan a mandatory edge has no method to spell (`E0599`), and `remove_then` / `remove_else` consume the handle, so a double collapse is use-after-move (`E0382`). Each redirect/remove maintains the successors' phis mechanically, poison-erasing an emptied phi for `BasicBlock::removePredecessor` parity |
 | Insert a wrong-typed element into a vector or aggregate (`insertelement` / `insertvalue`) | D4, D6 | Builder accepts `Value *`; the verifier later reports the element/field type mismatch | `vector_insert` / `array_insert` take a value typed by the handle's element marker `E`, so a wrong element type is a compile error (typed handle). The erased escape hatches differ: the erased `insert_element` stays verifier-checked, while the erased `insert_value` / `insert_value_dyn` check the inserted value against the indexed type at the call site (`IrError::TypeIdentityMismatch`) |
-| Elementwise vector binop on mismatched lane count or element type | D4, D6 | Builder accepts two `Value *`; the verifier later reports the operand type mismatch | `vector_int_{add,sub,mul,xor,and,or,shl,lshr,ashr}` take two `VectorValue<E, Len<N>>` with the *same* `E`,`N`, so a mismatched length or element has no matching impl (compile error, typed handle); the erased `int_*_dyn` / `int_binop_erased` path checks at the call site instead, rejecting operands of different types with `IrError::InvalidOperation` |
+| Elementwise vector binop on mismatched lane count or element type | D4, D6 | Builder accepts two `Value *`; the verifier later reports the operand type mismatch | `vector_int_{add,sub,mul,xor,and,or,shl,lshr,ashr}` take two `VectorValue<E, Len<N>>` with the *same* `E`,`N`, so a mismatched length or element has no matching impl (compile error, typed handle); the erased `int_*_dyn` / `int_binop_erased` path checks at the call site instead, rejecting operands of different types with `BuilderError::OperandTypesDiffer` (inside `IrError::Builder`) |
 | `<N x T>` / `[N x T]` length mismatch at a typed vector/array op | D6 | Builder accepts the mis-sized operand; the verifier later reports the length/type mismatch | The length marker (`Len<N>` for vectors, `ArrLen<N>` for arrays) is part of the handle type, so a typed op on a wrong-length value is a compile error; an erased `Value` (or the all-`Dyn` `VectorValue<'ctx, ElemDyn, LenDyn, B>` / `ArrayValue<'ctx, ElemDyn, ArrLenDyn, B>` form, through `as_erased()`) narrows into the typed handle via `TryFrom` (`OperandWidthMismatch` / `IrError::ArrayLengthMismatch`) as the escape hatch |
 | Run verified-only analyses after a transform | D8 | Verifier pass convention | A pass pipeline's output is `Module<B, Unverified>` whenever any member mutates (derived from the members' rungs), so verified-only analyses require an explicit `verify()` first |
-| Pass mutates IR but reports everything preserved | D8, D1 | Pass returns a hand-written `PreservedAnalyses`; over-claiming leaves stale analyses that later passes miscompile against, caught only if a verifier/analysis-checker pass is opted in | Preservation is *derived* from the pass's capability rung, so over-claiming is a compile error: a mutating rung's `done()` floor is fixed by the rung, and `Access = Inspect` has no `mutate()` at all |
-| Declare an analysis dependency | D8, D1 | Fallible `getResult` / `getCachedResult`; querying an undeclared or uncomputed analysis returns null and is undefined behavior | `type Requires` is prefetched, then read through the infallible `cx.analysis::<A, _>()`; an undeclared analysis has no `AnalysisSelector` impl, so the access is a compile error |
-| External crate authoring a module pass | D8, D1 | `PassInfoMixin` plus manual plugin registration wiring | Implement `ModulePass` (or the `#[module_pass]` sugar), symmetric with function passes — no registration step |
+| Pass mutates IR but reports everything preserved | D8, D1 | Pass returns a hand-written `PreservedAnalyses`; over-claiming leaves stale analyses that later passes miscompile against, caught only if a verifier/analysis-checker pass is opted in | The driver derives preservation from the pass capability and observed edits. An inspect handler has no editor. An iterative handler's read views expire before editing |
+| Declare an analysis dependency | D8, D1 | `getResult` runs an analysis and `getCachedResult` can report a cache miss | A typed handler parameter requests the result, and the adapter lends it for the read phase |
+| External crate authoring a module pass | D8, D1 | `PassInfoMixin`, with plugin wiring when loading an external pass into `opt` | Wrap an ordinary Rust handler with `inspect_module`, `inspect_then_rewrite`, or `iterative_module` |
 | Author a pass with the wrong rung, no name, or an undeclared analysis | D1, D8 | `PassInfoMixin` + plugin registration; a wrong rung, missing name, or typo'd pipeline entry fails at plugin-load or run time, if at all | `#[function_pass]` / `#[module_pass]` expand to the trait impl and make each slip a pinpointed compile error (a module-only rung fails the `FnAccess` bound, a missing `name` is a `syn::Error`, an undeclared analysis fails a `#[diagnostic::on_unimplemented]` bound) |
 
 ### The D7 rows have one carve-out (and one that closed)
@@ -266,13 +266,15 @@ Bad Rust program, from `tests/compile_fail/cross_module_value_brand.rs`:
 let left = Module::branded::<Left, _>("left").unwrap();
 let left_value = left.i64_type().const_int(1_i64);
 
-let right = Module::branded::<Right, _>("right").unwrap();
+let mut right_module = Module::branded::<Right, _>("right").unwrap();
+let mut right_key = right_module.layout_token();
+let right = right_key.module();
 let function = right
     .add_typed_function::<i64, (), _>("f", Linkage::External)
     .unwrap()
     .as_function();
-let entry = right.view(function).append_basic_block(&right, "entry");
-let builder = IrBuilder::new_for::<i64>(&right).position_at_end(entry);
+let entry = right.view(function).append_basic_block(right, "entry");
+let builder = IrBuilder::new_for::<i64>(&mut right_key).try_position_at_end(entry).unwrap();
 
 let _ = builder.int_add(left_value, left_value, "bad");
 ```
@@ -355,13 +357,15 @@ let f = left
     .as_function();
 let left_target = left.view(f).append_basic_block(&left, "target");
 
-let right = Module::branded::<Right, _>("right").unwrap();
+let mut right_module = Module::branded::<Right, _>("right").unwrap();
+let mut right_key = right_module.layout_token();
+let right = right_key.module();
 let f = right
     .add_typed_function::<(), (), _>("right_f", Linkage::External)
     .unwrap()
     .as_function();
-let entry = right.view(f).append_basic_block(&right, "entry");
-let builder = IrBuilder::new_for::<()>(&right).position_at_end(entry);
+let entry = right.view(f).append_basic_block(right, "entry");
+let builder = IrBuilder::new_for::<()>(&mut right_key).try_position_at_end(entry).unwrap();
 
 let _ = builder.br(left_target);
 ```
@@ -556,7 +560,7 @@ Positioning only accepts an unterminated block:
 pub fn position_at_end<Params>(
     self,
     bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
-) -> IrBuilder<'m, 'ctx, B, F, Positioned, R>
+) -> IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>
 where
     Params: BlockParams,
 ```
@@ -570,13 +574,24 @@ where
     V: IntoReturnValue<'ctx, R, B>,
 ```
 
+The two positioned states are split by where the builder inserts:
+`PositionedAtEnd` appends, `PositionedBefore` inserts before an anchor
+instruction. Upstream's `IRBuilder` keeps a raw iterator, undefined once its
+instruction is erased or moved. Here the builder holds its module's
+`LayoutToken` `&mut` for as long as it lives, and every edit that takes an
+instruction out of its block needs that token, so the anchor cannot leave
+while the builder exists. A build with nothing else to refuse is therefore
+infallible in both states, and is one method for both:
+
 ```rust
-pub fn ret_void(self) -> VoidReturnInst<'ctx, B> {
-    let inst = self.append_ret(None);
-    let bb = self.into_insert_block();
-    (bb.retag_termination::<Terminated>(), inst)
-}
+// IrBuilder<'m, 'ctx, B, F, S, ()>, S: Terminating
+pub fn ret_void(self) -> VoidReturnInst<'ctx, B>
 ```
+
+`Terminating` is every positioned state but a function pass's lent builder
+(`InPass<_>`), which builds the function's body only: at `PatchBody` a
+terminator would change the CFG the rung reports preserved, and at
+`ReshapeCfg` the CFG edits go through the context's logged edits.
 
 (`VoidReturnInst<'ctx, B>` is an alias for `TerminatedBlockInst<'ctx, (), B>`,
 itself a `(BasicBlock, Instruction)` pair — the terminator builders return
@@ -731,7 +746,7 @@ pub fn replace_all_uses_with<V: IsValue<'ctx, B>>(
 ```
 
 ```rust
-pub fn erase_from_parent(self, module_token: &'ctx Module<B, Unverified>)
+pub fn erase_from_parent(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
 ```
 
 Once an instruction handle is erased or detached, the consumed binding cannot be
@@ -920,310 +935,64 @@ any mutating pass returns `Unverified`, forcing an explicit re-verification
 before verified-only analyses or pass pipelines can consume the result (see
 section 11).
 
-### The `Unverified` token — now including instruction metadata
+### Mutation requires the unverified module
 
-The typestate only means something if mutation routes do not bypass it. The rule
-is that a mutator takes a `&Module<B, Unverified>` capability token, which
-`verify(self)` consumes: once the module has become `Module<B, Verified>` there
-is nothing left to hand one, so the re-verify obligation is enforced by the type
-checker rather than by a convention. This holds across the IR-shaped mutators —
-every `set_*` on `FunctionValue`, `GlobalVariable`, `GlobalAlias`,
-`GlobalIfunc`, and `Instruction`/`InstructionView`, plus `set_name` and the
-whole instruction lifecycle (`erase_from_parent`, `replace_all_uses_with`).
+Verification consumes the unverified module and grants read-only views. A
+mutation API can require a `CanMutate` view, the unverified module token,
+a layout token, or a more specific capability such as an open terminator
+handle. For example, `InstructionView::set_metadata` and
+`InstructionView::push_debug_record` require a mutable view and an
+unverified module. Their metadata operands carry a brand and module tag.
 
-`ComdatRef::set_selection_kind` was the last escape and now takes the token too.
-It was reachable because `Module::comdat` is state-generic, so a `Verified`
-module hands out a `ComdatRef` — and the selection kind is printed
-(`$name = comdat <kind>`), so rewriting it changed verified IR. (The pass-API
-leg was never open: `ModuleView::comdats()` yields `ComdatView`, which has
-`module` / `name` / `selection_kind` and no setter, so an `Inspect`-rung pass
-could not reach it.)
+These fixtures exercise different parts of the contract:
 
-**How far "every mutator" has actually been checked.** A scan over every `pub
-fn` in the workspace taking `self`/`&self`, mutating interior state
-(`Cell::set` / `RefCell::borrow_mut` / `replace`), and *not* naming
-`Unverified` turns up candidates in the groups below, none of which is an
-escape:
-
-- **Value types** (`ap_int.rs`, `known_bits.rs`) — `ApInt::set_sign_bit` and
-  friends mutate a local numeric value, not module storage.
-- **`ModuleCore` internals** — crate-private; the public `Module` wrappers over
-  them either take the token or live in the `Unverified` impl.
-- **Builders** (`ir_builder.rs`) — an `IrBuilder` can only be positioned on an
-  unverified module, so the token is upstream of every builder emitter.
-- **Variable-arity terminator handles** — `IndirectBrInst::add_destination`,
-  `LandingPadInst::set_cleanup`, `CatchSwitchInst::add_handler` are gated on the
-  `term_open_state::Open` typestate instead. `Open` is a unit struct with a
-  private field, mintable only by the builder that just created the terminator;
-  every reading path yields `Closed`. That is a stronger guarantee than the
-  token, not a weaker one.
-- **Token-less mutators guarded by the handle's capability** —
-  `Value::sort_use_list` / `sort_use_list_by` and the phi handles'
-  `set_fast_math_flags` take no token; their `C: CanMutate` bound is the guard,
-  and a verified module mints only `ReadOnly` handles
-  (`tests/compile_fail/verified_value_use_list_is_immutable.rs`,
-  `verified_phi_fast_math_flags_are_immutable.rs`).
-
-The scan is mechanical and its triage is by category, so read this as "no escape
-found by a systematic sweep", not as a proof.
-
-Instruction *metadata* was the most damaging escape from this rule, and cycle E
-closed it. `InstructionView::set_metadata` and `InstructionView::push_debug_record`
-(and their `Instruction` twins) took no token, which left two real holes: a `Verified`
-module's printed IR could be changed through a read-only view with the typestate
-still claiming it had been verified, and an `Inspect`-rung pass — which is handed
-only views, never a token — could rewrite `!dbg` attachments while the driver
-derived `Module<B, Verified>` and reported everything preserved. The metadata
-setters on `FunctionValue` and `GlobalVariable`, and `set_name`, already required
-the token; only the instruction pair did not. All four now take it:
-
-```rust
-let verified = m.verify().unwrap();          // consumes the Unverified token
-
-// A `Mutable` view, from a second unverified module `n` of the same brand, so
-// the view's own capability does not refuse the call below — only the token can.
-let inst = /* ... an InstructionView reached through `n` ... */;
-
-// The `Verified` module cannot stand in for the `Unverified` token — so this
-// call cannot be written with it.
-inst.set_metadata(&verified, MetadataAttachmentKind::Dbg, node);
-```
-
-Result: compile error `E0308` — *expected `&Module<DynBrand>`, found
-`&Module<DynBrand, Verified>`*, with the `note:` spelling out the elided default:
-*expected reference `&Module<DynBrand, Unverified>` / found reference
-`&Module<DynBrand, Verified>`*. Locked by
-`tests/compile_fail/verified_module_metadata_is_immutable.rs`. A view reached
-through `verified` itself is refused one step earlier, whatever token is
-offered: a verified module mints `ReadOnly` handles, and `set_metadata`'s
-`C: CanMutate` bound rejects one (`E0277`, locked by
-`tests/compile_fail/verified_instruction_metadata_is_read_only.rs`). Upstream
-has no analogue: `Instruction::setMetadata` is a plain non-const method,
-`verifyModule` is a free function returning a `bool` a caller may ignore, and
-nothing connects the two.
-
-That bounds *reachability* of the metadata arena — mutating it requires code
-that already holds the target module's token. The polish freeze then made the
-metadata **currency** module-safe as well: `set_metadata` takes `MetadataId<B>`
-and `push_debug_record` a `DebugRecord<B>` built from such ids, rather than a
-bare slot, and the token they already demanded is what supplies the `ModuleId`
-the id's tag is compared against, so both calls now return `IrResult<()>` and
-reject a foreign node with `IrError::ForeignMetadataId`. See carve-out (b) under
-the summary table.
-
-This does not remove the verifier. It makes the verifier's result impossible to
-forget in typed APIs.
+- [A verified module cannot provide the mutation token](../crates/llvmkit-ir/tests/compile_fail/verified_module_metadata_is_immutable.rs).
+- [A read-only instruction cannot call the metadata mutator](../crates/llvmkit-ir/tests/compile_fail/verified_instruction_metadata_is_read_only.rs).
+- [A verification-only analysis read cannot cross into an unverified module](../crates/llvmkit-ir/tests/compile_fail/memory_location_across_unverify.rs).
 
 ## 11. Passes cannot lie about what they preserve
 
-This is `llvmkit`'s pass-authoring headline, and it has no upstream equivalent.
+LLVM pass authors report preservation themselves. If a changed function is
+reported as preserved, a later pass can consume stale analysis results.
+llvmkit derives the report from the editor's capability, observed edits,
+and successful analysis repair.
 
-In LLVM's new pass manager a pass hand-writes what it preserved, and the manager
-trusts it:
+| Capability | Mutation it allows | Preservation after edits |
+|---|---|---|
+| `Inspect` | Read-only access | Cached analyses stay available |
+| `PatchBody` | Instructions in existing blocks | CFG analyses can survive |
+| `ReshapeCfg` | Blocks, terminators, and edges | CFG results need invalidation or witnessed repair |
+| `RewriteModule` | Module contents | Module rewrites can invalidate both scopes |
 
-```cpp
-PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM) {
-  // ... mutate F ...
-  return PreservedAnalyses::all();   // a lie: F changed, nothing is invalidated
-}
-```
+New passes declare dependencies through handler parameters. For example,
+`Dominators<'_, B>` requests the cached dominator tree. A read-only
+handler cannot request an editor. A two-phase handler can return owned
+data, such as a branded instruction ID, for the editor to use. It cannot
+return a borrowed analysis result. Iterative passes borrow an editor for
+each edit and reacquire an analysis after invalidation or repair.
 
-A wrong `PreservedAnalyses` is the highest-impact pass bug there is: the manager
-keeps a now-stale cached analysis and a later pass miscompiles against it. LLVM
-catches it only if you opt into verification instrumentation (`-verify-each`);
-the type system offers no defense, because `run` can mutate `F` and still return
-`all()`.
-
-`llvmkit` removes the hand-written claim entirely. A pass declares a *capability
-rung* — how much it may mutate — and the driver *derives* the preservation set
-from that rung. The author never writes a `PreservedAnalyses` value:
-
-```rust
-pub trait FunctionPass<B: ModuleBrand> {
-    type Access: FnAccess; // Inspect | PatchBody | ReshapeCfg
-    type Requires;
-    const NAME: &'static str;
-    const REQUIRED: bool = false;
-
-    fn run<'m, 'ctx>(
-        &mut self,
-        cx: FnCx<'m, '_, 'ctx, B, Self::Access, Self::Requires>,
-    ) -> IrResult<FnReport<B>>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-        Self::Requires: FunctionAnalysisList<'ctx, B>;
-}
-```
-
-`run` is higher-ranked over **both** context regions — `'m`, the driver's borrow
-of the module and everything minted from it, and `'ctx`, the region the
-prefetched analyses were collected at — so the driver picks both and may hand the
-pass a module borrow rooted in its own frame. `Requires` carries its
-`FunctionAnalysisList<'ctx, B>` bound on `run` rather than on the associated
-type, for the same reason.
-
-Two structural facts make over-claiming unspellable.
-
-**(a) A read-only rung has no mutation door.** `Inspect` deliberately does not
-implement `MutatingFn`, and `FnCx::mutate` exists only where `A: MutatingFn`. So
-an `Inspect` context has no `mutate()` method at all — a pass declared read-only
-cannot mutate, whatever its body attempts:
-
-```rust
-impl<B: ModuleBrand> FunctionPass<B> for InspectMutates {
-    type Access = Inspect;
-    type Requires = ();
-    const NAME: &'static str = "inspect-mutates";
-
-    fn run<'m, 'ctx>(&mut self, cx: FnCx<'m, '_, 'ctx, B, Inspect, ()>) -> IrResult<FnReport<B>>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        let patch = cx.mutate(); // no such method on an Inspect context
-        Ok(patch.done())
-    }
-}
-```
-
-Result: compile error `E0599` — ``the method `mutate` exists for struct
-`FnCx<..., Inspect, ()>`, but its trait bounds were not satisfied`` — with rustc
-naming the missing bound outright: `` `Inspect: MutatingFn` ``.
-
-**(b) Reaching a mutator consumes the all-preserved report.** `FnCx::mutate`
-takes `self` **by value**. Once a mutating pass has stepped into its mutator the
-context is moved, so the all-preserved `cx.done()` is gone.
-The only report left is the mutator's own `done()`, which carries the rung's
-derived floor. "Mutated, then claimed everything preserved" has no spelling:
-
-```rust
-    fn run<'m, 'ctx>(&mut self, cx: FnCx<'m, '_, 'ctx, B, PatchBody, ()>) -> IrResult<FnReport<B>>
-    where
-        'ctx: 'm,
-        Self: 'ctx,
-    {
-        let _patch = cx.mutate(); // moves `cx` into the mutator
-        Ok(cx.done())             // use of moved value
-    }
-```
-
-Result: compile error `E0382` — ``use of moved value: `cx` ``.
-
-The floor is always a safe under-approximation: under-claiming only costs a
-recompute, while over-claiming is the miscompile — and over-claiming is exactly
-what has no representation. The rung ladder:
-
-| Rung | May mutate | Derived floor |
-| --- | --- | --- |
-| `Inspect` | nothing (read-only) | all preserved |
-| `PatchBody` | instructions inside existing blocks | CFG-shaped analyses preserved |
-| `ReshapeCfg` | the whole CFG | nothing preserved |
-| `RewriteModule` (module level) | globals, functions, bodies | nothing preserved |
-
-Both bad programs are locked in the compile-fail suite
-(`tests/compile_fail/inspect_pass_cannot_mutate.rs`,
-`tests/compile_fail/claim_preserved_after_mutate.rs`).
-
-Analysis dependencies are the same story from the read side: a pass lists what
-it needs in `type Requires`, the driver prefetches it, and the pass reads it
-through the infallible `cx.analysis::<A, _>()`. Upstream's `getResult<A>` /
-`getCachedResult<A>` are fallible and return null (undefined behavior) when the
-analysis was never declared or computed; here an undeclared analysis has no
-`AnalysisSelector` impl, so the access does not compile.
-
-### Authoring mistakes are compile errors too (`#[function_pass]` / `#[module_pass]`)
-
-A pass is one `impl` block plus the `#[function_pass]` / `#[module_pass]`
-attribute — no plugin entry point, no registration callback, no `PassInfoMixin`.
-The macro is zero-cost sugar (it expands to exactly the trait impl above), but it
-also turns the usual authoring slips into pinpointed compile errors instead of
-plugin-load or run-time failures. Declaring a module-only rung on a function pass
-is rejected by the rung bound:
-
-```rust
-#[function_pass(name = "oops", access = RewriteModule)]
-impl Oops {
-    fn run(&mut self, cx: FnCx<Self>) -> IrResult<FnReport> { Ok(cx.done()) }
-}
-```
-
-Result: compile error `E0277` — ``the trait bound `RewriteModule: FnAccess` is
-not satisfied`` — reported at the attribute, with rustc listing the three rungs
-that do implement it. A function pass cannot even spell a module rung. In the
-same way, omitting `name` is a `syn::Error` at the attribute (``missing `name =
-"..."`; a pass must declare its `NAME` ``), and reading an analysis the pass
-never listed in `requires` fails its `#[diagnostic::on_unimplemented]` bound
-(``analysis `DominatorTreeAnalysis` is not in this pass's `Requires` list `()` ``,
-with a note pointing at the fix). Upstream, the analogous mistakes — a malformed `PassInfoMixin`,
-a typo'd pipeline name, a missing `llvmGetPassPluginInfo` registration — surface
-at plugin-load or run time, if at all. Each of these is locked in the
-compile-fail suite (`function_pass_wrong_level_access.rs`,
-`function_pass_missing_name.rs`, `undeclared_analysis_in_pass_body.rs`), and a
-mutating pass pushed into a read-only runtime pipeline is rejected the same way
-(`mutating_pass_cannot_enter_readonly_dyn.rs`).
-
-### `type Requires` (analysis deps) vs. `const REQUIRED` (a must-run pass)
-
-Two similarly-named knobs are easy to conflate, so to be explicit they are
-different things:
-
-- **`type Requires`** is the pass's *analysis dependency list* — the analyses it
-  reads (covered just above). The driver prefetches them, and
-  `cx.analysis::<A, _>()` returns them infallibly.
-- **`const REQUIRED`** marks the *pass itself* as one that must always run — a
-  pass that pass-instrumentation is not allowed to skip. It defaults to `false`
-  and is set declaratively, or with the bare `required` flag on the macro:
-  `#[function_pass(name = "...", access = ..., required)]`.
-
-LLVM expresses "always run this pass" with the `RequiredPassInfoMixin` CRTP
-marker plus a virtual `isRequired()` that the pipeline consults at run time.
-llvmkit makes it a compile-time associated constant (`const REQUIRED: bool`)
-instead — no inheritance, no virtual — which the runtime `Dyn` pipelines surface
-through `has_required_pass()`. Honest scope, since this page documents what
-actually ships: the flag and its accessor exist today, but the pass
-instrumentation that would consult them to *skip* non-required passes is not yet
-wired (see `docs/future-work.md`). So `const REQUIRED` currently records the
-author's intent at the type level; today every queued pass runs regardless,
-because nothing skips any pass yet.
+The compile-fail fixtures exercise these boundaries directly. See
+[`handler_inspect_cannot_request_editor.rs`](../crates/llvmkit-ir/tests/compile_fail/handler_inspect_cannot_request_editor.rs),
+[`handler_read_cannot_return_alias_results.rs`](../crates/llvmkit-ir/tests/compile_fail/handler_read_cannot_return_alias_results.rs),
+and
+[`alias_results_cannot_outlive_globals_mod_ref.rs`](../crates/llvmkit-ir/tests/compile_fail/alias_results_cannot_outlive_globals_mod_ref.rs).
 
 ### A tuple pipeline derives its output's verified state from its members
 
-The single-pass rule (section 10: verification state is part of the module type)
-extends to a *tuple of passes*, and this is where the typestate does the most
-work. `function_pipeline((A, B, C))` / `module_pipeline((...))` run their members
-in written order, and the module type that `.run(...)` hands back is computed at
-compile time from the members' rungs: if every member is `Inspect` (read-only)
-the output is `Module<B, Verified>`; if any member mutates, it is
-`Module<B, Unverified>`. It is a type-level fold — `StaysVerified` is the identity
-and `Downgrades` (any mutating rung) is absorbing — so the verdict is a property
-of the tuple, never a value anyone writes:
+`function_pipeline((...))` and `module_pipeline((...))` run passes in tuple
+order. `run` consumes the verified module. A tuple of inspection passes
+returns `Module<B, Verified>`. Including a mutating pass produces
+`Module<B, Unverified>`, so the next verified-only driver needs a new
+`verify()` call. The runtime `DynReadOnlyFunctionPipeline` and
+`DynReadOnlyModulePipeline` enforce the inspection bound when a pass is
+added. The runtime transform containers yield an unverified module.
 
-```rust
-// Two read-only passes → the pipeline hands back a still-verified module.
-let mut pipe = function_pipeline((CountBlocks, EntryReachable));
-let m: Module<_, Verified> = pipe.run(verified, f, &mut analyses)?;
-
-// Swap in one mutating (`PatchBody`) pass and the SAME `.run(...)` call now
-// returns `Module<_, Unverified>` — the `Verified` annotation above stops
-// compiling.
-let mut pipe = function_pipeline((CountBlocks, InstSimplifyPass));
-let m: Module<_, Unverified> = pipe.run(verified, f, &mut analyses)?;
-let _ = m.verify()?; // required before the next verified-only stage
-```
-
-`run` takes the `Module<B, Verified>` **by value**, so the input token is
-consumed and the only module left to work with is whichever one the fold
-produced — there is no stale `Verified` binding lying around to reach for.
-
-There is no way to pull a `Module<B, Verified>` out of a pipeline that contains a
-mutating pass, and no way to forget the re-verify: the return type carries the
-answer. LLVM's pipelines leave "is the IR still verified after this?" to
-convention. The runtime `Dyn` containers can't run this fold (their member list
-is only known at run time), so they commit at construction instead —
-`DynReadOnlyFunctionPipeline` accepts only `Inspect` passes and always yields
-`Module<B, Verified>`, while `DynFunctionPipeline` accepts any pass and always
-yields `Module<B, Unverified>`.
+The underlying `FunctionPass` and `ModulePass` traits support
+context-based implementations. Their `Requires` names analysis
+dependencies. Their separate `REQUIRED` constant tells instrumentation to
+run the pass even when a before-pass callback requests a skip. For
+authoring examples and pipeline commands, see the
+[pass and analysis guide](pass-authoring.md).
 
 ## 12. Instruction inspection is exhaustive and precisely typed
 

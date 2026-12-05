@@ -1,0 +1,12 @@
+error: lifetime may not live long enough
+  --> tests/compile_fail/alias_results_cannot_outlive_globals_mod_ref.rs:10:5
+   |
+ 6 | fn retain<'function, 'scope>(
+   |           ---------  ------ lifetime `'scope` defined here
+   |           |
+   |           lifetime `'function` defined here
+...
+10 |     alias.with_globals_mod_ref(globals)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ function was supposed to return data with lifetime `'function` but it is returning data with lifetime `'scope`
+   |
+   = help: consider adding the following bound: `'scope: 'function`

@@ -1,0 +1,14 @@
+[package]
+name = "cpu_state_add"
+description = "Build integer truncation and addition"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+llvmkit-ir = { workspace = true }
+
+[lints]
+workspace = true

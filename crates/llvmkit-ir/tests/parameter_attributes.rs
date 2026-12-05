@@ -62,7 +62,9 @@ fn str_bool_attribute_reads_true_false_and_absent() -> Result<(), IrError> {
 /// `unittests/IR/AttributesTest.cpp::TEST(Attributes, AddAttributes)`.
 #[test]
 fn function_with_noundef_param_and_return() -> Result<(), IrError> {
-    let m = module_new!("p")?;
+    let mut module = module_new!("p")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m
@@ -72,8 +74,8 @@ fn function_with_noundef_param_and_return() -> Result<(), IrError> {
         .param_attribute(0, AttrKind::NoUndef)
         .param_name(0, "x")
         .build()?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<i32>(&m).position_at_end(entry);
+    let entry = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
     let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
     b.ret(x)?;
 
@@ -93,7 +95,9 @@ fn function_with_noundef_param_and_return() -> Result<(), IrError> {
 /// (`zeroext` keyword) defined in `lib/IR/AsmWriter.cpp`.
 #[test]
 fn attribute_added_via_attribute_method_path() -> Result<(), IrError> {
-    let m = module_new!("p")?;
+    let mut module = module_new!("p")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m
@@ -104,8 +108,8 @@ fn attribute_added_via_attribute_method_path() -> Result<(), IrError> {
         )
         .param_name(0, "n")
         .build()?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<i32>(&m).position_at_end(entry);
+    let entry = m.view(f).append_basic_block(m, "entry");
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
     let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
     b.ret(n)?;
 
@@ -115,4 +119,44 @@ fn attribute_added_via_attribute_method_path() -> Result<(), IrError> {
         "got:\n{text}"
     );
     Ok(())
+}
+
+/// llvmkit-specific encoding check for `llvm/include/llvm/Support/ModRef.h::MemoryEffectsBase`.
+#[test]
+fn memory_class_encoding() {
+    use llvmkit_ir::{MemoryClass, MemoryEffects, ModRefInfo};
+
+    for (index, class) in [
+        MemoryClass::ArgMem,
+        MemoryClass::InaccessibleMem,
+        MemoryClass::ErrnoMem,
+        MemoryClass::Other,
+        MemoryClass::TargetMem0,
+        MemoryClass::TargetMem1,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (effect, bits) in [(ModRefInfo::Ref, 1), (ModRefInfo::Mod, 2)] {
+            let effects = MemoryEffects::none().with_mod_ref(class, effect);
+            assert_eq!(effects.mod_ref(class), effect);
+            assert_eq!(effects.to_int_value(), bits << (index * 2));
+        }
+    }
+    assert_eq!(MemoryEffects::none().to_int_value(), 0);
+    assert_eq!(MemoryEffects::unknown().to_int_value(), 0xfff);
+}
+
+/// llvmkit-specific check of `llvm/lib/IR/Attributes.cpp::AttributeList::removeAttributeAtIndex`.
+#[test]
+fn removing_the_only_memory_attribute_leaves_no_required_index() {
+    use llvmkit_ir::{AttributeStorage, DynBrand, MemoryEffects};
+
+    let mut expected = AttributeStorage::new();
+    expected.add(
+        AttrIndex::Function,
+        Attribute::<DynBrand>::memory(MemoryEffects::none()),
+    );
+    expected.remove(AttrIndex::Function, AttrKind::Memory);
+    assert!(expected.is_subset_of(&AttributeStorage::new()));
 }

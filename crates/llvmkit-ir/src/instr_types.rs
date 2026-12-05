@@ -19,21 +19,23 @@ use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::cmp_predicate::{FloatPredicate, IntPredicate};
 use super::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::Branded;
-use crate::align::MaybeAlign;
-use crate::atomic_ordering::AtomicOrdering;
-use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, MemoryEffects};
+use crate::attributes::{
+    AllocFnKind, AttrIndex, AttrKind, AttributeStorage, CaptureInfo, MemoryEffects,
+};
 use crate::capability::{Capability, Mutable};
 use crate::constant::ConstantData;
 use crate::constant_range::{ConstantRange, PreferredRangeType};
 use crate::error::{IrError, IrResult};
 use crate::fmf::FastMathFlags;
-use crate::fp_class::FpClassTest;
 use crate::function::FunctionValue;
 use crate::instruction::InstructionKindData;
 use crate::intrinsics::IntrinsicId;
 use crate::llvm_context::Context;
 use crate::marker::Dyn;
 use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef};
+use crate::support::alignment::MaybeAlign;
+use crate::support::atomic_ordering::AtomicOrdering;
+use crate::support::known_fp_class::FpClassTest;
 use crate::sync_scope::SyncScope;
 use crate::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 
@@ -101,8 +103,11 @@ impl BinaryOpcode {
         matches!(self, Self::Udiv | Self::Sdiv | Self::Urem | Self::Srem)
     }
 
+    /// Mirrors `ConstantExpr::isDesirableBinOp`: whether LLVM 22 keeps a
+    /// constant expression of this operator. Answered by the one opcode map
+    /// the folders build expressions from, so the two cannot disagree.
     pub const fn is_desirable_constant_expr(self) -> bool {
-        matches!(self, Self::Add | Self::Sub | Self::Xor)
+        crate::constant::ConstantExprOpcode::from_binary_opcode(self).is_some()
     }
 
     pub const fn is_supported_constant_expr(self) -> bool {
@@ -447,6 +452,14 @@ impl Opcode {
         matches!(self.group(), OpcodeGroup::Terminator)
     }
 
+    /// Ports `Instruction::isEHPad`.
+    pub(crate) const fn is_eh_pad(self) -> bool {
+        matches!(
+            self,
+            Self::CatchSwitch | Self::CatchPad | Self::CleanupPad | Self::LandingPad
+        )
+    }
+
     /// Ports `Instruction::isUnaryOp`.
     pub const fn is_unary_op(self) -> bool {
         matches!(self.group(), OpcodeGroup::Unary)
@@ -741,16 +754,11 @@ impl CastOpcode {
         }
     }
 
+    /// Mirrors `ConstantExpr::isDesirableCastOp`: whether LLVM 22 keeps a
+    /// constant expression of this cast. Answered by the one opcode map the
+    /// folders build expressions from, so the two cannot disagree.
     pub const fn is_desirable_constant_expr(self) -> bool {
-        matches!(
-            self,
-            Self::Trunc
-                | Self::PtrToAddr
-                | Self::PtrToInt
-                | Self::IntToPtr
-                | Self::BitCast
-                | Self::AddrSpaceCast
-        )
+        crate::constant::ConstantExprOpcode::from_cast_opcode(self).is_some()
     }
 
     pub const fn is_supported_constant_expr(self) -> bool {
@@ -1968,11 +1976,7 @@ impl LoadInstData {
     /// `true` when the load has no memory-ordering side effects: non-volatile
     /// and either non-atomic or `unordered`. Mirrors `LoadInst::isUnordered`.
     pub(crate) fn is_unordered(&self) -> bool {
-        !self.volatile
-            && matches!(
-                self.ordering,
-                AtomicOrdering::NotAtomic | AtomicOrdering::Unordered,
-            )
+        is_unordered_access(self.ordering, self.volatile)
     }
 }
 impl Clone for LoadInstData {
@@ -2048,7 +2052,21 @@ impl StoreInstData {
     pub(crate) fn is_atomic(&self) -> bool {
         !matches!(self.ordering, AtomicOrdering::NotAtomic,)
     }
+
+    /// Mirrors `StoreInst::isUnordered`.
+    pub(crate) fn is_unordered(&self) -> bool {
+        is_unordered_access(self.ordering, self.volatile)
+    }
 }
+
+fn is_unordered_access(ordering: AtomicOrdering, volatile: bool) -> bool {
+    !volatile
+        && matches!(
+            ordering,
+            AtomicOrdering::NotAtomic | AtomicOrdering::Unordered
+        )
+}
+
 impl Clone for StoreInstData {
     fn clone(&self) -> Self {
         Self {
@@ -2194,7 +2212,32 @@ pub enum OperandBundleTag {
     ConvergenceCtrl,
     Align,
     DeactivationSymbol,
+    /// An assumption bundle whose facts have been dropped.
+    Ignore,
     Custom(String),
+}
+
+impl OperandBundleTag {
+    /// Interpret a bundle's IR spelling. Unrecognized tags stay available
+    /// through the open custom namespace.
+    pub fn from_name(name: String) -> Self {
+        match name.as_str() {
+            "deopt" => Self::Deopt,
+            "funclet" => Self::Funclet,
+            "gc-transition" => Self::GcTransition,
+            "cfguardtarget" => Self::CfGuardTarget,
+            "preallocated" => Self::Preallocated,
+            "gc-live" => Self::GcLive,
+            "clang.arc.attachedcall" => Self::ClangArcAttachedCall,
+            "ptrauth" => Self::PtrAuth,
+            "kcfi" => Self::Kcfi,
+            "convergencectrl" => Self::ConvergenceCtrl,
+            "align" => Self::Align,
+            "deactivation-symbol" => Self::DeactivationSymbol,
+            "ignore" => Self::Ignore,
+            _ => Self::Custom(name),
+        }
+    }
 }
 
 /// An operand bundle to attach to a call site, holding its inputs as value
@@ -2228,7 +2271,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> OperandBundleDef<'ctx, B> {
         Inputs: IntoIterator<Item = V>,
     {
         Self {
-            tag,
+            tag: match tag {
+                OperandBundleTag::Custom(name) => OperandBundleTag::from_name(name),
+                known => known,
+            },
             inputs: inputs
                 .into_iter()
                 .map(|input| input.as_erased().read_only())
@@ -2439,11 +2485,20 @@ impl CallAttributeData {
         &self.function_attr_groups
     }
 
+    pub(super) fn resolving_groups(&self, module: &ModuleCore) -> Self {
+        let mut attributes = self.clone();
+        module.merge_attribute_groups(
+            &mut attributes.function_attrs,
+            &attributes.function_attr_groups,
+        );
+        attributes.function_attr_groups = Box::new([]);
+        attributes
+    }
+
     /// `Attrs.hasFnAttr(Kind)` — whether the call site's own attribute list
-    /// carries the function attribute `kind`. Upstream's list already holds
-    /// every `#N` group the call named (`LLParser::validateEndOfModule` merges
-    /// them); llvmkit keeps the group numbers beside the inline attributes and
-    /// resolves them here (`docs/divergences.md` D9).
+    /// carries the function attribute `kind`. Parsed groups are merged
+    /// into the list during `LLParser::validateEndOfModule`. Lookups also
+    /// consult pending group numbers on modules under construction.
     fn has_fn_attr_in(&self, module: &ModuleCore, kind: AttrKind) -> bool {
         self.function_attrs.has_kind(AttrIndex::Function, kind)
             || self.function_attr_groups.iter().any(|group| {
@@ -2834,7 +2889,7 @@ impl<'a> CallBaseParts<'a> {
     /// function-type test. `None` is `not_intrinsic`. The called operand is
     /// read through the `GlobalValueRef` wrapper a forward reference left in
     /// the cell, as [`called_function`] reads it.
-    fn intrinsic_id<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pub(crate) fn intrinsic_id<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> Option<IntrinsicId> {
@@ -2845,6 +2900,93 @@ impl<'a> CallBaseParts<'a> {
             }
             _ => None,
         }
+    }
+
+    /// The explicit contract read by `getAllocFnKind` (MemoryBuiltins.cpp).
+    /// The call-site contract takes precedence over a direct callee's.
+    pub(crate) fn allocation_kind<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<AllocFnKind> {
+        merged_function_attribute(
+            module.module(),
+            &self.attributes.function_attrs,
+            &self.attributes.function_attr_groups,
+            AttributeStorage::allocation_kind,
+        )
+        .or_else(|| {
+            let callee = module.context().use_edge_target(self.callee);
+            let ValueKindData::Function(data) = &module.value_data(callee).kind else {
+                return None;
+            };
+            merged_function_attribute(
+                module.module(),
+                &data.attributes.borrow(),
+                &data.function_attr_groups.borrow(),
+                AttributeStorage::allocation_kind,
+            )
+        })
+    }
+
+    /// The argument named by `CallBase::getArgOperandWithAttribute` for
+    /// `AllocatedPointer`. Prefer the call-site list as a whole.
+    pub(crate) fn allocated_pointer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<Value<'ctx, B, C>> {
+        let index = self.allocated_pointer_index(module)?;
+        let id = self.args.get(index)?.get();
+        Some(Value::from_parts(id, module, module.value_data(id).ty))
+    }
+
+    pub(crate) fn allocated_pointer_index<B: ModuleBrand, C: Capability>(
+        &self,
+        module: ModuleRef<'_, B, C>,
+    ) -> Option<usize> {
+        self.attributes
+            .arg_attrs
+            .iter()
+            .position(|set| set.has_kind(AttrIndex::Param(0), AttrKind::AllocatedPointer))
+            .or_else(|| {
+                let function = self.called_function(module)?;
+                let attributes = function.data().attributes.borrow();
+                (0..self.args.len()).position(|index| {
+                    u32::try_from(index).is_ok_and(|parameter| {
+                        attributes.has_kind(AttrIndex::Param(parameter), AttrKind::AllocatedPointer)
+                    })
+                })
+            })
+    }
+
+    /// The argument arm of `CallBase::getCaptureInfo` (`Instructions.cpp`),
+    /// restricted to the `doesNotCapture` predicate.
+    pub(crate) fn argument_does_not_capture<B: ModuleBrand, C: Capability>(
+        &self,
+        module: ModuleRef<'_, B, C>,
+        argument: usize,
+    ) -> bool {
+        if argument >= self.args.len() {
+            return false;
+        }
+        if self.has_parameter_attribute(module, argument, AttrKind::ByVal) {
+            return true;
+        }
+        let site = self
+            .attributes
+            .arg_attrs
+            .get(argument)
+            .map_or_else(CaptureInfo::all, |attributes| {
+                attributes.capture_info(AttrIndex::Param(0))
+            });
+        let callee = module.context().use_edge_target(self.callee);
+        let declared = match (&module.value_data(callee).kind, u32::try_from(argument)) {
+            (ValueKindData::Function(data), Ok(parameter)) => data
+                .attributes
+                .borrow()
+                .capture_info(AttrIndex::Param(parameter)),
+            _ => CaptureInfo::all(),
+        };
+        ((site.other & declared.other) | (site.ret & declared.ret)).captures_nothing()
     }
 
     /// `CallBase::getMemoryEffects()` (`Instructions.cpp`), in its order:
@@ -2870,17 +3012,8 @@ impl<'a> CallBaseParts<'a> {
     /// `dyn_cast<Function>` takes no function-type test, and reads through the
     /// wrapper as [`Self::intrinsic_id`] does.
     ///
-    /// One arm is not upstream's: a callee that is an intrinsic and carries no
-    /// `memory(...)` attribute of its own answers its intrinsic table's
-    /// effects ([`IntrinsicId::memory_effects`]) where upstream's
-    /// `Fn->getMemoryEffects()` answers `unknown()`. `parseFunctionHeader`'s
-    /// `Fn->setAttributes(PAL)` replaces the table attributes
-    /// `Function::Function` gave a parsed intrinsic with the ones the `.ll`
-    /// wrote, so upstream sees no `memory(...)` on a bare `declare`.
-    /// Recorded as `docs/divergences.md` D38; kept because llvmkit's own
-    /// declarations and fixtures rely on the table, and the difference only
-    /// ever narrows what the call is said to touch to what the intrinsic
-    /// table says it touches.
+    /// Generated and parsed intrinsic declarations receive canonical attributes.
+    /// A subsequent attribute edit can remove the memory contract.
     pub(crate) fn memory_effects<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
@@ -2896,18 +3029,12 @@ impl<'a> CallBaseParts<'a> {
         let callee = module.context().use_edge_target(self.callee);
         if let ValueKindData::Function(data) = &module.value_data(callee).kind {
             // `MemoryEffects FnME = Fn->getMemoryEffects();`
-            let declared = merged_function_memory_effects(
+            let mut function_effects = merged_function_memory_effects(
                 module.module(),
                 &data.attributes.borrow(),
                 &data.function_attr_groups.borrow(),
-            );
-            let mut function_effects = match declared {
-                Some(declared) => declared,
-                // The intrinsic-table stand-in described above (D38).
-                None => FunctionValue::<Dyn, B, C>::from_parts_unchecked(callee, module)
-                    .intrinsic_id()
-                    .map_or_else(MemoryEffects::unknown, IntrinsicId::memory_effects),
-            };
+            )
+            .unwrap_or_else(MemoryEffects::unknown);
             // `if (hasOperandBundles()) { ... }`
             if !self.operand_bundles.is_empty() {
                 if self.has_reading_operand_bundles(module) {
@@ -3019,7 +3146,7 @@ impl<'a> CallBaseParts<'a> {
     /// "Implementation note: this is a conservative implementation of operand
     /// bundle semantics, where *any* non-assume operand bundle (other than
     /// ptrauth) forces a callsite to be at least readonly."
-    fn has_reading_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pub(crate) fn has_reading_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> bool {
@@ -3032,7 +3159,7 @@ impl<'a> CallBaseParts<'a> {
     }
 
     /// `CallBase::hasClobberingOperandBundles()` (`Instructions.cpp`).
-    fn has_clobbering_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    pub(crate) fn has_clobbering_operand_bundles<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> bool {
@@ -3047,9 +3174,8 @@ impl<'a> CallBaseParts<'a> {
     }
 }
 
-/// The `memory(...)` function attribute of a list llvmkit stores as inline
-/// attributes beside the `#N` group numbers they name, read as upstream reads
-/// the one merged list (`docs/divergences.md` D9).
+/// Read `memory(...)` with the merge precedence of inline attributes and any
+/// pending group references.
 ///
 /// `LLParser::validateEndOfModule` merges a holder's groups, in the order it
 /// names them, into one `AttrBuilder B`, then merges `B` over the inline
@@ -3059,20 +3185,27 @@ impl<'a> CallBaseParts<'a> {
 /// counts only when no group carries one. `AttributeSetNode::getMemoryEffects`
 /// then reads that one attribute; `None` here is its `MemoryEffects::unknown()`
 /// fallback, left to the caller.
-fn merged_function_memory_effects(
+pub(crate) fn merged_function_memory_effects(
     module: &ModuleCore,
     inline: &AttributeStorage,
     groups: &[u32],
 ) -> Option<MemoryEffects> {
+    merged_function_attribute(module, inline, groups, |storage| {
+        storage.memory_effects(AttrIndex::Function)
+    })
+}
+
+fn merged_function_attribute<T>(
+    module: &ModuleCore,
+    inline: &AttributeStorage,
+    groups: &[u32],
+    lookup: impl Fn(&AttributeStorage) -> Option<T>,
+) -> Option<T> {
     groups
         .iter()
         .rev()
-        .find_map(|group| {
-            module
-                .attribute_group(*group)?
-                .memory_effects(AttrIndex::Function)
-        })
-        .or_else(|| inline.memory_effects(AttrIndex::Function))
+        .find_map(|group| lookup(&module.attribute_group(*group)?))
+        .or_else(|| lookup(inline))
 }
 
 /// The function a call site calls directly, or `None`. A port of

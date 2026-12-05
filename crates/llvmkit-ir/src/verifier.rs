@@ -43,8 +43,7 @@ use std::collections::{HashMap, HashSet};
 use super::asm_writer::slot_label;
 use super::cfg::FunctionCfg;
 use super::constant::{
-    Constant, ConstantAggregateKind, ConstantData, ConstantDataKind, ConstantExprOpcode,
-    ConstantKind,
+    Constant, ConstantAggregateKind, ConstantData, ConstantDataKind, ConstantKind,
 };
 use super::eh_personalities::{
     classify_eh_personality, color_eh_funclets, first_non_phi_kind, is_funclet_pad_kind,
@@ -65,7 +64,11 @@ use super::instr_types::{
 use super::instructions::ShuffleVectorInst;
 use super::intrinsics::{IntrinsicId, IntrinsicNameResolution};
 use super::module::ModuleRef;
-use super::value::{Value, ValueSlotAccess, ValueUse};
+use super::value::{Value, ValueSlotAccess};
+use crate::analysis::value_tracking::pointer_analysis::{
+    global_value_or_self, strip_in_bounds_offsets, strip_pointer_casts,
+    strip_pointer_casts_and_aliases,
+};
 use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, AttributeStored};
 use crate::basic_block::BasicBlock;
 use crate::block_params::BlockParamsDyn;
@@ -73,9 +76,10 @@ use crate::block_state::Unterminated;
 use crate::capability::ReadOnly;
 use crate::constant_range::{ConstantRange, metadata_constant_int};
 use crate::derived_types::SizedType;
-use crate::dominator_tree::DominatorTree;
+use crate::dominators::DominatorTree;
 use crate::error::{IrError, IrResult, VerifierRule, VerifierSubject};
 use crate::function::FunctionValue;
+use crate::function::address_taken::{AddressTakenQuery, address_is_taken};
 use crate::instr_types::{
     BinaryOpData, BranchInstData, BranchKind, CallBaseParts, CastOpData, CastOpcode, CmpInstData,
     FcmpInstData, GepInstData, PhiData, ReturnOpData,
@@ -88,7 +92,7 @@ use crate::metadata::{
 use crate::module::{Invariant, ModuleBrand, ModuleCore, ModuleView};
 use crate::module_flags::{ModuleFlagBehavior, module_flag_tuple, resolve_metadata_ref};
 use crate::named_md_node::NamedMetadataName;
-use crate::phi_check::{PhiViolation, check_phi_incoming};
+use crate::phi_check::{PhiViolation, check_phi_incoming, valid_phi_result_type};
 use crate::value_id::BlockId;
 // `Type::getScalarType` and the three scalar-or-vector predicates are ported
 // once, at the slot layer, in `type.rs`; these four names are imports, not
@@ -272,7 +276,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `const Function *Resolver = GI.getResolverFunction();` —
         // `dyn_cast<Function>(getResolver()->stripPointerCastsAndAliases())`.
         let resolver = i.resolver().as_erased();
-        let stripped = crate::pointer_analysis::strip_pointer_casts_and_aliases(resolver);
+        let stripped = strip_pointer_casts_and_aliases(resolver);
         let ValueKindData::Function(resolver_function) = &stripped.data().kind else {
             return Err(fail(
                 VerifierRule::IfuncInvalidResolver,
@@ -1139,6 +1143,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // every terminator. Mirrors `Verifier::predecessorMultiset`
         // in `Verifier.cpp`.
         let predecessors = build_predecessors(f);
+        // Verifier::visitFunction checks pred_empty before visiting the body.
+        let entry = f
+            .basic_blocks()
+            .next()
+            .map(BasicBlock::retag_termination::<Unterminated>);
+        if let Some(entry) = entry.as_ref() {
+            let entry_slot = entry.to_erased().slot_trusting_same_module();
+            self.verifier_check(
+                f,
+                entry,
+                predecessors.get(&entry_slot).is_none_or(Vec::is_empty),
+                VerifierRule::EntryBlockHasPredecessors,
+                "Entry block to function must not have predecessors!",
+            )?;
+        }
         // Collect block ids in declaration order so use-before-def
         // can check forward references between blocks (cross-block
         // checks are conservative -- see deferred-coverage note).
@@ -1178,10 +1197,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             // A declaration has no block to anchor a diagnostic at, and none
             // of its arguments can have a user inside one either, so the walk
             // would raise nothing.
-            let entry = f
-                .basic_blocks()
-                .next()
-                .map(BasicBlock::retag_termination::<Unterminated>);
             for argument in f.params() {
                 if !attrs.has_kind(AttrIndex::Param(argument.slot()), AttrKind::SwiftError) {
                     continue;
@@ -1248,7 +1263,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // never consults `Intrinsic::getAttributes`, so it accepts an
         // intrinsic declaration without them (`docs/divergences.md`, the
         // intrinsic declaration attributes entry).
-        let expected_attrs = descriptor.declaration_attributes(f.signature())?;
+        // A missing memory contract means unknown effects. Upstream permits
+        // changing this attribute after creating or parsing the declaration.
+        let mut expected_attrs = descriptor.declaration_attributes(f.signature())?;
+        expected_attrs.remove(AttrIndex::Function, AttrKind::Memory);
         let Some(actual_attrs) = self.function_attrs_with_groups(f) else {
             return Err(IrError::InvalidOperation {
                 message: "intrinsic declaration modifier",
@@ -1291,155 +1309,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         ) {
             return Ok(());
         }
-        if !self.function_address_is_taken(f) {
+        if !address_is_taken(f, AddressTakenQuery::IntrinsicVerifier)? {
             return Ok(());
         }
         Err(IrError::VerifierFailure {
             rule: VerifierRule::IntrinsicAddressTaken,
             subject: VerifierSubject::Function { name },
             message: "Invalid user of intrinsic instruction!".to_owned(),
-        })
-    }
-
-    /// `Function::hasAddressTaken` (`lib/IR/Function.cpp`), at the one flag
-    /// combination llvmkit's single caller passes —
-    /// `IgnoreCallbackUses = false`, `IgnoreAssumeLikeCalls = true`,
-    /// `IgnoreLLVMUsed = false`, `IgnoreARCAttachedCall = true`,
-    /// `IgnoreCastedDirectCall = false` (its default). Upstream also hands the
-    /// offending `User` back through `PutOffender`; the one caller passes it
-    /// only to `Check`'s value-rendering tail, which llvmkit's
-    /// [`IrError::VerifierFailure`] has no slot for, so the answer here is the
-    /// bare predicate.
-    ///
-    /// Two spellings differ from upstream's `Use` walk, both forced by
-    /// llvmkit's use list:
-    ///
-    /// * `U.getOperandNo()` has no counterpart — llvmkit's use list records
-    ///   the user, not the operand index (`docs/divergences.md` D4). Both
-    ///   places upstream reads it are therefore answered from the call's own
-    ///   operands instead: `Call->isCallee(&U)` becomes "the callee operand
-    ///   *is* this function", and `isOperandBundleOfType(OB_…, OperandNo)`
-    ///   becomes "this function is an input of a `clang.arc.attachedcall`
-    ///   bundle on that call". A call that names the function both as its
-    ///   callee and as an argument therefore answers `false` here where
-    ///   upstream answers `true` for the argument use.
-    /// * Upstream's `uses()` covers metadata-borne references through no
-    ///   `Use` at all, while llvmkit records an edge for each
-    ///   (`docs/divergences.md` D5); those edges are skipped so the two sets
-    ///   agree.
-    fn function_address_is_taken(&self, f: FunctionValue<'ctx, Dyn, B, ReadOnly>) -> bool {
-        let value = f.as_erased();
-        let signature = f.signature();
-        let context = self.module.context();
-        // An operand cell may hold the interned `ptr @f` wrapper while its edge
-        // sits on the function's own list (`docs/divergences.md` D3), so "this
-        // operand is the function" reads the cell through the wrapper.
-        let names_function = |operand: ValueSlot| {
-            context.use_edge_target(operand) == value.slot_trusting_same_module()
-        };
-        let edges: Vec<ValueUse> = context
-            .use_list_of(value.slot_trusting_same_module())
-            .borrow()
-            .iter()
-            .copied()
-            .collect();
-        for edge in edges {
-            // `IgnoreCallbackUses` is false at this call site, so the
-            // `AbstractCallSite` arm never runs.
-            let user = match edge {
-                // Upstream models neither as a `Use`.
-                ValueUse::Metadata(_) | ValueUse::DebugRecord { .. } => continue,
-                ValueUse::Instruction(user)
-                | ValueUse::Constant(user)
-                | ValueUse::GlobalField { owner: user, .. } => user,
-            };
-            // `const auto *Call = dyn_cast<CallBase>(FU); if (!Call) { … }`
-            let Some(call) = self.as_call_base(user) else {
-                // The `IgnoreAssumeLikeCalls` arm exempts a `bitcast` /
-                // `addrspacecast` operator whose every user is an
-                // assume-like intrinsic call; `IgnoreLLVMUsed` is false here,
-                // so its arm never runs.
-                if self.is_cast_operator_used_only_by_assume_like_calls(user) {
-                    continue;
-                }
-                return true;
-            };
-            // `if (IgnoreAssumeLikeCalls) { if (const auto *I =
-            //    dyn_cast<IntrinsicInst>(Call)) if (I->isAssumeLikeIntrinsic())
-            //    continue; }`
-            if crate::speculation::is_assume_like_intrinsic(
-                &InstructionView::<B, ReadOnly>::from_parts(user, self.module),
-            ) {
-                continue;
-            }
-            // `if (!Call->isCallee(&U) || (!IgnoreCastedDirectCall &&
-            //      Call->getFunctionType() != getFunctionType()))`
-            if names_function(call.callee)
-                && call.function_type == signature.slot_trusting_same_module()
-            {
-                continue;
-            }
-            // `if (IgnoreARCAttachedCall &&
-            //      Call->isOperandBundleOfType(OB_clang_arc_attachedcall,
-            //                                  U.getOperandNo())) continue;`
-            if call.operand_bundles.iter().any(|bundle| {
-                bundle.tag() == &OperandBundleTag::ClangArcAttachedCall
-                    && bundle.inputs().any(names_function)
-            }) {
-                continue;
-            }
-            return true;
-        }
-        false
-    }
-
-    /// `dyn_cast<CallBase>(V)` — a `call`, `invoke` or `callbr`, projected
-    /// onto the fields the `CallBase` interface exposes.
-    fn as_call_base(&self, slot: ValueSlot) -> Option<CallBaseParts<'_>> {
-        let context = self.module.context();
-        let ValueKindData::Instruction(instruction) = &context.value_data(slot).kind else {
-            return None;
-        };
-        match &instruction.kind {
-            InstructionKindData::Call(c) => Some(CallBaseParts::of_call(context, c)),
-            InstructionKindData::Invoke(i) => Some(CallBaseParts::of_invoke(context, i)),
-            InstructionKindData::CallBr(c) => Some(CallBaseParts::of_call_branch(context, c)),
-            _ => None,
-        }
-    }
-
-    /// `hasAddressTaken`'s `IgnoreAssumeLikeCalls` arm for a non-`CallBase`
-    /// user: `isa<BitCastOperator, AddrSpaceCastOperator>(FU) &&
-    /// all_of(FU->users(), [](const User *U) { if (const auto *I =
-    /// dyn_cast<IntrinsicInst>(U)) return I->isAssumeLikeIntrinsic(); return
-    /// false; })`.
-    ///
-    /// Only the `addrspacecast` half has a reachable trigger here: llvmkit's
-    /// pointers are opaque, so a `bitcast` constant expression between two
-    /// pointer types does not exist to be written.
-    fn is_cast_operator_used_only_by_assume_like_calls(&self, slot: ValueSlot) -> bool {
-        let data = self.module.context().value_data(slot);
-        let ValueKindData::Constant(constant) = &data.kind else {
-            return false;
-        };
-        let ConstantData::Expr(expr) = constant else {
-            return false;
-        };
-        if expr.opcode != ConstantExprOpcode::AddrSpaceCast {
-            return false;
-        }
-        let users: Vec<ValueSlot> = data
-            .use_list
-            .borrow()
-            .iter()
-            .filter_map(|edge| edge.user())
-            .collect();
-        // `all_of` over an empty range is true, so a cast operator with no
-        // users of its own is exempt upstream too.
-        users.iter().all(|user| {
-            crate::speculation::is_assume_like_intrinsic(
-                &InstructionView::<B, ReadOnly>::from_parts(*user, self.module),
-            )
         })
     }
 
@@ -2416,7 +2292,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         _inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &FenceInstData,
     ) -> IrResult<()> {
-        use crate::atomic_ordering::AtomicOrdering as AO;
+        use crate::support::atomic_ordering::AtomicOrdering as AO;
         if !matches!(
             d.ordering,
             AO::Acquire | AO::Release | AO::AcquireRelease | AO::SequentiallyConsistent
@@ -2456,7 +2332,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         _inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &AtomicCmpXchgInstData,
     ) -> IrResult<()> {
-        use crate::atomic_ordering::AtomicOrdering as AO;
+        use crate::support::atomic_ordering::AtomicOrdering as AO;
         let ptr_ty = self.value_type(d.ptr.get());
         if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
@@ -2552,7 +2428,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &AtomicRmwInstData,
     ) -> IrResult<()> {
-        use crate::atomic_ordering::AtomicOrdering as AO;
+        use crate::support::atomic_ordering::AtomicOrdering as AO;
         let ptr_ty = self.value_type(d.ptr.get());
         if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
@@ -3222,7 +3098,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         // Atomic-specific rules. Mirrors `Verifier::visitLoadInst`.
         if l.is_atomic() {
-            use crate::atomic_ordering::AtomicOrdering;
+            use crate::support::atomic_ordering::AtomicOrdering;
             if matches!(
                 l.ordering,
                 AtomicOrdering::Release | AtomicOrdering::AcquireRelease
@@ -3286,7 +3162,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         // Atomic-specific rules. Mirrors `Verifier::visitStoreInst`.
         if s.is_atomic() {
-            use crate::atomic_ordering::AtomicOrdering;
+            use crate::support::atomic_ordering::AtomicOrdering;
             if matches!(
                 s.ordering,
                 AtomicOrdering::Acquire | AtomicOrdering::AcquireRelease
@@ -3794,7 +3670,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             //      SwiftErrorArg->stripInBoundsOffsets())) {
             //    Check(AI->isSwiftError(), "swifterror argument for call has
             //    mismatched alloca", AI, Call); continue; }`
-            let stripped = crate::pointer_analysis::strip_in_bounds_offsets(swift_error_arg);
+            let stripped = strip_in_bounds_offsets(swift_error_arg);
             if let ValueKindData::Instruction(instruction) = &stripped.data().kind
                 && let InstructionKindData::Alloca(alloca) = &instruction.kind
             {
@@ -4237,6 +4113,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 OperandBundleTag::ConvergenceCtrl
                 | OperandBundleTag::Align
                 | OperandBundleTag::DeactivationSymbol
+                | OperandBundleTag::Ignore
                 | OperandBundleTag::Custom(_) => {}
             }
         }
@@ -4329,12 +4206,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         };
         // A function in value position is the interned `ptr @f`, which *is* the
         // function (`docs/divergences.md` D3).
-        let input_function =
-            crate::pointer_analysis::global_value_or_self(Value::<B, ReadOnly>::from_parts(
-                *input,
-                self.module,
-                self.module.context().value_data(*input).ty,
-            ));
+        let input_function = global_value_or_self(Value::<B, ReadOnly>::from_parts(
+            *input,
+            self.module,
+            self.module.context().value_data(*input).ty,
+        ));
         let ValueKindData::Function(_) = &input_function.data().kind else {
             return Err(self.fail(
                 f,
@@ -5014,7 +4890,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             return None;
         };
         let instructions = data.instructions.borrow();
-        instructions.last().copied()
+        instructions.last()
     }
 
     /// Mirrors the tail of `Verifier::visitIntrinsicCall`
@@ -5179,13 +5055,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // runs before the coherence delegation so an invalid result type is
         // rejected regardless of incoming coherence.
         let rty = Type::<B, ReadOnly>::new(result_ty, self.module);
-        let valid_result = rty.is_integer()
-            || rty.is_floating_point()
-            || rty.is_pointer()
-            || rty.is_vector()
-            || rty.is_array()
-            || (rty.is_struct() && rty.is_first_class());
-        if !valid_result {
+        if !valid_phi_result_type(rty) {
             // Two upstream `Check`s answer this between them, and which one
             // fires depends on the type: `visitPHINode`'s
             // `Check(!PN.getType()->isTokenLikeTy(), …)` for a token, and
@@ -5656,7 +5526,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             return None;
         };
         let instructions = data.instructions.borrow();
-        instructions.first().copied()
+        instructions.first()
     }
 
     /// `Verifier::visitBranchInst`.
@@ -5807,7 +5677,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         let ValueKindData::BasicBlock(data) = &self.module.context().value_data(block).kind else {
             return None;
         };
-        let last = *data.instructions.borrow().last()?;
+        let last = data.instructions.borrow().last()?;
         let ValueKindData::Instruction(instruction) = &self.module.context().value_data(last).kind
         else {
             return None;
@@ -6018,7 +5888,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                         self.module,
                         self.value_type(callee),
                     );
-                    let stripped = crate::pointer_analysis::strip_pointer_casts(callee_value);
+                    let stripped = strip_pointer_casts(callee_value);
                     let intrinsic_id = crate::intrinsics::descriptor_for_callee(stripped)
                         .map(|descriptor| descriptor.id());
                     // `II->doesNotThrow()` is `hasFnAttr(Attribute::NoUnwind)`
@@ -7466,7 +7336,7 @@ mod tests {
             ValueKindData::BasicBlock(b) => b,
             _ => panic!("fabricate_instruction: bb_id is not a basic block"),
         };
-        bb_data.instructions.borrow_mut().push(id);
+        bb_data.instructions.borrow_mut().push_back(id);
         id
     }
 
@@ -7553,8 +7423,8 @@ mod tests {
     }
 
     /// Pins llvmkit's own rule that a generated intrinsic declaration carries
-    /// its generated declaration attributes, not a subset with silently
-    /// missing `immarg` / memory attributes. No upstream counterpart:
+    /// its generated declaration attributes such as `immarg`. The optional
+    /// memory contract has its own test. No upstream counterpart:
     /// `Verifier::visitFunction` never consults `Intrinsic::getAttributes`, so
     /// upstream accepts this module (`docs/divergences.md`, the intrinsic
     /// declaration attributes entry).

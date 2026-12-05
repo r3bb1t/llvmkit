@@ -20,9 +20,10 @@
 //! or an argument, and no fixture branches on a constant.
 
 use llvmkit_asmparser::parser;
+use llvmkit_ir::analysis::constant_folding;
 use llvmkit_ir::{
     Constant, DataLayout, DynBrand, FoldNonDeterminism, InstructionView, Module, Unverified, User,
-    constant_fold_inst_operands, constant_folding,
+    constant_fold_inst_operands,
 };
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {

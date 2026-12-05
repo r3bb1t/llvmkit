@@ -22,7 +22,7 @@
 //! One naming rule holds across the whole surface: `handle.id()` mints the
 //! storable, module-tagged id. The bare arena slot a handle or an id names is
 //! crate-internal, and leaves either only through a checked door (`slot_in`,
-//! or [`ViewIn::resolve_in`] for the ids) or the named unchecked one
+//! or `ViewIn::resolve_in` for the ids) or the named unchecked one
 //! (`slot_trusting_same_module`, which a value id has on the storage brand
 //! only and a block id not at all). A caller's block id read at a counted F1
 //! / F2 boundary site goes through the one named exception,
@@ -213,6 +213,22 @@ impl<B: ModuleBrand> ValueId<B> {
     #[inline]
     pub(crate) fn slot_in(self, owner: ModuleId) -> IrResult<ValueSlot> {
         slot_admitted_by(self.tag, self.slot, owner).ok_or(IrError::ForeignValueId)
+    }
+}
+
+impl<R: ReturnMarker, B: ModuleBrand> FunctionId<R, B> {
+    pub(crate) fn check_module(self, owner: ModuleId) -> IrResult<()> {
+        slot_admitted_by(self.tag, self.slot, owner)
+            .map(|_| ())
+            .ok_or(IrError::ForeignValueId)
+    }
+}
+
+impl<B: ModuleBrand> GlobalId<B> {
+    pub(crate) fn check_module(self, owner: ModuleId) -> IrResult<()> {
+        slot_admitted_by(self.tag, self.slot, owner)
+            .map(|_| ())
+            .ok_or(IrError::ForeignValueId)
     }
 }
 
@@ -594,7 +610,7 @@ mod sealed {
 ///
 /// This is the shared machinery behind [`Module::view`](crate::Module::view)
 /// and [`Module::try_view`](crate::Module::try_view): each id type maps to the
-/// handle type it mints via [`ViewIn::View`], and [`resolve_in`](ViewIn::resolve_in)
+/// handle type it mints via [`ViewIn::View`], and `resolve_in`
 /// performs the module-tag check (the choke point that keeps a foreign id from
 /// mis-resolving) before recovering the handle from the arena.
 ///
@@ -635,6 +651,25 @@ pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed {
     #[doc(hidden)]
     fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self;
 }
+
+/// A typed value ID whose marker describes the value's type and can be
+/// preserved when a PHI produces a new value of that type.
+///
+/// IDs for a specific entity, such as a global or a call instruction, do not
+/// meet this bound. A pointer-typed global can contribute its pointer value
+/// through a [`PointerValueId`], or through an erased [`ValueId`].
+pub trait PhiValueId<'ctx, B: ModuleBrand>:
+    ViewIn<
+        'ctx,
+        B,
+        View<crate::Mutable>: IsValue<'ctx, B, Capability = crate::Mutable> + crate::Typed<'ctx, B>,
+    >
+{
+}
+
+impl<'ctx, W: IntWidth, B: ModuleBrand> PhiValueId<'ctx, B> for IntValueId<W, B> {}
+impl<'ctx, K: FloatKind, B: ModuleBrand> PhiValueId<'ctx, B> for FloatValueId<K, B> {}
+impl<'ctx, A: AddrSpace, B: ModuleBrand> PhiValueId<'ctx, B> for PointerValueId<A, B> {}
 
 impl<B: ModuleBrand> sealed::Sealed for ValueId<B> {}
 impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {

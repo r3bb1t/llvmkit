@@ -22,14 +22,18 @@ use super::asm_writer::SlotTracker;
 use super::block_params::{BlockParams, BlockParamsDyn};
 use super::block_state::{BlockTerminationState, Terminated, Unterminated};
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
-use super::error::ValueCategoryLabel;
+use super::error::{BlockError, BlockSplit, ValueCategoryLabel};
 use super::function::FunctionValue;
 use super::function_signature::{CallArgs, FunctionParamList};
+use super::instr_types::Opcode;
 use super::instruction::{
-    InstructionKindData, InstructionView, PlacedInstruction, absorb_debug_records,
+    DebugRecordPlacement, InstructionKindData, InstructionView, PlacedInstruction,
+    absorb_debug_records,
 };
 use super::ir_builder::constant_folder::ConstantFolder;
-use super::ir_builder::{IrBuilder, Positioned};
+use super::ir_builder::{IrBuilder, PositionedAtEnd};
+use super::keyed_list::KeyedList;
+use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
 use super::metadata::{
     MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId, MetadataKind,
@@ -60,8 +64,10 @@ pub(super) struct BasicBlockData {
     /// Owning function. `None` for an orphan block (no function yet
     /// attached). Mirrors LLVM's `BasicBlock::Parent`.
     pub(super) parent: RefCell<Option<ValueSlot>>,
-    /// Linear list of instruction value ids in program order.
-    pub(super) instructions: RefCell<Vec<ValueSlot>>,
+    /// The instruction value ids in program order. A [`KeyedList`], as
+    /// upstream's `InstList` is an intrusive list: inserting next to an
+    /// instruction and erasing one are constant time.
+    pub(super) instructions: RefCell<KeyedList<ValueSlot>>,
     /// How many **block parameters** this block was created with, in the
     /// Swift-SIL / MLIR sense: the count declared by
     /// [`IrBuilder::append_block_with_params`](crate::IrBuilder::append_block_with_params),
@@ -86,7 +92,7 @@ impl BasicBlockData {
     pub(super) fn new(parent: Option<ValueSlot>) -> Self {
         Self {
             parent: RefCell::new(parent),
-            instructions: RefCell::new(Vec::new()),
+            instructions: RefCell::new(KeyedList::new()),
             parameter_count: Cell::new(0),
         }
     }
@@ -523,7 +529,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoBasicBlockLabel<'ctx, R, 
 ///
 /// The arguments are lowered eagerly at construction (the typed label carries
 /// its owning module), so `.call()` stays infallible and ergonomic. Any
-/// *value-level* lowering failure — the fallibility [`CallArgs::lower`] carries,
+/// *value-level* lowering failure — the fallibility `CallArgs::lower` carries,
 /// e.g. a cross-module constant — is captured and re-surfaced when the bundle
 /// is consumed by
 /// [`IrBuilder::br_call`](crate::IrBuilder::br_call) /
@@ -537,7 +543,7 @@ pub struct BlockCall<R: ReturnMarker, B: ModuleBrand, Params: BlockParams = Bloc
     /// order, or the deferred lowering error to surface at build time. The
     /// arity and per-position types are already fixed by the compile-time
     /// [`CallArgs<Params>`](crate::CallArgs) bound, so this only carries the
-    /// value-level fallibility of [`CallArgs::lower`].
+    /// value-level fallibility of `CallArgs::lower`.
     lowered: IrResult<Box<[ValueSlot]>>,
 }
 
@@ -605,13 +611,21 @@ where
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams>
     BasicBlock<'ctx, R, Unterminated, B, Params>
 {
-    /// Positioned builder at the end of this block. `bb.builder()` is
-    /// exactly [`IrBuilder::at_end(bb)`](crate::IrBuilder::at_end) — the
-    /// return marker `R` is inferred from the block, so no turbofish is
+    /// A builder positioned at the end of this block. `bb.builder(&mut key)`
+    /// is exactly [`IrBuilder::at_end(&mut key, bb)`](crate::IrBuilder::at_end)
+    /// — the return marker `R` is inferred from the block, so no turbofish is
     /// needed. Reads better when `bb` is already in hand.
+    ///
+    /// # Errors
+    ///
+    /// [`IrError::ForeignValueId`] if this block is not in `key`'s
+    /// module, as [`IrBuilder::at_end`](crate::IrBuilder::at_end) refuses.
     #[inline]
-    pub fn builder(self) -> IrBuilder<'ctx, 'ctx, B, ConstantFolder, Positioned, R> {
-        IrBuilder::at_end(self)
+    pub fn builder<'m>(
+        self,
+        key: &'m mut LayoutToken<'ctx, B>,
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, ConstantFolder, PositionedAtEnd, R>> {
+        IrBuilder::at_end(key, self)
     }
 }
 
@@ -823,6 +837,11 @@ impl<
         }
     }
 
+    /// Whether `instruction` is in this block's instruction list now.
+    pub(crate) fn holds_instruction(&self, instruction: ValueSlot) -> bool {
+        self.data().instructions.borrow().contains(instruction)
+    }
+
     /// Borrow the storage payload.
     fn data(&self) -> &'ctx BasicBlockData {
         match &self.to_erased().data().kind {
@@ -894,7 +913,11 @@ impl<
     /// can decide which view (raw operand-traversal vs typed
     /// `Instruction<'ctx>` handle) it wants.
     pub(crate) fn instruction_ids(&self) -> Vec<ValueSlot> {
-        self.data().instructions.borrow().clone()
+        self.data().instructions.borrow().to_vec()
+    }
+
+    pub(super) fn next_instruction_slot(&self, instruction: ValueSlot) -> Option<ValueSlot> {
+        self.data().instructions.borrow().next(instruction)
     }
 
     /// Iterate read-only instruction views in program order.
@@ -957,6 +980,27 @@ impl<
         })
     }
 
+    /// The instruction anchor after this block's leading PHIs and EH pad.
+    ///
+    /// Selects the instruction at LLVM's `BasicBlock::getFirstInsertionPt`.
+    /// Returns `None` if that position is at the end of the block, including
+    /// when a `catchswitch` is both the pad and terminator. The anchor uses
+    /// llvmkit's usual builder placement for any attached debug records.
+    pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
+        let list = self.data().instructions.borrow();
+        let mut instructions = list
+            .iter()
+            .map(|id| InstructionView::from_parts(id, self.module));
+        let first = instructions.find(|view| view.opcode() != Opcode::Phi)?;
+        let anchor = if first.opcode().is_eh_pad() {
+            instructions.next()?
+        } else {
+            first
+        };
+        let block = BlockId::<Dyn, B>::from_raw(self.module.id(), self.id);
+        Some(PlacedInstruction::in_block(anchor, block))
+    }
+
     /// `true` if the block currently has no instructions.
     pub fn is_empty(&self) -> bool {
         self.data().instructions.borrow().is_empty()
@@ -965,7 +1009,7 @@ impl<
     /// Last instruction view (the terminator if the block is well-formed),
     /// or `None` for an empty block.
     pub fn terminator(&self) -> Option<InstructionView<'ctx, B, C>> {
-        let last = *self.data().instructions.borrow().last()?;
+        let last = self.data().instructions.borrow().last()?;
         Some(InstructionView::from_parts(last, self.module))
     }
 
@@ -995,7 +1039,7 @@ impl<
     where
         C: CanMutate,
     {
-        self.data().instructions.borrow_mut().push(instr);
+        self.data().instructions.borrow_mut().push_back(instr);
     }
 
     /// Remove `instr` from this block's instruction list. Returns
@@ -1005,22 +1049,16 @@ impl<
     /// reaches for this.
     ///
     /// Mirrors LLVM's `BasicBlock::getInstList().remove(I)`
-    /// (`lib/IR/BasicBlock.cpp`).
+    /// (`lib/IR/BasicBlock.cpp`), in constant time as its unlinking is.
     pub(super) fn remove_instruction(&self, instr: ValueSlot) -> bool
     where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
-        if let Some(pos) = list.iter().position(|id| *id == instr) {
-            list.remove(pos);
-            true
-        } else {
-            false
-        }
+        self.data().instructions.borrow_mut().remove(instr)
     }
 
     /// Insert `instr` immediately before `before` in this block's
-    /// instruction list. Errors with [`IrError::InvalidOperation`] if
+    /// instruction list. Errors with [`BlockError::AnchorNotInBlock`] if
     /// `before` is not present in this block. Crate-internal: lifecycle
     /// primitives in [`crate::instruction`] reach for this.
     ///
@@ -1034,20 +1072,20 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
-        match list.iter().position(|id| *id == before) {
-            Some(pos) => {
-                list.insert(pos, instr);
-                Ok(())
-            }
-            None => Err(IrError::InvalidOperation {
-                message: "instruction anchor is not in this block",
-            }),
+        if self
+            .data()
+            .instructions
+            .borrow_mut()
+            .insert_before(before, instr)
+        {
+            Ok(())
+        } else {
+            Err(BlockError::AnchorNotInBlock.into())
         }
     }
 
     /// Insert `instr` immediately after `after` in this block's
-    /// instruction list. Errors with [`IrError::InvalidOperation`] if
+    /// instruction list. Errors with [`BlockError::AnchorNotInBlock`] if
     /// `after` is not present in this block.
     pub(super) fn insert_instruction_after(
         &self,
@@ -1057,15 +1095,15 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
-        match list.iter().position(|id| *id == after) {
-            Some(pos) => {
-                list.insert(pos + 1, instr);
-                Ok(())
-            }
-            None => Err(IrError::InvalidOperation {
-                message: "instruction anchor is not in this block",
-            }),
+        if self
+            .data()
+            .instructions
+            .borrow_mut()
+            .insert_after(after, instr)
+        {
+            Ok(())
+        } else {
+            Err(BlockError::AnchorNotInBlock.into())
         }
     }
 
@@ -1081,18 +1119,35 @@ impl<
         C: CanMutate,
     {
         let mut list = self.data().instructions.borrow_mut();
-        let at = list
-            .iter()
-            .position(|iid| {
-                // First instruction that is NOT a phi.
-                !matches!(
-                    &self.module.module().context().value_data(*iid).kind,
-                    ValueKindData::Instruction(i)
-                        if matches!(i.kind, InstructionKindData::Phi(_))
-                )
-            })
-            .unwrap_or(list.len());
-        list.insert(at, id);
+        // The first instruction that is not a phi; the walk costs the
+        // leading phis, as `getFirstNonPHI` does.
+        let first_non_phi = list.iter().find(|iid| {
+            !matches!(
+                &self.module.module().context().value_data(*iid).kind,
+                ValueKindData::Instruction(i)
+                    if matches!(i.kind, InstructionKindData::Phi(_))
+            )
+        });
+        match first_non_phi {
+            Some(anchor) => {
+                list.insert_before(anchor, id);
+            }
+            None => list.push_back(id),
+        }
+    }
+
+    /// Prepend a phi before any existing phis, as in PromoteMem2Reg::QueuePhiNode.
+    pub(super) fn prepend_phi(&self, id: ValueSlot)
+    where
+        C: CanMutate,
+    {
+        let mut instructions = self.data().instructions.borrow_mut();
+        let first = instructions.iter().next();
+        if let Some(first) = first {
+            instructions.insert_before(first, id);
+        } else {
+            instructions.push_back(id);
+        }
     }
 
     /// Record that this block was created with `count` **block parameters**.
@@ -1153,7 +1208,7 @@ pub(crate) fn block_parameter_phis<'ctx, B: ModuleBrand>(
     let context = module.module().context();
     let instructions = block_data(module, block).instructions.borrow();
     let mut params = Vec::new();
-    for id in instructions.iter().copied() {
+    for id in instructions.iter() {
         let ValueKindData::Instruction(inst) = &context.value_data(id).kind else {
             continue;
         };
@@ -1226,15 +1281,20 @@ impl<
     /// end. After the call, `self` is empty and every moved instruction's
     /// `parent` field has been re-pointed at `dest`. Mirrors
     /// `BasicBlock::splice` in `lib/IR/BasicBlock.cpp`.
+    ///
+    /// # Errors
+    ///
+    /// [`IrError::ForeignLayoutToken`] if `key` is another module's, and
+    /// [`IrError::ForeignValueId`] if `dest` is.
     pub fn splice_into<R2: ReturnMarker, S2: BlockTerminationState>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        key: &mut LayoutToken<'ctx, B>,
         dest: BasicBlock<'ctx, R2, S2, B>,
     ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let _ = module_token;
+        key.admit(self.module.id())?;
         let own = self.module.proven_mutable();
         // Boundary: the caller's destination block, admitted against this
         // block's module before either block is read or drained.
@@ -1245,7 +1305,7 @@ impl<
         let rehome_names = source_fn_id != dest_fn_id;
         let drained: Vec<ValueSlot> = {
             let mut src = self.data().instructions.borrow_mut();
-            core::mem::take(&mut *src)
+            core::mem::take(&mut *src).to_vec()
         };
         if rehome_names && let Some(source_fn_id) = source_fn_id {
             let source_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(source_fn_id, own);
@@ -1278,7 +1338,7 @@ impl<
     /// The terminator's slot, or `None` when the block is empty or its last
     /// instruction is not a terminator. Ports `BasicBlock::getTerminator`.
     fn terminator_slot(&self) -> Option<ValueSlot> {
-        let last = *self.data().instructions.borrow().last()?;
+        let last = self.data().instructions.borrow().last()?;
         match &self.module.value_data(last).kind {
             ValueKindData::Instruction(data) if data.kind.is_terminator() => Some(last),
             _ => None,
@@ -1289,41 +1349,33 @@ impl<
     /// an [`InstructionView`], which can name an instruction of any block;
     /// upstream takes an iterator into this block's own list, so it has no
     /// counterpart to this refusal.
-    fn split_point_position(&self, instruction: ValueSlot) -> IrResult<usize> {
-        self.data()
-            .instructions
-            .borrow()
-            .iter()
-            .position(|id| *id == instruction)
-            .ok_or(IrError::InvalidOperation {
-                message: "split instruction is not in this block",
-            })
+    fn split_point(&self, instruction: ValueSlot) -> IrResult<ValueSlot> {
+        if self.data().instructions.borrow().contains(instruction) {
+            Ok(instruction)
+        } else {
+            Err(BlockError::SplitPointNotInBlock.into())
+        }
     }
 
-    /// The parent function, and this block's position in its block list.
-    /// Upstream's `BasicBlock::Create` accepts a null parent and makes a
-    /// parentless block; llvmkit refuses to split an orphan instead.
-    fn parent_and_position(&self) -> IrResult<(FunctionValue<'ctx, R, B>, usize)>
+    /// The parent function, whose block list holds this block. Upstream's
+    /// `BasicBlock::Create` accepts a null parent and makes a parentless
+    /// block; llvmkit refuses to split an orphan instead.
+    fn parent_holding_this(&self) -> IrResult<FunctionValue<'ctx, R, B>>
     where
         C: CanMutate,
     {
-        let parent_fn_id = self.parent_id().ok_or(IrError::InvalidOperation {
-            message: "cannot split an orphan basic block",
-        })?;
+        let parent_fn_id = self.parent_id().ok_or(BlockError::SplitOrphanBlock)?;
         let parent_fn = FunctionValue::<'ctx, R, B>::from_parts_unchecked(
             parent_fn_id,
             self.module.proven_mutable(),
         );
-        let position = parent_fn
-            .data()
-            .basic_blocks
-            .borrow()
-            .iter()
-            .position(|id| *id == self.id)
-            .ok_or(IrError::InvalidOperation {
-                message: "block does not belong to function",
-            })?;
-        Ok((parent_fn, position))
+        if parent_fn.data().basic_blocks.borrow().contains(self.id) {
+            Ok(parent_fn)
+        } else {
+            // The parent was read off this block, so its list lacking the
+            // block is a block list out of step with its parents.
+            Err(BlockError::ParentListMissingBlock.into())
+        }
     }
 
     /// Ports `BasicBlock::replacePhiUsesWith`: every incoming entry of this
@@ -1402,14 +1454,33 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
     ///
     /// Every refusal happens before anything is created, moved or rewritten:
     ///
+    /// - [`IrError::ForeignLayoutToken`] if `key` is another module's.
     /// - [`IrError::ForeignValueId`] if `before` belongs to another module.
-    /// - [`IrError::InvalidOperation`] if this block has no terminator
-    ///   (upstream's `assert(getTerminator())`; a `Terminated` handle is not
+    /// - [`BlockError`] (inside [`IrError::Block`]) if this block has no
+    ///   terminator (upstream's `assert(getTerminator())`; a `Terminated` handle is not
     ///   proof on its own, because [`FunctionValue::basic_blocks`] hands one
     ///   out for every block), if `before` is not one of its instructions, or
     ///   if this block has no parent function or is missing from its block
     ///   list.
     pub fn split_at<Name, C2>(
+        self,
+        key: &mut LayoutToken<'ctx, B>,
+        before: &InstructionView<'ctx, B, C2>,
+        name: Name,
+    ) -> IrResult<BasicBlock<'ctx, R, Terminated, B>>
+    where
+        Name: Into<String>,
+        C: CanMutate,
+        C2: Capability,
+    {
+        key.admit(self.module.id())?;
+        self.split_at_in(key.module(), before, name)
+    }
+
+    /// Crate-internal body of [`split_at`](Self::split_at), for a caller that
+    /// already holds the module's layout permission further up (a pass
+    /// context, which a pass reaches only through `&mut` borrows of it).
+    pub(crate) fn split_at_in<Name, C2>(
         self,
         module_token: &'ctx Module<B, Unverified>,
         before: &InstructionView<'ctx, B, C2>,
@@ -1426,14 +1497,15 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         let split_id = before.slot_in(self.module.id())?;
         // assert(getTerminator() && "Can't use splitBasicBlock on degenerate BB!");
         if self.terminator_slot().is_none() {
-            return Err(IrError::InvalidOperation {
-                message: "Can't use splitBasicBlock on degenerate BB!",
-            });
+            return Err(BlockError::DegenerateSplit {
+                split: BlockSplit::At,
+            }
+            .into());
         }
         // assert(I != InstList.end() && "Trying to get me to create degenerate
         // basic block!"): an `InstructionView` always names an instruction.
-        let split_position = self.split_point_position(split_id)?;
-        let (parent_fn, this_position) = self.parent_and_position()?;
+        let split_point = self.split_point(split_id)?;
+        let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getStableDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
         // Taken ahead of `BasicBlock::Create` rather than after it: building
         // the atom-free location is this routine's one fallible step, and the
@@ -1443,7 +1515,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(),
         //                                      this->getNextNode());
-        let new_block = parent_fn.insert_basic_block_at_unchecked(this_position + 1, name);
+        let new_block = parent_fn
+            .insert_basic_block_unchecked(crate::function::BlockPlacement::After(self.id), name);
         // Internal: the block was minted in this module just above.
         let new_id = new_block.slot_trusting_same_module();
 
@@ -1452,7 +1525,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             .data()
             .instructions
             .borrow_mut()
-            .split_off(split_position);
+            .split_off_from(split_point);
         new_block
             .data()
             .instructions
@@ -1463,15 +1536,21 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         }
 
         // BranchInst *BI = BranchInst::Create(New, this);
-        let (_, branch) = IrBuilder::new_for::<R>(module_token)
-            .position_at_end(BasicBlock::<'ctx, R, Unterminated, B>::from_parts(
-                self.id, own, self.ty,
-            ))
+        // Same-module block: the block being split, re-minted in its own module.
+        let (_, branch) = IrBuilder::new_for_unkeyed::<R>(module_token)
+            .position_at_end_trusting_same_module(
+                BasicBlock::<'ctx, R, Unterminated, B>::from_parts(self.id, own, self.ty),
+            )
             .br_to_slot_unchecked(new_id);
         // The splice left `I`'s records at this block's end, and inserting the
         // branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
-        absorb_debug_records(module, split_id, branch.slot_trusting_same_module());
+        absorb_debug_records(
+            module,
+            split_id,
+            branch.slot_trusting_same_module(),
+            DebugRecordPlacement::After,
+        );
         // BI->setDebugLoc(Loc);
         set_debug_location(own, branch.slot_trusting_same_module(), location);
 
@@ -1499,9 +1578,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
     ///
     /// Every refusal happens before anything is created, moved or retargeted:
     ///
+    /// - [`IrError::ForeignLayoutToken`] if `key` is another module's.
     /// - [`IrError::ForeignValueId`] if `before` belongs to another module.
-    /// - [`IrError::InvalidOperation`] if this block has no terminator
-    ///   (upstream's `assert(getTerminator())`, which a `Terminated` handle does
+    /// - [`BlockError`] (inside [`IrError::Block`]) if this block has no
+    ///   terminator (upstream's `assert(getTerminator())`, which a `Terminated` handle does
     ///   not prove on its own), if `before` is not one of its instructions, if
     ///   `before` is a phi and this block does not have exactly one predecessor
     ///   edge (upstream's `assert(!isa<PHINode>(*I) || getSinglePredecessor())`),
@@ -1512,7 +1592,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
     /// [`CanMutate`], as on [`split_at`](Self::split_at).
     pub fn split_before<Name, C2>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        key: &mut LayoutToken<'ctx, B>,
         before: &InstructionView<'ctx, B, C2>,
         name: Name,
     ) -> IrResult<BasicBlock<'ctx, R, Terminated, B>>
@@ -1521,19 +1601,21 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C: CanMutate,
         C2: Capability,
     {
+        key.admit(self.module.id())?;
         let own = self.module.proven_mutable();
         // Boundary: the caller's split point, admitted before the block is
         // read or a new block created.
         let split_id = before.slot_in(self.module.id())?;
         // assert(getTerminator() && "Can't use splitBasicBlockBefore on degenerate BB!");
         if self.terminator_slot().is_none() {
-            return Err(IrError::InvalidOperation {
-                message: "Can't use splitBasicBlockBefore on degenerate BB!",
-            });
+            return Err(BlockError::DegenerateSplit {
+                split: BlockSplit::Before,
+            }
+            .into());
         }
         // assert(I != InstList.end() && "Trying to get me to create degenerate
         // basic block!"): an `InstructionView` always names an instruction.
-        let split_position = self.split_point_position(split_id)?;
+        let split_point = self.split_point(split_id)?;
         // assert((!isa<PHINode>(*I) || getSinglePredecessor()) &&
         //        "cannot split on multi incoming phis");
         let split_point_is_phi = matches!(
@@ -1541,18 +1623,17 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             ValueKindData::Instruction(data) if matches!(data.kind, InstructionKindData::Phi(_))
         );
         if split_point_is_phi && crate::cfg::single_predecessor(self.to_erased()).is_none() {
-            return Err(IrError::InvalidOperation {
-                message: "cannot split on multi incoming phis",
-            });
+            return Err(BlockError::SplitBeforeMultiIncomingPhis.into());
         }
-        let (parent_fn, this_position) = self.parent_and_position()?;
+        let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
         // Taken ahead of `BasicBlock::Create`, for the reason `split_at` gives.
-        let location = split_point_location(module_token, before)?;
-        let module = module_token.core_ref();
+        let location = split_point_location(key.module(), before)?;
+        let module = key.module().core_ref();
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(), this);
-        let new_block = parent_fn.insert_basic_block_at_unchecked(this_position, name);
+        let new_block = parent_fn
+            .insert_basic_block_unchecked(crate::function::BlockPlacement::Before(self.id), name);
         // Internal: the block was minted in this module just above.
         let new_id = new_block.slot_trusting_same_module();
 
@@ -1561,8 +1642,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             .data()
             .instructions
             .borrow_mut()
-            .drain(..split_position)
-            .collect();
+            .take_before(split_point);
         new_block
             .data()
             .instructions
@@ -1596,13 +1676,19 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         }
 
         // BranchInst *BI = BranchInst::Create(this, New);
-        let (_, branch) = IrBuilder::new_for::<R>(module_token)
-            .position_at_end(new_block)
+        // Same-module block: `new_block` was created in the token's module above.
+        let (_, branch) = IrBuilder::new_for::<R>(key)
+            .position_at_end_trusting_same_module(new_block)
             .br_to_slot_unchecked(self.id);
         // The splice moved `I`'s records to the new block's end, and inserting
         // the branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
-        absorb_debug_records(module, split_id, branch.slot_trusting_same_module());
+        absorb_debug_records(
+            module,
+            split_id,
+            branch.slot_trusting_same_module(),
+            DebugRecordPlacement::After,
+        );
         // BI->setDebugLoc(Loc);
         set_debug_location(own, branch.slot_trusting_same_module(), location);
         Ok(BasicBlock::from_parts(new_id, own, self.ty))

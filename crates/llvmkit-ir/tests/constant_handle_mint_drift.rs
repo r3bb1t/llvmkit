@@ -13,7 +13,7 @@
 //! No upstream counterpart: LLVM's `Constant *` is a C++ type that cannot hold
 //! an `Argument`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Checks `ValueKindData::Constant(_)` on the slot before wrapping it.
 const GUARDED: &str = "checks ValueKindData::Constant before wrapping";
@@ -38,14 +38,24 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
     ("constant.rs", "splat_value", 1, ELEMENT),
     ("constant_fold.rs", "aggregate_elements", 1, ELEMENT),
     ("constant_fold.rs", "constant_from_id", 1, GUARDED),
-    ("constant_folding.rs", "build_canonical_i8_gep", 1, INTERNED),
     (
-        "constant_folding.rs",
+        "analysis/constant_folding.rs",
+        "build_canonical_i8_gep",
+        1,
+        INTERNED,
+    ),
+    (
+        "analysis/constant_folding.rs",
         "constant_fold_constant_impl",
         2,
         INTERNED,
     ),
-    ("constant_folding.rs", "peel_one_gep_level", 1, INTERNED),
+    (
+        "analysis/constant_folding.rs",
+        "peel_one_gep_level",
+        1,
+        INTERNED,
+    ),
     ("constants.rs", "as_constant", 4, REMINT),
     ("constants.rs", "constant_handle", 1, INTERNED),
     ("constants.rs", "is_constant_vector_splat", 1, INTERNED),
@@ -70,43 +80,51 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
     ("global_variable.rs", "ptr_offset", 1, INTERNED),
     ("global_variable.rs", "try_delta_from", 1, INTERNED),
     ("global_variable.rs", "try_delta_from_plus", 1, INTERNED),
-    ("pointer_analysis.rs", "find_inserted_value", 1, GUARDED),
-    ("pointer_analysis.rs", "is_null_constant", 1, GUARDED),
-    ("vector_utils.rs", "constant_mask_lanes_satisfy", 1, GUARDED),
-    ("vector_utils.rs", "find_scalar_element", 2, GUARDED),
-    ("vector_utils.rs", "is_splat_value_at_depth", 1, GUARDED),
     (
-        "vector_utils.rs",
+        "analysis/value_tracking/pointer_analysis.rs",
+        "find_inserted_value",
+        1,
+        GUARDED,
+    ),
+    (
+        "analysis/value_tracking/pointer_analysis.rs",
+        "is_null_constant",
+        1,
+        GUARDED,
+    ),
+    (
+        "analysis/vector_utils.rs",
+        "constant_mask_lanes_satisfy",
+        1,
+        GUARDED,
+    ),
+    (
+        "analysis/vector_utils.rs",
+        "find_scalar_element",
+        2,
+        GUARDED,
+    ),
+    (
+        "analysis/vector_utils.rs",
+        "is_splat_value_at_depth",
+        1,
+        GUARDED,
+    ),
+    (
+        "analysis/vector_utils.rs",
         "possibly_demanded_elements_in_mask",
         1,
         GUARDED,
     ),
-    ("vector_utils.rs", "splat_value", 1, GUARDED),
+    ("analysis/vector_utils.rs", "splat_value", 1, GUARDED),
 ];
 
 /// The mint's call spelling; the definition reads `fn from_parts`.
 const MINT_CALL: &str = "Constant::from_parts(";
 
-/// Every `.rs` file under `dir`, recursively, sorted.
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, &mut out);
-    out.sort();
-    out
-}
+#[path = "support/source_files.rs"]
+mod source_files;
+use source_files::rust_files;
 
 /// The name of the function whose body holds line `index`: the nearest
 /// earlier line that declares one, comments skipped.

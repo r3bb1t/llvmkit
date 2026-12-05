@@ -52,7 +52,7 @@ fn parses_void_function_body() {
 }
 
 /// Mirrors `unittests/IR/IRBuilderTest.cpp::TEST_F(IRBuilderTest, ...)`'s
-/// add-then-return shape and the `factorial.rs` example's first block.
+/// add-then-return shape and the `factorial` example's first block.
 #[test]
 fn parses_int_add_and_ret() {
     let printed = parse_and_print(
@@ -80,7 +80,7 @@ fn parses_unreachable_terminator() {
 }
 
 /// Conditional branch with `icmp eq` predicate. Mirrors the entry-block
-/// arm of `crates/llvmkit-ir/examples/factorial.rs`.
+/// arm of `crates/llvmkit-ir/examples/factorial/src/main.rs`.
 #[test]
 fn parses_icmp_and_cond_br() {
     let printed = parse_and_print(
@@ -236,7 +236,7 @@ fn parses_forward_numbered_block_in_definition_order() {
 /// wherever they happen to be referenced."
 #[test]
 fn forward_referenced_named_block_prints_in_definition_order() {
-    const FIXTURE: &str = include_str!("fixtures/upstream/assembler-corpus/callbr.ll");
+    const FIXTURE: &str = include_str!("fixtures/upstream/Assembler/callbr.ll");
 
     let printed = parse_and_print(FIXTURE);
     let kill = printed.find("\nkill:").expect("prints block kill");
@@ -285,8 +285,7 @@ fn an_unnamed_entry_block_prints_no_label() {
 /// `llvm-as < %s | llvm-dis | llvm-as | llvm-dis | FileCheck %s --match-full-lines`,
 /// so every `; CHECK` line in it is `AssemblyWriter` output and a legitimate
 /// byte oracle.
-const BLOCK_LABELS_FIXTURE: &str =
-    include_str!("fixtures/upstream/assembler-corpus/block-labels.ll");
+const BLOCK_LABELS_FIXTURE: &str = include_str!("fixtures/upstream/Assembler/block-labels.ll");
 
 /// Mirrors `test/Assembler/block-labels.ll::@test1`'s CHECK block against the
 /// vendored fixture, all 17 lines of it. Each non-entry block carries
@@ -380,7 +379,7 @@ fn non_entry_blocks_print_a_predecessors_comment() {
 #[test]
 fn an_unreachable_block_prints_no_predecessors() {
     const FIXTURE: &str =
-        include_str!("fixtures/upstream/assembler-corpus/2002-08-15-ConstantExprProblem.ll");
+        include_str!("fixtures/upstream/Assembler/2002-08-15-ConstantExprProblem.ll");
 
     let printed = parse_and_print(FIXTURE);
     assert!(
@@ -394,7 +393,7 @@ fn an_unreachable_block_prints_no_predecessors() {
 }
 
 /// Sub / mul arms of `parse_int_binop`. Mirrors the loop body of
-/// `crates/llvmkit-ir/examples/factorial.rs` (next_acc / next_i lines).
+/// `crates/llvmkit-ir/examples/factorial/src/main.rs` (next_acc / next_i lines).
 #[test]
 fn parses_sub_and_mul() {
     let printed = parse_and_print(
@@ -1149,7 +1148,7 @@ fn fast_math_flags_on_non_fp_select_or_phi_are_rejected() {
 /// is an `FPMathOperator`, and its flags survive to the printer. No `.ll` in
 /// the vendored tree spells one: `test/Bitcode/compatibility.ll`, the fixture
 /// that covers this predicate, exercises only the `call` arm (vendored under
-/// `tests/fixtures/upstream/compatibility/` and driven by the corpus).
+/// `tests/fixtures/upstream/Bitcode/compatibility/` and driven by the corpus).
 #[test]
 fn fast_math_flags_on_a_homogeneous_aggregate_select_or_phi_round_trip() {
     let printed = parse_and_print(
@@ -1266,8 +1265,8 @@ fn alloca_addrspace_round_trips() {
 #[test]
 fn alloca_validates_its_type_and_element_count() {
     for fixture in [
-        include_str!("fixtures/upstream/alloca-invalid-type.ll"),
-        include_str!("fixtures/upstream/alloca-invalid-type-2.ll"),
+        include_str!("fixtures/upstream/Assembler/alloca-invalid-type/alloca-invalid-type.ll"),
+        include_str!("fixtures/upstream/Assembler/alloca-invalid-type-2/alloca-invalid-type-2.ll"),
     ] {
         assert_eq!(parse_expect_error(fixture), "invalid type for alloca");
     }
@@ -1304,7 +1303,7 @@ fn alloca_validates_its_type_and_element_count() {
 fn load_and_store_validate_their_operands() {
     assert_eq!(
         parse_expect_error(include_str!(
-            "fixtures/upstream/invalid-load-missing-explicit-type.ll"
+            "fixtures/upstream/Assembler/invalid-load-missing-explicit-type/invalid-load-missing-explicit-type.ll"
         )),
         "expected comma after load's type"
     );
@@ -1359,19 +1358,27 @@ fn load_and_store_validate_their_operands() {
 fn atomicrmw_validates_its_operand_per_operation() {
     for (fixture, expected) in [
         (
-            include_str!("fixtures/upstream/invalid-atomicrmw-add-must-be-integer-type.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/invalid-atomicrmw-add-must-be-integer-type/invalid-atomicrmw-add-must-be-integer-type.ll"
+            ),
             "atomicrmw add operand must be an integer",
         ),
         (
-            include_str!("fixtures/upstream/invalid-atomicrmw-fadd-must-be-fp-type.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/invalid-atomicrmw-fadd-must-be-fp-type/invalid-atomicrmw-fadd-must-be-fp-type.ll"
+            ),
             "atomicrmw fadd operand must be a floating point type",
         ),
         (
-            include_str!("fixtures/upstream/invalid-atomicrmw-fsub-must-be-fp-type.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/invalid-atomicrmw-fsub-must-be-fp-type/invalid-atomicrmw-fsub-must-be-fp-type.ll"
+            ),
             "atomicrmw fsub operand must be a floating point type",
         ),
         (
-            include_str!("fixtures/upstream/invalid-atomicrmw-xchg-fp-vector.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/invalid-atomicrmw-xchg-fp-vector/invalid-atomicrmw-xchg-fp-vector.ll"
+            ),
             "atomicrmw xchg operand must be an integer, floating point, or pointer type",
         ),
     ] {
@@ -1380,19 +1387,19 @@ fn atomicrmw_validates_its_operand_per_operation() {
 
     for fixture in [
         include_str!(
-            "fixtures/upstream/invalid-atomicrmw-scalable/scalable_fp_vector_atomicrmw_xchg.ll"
+            "fixtures/upstream/Assembler/invalid-atomicrmw-scalable/scalable_fp_vector_atomicrmw_xchg/scalable_fp_vector_atomicrmw_xchg.ll"
         ),
         include_str!(
-            "fixtures/upstream/invalid-atomicrmw-scalable/scalable_int_vector_atomicrmw_xchg.ll"
+            "fixtures/upstream/Assembler/invalid-atomicrmw-scalable/scalable_int_vector_atomicrmw_xchg/scalable_int_vector_atomicrmw_xchg.ll"
         ),
         include_str!(
-            "fixtures/upstream/invalid-atomicrmw-scalable/scalable_ptr_vector_atomicrmw_xchg.ll"
+            "fixtures/upstream/Assembler/invalid-atomicrmw-scalable/scalable_ptr_vector_atomicrmw_xchg/scalable_ptr_vector_atomicrmw_xchg.ll"
         ),
         include_str!(
-            "fixtures/upstream/invalid-atomicrmw-scalable/scalable_fp_vector_atomicrmw_fadd.ll"
+            "fixtures/upstream/Assembler/invalid-atomicrmw-scalable/scalable_fp_vector_atomicrmw_fadd/scalable_fp_vector_atomicrmw_fadd.ll"
         ),
         include_str!(
-            "fixtures/upstream/invalid-atomicrmw-scalable/scalable_int_vector_atomicrmw_add.ll"
+            "fixtures/upstream/Assembler/invalid-atomicrmw-scalable/scalable_int_vector_atomicrmw_add/scalable_int_vector_atomicrmw_add.ll"
         ),
     ] {
         assert_eq!(
@@ -1434,13 +1441,15 @@ fn atomicrmw_validates_its_operand_per_operation() {
 #[test]
 fn cmpxchg_validates_its_orderings_and_operands() {
     assert_eq!(
-        parse_expect_error(include_str!("fixtures/upstream/cmpxchg-ordering.ll")),
+        parse_expect_error(include_str!(
+            "fixtures/upstream/Assembler/cmpxchg-ordering/cmpxchg-ordering.ll"
+        )),
         "invalid cmpxchg success ordering"
     );
     for fixture in [
-        include_str!("fixtures/upstream/cmpxchg-ordering-2.ll"),
-        include_str!("fixtures/upstream/cmpxchg-ordering-3.ll"),
-        include_str!("fixtures/upstream/cmpxchg-ordering-4.ll"),
+        include_str!("fixtures/upstream/Assembler/cmpxchg-ordering-2/cmpxchg-ordering-2.ll"),
+        include_str!("fixtures/upstream/Assembler/cmpxchg-ordering-3/cmpxchg-ordering-3.ll"),
+        include_str!("fixtures/upstream/Assembler/cmpxchg-ordering-4/cmpxchg-ordering-4.ll"),
     ] {
         assert_eq!(
             parse_expect_error(fixture),
@@ -1475,23 +1484,33 @@ fn cmpxchg_validates_its_orderings_and_operands() {
 fn getelementptr_validates_its_base_and_indices() {
     for (fixture, expected) in [
         (
-            include_str!("fixtures/upstream/invalid-gep-missing-explicit-type.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/invalid-gep-missing-explicit-type/invalid-gep-missing-explicit-type.ll"
+            ),
             "expected comma after getelementptr's type",
         ),
         (
-            include_str!("fixtures/upstream/getelementptr_invalid_ptr.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/getelementptr_invalid_ptr/getelementptr_invalid_ptr.ll"
+            ),
             "base of getelementptr must be a pointer",
         ),
         (
-            include_str!("fixtures/upstream/getelementptr_struct.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/getelementptr_struct/getelementptr_struct.ll"
+            ),
             "invalid getelementptr indices",
         ),
         (
-            include_str!("fixtures/upstream/getelementptr_vscale_struct.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/getelementptr_vscale_struct/getelementptr_vscale_struct.ll"
+            ),
             "invalid getelementptr indices",
         ),
         (
-            include_str!("fixtures/upstream/getelementptr_vec_struct.ll"),
+            include_str!(
+                "fixtures/upstream/Assembler/getelementptr_vec_struct/getelementptr_vec_struct.ll"
+            ),
             "invalid getelementptr indices",
         ),
     ] {
@@ -1537,8 +1556,9 @@ fn getelementptr_validates_its_base_and_indices() {
 /// prints `splat (i32 3)`.
 #[test]
 fn vector_getelementptr_instructions_round_trip() {
-    const FIXTURE: &str =
-        include_str!("fixtures/upstream/opaque-ptr/vector_gep_instructions_round_trips.ll");
+    const FIXTURE: &str = include_str!(
+        "fixtures/upstream/Assembler/opaque-ptr/vector_gep_instructions_round_trips.ll"
+    );
 
     let printed = parse_and_print(FIXTURE);
     assert!(

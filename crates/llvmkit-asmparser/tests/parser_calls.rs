@@ -23,8 +23,8 @@ fn parse_and_render(src: &str) -> String {
 }
 
 fn parse_and_render_bytes(module_name: &str, src: &[u8]) -> String {
-    let module = Module::dynamic(module_name);
-    Parser::new(src, &module)
+    let mut module = Module::dynamic(module_name);
+    Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -37,8 +37,8 @@ fn parse_and_render_bytes(module_name: &str, src: &[u8]) -> String {
 /// `RUN` line piping through `llvm-as` asserts verification as well as
 /// parse-and-print; [`parse_and_render_bytes`] drops that half.
 fn parse_verify_and_render_bytes(module_name: &str, src: &[u8]) -> String {
-    let module = Module::dynamic(module_name);
-    Parser::new(src, &module)
+    let mut module = Module::dynamic(module_name);
+    Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -49,8 +49,8 @@ fn parse_verify_and_render_bytes(module_name: &str, src: &[u8]) -> String {
 }
 
 fn parse_fixture_err(module_name: &str, src: &[u8]) -> ParseError {
-    let module = Module::dynamic(module_name);
-    Parser::new(src, &module)
+    let mut module = Module::dynamic(module_name);
+    Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect_err("parser rejects malformed input")
@@ -71,7 +71,7 @@ fn assert_check_lines(text: &str, check_lines: &[&str]) {
 #[test]
 fn inline_asm_sideeffect_alignstack_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/alignstack/inline_asm_sideeffect_alignstack_round_trips.ll"
+        "fixtures/upstream/Assembler/alignstack/inline_asm_sideeffect_alignstack_round_trips.ll"
     );
 
     let text = parse_and_render_bytes("inline_asm_sideeffect_alignstack_round_trips", FIXTURE);
@@ -82,8 +82,9 @@ fn inline_asm_sideeffect_alignstack_round_trips() {
 /// `inteldialect` / `unwind` spelling, using named values and ordinary calls.
 #[test]
 fn inline_asm_inteldialect_unwind_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/echo/inline_asm_inteldialect_unwind_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/echo/inline_asm_inteldialect_unwind_round_trips.ll"
+    );
 
     let text = parse_and_render_bytes("inline_asm_inteldialect_unwind_round_trips", FIXTURE);
     assert_check_lines(
@@ -104,49 +105,65 @@ fn inline_asm_constraint_errors_match_upstream_text() {
     const SPLITS: &[(&str, &[u8], &str)] = &[
         (
             "parse-fail",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/parse-fail.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/parse-fail/parse-fail.ll"
+            ),
             "failed to parse constraints",
         ),
         (
             "input-before-output",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/input-before-output.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/input-before-output/input-before-output.ll"
+            ),
             "output constraint occurs after input, clobber or label constraint",
         ),
         (
             "input-after-clobber",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/input-after-clobber.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/input-after-clobber/input-after-clobber.ll"
+            ),
             "input constraint occurs after clobber constraint",
         ),
         (
             "must-return-void",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/must-return-void.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/must-return-void/must-return-void.ll"
+            ),
             "inline asm without outputs must return void",
         ),
         (
             "cannot-be-struct",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/cannot-be-struct.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/cannot-be-struct/cannot-be-struct.ll"
+            ),
             "inline asm with one output cannot return struct",
         ),
         (
             "incorrect-struct-elements",
             include_bytes!(
-                "fixtures/upstream/inline-asm-constraint-error/incorrect-struct-elements.ll"
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/incorrect-struct-elements/incorrect-struct-elements.ll"
             ),
             "number of output constraints does not match number of return struct elements",
         ),
         (
             "incorrect-arg-num",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/incorrect-arg-num.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/incorrect-arg-num/incorrect-arg-num.ll"
+            ),
             "number of input constraints does not match number of parameters",
         ),
         (
             "label-after-clobber",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/label-after-clobber.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/label-after-clobber/label-after-clobber.ll"
+            ),
             "label constraint occurs after clobber constraint",
         ),
         (
             "output-after-label",
-            include_bytes!("fixtures/upstream/inline-asm-constraint-error/output-after-label.ll"),
+            include_bytes!(
+                "fixtures/upstream/Assembler/inline-asm-constraint-error/output-after-label/output-after-label.ll"
+            ),
             "output constraint occurs after input, clobber or label constraint",
         ),
     ];
@@ -168,7 +185,7 @@ fn inline_asm_constraint_errors_match_upstream_text() {
 #[test]
 fn a_corrupted_inline_asm_body_still_reports_the_constraint_failure() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/inline-asm-constraint-error/invalid-inline-constraint.ll"
+        "fixtures/upstream/Assembler/inline-asm-constraint-error/invalid-inline-constraint.ll"
     );
 
     let err = parse_fixture_err("invalid-inline-constraint", FIXTURE);
@@ -180,8 +197,9 @@ fn a_corrupted_inline_asm_body_still_reports_the_constraint_failure() {
 /// the constraint string against.
 #[test]
 fn inline_asm_without_a_function_type_is_rejected() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/inline-asm-constraint-error/invalid-untyped-metadata.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/inline-asm-constraint-error/invalid-untyped-metadata.ll"
+    );
 
     let err = parse_fixture_err("invalid-untyped-metadata", FIXTURE);
     assert_eq!(
@@ -206,10 +224,10 @@ fn inline_asm_without_a_function_type_is_rejected() {
 #[test]
 fn inline_asm_label_constraint_rules_are_verifier_rules() {
     const CALL: &[u8] = include_bytes!(
-        "fixtures/upstream/inline-asm-constraint-error/inline_asm_call_label_constraint_subset.ll"
+        "fixtures/upstream/Assembler/inline-asm-constraint-error/inline_asm_call_label_constraint_subset.ll"
     );
     const CALLBR: &[u8] = include_bytes!(
-        "fixtures/upstream/inline-asm-constraint-error/inline_asm_callbr_label_constraints_subset.ll"
+        "fixtures/upstream/Assembler/inline-asm-constraint-error/inline_asm_callbr_label_constraints_subset.ll"
     );
 
     for (name, fixture, expected) in [
@@ -224,8 +242,8 @@ fn inline_asm_label_constraint_rules_are_verifier_rules() {
             "Number of label constraints does not match number of callbr dests",
         ),
     ] {
-        let module = Module::dynamic(name);
-        Parser::new(fixture, &module)
+        let mut module = Module::dynamic(name);
+        Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .expect("the parser accepts what upstream's parser accepts");
@@ -463,8 +481,8 @@ define void @passes_unmarked() {
 }
 ";
     let source = format!("{PRELUDE}{passes}");
-    let module = Module::dynamic("swifterror_unmarked");
-    Parser::new(source.as_bytes(), &module)
+    let mut module = Module::dynamic("swifterror_unmarked");
+    Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -506,8 +524,8 @@ define void @passes_unmarked() {
 }
 declare float @foo(ptr swifterror)
 ";
-    let module = Module::dynamic("swifterror_declared_after");
-    Parser::new(source.as_bytes(), &module)
+    let mut module = Module::dynamic("swifterror_declared_after");
+    Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -526,8 +544,8 @@ fn assert_fixture_case_verifies(
     expected: Option<&str>,
 ) {
     let source = format!("{prelude}{}", fixture_define(fixture, marker));
-    let module = Module::dynamic("fixture_case");
-    Parser::new(source.as_bytes(), &module)
+    let mut module = Module::dynamic("fixture_case");
+    Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .unwrap_or_else(|e| panic!("case {marker} parses: {e}"));
@@ -573,8 +591,9 @@ fn fixture_define(fixture: &str, marker: &str) -> String {
 /// definition order.
 #[test]
 fn callbr_successor_structure_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/callbr/callbr_successor_structure_round_trips.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Assembler/callbr/callbr_successor_structure_round_trips.ll"
+    );
 
     let text = parse_and_render_bytes("callbr_successor_structure_round_trips", FIXTURE);
     assert_check_lines(
@@ -728,7 +747,7 @@ fn musttail_in_varargs_without_ellipsis_rejected() {
 fn upstream_musttail_ellipsis_fixtures_report_upstreams_exact_text() {
     assert_eq!(
         rejection_at(include_bytes!(
-            "fixtures/upstream/assembler-corpus/musttail-invalid-1.ll"
+            "fixtures/upstream/Assembler/musttail-invalid-1.ll"
         )),
         (
             "unexpected ellipsis in argument list for musttail call in non-varargs function"
@@ -738,7 +757,7 @@ fn upstream_musttail_ellipsis_fixtures_report_upstreams_exact_text() {
     );
     assert_eq!(
         rejection_at(include_bytes!(
-            "fixtures/upstream/assembler-corpus/musttail-invalid-2.ll"
+            "fixtures/upstream/Assembler/musttail-invalid-2.ll"
         )),
         (
             "expected '...' at end of argument list for musttail call in varargs function"
@@ -854,7 +873,7 @@ fn an_invoke_or_callbr_ellipsis_is_a_non_musttail_ellipsis() {
 fn upstream_label_call_argument_fixture_is_rejected_at_the_argument() {
     assert_eq!(
         rejection_at(include_bytes!(
-            "fixtures/upstream/assembler-corpus/invalid-label-call-arg.ll"
+            "fixtures/upstream/Assembler/invalid-label-call-arg.ll"
         )),
         ("invalid type for function argument".to_owned(), (6, 24))
     );
@@ -1015,7 +1034,8 @@ entry:\n\
 /// parses.
 #[test]
 fn operand_bundles_ll_matches_upstream_check_lines() {
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/operand-bundles/operand-bundles.ll");
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Bitcode/operand-bundles/operand-bundles.ll");
 
     // The fixture's own directives, in order, quoted from its `; CHECK…:`
     // lines; `{{$}}` is rendered as the newline it stands for.
@@ -1084,9 +1104,10 @@ fn operand_bundles_ll_matches_upstream_check_lines() {
 fn operand_bundle_reads_back_and_refuses_a_duplicated_tag() {
     use llvmkit_ir::{InstructionKind, IrError, OperandBundleTag, Value};
 
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/operand-bundles/operand-bundles.ll");
-    let module = Module::dynamic("operand-bundles");
-    Parser::new(FIXTURE, &module)
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Bitcode/operand-bundles/operand-bundles.ll");
+    let mut module = Module::dynamic("operand-bundles");
+    Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -1170,9 +1191,10 @@ fn bundle_texts<'ctx, B: llvmkit_ir::ModuleBrand + 'ctx, C: llvmkit_ir::Capabili
 fn invoke_operand_bundles_read_back() {
     use llvmkit_ir::{Blame, IrError, OperandBundleTag, TerminatorKind};
 
-    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/operand-bundles/operand-bundles.ll");
-    let module = Module::dynamic("operand-bundles");
-    Parser::new(FIXTURE, &module)
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/upstream/Bitcode/operand-bundles/operand-bundles.ll");
+    let mut module = Module::dynamic("operand-bundles");
+    Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -1284,8 +1306,8 @@ fn callbr_operand_bundles_read_back() {
     use llvmkit_ir::{OperandBundleTag, TerminatorKind};
 
     const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Verifier/callbr-intrinsic.ll");
-    let module = Module::dynamic("callbr-intrinsic");
-    Parser::new(FIXTURE, &module)
+    let mut module = Module::dynamic("callbr-intrinsic");
+    Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -1520,7 +1542,7 @@ fn a_malformed_metadata_operand_type_keeps_the_type_s_own_message() {
 #[test]
 fn deactivation_symbol_bundle_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/deactivation-symbol/deactivation_symbol_bundle_round_trip.ll"
+        "fixtures/upstream/Assembler/deactivation-symbol/deactivation_symbol_bundle_round_trip.ll"
     );
 
     let text = parse_and_render_bytes("deactivation_symbol_bundle_round_trips", FIXTURE);
@@ -1546,7 +1568,7 @@ fn assert_fixture_rejected(module_name: &str, src: &[u8], expected_message: &str
 #[test]
 fn call_explicit_type_arg_type_mismatch_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_explicit_type_arg_type_mismatch_rejected.ll"
+        "fixtures/ll_parser/parse_call/call_explicit_type_arg_type_mismatch_rejected.ll"
     );
 
     assert_fixture_rejected(
@@ -1564,7 +1586,7 @@ fn call_explicit_type_arg_type_mismatch_rejected() {
 #[test]
 fn call_explicit_type_arg_width_mismatch_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_explicit_type_arg_width_mismatch_rejected.ll"
+        "fixtures/ll_parser/parse_call/call_explicit_type_arg_width_mismatch_rejected.ll"
     );
 
     assert_fixture_rejected(
@@ -1579,9 +1601,8 @@ fn call_explicit_type_arg_width_mismatch_rejected() {
 /// lit or unittest coverage exists, so the rule is the anchor (D11).
 #[test]
 fn call_explicit_type_too_few_args_rejected() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_explicit_type_too_few_args_rejected.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/call_explicit_type_too_few_args_rejected.ll");
 
     assert_fixture_rejected(
         "call_explicit_type_too_few_args_rejected",
@@ -1596,7 +1617,7 @@ fn call_explicit_type_too_few_args_rejected() {
 #[test]
 fn call_explicit_type_too_many_args_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_explicit_type_too_many_args_rejected.ll"
+        "fixtures/ll_parser/parse_call/call_explicit_type_too_many_args_rejected.ll"
     );
 
     assert_fixture_rejected(
@@ -1611,9 +1632,8 @@ fn call_explicit_type_too_many_args_rejected() {
 /// ("not enough parameters specified for call").
 #[test]
 fn call_vararg_missing_fixed_arg_rejected() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_vararg_missing_fixed_arg_rejected.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/call_vararg_missing_fixed_arg_rejected.ll");
 
     assert_fixture_rejected(
         "call_vararg_missing_fixed_arg_rejected",
@@ -1628,9 +1648,8 @@ fn call_vararg_missing_fixed_arg_rejected() {
 /// vararg call-site type.
 #[test]
 fn call_vararg_extra_args_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_vararg_extra_args_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/call_vararg_extra_args_round_trips.ll");
 
     let text = parse_and_render_bytes("call_vararg_extra_args_round_trips", FIXTURE);
     assert_check_lines(&text, &["call void (i32, ...) @f(i32 1, i8 2, i32 3)"]);
@@ -1642,9 +1661,8 @@ fn call_vararg_extra_args_round_trips() {
 /// `indirect_call_dyn`'s `validate_call_site_args` gate.
 #[test]
 fn indirect_call_arg_type_mismatch_rejected() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_arg_type_mismatch_rejected.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_arg_type_mismatch_rejected.ll");
 
     assert_fixture_rejected(
         "indirect_call_arg_type_mismatch_rejected",
@@ -1666,9 +1684,8 @@ fn indirect_call_arg_type_mismatch_rejected() {
 /// forward_global_reference_signature_mismatch_is_rejected`.)
 #[test]
 fn call_inferred_signature_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_inferred_signature_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/call_inferred_signature_round_trips.ll");
 
     let text = parse_and_render_bytes("call_inferred_signature_round_trips", FIXTURE);
     assert_check_lines(&text, &["call void @f(i32 1)"]);
@@ -1680,9 +1697,8 @@ fn call_inferred_signature_round_trips() {
 /// and re-prints in short form.
 #[test]
 fn invoke_inferred_signature_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/invoke_inferred_signature_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/invoke_inferred_signature_round_trips.ll");
 
     let text = parse_and_render_bytes("invoke_inferred_signature_round_trips", FIXTURE);
     assert_check_lines(
@@ -1700,9 +1716,8 @@ fn invoke_inferred_signature_round_trips() {
 /// and re-prints in short form.
 #[test]
 fn callbr_inferred_signature_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/callbr_inferred_signature_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/callbr_inferred_signature_round_trips.ll");
 
     let text = parse_and_render_bytes("callbr_inferred_signature_round_trips", FIXTURE);
     assert_check_lines(&text, &["callbr void @f(float 0.000000e+00)"]);
@@ -1715,9 +1730,8 @@ fn callbr_inferred_signature_round_trips() {
 /// AsmWriter's short form, `call i32 @f(i32 1)`.
 #[test]
 fn call_explicit_type_signature_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/call_explicit_type_signature_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/call_explicit_type_signature_round_trips.ll");
 
     let text = parse_and_render_bytes("call_explicit_type_signature_round_trips", FIXTURE);
     assert_check_lines(&text, &["%r = call i32 @f(i32 1)"]);
@@ -1729,9 +1743,8 @@ fn call_explicit_type_signature_round_trips() {
 /// indirect calls print in AsmWriter's short form.
 #[test]
 fn indirect_call_local_fn_ptr_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_local_fn_ptr_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_local_fn_ptr_round_trips.ll");
 
     let text = parse_and_render_bytes("indirect_call_local_fn_ptr_round_trips", FIXTURE);
     assert_check_lines(&text, &["call void %fp(i32 1)", "ret void"]);
@@ -1743,9 +1756,8 @@ fn indirect_call_local_fn_ptr_round_trips() {
 /// indirect-callee path; vararg call sites keep the long-form type.
 #[test]
 fn indirect_call_vararg_fn_ptr_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_vararg_fn_ptr_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_vararg_fn_ptr_round_trips.ll");
 
     let text = parse_and_render_bytes("indirect_call_vararg_fn_ptr_round_trips", FIXTURE);
     assert_check_lines(&text, &["call void (i32, ...) %fp(i32 1, i8 2)"]);
@@ -1756,9 +1768,8 @@ fn indirect_call_vararg_fn_ptr_round_trips() {
 /// upstream lit coverage of the spelling, rule shape is the anchor (D11).
 #[test]
 fn indirect_call_null_callee_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_null_callee_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_null_callee_round_trips.ll");
 
     let text = parse_and_render_bytes("indirect_call_null_callee_round_trips", FIXTURE);
     assert_check_lines(&text, &["call void null()"]);
@@ -1769,9 +1780,8 @@ fn indirect_call_null_callee_round_trips() {
 /// and must keep parsing after the special case's removal.
 #[test]
 fn indirect_call_undef_callee_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_undef_callee_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_undef_callee_round_trips.ll");
 
     let text = parse_and_render_bytes("indirect_call_undef_callee_round_trips", FIXTURE);
     assert_check_lines(&text, &["call void undef()"]);
@@ -1789,9 +1799,8 @@ fn indirect_call_undef_callee_round_trips() {
 /// follows is mandatory.
 #[test]
 fn tail_keyword_without_call_rejected() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/tail_keyword_without_call_rejected.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/tail_keyword_without_call_rejected.ll");
 
     assert_fixture_rejected(
         "tail_keyword_without_call_rejected",
@@ -1810,8 +1819,7 @@ fn tail_keyword_without_call_rejected() {
 /// `status=pass` row. This test is the missing half.
 #[test]
 fn indirect_call_parameter_attribute_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/callee-type-metadata.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/callee-type-metadata.ll");
 
     let text =
         parse_verify_and_render_bytes("indirect_call_parameter_attribute_round_trips", FIXTURE);
@@ -1834,7 +1842,7 @@ fn indirect_call_parameter_attribute_round_trips() {
 #[test]
 fn indirect_call_kcfi_operand_bundles_round_trip() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/kcfi-operand-bundles.ll");
+        include_bytes!("fixtures/upstream/Verifier/LLParser-parseCall/kcfi-operand-bundles.ll");
 
     let text = parse_and_render_bytes("indirect_call_kcfi_operand_bundles_round_trip", FIXTURE);
     check_directives(
@@ -1861,7 +1869,7 @@ fn indirect_call_kcfi_operand_bundles_round_trip() {
 #[test]
 fn indirect_call_ptrauth_operand_bundles_round_trip() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/ptrauth-operand-bundles.ll");
+        include_bytes!("fixtures/upstream/Verifier/LLParser-parseCall/ptrauth-operand-bundles.ll");
 
     let text = parse_and_render_bytes("indirect_call_ptrauth_operand_bundles_round_trip", FIXTURE);
     check_directives(
@@ -2064,8 +2072,8 @@ fn operand_bundle_module(fixture: &OperandBundleFixture<'_>, body: &[&str]) -> S
 
 /// The verifier's answer for one rebuilt module, `Ok` or the failure message.
 fn verify_operand_bundle_module(name: &str, source: &str) -> Result<(), String> {
-    let module = Module::dynamic(name);
-    Parser::new(source.as_bytes(), &module)
+    let mut module = Module::dynamic(name);
+    Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .unwrap_or_else(|e| panic!("{name} parses: {e}\n{source}"));
@@ -2092,8 +2100,8 @@ fn verify_operand_bundle_module(name: &str, source: &str) -> Result<(), String> 
 fn run_operand_bundle_fixture(name: &str, fixture: &str) {
     let parsed = operand_bundle_fixture(fixture);
 
-    let module = Module::dynamic(name);
-    Parser::new(fixture.as_bytes(), &module)
+    let mut module = Module::dynamic(name);
+    Parser::new(fixture.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .unwrap_or_else(|e| panic!("{name} parses: {e}"));
@@ -2131,7 +2139,7 @@ fn run_operand_bundle_fixture(name: &str, fixture: &str) {
 #[test]
 fn upstream_kcfi_operand_bundle_fixture_messages_match() {
     const FIXTURE: &str =
-        include_str!("fixtures/upstream/LLParser-parseCall/kcfi-operand-bundles.ll");
+        include_str!("fixtures/upstream/Verifier/LLParser-parseCall/kcfi-operand-bundles.ll");
 
     run_operand_bundle_fixture("kcfi-operand-bundles", FIXTURE);
 }
@@ -2149,7 +2157,7 @@ fn upstream_kcfi_operand_bundle_fixture_messages_match() {
 #[test]
 fn upstream_ptrauth_operand_bundle_fixture_messages_match() {
     const FIXTURE: &str =
-        include_str!("fixtures/upstream/LLParser-parseCall/ptrauth-operand-bundles.ll");
+        include_str!("fixtures/upstream/Verifier/LLParser-parseCall/ptrauth-operand-bundles.ll");
 
     run_operand_bundle_fixture("ptrauth-operand-bundles", FIXTURE);
 }
@@ -2167,8 +2175,9 @@ fn upstream_ptrauth_operand_bundle_fixture_messages_match() {
 /// [`upstream_inline_asm_indirect_operand_fixture_messages_match`].
 #[test]
 fn inline_asm_call_elementtype_argument_attribute_round_trips() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/inline-asm-indirect-operand.ll");
+    const FIXTURE: &[u8] = include_bytes!(
+        "fixtures/upstream/Verifier/LLParser-parseCall/inline-asm-indirect-operand.ll"
+    );
 
     let text = parse_and_render_bytes(
         "inline_asm_call_elementtype_argument_attribute_round_trips",
@@ -2204,8 +2213,9 @@ fn inline_asm_call_elementtype_argument_attribute_round_trips() {
 /// does llvmkit now. `@okay` carries no `CHECK` line, so it must verify clean.
 #[test]
 fn upstream_inline_asm_indirect_operand_fixture_messages_match() {
-    const FIXTURE: &str =
-        include_str!("fixtures/upstream/LLParser-parseCall/inline-asm-indirect-operand.ll");
+    const FIXTURE: &str = include_str!(
+        "fixtures/upstream/Verifier/LLParser-parseCall/inline-asm-indirect-operand.ll"
+    );
     let cases = [
         ("define void @okay(", None),
         (
@@ -2246,9 +2256,8 @@ fn upstream_inline_asm_indirect_operand_fixture_messages_match() {
 /// convention and fast-math flags on a non-`@` callee.
 #[test]
 fn indirect_call_modifiers_round_trip() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_modifiers_round_trip.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_modifiers_round_trip.ll");
 
     let text = parse_and_render_bytes("indirect_call_modifiers_round_trip", FIXTURE);
     check_directives(
@@ -2278,9 +2287,8 @@ fn indirect_call_modifiers_round_trip() {
 /// refers to, which is why the definition is asserted too.
 #[test]
 fn indirect_call_attributes_round_trip() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_attributes_round_trip.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/indirect_call_attributes_round_trip.ll");
 
     let text = parse_and_render_bytes("indirect_call_attributes_round_trip", FIXTURE);
     check_directives(
@@ -2303,7 +2311,7 @@ fn indirect_call_attributes_round_trip() {
 #[test]
 fn indirect_call_non_pointer_callee_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/indirect_call_non_pointer_callee_rejected.ll"
+        "fixtures/ll_parser/parse_call/indirect_call_non_pointer_callee_rejected.ll"
     );
 
     assert_fixture_rejected(
@@ -2320,9 +2328,8 @@ fn indirect_call_non_pointer_callee_rejected() {
 /// is valid IR. The varargs call-site type re-prints in full.
 #[test]
 fn invoke_indirect_callee_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/invoke_indirect_callee_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/invoke_indirect_callee_round_trips.ll");
 
     let text = parse_and_render_bytes("invoke_indirect_callee_round_trips", FIXTURE);
     assert_check_lines(
@@ -2347,10 +2354,10 @@ fn invoke_indirect_callee_round_trips() {
 #[test]
 fn callbr_indirect_callee_is_rejected_by_the_verifier() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/callbr_indirect_callee_rejected.ll");
+        include_bytes!("fixtures/ll_parser/parse_call/callbr_indirect_callee_rejected.ll");
 
-    let module = Module::dynamic("callbr_indirect_callee_rejected");
-    Parser::new(FIXTURE, &module)
+    let mut module = Module::dynamic("callbr_indirect_callee_rejected");
+    Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("upstream parses an indirect callbr");
@@ -2372,7 +2379,7 @@ fn callbr_indirect_callee_is_rejected_by_the_verifier() {
 #[test]
 fn invoke_explicit_type_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/invoke_explicit_type_round_trips.ll");
+        include_bytes!("fixtures/ll_parser/parse_call/invoke_explicit_type_round_trips.ll");
 
     let text = parse_and_render_bytes("invoke_explicit_type_round_trips", FIXTURE);
     assert_check_lines(
@@ -2395,7 +2402,7 @@ fn invoke_explicit_type_round_trips() {
 #[test]
 fn invoke_named_struct_return_type_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/invoke_named_struct_return_type.ll");
+        include_bytes!("fixtures/ll_parser/parse_call/invoke_named_struct_return_type.ll");
 
     let text = parse_and_render_bytes("invoke_named_struct_return_type", FIXTURE);
     assert_check_lines(
@@ -2410,9 +2417,8 @@ fn invoke_named_struct_return_type_round_trips() {
 /// in `test/Assembler/opaque-ptr-intrinsic-remangling.ll`).
 #[test]
 fn invoke_explicit_type_vararg_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/invoke_explicit_type_vararg_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/invoke_explicit_type_vararg_round_trips.ll");
 
     let text = parse_and_render_bytes("invoke_explicit_type_vararg_round_trips", FIXTURE);
     assert_check_lines(&text, &["invoke void (ptr, ...) @vf(ptr %p, i32 7)"]);
@@ -2424,7 +2430,7 @@ fn invoke_explicit_type_vararg_round_trips() {
 #[test]
 fn callbr_explicit_type_round_trips() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCall/callbr_explicit_type_round_trips.ll");
+        include_bytes!("fixtures/ll_parser/parse_call/callbr_explicit_type_round_trips.ll");
 
     let text = parse_and_render_bytes("callbr_explicit_type_round_trips", FIXTURE);
     assert_check_lines(&text, &["callbr void @g(i32 1)", "to label %cont []"]);
@@ -2436,9 +2442,8 @@ fn callbr_explicit_type_round_trips() {
 /// direct intrinsic callees.
 #[test]
 fn callbr_explicit_type_vararg_round_trips() {
-    const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/callbr_explicit_type_vararg_round_trips.ll"
-    );
+    const FIXTURE: &[u8] =
+        include_bytes!("fixtures/ll_parser/parse_call/callbr_explicit_type_vararg_round_trips.ll");
 
     let text = parse_and_render_bytes("callbr_explicit_type_vararg_round_trips", FIXTURE);
     assert_check_lines(&text, &["callbr void (i32, ...) @g(i32 1, i8 2)"]);
@@ -2452,7 +2457,7 @@ fn callbr_explicit_type_vararg_round_trips() {
 #[test]
 fn invoke_explicit_type_arg_type_mismatch_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/invoke_explicit_type_arg_type_mismatch_rejected.ll"
+        "fixtures/ll_parser/parse_call/invoke_explicit_type_arg_type_mismatch_rejected.ll"
     );
 
     assert_fixture_rejected(
@@ -2469,7 +2474,7 @@ fn invoke_explicit_type_arg_type_mismatch_rejected() {
 #[test]
 fn callbr_explicit_type_arg_type_mismatch_rejected() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/callbr_explicit_type_arg_type_mismatch_rejected.ll"
+        "fixtures/ll_parser/parse_call/callbr_explicit_type_arg_type_mismatch_rejected.ll"
     );
 
     assert_fixture_rejected(
@@ -2487,7 +2492,7 @@ fn callbr_explicit_type_arg_type_mismatch_rejected() {
 #[test]
 fn invoke_explicit_type_signature_round_trips() {
     const FIXTURE: &[u8] = include_bytes!(
-        "fixtures/upstream/LLParser-parseCall/invoke_explicit_type_signature_round_trips.ll"
+        "fixtures/ll_parser/parse_call/invoke_explicit_type_signature_round_trips.ll"
     );
 
     let text = parse_and_render_bytes("invoke_explicit_type_signature_round_trips", FIXTURE);
@@ -2582,7 +2587,7 @@ fn parse_verify_and_render_with_data_layout(src: &[u8], layout: &str) -> String 
 #[test]
 fn call_in_zero_program_addrspace_rejects_a_nonzero_callee() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/call-nonzero-program-addrspace.ll");
+        include_bytes!("fixtures/upstream/Assembler/call-nonzero-program-addrspace.ll");
 
     assert_fixture_rejected(
         "call_in_zero_program_addrspace_rejects_a_nonzero_callee",
@@ -2614,7 +2619,7 @@ fn call_in_zero_program_addrspace_rejects_a_nonzero_callee() {
 #[test]
 fn call_addrspace_round_trips_under_a_nonzero_program_addrspace() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/call-nonzero-program-addrspace.ll");
+        include_bytes!("fixtures/upstream/Assembler/call-nonzero-program-addrspace.ll");
 
     let text = parse_verify_and_render_with_data_layout(FIXTURE, "P42");
     check_directives(
@@ -2640,7 +2645,7 @@ fn call_addrspace_round_trips_under_a_nonzero_program_addrspace() {
 #[test]
 fn numbered_callee_addrspace_matches_upstream_in_both_program_addrspaces() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/call-nonzero-program-addrspace-2.ll");
+        include_bytes!("fixtures/upstream/Assembler/call-nonzero-program-addrspace-2.ll");
 
     assert_fixture_rejected(
         "numbered_callee_addrspace_rejected",
@@ -2673,7 +2678,7 @@ fn numbered_callee_addrspace_matches_upstream_in_both_program_addrspaces() {
 #[test]
 fn invoke_addrspace_matches_upstream_in_both_program_addrspaces() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/invoke-nonzero-program-addrspace.ll");
+        include_bytes!("fixtures/upstream/Assembler/invoke-nonzero-program-addrspace.ll");
 
     assert_fixture_rejected(
         "invoke_addrspace_rejected",
@@ -2707,7 +2712,7 @@ fn invoke_addrspace_matches_upstream_in_both_program_addrspaces() {
 #[test]
 fn callbr_does_not_accept_an_address_space() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-parseCallBr/callbr_rejects_addrspace.ll");
+        include_bytes!("fixtures/ll_parser/parse_call_br/callbr_rejects_addrspace.ll");
 
     assert_fixture_rejected(
         "callbr_does_not_accept_an_address_space",
@@ -2735,8 +2740,7 @@ fn callbr_does_not_accept_an_address_space() {
 /// re-parsing the print and printing again is a fixed point.
 #[test]
 fn ifunc_callee_resolves_at_the_ifuncs_own_program_address_space() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/ifunc-program-addrspace.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/ifunc-program-addrspace.ll");
 
     let text = parse_verify_and_render_bytes(
         "ifunc_callee_resolves_at_the_ifuncs_own_program_address_space",
@@ -2771,8 +2775,7 @@ fn ifunc_callee_resolves_at_the_ifuncs_own_program_address_space() {
 /// [`ifunc_callee_resolves_at_the_ifuncs_own_program_address_space`] pins.
 #[test]
 fn a_call_to_an_already_defined_ifunc_resolves_to_the_ifunc() {
-    const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/assembler-corpus/ifunc-use-list-order.ll");
+    const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Assembler/ifunc-use-list-order.ll");
 
     let text = parse_verify_and_render_bytes(
         "a_call_to_an_already_defined_ifunc_resolves_to_the_ifunc",
@@ -2807,7 +2810,7 @@ fn a_call_to_an_already_defined_ifunc_resolves_to_the_ifunc() {
 #[test]
 fn a_non_function_global_callee_resolves_through_the_symbol_table() {
     const FIXTURE: &[u8] =
-        include_bytes!("fixtures/upstream/LLParser-getGlobalVal/non_function_global_callees.ll");
+        include_bytes!("fixtures/ll_parser/get_global_val/non_function_global_callees.ll");
 
     let text = parse_verify_and_render_bytes(
         "a_non_function_global_callee_resolves_through_the_symbol_table",
@@ -2836,7 +2839,7 @@ fn a_non_function_global_callee_resolves_through_the_symbol_table() {
 ///
 /// The positive arms are `test/Bitcode/compatibility.ll`'s
 /// `@fastMathFlagsForArrayCalls` / `@fastMathFlagsForStructCalls`, vendored
-/// under `fixtures/upstream/compatibility/` and driven by the corpus manifest.
+/// under `fixtures/upstream/Bitcode/compatibility/` and driven by the corpus manifest.
 #[test]
 fn fast_math_flags_on_a_non_homogeneous_aggregate_call_are_rejected() {
     const MESSAGE: &str =
@@ -2931,8 +2934,8 @@ fn upstream_musttail_invalid_fixture_messages_match() {
     ];
     for (marker, expected) in cases {
         let source = musttail_fixture_case(FIXTURE, marker);
-        let module = Module::dynamic("upstream_musttail_invalid_fixture_messages_match");
-        Parser::new(source.as_bytes(), &module)
+        let mut module = Module::dynamic("upstream_musttail_invalid_fixture_messages_match");
+        Parser::new(source.as_bytes(), module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .unwrap_or_else(|e| panic!("case {marker} parses: {e}"));
@@ -2999,8 +3002,8 @@ fn short_syntax_musttail_forwarding_call_is_not_vararg() {
                          ret void\n\
                          }\n";
 
-    let module = Module::dynamic("short_syntax_musttail_forwarding_call_is_not_vararg");
-    Parser::new(SRC, &module)
+    let mut module = Module::dynamic("short_syntax_musttail_forwarding_call_is_not_vararg");
+    Parser::new(SRC, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser accepts the short syntax");
@@ -3053,8 +3056,8 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
         "ret ptr poison\n}\n",
     ] {
         let source = format!("{PROLOGUE}{accepted}");
-        let module = Module::dynamic("musttail_result_returned");
-        Parser::new(source.as_bytes(), &module)
+        let mut module = Module::dynamic("musttail_result_returned");
+        Parser::new(source.as_bytes(), module.layout_token())
             .expect("lexer primes")
             .parse_module()
             .expect("parser succeeds");
@@ -3066,8 +3069,8 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
     // `!Ret->getReturnValue()` — a void caller, so the `ret` carries nothing.
     let void_source = "declare void @vcallee()\ndefine void @vcaller() {\n  \
                        musttail call void @vcallee()\n  ret void\n}\n";
-    let module = Module::dynamic("musttail_result_returned_void");
-    Parser::new(void_source.as_bytes(), &module)
+    let mut module = Module::dynamic("musttail_result_returned_void");
+    Parser::new(void_source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -3076,8 +3079,8 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
         .expect("upstream accepts `ret void`");
 
     let rejected = format!("{PROLOGUE}ret ptr null\n}}\n");
-    let module = Module::dynamic("musttail_result_not_returned");
-    Parser::new(rejected.as_bytes(), &module)
+    let mut module = Module::dynamic("musttail_result_not_returned");
+    Parser::new(rejected.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -3105,8 +3108,8 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
 fn upstream_musttail_valid_fixture_verifies() {
     const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Verifier/musttail-valid.ll");
 
-    let module = Module::dynamic("upstream_musttail_valid_fixture_verifies");
-    Parser::new(FIXTURE, &module)
+    let mut module = Module::dynamic("upstream_musttail_valid_fixture_verifies");
+    Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -3128,8 +3131,8 @@ fn upstream_swifttailcc_musttail_valid_fixture_verifies() {
     const FIXTURE: &[u8] =
         include_bytes!("fixtures/upstream/Verifier/swifttailcc-musttail-valid.ll");
 
-    let module = Module::dynamic("upstream_swifttailcc_musttail_valid_fixture_verifies");
-    Parser::new(FIXTURE, &module)
+    let mut module = Module::dynamic("upstream_swifttailcc_musttail_valid_fixture_verifies");
+    Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -3258,8 +3261,8 @@ fn upstream_tailcc_musttail_fixture_messages_match() {
                 .collect();
             let source = format!("{prelude}\n{define}\n");
 
-            let module = Module::dynamic("upstream_tailcc_musttail_fixture_messages_match");
-            Parser::new(source.as_bytes(), &module)
+            let mut module = Module::dynamic("upstream_tailcc_musttail_fixture_messages_match");
+            Parser::new(source.as_bytes(), module.layout_token())
                 .expect("lexer primes")
                 .parse_module()
                 .unwrap_or_else(|e| panic!("{cc} case {marker} parses: {e}\n{source}"));
@@ -3313,8 +3316,8 @@ fn function_text<'a>(fixture: &'a str, header_marker: &str) -> &'a str {
 
 /// Parse `source` and report the verifier's answer, or the parse diagnostic.
 fn parse_and_verify(name: &str, source: &str) -> Result<Result<(), String>, String> {
-    let module = Module::dynamic(name);
-    match Parser::new(source.as_bytes(), &module)
+    let mut module = Module::dynamic(name);
+    match Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
     {
@@ -3521,8 +3524,8 @@ pad:
 
 attributes #0 = { nounwind }
 ";
-    let module = Module::dynamic("has_fn_attr");
-    Parser::new(SOURCE.as_bytes(), &module)
+    let mut module = Module::dynamic("has_fn_attr");
+    Parser::new(SOURCE.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -3606,8 +3609,8 @@ define i32 @f(i32 %x) {
 
 attributes #0 = { speculatable }
 ";
-    let module = Module::dynamic("speculatable_group");
-    Parser::new(SOURCE.as_bytes(), &module)
+    let mut module = Module::dynamic("speculatable_group");
+    Parser::new(SOURCE.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");

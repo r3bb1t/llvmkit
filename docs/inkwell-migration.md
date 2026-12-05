@@ -1,19 +1,14 @@
 # Inkwell → llvmkit migration guide
 
-`llvmkit` is a from-scratch Rust IR data model. It is **not** a wrapper
-around `libLLVM`. Migration from
-[`inkwell`](https://github.com/TheDan64/inkwell) is mostly renames of the crate
-path plus a few intentional API tightenings, with three places where the shape
-of the calling code genuinely changes; this page lists every difference so the
-diff stays mechanical.
+llvmkit implements LLVM IR in Rust and builds independently of `libLLVM`.
+When moving code from inkwell, start with the ownership, ID, and builder
+differences below. The mappings cover common IR operations.
 
 Migration is feasible for the shipped textual-IR and IR-construction surface:
 types, constants, functions, globals, instructions, the modeled IrBuilder,
-parser entry points, verifier typestate, and pass / analysis infrastructure. A
-small set of built-in analyses (`DominatorTreeAnalysis`, `KnownBitsAnalysis`,
-`DemandedBitsAnalysis`) and cleanup transforms (`DcePass`, `InstSimplifyPass`,
-`SimplifyDemandedBitsPass`) ship, but a broad transform library,
-`PassBuilder`-style runnable pipelines, bitcode, and code generation do not.
+parser entry points, verifier typestate, and pass infrastructure. For
+typed analysis inputs, transformations, and textual pipelines, use the
+[pass and analysis guide](pass-authoring.md).
 
 The API described here is the unreleased **0.0.4** surface, tracking LLVM 22.1.4.
 
@@ -69,9 +64,9 @@ consuming it is what makes "append past a terminator" unrepresentable.
 + use llvmkit::ir::{Module, IntType};
 ```
 
-`llvmkit` is a thin umbrella that re-exports the implementation crates under
-stable module names: `llvmkit::ir` is the IR data model, `llvmkit::asmparser`
-the `.ll` lexer / parser, `llvmkit::support` the shared span utilities.
+`llvmkit` re-exports the implementation crates. Use `llvmkit::ir` for the
+IR data model, `llvmkit::asmparser` for the `.ll` lexer and parser,
+`llvmkit::transforms` for passes, and `llvmkit::support` for span utilities.
 Depending on an implementation crate directly works just as well, and is the
 spelling the snippets below use — `use llvmkit_ir::{Module, IntType};`. The
 `IrStruct` derive rides along behind the `macros` feature, which both
@@ -113,14 +108,18 @@ End to end, a two-argument `add` — the shape every row below composes into:
 use llvmkit_ir::{IrBuilder, IrError, Linkage, module_new};
 
 fn build() -> Result<(), IrError> {
-    let m = module_new!("demo")?;
+    let mut module = module_new!("demo")?;
+    // The permission to change the module's layout. A builder borrows it
+    // `&mut`, so one builder edits the module at a time; `m` reads it meanwhile.
+    let mut key = module.layout_token();
+    let m = key.module();
     // A declaration returns a storable id, not a handle.
     let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
     // `m.view(f)` is the borrowing handle; the block it appends back is a
     // linear insertion token (call `.id()` on it to store it).
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m.view(f).append_basic_block(m, "entry");
 
-    let b = IrBuilder::at_end(entry);
+    let b = IrBuilder::at_end(&mut key, entry)?;
     let (lhs, rhs) = m.view(f).params();
     let sum = b.int_add::<i32, _, _, _>(lhs, rhs, "sum")?; // IntValueId<i32, _>
     b.ret(sum)?;                                           // consumes `b`
@@ -177,8 +176,8 @@ check at runtime:
 |"int predicate vs FP predicate"|inkwell uses two distinct enums (good)|`IntPredicate` + `FloatPredicate` are distinct types|
 |"integer width is valid"|panic on bad width|`Module::custom_width_int_type` returns `IrResult`|
 |"this handle belongs to this module"|n/a (a `Value *` from another `Context` is accepted and diagnosed later, if at all)|the owning module is the `B: ModuleBrand` type parameter on every handle, id, and builder. Two modules with **distinct** brands cannot exchange operands: a type error, no runtime check involved. Where a brand is deliberately shared (`Module::dynamic`'s `DynBrand`, or a named brand re-issued after the previous module dropped) the runtime `ModuleId` tag on the id is the backstop — `IrError::ForeignValueId`, `try_view` → `None`, or a `view` panic|
-|"the builder has an insertion point"|runtime `BuilderError::NoInsertionPoint`|`IrBuilder<'_, 'ctx, B, F, S, R>` typestate: `S = Unpositioned` has no emitter methods at all; `position_at_end` consumes `self` and returns `IrBuilder<..., Positioned, R>`. Calling `int_add` on an unpositioned builder is a compile-time error.|
-|"a block ends in exactly one terminator"|runtime `Verifier::visitBasicBlock`|`BasicBlock<'ctx, R, Term, B, Params>` termination typestate: terminator builders (`br`, `ret`, ...) consume the `Positioned` builder **and** the block token, and return the insertion block re-tagged `Terminated`; `position_at_end` accepts only `Unterminated` blocks. A second terminator call is `E0382` (use of moved value), where upstream's `IRBuilder` keeps its insertion point and silently appends one. The copyable `BasicBlockLabel<'ctx, R, B, Params>` — the view `m.view(block_id)` resolves to — names a block as a branch target / phi predecessor without granting insertion.|
+|"the builder has an insertion point"|runtime `BuilderError::NoInsertionPoint`|`IrBuilder<'_, 'ctx, B, F, S, R>` typestate: `S = Unpositioned` has no emitter methods at all; `position_at_end` consumes `self` and returns `IrBuilder<..., PositionedAtEnd, R>`. Calling `int_add` on an unpositioned builder is a compile-time error.|
+|"a block ends in exactly one terminator"|runtime `Verifier::visitBasicBlock`|`BasicBlock<'ctx, R, Term, B, Params>` termination typestate: terminator builders (`br`, `ret`, ...) consume the positioned builder **and** the block token, and return the insertion block re-tagged `Terminated`; `position_at_end` accepts only `Unterminated` blocks. A second terminator call is `E0382` (use of moved value), where upstream's `IRBuilder` keeps its insertion point and silently appends one. The copyable `BasicBlockLabel<'ctx, R, B, Params>` — the view `m.view(block_id)` resolves to — names a block as a branch target / phi predecessor without granting insertion.|
 |"the instruction I am positioning before is in a block"|no check at all — `Builder::position_before(&self, instruction: &InstructionValue)` takes any instruction and returns `()`, and LLVM dereferences the null `getParent()` of one that was built without an insert position or removed from its block|`IrBuilder::position_before` takes a `PlacedInstruction<'ctx, B>`, which has no public constructor, so an instruction that was never in a block is `E0308` (locked by `tests/compile_fail/position_before_needs_a_placed_instruction.rs`). Mint one with `InstructionView::placed` (checked), `Instruction<Attached>::placed` (total), or `BasicBlock::placed_instructions` (checkless). The residue is staleness — a detach between the mint and the call is refused with `IrError::InstructionHasNoParent`|
 |"an instruction lifecycle handle cannot be reminted from a copyable view"|raw `InstructionValue`/`LLVMValueRef` handles can be copied and reused for mutation|`Instruction<Attached>` is linear; copyable discovery returns `InstructionView`, while mutation uses builder results, `BlockCursor`, or detached reinsertion.|
 |"this value is an integer"|runtime `is_int_value()` / `as_int_value()`|`IntValue<'ctx, W, B>` per-kind handle, with `IntValueId<W, B>` as its storable form. `int_add` takes `IntoIntValue<'ctx, W, B>` operands — the typed handle, the typed id, or a Rust scalar literal — and rejects non-int arguments at the type level. Same for `FloatValue`, `PointerValue`, etc.|
@@ -196,7 +195,9 @@ shapes and is distinct from `IntDyn` / `FloatDyn`.
 ## Method-name deltas
 
 In the llvmkit column, `m` is an owned `Module<B, Unverified>` and `b` a
-`Positioned` `IrBuilder`. Two spelling conventions make many llvmkit cells
+`PositionedAtEnd` `IrBuilder` (a `PositionedBefore` one, from
+`position_before`, spells every build with a trailing `?`: its anchor can go
+stale). Two spelling conventions make many llvmkit cells
 shorter than their inkwell twins: emitters drop inkwell's `build_` prefix
 (`b.int_add(..)` vs `builder.build_int_add(..)`), and lookups are bare nouns
 with no `get_` prefix (`m.global(n)` vs `module.get_global(n)`; `get_` survives
@@ -208,7 +209,7 @@ borrowing handle to read from.
 `f` is a plain `FunctionId<R, B>`, so `m.view(f)` is a `FunctionValue`. `typed_f`
 is a `TypedFunctionId<Ret, Params, B>`, and `m.view(typed_f)` is the
 `TypedFunctionValue` facade — which is where `.as_function()` lives, for handing
-the plain form to an API that wants one. `crates/llvmkit-ir/examples/factorial.rs`
+the plain form to an API that wants one. `crates/llvmkit-ir/examples/factorial/src/main.rs`
 takes the typed route, which is why its call reads
 `m.view(f).as_function()` where the row below reads `m.view(f)`.
 
@@ -254,17 +255,18 @@ takes the typed route, which is why its call reads
 |`OperandBundle::create(tag, &[values])`|`OperandBundleDef::new(OperandBundleTag::…, [values])`|the tag is an enum (`OperandBundleTag::Deopt`, …, `Custom(String)` for the rest); the inputs stay value handles, each carrying its module|
 |`Builder::build_direct_call_with_operand_bundles(fn, &[args], &[bundles], name)`|`b.call_builder(callee).arg(a).operand_bundles([bundle]).name(name).build()?`, or `CallSiteConfig::new(name).operand_bundles([bundle])` on `call_erased` and the `_with_config` invoke / callbr entries|bundles go beside the arguments, as `IRBuilderBase::CreateCall(…, Args, OpBundles, …)` takes them, never inside `CallAttributeData`; an input of another module is refused with `IrError::ForeignValueId` before the call is created|
 |`CallSiteValue::get_operand_bundles()`|`m.view(call).operand_bundles()` / `.operand_bundle(&tag)?`|on `CallInst`, `InvokeInst` and `CallBrInst`; each yields `OperandBundleUse` views whose `inputs()` are `Value`s. `operand_bundle` refuses a tag the call carries twice (`DuplicateOperandBundle`) where upstream's `getOperandBundle` asserts|
-|`Builder::build_return(Some(v))`|`b.ret(value)?`|`value: impl IntoReturnValue<'ctx, R, B>`; type must match the function's return marker. Consumes the `Positioned` builder and returns `TerminatedBlockInst<'ctx, R, B>` — the (`BasicBlock<'ctx, R, Terminated, B>`, `Instruction`) pair, a borrowing handle rather than an id|
+|`Builder::build_return(Some(v))`|`b.ret(value)?`|`value: impl IntoReturnValue<'ctx, R, B>`; type must match the function's return marker. Consumes the positioned builder and returns `TerminatedBlockInst<'ctx, R, B>` — the (`BasicBlock<'ctx, R, Terminated, B>`, `Instruction`) pair, a borrowing handle rather than an id|
 |`Builder::build_return(None)`|`b.ret_void()` (`R = ()`) or `b.ret_void()?` (`Dyn`)|typed `void` builders are infallible and return `VoidReturnInst<'ctx, B>`; the `Dyn` path errors if the function does not return `void`|
-|`Builder::position_at_end(bb)`|`IrBuilder::new(&m).position_at_end(bb)`, or `IrBuilder::at_end(bb)`|`position_at_end` consumes `self` and transitions `Unpositioned` → `Positioned`; the emitter methods are only reachable in `Positioned`. Accepts only `Unterminated` blocks. `IrBuilder::at_end(bb)` is the one-step form — it takes the module from the block and infers `R` from it. `b.position_at_end_dyn(block_id)?` is the checked escape for a dynamically discovered CFG, returning `IrError::ForeignValueId` on an id from another module|
-|`Builder::position_before(&instruction)`|`IrBuilder::new_for::<R>(&m).position_before(witness)?`|takes a `PlacedInstruction` rather than an `&InstructionValue`, and returns `IrResult` — `ForeignValueId` for an anchor from another module, `InstructionHasNoParent` for one detached after the witness was minted. `Instruction::move_before` / `move_after` / `insert_before` / `insert_after` take the same witness|
+|`Builder::position_at_end(bb)`|`IrBuilder::new(&mut key).position_at_end(bb)`, or `IrBuilder::at_end(&mut key, bb)?`|`key` is the module's `LayoutToken` (`let mut key = module.layout_token(); let m = key.module();`). A builder borrows it `&mut` for as long as it lives, so only one builder per module exists at a time, and nothing can terminate its block or erase its anchor behind its back. `position_at_end` consumes `self` and transitions `Unpositioned` → `PositionedAtEnd`; the emitter methods are only reachable in `PositionedAtEnd` and `PositionedBefore`. Accepts only `Unterminated` blocks. It is bounded `B: UniqueBrand` (a `module_new!` or `Module::branded` brand that names one live module) and checks nothing; a `Module::dynamic` builder uses `try_position_at_end(bb)?`, which refuses a block of another module with `IrError::ForeignValueId`. `IrBuilder::at_end(&mut key, bb)?` is the one-step form — it infers `R` from the block, works for any brand, and refuses a block of another module than the token's with `IrError::ForeignValueId`. A builder a function pass's context lends (`builder_before` / `builder_at`) is in the `InPass` state: it builds the function's body only, with no repositioning and no terminators. `b.position_at_end_dyn(block_id)?` is the checked escape for a dynamically discovered CFG, returning `IrError::ForeignValueId` on an id from another module|
+|`Builder::position_before(&instruction)`|`IrBuilder::new_for::<R>(&mut key).position_before(witness)?`|takes a `PlacedInstruction` rather than an `&InstructionValue`, and returns `IrResult` — `ForeignValueId` for an anchor from another module, `InstructionHasNoParent` for one detached after the witness was minted. `Instruction::move_before` / `move_after` / `insert_before` / `insert_after` take the same witness|
 |—|`block.placed_instructions()`|new — walks a block's instructions yielding witnesses directly, so the common `for` loop over a block needs no `Option` before positioning|
-|—|`IrBuilder::new_for::<R>(&m)`|new — produces a return-marker-tagged builder for compile-time-checked `ret`|
+|—|`IrBuilder::new_for::<R>(&mut key)`|new — produces a return-marker-tagged builder for compile-time-checked `ret`|
+|—|`module.layout_token()` → `LayoutToken`|new — the permission to change the module's layout. Builders and position-moving edits (`erase_from_parent`, `detach_from_parent`, `move_*`, `insert_*`, `append_to`, `split_at`, `split_before`, `splice_into`) take it `&mut`. Two `inkwell::Builder`s over one block are legal and can leave one appending past the other's terminator; here the second builder is `E0499`|
 |—|`m.add_typed_function::<i32, (), _>(name, linkage)?`|typed form — the signature is *derived from* the `Ret`/`Params` markers (no separate `fn_ty`, a marker/signature mismatch is unrepresentable); parameters come back typed via `m.view(id).params()`|
 |—|`m.function_builder::<R, _>(name, fn_ty)`|chainable: `.linkage()` / `.calling_conv()` / `.unnamed_addr()` / `.attribute()` / `.return_attribute(kind)` / `.param_attribute(slot, kind)` / `.param_name(slot, name)` / `.build()?`|
 ||`m.view(f).with_typed_params::<Params>()?`|wraps functions built through the existing `function_builder` path; yields `IrResult<TypedFunctionId<R, Params, B>>`|
 ||`m.view(f).with_typed_signature::<fn(i32) -> i32>()?`|wraps an existing raw function with a function-pointer schema, yielding the same kind of id|
-||`IrBuilder::new_for_return::<fn(i32) -> i32>(&m)`|creates a builder whose return typestate is taken from the function-pointer alias|
+||`IrBuilder::new_for_return::<fn(i32) -> i32>(&mut key)`|creates a builder whose return typestate is taken from the function-pointer alias|
 |`Builder::build_int_truncate(v, dst, name)`|`b.trunc(value, dst_ty, name)?`|`Src` / `Dst` are inferred from the value and the `IntType<'ctx, Dst, B>` argument; widths checked at compile time via `Src: WiderThan<Dst>` — widening fails to compile. Returns `IrResult<IntValueId<Dst, B>>`|
 |—|`b.trunc_dyn(value, dst_ty, name)?`|runtime-checked fallback for `IntDyn`-width paths; errors with `IrError::OperandWidthMismatch`|
 |`Builder::build_int_z_extend(v, dst, name)`|`b.zext(value, dst_ty, name)?`|widths checked at compile time via `Dst: WiderThan<Src>`|
@@ -274,9 +276,9 @@ takes the typed route, which is why its call reads
 |`Builder::build_unconditional_branch(bb)`|`b.br(target)?`|target is any `IntoBasicBlockLabel<'ctx, R, B>` — a `BlockId`, a `BasicBlockLabel`, or an in-scope `BasicBlock`. Its `R` and module brand match the builder, so a foreign *brand* is rejected by the type signature and a foreign-tagged `BlockId` is `IrError::ForeignValueId`. Consumes the builder and returns the insertion block re-tagged `Terminated`|
 |`Builder::build_conditional_branch(c, t, e)`|`b.cond_br(cond, then_bb, else_bb)?`|`cond` accepts any `IntoIntValue<'ctx, bool, B>`; consumes the builder like `br`|
 |`Builder::build_unreachable()`|`b.unreachable()`|infallible (no operands); returns the (`Terminated` block, instruction) pair directly|
-|`Builder::build_phi(ty, name)` + `phi.add_incoming(&[...])`|`b.append_block_with_named_params(m.view(f), [(i32_ty.as_type(), "acc")], "loop")?` returns the block plus its head-phi parameter values; each edge then supplies them, e.g. `b.cond_br_with_args(cond, other_id, &[], loop_id, &[init.as_erased()])?`|**Replaced, not renamed.** The marker-typed phi builders and `PhiInst::add_incoming` are crate-internal; block arguments are the public phi-authoring surface. A block declares its head-phis as *parameters* and each incoming edge supplies *block arguments*, so an edge and its phi operands are written together instead of being patched afterwards. `append_block_with_params` is the unnamed form; `IrBuilder::append_block_typed::<Params>` is the compile-time-checked form, whose `label.call(args)` edge — consumed by `br_call` / `cond_br_call` — makes a wrong-arity or wrong-typed block argument a compile error. `crates/llvmkit-ir/examples/factorial.rs` builds a loop this way end to end.|
+|`Builder::build_phi(ty, name)` + `phi.add_incoming(&[...])`|`b.append_block_with_named_params(m.view(f), [(i32_ty.as_type(), "acc")], "loop")?` returns the block plus its head-phi parameter values; each edge then supplies them, e.g. `b.cond_br_with_args(cond, other_id, &[], loop_id, &[init.as_erased()])?`|**Replaced, not renamed.** The marker-typed phi builders and `PhiInst::add_incoming` are crate-internal; block arguments are the public phi-authoring surface. A block declares its head-phis as *parameters* and each incoming edge supplies *block arguments*, so an edge and its phi operands are written together instead of being patched afterwards. `append_block_with_params` is the unnamed form; `IrBuilder::append_block_typed::<Params>` is the compile-time-checked form, whose `label.call(args)` edge — consumed by `br_call` / `cond_br_call` — makes a wrong-arity or wrong-typed block argument a compile error. `crates/llvmkit-ir/examples/factorial/src/main.rs` builds a loop this way end to end.|
 |—|`b.phi_dyn(ty, name)?` / `int_phi_dyn` / `fp_phi_dyn` / `pointer_phi_in_addrspace`|the erased phi builders that remain public for parser- and pass-shaped code that must materialise a bare phi. They return a phi id; `m.view(id).remove_incoming(&m, index)?` mirrors `PHINode::removeIncomingValue`. Prefer block arguments in new construction code|
-|manual `builder.build_phi` + `phi.add_incoming` for loop-carried values|`SsaState::for_function(&m, m.view(f))?` then `SsaBuilder::for_function(&m, m.view(f), &mut state)?`, plus `declare_int_var::<W, _>` / `declare_float_var` / `declare_pointer_var` and `def_*_var` / `use_*_var`|no direct inkwell counterpart. Braun et al. on-the-fly SSA construction: declare a typed variable once, then read/write it like a mutable local. The engine inserts, completes, and trivial-phi-eliminates the phis itself as blocks are sealed (`seal_block` / `finish`); no manual phi pre-declaration or incoming-edge patching. `SsaState<B>` is owned, `'static`, `Send` and `Clone`, so a lifter can park it in a struct field between steps. See the README's "Auto-SSA" section and `crates/llvmkit-ir/examples/factorial_auto_ssa.rs`.|
+|manual `builder.build_phi` + `phi.add_incoming` for loop-carried values|`SsaState::for_function(m, m.view(f))?` then `SsaBuilder::for_function(&mut key, m.view(f), &mut state)?`, plus `declare_int_var::<W, _>` / `declare_float_var` / `declare_pointer_var` and `def_*_var` / `use_*_var`|no direct inkwell counterpart. Braun et al. on-the-fly SSA construction: declare a typed variable once, then read/write it like a mutable local. The engine inserts, completes, and trivial-phi-eliminates the phis itself as blocks are sealed (`seal_block` / `finish`); no manual phi pre-declaration or incoming-edge patching. `SsaState<B>` is owned, `'static`, `Send` and `Clone`, so a lifter can park it in a struct field between steps. See the [Auto-SSA factorial example](../crates/llvmkit-ir/examples/factorial_auto_ssa/src/main.rs).|
 |`value.into_pointer_value()` narrowing plus manual bookkeeping of "what this pointer points to"|`ptr.with_pointee::<T>()` → `TypedPointerValue<'ctx, T, A, B>`|no direct inkwell counterpart. Rust-side-only pointee-schema overlay on an opaque pointer, keeping its address-space marker `A`; `typed_alloca::<T, _>(name)` / `typed_load` / `typed_store` / `field_gep::<S, _, I, _>` skip the runtime type-narrow the erased path needs. `typed_alloca` and `field_gep` return the `TypedPointerValue` handle, `typed_load` the loaded value, and `typed_store` the `StoreInst` handle, rather than an id; the pointee schema is a Rust-side overlay. Printed IR is byte-identical to the erased path — this is a compile-time ergonomics layer, not a new IR construct.|
 
 ## Error model
@@ -350,10 +352,9 @@ resolves an id back to its node.
   that capability.
 - **No code generation.** llvmkit ends at IR; lowering / linking still
   goes through upstream LLVM.
-- **No bitcode, and no runnable optimization pipeline.** `.bc` reading and
-  writing are unimplemented, and there is no `PassBuilder` / `default<O2>` to
-  run — the capability-graded pass API and a small set of built-in analyses and
-  cleanup passes ship, but not a transform library.
+- **Bitcode and full optimization presets.** Textual module and function
+  pipelines can run registered passes. Bitcode and LLVM's `default<O2>`
+  pipeline are beyond the current surface.
 
 
 ## AsmWriter (`format!("{module}")`)
@@ -376,7 +377,7 @@ compile-fail fixtures in `crates/llvmkit-ir/tests/compile_fail/`, registered in
 `crates/llvmkit-ir/tests/typestate_compile_fail.rs`, lock these:
 
 - The IrBuilder must be positioned (`Unpositioned` has no emitter methods).
-- Terminator builders consume the `Positioned` builder *and* the block token,
+- Terminator builders consume the positioned builder *and* the block token,
   and re-tag the insertion block `Terminated`; `position_at_end` accepts only
   `Unterminated` blocks. Appending past a terminator is unrepresentable, and a
   second terminator on the same builder is a use-of-moved-value error.

@@ -34,7 +34,7 @@ use core::num::{NonZeroU32, NonZeroU64};
 use std::borrow::Cow;
 
 use llvmkit_ir::attributes::{
-    AttrIndex, AttrKind, Attribute, AttributeStorage, MemoryEffects, MemoryLocation, ModRefInfo,
+    AttrIndex, AttrKind, Attribute, AttributeStorage, MemoryClass, MemoryEffects, ModRefInfo,
 };
 use llvmkit_ir::constant_range::ConstantRange;
 use llvmkit_ir::metadata::{
@@ -44,17 +44,17 @@ use llvmkit_ir::metadata::{
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
-use llvmkit_ir::{AddressSpace, ArrayType, DataLayout, FunctionValue, IsValue};
+use llvmkit_ir::{AddressSpace, ArrayType, DataLayout, FunctionValue, IsValue, LayoutToken};
 use llvmkit_ir::{
     Align, AnyTypeEnum, ApFloat, ApFloatSemantics, ApFloatSign, ApInt, AtomicOrdering,
-    AtomicRmwBinOp, CallingConv, CastOperation, Constant, ConstantExprFlags, ConstantExprInRange,
-    ConstantExprOpcode, ConstantExprOptions, DllStorageClass, Dyn, FastMathFlags, FloatPredicate,
-    FpClassTest, GepNoWrapFlags, IntDyn, IntType, IntValue, IntrinsicNameResolution, IrBuilder,
-    IrError, IrResult, Linkage, MaybeAlign, Module, ModuleBrand, NoFolder, PointerValue,
-    Positioned, RoundingMode, SelectionKind, Signedness, StructType, SyncScope, ThreadLocalMode,
-    TruncFlags, Type, TypeKind, UiToFpFlags, UnnamedAddr, Unverified, ValueCategory, VectorType,
-    Visibility, ZextFlags, derived_types::PointerType, resolve_intrinsic_name,
-    shufflevector_mask_from_constant,
+    AtomicRmwBinOp, CallingConv, CastOperation, Constant, ConstantError, ConstantExprError,
+    ConstantExprFlags, ConstantExprInRange, ConstantExprOpcode, ConstantExprOptions,
+    DllStorageClass, Dyn, FastMathFlags, FloatPredicate, FpClassTest, GepNoWrapFlags, IntDyn,
+    IntType, IntValue, IntrinsicNameResolution, IrBuilder, IrError, IrResult, Linkage, MaybeAlign,
+    Module, ModuleBrand, NoFolder, OperandBundleTag, PointerValue, PositionedAtEnd, RoundingMode,
+    SelectionKind, Signedness, StructType, SyncScope, ThreadLocalMode, TruncFlags, Type, TypeKind,
+    UiToFpFlags, UnnamedAddr, Unverified, ValueCategory, VectorType, Visibility, ZextFlags,
+    derived_types::PointerType, resolve_intrinsic_name, shufflevector_mask_from_constant,
 };
 use llvmkit_macros::Branded;
 use llvmkit_support::{Span, Spanned};
@@ -296,6 +296,13 @@ pub struct Parser<'src, 'ctx, B: ModuleBrand> {
 
     /// The module token being populated.
     module: &'ctx Module<B, Unverified>,
+
+    /// The module's layout permission, owned for the parser's life. Out of
+    /// this field only while one basic block is being parsed, borrowed by
+    /// that block's builder (`parse_basic_block`); blocks do not nest.
+    /// `None` from the start for a standalone type or constant parser
+    /// (`for_standalone`), which parses no block.
+    layout: Option<LayoutToken<'ctx, B>>,
 
     /// Named struct-type table (`%foo = type {...}`).
     named_types: HashMap<String, TypeEntry<'ctx, B>>,
@@ -1178,7 +1185,29 @@ fn map_lex_error(e: LexError) -> ParseError {
 impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Construct a parser over `src`, populating `module`. Primes the lexer
     /// once (mirrors `LLParser::Run`'s leading `Lex.Lex()`).
-    pub fn new(src: &'src [u8], module: &'ctx Module<B, Unverified>) -> ParseResult<Self> {
+    ///
+    /// The parser owns `key`, the module's [`LayoutToken`], for as long as it
+    /// lives: it is the module's one editor while it parses.
+    pub fn new(src: &'src [u8], key: LayoutToken<'ctx, B>) -> ParseResult<Self> {
+        Self::with_layout(src, key.module(), Some(key))
+    }
+
+    /// Crate-internal: a parser that holds no [`LayoutToken`], for the
+    /// standalone type and constant entries (`parse_type`,
+    /// `parse_constant_value` and their `_with_slots` and `_at_beginning`
+    /// forms). They parse no basic block, so they change no layout.
+    pub(crate) fn for_standalone(
+        src: &'src [u8],
+        module: &'ctx Module<B, Unverified>,
+    ) -> ParseResult<Self> {
+        Self::with_layout(src, module, None)
+    }
+
+    fn with_layout(
+        src: &'src [u8],
+        module: &'ctx Module<B, Unverified>,
+        layout: Option<LayoutToken<'ctx, B>>,
+    ) -> ParseResult<Self> {
         let mut lex = Lexer::new(src);
         let current = lex.next_token().map_err(map_lex_error)?;
         Ok(Self {
@@ -1189,6 +1218,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             line_starts: Vec::new(),
             parser_context: None,
             module,
+            layout,
             named_types: HashMap::new(),
             numbered_types: HashMap::new(),
             numbered_globals: NumberedValues::new(),
@@ -1224,11 +1254,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// A parser that also builds a [`ModuleSummaryIndex`] from the file's `^N`
     /// entries. Mirrors constructing `LLParser` with a non-null `Index`, which
     /// is what `parseAssemblyWithIndex` does.
-    pub fn with_summary_index(
-        src: &'src [u8],
-        module: &'ctx Module<B, Unverified>,
-    ) -> ParseResult<Self> {
-        let mut parser = Self::new(src, module)?;
+    pub fn with_summary_index(src: &'src [u8], key: LayoutToken<'ctx, B>) -> ParseResult<Self> {
+        let mut parser = Self::new(src, key)?;
         parser.summary_index = Some(ModuleSummaryIndex::new());
         Ok(parser)
     }
@@ -1236,21 +1263,35 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// A parser that builds only a [`ModuleSummaryIndex`], lexing past every
     /// module-level entity. Mirrors constructing `LLParser` with a null `M`,
     /// which is what `parseSummaryIndexAssembly` does.
-    pub fn summary_index_only(
-        src: &'src [u8],
-        module: &'ctx Module<B, Unverified>,
-    ) -> ParseResult<Self> {
-        let mut parser = Self::with_summary_index(src, module)?;
+    pub fn summary_index_only(src: &'src [u8], key: LayoutToken<'ctx, B>) -> ParseResult<Self> {
+        let mut parser = Self::with_summary_index(src, key)?;
         parser.parses_module_entities = false;
         Ok(parser)
     }
 
     pub fn with_slot_mapping(
         src: &'src [u8],
+        key: LayoutToken<'ctx, B>,
+        slots: &SlotMapping<'ctx, B>,
+    ) -> ParseResult<Self> {
+        Ok(Self::new(src, key)?.seeded_from(slots))
+    }
+
+    /// Crate-internal [`with_slot_mapping`](Self::with_slot_mapping) for the
+    /// standalone type and constant entries; see
+    /// [`for_standalone`](Self::for_standalone).
+    pub(crate) fn for_standalone_with_slots(
+        src: &'src [u8],
         module: &'ctx Module<B, Unverified>,
         slots: &SlotMapping<'ctx, B>,
     ) -> ParseResult<Self> {
-        let mut parser = Self::new(src, module)?;
+        Ok(Self::for_standalone(src, module)?.seeded_from(slots))
+    }
+
+    /// Seed the parser's numbered and named tables from a prior parse's slot
+    /// mapping.
+    fn seeded_from(self, slots: &SlotMapping<'ctx, B>) -> Self {
+        let mut parser = self;
         parser.numbered_globals = slots.global_values.clone();
         parser.numbered_attr_groups = slots.attribute_groups.clone();
         parser.named_types = slots
@@ -1293,7 +1334,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 )
             })
             .collect();
-        Ok(parser)
+        parser
     }
 
     /// A parser that also records the source range of every function, basic
@@ -1301,8 +1342,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// non-null `AsmParserContext *`, which is what `parseAssemblyString` /
     /// `parseAssembly` do when handed one; the registry comes back out through
     /// [`ParsedModule::parser_context`].
-    pub fn with_context(src: &'src [u8], module: &'ctx Module<B, Unverified>) -> ParseResult<Self> {
-        let mut parser = Self::new(src, module)?;
+    pub fn with_context(src: &'src [u8], key: LayoutToken<'ctx, B>) -> ParseResult<Self> {
+        let mut parser = Self::new(src, key)?;
         parser.parser_context = Some(AsmParserContext::new());
         parser.line_starts = line_start_offsets(src);
         Ok(parser)
@@ -1444,10 +1485,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         //
         // One llvmkit-only step leads, standing in for something upstream does
         // earlier than this routine: the deferred intrinsic-attribute checks
-        // need a function's attribute groups merged, which is
-        // `validateEndOfModule`'s own first step (not yet ported — see
-        // `docs/future-work.md`), so they sit at that step's position.
+        // consult the parsed group definitions at the start of validation.
         self.validate_deferred_intrinsic_attribute_checks()?;
+        self.module
+            .resolve_attribute_groups()
+            .map_err(|error| self.builder_err("function align", error))?;
 
         // `if (!ForwardRefBlockAddresses.empty())` — before the type, comdat
         // and value leftovers, not after.
@@ -1811,6 +1853,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             };
             group_attrs.merge_from(attrs);
         }
+        // UpgradeIntrinsicFunction replaces the function memory contract with
+        // its generated one, including contracts spelled by legacy keywords.
+        group_attrs.remove(AttrIndex::Function, AttrKind::Memory);
         group_attrs.has_only_index_attributes_subset_of(expected_attrs, AttrIndex::Function)
     }
 
@@ -4916,7 +4961,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             PARAMETER_ACCESS_RANGE_WIDTH,
             1,
             Signedness::Unsigned,
-            llvmkit_ir::ap_int::ApIntTruncation::Truncate,
+            llvmkit_ir::support::ap_int::ApIntTruncation::Truncate,
         )
         .map_err(|err| self.builder_err("parameter access offset", err))?;
         let upper = upper.wrapping_add(&one);
@@ -5678,6 +5723,20 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         type_msg: &'static str,
         pfs: Option<&PerFunctionState<'ctx, B>>,
     ) -> ParseResult<MetadataId<B>> {
+        let value = self.parse_metadata_value(type_msg, pfs)?;
+        // `MD = ValueAsMetadata::get(V);`
+        Ok(own_metadata(
+            self.module.metadata_node(MetadataKind::Constant(value)),
+        ))
+    }
+
+    /// The type and value evaluation in `LLParser::parseValueAsMetadata`,
+    /// before the caller chooses how to store the parsed reference.
+    fn parse_metadata_value(
+        &mut self,
+        type_msg: &'static str,
+        pfs: Option<&PerFunctionState<'ctx, B>>,
+    ) -> ParseResult<llvmkit_ir::ValueId<B>> {
         // `LocTy Loc;` then `if (parseType(Ty, TypeMsg, Loc)) return true;` —
         // upstream records `Loc` before the parse, so the guard below anchors
         // at the type token rather than wherever the type parse ended.
@@ -5697,14 +5756,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Err(self.message_at(type_loc, "invalid metadata-value-metadata roundtrip"));
         }
         // `Value *V; if (parseValue(Ty, V, PFS)) return true;`
-        let value_id = match pfs {
+        Ok(match pfs {
             Some(state) => self.parse_value(state, ty)?.id(),
             None => self.parse_global_value(ty)?.as_erased().id(),
-        };
-        // `MD = ValueAsMetadata::get(V);`
-        Ok(own_metadata(
-            self.module.metadata_node(MetadataKind::Constant(value_id)),
-        ))
+        })
     }
 
     /// `metadata i32 %local` / `metadata !0` / `metadata !"string"` — the
@@ -6052,7 +6107,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `dwarf::getOperationEncoding` / `getAttributeEncoding` and stores a
     /// `uint64_t`. llvmkit stores the written spelling and recovers the
     /// encoding on demand (`DwarfExpressionOperand::element`), because
-    /// `llvmkit_ir::dwarf` is a drift-locked transcription of the same
+    /// `llvmkit_ir::binary_format::dwarf` is a drift-locked transcription of the same
     /// `Dwarf.def` tables. A spelling those tables do not carry is **rejected**
     /// here, by name, exactly as upstream rejects it — see the two arms below.
     ///
@@ -6081,7 +6136,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     // by name rather than stored and printed straight back.
                     Token::DwarfOp(s) => {
                         let name = (*s).to_owned();
-                        if llvmkit_ir::dwarf::operation_encoding(&name).is_none() {
+                        if llvmkit_ir::binary_format::dwarf::operation_encoding(&name).is_none() {
                             return Err(ParseError::InvalidMetadataFieldValue {
                                 what: MetadataKeywordFamily::DwarfOp,
                                 value: name,
@@ -6093,7 +6148,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     }
                     Token::DwarfAttEncoding(s) => {
                         let name = (*s).to_owned();
-                        if llvmkit_ir::dwarf::attribute_encoding(&name).is_none() {
+                        if llvmkit_ir::binary_format::dwarf::attribute_encoding(&name).is_none() {
                             return Err(ParseError::InvalidMetadataFieldValue {
                                 what: MetadataKeywordFamily::DwarfAttributeEncoding,
                                 value: name,
@@ -6155,7 +6210,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// which reaches the same verdicts — the token shape a value came from is
     /// recoverable from the value itself.
     ///
-    /// Keyword families are validated through [`llvmkit_ir::dwarf`], whose
+    /// Keyword families are validated through [`llvmkit_ir::binary_format::dwarf`], whose
     /// tables are the vendored `Dwarf.def` / `DebugInfoFlags.def` (see
     /// `dwarf_def_drift.rs`). A field that upstream lets you write either as a
     /// keyword or as a raw encoding accepts both here too.
@@ -6262,7 +6317,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         value: &MetadataFieldValue<B>,
         value_loc: Span,
     ) -> ParseResult<()> {
-        use llvmkit_ir::dwarf;
+        use llvmkit_ir::binary_format::dwarf;
         use llvmkit_ir::metadata::{MetadataFieldKind, MetadataFieldValue};
 
         // Every `parseMDField` overload opens with its token-kind check and
@@ -6434,7 +6489,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         .unwrap_or(u64::MAX),
                 ),
                 MetadataFieldValue::Enum(spelling) => {
-                    if llvmkit_ir::dwarf::apple_enum_kind(spelling).is_some() {
+                    if llvmkit_ir::binary_format::dwarf::apple_enum_kind(spelling).is_some() {
                         Ok(())
                     } else {
                         Err(ParseError::InvalidMetadataFieldValue {
@@ -6772,20 +6827,16 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         &mut self,
         state: &PerFunctionState<'ctx, B>,
     ) -> ParseResult<DebugMetadataOperand<B>> {
-        let is_value_as_metadata = !matches!(self.peek(), Token::Exclaim | Token::MetadataVar(_));
-        let md = self.parse_metadata(Some(state))?;
-        if !is_value_as_metadata {
-            return Ok(DebugMetadataOperand::Metadata(md));
+        if matches!(self.peek(), Token::Exclaim | Token::MetadataVar(_)) {
+            return self
+                .parse_metadata(Some(state))
+                .map(DebugMetadataOperand::Metadata);
         }
-        // `parseMetadata`'s non-`!` fall-through is
-        // `parseValueAsMetadata(MD, "expected metadata operand", PFS)`, whose
-        // only success statement is `MD = ValueAsMetadata::get(V);`, so the
-        // `else` is dead by construction — the same unwrap
-        // `parse_di_arg_list` performs on the same routine.
-        let Some(MetadataKind::Constant(value_id)) = self.module.metadata_get(md) else {
-            unreachable!("parse_value_as_metadata yields MetadataKind::Constant")
-        };
-        Ok(DebugMetadataOperand::Value(value_id))
+        // The non-`!` fall-through uses the same parsing guards as
+        // `parseValueAsMetadata`. The record stores the reference itself,
+        // so creating a metadata node here would register a second use.
+        self.parse_metadata_value("metadata operand", Some(state))
+            .map(DebugMetadataOperand::Value)
     }
 
     fn parse_debug_record(
@@ -9501,6 +9552,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     }
 
     fn parse_ptrauth_constant(&mut self) -> ParseResult<llvmkit_ir::Constant<'ctx, B>> {
+        // `ID.Loc`: every refusal of the `kw_ptrauth` arm is anchored at the
+        // `ptrauth` keyword, the first token of the value.
+        let id_loc = self.loc();
         self.expect_keyword(Keyword::Ptrauth, "'ptrauth'")?;
         self.expect_punct(PunctKind::LParen, "'(' in constant ptrauth expression")?;
         let pointer = self.parse_ptrauth_operand()?;
@@ -9532,10 +9586,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             )
             .map_err(|e| match e {
                 // `Constants::ptr_auth` carries upstream's own wording
-                // (`LLParser::parseValID`'s `lltok::kw_ptrauth` arm), so the
-                // message is rendered verbatim rather than as `expected ...`.
-                IrError::InvalidOperation { message } => self.message(message),
-                other => self.builder_err("ptrauth", other),
+                // (`LLParser::parseValID`'s `lltok::kw_ptrauth` arm), which
+                // `ParseError::Constant` renders verbatim.
+                IrError::Constant(error) => ParseError::Constant { error, loc: id_loc },
+                other => self.builder_err_at(id_loc, "valid ptrauth", other),
             })
     }
 
@@ -9611,7 +9665,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 // `ConstantExpr::get(Opc, Val0, Val1, Flags)` — an integer
                 // binop's result type is its operands'.
                 let result_ty = lhs.ty();
-                self.build_constant_expr(result_ty, None, opcode, vec![lhs, rhs], flags)
+                self.build_constant_expr(id_loc, result_ty, None, opcode, vec![lhs, rhs], flags)
             }
             ConstantExprOpcode::Trunc
             | ConstantExprOpcode::IntToPtr
@@ -9642,6 +9696,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 // "dest type is not present, it is implied by the dest type",
                 // i.e. the type after `to` *is* the result type.
                 self.build_constant_expr(
+                    id_loc,
                     dst_ty,
                     None,
                     opcode,
@@ -9656,9 +9711,20 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 self.expect_punct(PunctKind::Comma, "comma after getelementptr's type")?;
                 let operands = self.parse_global_value_vector()?;
                 self.expect_punct(PunctKind::RParen, "')' in constantexpr")?;
-                let (flags, result_ty) =
-                    self.validate_parsed_gep_constant_expr(source_ty, &operands, parsed_flags)?;
-                self.build_constant_expr(result_ty, Some(source_ty), opcode, operands, flags)
+                let (flags, result_ty) = self.validate_parsed_gep_constant_expr(
+                    id_loc,
+                    source_ty,
+                    &operands,
+                    parsed_flags,
+                )?;
+                self.build_constant_expr(
+                    id_loc,
+                    result_ty,
+                    Some(source_ty),
+                    opcode,
+                    operands,
+                    flags,
+                )
             }
             ConstantExprOpcode::ShuffleVector
             | ConstantExprOpcode::InsertElement
@@ -9666,8 +9732,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 self.expect_punct(PunctKind::LParen, "'(' in constantexpr")?;
                 let operands = self.parse_global_value_vector()?;
                 self.expect_punct(PunctKind::RParen, "')' in constantexpr")?;
-                let result_ty = self.validate_parsed_vector_constant_expr(opcode, &operands)?;
+                let result_ty =
+                    self.validate_parsed_vector_constant_expr(id_loc, opcode, &operands)?;
                 self.build_constant_expr(
+                    id_loc,
                     result_ty,
                     None,
                     opcode,
@@ -9735,6 +9803,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// ```
     fn gep_constant_expr_flags(
         &self,
+        id_loc: Span,
         parsed: ParsedGepConstantExprFlags,
         address_space: AddressSpace,
     ) -> ParseResult<ConstantExprFlags> {
@@ -9747,7 +9816,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             end.extend_or_truncate(bit_width),
         );
         if !in_range.is_non_empty() {
-            return Err(self.expected("end to be larger than start"));
+            return Err(self.expected_at(id_loc, "end to be larger than start"));
         }
         Ok(ConstantExprFlags::gep_with_in_range(
             parsed.no_wrap,
@@ -9782,8 +9851,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `GetElementPtrInst::getGEPReturnType`'s answer, a `ptr` in the base's
     /// address space, made a vector of the first vector shape found among the
     /// base and then the indices.
+    ///
+    /// Every refusal is anchored at `id_loc`, as upstream's `error(ID.Loc, ...)`
+    /// calls are.
     fn validate_parsed_gep_constant_expr(
         &self,
+        id_loc: Span,
         source_ty: Type<'ctx, B>,
         operands: &[llvmkit_ir::Constant<'ctx, B>],
         parsed_flags: ParsedGepConstantExprFlags,
@@ -9792,26 +9865,27 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // the address space answers both at once, and the `inrange` bounds
         // need it next anyway.
         let Some((base, indices)) = operands.split_first() else {
-            return Err(self.message("base of getelementptr must be a pointer"));
+            return Err(self.message_at(id_loc, "base of getelementptr must be a pointer"));
         };
         let Some(address_space) = pointer_address_space_or_vector_element(base.ty()) else {
-            return Err(self.message("base of getelementptr must be a pointer"));
+            return Err(self.message_at(id_loc, "base of getelementptr must be a pointer"));
         };
 
-        let flags = self.gep_constant_expr_flags(parsed_flags, address_space)?;
+        let flags = self.gep_constant_expr_flags(id_loc, parsed_flags, address_space)?;
 
         let mut gep_width = vector_shape_type(base.ty());
         for index in indices {
             if !index.ty().is_int_or_int_vector() {
-                return Err(self.message("getelementptr index must be an integer"));
+                return Err(self.message_at(id_loc, "getelementptr index must be an integer"));
             }
             if let Some(index_shape) = vector_shape_type(index.ty()) {
                 if let Some(pointer_shape) = gep_width
                     && index_shape != pointer_shape
                 {
-                    return Err(
-                        self.message("getelementptr vector index has a wrong number of elements")
-                    );
+                    return Err(self.message_at(
+                        id_loc,
+                        "getelementptr vector index has a wrong number of elements",
+                    ));
                 }
                 // The base may have been a scalar, so the width is known only
                 // now — upstream's own comment.
@@ -9820,15 +9894,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
 
         if !indices.is_empty() && !source_ty.is_sized() {
-            return Err(self.message("base element of getelementptr must be sized"));
+            return Err(self.message_at(id_loc, "base element of getelementptr must be sized"));
         }
         // `ConstantExpr::isSupportedGetElementPtr`.
         if source_ty.is_scalable() {
-            return Err(self.message("invalid base element for constant getelementptr"));
+            return Err(self.message_at(id_loc, "invalid base element for constant getelementptr"));
         }
         let index_values: Vec<_> = indices.iter().map(|index| index.as_erased()).collect();
         if llvmkit_ir::indexed_gep_type(source_ty, &index_values).is_none() {
-            return Err(self.message("invalid getelementptr indices"));
+            return Err(self.message_at(id_loc, "invalid getelementptr indices"));
         }
         let scalar_ptr = self.module.ptr_type(address_space);
         let result_ty = match gep_width {
@@ -9843,18 +9917,21 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `getelementptr`/`shufflevector`/`insertelement`/`extractelement` case,
     /// each an `isValidOperands` guard followed by a `ConstantExpr::get*` whose
     /// result type falls out of the operands. Returns that type.
+    /// Every refusal is anchored at `id_loc`, as upstream's `error(ID.Loc, ...)`
+    /// calls are.
     fn validate_parsed_vector_constant_expr(
         &self,
+        id_loc: Span,
         opcode: ConstantExprOpcode,
         operands: &[Constant<'ctx, B>],
     ) -> ParseResult<Type<'ctx, B>> {
         match opcode {
             ConstantExprOpcode::ShuffleVector => {
                 let [lhs, rhs, mask] = operands else {
-                    return Err(self.expected("three operands to shufflevector"));
+                    return Err(self.expected_at(id_loc, "three operands to shufflevector"));
                 };
                 if !is_valid_shufflevector(lhs.ty(), rhs.ty(), mask.ty()) {
-                    return Err(self.message("invalid operands to shufflevector"));
+                    return Err(self.message_at(id_loc, "invalid operands to shufflevector"));
                 }
                 // `ConstantExpr::getShuffleVector`: `VectorType::get(EltTy,
                 // Mask.size(), TypeIsScalable)` — the element type and
@@ -9862,41 +9939,41 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 let (AnyTypeEnum::Vector(lhs_ty), AnyTypeEnum::Vector(mask_ty)) =
                     (AnyTypeEnum::from(lhs.ty()), AnyTypeEnum::from(mask.ty()))
                 else {
-                    return Err(self.message("invalid operands to shufflevector"));
+                    return Err(self.message_at(id_loc, "invalid operands to shufflevector"));
                 };
                 let element = lhs_ty.element();
                 Ok(if lhs_ty.is_scalable() {
                     self.module
                         .scalable_vector_type(element, mask_ty.min_len())
-                        .map_err(|e| self.builder_err("shufflevector", e))?
+                        .map_err(|e| self.builder_err_at(id_loc, "valid shufflevector", e))?
                         .as_type()
                 } else {
                     self.module
                         .vector_type(element, mask_ty.min_len())
-                        .map_err(|e| self.builder_err("shufflevector", e))?
+                        .map_err(|e| self.builder_err_at(id_loc, "valid shufflevector", e))?
                         .as_type()
                 })
             }
             ConstantExprOpcode::ExtractElement => {
                 let [vector, index] = operands else {
-                    return Err(self.expected("two operands to extractelement"));
+                    return Err(self.expected_at(id_loc, "two operands to extractelement"));
                 };
                 if !is_valid_extractelement(vector.ty(), index.ty()) {
-                    return Err(self.message("invalid extractelement operands"));
+                    return Err(self.message_at(id_loc, "invalid extractelement operands"));
                 }
                 // `ConstantExpr::getExtractElement` types itself off the
                 // vector's element type.
                 let AnyTypeEnum::Vector(vector_ty) = AnyTypeEnum::from(vector.ty()) else {
-                    return Err(self.message("invalid extractelement operands"));
+                    return Err(self.message_at(id_loc, "invalid extractelement operands"));
                 };
                 Ok(vector_ty.element())
             }
             ConstantExprOpcode::InsertElement => {
                 let [vector, value, index] = operands else {
-                    return Err(self.expected("three operands to insertelement"));
+                    return Err(self.expected_at(id_loc, "three operands to insertelement"));
                 };
                 if !is_valid_insertelement(vector.ty(), value.ty(), index.ty()) {
-                    return Err(self.message("invalid insertelement operands"));
+                    return Err(self.message_at(id_loc, "invalid insertelement operands"));
                 }
                 // `ConstantExpr::getInsertElement` gives back the vector's own
                 // type.
@@ -9908,8 +9985,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
     }
 
+    /// `ConstantExpr::get*` for an expression whose arm has run upstream's own
+    /// checks. A refusal is anchored at `id_loc`, the expression's first token,
+    /// where `parseValID` reports (`error(ID.Loc, ...)`).
+    ///
+    /// Every caller ports upstream's `isValidOperands` / `castIsValid` guards
+    /// before calling, so for parsed text the IR refuses only a shufflevector
+    /// mask (whose lanes the parser's guard does not read; upstream's
+    /// `isValidOperands` does). Any other refusal would mean the IR's
+    /// validator is stricter than the parser's port of upstream's: it is kept
+    /// as the typed [`ParseError::Constant`] rather than lost.
     fn build_constant_expr(
         &self,
+        id_loc: Span,
         result_ty: Type<'ctx, B>,
         source_ty: Option<Type<'ctx, B>>,
         opcode: ConstantExprOpcode,
@@ -9931,20 +10019,16 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 options,
             )
             .map_err(|e| match e {
-                IrError::InvalidOperation { message }
-                    if matches!(opcode, ConstantExprOpcode::ShuffleVector)
-                        && message == "invalid shufflevector constant expression" =>
-                {
-                    ParseError::Message {
-                        message: "invalid operands to shufflevector".into(),
-                        loc: self.loc(),
-                    }
-                }
-                IrError::InvalidOperation { message } => ParseError::Expected {
-                    expected: message.into(),
-                    loc: self.loc(),
+                IrError::Constant(ConstantError::Expression(
+                    ConstantExprError::InvalidOperands {
+                        opcode: ConstantExprOpcode::ShuffleVector,
+                    },
+                )) => ParseError::Message {
+                    message: "invalid operands to shufflevector".into(),
+                    loc: id_loc,
                 },
-                other => self.builder_err("constant expression", other),
+                IrError::Constant(error) => ParseError::Constant { error, loc: id_loc },
+                other => self.builder_err_at(id_loc, "valid constant expression", other),
             })
     }
 
@@ -11352,13 +11436,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     }
 
     /// Mirrors `keywordToLoc` (`LLParser.cpp`).
-    fn memory_location_for_token(token: &Token<'_>) -> Option<MemoryLocation> {
+    fn memory_location_for_token(token: &Token<'_>) -> Option<MemoryClass> {
         Some(match token {
-            Token::Kw(Keyword::Argmem) => MemoryLocation::ArgMem,
-            Token::Kw(Keyword::Inaccessiblemem) => MemoryLocation::InaccessibleMem,
-            Token::Kw(Keyword::Errnomem) => MemoryLocation::ErrnoMem,
-            Token::Kw(Keyword::TargetMem0) => MemoryLocation::TargetMem0,
-            Token::Kw(Keyword::TargetMem1) => MemoryLocation::TargetMem1,
+            Token::Kw(Keyword::Argmem) => MemoryClass::ArgMem,
+            Token::Kw(Keyword::Inaccessiblemem) => MemoryClass::InaccessibleMem,
+            Token::Kw(Keyword::Errnomem) => MemoryClass::ErrnoMem,
+            Token::Kw(Keyword::TargetMem0) => MemoryClass::TargetMem0,
+            Token::Kw(Keyword::TargetMem1) => MemoryClass::TargetMem1,
             _ => return None,
         })
     }
@@ -11433,28 +11517,6 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         Ok((storage, parsed.groups))
     }
 
-    /// Mirrors `knownBundleName` (`lib/IR/LLVMContext.cpp`), the spelling
-    /// table `LLVMContext::LLVMContext` registers for the `OB_*` tags.
-    fn operand_bundle_tag_from_name(name: String) -> llvmkit_ir::instr_types::OperandBundleTag {
-        match name.as_str() {
-            "deopt" => llvmkit_ir::instr_types::OperandBundleTag::Deopt,
-            "funclet" => llvmkit_ir::instr_types::OperandBundleTag::Funclet,
-            "gc-transition" => llvmkit_ir::instr_types::OperandBundleTag::GcTransition,
-            "cfguardtarget" => llvmkit_ir::instr_types::OperandBundleTag::CfGuardTarget,
-            "preallocated" => llvmkit_ir::instr_types::OperandBundleTag::Preallocated,
-            "gc-live" => llvmkit_ir::instr_types::OperandBundleTag::GcLive,
-            "clang.arc.attachedcall" => {
-                llvmkit_ir::instr_types::OperandBundleTag::ClangArcAttachedCall
-            }
-            "ptrauth" => llvmkit_ir::instr_types::OperandBundleTag::PtrAuth,
-            "kcfi" => llvmkit_ir::instr_types::OperandBundleTag::Kcfi,
-            "convergencectrl" => llvmkit_ir::instr_types::OperandBundleTag::ConvergenceCtrl,
-            "align" => llvmkit_ir::instr_types::OperandBundleTag::Align,
-            "deactivation-symbol" => llvmkit_ir::instr_types::OperandBundleTag::DeactivationSymbol,
-            _ => llvmkit_ir::instr_types::OperandBundleTag::Custom(name),
-        }
-    }
-
     fn parse_optional_operand_bundles(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
@@ -11492,7 +11554,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 }
                 self.expect_punct(PunctKind::RParen, "')' in operand bundle")?;
                 bundles.push(llvmkit_ir::OperandBundleDef::new(
-                    Self::operand_bundle_tag_from_name(tag),
+                    OperandBundleTag::from_name(tag),
                     inputs,
                 ));
                 if !self.eat_punct(PunctKind::Comma)? {
@@ -11628,6 +11690,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 let expected_attrs = descriptor
                     .declaration_attributes(fn_ty)
                     .map_err(|e| self.intrinsic_parse_error(decl_loc, e))?;
+                // UpgradeIntrinsicFunction uses the generated contract for a
+                // valid signature. Textual memory effects may differ.
+                attrs.remove(AttrIndex::Function, AttrKind::Memory);
                 if !attrs.is_subset_of(&expected_attrs) {
                     return Err(self.intrinsic_attribute_error(decl_loc));
                 }
@@ -12204,9 +12269,28 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     ) -> ParseResult<()> {
         let bb = state.define_basic_block(self.module, header, header_loc)?;
         let bb_value = bb.to_erased();
-        // Drive the typed builder for this block.
-        let builder = IrBuilder::with_folder(self.module, NoFolder).position_at_end(bb);
-        self.parse_basic_block_instructions(state, Some(builder), bb_value)?;
+        // Drive the typed builder for this block. It borrows the layout token
+        // taken out of `self`, so `self` stays free for the block's parse, and
+        // the token goes back before any error is propagated.
+        let Some(mut layout) = self.layout.take() else {
+            unreachable!(
+                "a parser holds its layout token except while one block is being parsed, and \
+                 blocks do not nest; a parser made without one (`for_standalone`) parses only a \
+                 type or a constant, never a block (invariant)"
+            );
+        };
+        // The parser's module may be a `Module::dynamic` one, so the block is
+        // positioned through the checked form.
+        let builder = match IrBuilder::with_folder(&mut layout, NoFolder).try_position_at_end(bb) {
+            Ok(builder) => builder,
+            Err(_) => unreachable!(
+                "the parser appends every block to a function of its own module, the one its \
+                 layout token is for (invariant)"
+            ),
+        };
+        let parsed = self.parse_basic_block_instructions(state, Some(builder), bb_value);
+        self.layout = Some(layout);
+        parsed?;
         // `ParserContext->addBlockLocation(BB, FileLocRange(BBStart,
         // Lex.getPrevTokEndLineColumnPos()))`.
         self.record_block_location(state, bb_value, header_loc.start)?;
@@ -12240,7 +12324,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_basic_block_instructions(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        builder: Option<ParsedBlockBuilder<'ctx, 'ctx, B>>,
+        builder: Option<ParsedBlockBuilder<'_, 'ctx, B>>,
         bb_value: llvmkit_ir::Value<'ctx, B>,
     ) -> ParseResult<()> {
         // Emit instructions until a terminator consumes `builder`.
@@ -12680,7 +12764,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_ret(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `ret`
         // `parseRet` compares against the *enclosing function's* return type
@@ -12723,7 +12807,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_br(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `br`
         // `if (parseTypeAndValue(Op0, Loc, PFS)) return true;` — the
@@ -12774,7 +12858,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_int_binop(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         op: IntBinOp,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -12951,7 +13035,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_icmp(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let samesign = self.eat_keyword(Keyword::Samesign)?;
@@ -13025,7 +13109,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_cast(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         operation: CastOperation,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13052,7 +13136,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_fneg(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let fmf = self.parse_optional_fmf()?;
@@ -13071,7 +13155,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_fp_binop(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         op: FpBinOp,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13102,7 +13186,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_fcmp(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let fmf = self.parse_optional_fmf()?;
@@ -13151,7 +13235,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_alloca(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         // `inalloca` / `swifterror` markers precede the type
@@ -13305,7 +13389,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_load(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let is_atomic = self.eat_keyword(Keyword::Atomic)?;
@@ -13388,7 +13472,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_store(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         let is_atomic = self.eat_keyword(Keyword::Atomic)?;
         let volatile = self.eat_keyword(Keyword::Volatile)?;
@@ -13458,7 +13542,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_gep(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         // Upstream loops over the flag keywords in any order
@@ -13580,7 +13664,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_select(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
         opcode_loc: Span,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13653,7 +13737,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_extractelement(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         // `ExtractElementInst::isValidOperands` is one predicate over both
@@ -13684,7 +13768,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_insertelement(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         // `InsertElementInst::isValidOperands`: a vector, an element matching
@@ -13728,7 +13812,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_shufflevector(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         // `LocTy Loc;` — `parseTypeAndValue(Op0, Loc, PFS)` records the span of
@@ -13789,7 +13873,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_extractvalue(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let operand_loc = self.loc();
@@ -13851,7 +13935,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_insertvalue(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let agg_loc = self.loc();
@@ -13896,7 +13980,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_phi(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
         opcode_loc: Span,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -14187,7 +14271,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_call(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let tail_kind = if self.eat_keyword(Keyword::Tail)? {
@@ -14779,7 +14863,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_vaarg(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let list_ty = self.parse_type(false)?;
@@ -14809,7 +14893,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_freeze(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let ty = self.parse_type(false)?;
@@ -14827,7 +14911,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_switch(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `switch`
         let cond_loc = self.loc();
@@ -14845,8 +14929,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             .switch_dyn(cond_v, default_bb, "")
             .map_err(|e| self.builder_err("switch", e))?;
         // `SmallPtrSet<Value*, 32> SeenCases` — duplicate *values*, compared
-        // by identity, which for uniqued constants is equality.
-        let mut seen_cases: Vec<llvmkit_ir::Value<'ctx, B>> = Vec::new();
+        // by identity, which for uniqued constants is equality. A set, as
+        // upstream's is: a list searched on every case made a switch of N
+        // cases cost N squared. Keyed by the value's id, which names it the
+        // same way and holds no module reference.
+        let mut seen_cases: std::collections::HashSet<llvmkit_ir::ValueId<B>> =
+            std::collections::HashSet::new();
         loop {
             if matches!(self.peek(), Token::RSquare) {
                 self.bump()?;
@@ -14864,10 +14952,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let (_, case_v) = self.parse_type_and_value(state)?;
             self.expect_punct(PunctKind::Comma, "',' after case value")?;
             let case_bb = self.parse_type_and_basic_block(state)?;
-            if seen_cases.contains(&case_v) {
+            if !seen_cases.insert(case_v.id()) {
                 return Err(self.message_at(case_loc, "duplicate case value in switch"));
             }
-            seen_cases.push(case_v);
             // `!isa<ConstantInt>(Constant)` — an *integer* is not enough; an
             // `i32 %arg` is an integer value and still not a case value.
             // Converting straight to `IntValue` would accept one.
@@ -14892,7 +14979,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_indirectbr(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `indirectbr`
         let addr_loc = self.loc();
@@ -14935,7 +15022,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Mirrors `LLParser::parseFence` (LLParser.cpp ~8476).
     ///
     /// Upstream: `test/Assembler/fence.ll`.
-    fn parse_fence(&mut self, b: &ParsedBlockBuilder<'ctx, 'ctx, B>) -> ParseResult<()> {
+    fn parse_fence(&mut self, b: &ParsedBlockBuilder<'_, 'ctx, B>) -> ParseResult<()> {
         let sync_scope = self.parse_optional_syncscope()?;
         let ordering = self.parse_atomic_ordering()?;
         // `parseFence`'s two rules, both `tokError` so both anchor at the
@@ -14959,7 +15046,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_cmpxchg(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let weak = self.eat_keyword(Keyword::Weak)?;
@@ -14999,8 +15086,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Err(self.message_at(new_loc, "cmpxchg operand must be a first class value"));
         }
         let align = match align {
-            Some(value) => llvmkit_ir::align::MaybeAlign::from(value),
-            None => llvmkit_ir::align::MaybeAlign::NONE,
+            Some(value) => llvmkit_ir::support::alignment::MaybeAlign::from(value),
+            None => llvmkit_ir::support::alignment::MaybeAlign::NONE,
         };
         let mut config =
             llvmkit_ir::instr_types::AtomicCmpXchgConfig::new(success_ord, failure_ord, sync_scope)
@@ -15025,7 +15112,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_atomicrmw(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let volatile = self.eat_keyword(Keyword::Volatile)?;
@@ -15096,8 +15183,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             ));
         }
         let align = match align {
-            Some(value) => llvmkit_ir::align::MaybeAlign::from(value),
-            None => llvmkit_ir::align::MaybeAlign::NONE,
+            Some(value) => llvmkit_ir::support::alignment::MaybeAlign::from(value),
+            None => llvmkit_ir::support::alignment::MaybeAlign::NONE,
         };
         let mut config =
             llvmkit_ir::instr_types::AtomicRmwConfig::new(ordering, sync_scope).align(align);
@@ -15165,7 +15252,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_landingpad(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let result_ty = self.parse_type(false)?;
@@ -15229,7 +15316,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_cleanuppad(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         self.expect_keyword(Keyword::Within, "'within' after cleanuppad")?;
@@ -15254,7 +15341,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_catchpad(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: &ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         self.expect_keyword(Keyword::Within, "'within' after catchpad")?;
@@ -15277,7 +15364,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_resume(
         &mut self,
         state: &PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         let ty = self.parse_type(false)?;
         let v = self.parse_value(state, ty)?;
@@ -15292,7 +15379,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_cleanupret(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.expect_keyword(Keyword::From, "'from' after cleanupret")?;
         // `parseValue(Type::getTokenTy(Context), CleanupPad, PFS)` — the pad
@@ -15325,7 +15412,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_catchret(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.expect_keyword(Keyword::From, "'from' after catchret")?;
         // `parseValue(Type::getTokenTy(Context), CatchPad, PFS)` — implied type.
@@ -15347,7 +15434,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_catchswitch(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         self.bump()?; // eat `catchswitch`
@@ -15400,7 +15487,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_invoke(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
         // The dispatch has already eaten the `invoke` keyword, as
@@ -15524,7 +15611,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_callbr(
         &mut self,
         state: &mut PerFunctionState<'ctx, B>,
-        b: ParsedBlockBuilder<'ctx, 'ctx, B>,
+        b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
         self.bump()?; // eat `callbr`
@@ -16635,7 +16722,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
                 .map(|(_, span)| *span)
                 .unwrap_or_else(Span::default);
             return Err(ParseError::Expected {
-                expected: e.message.into(),
+                expected: e.violation.to_string().into(),
                 loc,
             });
         }
@@ -16768,7 +16855,7 @@ enum FpBinOp {
 /// emitting one block's instructions. The terminator-emitting calls
 /// (`ret` / `br` / etc.) take this by value, so the parser
 /// stores it inside an `Option<Self>` for the duration of the block.
-type ParsedBlockBuilder<'m, 'ctx, B> = IrBuilder<'m, 'ctx, B, NoFolder, Positioned, Dyn>;
+type ParsedBlockBuilder<'m, 'ctx, B> = IrBuilder<'m, 'ctx, B, NoFolder, PositionedAtEnd, Dyn>;
 
 fn live_builder_error(loc: Span) -> ParseError {
     ParseError::Expected {
@@ -16778,16 +16865,16 @@ fn live_builder_error(loc: Span) -> ParseError {
 }
 
 fn take_live_builder<'m, 'ctx, B: ModuleBrand + 'ctx>(
-    builder: &mut Option<ParsedBlockBuilder<'ctx, 'ctx, B>>,
+    builder: &mut Option<ParsedBlockBuilder<'m, 'ctx, B>>,
     loc: Span,
-) -> ParseResult<ParsedBlockBuilder<'ctx, 'ctx, B>> {
+) -> ParseResult<ParsedBlockBuilder<'m, 'ctx, B>> {
     builder.take().ok_or_else(|| live_builder_error(loc))
 }
 
 fn borrow_live_builder<'b, 'm, 'ctx, B: ModuleBrand + 'ctx>(
-    builder: &'b Option<ParsedBlockBuilder<'ctx, 'ctx, B>>,
+    builder: &'b Option<ParsedBlockBuilder<'m, 'ctx, B>>,
     loc: Span,
-) -> ParseResult<&'b ParsedBlockBuilder<'ctx, 'ctx, B>> {
+) -> ParseResult<&'b ParsedBlockBuilder<'m, 'ctx, B>> {
     builder.as_ref().ok_or_else(|| live_builder_error(loc))
 }
 
@@ -17070,8 +17157,8 @@ mod tests {
     use llvmkit_ir::{Module, module_new};
 
     fn parse(src: &str) -> ParseResult<()> {
-        let m = Module::dynamic("parse_test");
-        let p = Parser::new(src.as_bytes(), &m)?;
+        let mut m = Module::dynamic("parse_test");
+        let p = Parser::new(src.as_bytes(), m.layout_token())?;
         let _ = p.parse_module()?;
         Ok(())
     }
@@ -17081,8 +17168,8 @@ mod tests {
     #[test]
     fn parses_target_datalayout() {
         let src = "target datalayout = \"e-m:e-i64:64\"\n";
-        let m = module_new!("dl").expect("fresh module");
-        Parser::new(src.as_bytes(), &m)
+        let mut m = module_new!("dl").expect("fresh module");
+        Parser::new(src.as_bytes(), m.layout_token())
             .unwrap()
             .parse_module()
             .unwrap();
@@ -17094,8 +17181,8 @@ mod tests {
     #[test]
     fn parses_target_triple() {
         let src = "target triple = \"x86_64-pc-linux-gnu\"\n";
-        let m = module_new!("triple").expect("fresh module");
-        Parser::new(src.as_bytes(), &m)
+        let mut m = module_new!("triple").expect("fresh module");
+        Parser::new(src.as_bytes(), m.layout_token())
             .unwrap()
             .parse_module()
             .unwrap();
@@ -17106,8 +17193,8 @@ mod tests {
     #[test]
     fn parses_module_asm() {
         let src = "module asm \"hello\"\nmodule asm \"world\"\n";
-        let m = module_new!("masm").expect("fresh module");
-        Parser::new(src.as_bytes(), &m)
+        let mut m = module_new!("masm").expect("fresh module");
+        Parser::new(src.as_bytes(), m.layout_token())
             .unwrap()
             .parse_module()
             .unwrap();

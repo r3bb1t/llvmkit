@@ -9,7 +9,7 @@ error[E0308]: mismatched types
   = note: expected struct `PassName<FunctionPassScope>`
           found reference `&'static str`
 note: tuple variant defined here
- --> src/pass_pipeline.rs
+ --> src/passes/pass_pipeline.rs
   |
   |     Pass(PassName<FunctionPassScope>),
   |     ^^^^

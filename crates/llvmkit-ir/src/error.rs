@@ -17,9 +17,14 @@
 #![deny(missing_docs)]
 
 use core::fmt;
+use std::io::ErrorKind;
 
 use crate::addr_space::AddressSpace;
-use crate::instr_types::{CastOpcode, OperandBundleTag};
+use crate::analysis::memory_ssa::MemorySsaViolation;
+use crate::constant::ConstantExprOpcode;
+use crate::instr_types::{CastOpcode, Opcode, OperandBundleTag};
+use crate::passes::pass_pipeline::PipelineNestingBound;
+use crate::passes::pipeline_diagnostic::{PassLayer, PipelineEntryKind, UnmodeledPassManager};
 
 /// Whether a failure indicates a bug in llvmkit.
 ///
@@ -414,6 +419,9 @@ pub enum VerifierRule {
     /// Conditional `br` was given a non-`i1` condition operand.
     /// Mirrors `Verifier::visitBranchInst`.
     BranchConditionNotI1,
+    /// A function's entry block has a predecessor.
+    /// Mirrors `Verifier::visitFunction`.
+    EntryBlockHasPredecessors,
     /// A basic block has no terminator at all.
     /// Mirrors `Verifier::visitBasicBlock`.
     MissingTerminator,
@@ -864,6 +872,7 @@ impl fmt::Display for VerifierRule {
             }
             Self::ReturnTypeMismatch => "return value does not match function result type",
             Self::BranchConditionNotI1 => "conditional branch condition is not i1",
+            Self::EntryBlockHasPredecessors => "entry block has predecessors",
             Self::MissingTerminator => "basic block has no terminator",
             Self::MisplacedTerminator => "terminator is not the last instruction in its block",
             Self::PhiNotAtTop => "PHI nodes not grouped at top of block",
@@ -1265,17 +1274,15 @@ impl DataLayoutError {
 /// bill: a 56-variant return type obliged the parser's brand mapper to write
 /// an arm for 54 unreachable variants, and it filled that arm by stuffing a
 /// stringified error into an I/O error with `ErrorKind::Other`. Narrower
-/// errors ([`BrandError`], [`DataLayoutError`]) and an exhaustive `IrError`
+/// errors ([`BrandError`], [`DataLayoutError`], [`ConstantError`],
+/// [`BuilderError`]) and an exhaustive `IrError`
 /// are two halves of removing that pressure.
 ///
 /// `Hash` alongside `Eq` so an error can be de-duplicated: a verifier or a
 /// pass driver that collects failures across a whole module wants a
 /// `HashSet<IrError>`, not a `Vec` it has to scan.
 /// Every payload is `Hash + Eq + Clone` -- scalars, owned strings, and the
-/// crate's own label and nested-error types (`TypeKindLabel`, `RenderedType`,
-/// `VerifierRule`, `VerifierSubject`, `OperandBundleTag`, `BrandError`,
-/// `DataLayoutError`) -- so
-/// the derive is total. That bound, not a list of types, is what a new
+/// crate's own label and nested-error types -- so the derive is total. That bound, not a list of types, is what a new
 /// payload has to satisfy; `crates/llvmkit-ir/tests/ir_error_bounds.rs`
 /// checks it. The sibling
 /// `llvmkit_asmparser::ParseError` already carried `Hash` for the same reason.
@@ -1826,12 +1833,91 @@ pub enum IrError {
         /// The pass or pipeline name containing invalid syntax.
         name: String,
     },
-    /// A textual pass pipeline has invalid delimiter nesting.
-    #[error("invalid pass pipeline '{pipeline}'")]
+    /// A textual pass pipeline has invalid delimiter nesting. Upstream's
+    /// "invalid pipeline" (`PassBuilder::parsePassPipeline`).
+    #[error("invalid pipeline '{pipeline}'")]
     InvalidPassPipeline {
         /// The pipeline string with invalid delimiter nesting.
         pipeline: String,
     },
+    /// A textual pipeline names a pass the registry has no entry for at the
+    /// layer it is resolved at. Upstream's "unknown module pass" / "unknown
+    /// function pass" (`PassBuilder::parseModulePass`, `parseFunctionPass`).
+    #[error("unknown {layer} pass '{name}'")]
+    UnknownPass {
+        /// The layer the name was resolved at.
+        layer: PassLayer,
+        /// The unknown name.
+        name: String,
+    },
+    /// A function pipeline's first name is not a function-layer name.
+    /// Upstream's "unknown function pass '…' in pipeline '…'"
+    /// (`PassBuilder::parsePassPipeline(FunctionPassManager &, StringRef)`).
+    #[error("unknown function pass '{name}' in pipeline '{pipeline}'")]
+    UnknownFunctionPassInPipeline {
+        /// The pipeline's first name.
+        name: String,
+        /// The whole pipeline text.
+        pipeline: String,
+    },
+    /// A module pipeline's first name belongs to no layer. Upstream's
+    /// "unknown pass name" / "unknown pipeline name"
+    /// (`PassBuilder::parsePassPipeline(ModulePassManager &, StringRef)`).
+    #[error("unknown {kind} name '{name}'")]
+    UnknownPipelineEntry {
+        /// Whether the name carried an inner pipeline.
+        kind: PipelineEntryKind,
+        /// The pipeline's first name.
+        name: String,
+    },
+    /// A pass that is not a pass manager was given an inner pipeline.
+    /// Upstream's "invalid use of '…' pass as … pipeline".
+    #[error("invalid use of '{name}' pass as {layer} pipeline")]
+    PassUsedAsPipeline {
+        /// The layer the name was resolved at.
+        layer: PassLayer,
+        /// The pass name.
+        name: String,
+    },
+    /// `function<no-rerun>(…)` in a module pipeline. Upstream's message,
+    /// from `PassBuilder::parseModulePass`.
+    #[error("cannot have a no-rerun module to function adaptor")]
+    NoRerunFunctionAdaptor,
+    /// A pass pipeline nests past one of llvmkit's nesting bounds: text or a
+    /// parsed element past [`crate::MAX_PASS_PIPELINE_NESTING`] parentheses,
+    /// or a composed `Dyn` pipeline past
+    /// [`crate::MAX_COMPOSED_PASS_PIPELINE_NESTING`] levels. Upstream has no
+    /// bound: its recursive parse, run and teardown exhaust the stack first.
+    #[error("pass pipeline nests {bound}")]
+    PassPipelineTooDeep {
+        /// The bound it passed.
+        bound: PipelineNestingBound,
+    },
+    /// A textual pipeline names a pass manager upstream accepts and llvmkit
+    /// does not model (no CGSCC, loop or machine-function layer).
+    #[error("pass manager '{manager}' is not modeled")]
+    UnmodeledPassManager {
+        /// The pass manager named.
+        manager: UnmodeledPassManager,
+    },
+    /// A typed handler must be run through a pass driver.
+    #[error("typed handler requires the pass driver")]
+    PassRequiresManagedExecution,
+    /// The module's cache generation counter has no successor.
+    #[error("module verification generation is exhausted")]
+    VerificationGenerationExhausted,
+    /// Synthetic debug information exhausted its LLVM-sized numbering.
+    #[error("synthetic debug information numbering is exhausted")]
+    DebugifyCounterExhausted,
+    /// The skip message from debugify could not be written.
+    #[error("could not write the debugify diagnostic: {kind}")]
+    DebugifyOutput {
+        /// The I/O failure reported by the host.
+        kind: ErrorKind,
+    },
+    /// A callback attachment does not encode a 64-bit callee operand index.
+    #[error("invalid callback callee metadata")]
+    InvalidCallbackCalleeMetadata,
     /// An analysis result was requested before its analysis pass was registered.
     #[error("analysis {name} is not registered")]
     AnalysisNotRegistered {
@@ -1843,6 +1929,30 @@ pub enum IrError {
     #[error("analysis {name} is not cached")]
     AnalysisNotCached {
         /// Type name of the analysis whose cached result is absent.
+        name: &'static str,
+    },
+    /// Writing an alias evaluation report failed.
+    #[error("could not write the alias analysis evaluator report: {kind}")]
+    AliasEvaluationOutput {
+        /// The I/O failure reported by the host.
+        kind: ErrorKind,
+    },
+    /// Writing MemorySSA annotations failed.
+    #[error("could not write the MemorySSA report: {kind}")]
+    MemorySsaOutput {
+        /// The I/O failure reported by the host.
+        kind: ErrorKind,
+    },
+    /// A MemorySSA graph disagrees with verified IR.
+    #[error(transparent)]
+    MemorySsaVerification(#[from] MemorySsaViolation),
+    /// While invalidating, a result's `invalidate` hook asked, directly or
+    /// through the results it asked in turn, whether its own analysis's
+    /// result is invalidated: a dependency cycle. Upstream asserts on it
+    /// (`Invalidator::invalidateImpl`, "likely indicates a dependency cycle").
+    #[error("analysis {name} depends on itself while it is invalidated")]
+    AnalysisInvalidationCycle {
+        /// Type name of the analysis asked for while its own hook ran.
         name: &'static str,
     },
     /// An analysis manager ran analysis `name`, inserted the result into its
@@ -1959,9 +2069,30 @@ pub enum IrError {
     /// builders, [`GlobalVariable::set_initializer`](crate::GlobalVariable::set_initializer),
     /// [`GlobalAlias::set_aliasee`](crate::GlobalAlias::set_aliasee),
     /// [`GlobalIfunc::set_resolver`](crate::GlobalIfunc::set_resolver) and
-    /// [`Module::metadata_constant`](crate::Module::metadata_constant).
+    /// [`Module::metadata_constant`](crate::Module::metadata_constant). And
+    /// for a block of another module by every builder-positioning entry —
+    /// [`IrBuilder::at_end`](crate::IrBuilder::at_end),
+    /// [`BasicBlock::builder`](crate::BasicBlock::builder),
+    /// [`IrBuilder::try_position_at_end`](crate::IrBuilder::try_position_at_end),
+    /// [`IrBuilder::position_at_end_dyn`](crate::IrBuilder::position_at_end_dyn)
+    /// and [`IrBuilder::restore_insert_point`](crate::IrBuilder::restore_insert_point).
+    /// A layout edit raises it for a second handle (a `dest` block, an
+    /// anchor) of another module than the edited one; a token of another
+    /// module is [`Self::ForeignLayoutToken`].
     #[error("value belongs to a different Module")]
     ForeignValueId,
+
+    /// A layout edit was handed a [`LayoutToken`](crate::LayoutToken) that is
+    /// not the token of the edited handle's module. Raised by the ten edits
+    /// that take one — `Instruction::erase_from_parent`,
+    /// `detach_from_parent`, `move_before`, `move_after`, `insert_before`,
+    /// `insert_after`, `append_to`, and `BasicBlock::split_at`,
+    /// `split_before`, `splice_into` — before any other check, so it names
+    /// the token argument and no handle. Two modules of one shared brand
+    /// (every `Module::dynamic` is `DynBrand`) have tokens of one type, so
+    /// only the module tag tells them apart (D7).
+    #[error("layout token belongs to another module")]
+    ForeignLayoutToken,
 
     /// An instruction that is in no block was handed to an API that needs the
     /// block it sits in — the anchor of
@@ -2131,19 +2262,9 @@ pub enum IrError {
         pred_block: String,
     },
 
-    /// A phi failed the shared per-phi coherence check (`check_phi_incoming`)
-    /// during pass-side insertion
-    /// ([`FnReshape::insert_phi`](crate::FnReshape::insert_phi)):
-    /// its incoming set is incomplete, names a non-predecessor, over-counts a
-    /// predecessor, carries a differing-value duplicate, or has a
-    /// type-mismatched incoming. The rendered `message` is produced by the same
-    /// renderer the `.ll` parser uses for its coherence diagnostics, so the two
-    /// cannot drift.
-    #[error("{message}")]
-    PhiCoherence {
-        /// Rendered coherence-failure description.
-        message: String,
-    },
+    /// A phi's operands are inconsistent with its result type or CFG edges.
+    #[error(transparent)]
+    PhiCoherence(#[from] PhiCoherenceViolation),
 
     /// A brand claim was refused — see [`BrandError`] for the two outcomes.
     ///
@@ -2185,6 +2306,41 @@ pub enum IrError {
     /// an operation with one.
     #[error(transparent)]
     DataLayout(#[from] DataLayoutError),
+    /// A constant that cannot be built as asked; see [`ConstantError`].
+    #[error(transparent)]
+    Constant(#[from] ConstantError),
+    /// An instruction the builder cannot create or position as asked; see
+    /// [`BuilderError`].
+    #[error(transparent)]
+    Builder(#[from] BuilderError),
+    /// A basic-block operation refused for where its block or instruction is;
+    /// see [`BlockError`].
+    #[error(transparent)]
+    Block(#[from] BlockError),
+    /// A CFG edit the edited terminator cannot take; see [`CfgEditError`].
+    #[error(transparent)]
+    CfgEdit(#[from] CfgEditError),
+    /// An atomic CFG plan failed validation.
+    #[error(transparent)]
+    CfgPlan(#[from] crate::CfgPlanError),
+    /// A phi batch declaration cannot be resolved.
+    #[error(transparent)]
+    PhiBatch(#[from] PhiInsertionError),
+    /// A request to change a PHI incoming value did not match the live PHI.
+    #[error(transparent)]
+    PhiEdit(#[from] PhiEditError),
+    /// An operand occurrence could not be replaced through a body editor.
+    #[error(transparent)]
+    OperandEdit(#[from] OperandEditError),
+    /// An SSA definition could not be registered for repair.
+    #[error(transparent)]
+    SsaRepair(#[from] crate::SsaRepairError),
+    /// An instruction cannot be cloned at the requested position.
+    #[error(transparent)]
+    InstructionClone(#[from] InstructionCloneError),
+    /// A clone of a same-function region failed validation.
+    #[error(transparent)]
+    RegionClone(#[from] crate::RegionCloneError),
 }
 
 impl IrError {
@@ -2217,6 +2373,7 @@ impl IrError {
             // caller-reachable site. Each variant's rustdoc states why no
             // caller input reaches it.
             Self::AnalysisResultMissingAfterCaching { .. }
+            | Self::MemorySsaVerification(_)
             | Self::AliaseeTypeChangedBeforeBuild
             | Self::IfuncResolverTypeChangedBeforeBuild => Blame::LlvmkitInvariant,
 
@@ -2276,7 +2433,14 @@ impl IrError {
             | Self::InvalidDiscriminant { .. }
             | Self::InvalidOptimizationLevel { .. }
             | Self::InvalidPassPipelineName { .. }
-            | Self::InvalidPassPipeline { .. } => Blame::UsageError,
+            | Self::InvalidPassPipeline { .. }
+            | Self::UnknownPass { .. }
+            | Self::UnknownFunctionPassInPipeline { .. }
+            | Self::UnknownPipelineEntry { .. }
+            | Self::PassUsedAsPipeline { .. }
+            | Self::NoRerunFunctionAdaptor
+            | Self::PassPipelineTooDeep { .. }
+            | Self::UnmodeledPassManager { .. } => Blame::UsageError,
 
             // The broad LangRef-rule family, classified as one class: its sites
             // reject a caller's argument or report a host bound. The two
@@ -2293,18 +2457,26 @@ impl IrError {
             // Analysis-manager contracts the caller broke: an unregistered
             // analysis, an invalidator asking about a dependency it never
             // cached, or a `Requires` list's `collect` run without its
-            // `prefetch`. The manager's own read-back straight after caching
-            // is `AnalysisResultMissingAfterCaching`, above.
-            Self::AnalysisNotRegistered { .. } | Self::AnalysisNotCached { .. } => {
-                Blame::UsageError
-            }
+            // `prefetch`, or invalidation hooks that ask for each other in a
+            // cycle. The manager's own read-back straight after caching is
+            // `AnalysisResultMissingAfterCaching`, above.
+            Self::PassRequiresManagedExecution
+            | Self::VerificationGenerationExhausted
+            | Self::DebugifyCounterExhausted
+            | Self::DebugifyOutput { .. }
+            | Self::AliasEvaluationOutput { .. }
+            | Self::MemorySsaOutput { .. }
+            | Self::AnalysisNotRegistered { .. }
+            | Self::AnalysisNotCached { .. }
+            | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,
 
             // IR the caller built, parsed, or asked a pass to insert breaks a
             // LangRef rule.
             Self::VerifierFailure { .. }
+            | Self::InvalidCallbackCalleeMetadata
             | Self::AmbiguousPhiIncoming { .. }
             | Self::PhiIncomingNotDominating { .. }
-            | Self::PhiCoherence { .. } => Blame::UsageError,
+            | Self::PhiCoherence(_) => Blame::UsageError,
 
             // The on-the-fly SSA layer's runtime laws, broken by the caller's
             // sequencing or by mixing handles between builders.
@@ -2323,9 +2495,10 @@ impl IrError {
             // put in one, handed to an API that needs that block.
             Self::InstructionHasNoParent => Blame::UsageError,
 
-            // A handle or id the caller minted in one module and handed to
-            // another.
+            // A handle, id or layout token the caller took from one module
+            // and handed to an entry working in another.
             Self::ForeignValueId
+            | Self::ForeignLayoutToken
             | Self::ForeignType
             | Self::ForeignMetadataId
             | Self::ForeignNamedMetadataId
@@ -2333,9 +2506,748 @@ impl IrError {
 
             Self::Brand(error) => error.blame(),
             Self::DataLayout(error) => error.blame(),
+            // Every constant refusal rejects operands the caller (or the
+            // text it parsed) supplied.
+            Self::Constant(_) => Blame::UsageError,
+            // Every builder refusal rejects operands or a position the caller
+            // supplied.
+            Self::Builder(_) => Blame::UsageError,
+            Self::Block(error) => error.blame(),
+            Self::CfgEdit(error) => error.blame(),
+            Self::CfgPlan(_)
+            | Self::PhiBatch(_)
+            | Self::PhiEdit(_)
+            | Self::OperandEdit(_)
+            | Self::SsaRepair(_)
+            | Self::InstructionClone(_)
+            | Self::RegionClone(_) => Blame::UsageError,
         }
     }
 }
 
+/// A phi's incoming edge list violates a CFG or type constraint.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PhiCoherenceViolation {
+    /// An inline assembly value may only be used as a call target.
+    #[error("Cannot take the address of an inline asm!")]
+    InlineAssemblyOperand,
+    /// The number of incoming entries does not match the predecessor edge count.
+    #[error("phi has {entries} incoming entries but block has {predecessors} predecessors")]
+    CountMismatch {
+        /// Number of incoming entries.
+        entries: usize,
+        /// Number of predecessor edges, including duplicates.
+        predecessors: usize,
+    },
+    /// An incoming block is not a predecessor of the phi.
+    #[error("phi incoming block %{block} is not a predecessor")]
+    NotAPredecessor {
+        /// Printed predecessor label.
+        block: String,
+    },
+    /// An incoming block occurs more often than its number of edges.
+    #[error("phi has too many incoming entries from block %{block}")]
+    TooManyFromBlock {
+        /// Printed predecessor label.
+        block: String,
+    },
+    /// Multiple edges from one predecessor disagree on the incoming value.
+    #[error("phi has multiple entries for block %{block} with different values")]
+    AmbiguousValues {
+        /// Printed predecessor label.
+        block: String,
+    },
+    /// An incoming value's type does not match the phi result.
+    #[error("phi expects {expected} but incoming from %{block} is {found}")]
+    IncomingTypeMismatch {
+        /// Printed predecessor label.
+        block: String,
+        /// Phi result type.
+        expected: RenderedType,
+        /// Incoming operand type.
+        found: RenderedType,
+    },
+}
+
+/// Failure to resolve a declaration in a batch of new phis.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PhiInsertionError {
+    /// An incoming refers to a declaration outside the batch.
+    #[error("phi batch reference {index} is outside the batch of {count} phis")]
+    UnknownReference {
+        /// Zero-based index of the referenced declaration.
+        index: usize,
+        /// Number of declarations supplied.
+        count: usize,
+    },
+    /// A phi cannot have the requested result type.
+    #[error("invalid phi result type {result_type}")]
+    InvalidResultType {
+        /// The type requested by the caller.
+        result_type: RenderedType,
+    },
+}
+
 /// Crate-wide `Result` alias.
 pub type IrResult<T> = core::result::Result<T, IrError>;
+
+/// Failure to identify the incoming value to change on a PHI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PhiEditError {
+    /// The named block contributes no incoming edge to the PHI.
+    #[error("the block is not an incoming predecessor of the phi")]
+    MissingPredecessor,
+    /// The incoming has changed since the caller observed it.
+    #[error("the phi incoming no longer references the expected value")]
+    StaleIncomingValue,
+}
+
+/// A checked replacement for one instruction operand was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum OperandEditError {
+    /// The observed operand no longer occupies the index for this user.
+    #[error("the observed instruction operand changed")]
+    StaleUse,
+    /// The requested opcode requires a more specific editor.
+    #[error("operand replacement for {opcode:?} requires an opcode-specific editor")]
+    UnsupportedOpcode {
+        /// Opcode of the user.
+        opcode: Opcode,
+    },
+    /// The replacement is unavailable at the use.
+    #[error("replacement does not dominate the instruction operand use")]
+    NotDominating,
+    /// A store would use a swifterror value without that value as its address.
+    #[error("a swifterror value used by a store must be its address operand")]
+    SwiftErrorStoreOperand,
+}
+
+/// A checked instruction clone was refused before insertion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum InstructionCloneError {
+    /// The instruction is outside the supported computation opcodes.
+    #[error("cloning {opcode:?} requires an opcode-specific editor")]
+    UnsupportedOpcode {
+        /// Opcode of the source instruction.
+        opcode: Opcode,
+    },
+    /// The anchor's PHI, EH pad or musttail placement forbids the insertion.
+    #[error("an ordinary instruction cannot be inserted at this anchor")]
+    InvalidAnchor,
+    /// The clone needs a metadata policy other than copying the debug location.
+    #[error("source instruction has attachments that require metadata remapping")]
+    MetadataRequiresRemapping,
+    /// A cloned operand is unavailable at the requested position.
+    #[error("operand {index} does not dominate the clone position")]
+    OperandNotDominating {
+        /// Operand occurrence in llvmkit's `User` order.
+        index: u32,
+    },
+}
+
+/// A constant that cannot be built as asked: refused where upstream's
+/// constant constructors (`ConstantInt::get`, `ConstantExpr::get*`,
+/// `BlockAddress::get`, `ConstantPtrAuth::get`, ...) assert, or where
+/// `LLParser::parseValID` reports the same condition. Each variant's
+/// `Display` is the text the condition was reported with, upstream's own
+/// where `LLParser` spells one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ConstantError {
+    /// A typed integer handle asked of a constant of integer type that is
+    /// not a `ConstantInt` (a constant expression, `poison`, ...).
+    #[error("constant is not an integer constant")]
+    NotAnIntegerConstant,
+    /// A typed floating-point handle asked of a constant of floating-point
+    /// type that is not a `ConstantFP`.
+    #[error("constant is not a floating-point constant")]
+    NotAFloatingPointConstant,
+    /// A scalable vector constant built from lanes that are not all the same
+    /// constant: `ConstantVector::getSplat` is the only way upstream builds
+    /// one.
+    #[error(
+        "a scalable vector constant must be a splat: every lane the same constant, as \
+         `ConstantVector::getSplat` builds it"
+    )]
+    ScalableVectorNotSplat,
+    /// `blockaddress(@f, %bb)` with `%bb` not a block of `@f`.
+    #[error("blockaddress block must belong to function")]
+    BlockAddressOfForeignBlock,
+    /// `dso_local_equivalent` of a value that is not a function, an alias to
+    /// a function, or an ifunc.
+    #[error("dso_local_equivalent expects a function, alias to function, or ifunc")]
+    DsoLocalEquivalentTarget,
+    /// `no_cfi` of a value that is not a global value.
+    #[error("no_cfi expects a global value")]
+    NoCfiTarget,
+    /// A `ptrauth` operand that breaks its rule (`LLParser::parseValID`'s
+    /// `kw_ptrauth` arm).
+    #[error(transparent)]
+    PtrAuth(#[from] PtrAuthRequirement),
+    /// `zeroinitializer` / `none` of a target extension type without the
+    /// `HasZeroInit` property.
+    #[error("invalid type for null constant")]
+    NullOfTypeWithoutZeroInit,
+    /// A forward-reference placeholder of a type that is not first-class.
+    #[error("forward-reference placeholder must have first-class type")]
+    ForwardReferenceNotFirstClass,
+    /// A value used inside a constant replaced by a value that is not a
+    /// constant: a constant's operands are constants.
+    #[error("a value embedded in a constant can only be replaced by a constant")]
+    NonConstantReplacement,
+    /// A constant expression whose operands, flags or shape do not fit its
+    /// opcode.
+    #[error(transparent)]
+    Expression(#[from] ConstantExprError),
+}
+
+impl From<ConstantExprError> for IrError {
+    fn from(error: ConstantExprError) -> Self {
+        Self::Constant(ConstantError::Expression(error))
+    }
+}
+
+impl From<GepConstantError> for IrError {
+    fn from(error: GepConstantError) -> Self {
+        Self::Constant(ConstantError::Expression(ConstantExprError::GetElementPtr(
+            error,
+        )))
+    }
+}
+
+impl From<PtrAuthRequirement> for IrError {
+    fn from(error: PtrAuthRequirement) -> Self {
+        Self::Constant(ConstantError::PtrAuth(error))
+    }
+}
+
+/// The rule a `ptrauth` constant's operand broke, each with
+/// `LLParser::parseValID`'s message for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PtrAuthRequirement {
+    /// The signed value is not a pointer.
+    #[error("constant ptrauth base pointer must be a pointer")]
+    BasePointer,
+    /// The key is not an `i32` constant.
+    #[error("constant ptrauth key must be i32 constant")]
+    Key,
+    /// The integer discriminator is not an `i64` constant.
+    #[error("constant ptrauth integer discriminator must be i64 constant")]
+    IntegerDiscriminator,
+    /// The address discriminator is not a pointer.
+    #[error("constant ptrauth address discriminator must be a pointer")]
+    AddressDiscriminator,
+    /// The deactivation symbol is not a pointer.
+    #[error("constant ptrauth deactivation symbol must be a pointer")]
+    DeactivationSymbolType,
+    /// The deactivation symbol is neither a global value nor `null`.
+    #[error("constant ptrauth deactivation symbol must be a global value or null")]
+    DeactivationSymbolValue,
+}
+
+/// Why a constant expression was refused: the asserts of upstream's
+/// `ConstantExpr::get*` constructors (`CastInst::castIsValid`,
+/// `ExtractElementInst::isValidOperands`, `ShuffleVectorInst::isValidOperands`,
+/// ...), and the checks `LLParser::parseValID` makes before calling them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ConstantExprError {
+    /// The expression was given the wrong number of operands for its opcode.
+    #[error(
+        "{} constant expression expects {}",
+        opcode.keyword(),
+        opcode.expected_operands()
+    )]
+    OperandCount {
+        /// The expression's opcode.
+        opcode: ConstantExprOpcode,
+    },
+    /// The operands' or result's types do not fit the opcode: a cast
+    /// `castIsValid` refuses, a non-vector `extractelement` /
+    /// `insertelement` / `shufflevector` operand, mismatched element types,
+    /// a binary operator over non-integer operands.
+    #[error("invalid {} constant expression", opcode.keyword())]
+    InvalidOperands {
+        /// The expression's opcode.
+        opcode: ConstantExprOpcode,
+    },
+    /// Flags that do not belong to the opcode (`nuw` on `xor`, GEP flags on
+    /// a cast, ...).
+    #[error("invalid constant expression flags")]
+    FlagsForOpcode,
+    /// A GEP `inrange(start, end)` whose range is empty
+    /// (`LLParser::parseValID`'s wording).
+    #[error("expected end to be larger than start")]
+    EmptyInRange,
+    /// A `ptrtoaddr` whose result is not the width of its pointer's address
+    /// (`Verifier::visitPtrToAddrInst`'s wording).
+    #[error("PtrToAddr result must be address width")]
+    PtrToAddrResultWidth,
+    /// A `getelementptr` that does not fit its source type, base or
+    /// indices.
+    #[error(transparent)]
+    GetElementPtr(#[from] GepConstantError),
+}
+
+/// Why a `getelementptr` constant expression was refused. Each condition is
+/// its own variant; several share upstream's one message for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum GepConstantError {
+    /// No source element type was given.
+    #[error("getelementptr constant expression missing source type")]
+    MissingSourceType,
+    /// The source element type is, or contains, a scalable vector
+    /// (`ConstantExpr::isSupportedGetElementPtr`).
+    #[error("invalid base element for constant getelementptr")]
+    ScalableSourceElement,
+    /// The base or the result is not a pointer or pointer vector, the source
+    /// type is unsized while indices are given, or an index is not an
+    /// integer or integer vector.
+    #[error("invalid getelementptr constant expression")]
+    OperandTypes,
+    /// The result's address space differs from the base's.
+    #[error("invalid getelementptr constant expression")]
+    AddressSpaceMismatch,
+    /// An index vector's lane count differs from the pointer vector's, or the
+    /// result's from the expression's.
+    #[error("invalid getelementptr constant expression")]
+    VectorWidthMismatch,
+    /// The `inrange` bounds are not the width of the base's index type.
+    #[error("invalid getelementptr inrange bit width")]
+    InRangeBitWidth,
+    /// An index does not select an element of the type it steps into: a
+    /// struct index that is not a constant in range, an opaque struct, or a
+    /// step into a type that has no elements (`LLParser::parseValID`'s
+    /// "invalid getelementptr indices").
+    #[error("invalid getelementptr indices")]
+    InvalidIndices,
+}
+
+/// An instruction the IR builder cannot create or position as asked: where
+/// upstream's `IRBuilder` and instruction constructors assert, or where
+/// `Verifier` would refuse what they built. Each variant's `Display` is the
+/// text the condition was reported with, upstream's own where one exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum BuilderError {
+    /// `position_at_end_dyn` of a block that already ends in a terminator
+    /// (the typed `position_at_end` takes only an `Unterminated` block, so it
+    /// cannot ask this).
+    #[error("cannot position at end of a terminated block")]
+    PositionAfterTerminator,
+    /// `restore_insert_point` at the end of a block that has since been
+    /// terminated.
+    #[error("cannot restore insert point at end of terminated block")]
+    RestoreAfterTerminator,
+    /// An incoming added to a value that is not an instruction.
+    #[error("phi_add_incoming_from_value: target is not an instruction")]
+    PhiTargetNotAnInstruction,
+    /// An incoming added to an instruction that is not a `phi`.
+    #[error("phi_add_incoming_from_value: instruction is not a phi")]
+    PhiTargetNotAPhi,
+    /// A binary operator's or comparison's two operands differ in type.
+    #[error("{} operands must have the same type", operation.label())]
+    OperandTypesDiffer {
+        /// The operation the operands were given to.
+        operation: OperandCheck,
+    },
+    /// A binary operator's or comparison's operand is not of a type the
+    /// operation takes.
+    #[error(
+        "{} operand is neither {}",
+        operation.label(),
+        operation.admitted_types()
+    )]
+    OperandType {
+        /// The operation the operand was given to.
+        operation: OperandCheck,
+    },
+    /// An `fneg` operand that is not a float or float vector.
+    #[error("fneg operand is neither a float nor a float vector")]
+    FnegOperandType,
+    /// A runtime opcode handed to a binary-operator entry of the other
+    /// family, or one that is no binary operator.
+    #[error("opcode is not {} binary operator", family.article_label())]
+    NotABinaryOpcode {
+        /// The family the entry builds.
+        family: ArithmeticFamily,
+    },
+    /// A `select` of `token` values.
+    #[error("select values cannot have token type")]
+    SelectOfToken,
+    /// A vector `select` whose condition's elements are not `i1`.
+    #[error("vector select condition element type must be i1")]
+    VectorSelectConditionNotI1,
+    /// A vector `select` whose selected values do not have the condition's
+    /// lane count.
+    #[error(
+        "vector select requires selected vectors to have the same vector length as select \
+         condition"
+    )]
+    VectorSelectLengthMismatch,
+    /// A scalar `select` whose condition is not `i1`.
+    #[error("select condition must be i1 or <n x i1>")]
+    SelectConditionNotI1,
+    /// Fast-math flags on a `select` whose result is not floating-point.
+    #[error("fast-math flags require a floating-point select result")]
+    SelectFastMathNotFloatingPoint,
+    /// An `extractvalue` / `insertvalue` with no indices.
+    #[error("{} indices must not be empty", instruction.keyword())]
+    EmptyAggregateIndices {
+        /// The instruction that was given no indices.
+        instruction: AggregateInstruction,
+    },
+    /// A `shufflevector` `ShuffleVectorInst::isValidOperands` refuses.
+    #[error("invalid shufflevector operands")]
+    InvalidShuffleVectorOperands,
+    /// Fast-math flags on a call whose return type is not floating-point
+    /// (`LLParser::parseCall`'s wording).
+    #[error(
+        "fast-math-flags specified for call without floating-point scalar or vector return type"
+    )]
+    CallFastMathNotFloatingPoint,
+    /// A `struct_gep` field index that does not fit the `i32` constant it
+    /// is spelled with.
+    #[error("struct field index exceeds i32::MAX")]
+    StructFieldIndexTooWide {
+        /// The index asked for.
+        index: u32,
+    },
+    /// A `ptrtoaddr` whose result is not the width of its pointer's address
+    /// (`Verifier::visitPtrToAddrInst`'s wording).
+    #[error("PtrToAddr result must be address width")]
+    PtrToAddrResultWidth,
+    /// A `ptrtoaddr` whose source is not a pointer or pointer vector
+    /// (`Verifier::visitPtrToAddrInst`'s wording).
+    #[error("PtrToAddr source must be pointer")]
+    PtrToAddrSourceNotPointer,
+    /// A vector splat whose lane count does not fit the platform's `usize`.
+    #[error("vector splat lane count exceeds the platform address range")]
+    SplatLaneCountTooWide,
+    /// A `ret` from a `Dyn`-marker builder positioned in a block that belongs
+    /// to no function: the builder checks a return against its function's
+    /// return type, and an orphan block has none to check against. Upstream's
+    /// `ReturnInst` checks no type; the typed markers carry theirs statically
+    /// and need no parent.
+    #[error("cannot check a `ret` in a block that belongs to no function")]
+    ReturnOutsideFunction,
+    /// `position_past_allocas` of a function with no blocks: a declaration
+    /// has no entry block to position in.
+    #[error("cannot position past the allocas of a function with no blocks")]
+    FunctionWithoutBlocks,
+}
+
+/// The operation an operand-type check in [`BuilderError`] belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperandCheck {
+    /// An integer binary operator (`add`, `and`, `shl`, ...).
+    IntegerBinaryOperator,
+    /// An integer or pointer comparison (`icmp`).
+    IntegerCompare,
+    /// A floating-point binary operator (`fadd`, `frem`, ...).
+    FloatingPointBinaryOperator,
+    /// A floating-point comparison (`fcmp`).
+    FloatingPointCompare,
+}
+
+impl OperandCheck {
+    /// The operation as the diagnostic names it.
+    fn label(self) -> &'static str {
+        match self {
+            Self::IntegerBinaryOperator => "integer binop",
+            Self::IntegerCompare => "icmp",
+            Self::FloatingPointBinaryOperator => "floating-point binop",
+            Self::FloatingPointCompare => "fcmp",
+        }
+    }
+
+    /// The operand types the operation takes, as the diagnostic lists them.
+    fn admitted_types(self) -> &'static str {
+        match self {
+            Self::IntegerBinaryOperator => "an integer nor an integer vector",
+            Self::IntegerCompare => "an integer nor a pointer",
+            Self::FloatingPointBinaryOperator | Self::FloatingPointCompare => {
+                "a float nor a float vector"
+            }
+        }
+    }
+}
+
+/// The two families of binary operator the builder's erased entries take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArithmeticFamily {
+    /// `add` through `xor`.
+    Integer,
+    /// `fadd` through `frem`.
+    FloatingPoint,
+}
+
+impl ArithmeticFamily {
+    /// The family with its indefinite article, as the diagnostic reads.
+    fn article_label(self) -> &'static str {
+        match self {
+            Self::Integer => "an integer",
+            Self::FloatingPoint => "a floating-point",
+        }
+    }
+}
+
+/// The aggregate instructions that take a list of constant indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AggregateInstruction {
+    /// `extractvalue`.
+    ExtractValue,
+    /// `insertvalue`.
+    InsertValue,
+}
+
+impl AggregateInstruction {
+    /// The instruction's `.ll` keyword.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::ExtractValue => "extractvalue",
+            Self::InsertValue => "insertvalue",
+        }
+    }
+}
+
+/// A basic-block operation refused for where its block or instruction is:
+/// upstream's `BasicBlock::splitBasicBlock*` and `Function` block-list
+/// asserts, and llvmkit's insertion-handle rules. Each variant's `Display` is
+/// the text the condition was reported with, upstream's own where one exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum BlockError {
+    /// An instruction used as an insertion anchor is not in the block. A live
+    /// builder holds the layout token, so its anchor cannot move; the anchor
+    /// can leave the block only between a saved
+    /// [`InsertPoint`](crate::InsertPoint) and its restore (erased, moved, or
+    /// split off while no builder lived), or when a caller hands the
+    /// insert-before/after primitives an anchor from another block: the
+    /// caller's mutation, not an llvmkit bug.
+    #[error("instruction anchor is not in this block")]
+    AnchorNotInBlock,
+    /// The instruction a block is split at is not in the block.
+    #[error("split instruction is not in this block")]
+    SplitPointNotInBlock,
+    /// A block that belongs to no function was asked to split.
+    #[error("cannot split an orphan basic block")]
+    SplitOrphanBlock,
+    /// A block named as one of a function's belongs to another function, or
+    /// to none — including a block a function pass names that is not in the
+    /// function the pass runs on.
+    #[error("block does not belong to function")]
+    BlockNotInFunction,
+    /// A block whose parent is the function but which the function's block
+    /// list does not hold: the two are kept together, so this is an llvmkit
+    /// bug, not the caller's.
+    #[error(
+        "block names the function as its parent, but the function's block list does not hold it"
+    )]
+    ParentListMissingBlock,
+    /// A split of a block that has no terminator (upstream's
+    /// `assert(getTerminator() && "Can't use splitBasicBlock on degenerate BB!")`).
+    #[error("Can't use {} on degenerate BB!", split.upstream_name())]
+    DegenerateSplit {
+        /// Which split was asked for.
+        split: BlockSplit,
+    },
+    /// `split_before` at a block whose successor phis have more than one
+    /// incoming from it (`BasicBlock::splitBasicBlockBefore`'s assert).
+    #[error("cannot split on multi incoming phis")]
+    SplitBeforeMultiIncomingPhis,
+    /// An insertion handle asked for a block that already has a terminator.
+    #[error("cannot create insertion handle for terminated block")]
+    InsertionIntoTerminatedBlock,
+}
+
+impl BlockError {
+    /// Who the refusal blames: the caller, for a block or instruction it
+    /// named that breaks the rule, or llvmkit, for a broken invariant.
+    pub fn blame(self) -> Blame {
+        match self {
+            Self::ParentListMissingBlock => Blame::LlvmkitInvariant,
+            Self::AnchorNotInBlock
+            | Self::SplitPointNotInBlock
+            | Self::SplitOrphanBlock
+            | Self::BlockNotInFunction
+            | Self::DegenerateSplit { .. }
+            | Self::SplitBeforeMultiIncomingPhis
+            | Self::InsertionIntoTerminatedBlock => Blame::UsageError,
+        }
+    }
+}
+
+/// The two ways a block is split, by upstream's routine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlockSplit {
+    /// `split_at`: the instructions from the split point on move to the new
+    /// block (`BasicBlock::splitBasicBlock`).
+    At,
+    /// `split_before`: the instructions before the split point move to the
+    /// new block (`BasicBlock::splitBasicBlockBefore`).
+    Before,
+}
+
+impl BlockSplit {
+    /// Upstream's name for the split.
+    fn upstream_name(self) -> &'static str {
+        match self {
+            Self::At => "splitBasicBlock",
+            Self::Before => "splitBasicBlockBefore",
+        }
+    }
+}
+
+/// A CFG edit a pass asked for that the edited terminator cannot take. Each
+/// variant's `Display` is the text the condition was reported with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum CfgEditError {
+    /// The selected branch or switch occurrence does not exist on the terminator.
+    #[error("split_branch_edge: successor occurrence is absent from the terminator")]
+    MissingSuccessorOccurrence,
+    /// Splitting this edge needs loop metadata remapping.
+    #[error("split_branch_edge: the terminator has loop metadata")]
+    SplitEdgeWithLoopMetadata,
+    /// Replacing the terminator would change its outgoing edge multiset.
+    #[error("replace_with_branch: replacement must preserve successor occurrences")]
+    ReplacementChangesSuccessors,
+    /// Terminator metadata must be remapped when the branch shape changes.
+    #[error("replace_with_branch: terminator has metadata that requires remapping")]
+    ReplacementRequiresMetadataRemapping,
+    /// A branch condition must dominate the terminator it replaces.
+    #[error("replace_with_branch: condition does not dominate the terminator")]
+    ReplacementConditionNotDominating,
+    /// Adding an edge to the entry block would give it a predecessor.
+    #[error("redirect: the entry block cannot have predecessors")]
+    EntryBlockTarget,
+    /// `redirect` to a block the source already branches to.
+    #[error("redirect: `from` already reaches `new_to`")]
+    AlreadyReaches,
+    /// `redirect_indirect` past the end of a `callbr`'s indirect
+    /// destinations.
+    #[error(
+        "redirect_indirect: `callbr` indirect destination index {index} out of range for \
+         {count} indirect destinations"
+    )]
+    IndirectDestinationOutOfRange {
+        /// The index asked for.
+        index: usize,
+        /// How many indirect destinations the `callbr` has.
+        count: usize,
+    },
+    /// An edit of a block that has no last instruction. A pass runs on a
+    /// verified module, can name only a block of its own function (any other
+    /// is refused as [`BlockError::BlockNotInFunction`] first), can erase only
+    /// a `NonTerminator`, and can restore a builder only before an anchor or
+    /// at the end of an unterminated block — of which a verified function has
+    /// none. So this is an llvmkit bug, not the caller's.
+    #[error("edit_terminator: `from` has no terminator")]
+    NoTerminator,
+    /// An edit of a block whose last instruction is not a terminator; an
+    /// llvmkit bug for the same reason as [`Self::NoTerminator`].
+    #[error("edit_terminator: `from`'s last instruction is not a terminator")]
+    LastInstructionNotTerminator,
+    /// A typed edit of a terminator of another kind.
+    #[error(
+        "edit_{}: `from`'s terminator is not {}",
+        expected.edit_name(),
+        expected.described()
+    )]
+    TerminatorKindMismatch {
+        /// The kind the edit expected.
+        expected: EditedTerminator,
+    },
+    /// `insert_phi` with no incoming to read the result type from.
+    #[error(
+        "insert_phi: needs at least one typed incoming to derive the result type; use \
+         insert_phi_dyn for the zero-incoming case"
+    )]
+    PhiWithoutIncoming,
+    /// A `switch` edit of a block that is no case successor.
+    #[error("{}: `old_to` is not a case successor of this switch", edit.name())]
+    NotACaseSuccessor {
+        /// The edit asked for.
+        edit: SwitchSuccessorEdit,
+    },
+    /// `remove_successor` of a `switch`'s default edge, which a `switch`
+    /// always has.
+    #[error("remove_successor: cannot remove a `switch`'s default edge")]
+    RemoveSwitchDefault,
+}
+
+impl CfgEditError {
+    /// Who the refusal blames: the caller, for an edit the terminator cannot
+    /// take, or llvmkit, for a broken invariant.
+    pub fn blame(self) -> Blame {
+        match self {
+            Self::NoTerminator | Self::LastInstructionNotTerminator => Blame::LlvmkitInvariant,
+            Self::AlreadyReaches
+            | Self::EntryBlockTarget
+            | Self::MissingSuccessorOccurrence
+            | Self::SplitEdgeWithLoopMetadata
+            | Self::ReplacementChangesSuccessors
+            | Self::ReplacementRequiresMetadataRemapping
+            | Self::ReplacementConditionNotDominating
+            | Self::IndirectDestinationOutOfRange { .. }
+            | Self::TerminatorKindMismatch { .. }
+            | Self::PhiWithoutIncoming
+            | Self::NotACaseSuccessor { .. }
+            | Self::RemoveSwitchDefault => Blame::UsageError,
+        }
+    }
+}
+
+/// The terminator kinds a typed CFG edit narrows to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EditedTerminator {
+    /// `switch`.
+    Switch,
+    /// A conditional `br`.
+    ConditionalBranch,
+    /// An unconditional `br`.
+    Branch,
+    /// `invoke`.
+    Invoke,
+    /// `callbr`.
+    CallBr,
+}
+
+impl EditedTerminator {
+    /// The suffix of the edit entry's name (`edit_switch`, ...).
+    fn edit_name(self) -> &'static str {
+        match self {
+            Self::Switch => "switch",
+            Self::ConditionalBranch => "cond_br",
+            Self::Branch => "br",
+            Self::Invoke => "invoke",
+            Self::CallBr => "callbr",
+        }
+    }
+
+    /// The kind with its article, as the diagnostic names it.
+    fn described(self) -> &'static str {
+        match self {
+            Self::Switch => "a `switch`",
+            Self::ConditionalBranch => "a `cond_br`",
+            Self::Branch => "an unconditional `br`",
+            Self::Invoke => "an `invoke`",
+            Self::CallBr => "a `callbr`",
+        }
+    }
+}
+
+/// The `switch` successor edits that name a case successor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwitchSuccessorEdit {
+    /// `redirect_successor`.
+    Redirect,
+    /// `remove_successor`.
+    Remove,
+}
+
+impl SwitchSuccessorEdit {
+    /// The edit entry's name.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Redirect => "redirect_successor",
+            Self::Remove => "remove_successor",
+        }
+    }
+}

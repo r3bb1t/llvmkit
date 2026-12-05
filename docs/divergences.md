@@ -120,7 +120,7 @@ debug record all land on it, and a wrapper's own list stays empty.
 `uselistorder ptr @f` covers a function's calls, `ptr @f` operands,
 initializers and constant expressions
 (`crates/llvmkit-asmparser/tests/parser_use_list.rs::a_function_called_and_named_by_constants_orders_every_use`),
-and the Verifier's port of `F.hasAddressTaken` (`function_address_is_taken`)
+and the shared port of `Function::hasAddressTaken` (`address_is_taken`)
 sees a call that passes an intrinsic as an argument
 (`crates/llvmkit-ir/tests/verifier_basic.rs::intrinsic_declaration_used_as_non_callee_operand_is_rejected`).
 A cell may still hold the wrapper, so a reader asking "is this operand that
@@ -271,83 +271,18 @@ only observable consequence is that the
 `type of blockaddress must be a pointer and not '…'` check, which upstream
 runs only when it creates a *fresh* placeholder, runs on every reference here.
 
-### D9 — Attribute groups are never merged, and the alignment move is half-ported — **ONE DUPLICATE MERGED (W11)**
+### D9 — Global variable attribute groups remain unmodeled
 
-**Severity:** wrong-output, model-gap
-**Where:** `crates/llvmkit-ir/src/function.rs` — `function_attr_groups`;
-`crates/llvmkit-asmparser/src/ll_parser.rs` — `parse_optional_function_suffix`,
-and the end-of-module sweep
+`LLParser::validateEndOfModule` merges numbered groups into a function,
+call, invoke, callbr, or global variable. In the function arm, it moves
+`Alignment` into the function's alignment field. The merge ignores a
+reference to an undefined group.
 
-This is the **parser** half of the attribute-group gap. Its printer twin is
-entry 58, which is where the group-*forming* side lives; neither entry
-restates the other. Former entry **41** ("`align` inside an attribute group is
-not moved onto the function") said only what this entry's alignment paragraph
-already says, and was deleted at W11 rather than left to be closed twice.
-
-**LLVM:** `validateEndOfModule`'s first step merges every referenced
-`#N` into the object's own attribute set, for five object kinds — `Function`,
-`CallInst`, `InvokeInst`, `CallBrInst`, `GlobalVariable`. In the `Function`
-arm only, an alignment that arrived as an *attribute* is moved to the
-alignment field and removed: `FnAttrs.getAlignment()` -> `Fn->setAlignment(*A)`
--> `FnAttrs.removeAttribute(Attribute::Alignment)`, so `attributes #0 = { align
-= 8 }` re-prints as `define void @f() align 8` with the attribute gone from the
-group. Upstream then discards the parsed numbering: `AsmWriter` re-derives
-`#N` from `SlotTracker`'s dedup, so `attributes #7` on input can print as `#0`.
-
-**llvmkit:** no merge. Group ids are kept on the object and resolved lazily on
-lookup and at print time, so the input numbering round-trips. The alignment
-move exists only for *inline* attributes — mirroring upstream's other copy of
-the same hack in `parseFunctionHeader`, ported in `parse_optional_function_suffix`
-with `check_attribute_position` carrying the matching `Alignment` exemption —
-so `define void @f() #0` with `attributes #0 = { align 8 }` leaves `align` as a
-plain function attribute instead of setting the field. The written text
-round-trips where `llvm-as | llvm-dis` normalises it.
-
-**Also:** an undefined `#N` is silently ignored by upstream (the
-`NumberedAttrBuilders` lookup simply misses). llvmkit likewise never errors,
-but then prints a dangling `#N` with no `attributes #N = { … }` line —
-output that does not re-parse.
-
-**Lookups that must resolve the groups themselves.** With no merge, every
-reader of a function-index attribute has to consult the group numbers too, as
-`FunctionValue::function_string_attribute` does. On 2026-09-19 (Task 24 fix
-round 3) the three `CallBase::hasFnAttr` copies and the two
-`Function::hasFnAttribute` copies (`speculation.rs::callee_is_speculatable`,
-`assumptions.rs::enclosing_function_has_attribute`) that did not were
-replaced by one port that does (`instr_types::call_site_has_fn_attr`, renamed
-`call_site_has_function_attribute` in Task 1b of the crash-proofing plan,
-`FunctionValue::has_fn_attribute`). One reader still skips the groups. It
-reads a *payload*, so the fix is a port of `getFnAttribute`, not of
-`hasFnAttr`:
-
-- `value_tracking.rs::function_vscale_range` (`llvm::getVScaleRange`, via
-  `F->getFnAttribute(Attribute::VScaleRange)`) reads the stored list only.
-
-It falls back to upstream's own answer for a missing attribute (no range), so
-the direction is conservative: an analysis learns less, never something
-false. A second such reader, `speculation.rs::call_site_memory_effects`, was
-replaced in Task 1b's second fix round of the crash-proofing plan by
-`CallBaseParts::memory_effects` in `instr_types.rs`, which reads each
-`memory(...)` through `merged_function_memory_effects`: the last named group
-carrying one, else the inline one, as `validateEndOfModule`'s `FnAttrs.merge(B)`
-leaves it
-(`crates/llvmkit-asmparser/tests/speculation.rs::a_memory_attribute_in_an_attribute_group_counts`).
-Found with
-`rg -n "\.attributes\.borrow\(\)|function_attrs\(\)" crates/llvmkit-ir/src/`
-on the commit that adds this paragraph (17 hits), reading each: besides these
-two, the hits read a parameter or return index, which a `#N` group cannot
-carry, resolve the groups themselves (`function_string_attribute`, the
-verifier's `function_attrs_with_groups`), or are the printer.
-
-**What pins the current behaviour:**
-`crates/llvmkit-asmparser/tests/parser_attribute_matrix.rs::attribute_group_equals_grammar_round_trips`
-asserts `attributes #0 = { align = 8 }` re-prints as `align=8` *inside* the
-group, so it turns red the day this entry closes.
-
-**Fix:** this is the item W7 blocked on, and it has to land with entry 58's
-group-*forming* half of the printer, because the merge decides what survives
-into the printed group. Brings `globalvariable-attributes.ll`'s `@g1`–`@g4`
-and `test/Bitcode/attributes.ll` with it.
+`Module::resolve_attribute_groups` now applies the merge and alignment move
+to parsed functions and call sites. `attribute_group_equals_grammar_round_trips`
+checks the resulting function header. The parser still needs the global
+variable arm and the IR model needs the corresponding attribute storage.
+Entry 58 tracks the global printer arm.
 
 ## Entry points and configuration
 
@@ -557,7 +492,7 @@ its `expected '(' here` negative case.
 ### D17 — Four zero-width predicates answer where upstream asserts
 
 **Severity:** model-gap
-**Where:** `crates/llvmkit-ir/src/ap_int.rs` — `ApInt::is_max_signed_value`,
+**Where:** `crates/llvmkit-ir/src/support/ap_int.rs` — `ApInt::is_max_signed_value`,
 `is_min_signed_value`, `is_power_of_2`, `is_negated_power_of_2`
 
 **LLVM:** `llvm/include/llvm/ADT/APInt.h::isMaxSignedValue` and
@@ -737,8 +672,8 @@ pointee (a typed pointer included) and cannot fail, and
 its module (`IrError::ForeignType`). It prints as `TypePrinting::print` prints
 one, `typedptr(<pointee>, <addrspace>)`.
 
-**Why:** llvmkit has no backends (code generation is out of scope), and the
-upstream header calls these types illegal in IR. The old model was a `Type`
+**Why:** the upstream header calls these types illegal in IR, and code
+generation has no scheduled milestone. The old model was a `Type`
 variant: it printed `i32*`, which re-parses as an opaque `ptr` — a different
 type — and `AnyTypeEnum::from` of one built a `PointerType` over the
 typed-pointer slot, whose `address_space` `expect`s a `Pointer` payload and
@@ -893,10 +828,10 @@ The mark is no IR: it prints nowhere, and a verified module stays verified.
 **Severity:** model-gap, by D19's reading of the table: the query answers, and
 upstream's stops. No build of upstream answers: the `TypeSize` conversion below
 is a `reportFatalInternalError`, not an `assert`.
-**Where:** `crates/llvmkit-ir/src/constant_folding.rs` — `gep_index_for_offset` and
-`read_struct_data_from_global`; `crates/llvmkit-ir/src/value_tracking.rs` —
+**Where:** `crates/llvmkit-ir/src/analysis/constant_folding.rs` — `gep_index_for_offset` and
+`read_struct_data_from_global`; `crates/llvmkit-ir/src/analysis/value_tracking.rs` —
 `gep_known_bits_from_values`; `crates/llvmkit-ir/src/constant_fold.rs` —
-`global_pointer_alignment`; `crates/llvmkit-ir/src/pointer_analysis.rs` —
+`global_pointer_alignment`; `crates/llvmkit-ir/src/analysis/value_tracking/pointer_analysis.rs` —
 `constant_data_array_info`.
 
 **LLVM:** `TypeSize::getFixedValue` asserts on a scalable size, and the implicit
@@ -1011,7 +946,7 @@ are the fixtures it blocks (`docs/fixture-coverage.md`, G9).
 ### D31 — `computeKnownBits` knows nothing of an alias
 
 **Severity:** model-gap
-**Where:** `crates/llvmkit-ir/src/value_tracking.rs` — `compute_known_bits_inner`, its
+**Where:** `crates/llvmkit-ir/src/analysis/value_tracking.rs` — `compute_known_bits_inner`, its
 `ValueKindData::GlobalAlias` arm.
 
 **LLVM:** `computeKnownBits`, below its depth cutoff: "A weak GlobalAlias is totally
@@ -1036,7 +971,7 @@ bits upstream answers zero (`derived`), and the `g1` function of
 ### D32 — `ConstantFoldBinaryOpOperands` has no `SymbolicallyEvaluateBinop`
 
 **Severity:** model-gap
-**Where:** `crates/llvmkit-ir/src/constant_folding.rs` —
+**Where:** `crates/llvmkit-ir/src/analysis/constant_folding.rs` —
 `constant_fold_binary_op_operands_trusting_same_module` (its `let _ = dl`).
 
 **LLVM:** `ConstantFoldBinaryOpOperands` (`lib/Analysis/ConstantFolding.cpp`) first asks
@@ -1173,36 +1108,27 @@ entry's.
 **Guarded by:** nothing. The `extractvalue` side is pinned by
 `crates/llvmkit-ir/tests/constant_aggregate_zero.rs::extractvalue_reads_one_element_of_a_long_array`.
 
-### D38 — An intrinsic declared with no `memory(...)` reads its table's effects
+### D38 — An intrinsic with no `memory(...)` reads its table's effects — **FIXED**
 
-**Severity:** model-gap (narrower than upstream: a call is said to touch what the intrinsic
-table says, where upstream says it may touch anything).
-**Where:** `crates/llvmkit-ir/src/instr_types.rs` — `CallBaseParts::memory_effects`, its
-`Fn->getMemoryEffects()` half.
+**LLVM:** `CallBase::getMemoryEffects` (`llvm/lib/IR/Instructions.cpp`) intersects
+the call-site bound with the direct callee's declared bound after accounting
+for operand bundles and volatility. A missing declaration bound means unknown.
+`LLParser::validateEndOfModule` invokes `UpgradeCallsToIntrinsic`, and
+`UpgradeIntrinsicFunction` (`llvm/lib/IR/AutoUpgrade.cpp`) installs the
+generated attributes for a valid intrinsic signature. This includes a bare
+declaration written in text. Later in-memory edits can remove the bound.
 
-**LLVM:** `CallBase::getMemoryEffects` (`Instructions.cpp`) reads `Fn->getMemoryEffects()`,
-which is the callee's `memory(...)` attribute or `MemoryEffects::unknown()`
-(`AttributeSetNode::getMemoryEffects`, `Attributes.cpp`). `Function::Function` (`Function.cpp`)
-gives an intrinsic its table attributes (`setAttributes(Intrinsic::getAttributes(...))`), but
-`LLParser::parseFunctionHeader` then calls `Fn->setAttributes(PAL)` with the attributes the
-`.ll` wrote, so a parsed `declare void @llvm.memcpy...(...)` with no attributes has no
-`memory(...)`, and its calls have unknown effects. (Read from the three sites, not run.)
+**Resolution:** `CallBaseParts::memory_effects` uses effective attributes and
+widens a missing bound to unknown. The verifier allows an intrinsic's memory
+contract to be removed. The parser canonicalizes the declaration's textual
+memory contract, including inline and grouped legacy attributes. Other
+generated attributes remain subject to entry 139.
 
-**llvmkit:** a callee that is an intrinsic and carries no `memory(...)` of its own (inline or
-through an `#N` group) answers `IntrinsicId::memory_effects`, the effects its table gives.
-
-**Why:** the fallback predates this entry (it was `speculation.rs::call_site_memory_effects`'s
-last arm). Removing it moves every analysis that asks a hand-written intrinsic declaration
-what it touches: dead-code elimination, `mayHaveNonDefUseDependency` and the assumption scan
-among them. llvmkit's own tests and fixtures write many intrinsic declarations bare. Before this
-entry, `rg -n -i "intrinsic table|descriptor.*memory|bare .declare|getMemoryEffects" docs/divergences.md docs/future-work.md`
-printed only D9's bullet on `call_site_memory_effects`, which was about attribute groups.
-
-**Fix:** drop the fallback, which makes a bare declaration's calls unknown as upstream's are, and
-re-bless what moves. Each moved answer is then a fixture that should carry the intrinsic's
-attributes, as `llvm-dis` output does.
-
-**Guarded by:** nothing pins the fallback's answer on its own.
+**Guarded by:** `intrinsic_call_effects_follow_declaration_attributes` checks
+parsed and generated declarations, conflicting inline and grouped contracts,
+and an in-memory declaration after removing `memory(...)`.
+The original declaration in `llvm/test/Analysis/GlobalsModRef/no-escape.ll`
+exercises a legacy intrinsic memory contract.
 
 ### D39 — A fixed splat of a value with a use list is one use of it, not one per lane
 
@@ -1247,7 +1173,7 @@ constant expression, so the printed IR differs. Hardening.
 `lane_walk` (the `LaneWalk` witness), and their uses in `aggregate_elements`,
 `fixed_vector_elements_for_rebuild`, `aggregate_elements_for_rebuild`,
 `constant_fold_select_instruction` and `constant_matches_negative_zero_fp_pattern`;
-`crates/llvmkit-ir/src/constant_folding.rs` — the lane-changing arm of
+`crates/llvmkit-ir/src/analysis/constant_folding.rs` — the lane-changing arm of
 `fold_bitcast_with_layout`, and `fold_vector_to_scalar_bitcast`;
 `crates/llvmkit-ir/src/constant.rs` — `Constant::has_uniform_lanes` and `Constant::lanes_to_ask`,
 read by `value_tracking.rs` (`constant_int_predicate_matches`, `shift_amount_known_in_range`,
@@ -1365,7 +1291,7 @@ sizes saturate while its byte sizes stay exact until they too pass 2^64.
 **Where:** `crates/llvmkit-ir/src/data_layout.rs` — `align_to`, `align_to_power_of_two`,
 `type_store_size_inner` (which reads an aggregate's store size in bytes), and the size walks'
 `TypeSize::saturating_scaled` / `TypeSize::saturating_add`
-(`crates/llvmkit-ir/src/type_size.rs`).
+(`crates/llvmkit-ir/src/support/type_size.rs`).
 
 **LLVM:** `TypeSize`'s `operator*` and `operator+`, `StructLayout::StructLayout`'s
 `StructSize += ...` and `llvm::alignTo` are `uint64_t` arithmetic, which wraps. A struct of
@@ -1388,6 +1314,14 @@ upstream is infallible, every caller would grow an arm for a case no real type r
 saturated value already cannot be mistaken for a real size.
 
 **Fix:** none owed; saturation is the hardening.
+
+Constant GEP offset accumulation declines a saturated struct offset or stride.
+Reducing the saturated value modulo the pointer index width could produce a
+small but incorrect byte offset. The BasicAA regression
+`basic_aa_declines_a_saturated_gep_stride` pins `MayAlias`.
+`opt -aa-pipeline=basic-aa -passes=aa-eval -print-all-alias-modref-info -disable-output`
+on the regression's IR reports `MustAlias` at LLVM tag `llvmorg-22.1.4`,
+where the oversized stride wraps to zero.
 
 **Guarded by:**
 `crates/llvmkit-asmparser/tests/resource_bounds.rs::a_struct_shared_sixty_four_levels_deep_parses_verifies_and_prints`,
@@ -1519,6 +1453,112 @@ set),
 (the two folds that read the empty layout's numbers),
 `crates/llvmkit-ir/tests/builder_alloca.rs::alloca_load_and_store_refuse_to_guess_an_unsized_alignment`,
 and `crates/llvmkit-asmparser/tests/resource_bounds.rs::a_shared_struct_over_an_opaque_field_is_refused_at_once`.
+
+### D44 — A textual pipeline resolves only the passes and layers llvmkit ports
+
+**Severity:** rejects-valid, on pipeline text, not on IR.
+`parse_module_pass_pipeline` / `parse_function_pass_pipeline` (`pass_builder.rs`) port
+`PassBuilder::parsePassPipeline`, `parseModulePass` and `parseFunctionPass` arm for arm. They
+refuse three kinds of text that upstream accepts:
+
+- **A pass llvmkit does not port.** The registry is the closed enums `RegisteredModulePass`
+  and `RegisteredFunctionPass`. A name outside the registry, such as `sroa` or
+  `instcombine`, is refused with the message upstream gives a
+  name it does not register, which depends on where the name stands:
+  - first in a module pipeline: "unknown pass name" (`opt -passes=instcombine` gets "unknown
+    pass name 'instcombine'");
+  - first in a function pipeline: "unknown function pass '…' in pipeline '…'";
+  - later in a pipeline: "unknown module pass" or "unknown function pass".
+
+  Analysis pseudo-passes such as `require<…>` and `invalidate<…>` resolve only
+  when the specific spelling is registered, as with `require<domtree>`.
+- **A pass manager of a layer llvmkit does not model.** `cgscc(…)`, `coro-cond(…)`, `loop(…)`,
+  `loop-mssa(…)` and `machine-function(…)` are refused with
+  `IrError::UnmodeledPassManager`, which names the manager. `coro-cond` parses its inner module
+  pipeline first, as upstream does. The others refuse before reading their inner pipeline,
+  since llvmkit has no parser for those layers, so an error inside one is reported as the
+  manager's refusal, where upstream reports the inner error.
+- **A first name of an unmodeled layer.** Upstream's `parsePassPipeline(ModulePassManager &)`
+  wraps a pipeline that starts with a CGSCC, loop-nest, loop or machine-function pass name in
+  that layer's adaptor. No such name is registered here, so the first name is "unknown pass
+  name" (or "unknown pipeline name").
+- **Nesting past the bound.** Text and parsed elements with more than
+  `MAX_PASS_PIPELINE_NESTING` (64) parentheses open at once are refused with
+  `IrError::PassPipelineTooDeep` (`PipelineNestingBound::Text`). So are `Dyn` pipelines
+  composed more than `MAX_COMPOSED_PASS_PIPELINE_NESTING` (65) levels deep
+  (`PipelineNestingBound::Composed`), a level being a nested pipeline or a function adaptor.
+  The composed bound is one more because resolution can wrap a bare function pass in a
+  function adaptor that has no parenthesis in the text. Text within its bound therefore
+  resolves within the composed bound. `nesting_is_bounded_in_text_and_in_composition`
+  resolves each shape that adds that level, at the text bound
+  (`cargo +1.96.0 test -p llvmkit-asmparser --test pass_pipeline_parsing nesting`, on
+  `151d46ba` with this change applied); a new resolution arm that wraps without a
+  parenthesis belongs in that test. Upstream has no bound, but its parse, run and teardown
+  recurse once per level, so deep enough text exhausts its stack. llvmkit's resolution, run,
+  outline and drop recurse the same way.
+
+The nested managers, the module-to-function adaptor (including `eager-inv`,
+with `no-rerun` refused as upstream does), and their invalidation follow
+`PassManager::run` and `ModuleToFunctionPassAdaptor::run`. See D45 for
+the evaluator's reporting behavior.
+
+**Why:** a pass that is not ported cannot be run, and a substitute would be a different pass
+under upstream's name. Refusing with upstream's message keeps every resolved pipeline
+upstream's pipeline.
+
+**Fix:** port the passes and layers; each pass is runnable from text once it has a variant in
+the registry.
+
+**Guarded by:** `crates/llvmkit-asmparser/tests/pass_pipeline_parsing.rs`, the port of
+`test/Other/pass-pipeline-parsing.ll` (its CGSCC and loop runs are this entry), and its
+`unmodeled_managers_and_unknown_names_are_refused` and
+`nesting_is_bounded_in_text_and_in_composition`.
+
+### D45 — Textual aa-eval reports per function
+
+**Severity:** report output. LLVM's `AAEvaluator::~AAEvaluator`
+(`llvm/lib/Analysis/AliasAnalysisEvaluator.cpp`) combines counts over the
+functions visited by a pass instance and prints on teardown.
+llvmkit's `alias_evaluator` in `pass_handler.rs` returns the outcome of
+writing each function's report during its read phase. It uses the default
+query set. Rust callers can opt into decorated pairs through
+`evaluate_aliases_with_metadata`. The textual pipeline builder offers
+`AliasEvaluationOutput::QueriesAndSummary` for LLVM's
+`-print-all-alias-modref-info`; reporting by individual result class remains
+an LLVM driver option.
+
+**Why:** the handler has an explicit, fallible run for each function.
+Reporting on destruction would hide write failures from the pipeline caller.
+
+**Fix:** expose pipeline-level report finalization with fallible output when
+a consumer needs aggregated reports. Preserve the same function query path
+for aggregate counts and optional detailed output.
+
+**Guarded by:** `evaluator_reports_upstream_pointer_pair_counts` exercises
+the typed and textual paths on LLVM's single-function
+`test/Analysis/BasicAA/2007-08-01-NoAliasAndGEP.ll`.
+
+### D46 — MemorySSA exposes structural links and a conservative load walker
+
+**Severity:** analysis precision. LLVM's `MemorySSA::createNewAccess` can
+eagerly optimize invariant and read-only load uses to live on entry.
+`MemorySsaRead::access` exposes the unoptimized defining version and
+`load_clobber` works from that version. The printer uses this walker to
+resolve ordinary load uses before rendering. It stops at a phi or unmodeled
+definition. LLVM's `ClobberWalker` can continue across phis and use more
+precise ModRef answers for calls. The initial llvmkit graph uses the current
+AA provider, which gives possible read/write effects for memory-touching calls.
+
+**Why:** the graph and its verifier can serve consumers while call effects
+and phi translation are being ported. The load-elimination pass requires two
+ordinary loads of the same type and address in a single block.
+
+**Guarded by:** `memory_phis_keep_loop_backedges_and_duplicate_edges`,
+`memory_phi_includes_a_forward_unreachable_predecessor`,
+`ordered_load_is_a_clobber`, and `eliminates_only_across_the_disjoint_array_slot`
+in `crates/llvmkit-asmparser/tests/memory_ssa.rs`. The strict upstream
+`print<memoryssa>,verify<memoryssa>` fixtures also check numeric node IDs
+and annotation placement.
 
 ---
 
@@ -1730,7 +1770,10 @@ hypothesis until one does)
   intrinsic, as upstream — or with `IntrinsicCallBuilder::build` checking its
   callee before it emits.
 
-### 139. The verifier requires an intrinsic declaration to carry the intrinsic's attributes
+### 139. The verifier requires an intrinsic declaration to carry the intrinsic's attributes — **NARROWED**
+
+Stage A resolved the check for memory contracts in D38. The requirement for
+other generated attributes remains.
 
 **Severity:** rejects-valid (exhibited by a probe; evidence below)
 **Where:** `crates/llvmkit-ir/src/verifier.rs` —
@@ -2091,6 +2134,36 @@ which call `set_global_value_name`), `crates/llvmkit-ir/src/function.rs`
   the global creators already return `IrResult` — and give the builders'
   dropped `void` name the same answer.
 
+### 145. The verifier has no "Referring to an argument / instruction in another function!" arms
+
+**Severity:** accepts-invalid (derived by reading; no fixture exhibits it — a
+hypothesis until one does)
+**Where:** `crates/llvmkit-ir/src/verifier.rs` — the per-instruction operand
+walk (`Verifier::check_dominates_uses` and its siblings).
+
+- **LLVM:** `Verifier::visitInstruction`'s operand loop checks an `Argument`
+  operand with `OpArg->getParent() == BB->getParent()` ("Referring to an
+  argument in another function!") and an `Instruction` operand with
+  `OpInst->getFunction() == BB->getParent()` ("Referring to an instruction in
+  another function!") before `verifyDominatesUse`.
+- **llvmkit:** neither arm exists. At `95febe47`,
+  `grep -n "in another function" crates/llvmkit-ir/src/verifier.rs` finds
+  five lines, all the basic-block form: four diagnostics ("Referring to a
+  basic block in another function!" for switch default / case, indirectbr
+  and invoke) and one doc comment naming it. Whether
+  `check_dominates_uses` refuses such an operand incidentally is
+  unmeasured.
+- **Reachable:** the builder admits an operand by module, not by function
+  (`slot_in(module.id())`), so a builder over one function accepts another
+  function's argument or instruction of the same module; so does a function
+  pass's lent builder (`docs/design/layout-token-design.md` decision 8).
+- **Found:** 2026-11-14, the review of `95febe47`, checking a design-note
+  sentence that claimed the verifier refuses such a use.
+- **Fix:** port the two arms in `visitInstruction`'s order, with the fixture
+  `unittests/IR/VerifierTest.cpp` or `test/Verifier` names for them, and
+  refuse the operand at build time in a function pass's lent builder (the
+  function-pass sandbox).
+
 ## Different diagnostic text
 
 Same verdict, different wording. Upstream's text is contractual, including its own inconsistencies.
@@ -2265,6 +2338,12 @@ signature` becomes `expected intrinsic signature mismatch`. Both are blocked
 fixtures — `test/Assembler/implicit-intrinsic-declaration-invalid.ll` and
 `-invalid3.ll`, gaps **G1** and **G3** in `docs/fixture-coverage.md`.
 
+The earlier insertion also changes function order when a call precedes its
+intrinsic declaration. `llvm/test/Analysis/CallGraph/ignore-assumelike-calls.ll`
+exposes this in `CallGraph::addToCallGraph`'s external entry order. The
+[graph test](../crates/llvmkit-asmparser/tests/call_graph.rs) checks the
+upstream edge membership and the order relative to llvmkit's input module.
+
 - **Why not now:** moving auto-declaration into the sweep means a call to an
   undeclared `llvm.` name must mint `getGlobalVal`'s untyped placeholder and
   leave the mangling suffix undecided until end of module, which is the same
@@ -2352,8 +2431,8 @@ The parser/printer contract is that printed output matches `AsmWriter.cpp` byte 
 - **LLVM:** `LLParser::parseDIExpressionBody` and the DWARF `MDField` readers convert each keyword to its integer encoding via `dwarf::getOperationEncoding` / `getAttributeEncoding` and store a `uint64_t`; the printer maps the encoding back to a name, so `!DIExpression(15)` prints as the `DW_OP_*` that 15 encodes and a numeric `DW_ATE`/`DW_TAG` field likewise comes back named.
 - **llvmkit:** Every `DW_TAG_*`, `DW_ATE_*`, `DW_VIRTUALITY_*`, `DW_LANG_*`, `DW_LNAME_*`, `DW_CC_*`, `DW_OP_*`, `DW_MACINFO_*` and `DW_APPLE_ENUM_KIND_*` word is lexed into its own token carrying the full keyword text and collapses into `MetadataFieldValue::Enum(String)`; `DwarfExpressionOperand::Operation` keeps the source spelling. The AsmWriter writes `Enum(s)` verbatim and `Integer(v)` as the number, so a numerically-written operand or field prints back as a number where `llvm-dis` prints a name. Spellings are now *validated* against the same tables (W11: `invalid DWARF op '...'`, `invalid DWARF attribute encoding '...'`), so only the normalisation half is left.
 - **Why:** Recorded: the typed form is the several-hundred-constant `Dwarf.def` family, which is generation work for `llvmkit-tablegen`'s sibling arm rather than a hand-typed enum, and it is deferred to the debug-info/metadata round-trip milestone where a consumer that needs the values exists. The entry also records that the parity plan had marked this closed at W11 from the plan's intent rather than from the tree, and that the false "closed" was worse than an open item.
-- **Fix:** Generate the `Dwarf.def` tables (both directions) through `llvmkit-tablegen`, store the encoding rather than the name at parse time, and consult the reverse table at print time so a numeric input normalises to its keyword. The reverse tables are the half that closes the observable divergence; the forward tables already exist as `llvmkit_ir::dwarf::*` for W11's validation. The `DIExpression` half additionally needs `DIExpression::isValid()` modelled, because upstream only prints names when it holds and prints raw numbers otherwise — that consequence, and the IR-API construction hole behind it, is entry 67; do not restate it here.
-- **Correction from verification:** Substantially accurate and still present; three corrections. (1) The illustrative example is wrong: 15 is DW_OP_const8s, which is not in DIExpression::isValid's accept switch, so writeDIExpression falls to its `else` branch and upstream prints `15` too. A correct example is `!DIExpression(6)` -> upstream `!DIExpression(DW_OP_deref)`, llvmkit `!DIExpression(6)`. The DWARF *field* half of the claim needs no such caveat: `!DIBasicType(tag: 15, ...)` prints `tag: 15` in llvmkit and `tag: DW_TAG_pointer_type` upstream. (2) The claim understates one case — writeDIExpression also special-cases DW_OP_LLVM_convert to print Op.getArg(1) through AttributeEncodingString, so `!DIExpression(DW_OP_LLVM_convert, 16, 5)` loses `DW_ATE_signed` in llvmkit even though the operation itself was written as a keyword. (3) The "Where" note and the code's own comments (metadata.rs:2094-2096, ll_parser.rs:5435-5436) say the Dwarf.def tables are unmodelled; that premise is now stale. crates/llvmkit-ir/src/dwarf.rs:621-675 generates BOTH directions (tag/tag_string, operation_encoding/operation_encoding_string, attribute_encoding_string, ...). The reverse lookups exist and are simply unused outside crates/llvmkit-asmparser/tests/dwarf_def_drift.rs — asm_writer.rs contains zero `dwarf::` references. Closing this divergence is now a matter of calling the existing encoding->name functions from the printer (and converting keyword->encoding at parse time), not of building tables.
+- **Fix:** Generate the `Dwarf.def` tables (both directions) through `llvmkit-tablegen`, store the encoding rather than the name at parse time, and consult the reverse table at print time so a numeric input normalises to its keyword. The reverse tables are the half that closes the observable divergence; the forward tables already exist as `llvmkit_ir::binary_format::dwarf::*` for W11's validation. The `DIExpression` half additionally needs `DIExpression::isValid()` modelled, because upstream only prints names when it holds and prints raw numbers otherwise — that consequence, and the IR-API construction hole behind it, is entry 67; do not restate it here.
+- **Correction from verification:** Substantially accurate and still present; three corrections. (1) The illustrative example is wrong: 15 is DW_OP_const8s, which is not in DIExpression::isValid's accept switch, so writeDIExpression falls to its `else` branch and upstream prints `15` too. A correct example is `!DIExpression(6)` -> upstream `!DIExpression(DW_OP_deref)`, llvmkit `!DIExpression(6)`. The DWARF *field* half of the claim needs no such caveat: `!DIBasicType(tag: 15, ...)` prints `tag: 15` in llvmkit and `tag: DW_TAG_pointer_type` upstream. (2) The claim understates one case — writeDIExpression also special-cases DW_OP_LLVM_convert to print Op.getArg(1) through AttributeEncodingString, so `!DIExpression(DW_OP_LLVM_convert, 16, 5)` loses `DW_ATE_signed` in llvmkit even though the operation itself was written as a keyword. (3) The "Where" note and the code's own comments (metadata.rs:2094-2096, ll_parser.rs:5435-5436) say the Dwarf.def tables are unmodelled; that premise is now stale. crates/llvmkit-ir/src/binary_format/dwarf.rs:621-675 generates BOTH directions (tag/tag_string, operation_encoding/operation_encoding_string, attribute_encoding_string, ...). The reverse lookups exist and are simply unused outside crates/llvmkit-asmparser/tests/dwarf_def_drift.rs — asm_writer.rs contains zero `dwarf::` references. Closing this divergence is now a matter of calling the existing encoding->name functions from the printer (and converting keyword->encoding at parse time), not of building tables.
 
 <details><summary>Verification evidence</summary>
 
@@ -2361,16 +2440,15 @@ Cited lines all check out exactly. crates/llvmkit-asmparser/src/ll_token.rs:88-1
 
 </details>
 
-### 45. DCE keeps calls and allocations upstream deletes
+### 45. DCE retains some debug-referenced instructions and libcalls
 
-*passes* — crates/llvmkit-ir/src/dce.rs (`is_trivially_dead`); crates/llvmkit-ir/src/value.rs (`Value::has_uses`)
+*passes* — `crates/llvmkit-ir/src/transforms/utils/local.rs::is_trivially_dead`, `crates/llvmkit-transforms/src/scalar/dce.rs::erase_dead`
 
-- **LLVM:** `wouldInstructionBeTriviallyDead` (`lib/Transforms/Utils/Local.cpp`) deletes unused `willReturn`+readnone calls, removable allocation-function calls, `free(null)`, and lifetime-only allocas; `Value::use_empty` ignores debug-record uses, and upstream salvages debug info instead of being blocked by it.
-- **llvmkit:** `is_trivially_dead` returns `false` for every `Call` (and every `VaArg`/pad/atomic), so `DcePass` leaves all of the above in place; the module after DCE differs from upstream's. The record also notes `Value::has_uses` counts debug-record uses upstream ignores, which keeps further instructions alive.
-- **Why:** Recorded: porting these needs faithful allocation-function and attribute modelling to avoid *over*-removal, which would be a miscompile if wrong, so the current DCE is deliberately conservative-but-safe.
-- **Fix:** Model allocation functions and the relevant call attributes (`willReturn`, memory effects, the allocator family) first, then port `wouldInstructionBeTriviallyDead`'s call/alloca arms against them; separately, give `has_uses` a structural-uses-only sibling for the DCE query and port the debug-info salvage path rather than counting debug records as uses.
+- **LLVM:** `Local.cpp::wouldInstructionBeTriviallyDead` consults target-library semantics for allocation, deallocation, and math calls. `DCE.cpp::eliminateDeadCode` salvages debug records and can retain knowledge in assumptions.
+- **llvmkit:** The shared predicate handles modeled call effects and explicit allocation contracts. DCE salvages direct locations through `FnPatch::erase_trivially_dead`. Definitions needed by variadic debug expressions and variable-offset GEP rewrites can remain live. Those paths need debug record ownership for `DIArgList` and variable offsets from `GetElementPtrInst::collectOffset`.
+- **Fix:** Port target and prototype checks, multi-operand debug salvage, and opt-in knowledge retention. See [the DCE completion plan](design/dce-port-completion.md).
 
-<details><summary>Verification evidence</summary>
+<details><summary>Verification evidence before the transforms crate split</summary>
 
 crates/llvmkit-ir/src/dce.rs (is_trivially_dead, lines 48-75; cited 49-79 is minor line drift): the match arm `Some(Store | Fence | AtomicCmpXchg | AtomicRmw | Call | VaArg | LandingPad | CleanupPad | CatchPad) => false` makes every Call unconditionally not-dead — no attribute, willReturn, mayHaveSideEffects, allocation, free, or intrinsic inspection anywhere in the function. crates/llvmkit-ir/src/value.rs:570 is exactly `pub fn has_uses(self) -> bool { !self.data().use_list.borrow().is_empty() }`, and debug records do push into that list: instruction.rs:1535 and :1549 call `add_use(ValueUse::DebugRecord { .. })` via `record.for_each_value`, while `users()` (value.rs:553-559) filters DebugRecord/Metadata back out — so has_uses counts uses users() does not. Upstream Local.cpp::wouldInstructionBeTriviallyDead returns true for isRemovableAlloc(CB, TLI), any call with !mayHaveSideEffects (the willReturn+readnone case), stacksave/launder_invariant_group/allow_runtime_check/allow_ubsan_check, lifetime intrinsics whose alloca is used only by lifetime intrinsics, trivially-true assume, non-strict constrained FP, getFreedOperand on a null/undef constant (free(null)), and non-volatile loads from constant globals; isInstructionTriviallyDead gates on I->use_empty(). DebugProgramInstruction.h:296-298 confirms DbgVariableRecord reaches its value through DebugValueUser/ValueAsMetadata rather than a Use, so use_empty() is blind to debug records upstream. DCE.cpp::eliminateDeadCode calls salvageDebugInfo(*I) and salvageKnowledge(I) before erasing; `grep -rn salvage crates/llvmkit-ir/src/` returns zero hits. dce.rs is unmodified in the working tree (git status clean for it), so this is the committed state on dev. Two refinements: "lifetime-only allocas" is outcome-accurate but upstream states the rule on the lifetime intrinsic, after which the alloca falls out as an ordinary dead instruction; and the Load arm hides an unclaimed second gap — `load.is_unordered()` rejects an ordered atomic load from a constant global that upstream would delete. Blast radius is wider than the two cited sites: is_trivially_dead is also the predicate at inst_simplify.rs:51,62 and pass_context.rs:4009.
 
@@ -2378,23 +2456,23 @@ crates/llvmkit-ir/src/dce.rs (is_trivially_dead, lines 48-75; cited 49-79 is min
 
 ### 47. `SymbolicallyEvaluateGEP` sub-cases not ported — fewer folds than upstream
 
-*constant folder* — crates/llvmkit-ir/src/constant_folding.rs (the GEP symbolic-evaluation path)
+*constant folder* — crates/llvmkit-ir/src/analysis/constant_folding.rs (the GEP symbolic-evaluation path)
 
 - **LLVM:** `SymbolicallyEvaluateGEP` (`ConstantFolding.cpp`) additionally normalises vector index widths via `CastGEPIndices`, preserves `in_range` through nested GEPs, folds a null- or `inttoptr`-nonzero-base GEP to an `inttoptr` (using `mustNotIntroduceIntToPtr` and `APInt::insertBits`), and infers `inbounds` for GEPs of globals from a dereferenceable-bytes query.
 - **llvmkit:** None of the four sub-cases is ported, so llvmkit declines these folds; the constant expression survives into the printed module where upstream would have folded it away.
 - **Why:** Recorded under the constant-folding parity cycle's known-remaining points, with the property that matters stated explicitly: each sub-case only ever *declines*, never mis-folds, so the divergence is weaker output rather than wrong output.
 - **Fix:** Port the four sub-cases one at a time against `ConstantFoldingTest.cpp` and the matching `test/Transforms/InstSimplify` fixtures; the null/`inttoptr` arm needs `mustNotIntroduceIntToPtr` and `ApInt::insert_bits` first, and the inbounds inference needs a dereferenceable-bytes query that does not exist yet.
-- **Correction from verification:** Still present, and the four-way gap is real — but the claim's framing is wrong in three places. (1) "None of the four sub-cases is ported, so llvmkit declines these folds; the constant expression survives into the printed module" is wrong for the fourth sub-case. Missing `inbounds` inference does NOT decline a fold. At `crates/llvmkit-ir/src/constant_folding.rs:1710-1718`, `symbolically_evaluate_gep` skips the inference and then still calls `build_canonical_i8_gep(ptr, &offset, nw)` with the merged flags. llvmkit produces the same canonical `getelementptr i8` upstream does; the printed difference is a missing `inbounds` keyword, not a surviving unfolded expression. Only sub-cases 1-3 actually `return Ok(None)` (lines 1657-1659, 1662-1667, 1706-1708), after which the caller at line 2116 falls back to `constant_fold_get_element_ptr`. (2) `CastGEPIndices` is not a vector-only normalisation. Upstream (`ConstantFolding.cpp:845-878`) rewrites *any* index whose scalar type differs from `DL.getIndexType(ResultTy)`'s scalar type (the gate at line 858 is `Ops[i]->getType()->getScalarType() != IntIdxScalarTy`); vector-ness only picks `IntIdxTy` vs `IntIdxScalarTy` as the target at line 861. llvmkit reproduces the scalar half inline — `constant_gep_offset` does `.sext_or_trunc(index_bits)` (constant_folding.rs:1592), matching upstream's signed cast — so a scalar `i16` index folds identically. The genuine residue is the vector-shaped case (a vector index on a scalar-pointer base, or a vector-of-pointers base), where upstream returns a width-normalised GEP and llvmkit returns `None`. (3) The recorded *reason* for the null/`inttoptr` sub-case is stale on both counts, and this is the substantive correction. The doc comment at constant_folding.rs:1632-1633 says llvmkit "models neither `DataLayout::mustNotIntroduceIntToPtr` nor `APInt::insertBits`". Both premises fail on contact: `ApInt::insert_bits` exists at `crates/llvmkit-ir/src/ap_int.rs:354`, and `mustNotIntroduceIntToPtr` is defined upstream (`DataLayout.h:450-452`) as exactly `hasUnstableRepresentation(AS) || hasExternalState(AS)` — llvmkit has both, at `data_layout.rs:520` and `data_layout.rs:525`, plus the type-level `getScalarType()`/address-space plumbing. Nothing infrastructural blocks this fold; it needs a two-line disjunction helper over queries already present. `docs/future-work.md:2056-2061` repeats the same stale justification and should be corrected. The `in_range` sub-case (2) is the one whose stated reason holds up: `ConstantExprInRange` (`constant.rs:132-171`) exposes only `new`/`start`/`end`/`bit_width`/`into_parts` — no `sext_or_trunc`, `subtract`, or `intersect_with`, which upstream needs at ConstantFolding.cpp:911-913 and 934-938. Net: the divergence is real and unfixed in all four sub-cases, the "never mis-folds, only declines or under-annotates" safety property is accurate, but one of the four is a flag-strength difference rather than a declined fold, and the null/`inttoptr` case is far closer to portable than the ledger records.
+- **Correction from verification:** Still present, and the four-way gap is real — but the claim's framing is wrong in three places. (1) "None of the four sub-cases is ported, so llvmkit declines these folds; the constant expression survives into the printed module" is wrong for the fourth sub-case. Missing `inbounds` inference does NOT decline a fold. At `crates/llvmkit-ir/src/analysis/constant_folding.rs:1710-1718`, `symbolically_evaluate_gep` skips the inference and then still calls `build_canonical_i8_gep(ptr, &offset, nw)` with the merged flags. llvmkit produces the same canonical `getelementptr i8` upstream does; the printed difference is a missing `inbounds` keyword, not a surviving unfolded expression. Only sub-cases 1-3 actually `return Ok(None)` (lines 1657-1659, 1662-1667, 1706-1708), after which the caller at line 2116 falls back to `constant_fold_get_element_ptr`. (2) `CastGEPIndices` is not a vector-only normalisation. Upstream (`ConstantFolding.cpp:845-878`) rewrites *any* index whose scalar type differs from `DL.getIndexType(ResultTy)`'s scalar type (the gate at line 858 is `Ops[i]->getType()->getScalarType() != IntIdxScalarTy`); vector-ness only picks `IntIdxTy` vs `IntIdxScalarTy` as the target at line 861. llvmkit reproduces the scalar half inline — `constant_gep_offset` does `.sext_or_trunc(index_bits)` (constant_folding.rs:1592), matching upstream's signed cast — so a scalar `i16` index folds identically. The genuine residue is the vector-shaped case (a vector index on a scalar-pointer base, or a vector-of-pointers base), where upstream returns a width-normalised GEP and llvmkit returns `None`. (3) The recorded *reason* for the null/`inttoptr` sub-case is stale on both counts, and this is the substantive correction. The doc comment at constant_folding.rs:1632-1633 says llvmkit "models neither `DataLayout::mustNotIntroduceIntToPtr` nor `APInt::insertBits`". Both premises fail on contact: `ApInt::insert_bits` exists at `crates/llvmkit-ir/src/support/ap_int.rs:354`, and `mustNotIntroduceIntToPtr` is defined upstream (`DataLayout.h:450-452`) as exactly `hasUnstableRepresentation(AS) || hasExternalState(AS)` — llvmkit has both, at `data_layout.rs:520` and `data_layout.rs:525`, plus the type-level `getScalarType()`/address-space plumbing. Nothing infrastructural blocks this fold; it needs a two-line disjunction helper over queries already present. `docs/future-work.md:2056-2061` repeats the same stale justification and should be corrected. The `in_range` sub-case (2) is the one whose stated reason holds up: `ConstantExprInRange` (`constant.rs:132-171`) exposes only `new`/`start`/`end`/`bit_width`/`into_parts` — no `sext_or_trunc`, `subtract`, or `intersect_with`, which upstream needs at ConstantFolding.cpp:911-913 and 934-938. Net: the divergence is real and unfixed in all four sub-cases, the "never mis-folds, only declines or under-annotates" safety property is accurate, but one of the four is a flag-strength difference rather than a declined fold, and the null/`inttoptr` case is far closer to portable than the ledger records.
 
 <details><summary>Verification evidence</summary>
 
-Read `C:/Users/olegg/Desktop/llvmkit/crates/llvmkit-ir/src/constant_folding.rs:1600-1919`: `symbolically_evaluate_gep`'s doc comment enumerates the same four deferrals, and the body confirms them — early `return Ok(None)` on `in_range.is_some()` (1657), on a non-`Pointer` base type (1662), and on `is_null_or_inttoptr_nonzero_base(ptr)` (1706); the inbounds-inference site (1710-1711) is a bare comment with no code, and `build_canonical_i8_gep` still runs at 1718, so that path folds with weaker flags rather than declining. Caller at 2099-2116 falls back to `constant_fold_get_element_ptr` when the symbolic path returns `None`. Read upstream `orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Analysis/ConstantFolding.cpp:843-991`: `CastGEPIndices` (845-878) called at 890-892; `InRange->sextOrTrunc(BitWidth)` at 911-913 and the per-level `.subtract(Offset)`/`intersectWith` at 934-938; the `(Ptr->isNullValue() || BaseIntVal != 0) && !DL.mustNotIntroduceIntToPtr(...)` → `insertBits` → `getIntToPtr` block at 953-971; the `getPointerDereferenceableBytes` inbounds inference at 973-980. All four exist as described. Grepped the whole `crates/` tree for `cast_gep_indices`/`CastGEPIndices` — only two hits, both prose in the doc comment; no implementation. Same for a dereferenceable-bytes query — the only hit is the doc comment at 1640. Falsifying the recorded blockers: `grep "fn insert_bits"` hit `crates/llvmkit-ir/src/ap_int.rs:354` (read 345-365 — a working bit-copy loop, with an upstream-ported test at `tests/ap_int_upstream_bits.rs:406`). Read `orig_cpp/.../llvm/include/llvm/IR/DataLayout.h:450-452,479-482` for `mustNotIntroduceIntToPtr`'s definition, then read `crates/llvmkit-ir/src/data_layout.rs:510-527`, which carries `has_unstable_representation(addr_space)` and `has_external_state(addr_space)` — both components — each documented as mirroring its upstream counterpart. Read `crates/llvmkit-ir/src/constant.rs:130-171` for `ConstantExprInRange`: no range arithmetic beyond accessors, confirming the `in_range` blocker. `git log -- crates/llvmkit-ir/src/constant_folding.rs` shows the most recent touch is b9e5c97 (LLParser parity W2.1-2.2); nothing since has revisited this path, and the file is unmodified in the current working tree.
+Read `C:/Users/olegg/Desktop/llvmkit/crates/llvmkit-ir/src/analysis/constant_folding.rs:1600-1919`: `symbolically_evaluate_gep`'s doc comment enumerates the same four deferrals, and the body confirms them — early `return Ok(None)` on `in_range.is_some()` (1657), on a non-`Pointer` base type (1662), and on `is_null_or_inttoptr_nonzero_base(ptr)` (1706); the inbounds-inference site (1710-1711) is a bare comment with no code, and `build_canonical_i8_gep` still runs at 1718, so that path folds with weaker flags rather than declining. Caller at 2099-2116 falls back to `constant_fold_get_element_ptr` when the symbolic path returns `None`. Read upstream `orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Analysis/ConstantFolding.cpp:843-991`: `CastGEPIndices` (845-878) called at 890-892; `InRange->sextOrTrunc(BitWidth)` at 911-913 and the per-level `.subtract(Offset)`/`intersectWith` at 934-938; the `(Ptr->isNullValue() || BaseIntVal != 0) && !DL.mustNotIntroduceIntToPtr(...)` → `insertBits` → `getIntToPtr` block at 953-971; the `getPointerDereferenceableBytes` inbounds inference at 973-980. All four exist as described. Grepped the whole `crates/` tree for `cast_gep_indices`/`CastGEPIndices` — only two hits, both prose in the doc comment; no implementation. Same for a dereferenceable-bytes query — the only hit is the doc comment at 1640. Falsifying the recorded blockers: `grep "fn insert_bits"` hit `crates/llvmkit-ir/src/support/ap_int.rs:354` (read 345-365 — a working bit-copy loop, with an upstream-ported test at `tests/ap_int_upstream_bits.rs:406`). Read `orig_cpp/.../llvm/include/llvm/IR/DataLayout.h:450-452,479-482` for `mustNotIntroduceIntToPtr`'s definition, then read `crates/llvmkit-ir/src/data_layout.rs:510-527`, which carries `has_unstable_representation(addr_space)` and `has_external_state(addr_space)` — both components — each documented as mirroring its upstream counterpart. Read `crates/llvmkit-ir/src/constant.rs:130-171` for `ConstantExprInRange`: no range arithmetic beyond accessors, confirming the `in_range` blocker. `git log -- crates/llvmkit-ir/src/analysis/constant_folding.rs` shows the most recent touch is b9e5c97 (LLParser parity W2.1-2.2); nothing since has revisited this path, and the file is unmodified in the current working tree.
 
 </details>
 
 ### 56. ppc_fp128 component pair stored mirrored from upstream
 
-*IR model / ApFloat* — crates/llvmkit-ir/src/ap_float.rs (`ppc_words`); crates/llvmkit-ir/tests/ap_float_ppc_word_order.rs (module doc); crates/llvmkit-ir/tests/ap_float_upstream_predicates.rs::get_zero; crates/llvmkit-asmparser/tests/parser_hex_float_word_order.rs (module doc)
+*IR model / ApFloat* — crates/llvmkit-ir/src/support/ap_float.rs (`ppc_words`); crates/llvmkit-ir/tests/ap_float_ppc_word_order.rs (module doc); crates/llvmkit-ir/tests/ap_float_upstream_predicates.rs::get_zero; crates/llvmkit-asmparser/tests/parser_hex_float_word_order.rs (module doc)
 
 - **LLVM:** `DoubleAPFloat::bitcastToAPInt` builds `Data[] = {Floats[0]…, Floats[1]…}` then `APInt(128, 2, Data)`, and APInt word 0 is least significant — so the *leading* double lands in the **low** 64 bits. `TEST(APFloatTest, getZero)` therefore expects `PPCDoubleDouble` negative zero as `{0x8000000000000000, 0}`.
 - **llvmkit:** `ppc_words` reads the **high** word as the leading double. `ap_float_upstream_predicates.rs::get_zero` pins the mirrored row `(PPC, true, [0, 0x8000_0000_0000_0000])` with an inline comment `// Upstream: {0x8000000000000000, 0} — mirrored here`. `ap_float_ppc_word_order.rs` pins the mirroring itself and states outright that `to_bits` "does **not** agree with upstream's `bitcastToAPInt` for this one semantics".
@@ -2407,73 +2485,27 @@ Upstream orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Support/APFloat.cpp, Doub
 
 </details>
 
-### 58. Attribute groups are never *formed* by the printer — **TWO DUPLICATES MERGED (W11)**
+### 58. Global variable attributes lack an assembler writer arm
 
-*printer (AsmWriter)* — crates/llvmkit-ir/src/asm_writer.rs (`fmt_function`, `fmt_global`, the `attributes #N = { … }` emitter), crates/llvmkit-ir/src/global_variable.rs, crates/llvmkit-asmparser/src/ll_parser.rs (`parse_global`)
+`SlotTracker::processModule` registers global variable attribute sets before
+function attribute sets. `AssemblyWriter::printGlobal` emits their slot
+references and `writeAllAttributeGroups` emits the definitions.
 
-This is the **printer** half of the attribute-group gap. Its parser twin is
-**D9** (the `validateEndOfModule` group merge and the `align`-out-of-group
-move); neither entry restates the other, and the two close together because
-the merge decides what survives into the printed group.
-
-**Two entries were deleted into this one at W11**, both saying the same thing
-from a different angle and neither adding a defect the other lacked:
-
-- former **40**, "Function attributes are never hoisted into an attribute
-  group" — the function-header framing, plus two facts kept below (upstream
-  mints a group slot per `CallBase` too, so *call sites* diverge as well; and
-  llvmkit never emits the `; Function Attrs: …` comment
-  `AssemblyWriter::printFunction` writes above a function carrying fn attrs);
-- former **57**, "No attribute-group printer, so half of two upstream fixtures
-  is unreachable" — the blocked-fixture framing, kept below with its test
-  citations and with its own correction: the fixture is
-  `test/Assembler/globalvariable-attributes.ll`, not the hyphenated
-  `global-variable-attributes.ll`, which does not exist upstream.
-
-- **LLVM:** `SlotTracker::CreateAttributeSetSlot` assigns one `#N` slot per
-  distinct `AttributeSet` — `processModule` calls it for every function's
-  `getAttributes().getFnAttrs()` and every global's `getAttributes()`, and
-  `processFunction` calls it for every `CallBase`'s function attributes — and
-  `AssemblyWriter::writeAllAttributeGroups` emits the groups at the end of the
-  module. `printFunction` therefore writes `define void @f23() #13`, never an
-  inline function attribute, with `attributes #13 = { alignstack=4 }` below and
-  a `; Function Attrs: alignstack(4)` comment above; `printGlobal` emits the
-  same `#N` for a global.
-- **llvmkit:** `asm_writer.rs` prints function attributes inline on the header
-  and at the call site, and emits an `attributes #N = { … }` block only for
-  groups the *input* already carried — the module's group table is written
-  only by `ModuleCore::set_attribute_group`, whose sole non-test caller is the
-  parser. Numbering is therefore input-preserved, not printer-derived. A
-  global's trailing attribute list is not printed at all, and is not *parsed*
-  either: `parse_global`'s property loop ends at `unknown global variable
-  property!` with no counterpart to upstream's trailing
-  `parseFnAttributeValuePairs`, and `GlobalVariableData` has no attribute
-  field. The `; Function Attrs:` comment is never emitted. Output is bulkier
-  than upstream's and diverges byte-for-byte from `llvm-dis` for any module
-  with function attributes — which the parser/printer contract says should not
-  happen.
-- **Why:** recorded in `docs/future-work.md` (W5/W7) and routed to W13
-  deliberately: D9's merge decides which attributes survive into the printed
-  group, so building the writer first would pin output the merge then changes.
-- **Fix:** port `CreateAttributeSetSlot` + `writeAllAttributeGroups` together
-  with D9's merge and alignment move, switch the function-header, call-site and
-  global printers to `#N`, add the `; Function Attrs:` comment line, accept the
-  trailing global attribute list in `parse_global`, and merge the input's own
-  groups into the same slot space.
-- **What is blocked by it:** `test/Bitcode/attributes.ll`'s `@f23` writes
-  `define void @f23() alignstack(4)` inline and CHECKs
-  `attributes #13 = { alignstack=4 }`, pinning both halves of the group
-  spelling at once; only the parse half is asserted, by
-  `crates/llvmkit-asmparser/tests/parser_attribute_matrix.rs::inline_alignstack_parses_and_round_trips`,
-  whose doc comment says so. `test/Assembler/globalvariable-attributes.ll`'s
-  `@g1`–`@g4` need the trailing global attribute list *and* the group printer
-  and are not ported at all
-  (`crates/llvmkit-asmparser/tests/parser_module_level.rs`, whose
-  `@g5`–`@g14` half is ported and whose doc comment names the gap).
+`AttributeGroupSlots` in `asm_writer.rs` numbers and deduplicates function
+and call-site sets for module output. The strict
+`test/Transforms/DCE/op_bundles.ll` fixture checks the resulting function
+reference. Global variable attribute sets still need storage and parser
+support. Their ordering and rendering are covered upstream by
+`test/Assembler/globalvariable-attributes.ll`.
 
 ### 99. Metadata is numbered by arena position, not reachability, so a node AutoUpgrade replaces still prints
 
 *printer* — crates/llvmkit-ir/src/asm_writer.rs (the numbered-metadata loop and `metadata_slot_map`); exposed by crates/llvmkit-ir/src/auto_upgrade.rs
+
+The `debugify,dce` pipeline on `test/Transforms/DCE/basic.ll` exposes the
+same gap. The printer emits locations for removed instructions, and reparsing
+the output assigns different metadata numbers. The original DCE FileCheck
+directives pass before and after the round trip.
 
 - **LLVM:** `SlotTracker::processModule` mints metadata slots by *walking* — named metadata operands, global and function attachments, instruction attachments, function-local metadata — so a node nothing references is never numbered and `writeAllMDNodes` never prints it. `MDNode::get` also uniques, so rebuilding a tuple with identical contents yields the same node.
 - **llvmkit:** the printer walks `metadata_store().nodes()` and numbers *every* non-`MDString` node in arena order. Before W13d that was invisible: the parser only interned nodes the text named, so every node was reachable. `UpgradeModuleFlags` breaks that — it replaces a flag tuple with a freshly interned one, and the superseded tuple stays in the arena and still prints. `test/Bitcode/upgrade-module-flag.ll` therefore prints its five upgraded flags plus three orphaned pre-upgrade tuples, where `llvm-dis` prints six nodes numbered `!0`–`!5`. The output still re-parses (a dead `!N = ...` definition is legal), so only the byte-for-byte half of the contract is broken. **W10 added a second producer**: `UpgradeNVVMAnnotations` rebuilds every `!nvvm.annotations` entry it did not fully consume, and `MetadataStore::push_tuple` never uniques (`intern_string` does — tuples do not), so a rebuilt entry with *identical contents* gets a fresh slot and both print. `parser_auto_upgrade.rs::a_repeated_nvvm_annotation_entry_is_visited_once` and `::malformed_nvvm_annotations_are_preserved_rather_than_upgraded` assert the fresh numbers and say why.
@@ -2543,10 +2575,10 @@ pins the string. What survives is the metadata half and a model gap.
 A public query answers differently from its LLVM counterpart, or a structure LLVM has is missing.
 
 **Triaged 2026-08-29.** Every entry in this band carries a verdict in its
-heading. `**WILL NOT CLOSE**` marks a difference that follows from the project
-charter (no code generation, no target backends, no linking) or from a settled
-design decision, and each such entry states which — those are not pending work
-and should not be re-triaged. `**NARROWED**` and `**FIXED**` mean what they do
+heading. `**WILL NOT CLOSE**` records a decision from that triage. Backend
+work was outside the IR program at the time and remains unscheduled. Revisit
+backend-related decisions when the roadmap schedules that work.
+`**NARROWED**` and `**FIXED**` mean what they do
 elsewhere in this file. An entry with no marker is pending work whose
 description was checked and stands. Three entries were deleted in that pass:
 two the tree had already closed (`flags.ll`'s vector trunc functions, and
@@ -2583,7 +2615,7 @@ upstream's fixed deep depth", was this entry written a second time: same
 routine (`phi_known_bits`), same coordinates, same rationale, same fix.
 Deleted at W11 rather than left to be closed twice.
 
-*analysis* — crates/llvmkit-ir/src/value_tracking.rs (`phi_known_bits`)
+*analysis* — crates/llvmkit-ir/src/analysis/value_tracking.rs (`phi_known_bits`)
 
 - **LLVM:** `computeKnownBitsFromOperator`'s `Instruction::PHI` arm gates its incoming-value intersection on `Depth < MaxAnalysisRecursionDepth - 1` and then recurses at that fixed depth, capping the search under an incoming value at one level so it does not spin around loops.
 - **llvmkit:** the gate is ported; the recursion is at `depth + 1`, so llvmkit can prove strictly more about a shallow phi than upstream does.
@@ -2604,7 +2636,7 @@ Deleted at W11 rather than left to be closed twice.
 > which point all three land together. It is recorded so the weaker answers are
 > not read as an oversight; do not re-triage it.
 
-*analysis* — crates/llvmkit-ir/src/select_pattern.rs (`not_value`, `look_through_cast_arm`)
+*analysis* — crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs (`not_value`, `look_through_cast_arm`)
 
 - **LLVM:** `getNotValue`'s second arm folds `~C` for a constant operand via `ConstantInt::get(V->getType(), ~*C)`, and `lookThroughCastConst` builds a casted constant with `ConstantExpr::getTrunc` / `ConstantFoldCastOperand` and checks it round-trips. Both let `matchSelectPattern` recognise shapes llvmkit's ports do not.
 - **llvmkit:** `not_value` reports only the `xor X, -1` form, and `look_through_cast_arm` ports only the two arrangements that need no new value. A `not` written as a folded constant, and the cast arrangement needing a materialised constant, are not recognised — each forgoes a match rather than inventing one, so the select-pattern result is weaker than upstream's.
@@ -2613,7 +2645,7 @@ Deleted at W11 rather than left to be closed twice.
 
 <details><summary>Verification evidence</summary>
 
-Claim is accurate and the divergence is unchanged in the working tree (`git status` shows C:/Users/olegg/Desktop/llvmkit/crates/llvmkit-ir/src/select_pattern.rs clean; last touch was 15e4d87, a casing refactor, not a behavior change). 1) llvmkit `not_value`, C:/Users/olegg/Desktop/llvmkit/crates/llvmkit-ir/src/select_pattern.rs:1210-1228 — the doc comment states outright that upstream's second arm "mints `ConstantInt::get(V->getType(), ~*C)`... so this reports only the `xor X, -1` form", and the body confirms it: it requires `InstructionKindData::Xor` with an all-ones operand (either order) and returns `None` otherwise. No constant arm. Upstream C:/Users/olegg/Desktop/llvmkit/orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Analysis/ValueTracking.cpp, `getNotValue` (line ~8513) has exactly two arms: `m_Not(m_Value(NotV))` then `if (match(V, m_APInt(C))) return ConstantInt::get(V->getType(), ~(*C));`. The effect reaches `matchSelectPattern`: `not_value` feeds three call sites at select_pattern.rs:811-812, :828-829 (the port of `matchMinMax`'s two "look through not" blocks, ValueTracking.cpp:8546 and :8558) and :1029-1030 (the `lines_up` helper in the `matchMinMaxOfMinMax` port). A `not` spelled as a folded constant — e.g. `(X >s 5) ? ~X : -6` — matches upstream and returns `SPF_SMIN`, and returns no flavor in llvmkit. 2) llvmkit `look_through_cast_arm`, same file :1449-1493 — comment says the `lookThroughCastConst` arm "is not ported; the two shapes that need no new value are", and the body implements only (a) both arms the same cast from the same source type, and (b) `trunc` of a value the compare already widened via `sext`/`zext`. A constant `second` operand falls through to the trunc path and fails, so it is effectively declined. Single caller is select_pattern.rs:471, inside the cast-looking path of `match_select_pattern`. Upstream `lookThroughCast` (ValueTracking.cpp:9030) has three arms, and its middle one is `auto *C = dyn_cast<Constant>(V2); if (C) return lookThroughCastConst(CmpI, SrcTy, C, CastOp);`. `lookThroughCastConst` (:8935-9012) builds a new constant with `ConstantExpr::getTrunc` (ZExt/SExt cases) or `ConstantFoldCastOperand` (Trunc/FPTrunc/FPExt/FPToUI/FPToSI/UIToFP/SIToFP), then round-trips it: `CastedBack = ConstantFoldCastOperand(*CastOp, CastedTo, C->getType(), DL); if (CastedBack && CastedBack != C) return nullptr;` — precisely the "checks it round-trips" the claim describes. 3) The gap is a recorded deliberate choice, not an oversight: C:/Users/olegg/Desktop/llvmkit/docs/future-work.md:832-837, "Two arms are deliberately narrower, both because they would need to mint a constant... Each forgoes a match rather than inventing one." That matches the claim's characterization. One nit, in llvmkit's comment rather than in the claim: select_pattern.rs:1452 calls `lookThroughCastConst` "Upstream's third arm", but it is the second arm in code order and item 2 of 3 in upstream's own doc comment (the trunc/`m_ZExtOrSExt` case is third). The claim's own wording does not repeat this, so it needs no correction.
+Claim is accurate and the divergence is unchanged in the working tree (`git status` shows C:/Users/olegg/Desktop/llvmkit/crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs clean; last touch was 15e4d87, a casing refactor, not a behavior change). 1) llvmkit `not_value`, C:/Users/olegg/Desktop/llvmkit/crates/llvmkit-ir/src/analysis/value_tracking/select_pattern.rs:1210-1228 — the doc comment states outright that upstream's second arm "mints `ConstantInt::get(V->getType(), ~*C)`... so this reports only the `xor X, -1` form", and the body confirms it: it requires `InstructionKindData::Xor` with an all-ones operand (either order) and returns `None` otherwise. No constant arm. Upstream C:/Users/olegg/Desktop/llvmkit/orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Analysis/ValueTracking.cpp, `getNotValue` (line ~8513) has exactly two arms: `m_Not(m_Value(NotV))` then `if (match(V, m_APInt(C))) return ConstantInt::get(V->getType(), ~(*C));`. The effect reaches `matchSelectPattern`: `not_value` feeds three call sites at select_pattern.rs:811-812, :828-829 (the port of `matchMinMax`'s two "look through not" blocks, ValueTracking.cpp:8546 and :8558) and :1029-1030 (the `lines_up` helper in the `matchMinMaxOfMinMax` port). A `not` spelled as a folded constant — e.g. `(X >s 5) ? ~X : -6` — matches upstream and returns `SPF_SMIN`, and returns no flavor in llvmkit. 2) llvmkit `look_through_cast_arm`, same file :1449-1493 — comment says the `lookThroughCastConst` arm "is not ported; the two shapes that need no new value are", and the body implements only (a) both arms the same cast from the same source type, and (b) `trunc` of a value the compare already widened via `sext`/`zext`. A constant `second` operand falls through to the trunc path and fails, so it is effectively declined. Single caller is select_pattern.rs:471, inside the cast-looking path of `match_select_pattern`. Upstream `lookThroughCast` (ValueTracking.cpp:9030) has three arms, and its middle one is `auto *C = dyn_cast<Constant>(V2); if (C) return lookThroughCastConst(CmpI, SrcTy, C, CastOp);`. `lookThroughCastConst` (:8935-9012) builds a new constant with `ConstantExpr::getTrunc` (ZExt/SExt cases) or `ConstantFoldCastOperand` (Trunc/FPTrunc/FPExt/FPToUI/FPToSI/UIToFP/SIToFP), then round-trips it: `CastedBack = ConstantFoldCastOperand(*CastOp, CastedTo, C->getType(), DL); if (CastedBack && CastedBack != C) return nullptr;` — precisely the "checks it round-trips" the claim describes. 3) The gap is a recorded deliberate choice, not an oversight: C:/Users/olegg/Desktop/llvmkit/docs/future-work.md:832-837, "Two arms are deliberately narrower, both because they would need to mint a constant... Each forgoes a match rather than inventing one." That matches the claim's characterization. One nit, in llvmkit's comment rather than in the claim: select_pattern.rs:1452 calls `lookThroughCastConst` "Upstream's third arm", but it is the second arm in code order and item 2 of 3 in upstream's own doc comment (the trunc/`m_ZExtOrSExt` case is third). The claim's own wording does not repeat this, so it needs no correction.
 
 </details>
 
@@ -2652,7 +2684,7 @@ crates/llvmkit-ir/src/instructions.rs:1430 `fn phi_remove_incoming` — body is 
 > element for element, `expression_operand_size` ports
 > `DIExpression::ExprOperand::getSize`, and `DwarfExpressionOperand::element` /
 > `expression_elements` recover upstream's `uint64_t` element array from the
-> stored spellings through the drift-locked `crate::dwarf` tables. The
+> stored spellings through the drift-locked `crate::binary_format::dwarf` tables. The
 > AsmWriter now carries `writeDIExpression`'s branch on `isValid()`: a valid
 > expression prints operation names, an invalid one prints the raw elements.
 > The two stale in-code comments (`ll_parser.rs`'s `parse_di_expression_body`
@@ -2701,17 +2733,17 @@ crates/llvmkit-ir/src/instructions.rs:1430 `fn phi_remove_incoming` — body is 
 > `UPSTREAM.md` rows marked "no llvmkit spelling" so the coverage gap reads as
 > deliberate. Do not re-triage the transforms themselves.
 
-*analysis / VectorUtils* — crates/llvmkit-ir/src/vector_utils.rs (module header, and `widen_shuffle_mask_elements`'s doc)
+*analysis / VectorUtils* — crates/llvmkit-ir/src/analysis/vector_utils.rs (module header, and `widen_shuffle_mask_elements`'s doc)
 
 - **LLVM:** `widenShuffleMaskElts`, `narrowShuffleMaskElts` and friends read mask elements as raw `int`s, so the same functions serve both the IR alphabet `{lane, poison}` and the wider one SelectionDAG and the X86 backend use, where `SM_SentinelZero` is `-2`. The widening rule is "negatives must be *equal* across a widened group", which distinguishes `-1` from `-2`.
 - **llvmkit:** The transforms take `&[ShuffleMaskElem]`, which has only `Lane(n)` and `Poison`, so the equal-negatives rule collapses to "all poison". Three upstream assertions in `VectorUtilsTest.cpp` have no llvmkit spelling as a result.
-- **Why:** Recorded in the module header as permanent, not pending: "code generation and target backends are out of scope", so no mask llvmkit can hold distinguishes the two negatives and the difference is unobservable in-tree. `widen_shuffle_mask_elements` repeats it at its site, and `tests/vector_utils_masks.rs` records the three unportable assertions.
-- **Fix:** No fix warranted — the narrowing follows from the project charter, and the recorded reason is verified: `ShuffleMaskElem` genuinely has no sentinel-zero variant. The only action is to keep the three unportable upstream assertions visible: they are already listed in `tests/vector_utils_masks.rs`, and they should carry `UPSTREAM.md` rows marked "no llvmkit spelling" so the coverage gap reads as deliberate rather than missing.
-- **Correction from verification:** Accurate as described; only the second line citation is stale. The site note is on `widen_shuffle_mask_elements` (crates/llvmkit-ir/src/vector_utils.rs:851-860), not :208-213 — that range is now inside `is_splat_value`'s doc comment. The module-header citation (:34-43) is exact. Two further precisions: the alphabet restriction is enforced at the type level *and* at decode time — `ShuffleMaskElem::from_encoded` (crates/llvmkit-ir/src/instr_types.rs:2607) maps every negative to `Poison`, so `{-2,-2,-3,-3}` is not merely unspellable but unrepresentable; and the two widen fixtures are re-asserted a second time through `getShuffleMaskWithWidestElts` upstream, so "three assertions" counts distinct fixtures rather than distinct EXPECT lines (llvmkit's own test header says the same and flags the duplication).
+- **Why:** `ShuffleMaskElem` models the textual IR alphabet, so the two negative sentinels cannot be distinguished on the current surface. `tests/vector_utils_masks.rs` records the upstream assertions that require the wider alphabet.
+- **Follow-up:** Revisit the wider alphabet with a SelectionDAG or backend consumer. Preserve the IR constraints on `ShuffleMaskElem`.
+- **Correction from verification:** Accurate as described; only the second line citation is stale. The site note is on `widen_shuffle_mask_elements` (crates/llvmkit-ir/src/analysis/vector_utils.rs:851-860), not :208-213 — that range is now inside `is_splat_value`'s doc comment. The module-header citation (:34-43) is exact. Two further precisions: the alphabet restriction is enforced at the type level *and* at decode time — `ShuffleMaskElem::from_encoded` (crates/llvmkit-ir/src/instr_types.rs:2607) maps every negative to `Poison`, so `{-2,-2,-3,-3}` is not merely unspellable but unrepresentable; and the two widen fixtures are re-asserted a second time through `getShuffleMaskWithWidestElts` upstream, so "three assertions" counts distinct fixtures rather than distinct EXPECT lines (llvmkit's own test header says the same and flags the duplication).
 
 <details><summary>Verification evidence</summary>
 
-crates/llvmkit-ir/src/instr_types.rs:2575-2613 — `pub enum ShuffleMaskElem { Lane(u32), Poison }`, with `from_encoded(value: i64)` collapsing any negative (`u32::try_from` Err) to `Poison`. crates/llvmkit-ir/src/vector_utils.rs — all five transforms (`narrow_shuffle_mask_elements` :804, `widen_shuffle_mask_elements` :861, `widen_shuffle_mask_elements_in_pairs` :926, `scale_shuffle_mask_elements` :966, `shuffle_mask_with_widest_elements` :999) take `&[ShuffleMaskElem]`; the widen negative arm is `ShuffleMaskElem::Poison => { if !slice.iter().all(|e| *e == ShuffleMaskElem::Poison) { return None } scaled.push(ShuffleMaskElem::Poison) }` (:890-895), i.e. "all poison". Module header :34-43 states the narrowing verbatim; widen's doc :851-860 names `SM_SentinelZero` and the two absent fixtures. orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Analysis/VectorUtils.cpp, `llvm::widenShuffleMaskElts(int Scale, ArrayRef<int>, SmallVectorImpl<int>&)` — `if (SliceFront < 0) { if (!all_equal(MaskSlice)) return false; ScaledMask.push_back(SliceFront); }`, propagating the sentinel value itself. orig_cpp/.../llvm/unittests/Analysis/VectorUtilsTest.cpp — `narrowShuffleMaskElts(1, {3,2,0,-2}, …)` expecting `{3,2,0,-2}`; `EXPECT_FALSE(widenShuffleMaskElts(2, {-1,-2,-1,-1}, …))`; `EXPECT_TRUE(widenShuffleMaskElts(2, {-2,-2,-3,-3}, …))`; plus the same two masks re-run through `getShuffleMaskWithWidestElts`. crates/llvmkit-ir/tests/vector_utils_masks.rs:10-35 records exactly those three as having no llvmkit spelling, and its `mask()` helper routes through `from_encoded`, so a sentinel fixture would silently collapse to poison rather than test anything.
+crates/llvmkit-ir/src/instr_types.rs:2575-2613 — `pub enum ShuffleMaskElem { Lane(u32), Poison }`, with `from_encoded(value: i64)` collapsing any negative (`u32::try_from` Err) to `Poison`. crates/llvmkit-ir/src/analysis/vector_utils.rs — all five transforms (`narrow_shuffle_mask_elements` :804, `widen_shuffle_mask_elements` :861, `widen_shuffle_mask_elements_in_pairs` :926, `scale_shuffle_mask_elements` :966, `shuffle_mask_with_widest_elements` :999) take `&[ShuffleMaskElem]`; the widen negative arm is `ShuffleMaskElem::Poison => { if !slice.iter().all(|e| *e == ShuffleMaskElem::Poison) { return None } scaled.push(ShuffleMaskElem::Poison) }` (:890-895), i.e. "all poison". Module header :34-43 states the narrowing verbatim; widen's doc :851-860 names `SM_SentinelZero` and the two absent fixtures. orig_cpp/llvm-project-llvmorg-22.1.4/llvm/lib/Analysis/VectorUtils.cpp, `llvm::widenShuffleMaskElts(int Scale, ArrayRef<int>, SmallVectorImpl<int>&)` — `if (SliceFront < 0) { if (!all_equal(MaskSlice)) return false; ScaledMask.push_back(SliceFront); }`, propagating the sentinel value itself. orig_cpp/.../llvm/unittests/Analysis/VectorUtilsTest.cpp — `narrowShuffleMaskElts(1, {3,2,0,-2}, …)` expecting `{3,2,0,-2}`; `EXPECT_FALSE(widenShuffleMaskElts(2, {-1,-2,-1,-1}, …))`; `EXPECT_TRUE(widenShuffleMaskElts(2, {-2,-2,-3,-3}, …))`; plus the same two masks re-run through `getShuffleMaskWithWidestElts`. crates/llvmkit-ir/tests/vector_utils_masks.rs:10-35 records exactly those three as having no llvmkit spelling, and its `mask()` helper routes through `from_encoded`, so a sentinel fixture would silently collapse to poison rather than test anything.
 
 </details>
 
@@ -2722,8 +2754,8 @@ crates/llvmkit-ir/src/instr_types.rs:2575-2613 — `pub enum ShuffleMaskElem { L
 > (`ap_int_upstream_ops.rs::carryless_mul`, `UPSTREAM.md` row marked `port`).
 > `ap_int_upstream.rs`'s header no longer calls GCD, clmul and the rotate family
 > "APIs llvmkit does not have"; `ap_float_upstream_predicates.rs`'s no longer
-> says `FPClassTest` is unmodelled (it is `llvmkit_ir::fp_class::FpClassTest`,
-> and the `classify()` assertions live beside it in `fp_class.rs`);
+> says `FPClassTest` is unmodelled (it is `llvmkit_ir::support::known_fp_class::FpClassTest`,
+> and the `classify()` assertions live beside it in [the same module](../crates/llvmkit-ir/src/support/known_fp_class.rs));
 > `ap_float_from_string.rs`'s no longer cites a `docs/future-work.md` entry that
 > did not exist, no longer counts `makeNaN` among the unported fixtures, and the
 > backlog entry it claimed has now been written.
@@ -3009,8 +3041,8 @@ no fixture exhibits any of the four — a hypothesis until one does)
 is a function": `crates/llvmkit-ir/src/verifier.rs` (the
 `Direct call cannot have a ptrauth bundle` check, and `visitCallBrInst`'s
 `Callbr: indirect function / invalid signature`),
-`crates/llvmkit-ir/src/value_tracking.rs` (the `returned` lookup's
-`getCalledFunction()` arm), `crates/llvmkit-ir/src/speculation.rs`
+`crates/llvmkit-ir/src/analysis/value_tracking.rs` (the `returned` lookup's
+`getCalledFunction()` arm), `crates/llvmkit-ir/src/analysis/value_tracking/speculation.rs`
 (`isSafeToSpeculativelyExecute`'s `Call` arm, before `callee_is_speculatable`).
 
 - **LLVM:** `CallBase::getCalledFunction` (`IR/InstrTypes.h`) is
@@ -3154,6 +3186,36 @@ answered by `Constant::kind` as `ConstantKind::ForwardReference`
 - **Fix:** mint the placeholder as a global (a `GlobalVariable` with no
   initializer, removed when replaced), so `kind()` answers `GlobalValue` as
   upstream does — or keep the bare constant as deliberate and say so here.
+
+## Interprocedural analysis
+
+### 146. GlobalsModRef conservatively declines some summaries
+
+**Severity:** model-gap
+**Where:** `analysis/globals_mod_ref.rs::summarize_component` and
+`analyze_uses_of_pointer` against `GlobalsModRef.cpp`.
+
+- `GlobalsAAResult::AnalyzeCallGraph` selects `F` from the first SCC member
+  for its exact-definition and attribute checks. llvmkit checks each member.
+  An interposable member may run a different body regardless of its position
+  in the component. `interposable_member_makes_a_component_unknown` exercises
+  the interposable callee when the first member has an exact definition.
+- `AnalyzeCallGraph` skips call instructions in its body scan and joins
+  callee summaries through the graph. llvmkit declines when an operand bundle
+  carries memory effects. A callee summary does not cover effects attached
+  to the call site. See LLVM's `LangRef.rst` operand bundle rules and
+  `effectful_operand_bundle_prevents_a_callers_summary`.
+  The same restriction applies to the call-site query, which also combines
+  the call arguments with the callee summary.
+- `GlobalsAAResult::AnalyzeUsesOfPointer` treats a store as a write when
+  the pointer matches its destination. llvmkit checks both roles before
+  tracking a global. `storing_an_address_in_its_own_global_is_a_pointer_escape`
+  covers a store that also saves the pointer.
+
+These are conservative choices. Matching the corresponding LLVM branches
+would require an independent argument that those cases justify the tighter
+bound. Deallocator recognition and the call-site GlobalsAA queries are
+tracked in [future work](future-work.md).
 
 ## Coverage, tooling and provenance
 

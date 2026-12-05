@@ -30,6 +30,7 @@
 //! [`ConstantIntValue`]: crate::constants::ConstantIntValue
 //! [`ConstantFloatValue`]: crate::constants::ConstantFloatValue
 
+use super::addr_space::AddressSpace;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::constants::{ConstantFloatValue, ConstantIntValue};
 use super::derived_types::{FloatType, IntType};
@@ -39,9 +40,10 @@ use super::int_width::{IntDyn, IntoConstantInt};
 use super::module::ModuleBrand;
 use super::value::ValueKindData;
 use crate::Branded;
-use crate::ap_int::ApInt;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
+use crate::instr_types::{BinaryOpcode, CastOpcode};
 use crate::module::{Module, ModuleRef, Unverified};
+use crate::support::ap_int::ApInt;
 use crate::r#type::{Type, TypeData, TypeKind, TypeSlot, TypeSlotAccess};
 use crate::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueSlot, ValueSlotAccess, sealed,
@@ -85,17 +87,141 @@ impl ConstantExprOpcode {
         }
     }
 
-    pub(crate) fn is_cast(self) -> bool {
-        matches!(
-            self,
+    /// The operands an expression of this opcode takes, as
+    /// [`crate::ConstantExprError::OperandCount`] states them.
+    pub(crate) fn expected_operands(self) -> &'static str {
+        match self {
             Self::Trunc
-                | Self::PtrToAddr
-                | Self::PtrToInt
-                | Self::IntToPtr
-                | Self::BitCast
-                | Self::AddrSpaceCast
-        )
+            | Self::PtrToAddr
+            | Self::PtrToInt
+            | Self::IntToPtr
+            | Self::BitCast
+            | Self::AddrSpaceCast => "one operand",
+            Self::Add | Self::Sub | Self::Xor | Self::ExtractElement => "two operands",
+            Self::InsertElement | Self::ShuffleVector => "three operands",
+            Self::GetElementPtr => "a pointer base",
+        }
     }
+
+    pub(crate) fn is_cast(self) -> bool {
+        self.cast_opcode().is_some()
+    }
+
+    /// What an expression of this opcode is: a binary operator or a cast,
+    /// with the instruction opcode it is, or one of the four other
+    /// expressions. A `match` on the shape binds the instruction opcode where
+    /// it exists, so no arm has to re-derive it.
+    pub(crate) const fn shape(self) -> ConstantExprShape {
+        match self {
+            Self::Add => ConstantExprShape::Binary(BinaryOpcode::Add),
+            Self::Sub => ConstantExprShape::Binary(BinaryOpcode::Sub),
+            Self::Xor => ConstantExprShape::Binary(BinaryOpcode::Xor),
+            Self::Trunc => ConstantExprShape::Cast(CastOpcode::Trunc),
+            Self::PtrToAddr => ConstantExprShape::Cast(CastOpcode::PtrToAddr),
+            Self::PtrToInt => ConstantExprShape::Cast(CastOpcode::PtrToInt),
+            Self::IntToPtr => ConstantExprShape::Cast(CastOpcode::IntToPtr),
+            Self::BitCast => ConstantExprShape::Cast(CastOpcode::BitCast),
+            Self::AddrSpaceCast => ConstantExprShape::Cast(CastOpcode::AddrSpaceCast),
+            Self::GetElementPtr => ConstantExprShape::GetElementPtr,
+            Self::ShuffleVector => ConstantExprShape::ShuffleVector,
+            Self::InsertElement => ConstantExprShape::InsertElement,
+            Self::ExtractElement => ConstantExprShape::ExtractElement,
+        }
+    }
+
+    /// The instruction binary opcode a binary expression of this opcode is, or
+    /// `None` for an opcode that is no binary operator.
+    pub(crate) const fn binary_opcode(self) -> Option<BinaryOpcode> {
+        match self.shape() {
+            ConstantExprShape::Binary(opcode) => Some(opcode),
+            ConstantExprShape::Cast(_)
+            | ConstantExprShape::GetElementPtr
+            | ConstantExprShape::ShuffleVector
+            | ConstantExprShape::InsertElement
+            | ConstantExprShape::ExtractElement => None,
+        }
+    }
+
+    /// The expression opcode of a binary operator, or `None` for one LLVM 22
+    /// keeps no constant expression of (`ConstantExpr::isDesirableBinOp`'s
+    /// complement: `mul`, the divisions, shifts, `and` / `or`, the
+    /// floating-point operators).
+    pub(crate) const fn from_binary_opcode(opcode: BinaryOpcode) -> Option<Self> {
+        match opcode {
+            BinaryOpcode::Add => Some(Self::Add),
+            BinaryOpcode::Sub => Some(Self::Sub),
+            BinaryOpcode::Xor => Some(Self::Xor),
+            BinaryOpcode::Mul
+            | BinaryOpcode::Udiv
+            | BinaryOpcode::Sdiv
+            | BinaryOpcode::Urem
+            | BinaryOpcode::Srem
+            | BinaryOpcode::Shl
+            | BinaryOpcode::Lshr
+            | BinaryOpcode::Ashr
+            | BinaryOpcode::And
+            | BinaryOpcode::Or
+            | BinaryOpcode::Fadd
+            | BinaryOpcode::Fsub
+            | BinaryOpcode::Fmul
+            | BinaryOpcode::Fdiv
+            | BinaryOpcode::Frem => None,
+        }
+    }
+
+    /// The expression opcode of a cast, or `None` for one LLVM 22 keeps no
+    /// constant expression of (`ConstantExpr::isDesirableCastOp`'s
+    /// complement: the extensions and the floating-point casts).
+    pub(crate) const fn from_cast_opcode(opcode: CastOpcode) -> Option<Self> {
+        match opcode {
+            CastOpcode::Trunc => Some(Self::Trunc),
+            CastOpcode::PtrToAddr => Some(Self::PtrToAddr),
+            CastOpcode::PtrToInt => Some(Self::PtrToInt),
+            CastOpcode::IntToPtr => Some(Self::IntToPtr),
+            CastOpcode::BitCast => Some(Self::BitCast),
+            CastOpcode::AddrSpaceCast => Some(Self::AddrSpaceCast),
+            CastOpcode::Zext
+            | CastOpcode::Sext
+            | CastOpcode::FpTrunc
+            | CastOpcode::FpExt
+            | CastOpcode::FpToUi
+            | CastOpcode::FpToSi
+            | CastOpcode::UiToFp
+            | CastOpcode::SiToFp => None,
+        }
+    }
+
+    /// The instruction cast opcode a cast expression of this opcode is
+    /// (`ConstantExpr::getCast`'s `Opcode`), or `None` for an opcode that is no
+    /// cast.
+    pub(crate) const fn cast_opcode(self) -> Option<CastOpcode> {
+        match self.shape() {
+            ConstantExprShape::Cast(opcode) => Some(opcode),
+            ConstantExprShape::Binary(_)
+            | ConstantExprShape::GetElementPtr
+            | ConstantExprShape::ShuffleVector
+            | ConstantExprShape::InsertElement
+            | ConstantExprShape::ExtractElement => None,
+        }
+    }
+}
+
+/// What a [`ConstantExprOpcode`] is (see [`ConstantExprOpcode::shape`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConstantExprShape {
+    /// `add`, `sub` or `xor`, as this instruction opcode.
+    Binary(BinaryOpcode),
+    /// One of the six casts LLVM 22 keeps an expression of, as this
+    /// instruction opcode.
+    Cast(CastOpcode),
+    /// `getelementptr`.
+    GetElementPtr,
+    /// `shufflevector`.
+    ShuffleVector,
+    /// `insertelement`.
+    InsertElement,
+    /// `extractelement`.
+    ExtractElement,
 }
 
 /// No-wrap flags accepted by LLVM 22's `add`/`sub` constant-expression parser.
@@ -268,6 +394,20 @@ pub(crate) fn is_undef_or_poison<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         constant.kind(),
         ConstantKind::Data(ConstantDataKind::Undef(_))
     )
+}
+
+/// The address space of an LLVM `ConstantPointerNull`.
+pub(crate) fn null_pointer_address_space<B: ModuleBrand, C: Capability>(
+    value: Value<'_, B, C>,
+) -> Option<AddressSpace> {
+    if matches!(
+        &value.data().kind,
+        ValueKindData::Constant(ConstantData::PointerNull)
+    ) && let TypeKind::Pointer { addr_space } = value.ty().kind()
+    {
+        return Some(addr_space);
+    }
+    None
 }
 
 /// Optional optimization and predicate flags attached to a constant expression.

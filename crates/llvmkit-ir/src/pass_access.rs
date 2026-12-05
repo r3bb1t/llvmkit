@@ -27,9 +27,10 @@
 
 #![deny(missing_docs)]
 
-use crate::analysis::{CfgAnalyses, FunctionAnalysisList, ModuleAnalysisList, PreservedAnalyses};
+use crate::CrateOnly;
 use crate::module::{Module, ModuleBrand, Unverified};
-use crate::pass_context::FunctionView;
+use crate::pass_context::{FnReport, FunctionView};
+use crate::pass_manager::analysis_manager::{CfgAnalyses, FunctionAnalysisList, PreservedAnalyses};
 
 mod access_sealed {
     pub trait Sealed {}
@@ -237,6 +238,13 @@ pub trait MutatingFn: FnAccess {
         R: FunctionAnalysisList<'ctx, B>,
         'ctx: 'm,
         'ctx: 'r;
+
+    /// Finish an editor lent by a typed handler and derive its preservation.
+    #[doc(hidden)]
+    fn finish_editor<B: ModuleBrand>(
+        _: CrateOnly,
+        editor: Self::Mutator<'_, '_, '_, B, ()>,
+    ) -> FnReport<B>;
 }
 
 /// A [`ModAccess`] rung that permits mutation — the module-level mirror of
@@ -245,32 +253,17 @@ pub trait MutatingFn: FnAccess {
 /// `mutate()` from a read-only module context (read-only is
 /// structural, not checked; D1). Sealed through the [`ModAccess`] supertrait.
 ///
-/// The mutator itself (`ModRewrite`) carries the module mutation token and the
-/// prefetched module-analysis results, so a transform can read analyses *while*
-/// it rewrites the module; see [`crate::pass_context`].
+/// The editor owns the module mutation capability for its loan.
 pub trait MutatingModule: ModAccess {
     /// The rung-specific mutator [`crate::pass_context::ModCx::mutate`] hands out
-    /// once it has consumed the entry context. `'m` borrows the module token,
-    /// `'r` borrows the prefetched results (mirrors the context's lifetime
-    /// split).
-    type Mutator<'m, 'r, 'ctx, B: ModuleBrand + 'ctx, R: ModuleAnalysisList<'ctx, B>>
-    where
-        'ctx: 'm,
-        'ctx: 'r;
+    /// once it has consumed the entry context. `'m` borrows the module token.
+    type Mutator<'m, B: ModuleBrand>;
 
     /// Build the mutator from the consumed context's parts. Internal plumbing for
     /// [`crate::pass_context::ModCx::mutate`]; hidden from authors (the rung impl
     /// lives next to the mutator definition in `pass_context`).
     #[doc(hidden)]
-    fn into_mutator<'m, 'r, 'ctx, B, R>(
-        token: Self::Token<'m, B>,
-        results: R::ResultRefs<'r>,
-    ) -> Self::Mutator<'m, 'r, 'ctx, B, R>
-    where
-        B: ModuleBrand + 'ctx,
-        R: ModuleAnalysisList<'ctx, B>,
-        'ctx: 'm,
-        'ctx: 'r;
+    fn into_mutator<'m, B: ModuleBrand>(token: Self::Token<'m, B>) -> Self::Mutator<'m, B>;
 }
 
 #[cfg(test)]
@@ -280,7 +273,7 @@ mod tests {
         RewriteModule, StaysVerified, VerdictFold,
     };
     use crate::DominatorTreeAnalysis;
-    use crate::analysis::CfgAnalyses;
+    use crate::pass_manager::analysis_manager::CfgAnalyses;
 
     /// llvmkit-specific capability-lattice lock (no upstream analog: LLVM has no
     /// compile-time pass-capability/verdict distinction).

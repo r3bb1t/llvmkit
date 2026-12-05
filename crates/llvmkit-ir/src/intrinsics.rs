@@ -106,6 +106,7 @@ pub(crate) enum IntrinsicSemantic {
 pub(crate) struct IntrinsicRecord {
     pub enum_name: &'static str,
     pub base_name: &'static str,
+    family: IntrinsicFamily,
     pub target_prefix: &'static str,
     pub is_overloaded: bool,
     pub iit_table_index: u32,
@@ -115,6 +116,12 @@ pub(crate) struct IntrinsicRecord {
     pub clang_builtin: Option<&'static str>,
     pub ms_builtin: Option<&'static str>,
     pub pretty_print: &'static [PrettyPrintArg],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum IntrinsicFamily {
+    ConstrainedFloatingPoint,
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -190,6 +197,7 @@ pub(crate) enum IntrinsicSampleType {
 }
 
 static INVALID_INTRINSIC_RECORD: IntrinsicRecord = IntrinsicRecord {
+    family: IntrinsicFamily::Other,
     enum_name: "invalid",
     base_name: "llvm.invalid",
     target_prefix: "",
@@ -221,7 +229,7 @@ static INVALID_INTRINSIC_RECORD: IntrinsicRecord = IntrinsicRecord {
 
 mod generated {
     use super::{
-        IntrinsicArgAttr, IntrinsicFnAttrs, IntrinsicIndexedAttr, IntrinsicRecord,
+        IntrinsicArgAttr, IntrinsicFamily, IntrinsicFnAttrs, IntrinsicIndexedAttr, IntrinsicRecord,
         IntrinsicSampleOverload, IntrinsicSampleType, IntrinsicTargetSet, MemoryEffects,
         PrettyPrintArg,
     };
@@ -317,6 +325,32 @@ impl IntrinsicId {
     pub const READ_REGISTER: Self = checked_intrinsic_id(generated::SEMANTIC_READ_REGISTER);
     pub const WRITE_REGISTER: Self = checked_intrinsic_id(generated::SEMANTIC_WRITE_REGISTER);
     pub const ASSUME: Self = checked_intrinsic_id(generated::SEMANTIC_ASSUME);
+    pub(crate) const THREADLOCAL_ADDRESS: Self =
+        checked_intrinsic_id(generated::SEMANTIC_THREADLOCAL_ADDRESS);
+    pub const FAKE_USE: Self = checked_intrinsic_id(generated::SEMANTIC_FAKE_USE);
+    pub(crate) const ALLOW_RUNTIME_CHECK: Self =
+        checked_intrinsic_id(generated::SEMANTIC_ALLOW_RUNTIME_CHECK);
+    pub(crate) const ALLOW_UBSAN_CHECK: Self =
+        checked_intrinsic_id(generated::SEMANTIC_ALLOW_UBSAN_CHECK);
+    pub(crate) const DBG_LABEL: Self = checked_intrinsic_id(generated::SEMANTIC_DBG_LABEL);
+    pub(crate) const EXPERIMENTAL_GUARD: Self =
+        checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_GUARD);
+    /// The deoptimization intrinsic recognized by CFG and debug passes.
+    pub const EXPERIMENTAL_DEOPTIMIZE: Self =
+        checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_DEOPTIMIZE);
+    pub(crate) const WASM_TRUNC_SIGNED: Self =
+        checked_intrinsic_id(generated::SEMANTIC_WASM_TRUNC_SIGNED);
+    pub(crate) const WASM_TRUNC_UNSIGNED: Self =
+        checked_intrinsic_id(generated::SEMANTIC_WASM_TRUNC_UNSIGNED);
+    pub(crate) const PTRAUTH_AUTH: Self = checked_intrinsic_id(generated::SEMANTIC_PTRAUTH_AUTH);
+    pub(crate) const PTRAUTH_RESIGN: Self =
+        checked_intrinsic_id(generated::SEMANTIC_PTRAUTH_RESIGN);
+    pub(crate) const STACKSAVE: Self = checked_intrinsic_id(generated::SEMANTIC_STACKSAVE);
+    pub(crate) const LAUNDER_INVARIANT_GROUP: Self =
+        checked_intrinsic_id(generated::SEMANTIC_LAUNDER_INVARIANT_GROUP);
+    pub(crate) const EXPERIMENTAL_NOALIAS_SCOPE_DECL: Self =
+        checked_intrinsic_id(generated::SEMANTIC_EXPERIMENTAL_NOALIAS_SCOPE_DECL);
+    pub(crate) const PSEUDOPROBE: Self = checked_intrinsic_id(generated::SEMANTIC_PSEUDOPROBE);
     pub const ABS: Self = checked_intrinsic_id(generated::SEMANTIC_ABS);
     pub const BSWAP: Self = checked_intrinsic_id(generated::SEMANTIC_BSWAP);
     pub const BITREVERSE: Self = checked_intrinsic_id(generated::SEMANTIC_BITREVERSE);
@@ -481,6 +515,11 @@ impl IntrinsicId {
 
     pub fn is_commutative(self) -> bool {
         self.record().fn_attrs.commutative
+    }
+
+    /// Whether this intrinsic belongs to the constrained floating-point family.
+    pub fn is_constrained_floating_point(self) -> bool {
+        self.record().family == IntrinsicFamily::ConstrainedFloatingPoint
     }
 
     pub fn may_throw(self) -> bool {

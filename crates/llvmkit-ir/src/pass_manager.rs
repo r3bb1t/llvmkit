@@ -25,11 +25,8 @@
 //! pass downgrades it to `Unverified`.
 //!
 //! ```
-//! use llvmkit_ir::{
-//!     Analyses, DcePass, DynReadOnlyFunctionPipeline, FnCx, FnReport, FunctionPass, IrBuilder,
-//!     Inspect, InstSimplifyPass, IrError, IrResult, Linkage, Module, ModuleBrand, Unverified,
-//!     Verified, function_pipeline, module_new, run_function_pass,
-//! };
+//! use llvmkit_ir::{Analyses, DynReadOnlyFunctionPipeline, FnCx, FnReport, FunctionPass, IrBuilder, Inspect, IrError, IrResult, Linkage, Module, ModuleBrand, Unverified, Verified, function_pipeline, module_new, run_function_pass};
+//! use llvmkit_transforms::{InstSimplifyPass, dce};
 //!
 //! // A read-only (`Inspect`) function pass — the raw trait impl the
 //! // `#[function_pass]` macro expands to. `Inspect` has no `cx.mutate()`, so the
@@ -54,16 +51,19 @@
 //! }
 //!
 //! fn main() -> Result<(), IrError> {
-//!     let m = module_new!("pass-doc")?;
-//!     // Build `i32 @f()` returning a constant.
+//!     let mut module = module_new!("pass-doc")?;
+//!     // Build `i32 @f()` returning a constant. Building borrows the module's
+//!     // layout token; `m` reads the module through it meanwhile.
+//!     let mut key = module.layout_token();
+//!     let m = key.module();
 //!     let i32_ty = m.i32_type();
 //!     let fn_ty = m.function_type_no_parameters(i32_ty)?;
 //!     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-//!     let entry = m.view(f).append_basic_block(&m, "entry");
-//!     let b = IrBuilder::at_end(entry);
+//!     let entry = m.view(f).append_basic_block(m, "entry");
+//!     let b = IrBuilder::at_end(&mut key, entry)?;
 //!     b.ret(i32_ty.const_int(1_u32))?;
 //!
-//!     let verified = m.verify()?;
+//!     let verified = module.verify()?;
 //!     let mut analyses = Analyses::new();
 //!     // The drivers name the function by **id**: each one consumes the
 //!     // module token, and a view would borrow the very token being moved.
@@ -80,7 +80,7 @@
 //!     //    mutator ⇒ `Module<Unverified>`, so re-verifying is enforced by the
 //!     //    type system, not by convention.
 //!     let cleaned: Module<_, Unverified> =
-//!         function_pipeline((InstSimplifyPass, DcePass)).run(verified, f, &mut analyses)?;
+//!         function_pipeline((InstSimplifyPass, dce())).run(verified, f, &mut analyses)?;
 //!     let reverified = cleaned.verify()?;
 //!
 //!     // 3. A runtime-assembled read-only pipeline (opt-style CLIs). `push` is
@@ -95,21 +95,25 @@
 
 #![deny(missing_docs)]
 
-use crate::IrResult;
-use crate::analysis::{
-    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, FunctionAnalysisList,
-    FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy, ModuleAnalysisList,
-    ModuleAnalysisManager, PreservedAnalyses,
-};
+pub mod analysis_manager;
+
+use crate::attributes::AttrKind;
 use crate::capability::ModuleState;
 use crate::marker::Dyn;
-use crate::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified, Verified};
+use crate::module::{Module, ModuleBrand, ModuleId, ModuleView, Unverified, Verified};
 use crate::pass_access::{
     Downgrades, FnAccess, Inspect, ModAccess, PatchBody, PipelineVerdict, ReshapeCfg,
     RewriteModule, StaysVerified, VerdictFold,
 };
 use crate::pass_context::{FnCx, FnReport, FunctionView, IntoFunctionId, ModCx, ModReport};
-use crate::value_id::{FunctionId, ViewIn};
+use crate::pass_manager::analysis_manager::{
+    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, FunctionAnalysisList,
+    FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy, ModuleAnalysisList,
+    ModuleAnalysisManager, PreservedAnalyses,
+};
+use crate::passes::pass_pipeline::{MAX_COMPOSED_PASS_PIPELINE_NESTING, PipelineNestingBound};
+use crate::value_id::FunctionId;
+use crate::{CrateOnly, IrError, IrResult};
 
 /// A pass over one function body at capability rung [`Self::Access`].
 ///
@@ -173,10 +177,9 @@ pub trait FunctionPass<B: ModuleBrand> {
     /// Bounded on [`FunctionAnalysisList`] at `run`'s `'ctx`, not here — see the
     /// trait docs.
     type Requires;
-    /// Instrumentation-facing name (unused by the bare driver; part of the API).
+    /// Name used by function pass instrumentation.
     const NAME: &'static str;
-    /// Whether the pass must always run. Replaces the old runtime `is_required()`
-    /// (only meaningful once instrumentation is wired in a later task).
+    /// Required passes run even when an instrumentation callback requests a skip.
     const REQUIRED: bool = false;
 
     /// Run the pass over one function, consuming its capability context.
@@ -193,11 +196,31 @@ pub trait FunctionPass<B: ModuleBrand> {
         'ctx: 'm,
         Self: 'ctx,
         Self::Requires: FunctionAnalysisList<'ctx, B>;
+
+    /// Driver entry for passes that manage multiple read and edit phases.
+    #[doc(hidden)]
+    fn run_managed<'m, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        token: <Self::Access as FnAccess>::Token<'m, B>,
+        function: FunctionView<'m, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<FnReport<B>>
+    where
+        'ctx: 'm,
+        Self: 'ctx,
+        Self::Requires: FunctionAnalysisList<'ctx, B>,
+    {
+        Self::Requires::prefetch(fam, function)?;
+        let results = Self::Requires::collect(fam, function)?;
+        self.run(FnCx::new(token, function, results))
+    }
 }
 
 /// A pass over one module at capability rung [`Self::Access`]. The module-level
 /// mirror of [`FunctionPass`]. A module pass reaches per-function bodies by
-/// iterating `rewrite.patch_functions()` / `rewrite.reshape_functions()` inline,
+/// walking `rewrite.patch_functions()` / `rewrite.reshape_functions()` inline
+/// (lending cursors: `while let Some(patch) = functions.step()`),
 /// so there is no `FnAccess`/`FnRequires` associated type here — the function
 /// rung is the method name, chosen at the call site.
 pub trait ModulePass<B: ModuleBrand> {
@@ -222,6 +245,26 @@ pub trait ModulePass<B: ModuleBrand> {
         'ctx: 'm,
         Self: 'ctx,
         Self::Requires: ModuleAnalysisList<'ctx, B>;
+
+    /// Driver entry for multiple module read and edit phases.
+    #[doc(hidden)]
+    fn run_managed<'m, 'ctx>(
+        &mut self,
+        _: CrateOnly,
+        token: <Self::Access as ModAccess>::Token<'m, B>,
+        module: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<ModReport>
+    where
+        'ctx: 'm,
+        Self: 'ctx,
+        Self::Requires: ModuleAnalysisList<'ctx, B>,
+    {
+        Self::Requires::prefetch(mam, module)?;
+        let results = Self::Requires::collect(mam, module)?;
+        self.run(ModCx::new(module, token, results, mam, fam))
+    }
 }
 
 mod pass_execution_sealed {
@@ -243,39 +286,14 @@ mod pass_execution_sealed {
 pub trait PassExecution: PipelineVerdict + pass_execution_sealed::Sealed {
     /// Module typestate produced by a run whose derived verdict is `Self`.
     type OutModule<'ctx, B: ModuleBrand + 'ctx>;
-
-    /// Read-only view of the module a run produced.
-    ///
-    /// A driver hands its `Module` to the rung seam **by value** — the typestate
-    /// transition is a move, and a `Module` owns its storage — so any view the
-    /// driver minted beforehand is dead by the time the report comes back.
-    /// Post-run invalidation needs a fresh one, and only a concrete `OutModule`
-    /// can mint it, so the verdict marker supplies this accessor. Hidden
-    /// plumbing on a sealed trait.
-    #[doc(hidden)]
-    fn out_module_view<'a, 'ctx, B: ModuleBrand + 'ctx>(
-        out: &'a Self::OutModule<'ctx, B>,
-    ) -> ModuleView<'a, B>;
 }
 
 impl PassExecution for StaysVerified {
     type OutModule<'ctx, B: ModuleBrand + 'ctx> = Module<B, Verified>;
-
-    fn out_module_view<'a, 'ctx, B: ModuleBrand + 'ctx>(
-        out: &'a Module<B, Verified>,
-    ) -> ModuleView<'a, B> {
-        out.as_view()
-    }
 }
 
 impl PassExecution for Downgrades {
     type OutModule<'ctx, B: ModuleBrand + 'ctx> = Module<B, Unverified>;
-
-    fn out_module_view<'a, 'ctx, B: ModuleBrand + 'ctx>(
-        out: &'a Module<B, Unverified>,
-    ) -> ModuleView<'a, B> {
-        out.as_view()
-    }
 }
 
 /// Mint a function view against a live module token.
@@ -288,13 +306,16 @@ impl PassExecution for Downgrades {
 fn view_in<'a, 'ctx, B, S>(
     module: &'a Module<B, S>,
     function: FunctionId<Dyn, B>,
-) -> FunctionView<'a, B>
+) -> IrResult<FunctionView<'a, B>>
 where
     B: ModuleBrand + 'ctx,
     S: ModuleState,
     'ctx: 'a,
 {
-    FunctionView::from(module.view(function))
+    module
+        .try_view(function)
+        .map(FunctionView::from)
+        .ok_or(IrError::ForeignValueId)
 }
 
 mod fn_rung_sealed {
@@ -304,11 +325,12 @@ mod fn_rung_sealed {
     impl Sealed for super::ReshapeCfg {}
 }
 
-/// What [`FnRungExecute::execute`] hands back: the pass's report, carrying the
-/// module's brand, and the module in the typestate the rung's verdict maps it
+/// What [`FnRungExecute::execute`] hands back: the preservation set and the module in the typestate the rung's verdict maps it
 /// to.
-type FnRungOutcome<'ctx, B, Verdict> =
-    (FnReport<B>, <Verdict as PassExecution>::OutModule<'ctx, B>);
+type FnRungOutcome<'ctx, B, Verdict> = (
+    PreservedAnalyses,
+    <Verdict as PassExecution>::OutModule<'ctx, B>,
+);
 
 /// Per-rung execution seam for [`run_function_pass`]: builds the rung's entry
 /// token, runs the pass, and returns the report plus the verdict-mapped module.
@@ -316,12 +338,12 @@ type FnRungOutcome<'ctx, B, Verdict> =
 /// This lives on the rung (not on [`PassExecution`]) because only in a concrete
 /// rung impl is [`FnAccess::Token`] a nameable type: the read-only rung's token
 /// is `()` (no unverify), and the mutating rungs' token is the
-/// `&Module<Unverified>` obtained from `module.unverify()`. A verdict-keyed
+/// `&Module<Unverified>` obtained from `module.into_pass_token()`. A verdict-keyed
 /// method could not construct that token generically. Sealed to the three
 /// function rungs; hidden plumbing.
 #[doc(hidden)]
 pub trait FnRungExecute: FnAccess + fn_rung_sealed::Sealed {
-    /// Run `pass` over `function` at this rung, given the prefetched `results`.
+    /// Run `pass` over `function` at this rung, using the analysis manager.
     ///
     /// `function` arrives as a lifetime-free [`FunctionId`], not a view: the
     /// module is consumed here (the typestate flip is a move), so the view has
@@ -330,7 +352,7 @@ pub trait FnRungExecute: FnAccess + fn_rung_sealed::Sealed {
         pass: &mut P,
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
-        results: R::ResultRefs<'_>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnRungOutcome<'ctx, B, Self::Verdict>>
     where
         B: ModuleBrand + 'ctx,
@@ -344,18 +366,16 @@ impl FnRungExecute for Inspect {
         pass: &mut P,
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
-        results: R::ResultRefs<'_>,
-    ) -> IrResult<(FnReport<B>, Module<B, Verified>)>
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<(PreservedAnalyses, Module<B, Verified>)>
     where
         B: ModuleBrand + 'ctx,
         R: FunctionAnalysisList<'ctx, B>,
         P: FunctionPass<B, Access = Inspect, Requires = R> + 'ctx,
     {
         // Read-only: no unverify, the token is `()`, the module flows out verified.
-        let report = {
-            let cx = FnCx::new((), view_in(&module, function), results);
-            pass.run(cx)?
-        };
+        let report =
+            run_function_member::<B, Self, R, P>(pass, (), view_in(&module, function)?, fam)?;
         Ok((report, module))
     }
 }
@@ -365,18 +385,20 @@ impl FnRungExecute for PatchBody {
         pass: &mut P,
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
-        results: R::ResultRefs<'_>,
-    ) -> IrResult<(FnReport<B>, Module<B, Unverified>)>
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<(PreservedAnalyses, Module<B, Unverified>)>
     where
         B: ModuleBrand + 'ctx,
         R: FunctionAnalysisList<'ctx, B>,
         P: FunctionPass<B, Access = PatchBody, Requires = R> + 'ctx,
     {
-        let unverified = module.unverify();
-        let report = {
-            let cx = FnCx::new(&unverified, view_in(&unverified, function), results);
-            pass.run(cx)?
-        };
+        let unverified = module.into_pass_token();
+        let report = run_function_member::<B, Self, R, P>(
+            pass,
+            &unverified,
+            view_in(&unverified, function)?,
+            fam,
+        )?;
         Ok((report, unverified))
     }
 }
@@ -386,18 +408,20 @@ impl FnRungExecute for ReshapeCfg {
         pass: &mut P,
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
-        results: R::ResultRefs<'_>,
-    ) -> IrResult<(FnReport<B>, Module<B, Unverified>)>
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<(PreservedAnalyses, Module<B, Unverified>)>
     where
         B: ModuleBrand + 'ctx,
         R: FunctionAnalysisList<'ctx, B>,
         P: FunctionPass<B, Access = ReshapeCfg, Requires = R> + 'ctx,
     {
-        let unverified = module.unverify();
-        let report = {
-            let cx = FnCx::new(&unverified, view_in(&unverified, function), results);
-            pass.run(cx)?
-        };
+        let unverified = module.into_pass_token();
+        let report = run_function_member::<B, Self, R, P>(
+            pass,
+            &unverified,
+            view_in(&unverified, function)?,
+            fam,
+        )?;
         Ok((report, unverified))
     }
 }
@@ -413,14 +437,13 @@ mod mod_rung_sealed {
 #[doc(hidden)]
 pub trait ModRungExecute: ModAccess + mod_rung_sealed::Sealed {
     /// Run `pass` over `module` at this rung, given the prefetched `results`.
-    fn execute<'ctx, 'r, B, R, P>(
+    fn execute<'ctx, B, R, P>(
         pass: &mut P,
         module: Module<B, Verified>,
-        mam: &'r ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        results: R::ResultRefs<'r>,
     ) -> IrResult<(
-        ModReport,
+        PreservedAnalyses,
         <Self::Verdict as PassExecution>::OutModule<'ctx, B>,
     )>
     where
@@ -431,42 +454,38 @@ pub trait ModRungExecute: ModAccess + mod_rung_sealed::Sealed {
 }
 
 impl ModRungExecute for Inspect {
-    fn execute<'ctx, 'r, B, R, P>(
+    fn execute<'ctx, B, R, P>(
         pass: &mut P,
         module: Module<B, Verified>,
-        mam: &'r ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        results: R::ResultRefs<'r>,
-    ) -> IrResult<(ModReport, Module<B, Verified>)>
+    ) -> IrResult<(PreservedAnalyses, Module<B, Verified>)>
     where
         B: ModuleBrand + 'ctx,
         R: ModuleAnalysisList<'ctx, B>,
         P: ModulePass<B, Access = Inspect, Requires = R> + 'ctx,
     {
         let view = module.as_view();
-        let cx = ModCx::new(view, (), results, mam, fam);
-        let report = pass.run(cx)?;
+        let report = run_module_member::<B, Self, R, P>(pass, (), view, mam, fam)?;
         Ok((report, module))
     }
 }
 
 impl ModRungExecute for RewriteModule {
-    fn execute<'ctx, 'r, B, R, P>(
+    fn execute<'ctx, B, R, P>(
         pass: &mut P,
         module: Module<B, Verified>,
-        mam: &'r ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-        results: R::ResultRefs<'r>,
-    ) -> IrResult<(ModReport, Module<B, Unverified>)>
+    ) -> IrResult<(PreservedAnalyses, Module<B, Unverified>)>
     where
         B: ModuleBrand + 'ctx,
         R: ModuleAnalysisList<'ctx, B>,
         P: ModulePass<B, Access = RewriteModule, Requires = R> + 'ctx,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
-        let cx = ModCx::new(view, &unverified, results, mam, fam);
-        let report = pass.run(cx)?;
+        let report = run_module_member::<B, Self, R, P>(pass, &unverified, view, mam, fam)?;
         Ok((report, unverified))
     }
 }
@@ -494,36 +513,28 @@ where
     // The driver names the function by **id**, never by a view: it consumes the
     // module (the typestate flip is a move), and a view is a borrow of the very
     // token being moved. Each phase below re-mints its own view.
-    let function = function.into_function_id();
-    let fam = analyses.function_manager_mut();
-    P::Requires::prefetch(fam, view_in(&module, function))?;
-    let (report, out) = {
-        // `results` borrows `*fam` only for this block; the returned report and
-        // module borrow nothing from it, so `fam` is free for `invalidate`.
-        let results = P::Requires::collect(&*fam, view_in(&module, function))?;
-        <P::Access as FnRungExecute>::execute::<B, P::Requires, P>(
-            &mut pass, module, function, results,
-        )?
-    };
-    // Re-mint the view against the module the run produced — the pre-run one
-    // borrowed a token that no longer exists.
-    let out_module = <<P::Access as FnAccess>::Verdict as PassExecution>::out_module_view(&out);
-    let out_view = FunctionView::from(
-        function
-            .resolve_in(ModuleRef::from(out_module))
-            .unwrap_or_else(|| {
-                unreachable!("the function id resolved in this module before the pass ran")
-            }),
+    let module_id = module.id();
+    let result = <P::Access as FnRungExecute>::execute::<B, P::Requires, P>(
+        &mut pass,
+        module,
+        function.into_function_id(),
+        analyses.function_manager_mut(),
     );
-    // Framework-witnessed preservation: offer any recorded reshape edits to the
-    // cached CFG analyses; those that repair are added back to the report before
-    // invalidation, so they survive instead of being evicted by the rung floor.
-    let (mut pa, cfg_updates) = report.into_parts();
-    if !cfg_updates.is_empty() {
-        fam.flush_cfg_updates(out_view, &cfg_updates, &mut pa);
+    finish_function_run(result, module_id, analyses)
+}
+
+// A module summary can depend on any function body, without an entry in
+// that function's manager. A standalone function driver therefore expires
+// the module's summaries whenever its report records a possible edit.
+fn finish_function_run<'ctx, B: ModuleBrand, Output>(
+    result: IrResult<(PreservedAnalyses, Output)>,
+    module: ModuleId,
+    analyses: &mut Analyses<'ctx, B>,
+) -> IrResult<Output> {
+    if !matches!(&result, Ok((pa, _)) if pa.are_all_preserved()) {
+        analyses.module_manager_mut().clear_module(module);
     }
-    fam.invalidate(out_view, &pa)?;
-    Ok(out)
+    result.map(|(_, output)| output)
 }
 
 /// Run a single [`ModulePass`] over a verified module — the module-level mirror
@@ -543,19 +554,8 @@ where
     <P::Access as ModAccess>::Verdict: PassExecution,
 {
     let (mam, fam) = analyses.managers_mut();
-    P::Requires::prefetch(mam, module.as_view())?;
-    let (report, out) = {
-        let results = P::Requires::collect(&*mam, module.as_view())?;
-        <P::Access as ModRungExecute>::execute::<B, P::Requires, P>(
-            &mut pass, module, &*mam, fam, results,
-        )?
-    };
-    // Re-mint the view against the module the run produced — the pre-run one
-    // borrowed a token that was moved into `execute`.
-    let view = <<P::Access as ModAccess>::Verdict as PassExecution>::out_module_view(&out);
-    let pa = report.into_pa();
-    mam.invalidate(view, &pa)?;
-    fam.invalidate_module(view, &pa)?;
+    let (_, out) =
+        <P::Access as ModRungExecute>::execute::<B, P::Requires, P>(&mut pass, module, mam, fam)?;
     Ok(out)
 }
 
@@ -671,24 +671,33 @@ where
     P: FunctionPass<B, Access = A, Requires = R> + 'ctx,
     'ctx: 'm,
 {
-    R::prefetch(fam, function)?;
-    let report = {
-        // `results` borrows `*fam` only for this block; the returned report
-        // borrows nothing from it, so `fam` is free for `invalidate`. The module
-        // `token` is `Copy` and keeps its own longer `'m`.
-        let results = R::collect(&*fam, function)?;
-        let cx = FnCx::new(token, function, results);
-        pass.run(cx)?
-    };
-    // Witnessed preservation (see `run_function_pass`): repair cached CFG
-    // analyses from the recorded reshape edits before invalidating, so a
-    // repaired analysis is kept for the next pipeline member instead of evicted.
-    let (mut pa, cfg_updates) = report.into_parts();
-    if !cfg_updates.is_empty() {
-        fam.flush_cfg_updates(function, &cfg_updates, &mut pa);
+    let callbacks = fam.instrumentation();
+    if callbacks
+        .as_ref()
+        .is_some_and(|callbacks| !callbacks.run_before_pass(P::NAME, P::REQUIRED))
+    {
+        return Ok(PreservedAnalyses::all());
     }
-    fam.invalidate(function, &pa)?;
-    Ok(pa)
+    let outcome = (|| {
+        let report = pass.run_managed(CrateOnly(()), token, function, fam)?;
+        let (mut pa, updates) = report.into_parts();
+        if !pa.are_all_preserved() {
+            function.module().mark_edited();
+        }
+        if !updates.is_empty() {
+            fam.flush_cfg_updates(function, &updates, &mut pa);
+        }
+        fam.invalidate(function, &pa)?;
+        Ok(pa)
+    })();
+    if outcome.is_err() {
+        function.module().mark_edited();
+        fam.clear_function(function);
+    }
+    if let Some(callbacks) = callbacks {
+        callbacks.run_after_pass(P::NAME, &outcome);
+    }
+    outcome
 }
 
 mod fn_member_sealed {
@@ -949,16 +958,19 @@ impl<P> FunctionPipeline<P> {
         <P as FunctionPassList<'ctx, B, Kinds>>::Verdict: FunctionPipelineExecute,
         F: IntoFunctionId<B>,
     {
-        <<P as FunctionPassList<'ctx, B, Kinds>>::Verdict as FunctionPipelineExecute>::execute::<
-            B,
-            P,
-            Kinds,
-        >(
-            &mut self.passes,
-            module,
-            function.into_function_id(),
-            analyses.function_manager_mut(),
-        )
+        let module_id = module.id();
+        let result =
+            <<P as FunctionPassList<'ctx, B, Kinds>>::Verdict as FunctionPipelineExecute>::execute::<
+                B,
+                P,
+                Kinds,
+            >(
+                &mut self.passes,
+                module,
+                function.into_function_id(),
+                analyses.function_manager_mut(),
+            );
+        finish_function_run(result, module_id, analyses)
     }
 }
 
@@ -999,7 +1011,10 @@ pub trait FunctionPipelineExecute: VerdictCarry + PassExecution {
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-    ) -> IrResult<<Self as PassExecution>::OutModule<'ctx, B>>
+    ) -> IrResult<(
+        PreservedAnalyses,
+        <Self as PassExecution>::OutModule<'ctx, B>,
+    )>
     where
         B: ModuleBrand + 'ctx,
         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>;
@@ -1011,13 +1026,13 @@ impl FunctionPipelineExecute for StaysVerified {
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-    ) -> IrResult<Module<B, Verified>>
+    ) -> IrResult<(PreservedAnalyses, Module<B, Verified>)>
     where
         B: ModuleBrand + 'ctx,
         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>,
     {
-        passes.run_all((), view_in(&module, function), fam)?;
-        Ok(module)
+        let preserved = passes.run_all((), view_in(&module, function)?, fam)?;
+        Ok((preserved, module))
     }
 }
 
@@ -1027,14 +1042,14 @@ impl FunctionPipelineExecute for Downgrades {
         module: Module<B, Verified>,
         function: FunctionId<Dyn, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
-    ) -> IrResult<Module<B, Unverified>>
+    ) -> IrResult<(PreservedAnalyses, Module<B, Unverified>)>
     where
         B: ModuleBrand + 'ctx,
         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>,
     {
-        let unverified = module.unverify();
-        passes.run_all(&unverified, view_in(&unverified, function), fam)?;
-        Ok(unverified)
+        let unverified = module.into_pass_token();
+        let preserved = passes.run_all(&unverified, view_in(&unverified, function)?, fam)?;
+        Ok((preserved, unverified))
     }
 }
 
@@ -1042,12 +1057,7 @@ impl FunctionPipelineExecute for Downgrades {
 // Module pipelines
 // -------------------------------------------------------------------------
 
-/// Prefetch `R`, build the member's [`ModCx`] at rung `A` from a pre-built
-/// `token`, run `pass`, and return the report's preservation set. Unlike
-/// [`run_function_member`], this does NOT invalidate: module-manager invalidation
-/// is owned solely by the [`ModulePassList`] `run_all` loop, so leaf passes,
-/// nested [`ModulePipeline`]s, and the [`ForEachFunction`] adaptor are all
-/// invalidated from the same place (mirroring [`run_module_pass`]).
+/// Run a module leaf and complete invalidation before notifying observers.
 fn run_module_member<'m, 'ctx, B, A, R, P>(
     pass: &mut P,
     token: A::Token<'m, B>,
@@ -1062,17 +1072,42 @@ where
     P: ModulePass<B, Access = A, Requires = R> + 'ctx,
     'ctx: 'm,
 {
-    R::prefetch(mam, module)?;
-    let report = {
-        // `results` and the `&*mam` peek borrow `*mam` only for this block; `fam`
-        // is reborrowed at the same scope. Both managers are free again for the
-        // loop's `invalidate`/`invalidate_module`. The module `token` is `Copy`
-        // and keeps its own longer `'m`.
-        let results = R::collect(&*mam, module)?;
-        let cx = ModCx::new(module, token, results, &*mam, fam);
-        pass.run(cx)?
-    };
-    Ok(report.into_pa())
+    let callbacks = mam.instrumentation();
+    if callbacks
+        .as_ref()
+        .is_some_and(|callbacks| !callbacks.run_before_pass(P::NAME, P::REQUIRED))
+    {
+        return Ok(PreservedAnalyses::all());
+    }
+    let outcome = pass
+        .run_managed(CrateOnly(()), token, module, mam, fam)
+        .map(ModReport::into_pa);
+    let outcome = finish_module_member(module, outcome, mam, fam);
+    if let Some(callbacks) = callbacks {
+        callbacks.run_after_pass(P::NAME, &outcome);
+    }
+    outcome
+}
+
+fn finish_module_member<'ctx, B: ModuleBrand>(
+    module: ModuleView<'_, B>,
+    outcome: IrResult<PreservedAnalyses>,
+    mam: &mut ModuleAnalysisManager<'ctx, B>,
+    fam: &mut FunctionAnalysisManager<'ctx, B>,
+) -> IrResult<PreservedAnalyses> {
+    if !matches!(&outcome, Ok(pa) if pa.are_all_preserved()) {
+        module.mark_edited();
+    }
+    let outcome = outcome.and_then(|pa| {
+        mam.invalidate(module, &pa)?;
+        fam.invalidate_module(module, &pa)?;
+        Ok(pa)
+    });
+    if outcome.is_err() {
+        mam.clear_module(module.id());
+        fam.clear_module(module.id());
+    }
+    outcome
 }
 
 mod mod_member_sealed {
@@ -1183,12 +1218,13 @@ where
 }
 
 /// Runs a typed function pipeline over every function definition in module order
-/// — the pipeline-adaptor analog of the retired `ModuleToFunctionPassAdaptor`
-/// (`createModuleToFunctionPassAdaptor`, IR/PassManager.h). A module-pipeline
+/// — upstream's `ModuleToFunctionPassAdaptor` (`createModuleToFunctionPassAdaptor`,
+/// IR/PassManager.h) for a typed pipeline; its erased twin is
+/// [`DynModulePipeline::push_function_pipeline`], and the two share one loop. A module-pipeline
 /// member; its verdict is the wrapped function pipeline's verdict (a mutating
 /// function pipeline downgrades the module). Distinct from
-/// [`crate::pass_context::ModRewrite::patch_functions`] and its
-/// [`reshape_functions`](crate::pass_context::ModRewrite::reshape_functions)
+/// [`crate::pass_context::ModuleEditor::patch_functions`] and its
+/// [`reshape_functions`](crate::pass_context::ModuleEditor::reshape_functions)
 /// twin, which are mutator methods for hand-written module passes.
 #[derive(Debug)]
 pub struct ForEachFunction<P> {
@@ -1217,27 +1253,25 @@ where
         &mut self,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
-        _mam: &mut ModuleAnalysisManager<'ctx, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<PreservedAnalyses>
     where
         'ctx: 'm,
     {
-        let mut preserved = PreservedAnalyses::all();
-        for function in module.functions() {
-            // Skip declarations: only definitions have a body to run over.
-            if function.entry_block().is_none() {
-                continue;
-            }
-            let pa = self.pipeline.passes.run_all(token, function, fam)?;
-            preserved.intersect(pa);
-        }
-        // The inner pipeline invalidated `fam` per function itself; force-preserve
-        // all function analyses (and the FAM→module proxy) so the module loop's
-        // `fam.invalidate_module` is a no-op and does not double-invalidate.
-        preserved.preserve_set::<AllAnalysesOnFunction>();
-        preserved.preserve::<FunctionAnalysisManagerModuleProxy>();
-        Ok(preserved)
+        // The inner pipeline invalidates `fam` per member itself, and its
+        // report preserves every function analysis, so the per-function
+        // invalidation from it returns at once unless a member abandoned an
+        // analysis (then each cached result is consulted, as upstream's
+        // are); the force-preserved set keeps the module loop's
+        // `fam.invalidate_module` from invalidating twice.
+        let outcome = for_each_definition(
+            module,
+            fam,
+            FunctionAdaptorInvalidation::FromReport,
+            |function, fam| self.pipeline.passes.run_all(token, function, fam),
+        );
+        finish_module_member(module, outcome, mam, fam)
     }
 }
 
@@ -1310,8 +1344,6 @@ macro_rules! impl_module_pass_list {
                         mam,
                         fam,
                     )?;
-                    mam.invalidate(module, &pa)?;
-                    fam.invalidate_module(module, &pa)?;
                     preserved.intersect(pa);
                 )+
                 preserved.preserve_set::<AllAnalysesOnModule>();
@@ -1442,7 +1474,7 @@ impl ModulePipelineExecute for Downgrades {
         B: ModuleBrand + 'ctx,
         P: ModulePassList<'ctx, B, Kinds, Verdict = Self>,
     {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
         passes.run_all(&unverified, view, mam, fam)?;
         Ok(unverified)
@@ -1485,12 +1517,12 @@ mod erased {
         ProvidesToken, VerdictCarry,
     };
     use crate::IrResult;
-    use crate::analysis::{
+    use crate::module::{Module, ModuleBrand, ModuleView, Unverified};
+    use crate::pass_context::FunctionView;
+    use crate::pass_manager::analysis_manager::{
         FunctionAnalysisList, FunctionAnalysisManager, ModuleAnalysisList, ModuleAnalysisManager,
         PreservedAnalyses,
     };
-    use crate::module::{Module, ModuleBrand, ModuleView, Unverified};
-    use crate::pass_context::FunctionView;
 
     /// Object-safe erasure of a [`FunctionPass`] — the boxing seam for the runtime
     /// `Dyn…` function pipelines.
@@ -1682,12 +1714,28 @@ impl ReadOnlyMod for Inspect {}
 /// whose verdict is DERIVED, use [`function_pipeline`]; for a pipeline that provably
 /// only reads, use [`DynReadOnlyFunctionPipeline`].
 ///
-/// Internally a `Vec<Box<dyn ErasedFunctionPass>>` over the crate-private erased
-/// trait — the only place `dyn` appears for pass *dispatch*. (The unrelated
+/// Internally a `Vec` of members, each a `Box<dyn ErasedFunctionPass>` over the
+/// crate-private erased trait or a nested pipeline ([`Self::push_pipeline`]) —
+/// the erased trait is the only place `dyn` appears for pass *dispatch*. (The unrelated
 /// `Box<dyn ExactSizeIterator>` in `ModuleFunctionViews` is plain std iterator
 /// type-erasure, with no bearing on pass coherence.)
 pub struct DynFunctionPipeline<'ctx, B: ModuleBrand + 'ctx> {
-    passes: Vec<Box<dyn ErasedFunctionPass<'ctx, B> + 'ctx>>,
+    passes: Vec<FunctionMember<'ctx, B>>,
+    /// How many pipelines deep its members nest (0 when none is a
+    /// pipeline), at most [`MAX_COMPOSED_PASS_PIPELINE_NESTING`].
+    nesting: usize,
+    opt_none: OptNoneInstrumentation,
+}
+
+enum OptNoneInstrumentation {
+    Disabled,
+    Enabled,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OptionalPasses {
+    Run,
+    Skip,
 }
 
 /// Prints the member count, not the members: an erased pipeline holds
@@ -1704,7 +1752,23 @@ impl<B: ModuleBrand> core::fmt::Debug for DynFunctionPipeline<'_, B> {
 impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
     /// A new, empty transform pipeline. Add passes with [`Self::push`].
     pub fn new() -> Self {
-        Self { passes: Vec::new() }
+        Self {
+            passes: Vec::new(),
+            nesting: 0,
+            opt_none: OptNoneInstrumentation::Disabled,
+        }
+    }
+
+    /// Create a function pipeline with the optimizer's optional-pass gate.
+    ///
+    /// Mirrors `OptNoneInstrumentation::shouldRun` in
+    /// `StandardInstrumentations.cpp`. Required passes still run on
+    /// `optnone` functions. Nested pipelines inherit the gate.
+    pub fn with_opt_none_instrumentation() -> Self {
+        Self {
+            opt_none: OptNoneInstrumentation::Enabled,
+            ..Self::new()
+        }
     }
 
     /// Append a pass to the end of the pipeline. Callable in a loop, from a `match`
@@ -1717,7 +1781,31 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
         <P::Access as FnAccess>::Verdict: VerdictCarry,
         Downgrades: ProvidesToken<<P::Access as FnAccess>::Verdict>,
     {
-        self.passes.push(Box::new(pass));
+        self.passes.push(FunctionMember::Pass(Box::new(pass)));
+    }
+
+    /// Append `nested` as one member: upstream's `FPM.addPass(NestedFPM)`, a
+    /// `function(…)` element inside a function pipeline. The nested pipeline
+    /// runs its members in order, each invalidating from its own report, and
+    /// reports what `PassManager::run` does: the intersection of its
+    /// members' reports, with every function analysis preserved, since its
+    /// members did that invalidation. Its name is `function`, and it is
+    /// required, as upstream's pass managers are.
+    ///
+    /// Refused with [`IrError::PassPipelineTooDeep`] when `nested` already
+    /// nests [`MAX_COMPOSED_PASS_PIPELINE_NESTING`] pipelines deep.
+    pub fn push_pipeline(&mut self, nested: DynFunctionPipeline<'ctx, B>) -> IrResult<()> {
+        let nesting = nested_depth(nested.nesting)?;
+        self.nesting = self.nesting.max(nesting);
+        self.passes.push(FunctionMember::Pipeline(nested));
+        Ok(())
+    }
+
+    /// The members as a tree: each pass by its `NAME`, each nested pipeline
+    /// by its name with its own members. What upstream's
+    /// `-debug-pass-manager` trace names, without running anything.
+    pub fn outline(&self) -> Vec<PipelineOutline<'_>> {
+        self.passes.iter().map(FunctionMember::outline).collect()
     }
 
     /// Number of passes queued.
@@ -1736,8 +1824,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
         self.passes.iter().map(|pass| pass.name())
     }
 
-    /// Whether any queued pass is marked `REQUIRED` (would run even when
-    /// instrumentation elects to skip it — instrumentation itself is future work).
+    /// Whether any member is required (would run even when instrumentation
+    /// elects to skip it — instrumentation itself is future work): a pass
+    /// marked `REQUIRED`, or a nested pipeline, which is required as
+    /// upstream's `PassManager::isRequired` says.
     pub fn has_required_pass(&self) -> bool {
         self.passes.iter().any(|pass| pass.required())
     }
@@ -1756,13 +1846,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
     {
         let function = function.into_function_id();
         // Downgrade once; thread the shared `&Module<Unverified>` to every member.
-        let unverified = module.unverify();
-        let view = view_in(&unverified, function);
-        let fam = analyses.function_manager_mut();
-        for pass in &mut self.passes {
-            pass.run_erased(&unverified, view, fam)?;
-        }
-        Ok(unverified)
+        let unverified = module.into_pass_token();
+        let view = view_in(&unverified, function)?;
+        let id = unverified.id();
+        let result = self.run_members(&unverified, view, analyses.function_manager_mut());
+        finish_function_run(result.map(|pa| (pa, unverified)), id, analyses)
     }
 }
 
@@ -1848,8 +1936,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynReadOnlyFunctionPipeline<'ctx, B> {
         // `Inspect`, so `ProvidesToken` projects the token to `()` and it never
         // reaches a mutator. Nothing was mutated, so the token is re-stamped
         // `Verified` on the way out with no re-verification (D8).
-        let unverified = module.unverify();
-        let view = view_in(&unverified, function);
+        let unverified = module.into_pass_token();
+        let view = view_in(&unverified, function)?;
         let fam = analyses.function_manager_mut();
         for pass in &mut self.passes {
             pass.run_erased(&unverified, view, fam)?;
@@ -1873,7 +1961,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Default for DynReadOnlyFunctionPipeline<'ctx, 
 /// always yields `Module<Unverified>` (D8). Invalidates both managers after each
 /// member (mirrors [`ModulePassList`]).
 pub struct DynModulePipeline<'ctx, B: ModuleBrand + 'ctx> {
-    passes: Vec<Box<dyn ErasedModulePass<'ctx, B> + 'ctx>>,
+    passes: Vec<ModuleMember<'ctx, B>>,
+    /// How many pipelines deep its members nest, counting a function
+    /// adaptor as one (0 when none is a pipeline), at most
+    /// [`MAX_COMPOSED_PASS_PIPELINE_NESTING`].
+    nesting: usize,
 }
 
 /// Prints the member count, not the members: an erased pipeline holds
@@ -1890,7 +1982,10 @@ impl<B: ModuleBrand> core::fmt::Debug for DynModulePipeline<'_, B> {
 impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
     /// A new, empty transform module pipeline. Add passes with [`Self::push`].
     pub fn new() -> Self {
-        Self { passes: Vec::new() }
+        Self {
+            passes: Vec::new(),
+            nesting: 0,
+        }
     }
 
     /// Append a pass to the end of the pipeline (usable in a loop).
@@ -1902,7 +1997,57 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
         <P::Access as ModAccess>::Verdict: VerdictCarry,
         Downgrades: ProvidesToken<<P::Access as ModAccess>::Verdict>,
     {
-        self.passes.push(Box::new(pass));
+        self.passes.push(ModuleMember::Pass(Box::new(pass)));
+    }
+
+    /// Append `nested` as one member: upstream's `MPM.addPass(NestedMPM)`, a
+    /// `module(…)` element. The nested pipeline runs its members in order,
+    /// invalidating both managers from each member's report, and reports what
+    /// `PassManager::run` does: the intersection of its members' reports, with
+    /// every module analysis preserved, since its members did that
+    /// invalidation. Its name is `module`, and it is required, as upstream's
+    /// pass managers are.
+    ///
+    /// Refused with [`IrError::PassPipelineTooDeep`] when `nested` already
+    /// nests [`MAX_COMPOSED_PASS_PIPELINE_NESTING`] pipelines deep.
+    pub fn push_pipeline(&mut self, nested: DynModulePipeline<'ctx, B>) -> IrResult<()> {
+        let nesting = nested_depth(nested.nesting)?;
+        self.nesting = self.nesting.max(nesting);
+        self.passes.push(ModuleMember::Pipeline(nested));
+        Ok(())
+    }
+
+    /// The members as a tree: each pass by its `NAME`, each nested pipeline
+    /// or function adaptor by its name with its own members. What upstream's
+    /// `-debug-pass-manager` trace names, without running anything.
+    pub fn outline(&self) -> Vec<PipelineOutline<'_>> {
+        self.passes.iter().map(ModuleMember::outline).collect()
+    }
+
+    /// Append `pipeline` run over every function definition: upstream's
+    /// `createModuleToFunctionPassAdaptor` (`ModuleToFunctionPassAdaptor::run`,
+    /// PassManager.cpp), a `function(…)` element of a module pipeline.
+    /// Declarations are skipped, each function's analyses are invalidated as
+    /// `invalidation` says, and the adaptor reports the intersection of the
+    /// functions' reports with every function analysis and the
+    /// function-analysis proxy preserved. Its name is `function`, or
+    /// `function<eager-inv>` when invalidation is eager, and it is required,
+    /// as upstream's adaptor is.
+    ///
+    /// Refused with [`IrError::PassPipelineTooDeep`] when `pipeline` already
+    /// nests [`MAX_COMPOSED_PASS_PIPELINE_NESTING`] pipelines deep.
+    pub fn push_function_pipeline(
+        &mut self,
+        pipeline: DynFunctionPipeline<'ctx, B>,
+        invalidation: FunctionAdaptorInvalidation,
+    ) -> IrResult<()> {
+        let nesting = nested_depth(pipeline.nesting)?;
+        self.nesting = self.nesting.max(nesting);
+        self.passes.push(ModuleMember::FunctionAdaptor {
+            pipeline,
+            invalidation,
+        });
+        Ok(())
     }
 
     /// Number of passes queued.
@@ -1920,7 +2065,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
         self.passes.iter().map(|pass| pass.name())
     }
 
-    /// Whether any queued pass is marked `REQUIRED`.
+    /// Whether any member is required: a pass marked `REQUIRED`, or a nested
+    /// pipeline or function adaptor, which are required as upstream's
+    /// `PassManager::isRequired` and `ModuleToFunctionPassAdaptor::isRequired`
+    /// say. So a textual pipeline that names any function pass, which
+    /// resolves through an adaptor, has a required member.
     pub fn has_required_pass(&self) -> bool {
         self.passes.iter().any(|pass| pass.required())
     }
@@ -1933,14 +2082,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
         module: Module<B, Verified>,
         analyses: &mut Analyses<'ctx, B>,
     ) -> IrResult<Module<B, Unverified>> {
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
         let (mam, fam) = analyses.managers_mut();
-        for pass in &mut self.passes {
-            let pa = pass.run_erased(&unverified, view, mam, fam)?;
-            mam.invalidate(view, &pa)?;
-            fam.invalidate_module(view, &pa)?;
-        }
+        // Each member's report invalidates both managers; the pipeline's
+        // report has no caller to hand it to.
+        self.run_members(&unverified, view, mam, fam)?;
         Ok(unverified)
     }
 }
@@ -2019,13 +2166,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynReadOnlyModulePipeline<'ctx, B> {
         // `Inspect`, so the token projects to `()` and never reaches a mutator.
         // Nothing was mutated, so the token is re-stamped `Verified` on the way
         // out with no re-verification (D8).
-        let unverified = module.unverify();
+        let unverified = module.into_pass_token();
         let view = unverified.as_view();
         let (mam, fam) = analyses.managers_mut();
         for pass in &mut self.passes {
-            let pa = pass.run_erased(&unverified, view, mam, fam)?;
-            mam.invalidate(view, &pa)?;
-            fam.invalidate_module(view, &pa)?;
+            pass.run_erased(&unverified, view, mam, fam)?;
         }
         Ok(unverified.assume_verified())
     }
@@ -2035,4 +2180,325 @@ impl<'ctx, B: ModuleBrand + 'ctx> Default for DynReadOnlyModulePipeline<'ctx, B>
     fn default() -> Self {
         Self::new()
     }
+}
+
+// -------------------------------------------------------------------------
+// Nested pipelines and the module-to-function adaptor
+// -------------------------------------------------------------------------
+
+/// How a module-to-function adaptor invalidates a function's analyses once
+/// its pipeline has run over it: the `eager-inv` parameter of upstream's
+/// `function<…>` adaptor (`ModuleToFunctionPassAdaptor::EagerlyInvalidate`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FunctionAdaptorInvalidation {
+    /// Drop what the function pipeline's report does not preserve: upstream's
+    /// default, `FAM.invalidate(F, PassPA)`.
+    FromReport,
+    /// Drop every analysis of the function: `function<eager-inv>`,
+    /// `FAM.invalidate(F, PreservedAnalyses::none())`.
+    Eager,
+}
+
+/// The shape of a [`DynModulePipeline`] or [`DynFunctionPipeline`], member by
+/// member ([`DynModulePipeline::outline`], [`DynFunctionPipeline::outline`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PipelineOutline<'a> {
+    /// A pass, by its `NAME`.
+    Pass(&'a str),
+    /// A nested pipeline (`module`, `function`) or a function adaptor
+    /// (`function`, `function<eager-inv>`), with its members in run order.
+    Pipeline {
+        /// The pipeline's or adaptor's name.
+        name: &'a str,
+        /// Its members.
+        members: Vec<PipelineOutline<'a>>,
+    },
+}
+
+/// The nesting of a pipeline that holds one nested `depth` deep, or the
+/// refusal when that passes [`MAX_COMPOSED_PASS_PIPELINE_NESTING`].
+fn nested_depth(depth: usize) -> IrResult<usize> {
+    if depth >= MAX_COMPOSED_PASS_PIPELINE_NESTING {
+        return Err(IrError::PassPipelineTooDeep {
+            bound: PipelineNestingBound::Composed,
+        });
+    }
+    Ok(depth + 1)
+}
+
+/// One member of a [`DynFunctionPipeline`]: a boxed pass, or a nested
+/// function pipeline. The nested pipeline is a variant, not another
+/// implementor of the erased trait, so the erased trait keeps its single
+/// blanket impl.
+enum FunctionMember<'ctx, B: ModuleBrand + 'ctx> {
+    /// A pass, behind the erased trait.
+    Pass(Box<dyn ErasedFunctionPass<'ctx, B> + 'ctx>),
+    /// A nested function pipeline: upstream's `PassManager<Function>` added
+    /// to another as a pass.
+    Pipeline(DynFunctionPipeline<'ctx, B>),
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> FunctionMember<'ctx, B> {
+    fn run<'m>(
+        &mut self,
+        token: &'m Module<B, Unverified>,
+        function: FunctionView<'m, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+        optional_passes: OptionalPasses,
+    ) -> IrResult<PreservedAnalyses>
+    where
+        'ctx: 'm,
+    {
+        match self {
+            Self::Pass(pass) => pass.run_erased(token, function, fam),
+            Self::Pipeline(pipeline) => {
+                pipeline.run_members_with_optional_gate(token, function, fam, optional_passes)
+            }
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Pass(pass) => pass.name(),
+            Self::Pipeline(_) => "function",
+        }
+    }
+
+    fn required(&self) -> bool {
+        match self {
+            Self::Pass(pass) => pass.required(),
+            // `PassManager::isRequired`: a pass manager always runs.
+            Self::Pipeline(_) => true,
+        }
+    }
+
+    fn outline(&self) -> PipelineOutline<'_> {
+        match self {
+            Self::Pass(pass) => PipelineOutline::Pass(pass.name()),
+            Self::Pipeline(pipeline) => PipelineOutline::Pipeline {
+                name: self.name(),
+                members: pipeline.outline(),
+            },
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
+    /// Run the pipeline without a gate inherited from an outer pipeline.
+    fn run_members<'m>(
+        &mut self,
+        token: &'m Module<B, Unverified>,
+        function: FunctionView<'m, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<PreservedAnalyses>
+    where
+        'ctx: 'm,
+    {
+        self.run_members_with_optional_gate(token, function, fam, OptionalPasses::Run)
+    }
+
+    /// Mirrors `PassManager<Function>::run` (PassManagerImpl.h): run members
+    /// in order and intersect their preservation reports. The member driver
+    /// handles invalidation and callbacks for passes that run.
+    fn run_members_with_optional_gate<'m>(
+        &mut self,
+        token: &'m Module<B, Unverified>,
+        function: FunctionView<'m, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+        inherited: OptionalPasses,
+    ) -> IrResult<PreservedAnalyses>
+    where
+        'ctx: 'm,
+    {
+        let optional_passes = match (&self.opt_none, inherited) {
+            (_, OptionalPasses::Skip) => OptionalPasses::Skip,
+            (OptNoneInstrumentation::Enabled, OptionalPasses::Run)
+                if function
+                    .as_function()
+                    .has_fn_attribute(AttrKind::OptimizeNone) =>
+            {
+                OptionalPasses::Skip
+            }
+            (
+                OptNoneInstrumentation::Enabled | OptNoneInstrumentation::Disabled,
+                OptionalPasses::Run,
+            ) => OptionalPasses::Run,
+        };
+        let mut preserved = PreservedAnalyses::all();
+        for member in &mut self.passes {
+            if optional_passes == OptionalPasses::Skip && !member.required() {
+                continue;
+            }
+            preserved.intersect(member.run(token, function, fam, optional_passes)?);
+        }
+        preserved.preserve_set::<AllAnalysesOnFunction>();
+        Ok(preserved)
+    }
+}
+
+/// One member of a [`DynModulePipeline`]: a boxed pass, a nested module
+/// pipeline, or a function pipeline run over every function. Variants, not
+/// implementors of the erased trait, for the reason [`FunctionMember`] gives.
+enum ModuleMember<'ctx, B: ModuleBrand + 'ctx> {
+    /// A pass, behind the erased trait.
+    Pass(Box<dyn ErasedModulePass<'ctx, B> + 'ctx>),
+    /// A nested module pipeline: upstream's `PassManager<Module>` added to
+    /// another as a pass.
+    Pipeline(DynModulePipeline<'ctx, B>),
+    /// Upstream's `ModuleToFunctionPassAdaptor` over a function pipeline.
+    FunctionAdaptor {
+        pipeline: DynFunctionPipeline<'ctx, B>,
+        invalidation: FunctionAdaptorInvalidation,
+    },
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> ModuleMember<'ctx, B> {
+    fn run<'m>(
+        &mut self,
+        token: &'m Module<B, Unverified>,
+        module: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<PreservedAnalyses>
+    where
+        'ctx: 'm,
+    {
+        match self {
+            Self::Pass(pass) => pass.run_erased(token, module, mam, fam),
+            Self::Pipeline(pipeline) => pipeline.run_members(token, module, mam, fam),
+            Self::FunctionAdaptor {
+                pipeline,
+                invalidation,
+            } => {
+                let outcome = run_function_adaptor(pipeline, *invalidation, token, module, fam);
+                finish_module_member(module, outcome, mam, fam)
+            }
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Pass(pass) => pass.name(),
+            Self::Pipeline(_) => "module",
+            Self::FunctionAdaptor {
+                invalidation: FunctionAdaptorInvalidation::FromReport,
+                ..
+            } => "function",
+            Self::FunctionAdaptor {
+                invalidation: FunctionAdaptorInvalidation::Eager,
+                ..
+            } => "function<eager-inv>",
+        }
+    }
+
+    fn required(&self) -> bool {
+        match self {
+            Self::Pass(pass) => pass.required(),
+            // `PassManager::isRequired` and
+            // `ModuleToFunctionPassAdaptor::isRequired`: both always run.
+            Self::Pipeline(_) | Self::FunctionAdaptor { .. } => true,
+        }
+    }
+
+    fn outline(&self) -> PipelineOutline<'_> {
+        match self {
+            Self::Pass(pass) => PipelineOutline::Pass(pass.name()),
+            Self::Pipeline(pipeline) => PipelineOutline::Pipeline {
+                name: self.name(),
+                members: pipeline.outline(),
+            },
+            Self::FunctionAdaptor { pipeline, .. } => PipelineOutline::Pipeline {
+                name: self.name(),
+                members: pipeline.outline(),
+            },
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> DynModulePipeline<'ctx, B> {
+    /// Mirrors `PassManager<Module>::run` (PassManagerImpl.h), less the
+    /// instrumentation callbacks: each member in order, invalidating both
+    /// managers from its report, and a report that intersects theirs and
+    /// preserves every module analysis, since that invalidation is done.
+    fn run_members<'m>(
+        &mut self,
+        token: &'m Module<B, Unverified>,
+        module: ModuleView<'m, B>,
+        mam: &mut ModuleAnalysisManager<'ctx, B>,
+        fam: &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<PreservedAnalyses>
+    where
+        'ctx: 'm,
+    {
+        let mut preserved = PreservedAnalyses::all();
+        for member in &mut self.passes {
+            let pa = member.run(token, module, mam, fam)?;
+            preserved.intersect(pa);
+        }
+        preserved.preserve_set::<AllAnalysesOnModule>();
+        Ok(preserved)
+    }
+}
+
+/// Mirrors `ModuleToFunctionPassAdaptor::run` (PassManager.cpp), whose pass
+/// is the function pass manager, less the instrumentation callbacks, which
+/// llvmkit does not fire yet.
+fn run_function_adaptor<'m, 'ctx, B: ModuleBrand + 'ctx>(
+    pipeline: &mut DynFunctionPipeline<'ctx, B>,
+    invalidation: FunctionAdaptorInvalidation,
+    token: &'m Module<B, Unverified>,
+    module: ModuleView<'m, B>,
+    fam: &mut FunctionAnalysisManager<'ctx, B>,
+) -> IrResult<PreservedAnalyses>
+where
+    'ctx: 'm,
+{
+    for_each_definition(module, fam, invalidation, |function, fam| {
+        pipeline.run_members(token, function, fam)
+    })
+}
+
+/// The loop of `ModuleToFunctionPassAdaptor::run` (PassManager.cpp), less
+/// the instrumentation callbacks, shared by the erased adaptor
+/// ([`DynModulePipeline::push_function_pipeline`]) and the typed one
+/// ([`ForEachFunction`]): `run` over each definition in module order, each
+/// function's analyses invalidated as `invalidation` says, and the
+/// intersection of the reports, with every function analysis and the
+/// function-analysis proxy preserved.
+fn for_each_definition<'m, 'ctx, B: ModuleBrand + 'ctx>(
+    module: ModuleView<'m, B>,
+    fam: &mut FunctionAnalysisManager<'ctx, B>,
+    invalidation: FunctionAdaptorInvalidation,
+    mut run: impl FnMut(
+        FunctionView<'m, B>,
+        &mut FunctionAnalysisManager<'ctx, B>,
+    ) -> IrResult<PreservedAnalyses>,
+) -> IrResult<PreservedAnalyses>
+where
+    'ctx: 'm,
+{
+    let mut preserved = PreservedAnalyses::all();
+    for function in module.functions() {
+        // `F.isDeclaration()`: only a definition has a body to run over.
+        if function.entry_block().is_none() {
+            continue;
+        }
+        let pass_pa = run(function, fam)?;
+        // A function pass cannot have invalidated another function's
+        // analyses, so this function's are invalidated here directly.
+        match invalidation {
+            FunctionAdaptorInvalidation::FromReport => fam.invalidate(function, &pass_pa)?,
+            FunctionAdaptorInvalidation::Eager => {
+                fam.invalidate(function, &PreservedAnalyses::none())?;
+            }
+        }
+        // Intersect, so module analyses are invalidated once the adaptor
+        // completes.
+        preserved.intersect(pass_pa);
+    }
+    // The function passes added or removed no function, and every function's
+    // analyses were invalidated above.
+    preserved.preserve_set::<AllAnalysesOnFunction>();
+    preserved.preserve::<FunctionAnalysisManagerModuleProxy>();
+    Ok(preserved)
 }

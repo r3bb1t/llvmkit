@@ -5,9 +5,15 @@
 //!
 //! The builder carries two state-marker generics:
 //!
-//! - `S` ([`Unpositioned`] / [`Positioned`]) — distinguishes "I have an
-//!   insertion point" from "I do not". The emitter methods are only
-//!   available on the [`Positioned`] state.
+//! - `S` ([`Unpositioned`] / [`PositionedAtEnd`] / [`PositionedBefore`]) —
+//!   whether the builder has an insertion point, and if so, where. The
+//!   emitter methods are available on both positioned states (the
+//!   [`Positioning`] bound). A build with nothing else to refuse is
+//!   infallible in both states: the builder holds the module's
+//!   [`LayoutToken`] `&mut` for its life, so no edit can move a
+//!   [`PositionedBefore`] builder's anchor out of its block meanwhile. Only
+//!   restoring a saved [`InsertPoint`], which outlives its builder,
+//!   re-checks the anchor.
 //! - `R: ReturnMarker` — the parent function's return shape. The
 //!   typed `ret` methods are dispatched on `R` so calling
 //!   `ret(int_value)` against a `void`-returning builder is a
@@ -40,9 +46,7 @@ use crate::CrateOnly;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
-use super::align::{Align, MaybeAlign};
 use super::array_len::ArrayLen;
-use super::atomic_ordering::AtomicOrdering;
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{
     BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel, block_parameter_phis,
@@ -59,7 +63,10 @@ use super::constant_fold;
 use super::constants::ConstantExprOptions;
 use super::derived_types::{FloatType, FunctionType, IntType, PointerType, StructType};
 use super::element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
-use super::error::{IrError, IrResult, TypeKindLabel};
+use super::error::{
+    AggregateInstruction, ArithmeticFamily, BlockError, BuilderError, IrError, IrResult,
+    OperandCheck, TypeKindLabel,
+};
 use super::float_kind::{Bfloat, Fp128, Half, PpcFp128, StaticFloatKind, X86Fp80};
 use super::float_kind::{FloatDyn, FloatKind, FloatWiderThan, IntoFloatValue};
 use super::fmf::FastMathFlags;
@@ -103,6 +110,7 @@ use super::intrinsic_inst::IntrinsicInst;
 use super::intrinsics::{BinaryIntrinsic, IntrinsicDescriptor, IntrinsicId};
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::folder::{IrBuilderFolder, TrustedFolder};
+use super::layout_token::LayoutToken;
 use super::marker::ExpectedRetKind;
 use super::marker::{Dyn, Ptr, ReturnMarker};
 use super::module::{
@@ -117,7 +125,7 @@ use super::struct_schema::{
 use super::sync_scope::SyncScope;
 use super::term_open_state::{Closed, Open};
 use super::r#type::TypeSlotAccess;
-use super::r#type::{IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeData, TypeSlot};
+use super::r#type::{ElementCount, IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeData, TypeSlot};
 use super::typed_pointer_value::TypedPointerValue;
 use super::value::{
     ArrayValue, FloatValue, IntValue, IntoErasedValue, IntoPointerValue, IsValue, PointerValue,
@@ -129,6 +137,16 @@ use super::value_id::{
     PointerValueId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
 };
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
+use crate::support::alignment::{Align, MaybeAlign};
+use crate::support::atomic_ordering::AtomicOrdering;
+
+/// What a `ptrtoaddr` source type says about the result: the address space
+/// whose index width the result takes, and the lane count when the source is
+/// a vector of pointers.
+struct PtrToAddrSource {
+    addr_space: crate::AddressSpace,
+    lanes: Option<ElementCount>,
+}
 
 /// Pair returned by terminator builders: the terminated insertion block and
 /// the emitted terminator instruction.
@@ -238,46 +256,184 @@ pub type VoidReturnInst<'ctx, B> = TerminatedBlockInst<'ctx, (), B>;
 #[derive(Debug, Clone, Copy)]
 pub struct Unpositioned;
 
-/// Type-state marker: the builder has an insertion point and
-/// can produce instructions.
+/// Type-state marker: the builder inserts at the end of its block.
+///
+/// The builds that have nothing else to refuse (`ret void`, `unreachable`,
+/// `fence`, the schema field reads and writes) return their result directly,
+/// as they do in [`PositionedBefore`]. An [`InsertPoint`] saved in this state
+/// restores only to a block that has not been terminated since. Mirrors
+/// `IRBuilder::SetInsertPoint(BasicBlock*)`.
 #[derive(Debug, Clone, Copy)]
-pub struct Positioned;
+pub struct PositionedAtEnd;
+
+/// Type-state marker: the builder inserts before an instruction of its block
+/// (or, from [`IrBuilder::position_past_allocas`], at a point chosen at run
+/// time).
+///
+/// The builder holds the module's [`LayoutToken`] `&mut` for as long as it
+/// lives, and every edit that moves an instruction out of its block (erase,
+/// detach, move, split, splice) needs that token, so the anchor cannot leave
+/// the block while the builder exists. The builds that have nothing else to
+/// refuse are therefore infallible here too. Upstream's `IRBuilder` keeps a
+/// raw iterator and is undefined once its instruction leaves; that state is
+/// unreachable here. An [`InsertPoint`] saved in this state outlives its
+/// builder, so [`IrBuilder::restore_insert_point`] still checks that the
+/// anchor is in the block. Mirrors `IRBuilder::SetInsertPoint(Instruction*)`.
+#[derive(Debug, Clone, Copy)]
+pub struct PositionedBefore;
+
+/// Where [`IrBuilder::position_past_allocas`] positioned the builder: before
+/// the entry block's first instruction that is no `alloca`, or at its end when
+/// every instruction is one.
+pub enum PastAllocas<'m, 'ctx, B, F, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    R: ReturnMarker,
+{
+    /// Before the first instruction that is no `alloca`.
+    Before(IrBuilder<'m, 'ctx, B, F, PositionedBefore, R>),
+    /// At the end of the entry block, which holds only `alloca`s.
+    AtEnd(IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>),
+}
+
+/// Type-state marker: a positioned builder a function pass's context lent,
+/// inserting at `P` ([`PositionedAtEnd`] or [`PositionedBefore`]).
+///
+/// The context checked that the builder's block is in the pass's own
+/// function, and a lent builder keeps it there and builds only the body: it
+/// is not [`Repositionable`], so it has no `position_*`,
+/// `restore_insert_point`, `unposition`, `into_insert_block` or
+/// `append_block_*`; and it is not [`Terminating`], so it emits no
+/// terminator. At `PatchBody` a terminator would change the CFG the rung
+/// reports preserved; at `ReshapeCfg` the rung's CFG edits go through the
+/// context (`split_block`, `edit_terminator`, the `redirect_*` family),
+/// which log each edge change for the analyses the driver repairs, where a
+/// lent builder's terminator would land mid-block and log nothing. Never
+/// constructed: it exists only as the builder's state parameter. Mint one
+/// with [`FnPatch::builder_before`](crate::FnPatch::builder_before) /
+/// [`builder_at`](crate::FnPatch::builder_at) or their
+/// [`FnReshape`](crate::FnReshape) twins.
+pub struct InPass<P> {
+    _marker: PhantomData<fn() -> P>,
+}
 
 /// Sealed marker for the type-state generic so external crates cannot
 /// invent new states.
 mod state_sealed {
     pub trait Sealed {}
     impl Sealed for super::Unpositioned {}
-    impl Sealed for super::Positioned {}
+    impl Sealed for super::PositionedAtEnd {}
+    impl Sealed for super::PositionedBefore {}
+    impl<P: super::InsertionPlace> Sealed for super::InPass<P> {}
 }
 
 /// Sealed marker trait for the [`IrBuilder`] positioning typestate.
-/// The two implementors are [`Unpositioned`] and [`Positioned`];
-/// external crates cannot invent new states. Public so a caller writing
-/// its own state-generic wrapper over an `IrBuilder` field can name the
-/// bound. (The in-crate Braun-SSA [`SsaBuilder`](crate::SsaBuilder) used
-/// to be such a caller; since 0.0.4 cycle D it is one type whose
-/// cursor is data, and always stores a `Positioned` inner builder.)
-pub trait BuilderPositionState: state_sealed::Sealed + 'static {}
+/// The implementors are [`Unpositioned`], [`PositionedAtEnd`],
+/// [`PositionedBefore`] and a pass's lent [`InPass`] builder; external crates
+/// cannot invent new states. Public so
+/// a caller writing its own state-generic wrapper over an `IrBuilder` field
+/// can name the bound. (The in-crate Braun-SSA
+/// [`SsaBuilder`](crate::SsaBuilder) used to be such a caller; since 0.0.4
+/// cycle D it is one type whose cursor is data, and always stores a
+/// `PositionedAtEnd` inner builder.)
+pub trait BuilderPositionState: state_sealed::Sealed + 'static {
+    /// Where the builder inserts, without a pass's lending: the state an
+    /// [`InsertPoint`] saved from it restores to. A lent [`InPass<P>`]
+    /// builder's is `P`; every other state's is itself.
+    type Place: BuilderPositionState;
+}
 
-impl BuilderPositionState for Unpositioned {}
-impl BuilderPositionState for Positioned {}
+impl BuilderPositionState for Unpositioned {
+    type Place = Unpositioned;
+}
+impl BuilderPositionState for PositionedAtEnd {
+    type Place = PositionedAtEnd;
+}
+impl BuilderPositionState for PositionedBefore {
+    type Place = PositionedBefore;
+}
+impl<P: InsertionPlace> BuilderPositionState for InPass<P> {
+    type Place = P;
+}
 
-/// Snapshot of an [`IrBuilder`] insertion location. Mirrors
-/// `IRBuilderBase::InsertPoint` in `IRBuilder.h`. The `block` is `None`
-/// when the builder was unpositioned at save time; `before` is `None`
-/// when the saved location was end-of-block.
+/// The positioned states: [`PositionedAtEnd`], [`PositionedBefore`] and a
+/// pass's lent [`InPass`] builder. The bound of every build an [`IrBuilder`]
+/// can make in any of them. Sealed.
+pub trait Positioning: BuilderPositionState {}
+
+impl Positioning for PositionedAtEnd {}
+impl Positioning for PositionedBefore {}
+impl<P: InsertionPlace> Positioning for InPass<P> {}
+
+/// The states a builder can be moved from: [`Unpositioned`],
+/// [`PositionedAtEnd`] and [`PositionedBefore`], every state but a pass's
+/// lent [`InPass`] builder. The bound of `position_*`,
+/// `restore_insert_point`, `unposition`, `into_insert_block` and the
+/// `append_block_*` family. Sealed.
+#[diagnostic::on_unimplemented(
+    message = "a builder a pass's context lent cannot be repositioned",
+    note = "a function pass builds only into its own function: ask the context for \
+            another builder with `builder_before` or `builder_at`"
+)]
+pub trait Repositionable: BuilderPositionState {}
+
+impl Repositionable for Unpositioned {}
+impl Repositionable for PositionedAtEnd {}
+impl Repositionable for PositionedBefore {}
+
+/// The two places a builder inserts at, [`PositionedAtEnd`] and
+/// [`PositionedBefore`], free of a pass's scope. Sealed.
+pub trait InsertionPlace: Positioning + Repositionable {}
+
+impl InsertionPlace for PositionedAtEnd {}
+impl InsertionPlace for PositionedBefore {}
+
+/// The positioned states that may emit a terminator: [`PositionedAtEnd`] and
+/// [`PositionedBefore`], every positioned state but a pass's lent [`InPass`]
+/// builder ([`InPass`] says why). The bound of the impls that hold every
+/// terminator build, so a lent builder's call to one is `E0599` naming the
+/// unmet `InPass<_>: Terminating`; the message below shows where code names
+/// the bound itself (`fn close<S: Terminating>(..)`). Sealed.
+#[diagnostic::on_unimplemented(
+    message = "a builder in the `{Self}` state cannot emit a terminator",
+    note = "terminators are built by a free positioned builder (`PositionedAtEnd` or \
+            `PositionedBefore`): position an `Unpositioned` one first; a pass's lent \
+            `InPass` builder builds only the function's body, and a `ReshapeCfg` pass \
+            changes the CFG through its context's `split_block`, `edit_terminator` and \
+            `redirect_*`"
+)]
+pub trait Terminating: Positioning {}
+
+impl Terminating for PositionedAtEnd {}
+impl Terminating for PositionedBefore {}
+
+/// Snapshot of a positioned [`IrBuilder`]'s insertion location. Mirrors
+/// `IRBuilderBase::InsertPoint` in `IRBuilder.h`.
+///
+/// `S` is where the builder inserted, free of a pass's lending (its
+/// [`BuilderPositionState::Place`]), and
+/// [`IrBuilder::restore_insert_point`] restores a free builder in it: an
+/// at-end snapshot restores an at-end builder, and one saved from a lent
+/// [`InPass`] builder restores, through a pass context's `builder_at`, a lent
+/// one again. A snapshot outlives the builder it was saved
+/// from, and so its hold on the [`LayoutToken`], which is why restoring one
+/// re-checks it against the live module. Only a
+/// positioned builder saves one, so a snapshot always names a block (upstream's
+/// empty `InsertPoint` has no counterpart).
 #[derive(Branded)]
 #[branded(Debug)]
-pub struct InsertPoint<'ctx, R: ReturnMarker, B: ModuleBrand> {
+pub struct InsertPoint<'ctx, R: ReturnMarker, B: ModuleBrand, S: InsertionPlace> {
     /// The insertion block's storable id. Its module tag is what
     /// [`IrBuilder::restore_insert_point`] checks, so a snapshot taken from
     /// another module's builder is refused rather than reopening whatever
     /// block sits at the same slot here.
-    pub(super) block: Option<BlockId<R, B>>,
-    /// The instruction the builder inserted before, if any. Captured from the
-    /// same builder as `block`, so the block's tag vouches for it.
+    pub(super) block: BlockId<R, B>,
+    /// The instruction the builder inserted before: `None` exactly when `S` is
+    /// [`PositionedAtEnd`], as the builder it was saved from held. Captured
+    /// from the same builder as `block`, so the block's tag vouches for it.
     pub(super) before: Option<ValueSlot>,
+    pub(super) _state: PhantomData<S>,
     /// Variance matches every other handle in the crate (see [`FunctionValue`]):
     /// covariant in `'ctx` and `R`, **invariant** in the brand `B` (next field).
     /// The snapshot stores an id and a slot only, so shortening the `'ctx` tag is
@@ -552,12 +708,19 @@ where
         .collect()
 }
 
+enum PhiPlacement {
+    AfterPhis,
+    BlockStart,
+}
+
 /// Builder for a chain of [`Instruction`]s appended to a
 /// [`BasicBlock`].
 ///
 /// Type parameters:
 /// - `F` — folder strategy (defaults to [`ConstantFolder`]).
-/// - `S` — insertion-point type-state ([`Unpositioned`] / [`Positioned`]).
+/// - `S` — insertion-point type-state ([`Unpositioned`] /
+///   [`PositionedAtEnd`] / [`PositionedBefore`], or a pass's lent
+///   [`InPass`] builder).
 /// - `R` — parent function's [`ReturnMarker`].
 pub struct IrBuilder<'m, 'ctx, B, F, S, R>
 where
@@ -567,12 +730,24 @@ where
     R: ReturnMarker,
 {
     module: &'ctx ModuleCore,
-    _module: PhantomData<&'m Module<B, Unverified>>,
+    /// The borrow of the module's [`LayoutToken`]: every public constructor
+    /// takes the token as `&'m mut`, so the token stays mutably borrowed for
+    /// as long as the builder exists. No other builder and no
+    /// position-moving edit can run on the module meanwhile, so the insertion
+    /// point cannot go stale. The token itself carries no data the builder
+    /// needs, so only its borrow is kept.
+    _key: PhantomData<&'m mut ()>,
     insert_block: Option<BasicBlock<'ctx, R, Unterminated, B>>,
     /// Optional insertion anchor: when `Some(id)`, new instructions are
     /// inserted *before* the instruction with this id (mirrors upstream
     /// `IRBuilder::SetInsertPoint(Instruction*)`). When `None`, new
     /// instructions append to the end of `insert_block`.
+    ///
+    /// Invariant: `None` whenever `S` is [`Unpositioned`] or
+    /// [`PositionedAtEnd`]; the field is private and every constructor of those
+    /// states writes `None`. When `Some`, the anchor is in `insert_block` for
+    /// the builder's whole life: the builder holds the [`LayoutToken`] that
+    /// every position-moving edit needs (see `_key`).
     insert_before: Option<ValueSlot>,
     folder: F,
     fmf: super::fmf::FastMathFlags,
@@ -613,16 +788,11 @@ where
     /// matches the runtime-equality `ret` path; use
     /// [`IrBuilder::new_for`] when the caller already knows the return
     /// shape statically.
-    pub fn new(module: &'ctx Module<B, Unverified>) -> Self {
-        Self {
-            module: module.core_ref(),
-            _module: PhantomData,
-            insert_block: None,
-            insert_before: None,
-            folder: ConstantFolder,
-            fmf: super::fmf::FastMathFlags::empty(),
-            _state: PhantomData,
-        }
+    ///
+    /// The builder holds `key` `&mut` for as long as it lives
+    /// ([`LayoutToken`]): one builder per module at a time.
+    pub fn new(key: &'m mut LayoutToken<'ctx, B>) -> Self {
+        IrBuilder::with_folder_unkeyed(key.module(), ConstantFolder)
     }
 
     /// Construct an unpositioned, typed-return builder. Use this
@@ -631,46 +801,46 @@ where
     /// typed.
     ///
     /// ```ignore
-    /// let b = IrBuilder::new_for::<i32>(&module);
+    /// let mut key = module.layout_token();
+    /// let b = IrBuilder::new_for::<i32>(&mut key);
     /// ```
     pub fn new_for<R>(
+        key: &'m mut LayoutToken<'ctx, B>,
+    ) -> IrBuilder<'m, 'ctx, B, ConstantFolder, Unpositioned, R>
+    where
+        R: ReturnMarker,
+    {
+        IrBuilder::with_folder_unkeyed(key.module(), ConstantFolder)
+    }
+
+    /// Crate-internal: a builder over `module` that borrows no
+    /// [`LayoutToken`], its `'m` free for the caller to bind. For library
+    /// code that already holds the permission further up: a keyed edit
+    /// building its own branch (the split routines), or a pass context,
+    /// whose `builder_at` binds `'m` to a `&mut` borrow of the context.
+    /// Never handed to a caller unbound.
+    pub(crate) fn new_for_unkeyed<R>(
         module: &'ctx Module<B, Unverified>,
     ) -> IrBuilder<'m, 'ctx, B, ConstantFolder, Unpositioned, R>
     where
         R: ReturnMarker,
     {
-        IrBuilder {
-            module: module.core_ref(),
-            _module: PhantomData,
-            insert_block: None,
-            insert_before: None,
-            folder: ConstantFolder,
-            fmf: super::fmf::FastMathFlags::empty(),
-            _state: PhantomData,
-        }
+        IrBuilder::with_folder_unkeyed(module, ConstantFolder)
     }
 
     /// Construct an unpositioned builder from a Rust function-pointer
     /// signature's return schema.
     pub fn new_for_return<Sig>(
-        module: &'ctx Module<B, Unverified>,
+        key: &'m mut LayoutToken<'ctx, B>,
     ) -> IrBuilder<'m, 'ctx, B, ConstantFolder, Unpositioned, <Sig::Ret as FunctionReturn>::Marker>
     where
         Sig: FunctionSignature,
     {
-        IrBuilder {
-            module: module.core_ref(),
-            _module: PhantomData,
-            insert_block: None,
-            insert_before: None,
-            folder: ConstantFolder,
-            fmf: super::fmf::FastMathFlags::empty(),
-            _state: PhantomData,
-        }
+        IrBuilder::with_folder_unkeyed(key.module(), ConstantFolder)
     }
 }
 
-impl<'m, 'ctx, B, R> IrBuilder<'m, 'ctx, B, ConstantFolder, Positioned, R>
+impl<'m, 'ctx, B, R> IrBuilder<'m, 'ctx, B, ConstantFolder, PositionedAtEnd, R>
 where
     B: ModuleBrand + 'ctx,
     R: ReturnMarker,
@@ -678,31 +848,32 @@ where
     /// Create a builder already positioned at the end of `bb`, inferring the
     /// return marker `R` from the block — the block already pins it, so no
     /// turbofish is needed. Equivalent to
-    /// `new_for::<R>(module).position_at_end(bb)` but with `R` derived and the
-    /// module taken from `bb` (which carries a `ModuleRef`). Installs the
-    /// default [`ConstantFolder`], matching [`new_for`](Self::new_for).
+    /// `new_for::<R>(key).try_position_at_end(bb)` but with `R` derived, and
+    /// for any brand. Installs
+    /// the default [`ConstantFolder`], matching [`new_for`](Self::new_for).
     /// [`new_for`](Self::new_for) remains for the unpositioned case (build a
     /// block first).
     ///
     /// Accepts a block carrying any parameter schema `Params` — mirroring
     /// [`position_at_end`](Self::position_at_end), which erases the parameter
     /// marker at the insertion point.
+    ///
+    /// # Errors
+    ///
+    /// [`IrError::ForeignValueId`] if `bb` belongs to another module than
+    /// `key`'s, as every positioning entry refuses a block of another module.
+    /// Two modules of a shared brand (every `Module::dynamic` is `DynBrand`)
+    /// have blocks of one type, so only the module tag tells them apart, and
+    /// a builder over the token's module must not write into another
+    /// module's block.
     pub fn at_end<Params>(
+        key: &'m mut LayoutToken<'ctx, B>,
         bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
-    ) -> IrBuilder<'m, 'ctx, B, ConstantFolder, Positioned, R>
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, ConstantFolder, PositionedAtEnd, R>>
     where
         Params: BlockParams,
     {
-        let module = bb.module_ref().module();
-        IrBuilder {
-            module,
-            _module: PhantomData,
-            insert_block: Some(bb.retag_params::<BlockParamsDyn>()),
-            insert_before: None,
-            folder: ConstantFolder,
-            fmf: super::fmf::FastMathFlags::empty(),
-            _state: PhantomData,
-        }
+        IrBuilder::new_for::<R>(key).try_position_at_end(bb)
     }
 }
 
@@ -712,12 +883,12 @@ where
     F: IrBuilderFolder<'ctx, B>,
     R: ReturnMarker,
 {
-    /// Construct an unpositioned builder using a caller-supplied
-    /// folder.
-    pub fn with_folder(module: &'ctx Module<B, Unverified>, folder: F) -> Self {
+    /// Crate-internal [`with_folder`](Self::with_folder) that borrows no
+    /// [`LayoutToken`]; see [`IrBuilder::new_for_unkeyed`] for who may call it.
+    pub(crate) fn with_folder_unkeyed(module: &'ctx Module<B, Unverified>, folder: F) -> Self {
         Self {
             module: module.core_ref(),
-            _module: PhantomData,
+            _key: PhantomData,
             insert_block: None,
             insert_before: None,
             folder,
@@ -726,37 +897,21 @@ where
         }
     }
 
-    /// Position the builder at the end of `bb`. Mirrors
-    /// `IRBuilder::SetInsertPoint(BasicBlock*)`. The block's
-    /// [`ReturnMarker`] must match the builder's.
-    ///
-    /// Accepts a block carrying any parameter schema `Params` — including a
-    /// typed block from
-    /// [`append_block_typed`](Self::append_block_typed) — so a typed
-    /// [`BlockCall`] target can be given a body. The parameter marker is
-    /// irrelevant to insertion (it constrains only branch edges), so it is
-    /// erased at the insertion point.
-    pub fn position_at_end<Params>(
-        self,
-        bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
-    ) -> IrBuilder<'m, 'ctx, B, F, Positioned, R>
-    where
-        Params: BlockParams,
-    {
-        IrBuilder {
-            module: self.module,
-            _module: PhantomData,
-            insert_block: Some(bb.retag_params::<BlockParamsDyn>()),
-            insert_before: None,
-            folder: self.folder,
-            fmf: self.fmf,
-            _state: PhantomData,
-        }
+    /// Construct an unpositioned builder using a caller-supplied folder,
+    /// holding `key` `&mut` for as long as it lives ([`LayoutToken`]).
+    pub fn with_folder(key: &'m mut LayoutToken<'ctx, B>, folder: F) -> Self {
+        Self::with_folder_unkeyed(key.module(), folder)
     }
 }
 
 // --------------------------------------------------------------------------
-// Positioning methods that move from any state to Positioned.
+// The reads every state has (`view`, `try_view`), the snapshot every
+// positioned state has (`save_insert_point`), and the positioning methods
+// every `Repositionable` state has — every state but a
+// pass's lent `InPass` builder: to `PositionedAtEnd` (`position_at_end*`), to
+// `PositionedBefore` (`position_before`), to whichever `position_past_allocas`
+// lands in, or to the state an `InsertPoint` was saved in
+// (`restore_insert_point`).
 // --------------------------------------------------------------------------
 
 impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
@@ -818,10 +973,9 @@ where
     /// `FunctionParam::ir_type`, …).
     ///
     /// Those traits used to be declared against `&Module<Unverified>`, and the
-    /// builder — which stores only `&'ctx ModuleCore`, because
-    /// [`IrBuilder::at_end`] constructs a builder from a *block* alone with no
-    /// module token in scope — had to fabricate an ephemeral borrowed `Module`
-    /// to call them, then re-anchor every answer from that local region back to
+    /// builder — which stores only `&'ctx ModuleCore` beside the borrow of its
+    /// [`LayoutToken`] — had to fabricate an ephemeral borrowed `Module` to
+    /// call them, then re-anchor every answer from that local region back to
     /// `'ctx` through its id. Declaring the schema traits against the view
     /// deletes both the fabricated token and the re-anchoring: a view is
     /// already `'ctx`-anchored, so the type it hands back is directly usable.
@@ -834,12 +988,15 @@ where
     /// builder mints, and every operand it admits, is re-minted at.
     #[inline]
     pub(crate) fn mutable_ref(&self) -> ModuleRef<'ctx, B, Mutable> {
-        // capability (proof): an IrBuilder is minted from a
-        // `&Module<B, Unverified>` (`IrBuilder::new` / `new_for` /
-        // `new_for_return` / `with_folder`) or from a `Mutable` block
-        // (`IrBuilder::at_end`), which only a holder of that authority can
-        // mint; every other constructor moves an existing builder's module.
-        // So it holds the module's mutation authority for its whole life.
+        // capability (proof): an IrBuilder is minted from the module's
+        // `LayoutToken`, borrowed `&mut` (`IrBuilder::new` / `new_for` /
+        // `new_for_return` / `with_folder`, and `IrBuilder::at_end`, which
+        // also refuses a block of another module with
+        // `IrError::ForeignValueId`), or, crate-internally, from a
+        // `&Module<B, Unverified>` (`new_for_unkeyed` / `with_folder_unkeyed`);
+        // only a holder of the module's mutation authority has either. Every
+        // other constructor moves an existing builder's module. So it holds
+        // the module's mutation authority for its whole life.
         ModuleRef::from(self.schema_view()).mutable_at_marked_boundary()
     }
 
@@ -859,27 +1016,6 @@ where
         Ok(Type::new(slot, self.mutable_ref()))
     }
 
-    /// The type of field kind `T`, minted in this builder's module from its
-    /// layout — so it needs no admission.
-    #[inline]
-    fn schema_ir_type<T>(&self) -> IrResult<Type<'ctx, B>>
-    where
-        T: IrField,
-    {
-        self.mutable_ref().mint_layout::<T::Layout>()
-    }
-
-    /// Schema `S`'s struct type, minted in this builder's module.
-    #[inline]
-    fn schema_struct_type<Sch>(&self) -> IrResult<StructType<'ctx, StructBodyDyn, B>>
-    where
-        Sch: StructSchema,
-    {
-        let module = self.mutable_ref();
-        let ty = module.mint_layout::<Sch>()?;
-        Ok(StructType::new(ty.slot_trusting_same_module(), module))
-    }
-
     /// Position the builder at the end of the block named by a storable
     /// [`BlockId`] — the **checked** escape hatch for dynamic or recovered
     /// control-flow graphs, where the linear
@@ -895,7 +1031,7 @@ where
     /// - [`IrError::ForeignValueId`] if `block` was minted in another module
     ///   (the tag is compared before the arena is touched) or its slot no longer
     ///   holds a basic block;
-    /// - [`IrError::InvalidOperation`] if the block already has a terminator —
+    /// - [`BuilderError::PositionAfterTerminator`] if the block already has a terminator —
     ///   the same rule [`restore_insert_point`](Self::restore_insert_point)
     ///   enforces, so a `_dyn` reposition can never reopen a closed block.
     ///
@@ -905,9 +1041,10 @@ where
     pub fn position_at_end_dyn<Params>(
         self,
         block: BlockId<R, B, Params>,
-    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, Positioned, R>>
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>>
     where
         Params: BlockParams,
+        S: Repositionable,
     {
         let module_ref = self.mutable_ref();
         let label = block
@@ -918,19 +1055,99 @@ where
             .terminator()
             .is_some_and(|inst| inst.is_terminator())
         {
-            return Err(IrError::InvalidOperation {
-                message: "cannot position at end of a terminated block",
-            });
+            return Err(BuilderError::PositionAfterTerminator.into());
         }
         Ok(IrBuilder {
             module: self.module,
-            _module: PhantomData,
+            _key: PhantomData,
             insert_block: Some(insert_block),
             insert_before: None,
             folder: self.folder,
             fmf: self.fmf,
             _state: PhantomData,
         })
+    }
+
+    /// Position the builder at the end of `bb`, from any state. Mirrors
+    /// `IRBuilder::SetInsertPoint(BasicBlock*)`. The block's
+    /// [`ReturnMarker`] must match the builder's.
+    ///
+    /// Accepts a block carrying any parameter schema `Params` — including a
+    /// typed block from
+    /// [`append_block_typed`](Self::append_block_typed) — so a typed
+    /// [`BlockCall`] target can be given a body. The parameter marker is
+    /// irrelevant to insertion (it constrains only branch edges), so it is
+    /// erased at the insertion point.
+    ///
+    /// Nothing is checked, because nothing can be wrong (D7): the builder and
+    /// `bb` each borrow a live module of brand `B`, and a
+    /// [`UniqueBrand`](crate::UniqueBrand) names at most one live module, so
+    /// `bb` is the builder's own. Two `Module::dynamic` modules share
+    /// [`DynBrand`], which is not a `UniqueBrand`; position
+    /// those with [`try_position_at_end`](Self::try_position_at_end), which
+    /// compares the modules.
+    pub fn position_at_end<Params>(
+        self,
+        bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
+    ) -> IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>
+    where
+        Params: BlockParams,
+        B: crate::UniqueBrand,
+        S: Repositionable,
+    {
+        // Same-module block: `B` names one live module, and the builder and `bb` each
+        // borrow a live module of brand `B`, so `bb` is the builder's own.
+        self.position_at_end_trusting_same_module(bb)
+    }
+
+    /// The checked form of [`position_at_end`](Self::position_at_end), for any
+    /// brand — the one a `Module::dynamic` builder uses.
+    ///
+    /// # Errors
+    ///
+    /// [`IrError::ForeignValueId`] if `bb` belongs to another module than
+    /// the builder's, as [`position_at_end_dyn`](Self::position_at_end_dyn)
+    /// and [`restore_insert_point`](Self::restore_insert_point) refuse one.
+    /// Two modules of one shared brand have blocks of one type, so only the
+    /// module tag tells them apart.
+    pub fn try_position_at_end<Params>(
+        self,
+        bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>>
+    where
+        Params: BlockParams,
+        S: Repositionable,
+    {
+        if bb.module_ref().id() != self.module.id() {
+            return Err(IrError::ForeignValueId);
+        }
+        // Same-module block: `bb`'s module was compared with the builder's just above.
+        Ok(self.position_at_end_trusting_same_module(bb))
+    }
+
+    /// [`position_at_end`](Self::position_at_end) without the brand bound or
+    /// the module comparison, for crate code whose `bb` is provably of the
+    /// builder's module: a block it just created, or one read from the
+    /// builder's own function. Each caller says why under a
+    /// `// Same-module block:` comment, which `tests/position_door_drift.rs`
+    /// requires.
+    pub(crate) fn position_at_end_trusting_same_module<Params>(
+        self,
+        bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
+    ) -> IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>
+    where
+        Params: BlockParams,
+        S: Repositionable,
+    {
+        IrBuilder {
+            module: self.module,
+            _key: PhantomData,
+            insert_block: Some(bb.retag_params::<BlockParamsDyn>()),
+            insert_before: None,
+            folder: self.folder,
+            fmf: self.fmf,
+            _state: PhantomData,
+        }
     }
 
     /// Re-anchor the builder *before* the given attached instruction.
@@ -952,7 +1169,10 @@ where
     pub fn position_before<C2: Capability>(
         self,
         anchor: PlacedInstruction<'ctx, B, C2>,
-    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, Positioned, R>> {
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, PositionedBefore, R>>
+    where
+        S: Repositionable,
+    {
         let anchor = anchor.instruction();
         // Boundary: the caller's anchor, admitted before its block is read.
         let anchor_id = anchor.slot_in(self.module.id())?;
@@ -975,7 +1195,7 @@ where
         );
         Ok(IrBuilder {
             module: self.module,
-            _module: PhantomData,
+            _key: PhantomData,
             insert_block: Some(bb),
             insert_before: Some(anchor_id),
             folder: self.folder,
@@ -987,13 +1207,27 @@ where
     /// Position at the entry block, past any leading `alloca`s. Mirrors
     /// `IRBuilder::SetInsertPointPastAllocas(Function*)` in `IRBuilder.h`,
     /// which sets `BB = &F->getEntryBlock(); InsertPt = BB->getFirstNonPHIOrDbgOrAlloca();`.
+    ///
+    /// Where that lands is known only at run time — before the first
+    /// instruction that is no `alloca`, or the block's end when every
+    /// instruction is one — so the answer is a [`PastAllocas`] naming which.
+    ///
+    /// # Errors
+    ///
+    /// [`BuilderError::FunctionWithoutBlocks`] for a declaration: it has no
+    /// entry block, where upstream's `getEntryBlock` is undefined.
     pub fn position_past_allocas<C: Capability>(
         self,
         f: FunctionValue<'ctx, R, B, C>,
-    ) -> IrBuilder<'m, 'ctx, B, F, Positioned, R> {
-        let entry = f.entry_block().unwrap_or_else(|| {
-            unreachable!("position_past_allocas requires a function with at least one block")
-        });
+    ) -> IrResult<PastAllocas<'m, 'ctx, B, F, R>>
+    where
+        S: Repositionable,
+    {
+        let module = self.mutable_ref();
+        // Boundary: the caller's function, admitted against this builder's
+        // module before any of its blocks or instructions is read.
+        f.slot_in(module.id())?;
+        let entry = f.entry_block().ok_or(BuilderError::FunctionWithoutBlocks)?;
         // Find the first non-alloca instruction id, mirroring
         // `BasicBlock::getFirstNonPHIOrDbgOrAlloca`. We don't ship phi/dbg
         // filters yet, so the practical filter here is alloca-only.
@@ -1002,33 +1236,39 @@ where
             match inst.kind() {
                 Some(InstructionKind::Alloca(_)) => continue,
                 _ => {
-                    // `f` may belong to another module; this infallible entry
-                    // cannot refuse it.
-                    // boundary (F1): refused by Task 26
+                    // Internal: an instruction of `f`, admitted above.
                     anchor = Some(inst.to_erased().slot_trusting_same_module());
                     break;
                 }
             }
         }
         // The entry block, re-minted at the builder's own reference: that is
-        // what lets a function of either capability position the builder. `f`
-        // may belong to another module; this infallible entry cannot refuse
-        // it.
-        let module = self.mutable_ref();
+        // what lets a function of either capability position the builder.
         let label_ty = module.label_type().as_type().slot_trusting_same_module();
-        // boundary (F1): refused by Task 26
+        // Internal: the entry block of `f`, admitted above.
         let entry_slot = entry.to_erased().slot_trusting_same_module();
         let insert_block =
             BasicBlock::<R, Unterminated, B>::from_parts(entry_slot, module, label_ty);
-        IrBuilder {
-            module: self.module,
-            _module: PhantomData,
-            insert_block: Some(insert_block),
-            insert_before: anchor,
-            folder: self.folder,
-            fmf: self.fmf,
-            _state: PhantomData,
-        }
+        Ok(match anchor {
+            Some(anchor) => PastAllocas::Before(IrBuilder {
+                module: self.module,
+                _key: PhantomData,
+                insert_block: Some(insert_block),
+                insert_before: Some(anchor),
+                folder: self.folder,
+                fmf: self.fmf,
+                _state: PhantomData,
+            }),
+            None => PastAllocas::AtEnd(IrBuilder {
+                module: self.module,
+                _key: PhantomData,
+                insert_block: Some(insert_block),
+                insert_before: None,
+                folder: self.folder,
+                fmf: self.fmf,
+                _state: PhantomData,
+            }),
+        })
     }
 
     /// Snapshot the current insertion location. Mirrors
@@ -1044,46 +1284,66 @@ where
     /// [`restore_insert_point`](Self::restore_insert_point) compares the block
     /// id's module tag, which guards two modules sharing one brand, before it
     /// re-validates the block against the live module.
-    pub fn save_insert_point(&self) -> InsertPoint<'static, R, B> {
+    ///
+    /// Only a positioned builder has a location to save. The snapshot keeps
+    /// where the builder inserts, [`BuilderPositionState::Place`]: a free
+    /// builder's own state, and for a pass's lent [`InPass<P>`] builder its
+    /// `P`. So [`restore_insert_point`](Self::restore_insert_point) gives
+    /// back a free builder of that state, and a pass context's `builder_at` a
+    /// lent one.
+    pub fn save_insert_point(&self) -> InsertPoint<'static, R, B, S::Place>
+    where
+        S: Positioning,
+        S::Place: InsertionPlace,
+    {
         InsertPoint {
-            block: self.insert_block.as_ref().map(|bb| bb.id()),
+            block: self.insert_block().id(),
             before: self.insert_before,
+            _state: PhantomData,
             _marker: PhantomData,
             _brand: PhantomData,
         }
     }
 
-    /// Restore a previously-saved insertion point. Mirrors
-    /// `IrBuilder::restoreIP(InsertPoint)`, but returns an error instead of
-    /// reopening a block that has since grown a terminator, and
-    /// [`IrError::ForeignValueId`] for a snapshot taken from another module's
-    /// builder.
-    pub fn restore_insert_point(
+    /// Restore a previously-saved insertion point, in the state it was saved
+    /// in. Mirrors `IrBuilder::restoreIP(InsertPoint)`.
+    ///
+    /// # Errors
+    ///
+    /// - [`IrError::ForeignValueId`] for a snapshot taken from another
+    ///   module's builder;
+    /// - [`BuilderError::RestoreAfterTerminator`] for an at-end snapshot of a
+    ///   block that has since grown a terminator;
+    /// - [`BlockError::AnchorNotInBlock`] for a snapshot positioned before an
+    ///   instruction that has since left the block, refused here rather than
+    ///   at the first build.
+    pub fn restore_insert_point<Saved: InsertionPlace>(
         self,
-        ip: InsertPoint<'ctx, R, B>,
-    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, Positioned, R>> {
-        let Some(block) = ip.block else {
-            return Err(IrError::InvalidOperation {
-                message: "cannot restore an empty insert point",
-            });
-        };
+        ip: InsertPoint<'ctx, R, B, Saved>,
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, Saved, R>>
+    where
+        S: Repositionable,
+    {
         let module_ref = self.mutable_ref();
         // Boundary: a snapshot from another module's builder carries that
         // module's tag, compared here before the arena is read.
-        let label = block.into_basic_block_label(module_ref)?;
+        let label = ip.block.into_basic_block_label(module_ref)?;
         let insert_block: BasicBlock<'ctx, R, Unterminated, B> = label.to_block();
-        if ip.before.is_none()
-            && insert_block
+        match ip.before {
+            None if insert_block
                 .terminator()
-                .is_some_and(|inst| inst.is_terminator())
-        {
-            return Err(IrError::InvalidOperation {
-                message: "cannot restore insert point at end of terminated block",
-            });
+                .is_some_and(|inst| inst.is_terminator()) =>
+            {
+                return Err(BuilderError::RestoreAfterTerminator.into());
+            }
+            Some(anchor) if !insert_block.holds_instruction(anchor) => {
+                return Err(BlockError::AnchorNotInBlock.into());
+            }
+            None | Some(_) => {}
         }
         Ok(IrBuilder {
             module: self.module,
-            _module: PhantomData,
+            _key: PhantomData,
             insert_block: Some(insert_block),
             insert_before: ip.before,
             folder: self.folder,
@@ -1148,17 +1408,13 @@ where
         let inst_kind_data = match &inst_data.kind {
             ValueKindData::Instruction(i) => &i.kind,
             _ => {
-                return Err(IrError::InvalidOperation {
-                    message: "phi_add_incoming_from_value: target is not an instruction",
-                });
+                return Err(BuilderError::PhiTargetNotAnInstruction.into());
             }
         };
         let phi_payload = match inst_kind_data {
             InstructionKindData::Phi(p) => p,
             _ => {
-                return Err(IrError::InvalidOperation {
-                    message: "phi_add_incoming_from_value: instruction is not a phi",
-                });
+                return Err(BuilderError::PhiTargetNotAPhi.into());
             }
         };
         // Result-type check: the same rule the typed `PhiInst::add_incoming`
@@ -1187,15 +1443,23 @@ where
                 block: crate::asm_writer::block_slot_label(self.mutable_ref(), block_id),
             });
         }
-        phi_payload
-            .incoming
+        self.append_checked_phi_incoming(phi_payload, phi_id, val_id, block_id);
+        Ok(())
+    }
+
+    pub(super) fn append_checked_phi_incoming(
+        &self,
+        phi: &PhiData,
+        result: ValueSlot,
+        incoming: ValueSlot,
+        predecessor: ValueSlot,
+    ) {
+        phi.incoming
             .borrow_mut()
-            .push((core::cell::Cell::new(val_id), block_id));
-        // Register phi as a user of the incoming value.
+            .push((core::cell::Cell::new(incoming), predecessor));
         self.module
             .context()
-            .add_use(val_id, ValueUse::Instruction(phi_id));
-        Ok(())
+            .add_use(incoming, ValueUse::Instruction(result));
     }
 
     /// Build a fresh, operandless phi at the phi head of the block with id
@@ -1214,6 +1478,25 @@ where
         block_id: ValueSlot,
         ty: TypeSlot,
         name: &str,
+    ) -> Value<'ctx, B> {
+        self.make_phi_in_block_at(block_id, ty, name, PhiPlacement::AfterPhis)
+    }
+
+    pub(super) fn prepend_phi_in_block(
+        &self,
+        block: ValueSlot,
+        ty: TypeSlot,
+        name: &str,
+    ) -> Value<'ctx, B> {
+        self.make_phi_in_block_at(block, ty, name, PhiPlacement::BlockStart)
+    }
+
+    fn make_phi_in_block_at(
+        &self,
+        block_id: ValueSlot,
+        ty: TypeSlot,
+        name: &str,
+        placement: PhiPlacement,
     ) -> Value<'ctx, B> {
         let payload = PhiData::new();
         let value =
@@ -1237,7 +1520,10 @@ where
             .slot_trusting_same_module();
         let bb =
             BasicBlock::<Dyn, Unterminated, B>::from_parts(block_id, self.mutable_ref(), label_ty);
-        bb.insert_instruction_at_phi_head(id);
+        match placement {
+            PhiPlacement::AfterPhis => bb.insert_instruction_at_phi_head(id),
+            PhiPlacement::BlockStart => bb.prepend_phi(id),
+        }
         if !name.is_empty()
             && !Type::new(ty, self.mutable_ref()).is_void()
             && let Some(parent_fn_id) = bb.parent_id()
@@ -1279,6 +1565,7 @@ where
     ) -> IrResult<BlockWithParams<'ctx, R, B>>
     where
         Name: Into<String>,
+        S: Repositionable,
     {
         // Boundary: the caller's function and parameter types, admitted
         // before the block is appended; the function is re-minted at the
@@ -1329,6 +1616,7 @@ where
         Params: IntoIterator<Item = (Type<'ctx, B, TypeCapability>, ParamName)>,
         ParamName: Into<String>,
         Name: Into<String>,
+        S: Repositionable,
     {
         // Boundary: the caller's function and parameter types, admitted
         // before the block is appended; the function is re-minted at the
@@ -1385,6 +1673,7 @@ where
     where
         Params: FunctionParamList + BlockParams,
         Name: Into<String>,
+        S: Repositionable,
     {
         // Boundary: the caller's function, admitted before the block is
         // appended and re-minted at the builder's reference, so one of either
@@ -1414,37 +1703,22 @@ where
     }
 }
 
-impl<'m, 'ctx, B, F, R> IrBuilder<'m, 'ctx, B, F, Positioned, R>
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
-    /// Re-position the builder at the end of `bb`. Accepts any parameter
-    /// schema `Params` (including a typed block from
-    /// [`append_block_typed`](Self::append_block_typed)); the marker is erased
-    /// at the insertion point, which does not constrain block parameters.
-    pub fn position_at_end<Params>(self, bb: BasicBlock<'ctx, R, Unterminated, B, Params>) -> Self
-    where
-        Params: BlockParams,
-    {
-        Self {
-            module: self.module,
-            _module: PhantomData,
-            insert_block: Some(bb.retag_params::<BlockParamsDyn>()),
-            insert_before: None,
-            folder: self.folder,
-            fmf: self.fmf,
-            _state: PhantomData,
-        }
-    }
-
     /// Drop the insertion point. Mirrors
     /// `IRBuilder::ClearInsertionPoint`.
-    pub fn unposition(self) -> IrBuilder<'m, 'ctx, B, F, Unpositioned, R> {
+    pub fn unposition(self) -> IrBuilder<'m, 'ctx, B, F, Unpositioned, R>
+    where
+        S: Repositionable,
+    {
         IrBuilder {
             module: self.module,
-            _module: PhantomData,
+            _key: PhantomData,
             insert_block: None,
             insert_before: None,
             folder: self.folder,
@@ -1453,13 +1727,34 @@ where
         }
     }
 
-    /// Current insertion block. Always populated in the positioned
+    /// The type of field kind `T`, minted in this builder's module from its
+    /// layout — so it needs no admission.
+    #[inline]
+    fn schema_ir_type<T>(&self) -> IrResult<Type<'ctx, B>>
+    where
+        T: IrField,
+    {
+        self.mutable_ref().mint_layout::<T::Layout>()
+    }
+
+    /// Schema `Sch`'s struct type, minted in this builder's module.
+    #[inline]
+    fn schema_struct_type<Sch>(&self) -> IrResult<StructType<'ctx, StructBodyDyn, B>>
+    where
+        Sch: StructSchema,
+    {
+        let module = self.mutable_ref();
+        let ty = module.mint_layout::<Sch>()?;
+        Ok(StructType::new(ty.slot_trusting_same_module(), module))
+    }
+
+    /// Current insertion block. Always populated in either positioned
     /// state.
     #[inline]
     pub fn insert_block(&self) -> &BasicBlock<'ctx, R, Unterminated, B> {
         match self.insert_block.as_ref() {
             Some(bb) => bb,
-            None => unreachable!("Positioned builder always has an insertion point"),
+            None => unreachable!("a positioned builder always has an insertion block (invariant)"),
         }
     }
 
@@ -1467,10 +1762,49 @@ where
     /// returning its unterminated insertion block for cursor-driven mutation
     /// or later repositioning.
     #[inline]
-    pub fn into_insert_block(self) -> BasicBlock<'ctx, R, Unterminated, B> {
+    pub fn into_insert_block(self) -> BasicBlock<'ctx, R, Unterminated, B>
+    where
+        S: Repositionable,
+    {
+        self.take_insert_block()
+    }
+
+    /// The insertion block a terminator build closes: the one route by which
+    /// a terminator build takes the block from its builder, so every
+    /// terminator carries the `S: Terminating` bound it needs.
+    #[inline]
+    fn into_block_to_terminate(self) -> BasicBlock<'ctx, R, Unterminated, B>
+    where
+        S: Terminating,
+    {
+        self.take_insert_block()
+    }
+
+    /// The insertion block, for the two bounded doors above only.
+    #[inline]
+    fn take_insert_block(self) -> BasicBlock<'ctx, R, Unterminated, B> {
         match self.insert_block {
             Some(bb) => bb,
-            None => unreachable!("Positioned builder always has an insertion point"),
+            None => unreachable!("a positioned builder always has an insertion block (invariant)"),
+        }
+    }
+
+    /// This builder, lent to a function pass: the same position, in the
+    /// [`InPass`] state that neither repositions nor terminates. The pass
+    /// context checks the block is in its function before calling this.
+    #[inline]
+    pub(crate) fn lent_to_pass(self) -> IrBuilder<'m, 'ctx, B, F, InPass<S>, R>
+    where
+        S: InsertionPlace,
+    {
+        IrBuilder {
+            module: self.module,
+            _key: PhantomData,
+            insert_block: self.insert_block,
+            insert_before: self.insert_before,
+            folder: self.folder,
+            fmf: self.fmf,
+            _state: PhantomData,
         }
     }
 
@@ -2232,14 +2566,16 @@ where
         N: AsRef<str>,
     {
         if lhs.ty() != rhs.ty() {
-            return Err(IrError::InvalidOperation {
-                message: "integer binop operands must have the same type",
-            });
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::IntegerBinaryOperator,
+            }
+            .into());
         }
         if !lhs.ty().is_int_or_int_vector() {
-            return Err(IrError::InvalidOperation {
-                message: "integer binop operand is neither an integer nor an integer vector",
-            });
+            return Err(BuilderError::OperandType {
+                operation: OperandCheck::IntegerBinaryOperator,
+            }
+            .into());
         }
         // Same opcode-keyed hook choice the typed `int_binop_flagged` path
         // makes, and for the same upstream reason: `IRBuilder::CreateAdd` and
@@ -2328,8 +2664,8 @@ where
     {
         let lhs = lhs.into_erased_value(self.mutable_ref())?;
         let rhs = rhs.into_erased_value(self.mutable_ref())?;
-        let kind_ctor = int_binop_kind_ctor(opcode).ok_or(IrError::InvalidOperation {
-            message: "opcode is not an integer binary operator",
+        let kind_ctor = int_binop_kind_ctor(opcode).ok_or(BuilderError::NotABinaryOpcode {
+            family: ArithmeticFamily::Integer,
         })?;
         self.int_binop_dyn_with_flags(opcode, lhs, rhs, flags, name, kind_ctor)
             .map(|v| v.id())
@@ -2433,14 +2769,16 @@ where
         let lhs = lhs.into_erased_value(self.mutable_ref())?;
         let rhs = rhs.into_erased_value(self.mutable_ref())?;
         if lhs.ty() != rhs.ty() {
-            return Err(IrError::InvalidOperation {
-                message: "icmp operands must have the same type",
-            });
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::IntegerCompare,
+            }
+            .into());
         }
         if !lhs.ty().is_int_or_int_vector() && !lhs.ty().is_ptr_or_ptr_vector() {
-            return Err(IrError::InvalidOperation {
-                message: "icmp operand is neither an integer nor a pointer",
-            });
+            return Err(BuilderError::OperandType {
+                operation: OperandCheck::IntegerCompare,
+            }
+            .into());
         }
         let result_ty = self.cmp_result_type(lhs.ty());
         // Internal: both operands were admitted by their lifts.
@@ -2529,33 +2867,24 @@ where
         }
         // "select values cannot have token type"
         if matches!(true_v.ty().data(), TypeData::Token) {
-            return Err(IrError::InvalidOperation {
-                message: "select values cannot have token type",
-            });
+            return Err(BuilderError::SelectOfToken.into());
         }
 
         match cond.ty().data().element_count() {
             // Vector select.
             Some(condition_shape) => {
                 if self.integer_scalar_bit_width(cond.ty()) != Some(1) {
-                    return Err(IrError::InvalidOperation {
-                        message: "vector select condition element type must be i1",
-                    });
+                    return Err(BuilderError::VectorSelectConditionNotI1.into());
                 }
                 // "selected values for vector select must be vectors", and
                 // then the element counts must agree.
                 if true_v.ty().data().element_count() != Some(condition_shape) {
-                    return Err(IrError::InvalidOperation {
-                        message: "vector select requires selected vectors to have the same vector \
-                                  length as select condition",
-                    });
+                    return Err(BuilderError::VectorSelectLengthMismatch.into());
                 }
             }
             None => {
                 if !matches!(cond.ty().data(), TypeData::Integer { bits: 1 }) {
-                    return Err(IrError::InvalidOperation {
-                        message: "select condition must be i1 or <n x i1>",
-                    });
+                    return Err(BuilderError::SelectConditionNotI1.into());
                 }
             }
         }
@@ -2567,9 +2896,7 @@ where
         // upstream really asks `isFPOrFPVectorTy`: the `fadd`-family, `fcmp`
         // and `fneg` operand checks.
         if !fmf.is_empty() && !crate::operator::is_supported_floating_point_type(true_v.ty()) {
-            return Err(IrError::InvalidOperation {
-                message: "fast-math flags require a floating-point select result",
-            });
+            return Err(BuilderError::SelectFastMathNotFloatingPoint.into());
         }
 
         let result_ty = true_v.ty().slot_trusting_same_module();
@@ -2622,18 +2949,20 @@ where
     {
         let lhs = lhs.into_erased_value(self.mutable_ref())?;
         let rhs = rhs.into_erased_value(self.mutable_ref())?;
-        let kind_ctor = fp_binop_kind_ctor(opcode).ok_or(IrError::InvalidOperation {
-            message: "opcode is not a floating-point binary operator",
+        let kind_ctor = fp_binop_kind_ctor(opcode).ok_or(BuilderError::NotABinaryOpcode {
+            family: ArithmeticFamily::FloatingPoint,
         })?;
         if lhs.ty() != rhs.ty() {
-            return Err(IrError::InvalidOperation {
-                message: "floating-point binop operands must have the same type",
-            });
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::FloatingPointBinaryOperator,
+            }
+            .into());
         }
         if !lhs.ty().is_float_or_float_vector() {
-            return Err(IrError::InvalidOperation {
-                message: "floating-point binop operand is neither a float nor a float vector",
-            });
+            return Err(BuilderError::OperandType {
+                operation: OperandCheck::FloatingPointBinaryOperator,
+            }
+            .into());
         }
         if let Some(folded) = self.folder.fold_bin_op_fmf_dyn(opcode, lhs, rhs, fmf)? {
             return Ok(self
@@ -2678,14 +3007,16 @@ where
         let lhs = lhs.into_erased_value(self.mutable_ref())?;
         let rhs = rhs.into_erased_value(self.mutable_ref())?;
         if lhs.ty() != rhs.ty() {
-            return Err(IrError::InvalidOperation {
-                message: "fcmp operands must have the same type",
-            });
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::FloatingPointCompare,
+            }
+            .into());
         }
         if !lhs.ty().is_float_or_float_vector() {
-            return Err(IrError::InvalidOperation {
-                message: "fcmp operand is neither a float nor a float vector",
-            });
+            return Err(BuilderError::OperandType {
+                operation: OperandCheck::FloatingPointCompare,
+            }
+            .into());
         }
         let result_ty = self.cmp_result_type(lhs.ty());
         // Internal: both operands were admitted by their lifts.
@@ -2719,9 +3050,7 @@ where
     {
         let value = value.into_erased_value(self.mutable_ref())?;
         if !value.ty().is_float_or_float_vector() {
-            return Err(IrError::InvalidOperation {
-                message: "fneg operand is neither a float nor a float vector",
-            });
+            return Err(BuilderError::FnegOperandType.into());
         }
         if let Some(folded) = self
             .folder
@@ -3775,9 +4104,10 @@ where
     {
         let agg = aggregate.into_erased_value(self.mutable_ref())?;
         if indices.is_empty() {
-            return Err(IrError::InvalidOperation {
-                message: "extractvalue indices must not be empty",
-            });
+            return Err(BuilderError::EmptyAggregateIndices {
+                instruction: AggregateInstruction::ExtractValue,
+            }
+            .into());
         }
         // Internal: the aggregate was admitted by its lift.
         let leaf_ty =
@@ -3844,9 +4174,10 @@ where
         let agg = aggregate.into_erased_value(self.mutable_ref())?;
         let val = value.into_erased_value(self.mutable_ref())?;
         if indices.is_empty() {
-            return Err(IrError::InvalidOperation {
-                message: "insertvalue indices must not be empty",
-            });
+            return Err(BuilderError::EmptyAggregateIndices {
+                instruction: AggregateInstruction::InsertValue,
+            }
+            .into());
         }
         // Internal: the aggregate and the value were admitted by their lifts.
         let agg_ty = agg.ty().slot_trusting_same_module();
@@ -3870,16 +4201,16 @@ where
     }
 
     /// Extract a named-struct schema field and return the field's typed wrapper.
-    pub fn extract_field<S, Field, Aggregate, Name>(
+    pub fn extract_field<Schema, Field, Aggregate, Name>(
         &self,
         aggregate: Aggregate,
         index: u32,
         name: Name,
     ) -> IrResult<Field::Value<'ctx, B, Mutable>>
     where
-        S: StructSchema,
+        Schema: StructSchema,
         Field: IrField,
-        Aggregate: IntoIrField<'ctx, S, B>,
+        Aggregate: IntoIrField<'ctx, Schema, B>,
         Name: AsRef<str>,
     {
         let module = self.mutable_ref();
@@ -3930,14 +4261,15 @@ where
     /// Mirrors `IRBuilderBase::CreateExtractValue`, which always consults its
     /// folder (`Folder.FoldExtractValue`) first. Any brand and any folder read
     /// through [`extract_field`](Self::extract_field) instead, which checks.
-    pub fn read_field<S, const I: u32, Name>(
+    /// Nor can the insertion point refuse, in either positioned state.
+    pub fn read_field<Schema, const I: u32, Name>(
         &self,
-        aggregate: SchemaValue<'ctx, S, B, impl Capability>,
+        aggregate: SchemaValue<'ctx, Schema, B, impl Capability>,
         name: Name,
-    ) -> <FieldOf<S, I> as IrField>::Value<'ctx, B, Mutable>
+    ) -> <FieldOf<Schema, I> as IrField>::Value<'ctx, B, Mutable>
     where
-        S: StructSchema,
-        S::Fields: StructFieldAt<I>,
+        Schema: StructSchema,
+        Schema::Fields: StructFieldAt<I>,
         B: crate::UniqueBrand,
         F: TrustedFolder<'ctx, B>,
         Name: AsRef<str>,
@@ -3965,10 +4297,10 @@ where
                     .to_erased()
             }
         };
-        // The read has field `I`'s type — the element of `S`'s body, or a
-        // trusted fold of it — and that is `FieldOf<S, I>`'s layout type.
-        <FieldOf<S, I> as IrField>::wrap(
-            <<FieldOf<S, I> as IrField>::Layout as FieldLayout>::value_of(read, CrateOnly(())),
+        // The read has field `I`'s type — the element of `Schema`'s body, or a
+        // trusted fold of it — and that is `FieldOf<Schema, I>`'s layout type.
+        <FieldOf<Schema, I> as IrField>::wrap(
+            <<FieldOf<Schema, I> as IrField>::Layout as FieldLayout>::value_of(read, CrateOnly(())),
         )
     }
 
@@ -3977,12 +4309,12 @@ where
     /// registry keeps one live module per [`UniqueBrand`](crate::UniqueBrand)
     /// brand, and both this builder and `of` borrow a live module of brand
     /// `B`. Any brand goes through [`try_struct_poison`](Self::try_struct_poison).
-    pub fn struct_poison<S>(
+    pub fn struct_poison<Schema>(
         &self,
-        of: StructOf<'ctx, S, B, impl Capability>,
-    ) -> SchemaValue<'ctx, S, B, Mutable>
+        of: StructOf<'ctx, Schema, B, impl Capability>,
+    ) -> SchemaValue<'ctx, Schema, B, Mutable>
     where
-        S: StructSchema,
+        Schema: StructSchema,
         B: crate::UniqueBrand,
     {
         // The `UniqueBrand` argument above: `of` is a type of this builder's
@@ -3998,12 +4330,12 @@ where
     /// # Errors
     ///
     /// [`IrError::ForeignType`] when another module minted `of`.
-    pub fn try_struct_poison<S>(
+    pub fn try_struct_poison<Schema>(
         &self,
-        of: StructOf<'ctx, S, B, impl Capability>,
-    ) -> IrResult<SchemaValue<'ctx, S, B, Mutable>>
+        of: StructOf<'ctx, Schema, B, impl Capability>,
+    ) -> IrResult<SchemaValue<'ctx, Schema, B, Mutable>>
     where
-        S: StructSchema,
+        Schema: StructSchema,
     {
         // Boundary: the caller's struct type, admitted against this module.
         let slot = of.as_type().slot_in(self.module.id())?;
@@ -4015,9 +4347,9 @@ where
 
     /// `poison` of `ty`, which is `%S` with `S`'s body — the one proof
     /// `struct_poison` and `try_struct_poison` share.
-    fn schema_poison<S: StructSchema>(
+    fn schema_poison<Schema: StructSchema>(
         ty: Type<'ctx, B, Mutable>,
-    ) -> SchemaValue<'ctx, S, B, Mutable> {
+    ) -> SchemaValue<'ctx, Schema, B, Mutable> {
         SchemaValue::new_unchecked(StructValue::from_value_unchecked(ty.poison().as_erased()))
     }
 
@@ -4038,19 +4370,20 @@ where
     /// `IRBuilderBase::CreateInsertValue`, which consults its folder
     /// (`Folder.FoldInsertValue`) first. Any brand, any folder and any
     /// argument its field admits write through
-    /// [`insert_field`](Self::insert_field) instead, which checks.
-    pub fn write_field<S, const I: u32, Arg, Name>(
+    /// [`insert_field`](Self::insert_field) instead, which checks. Nor can
+    /// the insertion point refuse, in either positioned state.
+    pub fn write_field<Schema, const I: u32, Arg, Name>(
         &self,
-        aggregate: SchemaValue<'ctx, S, B, impl Capability>,
+        aggregate: SchemaValue<'ctx, Schema, B, impl Capability>,
         value: Arg,
         name: Name,
-    ) -> SchemaValue<'ctx, S, B, Mutable>
+    ) -> SchemaValue<'ctx, Schema, B, Mutable>
     where
-        S: StructSchema,
-        S::Fields: StructFieldAt<I>,
+        Schema: StructSchema,
+        Schema::Fields: StructFieldAt<I>,
         B: crate::UniqueBrand,
         F: TrustedFolder<'ctx, B>,
-        Arg: FieldArg<'ctx, <FieldOf<S, I> as IrField>::Layout, B>,
+        Arg: FieldArg<'ctx, <FieldOf<Schema, I> as IrField>::Layout, B>,
         Name: AsRef<str>,
     {
         let module = self.mutable_ref();
@@ -4080,22 +4413,22 @@ where
             }
         };
         // The write has `aggregate`'s type — the instruction's result type,
-        // or a trusted fold that rebuilds it — and that is `S`'s.
+        // or a trusted fold that rebuilds it — and that is `Schema`'s.
         SchemaValue::new_unchecked(StructValue::from_value_unchecked(written))
     }
 
     /// Insert a typed field value into a named-struct schema aggregate.
-    pub fn insert_field<S, Field, Aggregate, FieldValue, Name>(
+    pub fn insert_field<Schema, Field, Aggregate, FieldValue, Name>(
         &self,
         aggregate: Aggregate,
         value: FieldValue,
         index: u32,
         name: Name,
-    ) -> IrResult<S::Value<'ctx, B, Mutable>>
+    ) -> IrResult<Schema::Value<'ctx, B, Mutable>>
     where
-        S: StructSchema,
+        Schema: StructSchema,
         Field: IrField,
-        Aggregate: IntoIrField<'ctx, S, B>,
+        Aggregate: IntoIrField<'ctx, Schema, B>,
         FieldValue: IntoIrField<'ctx, Field, B>,
         Name: AsRef<str>,
     {
@@ -4105,10 +4438,10 @@ where
         let raw = self.view(self.insert_value(aggregate, value, [index], name)?);
         // `IntoLayoutValue` is open — the derive implements it in the user's
         // crate — so an aggregate lift may hand back a struct of another type;
-        // the result is checked against `S` before it is wrapped.
-        Ok(<S::Value<'ctx, B, Mutable> as StructSchemaValue<
+        // the result is checked against `Schema` before it is wrapped.
+        Ok(<Schema::Value<'ctx, B, Mutable> as StructSchemaValue<
             'ctx,
-            S,
+            Schema,
             B,
             Mutable,
         >>::from_schema_value(SchemaValue::try_new(raw)?))
@@ -4248,9 +4581,7 @@ where
         // parser never surfaces this one, because — exactly as upstream — it
         // runs its own `isValidOperands` before constructing.
         if !ShuffleVectorInst::is_valid_operands(l, r, mask) {
-            return Err(IrError::InvalidOperation {
-                message: "invalid shufflevector operands",
-            });
+            return Err(BuilderError::InvalidShuffleVectorOperands.into());
         }
         if let Some(folded) = self.folder.fold_shuffle_vector_dyn(l, r, mask)? {
             return self
@@ -4585,9 +4916,9 @@ where
 
     // ---- Atomic ops: fence / cmpxchg / atomicrmw ----
 
-    /// Produce `fence <ordering>` (or
-    /// `fence syncscope("...") <ordering>`). Mirrors
-    /// `IRBuilder::CreateFence`, which cannot fail.
+    /// Produce `fence <ordering>` (or `fence syncscope("...") <ordering>`).
+    /// Mirrors `IRBuilder::CreateFence`, which cannot fail; nothing refuses
+    /// it here either, in either positioned state.
     pub fn fence<Name>(
         &self,
         ordering: AtomicOrdering,
@@ -5284,12 +5615,14 @@ where
     /// ```
     /// use llvmkit_ir::{Align, Dyn, IrBuilder, IrError, Linkage, module_new};
     ///
-    /// let m = module_new!("allocas")?;
+    /// let mut module = module_new!("allocas")?;
+    /// let mut key = module.layout_token();
+    /// let m = key.module();
     /// let i32_ty = m.i32_type();
     /// let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(&m, "entry");
-    /// let b = IrBuilder::new_for::<Dyn>(&m).position_at_end(entry);
+    /// let entry = m.view(f).append_basic_block(m, "entry");
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
     /// let n: llvmkit_ir::IntValue<'_, llvmkit_ir::IntDyn, _> = m.view(f).param(0)?.try_into()?;
     ///
     /// let buf = b
@@ -5304,7 +5637,7 @@ where
     /// # let _ = buf;
     /// # Ok::<(), IrError>(())
     /// ```
-    pub fn alloca_builder<T>(&self, ty: T) -> AllocaBuilder<'_, 'm, 'ctx, B, F, R>
+    pub fn alloca_builder<T>(&self, ty: T) -> AllocaBuilder<'_, 'm, 'ctx, B, F, S, R>
     where
         T: IrType<'ctx, B>,
     {
@@ -5668,12 +6001,14 @@ where
     /// ```
     /// use llvmkit_ir::{Align, AtomicOrdering, Dyn, IrBuilder, IrError, Linkage, module_new};
     ///
-    /// let m = module_new!("loads")?;
+    /// let mut module = module_new!("loads")?;
+    /// let mut key = module.layout_token();
+    /// let m = key.module();
     /// let ptr_ty = m.ptr_type_in::<0>();
     /// let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(&m, "entry");
-    /// let b = IrBuilder::new_for::<Dyn>(&m).position_at_end(entry);
+    /// let entry = m.view(f).append_basic_block(m, "entry");
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
     /// let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
     ///     m.view(f).param(0)?.try_into()?;
     ///
@@ -5699,7 +6034,7 @@ where
     /// # let _ = (n, x, q, s, e);
     /// # Ok::<(), IrError>(())
     /// ```
-    pub fn load_from<P>(&self, ptr: P) -> LoadBuilder<'_, 'm, 'ctx, B, F, R>
+    pub fn load_from<P>(&self, ptr: P) -> LoadBuilder<'_, 'm, 'ctx, B, F, S, R>
     where
         P: IntoPointerValue<'ctx, B>,
     {
@@ -5804,13 +6139,15 @@ where
     ///     Align, AtomicOrdering, Dyn, IrBuilder, IrError, Linkage, SyncScope, module_new,
     /// };
     ///
-    /// let m = module_new!("stores")?;
+    /// let mut module = module_new!("stores")?;
+    /// let mut key = module.layout_token();
+    /// let m = key.module();
     /// let i32_ty = m.i32_type();
     /// let ptr_ty = m.ptr_type_in::<0>();
     /// let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(&m, "entry");
-    /// let b = IrBuilder::new_for::<Dyn>(&m).position_at_end(entry);
+    /// let entry = m.view(f).append_basic_block(m, "entry");
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
     /// let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
     ///     m.view(f).param(0)?.try_into()?;
     ///
@@ -5827,7 +6164,7 @@ where
     /// ));
     /// # Ok::<(), IrError>(())
     /// ```
-    pub fn store_to<V, P>(&self, value: V, ptr: P) -> StoreBuilder<'_, 'm, 'ctx, B, F, R>
+    pub fn store_to<V, P>(&self, value: V, ptr: P) -> StoreBuilder<'_, 'm, 'ctx, B, F, S, R>
     where
         V: IntoErasedValue<'ctx, B>,
         P: IntoPointerValue<'ctx, B>,
@@ -6035,7 +6372,7 @@ where
         &self,
         callee: Callee,
         args: A,
-    ) -> TypedCallBuilder<'_, 'm, 'ctx, B, F, R, Ret, Params, A>
+    ) -> TypedCallBuilder<'_, 'm, 'ctx, B, F, S, R, Ret, Params, A>
     where
         Ret: FunctionReturn,
         Params: FunctionParamList,
@@ -6158,7 +6495,7 @@ where
     pub fn intrinsic_call_builder<C: Capability>(
         &self,
         descriptor: &IntrinsicDescriptor<'ctx, B, C>,
-    ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, R>> {
+    ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, S, R>> {
         let callee = self
             .mutable_ref()
             .get_or_insert_intrinsic_declaration(descriptor)?;
@@ -6196,7 +6533,7 @@ where
         &self,
         id: IntrinsicId,
         intrinsic_name: Name,
-    ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, R>>
+    ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, S, R>>
     where
         Name: AsRef<str>,
     {
@@ -6319,7 +6656,7 @@ where
     pub fn call_builder<R2: ReturnMarker, C: Capability>(
         &self,
         callee: FunctionValue<'ctx, R2, B, C>,
-    ) -> CallBuilder<'_, 'm, 'ctx, B, F, R, R2> {
+    ) -> CallBuilder<'_, 'm, 'ctx, B, F, S, R, R2> {
         let callee = callee.read_only();
         CallBuilder {
             parent: self,
@@ -6360,7 +6697,7 @@ where
     /// either, so a config field would be an option those builders accept and
     /// ignore. `fmf` is `CallInst::setFastMathFlags`, a parameter for the same
     /// reason — an `invoke` or `callbr` is never an `FPMathOperator` — and
-    /// refused with [`IrError::InvalidOperation`] when non-empty on a call
+    /// refused with [`BuilderError::CallFastMathNotFloatingPoint`] when non-empty on a call
     /// whose return type is not floating-point, where upstream asserts. The
     /// refusal carries `LLParser::parseCall`'s sentence for the same fault.
     ///
@@ -6415,10 +6752,7 @@ where
         if !fmf.is_empty()
             && !crate::operator::is_supported_floating_point_type(fn_ty.return_type())
         {
-            return Err(IrError::InvalidOperation {
-                message: "fast-math-flags specified for call without floating-point scalar or \
-                          vector return type",
-            });
+            return Err(BuilderError::CallFastMathNotFloatingPoint.into());
         }
         // `CallInst::Create` then `setTailCallKind` / `setCallingConv` /
         // `setFastMathFlags` / `setAttributes`: llvmkit's payload constructor
@@ -6636,9 +6970,10 @@ where
         let i32_ty = self.mutable_ref().i32_type();
         let zero = i32_ty.const_zero().as_dyn();
         let idx_val = i32_ty
-            .const_int(i32::try_from(idx).map_err(|_| IrError::InvalidOperation {
-                message: "struct field index exceeds i32::MAX",
-            })?)
+            .const_int(
+                i32::try_from(idx)
+                    .map_err(|_| BuilderError::StructFieldIndexTooWide { index: idx })?,
+            )
             .as_dyn();
         self.gep_inner(
             struct_ty,
@@ -6654,22 +6989,22 @@ where
     /// out-of-range `I` fails to compile (no [`StructFieldAt<I>`] impl).
     /// Mirrors `IRBuilder::CreateStructGEP` + the Rust-side
     /// [`TypedPointerValue`] overlay.
-    pub fn field_gep<S, A, const I: u32, Name>(
+    pub fn field_gep<Schema, A, const I: u32, Name>(
         &self,
-        ptr: TypedPointerValue<'ctx, S, A, B>,
+        ptr: TypedPointerValue<'ctx, Schema, A, B>,
         name: Name,
-    ) -> IrResult<TypedPointerValue<'ctx, FieldOf<S, I>, A, B>>
+    ) -> IrResult<TypedPointerValue<'ctx, FieldOf<Schema, I>, A, B>>
     where
-        S: StructSchema,
+        Schema: StructSchema,
         A: crate::AddrSpace,
-        S::Fields: StructFieldAt<I>,
+        Schema::Fields: StructFieldAt<I>,
         Name: AsRef<str>,
     {
-        // Lifted first: a refused pointer mints no part of `S`.
+        // Lifted first: a refused pointer mints no part of `Schema`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let struct_ty = self.schema_struct_type::<S>()?;
+        let struct_ty = self.schema_struct_type::<Schema>()?;
         let raw = self.view(self.struct_gep(struct_ty, ptr, I, name)?);
-        Ok(raw.with_pointee::<FieldOf<S, I>>())
+        Ok(raw.with_pointee::<FieldOf<Schema, I>>())
     }
 
     /// `getelementptr T, ptr %p, <idx>` -- element-stride arithmetic;
@@ -7343,9 +7678,7 @@ where
         let dst_slot = dst_ty.slot_trusting_same_module();
         let expected_ty = self.ptr_to_addr_result_type(value.ty())?;
         if expected_ty.slot_trusting_same_module() != dst_slot {
-            return Err(IrError::InvalidOperation {
-                message: "PtrToAddr result must be address width",
-            });
+            return Err(BuilderError::PtrToAddrResultWidth.into());
         }
         if let Some(folded) = self
             .folder
@@ -7844,9 +8177,7 @@ where
                 zero_idx,
                 insert_name,
             )?;
-        let n = usize::try_from(count.get()).map_err(|_| IrError::InvalidOperation {
-            message: "vector splat lane count exceeds the platform address range",
-        })?;
+        let n = usize::try_from(count.get()).map_err(|_| BuilderError::SplatLaneCountTooWide)?;
         // A splat selects lane 0 of the inserted vector for every result lane.
         let mask = vec![ShuffleMaskElem::Lane(0); n];
         let splat_name = if name_ref.is_empty() {
@@ -8435,7 +8766,23 @@ where
             inst.to_erased().slot_trusting_same_module(),
         ))
     }
+}
 
+// --------------------------------------------------------------------------
+// Terminator builds (and the helpers only they use): every positioned state
+// but a pass's lent `InPass` builder. Each takes its block through
+// `into_block_to_terminate`, which requires `Terminating`, and every
+// terminator payload is built inside an impl bounded `S: Terminating` —
+// `tests/terminator_build_drift.rs` fails on one built anywhere else.
+// --------------------------------------------------------------------------
+
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
+    R: ReturnMarker,
+{
     // ---- Branch / Unreachable ----
 
     /// Resolve a branch target for an edge that carries **no** block
@@ -8528,7 +8875,7 @@ where
             .as_type()
             .slot_trusting_same_module();
         let inst = self.append_instruction(void_ty, InstructionKindData::Br(payload), "");
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         (bb.retag_termination::<Terminated>(), inst)
     }
 
@@ -8591,7 +8938,7 @@ where
             .as_type()
             .slot_trusting_same_module();
         let inst = self.append_instruction(void_ty, InstructionKindData::Br(payload), "");
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
 
@@ -8924,7 +9271,7 @@ where
             .slot_trusting_same_module();
         let payload = SwitchInstData::new(cond_id, default_target.slot_trusting_same_module());
         let inst = self.append_instruction(void_ty, InstructionKindData::Switch(payload), name);
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             SwitchInst::<Open, B, W>::from_raw(
@@ -9161,7 +9508,7 @@ where
         let payload = IndirectBrInstData::new(addr_v.slot_trusting_same_module());
         let inst = self.append_instruction(void_ty, InstructionKindData::IndirectBr(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             IndirectBrInst::<Open, B>::from_raw(
@@ -9334,7 +9681,7 @@ where
         let ret_ty = f.return_type().slot_trusting_same_module();
         let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             InvokeInst::<Dyn, B>::from_raw(
@@ -9511,7 +9858,7 @@ where
         );
         let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             InvokeInst::<Dyn, B>::from_raw(
@@ -9583,7 +9930,7 @@ where
         );
         let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             InvokeInst::<Dyn, B>::from_raw(
@@ -9674,7 +10021,7 @@ where
         );
         let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             InvokeInst::<Dyn, B>::from_raw(
@@ -9772,7 +10119,7 @@ where
         );
         let inst = self.append_instruction(ret_ty, InstructionKindData::CallBr(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             CallBrInst::<B>::from_raw(
@@ -9853,7 +10200,7 @@ where
         );
         let inst = self.append_instruction(ret_ty, InstructionKindData::CallBr(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             CallBrInst::<B>::from_raw(
@@ -9950,7 +10297,7 @@ where
         );
         let inst = self.append_instruction(ret_ty, InstructionKindData::CallBr(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
             CallBrInst::<B>::from_raw(
@@ -9960,10 +10307,17 @@ where
             ),
         ))
     }
+}
 
-    /// Produce `unreachable`. Mirrors `IRBuilder::CreateUnreachable`.
-    ///
-    /// Consumes `self`; infallible (no operands, no brand check).
+// The exception-handling pads are no terminators, so every positioned state
+// builds them.
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     /// Produce `landingpad <ty>`. Mirrors `IRBuilder::CreateLandingPad`.
     /// Returns an [`Open`]-typestate
     /// handle; the caller adds clauses with `add_catch_clause` /
@@ -9988,7 +10342,15 @@ where
             result_slot,
         ))
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
+    R: ReturnMarker,
+{
     /// Produce `resume <ty> <value>`. Mirrors `IRBuilder::CreateResume`.
     /// The `value` is typically a previously-built `landingpad` result.
     pub fn resume<V, Name>(self, value: V, name: Name) -> IrResult<TerminatedBlockInst<'ctx, R, B>>
@@ -10004,10 +10366,18 @@ where
             .slot_trusting_same_module();
         let payload = ResumeInstData::new(v.slot_trusting_same_module());
         let inst = self.append_instruction(void_ty, InstructionKindData::Resume(payload), name);
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     /// Produce `cleanuppad within <parent> [<args>]`. Mirrors
     /// `IRBuilder::CreateCleanupPad`.
     pub fn cleanup_pad<I, V, Pad, Name>(
@@ -10110,7 +10480,15 @@ where
             token_ty,
         ))
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
+    R: ReturnMarker,
+{
     /// Produce `catchret from <catchpad> to label <bb>`. Mirrors
     /// `IRBuilder::CreateCatchRet`.
     pub fn catch_ret<Target, Pad, Name>(
@@ -10137,7 +10515,7 @@ where
         );
         let inst =
             self.append_instruction(void_ty, InstructionKindData::CatchReturn(payload), name);
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
 
@@ -10195,7 +10573,7 @@ where
         let payload = CleanupReturnInstData::new(cleanup_pad_id, unwind_id);
         let inst =
             self.append_instruction(void_ty, InstructionKindData::CleanupReturn(payload), name);
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         (bb.retag_termination::<Terminated>(), inst)
     }
 
@@ -10251,9 +10629,10 @@ where
         Ok(self.catch_switch_raw(None, Some(unwind_dest.slot_trusting_same_module()), name))
     }
 
-    /// Produce `catchswitch within none [...] unwind to caller`.
-    /// Mirrors `IRBuilder::CreateCatchSwitch`. With no parent pad and no
-    /// unwind block there is no operand to admit, so nothing can fail.
+    /// Produce `catchswitch within none [...] unwind to caller`. Mirrors
+    /// `IRBuilder::CreateCatchSwitch`. With no parent pad and no unwind block
+    /// there is no operand to admit, and nothing else can refuse it in
+    /// either positioned state.
     pub fn catch_switch_within_none_to_caller<Name>(
         self,
         name: Name,
@@ -10282,7 +10661,7 @@ where
         let inst =
             self.append_instruction(token_ty, InstructionKindData::CatchSwitch(payload), name);
         let module_ref = self.mutable_ref();
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         (
             bb.retag_termination::<Terminated>(),
             CatchSwitchInst::<Open, B>::from_raw(
@@ -10293,12 +10672,9 @@ where
         )
     }
 
-    pub fn unreachable(
-        self,
-    ) -> (
-        BasicBlock<'ctx, R, Terminated, B>,
-        Instruction<'ctx, Attached, B>,
-    ) {
+    /// Produce `unreachable`. Mirrors `IRBuilder::CreateUnreachable`. Nothing
+    /// can refuse it, in either positioned state.
+    pub fn unreachable(self) -> TerminatedBlockInst<'ctx, R, B> {
         let payload = UnreachableInstData;
         let void_ty = self
             .module
@@ -10306,15 +10682,30 @@ where
             .as_type()
             .slot_trusting_same_module();
         let inst = self.append_instruction(void_ty, InstructionKindData::Unreachable(payload), "");
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         (bb.retag_termination::<Terminated>(), inst)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     // ---- Internal helpers ----
 
     /// Crate-internal: append a freshly-built instruction to the
     /// insertion block. `name` populates the value-symbol-table when
     /// non-empty.
+    ///
+    /// Infallible: a builder positioned before an anchor holds the module's
+    /// [`LayoutToken`] `&mut` for its whole life, and every edit that moves
+    /// an instruction out of its block (erase, detach, move, split, splice)
+    /// needs that token, so the anchor is still in the insertion block here.
+    /// Upstream's `IRBuilder` keeps a raw iterator, undefined once its
+    /// instruction leaves; here that state is unreachable.
     fn append_instruction<N: AsRef<str>>(
         &self,
         ty: TypeSlot,
@@ -10337,8 +10728,8 @@ where
                 // instruction is inserted before the anchor.
                 if bb.insert_instruction_before(id, anchor).is_err() {
                     unreachable!(
-                        "insert_before anchor not in the builder's insertion block: \
-                         positioning methods must keep block and anchor coherent"
+                        "a builder's anchor stays in its block while the builder holds \
+                         the layout token (invariant)"
                     );
                 }
             }
@@ -10547,47 +10938,43 @@ where
     }
 
     fn ptr_to_addr_result_type(&self, src_ty: Type<'ctx, B>) -> IrResult<Type<'ctx, B>> {
-        let (addr_space, vector_shape) = self.ptr_to_addr_source_shape(src_ty)?;
-        let address_bits = self.module.data_layout().index_size_in_bits(addr_space);
+        let source = self.ptr_to_addr_source_shape(src_ty)?;
+        let address_bits = self
+            .module
+            .data_layout()
+            .index_size_in_bits(source.addr_space);
         let int_ty = self.int_type_for_bits(address_bits)?.as_type();
-        let Some((lanes, scalable)) = vector_shape else {
+        let Some(lanes) = source.lanes else {
             return Ok(int_ty);
         };
-        let vector_id = if scalable {
+        let vector_id = if lanes.scalable {
             self.module
                 .context()
-                .scalable_vector_type(int_ty.slot_trusting_same_module(), lanes)
+                .scalable_vector_type(int_ty.slot_trusting_same_module(), lanes.min)
         } else {
             self.module
                 .context()
-                .fixed_vector_type(int_ty.slot_trusting_same_module(), lanes)
+                .fixed_vector_type(int_ty.slot_trusting_same_module(), lanes.min)
         };
         Ok(Type::new(vector_id, self.mutable_ref()))
     }
 
-    fn ptr_to_addr_source_shape(
-        &self,
-        src_ty: Type<'ctx, B>,
-    ) -> IrResult<(crate::AddressSpace, Option<(NonZeroU32, bool)>)> {
-        match src_ty.data() {
-            TypeData::Pointer { addr_space } => Ok((*addr_space, None)),
-            TypeData::FixedVector { elem, n } => match self.module.context().type_data(*elem) {
-                TypeData::Pointer { addr_space } => Ok((*addr_space, Some((*n, false)))),
-                _ => Err(IrError::InvalidOperation {
-                    message: "PtrToAddr source must be pointer",
-                }),
-            },
-            TypeData::ScalableVector { elem, min } => {
-                match self.module.context().type_data(*elem) {
-                    TypeData::Pointer { addr_space } => Ok((*addr_space, Some((*min, true)))),
-                    _ => Err(IrError::InvalidOperation {
-                        message: "PtrToAddr source must be pointer",
-                    }),
-                }
-            }
-            _ => Err(IrError::InvalidOperation {
-                message: "PtrToAddr source must be pointer",
+    /// The shape `Verifier::visitPtrToAddrInst` reads off a `ptrtoaddr`
+    /// source: a pointer, or a vector of pointers.
+    fn ptr_to_addr_source_shape(&self, src_ty: Type<'ctx, B>) -> IrResult<PtrToAddrSource> {
+        let (pointer, lanes) = match src_ty.data() {
+            TypeData::FixedVector { elem, .. } | TypeData::ScalableVector { elem, .. } => (
+                self.module.context().type_data(*elem),
+                src_ty.data().element_count(),
+            ),
+            scalar => (scalar, None),
+        };
+        match pointer {
+            TypeData::Pointer { addr_space } => Ok(PtrToAddrSource {
+                addr_space: *addr_space,
+                lanes,
             }),
+            _ => Err(BuilderError::PtrToAddrSourceNotPointer.into()),
         }
     }
 
@@ -10697,10 +11084,19 @@ where
             .require_match(crate::value::Typed::ty(folded))?;
         Ok(folded)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
+    R: ReturnMarker,
+{
     /// Build the `ret` payload and append. Crate-internal: the typed
     /// `ret` methods funnel here after their per-marker
-    /// validation. Cannot fail by construction.
+    /// validation. Cannot fail by construction. In a `Terminating` impl
+    /// because it builds a terminator payload.
     fn append_ret(&self, value: Option<Value<'ctx, B>>) -> Instruction<'ctx, Attached, B> {
         // Internal: every caller lifted `value` against this module.
         let payload = ReturnOpData::new(value.map(|v| v.slot_trusting_same_module()));
@@ -10807,10 +11203,11 @@ where
     }
 }
 
-impl<'m, 'ctx, B, F, R> IrBuilder<'m, 'ctx, B, F, Positioned, R>
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
     R: ReturnMarker,
 {
     /// Produce `ret <value>` against the function's declared return
@@ -10828,7 +11225,7 @@ where
         let v = value.into_return_value(self.mutable_ref())?;
         // Runtime-check for the fully-erased `Dyn` marker.
         if R::expected_kind() == ExpectedRetKind::Dyn {
-            let parent_fn = self.parent_function_dyn();
+            let parent_fn = self.parent_function_dyn()?;
             let expected = parent_fn.return_type();
             if v.ty() != expected {
                 return Err(IrError::ReturnTypeMismatch {
@@ -10838,52 +11235,58 @@ where
             }
         }
         let inst = self.append_ret(Some(v));
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
 
     /// Owning function of the current insertion block, in its
     /// runtime-checked form. Used by the `Dyn`-marker fall-back inside
-    /// [`Self::ret`].
-    fn parent_function_dyn(&self) -> FunctionValue<'ctx, Dyn, B> {
-        let bb = self.insert_block();
-        let parent_id = bb.parent_id().unwrap_or_else(|| {
-            unreachable!("Positioned builder block always has a parent function")
-        });
-        FunctionValue::<Dyn, B>::from_parts_unchecked(parent_id, self.mutable_ref())
+    /// [`Self::ret`]. A builder positioned in an orphan block
+    /// ([`BasicBlock::create_orphan`]) has none, so this refuses.
+    fn parent_function_dyn(&self) -> IrResult<FunctionValue<'ctx, Dyn, B>> {
+        let parent_id = self
+            .insert_block()
+            .parent_id()
+            .ok_or(BuilderError::ReturnOutsideFunction)?;
+        Ok(FunctionValue::<Dyn, B>::from_parts_unchecked(
+            parent_id,
+            self.mutable_ref(),
+        ))
     }
 }
 
-impl<'m, 'ctx, B, F> IrBuilder<'m, 'ctx, B, F, Positioned, ()>
+impl<'m, 'ctx, B, F, S> IrBuilder<'m, 'ctx, B, F, S, ()>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
 {
     /// Produce `ret void`. Mirrors `IRBuilder::CreateRetVoid`. The
     /// `()` builder does not expose `ret(value)` at all (no
     /// `IntoReturnValue<'ctx, ()>` impls exist), so `ret_void`
-    /// is the only return option.
+    /// is the only return option. Nothing can refuse it, in either
+    /// positioned state: the builder holds the module's [`LayoutToken`]
+    /// `&mut`, so its insertion point cannot go stale.
     pub fn ret_void(self) -> VoidReturnInst<'ctx, B> {
         let inst = self.append_ret(None);
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         (bb.retag_termination::<Terminated>(), inst)
     }
 }
 
-impl<'m, 'ctx, B, F> IrBuilder<'m, 'ctx, B, F, Positioned, Dyn>
+impl<'m, 'ctx, B, F, S> IrBuilder<'m, 'ctx, B, F, S, Dyn>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Terminating,
 {
     /// Produce `ret void`. Errors with
     /// [`IrError::ReturnTypeMismatch`] if the parent function does
-    /// not actually return `void`.
+    /// not actually return `void`, and with
+    /// [`BuilderError::ReturnOutsideFunction`] in a block that belongs to no
+    /// function.
     pub fn ret_void(self) -> IrResult<TerminatedBlockInst<'ctx, Dyn, B>> {
-        let parent_id = self.insert_block().parent_id().unwrap_or_else(|| {
-            unreachable!("Positioned builder block always has a parent function")
-        });
-        let parent_fn =
-            FunctionValue::<Dyn, B>::from_parts_unchecked(parent_id, self.mutable_ref());
+        let parent_fn = self.parent_function_dyn()?;
         let expected = parent_fn.return_type();
         if !expected.is_void() {
             return Err(IrError::ReturnTypeMismatch {
@@ -10892,7 +11295,7 @@ where
             });
         }
         let inst = self.append_ret(None);
-        let bb = self.into_insert_block();
+        let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
 }
@@ -10906,14 +11309,15 @@ where
 /// instruction on `.build()`. Each `.arg(...)` call is statically
 /// dispatched against `V: IntoErasedValue<'ctx, B>`; arg types can vary
 /// across calls without trait objects.
-pub struct CallBuilder<'a, 'm, 'ctx, B, F, RP, RC>
+pub struct CallBuilder<'a, 'm, 'ctx, B, F, S, RP, RC>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
     RC: ReturnMarker,
 {
-    parent: &'a IrBuilder<'m, 'ctx, B, F, Positioned, RP>,
+    parent: &'a IrBuilder<'m, 'ctx, B, F, S, RP>,
     /// The callee handed to [`IrBuilder::call_builder`], kept as a handle and
     /// admitted by [`build`](CallBuilder::build) through the checked door.
     /// Kept at [`ReadOnly`]: the builder only reads it until `build` admits
@@ -10947,10 +11351,11 @@ where
 /// Hand-written for the same reason as [`IrBuilder`]'s: a `derive` would
 /// bound the folder parameter `F: Debug`. Arguments are summarised by count —
 /// the accumulated slots are arena indices, not something a reader can act on.
-impl<'a, 'm, 'ctx, B, F, RP, RC> core::fmt::Debug for CallBuilder<'a, 'm, 'ctx, B, F, RP, RC>
+impl<'a, 'm, 'ctx, B, F, S, RP, RC> core::fmt::Debug for CallBuilder<'a, 'm, 'ctx, B, F, S, RP, RC>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
     RC: ReturnMarker,
 {
@@ -10968,10 +11373,11 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, RP, RC> CallBuilder<'a, 'm, 'ctx, B, F, RP, RC>
+impl<'a, 'm, 'ctx, B, F, S, RP, RC> CallBuilder<'a, 'm, 'ctx, B, F, S, RP, RC>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
     RC: ReturnMarker,
 {
@@ -11130,10 +11536,11 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, RP> CallBuilder<'a, 'm, 'ctx, B, F, RP, Dyn>
+impl<'a, 'm, 'ctx, B, F, S, RP> CallBuilder<'a, 'm, 'ctx, B, F, S, RP, Dyn>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
 {
     /// Override the call site's function type so it no longer derives from
@@ -11165,16 +11572,17 @@ where
 /// pinned by `Ret` / `Params` / `A` — with tail-call kind / calling
 /// convention / attributes / result name accumulated via chainable
 /// methods before `.build()` emits the call.
-pub struct TypedCallBuilder<'a, 'm, 'ctx, B, F, RP, Ret, Params, A>
+pub struct TypedCallBuilder<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
     Ret: FunctionReturn,
     Params: FunctionParamList,
     A: CallArgs<'ctx, Params, B>,
 {
-    parent: &'a IrBuilder<'m, 'ctx, B, F, Positioned, RP>,
+    parent: &'a IrBuilder<'m, 'ctx, B, F, S, RP>,
     /// The resolved callee, or the error its lift raised. The chain
     /// constructor [`IrBuilder::typed_call_builder`](crate::IrBuilder::typed_call_builder)
     /// returns `Self` rather than `IrResult<Self>` to keep the chain
@@ -11197,11 +11605,12 @@ where
 /// Hand-written for the same reason as [`IrBuilder`]'s, plus one more: the
 /// lowered argument tuple `A` is a user-supplied schema type with no `Debug`
 /// obligation, so it is reported by type name rather than by value.
-impl<'a, 'm, 'ctx, B, F, RP, Ret, Params, A> core::fmt::Debug
-    for TypedCallBuilder<'a, 'm, 'ctx, B, F, RP, Ret, Params, A>
+impl<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A> core::fmt::Debug
+    for TypedCallBuilder<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
     Ret: FunctionReturn,
     Params: FunctionParamList,
@@ -11225,11 +11634,12 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, RP, Ret, Params, A>
-    TypedCallBuilder<'a, 'm, 'ctx, B, F, RP, Ret, Params, A>
+impl<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A>
+    TypedCallBuilder<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
     Ret: FunctionReturn,
     Params: FunctionParamList,
@@ -11326,22 +11736,24 @@ where
 }
 
 /// Builder for descriptor-backed intrinsic calls.
-pub struct IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, RP>
+pub struct IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, S, RP>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
 {
-    inner: CallBuilder<'a, 'm, 'ctx, B, F, RP, Dyn>,
+    inner: CallBuilder<'a, 'm, 'ctx, B, F, S, RP, Dyn>,
 }
 
 /// Hand-written for the same reason as [`CallBuilder`]'s (`F: Debug` would be
 /// forced by a `derive`); the wrapped builder carries the whole state, so this
 /// forwards to it under this type's own name.
-impl<'a, 'm, 'ctx, B, F, RP> core::fmt::Debug for IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, RP>
+impl<'a, 'm, 'ctx, B, F, S, RP> core::fmt::Debug for IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, S, RP>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11351,10 +11763,11 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, RP> IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, RP>
+impl<'a, 'm, 'ctx, B, F, S, RP> IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, S, RP>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     RP: ReturnMarker,
 {
     /// Add an argument. Statically dispatched per `V: IntoErasedValue` so
@@ -11473,13 +11886,14 @@ fn intrinsic_descriptor_error_name<B: ModuleBrand, C: Capability>(
 /// kind / schema marker it takes is the only generic argument, so
 /// `.int::<i32>("x")` needs no placeholder turbofish.
 #[must_use = "a LoadBuilder emits nothing until a terminal (int / fp / pointer / typed / erased) is called"]
-pub struct LoadBuilder<'a, 'm, 'ctx, B, F, R>
+pub struct LoadBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
-    parent: &'a IrBuilder<'m, 'ctx, B, F, Positioned, R>,
+    parent: &'a IrBuilder<'m, 'ctx, B, F, S, R>,
     /// Lifted pointer operand, or the error its lift produced — replayed by
     /// the terminal. [`crate::IrBuilder::load_from`] returns `Self` to keep
     /// the chain spellable, so a failed lift has nowhere to surface until
@@ -11494,10 +11908,11 @@ where
 
 /// Hand-written for the same reason as [`IrBuilder`]'s: a `derive` would
 /// bound the folder parameter `F: Debug`.
-impl<'a, 'm, 'ctx, B, F, R> core::fmt::Debug for LoadBuilder<'a, 'm, 'ctx, B, F, R>
+impl<'a, 'm, 'ctx, B, F, S, R> core::fmt::Debug for LoadBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11511,10 +11926,11 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, R> LoadBuilder<'a, 'm, 'ctx, B, F, R>
+impl<'a, 'm, 'ctx, B, F, S, R> LoadBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     /// Mark the load `volatile`. Mirrors `LoadInst::setVolatile(true)`.
@@ -11656,13 +12072,14 @@ where
 /// (`lib/IR/Instructions.cpp`). A store produces no value, so there is
 /// one terminal rather than a typed family.
 #[must_use = "a StoreBuilder emits nothing until build() is called"]
-pub struct StoreBuilder<'a, 'm, 'ctx, B, F, R>
+pub struct StoreBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
-    parent: &'a IrBuilder<'m, 'ctx, B, F, Positioned, R>,
+    parent: &'a IrBuilder<'m, 'ctx, B, F, S, R>,
     /// Lifted `(value, pointer)` operands, or the first error their lift
     /// produced — replayed by [`build`](Self::build), on the same grounds
     /// as [`LoadBuilder::ptr`].
@@ -11675,10 +12092,11 @@ where
 
 /// Hand-written for the same reason as [`IrBuilder`]'s: a `derive` would
 /// bound the folder parameter `F: Debug`.
-impl<'a, 'm, 'ctx, B, F, R> core::fmt::Debug for StoreBuilder<'a, 'm, 'ctx, B, F, R>
+impl<'a, 'm, 'ctx, B, F, S, R> core::fmt::Debug for StoreBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11692,10 +12110,11 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, R> StoreBuilder<'a, 'm, 'ctx, B, F, R>
+impl<'a, 'm, 'ctx, B, F, S, R> StoreBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     /// Mark the store `volatile`. Mirrors `StoreInst::setVolatile(true)`.
@@ -11758,13 +12177,14 @@ where
 /// alignment defaults to `computeAllocaDefaultAlign`
 /// (`getPrefTypeAlign`) unless overridden.
 #[must_use = "an AllocaBuilder emits nothing until build() is called"]
-pub struct AllocaBuilder<'a, 'm, 'ctx, B, F, R>
+pub struct AllocaBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
-    parent: &'a IrBuilder<'m, 'ctx, B, F, Positioned, R>,
+    parent: &'a IrBuilder<'m, 'ctx, B, F, S, R>,
     /// The allocated type's slot, or the checked door's refusal of a type
     /// another module minted — replayed by [`build`](Self::build), on the same
     /// grounds as [`num_elements`](Self::array).
@@ -11782,10 +12202,11 @@ where
 
 /// Hand-written for the same reason as [`IrBuilder`]'s: a `derive` would
 /// bound the folder parameter `F: Debug`.
-impl<'a, 'm, 'ctx, B, F, R> core::fmt::Debug for AllocaBuilder<'a, 'm, 'ctx, B, F, R>
+impl<'a, 'm, 'ctx, B, F, S, R> core::fmt::Debug for AllocaBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11800,10 +12221,11 @@ where
     }
 }
 
-impl<'a, 'm, 'ctx, B, F, R> AllocaBuilder<'a, 'm, 'ctx, B, F, R>
+impl<'a, 'm, 'ctx, B, F, S, R> AllocaBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     /// Allocate `num_elements` of the type instead of one:
@@ -11930,7 +12352,7 @@ pub use select_narrow_token::SelectNarrow;
 /// round trip through the module. An id arm resolves like every other operand
 /// position — module-checked and fallible, yielding
 /// [`IrError::ForeignValueId`] for an id minted elsewhere — which is why
-/// [`arm_value`](Self::arm_value) takes a [`ModuleRef`] and returns
+/// The internal `arm_value` method takes a [`ModuleRef`] and returns
 /// [`IrResult`], exactly as
 /// [`IntoBasicBlockLabel`] does at branch targets.
 /// `Output` is unchanged by that: an `IntValueId<W, B>` arm yields the same
@@ -12042,10 +12464,11 @@ impl<'ctx, A: crate::AddrSpace, B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for Po
     }
 }
 
-impl<'m, 'ctx, B, F, R> IrBuilder<'m, 'ctx, B, F, Positioned, R>
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
     R: ReturnMarker,
 {
     /// Produce `select i1 <cond>, <ty> <true>, <ty> <false>`.
@@ -12392,17 +12815,19 @@ mod tests {
     #[test]
     fn hostile_native_typed_override_wrong_width_rejected_by_accept_folded_int()
     -> Result<(), IrError> {
-        let m = crate::module_new!("hostile-typed-folder")?;
+        let mut module = crate::module_new!("hostile-typed-folder")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_dyn_ty = m.custom_width_int_type(32)?;
         let i64_dyn_ty = m.custom_width_int_type(64)?;
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(&m, "entry");
+        let entry = m.view(f).append_basic_block(m, "entry");
 
         let stored: IntValue<'_, i64, _> =
             IntValue::from_value_unchecked(i64_dyn_ty.const_zero().as_erased());
         let folder = HostileTypedFolder { stored };
-        let b = IrBuilder::with_folder(&m, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
 
         let lhs = i32_dyn_ty.const_int_checked(1_i32)?;
         let rhs = i32_dyn_ty.const_int_checked(2_i32)?;
@@ -12435,12 +12860,14 @@ mod tests {
     /// what this test locks.
     #[test]
     fn hostile_native_typed_override_wrong_width_rejected_at_static_width() -> Result<(), IrError> {
-        let m = crate::module_new!("hostile-typed-folder-static")?;
+        let mut module = crate::module_new!("hostile-typed-folder-static")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
         let i64_ty = m.i64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(&m, "entry");
+        let entry = m.view(f).append_basic_block(m, "entry");
 
         // `stored`'s REAL IR type is i64; the folder hands it back as
         // `IntValue<W>` for whatever `W` the builder asks for -- here i32.
@@ -12451,7 +12878,7 @@ mod tests {
         // under test -- inside the folder's override.
         let stored: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_zero().as_erased())?;
         let folder = HostileTypedFolder { stored };
-        let b = IrBuilder::with_folder(&m, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
 
         let lhs = i32_ty.const_int(1_i32);
         let rhs = i32_ty.const_int(2_i32);
@@ -12482,16 +12909,18 @@ mod tests {
     #[test]
     fn hostile_native_typed_override_wrong_width_rejected_by_accept_folded_cast_int()
     -> Result<(), IrError> {
-        let m = crate::module_new!("hostile-typed-folder-cast-int")?;
+        let mut module = crate::module_new!("hostile-typed-folder-cast-int")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
         let i64_ty = m.i64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(&m, "entry");
+        let entry = m.view(f).append_basic_block(m, "entry");
 
         let stored: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_zero().as_erased())?;
         let folder = HostileTypedFolder { stored };
-        let b = IrBuilder::with_folder(&m, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
 
         let src: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_int(1_i64).as_erased())?;
         let err = b
@@ -12515,16 +12944,18 @@ mod tests {
     #[test]
     fn hostile_native_typed_override_wrong_kind_rejected_by_accept_folded_fp() -> Result<(), IrError>
     {
-        let m = crate::module_new!("hostile-typed-fp-folder")?;
+        let mut module = crate::module_new!("hostile-typed-fp-folder")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let f32_ty = m.f32_type();
         let f64_ty = m.f64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(&m, "entry");
+        let entry = m.view(f).append_basic_block(m, "entry");
 
         let stored: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(0.0).as_erased())?;
         let folder = HostileTypedFpFolder { stored };
-        let b = IrBuilder::with_folder(&m, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
 
         let lhs = f32_ty.const_float(1.0_f32);
         let rhs = f32_ty.const_float(2.0_f32);
@@ -12559,16 +12990,18 @@ mod tests {
     #[test]
     fn hostile_native_typed_override_wrong_kind_rejected_by_accept_folded_cast_fp()
     -> Result<(), IrError> {
-        let m = crate::module_new!("hostile-typed-fp-folder-cast")?;
+        let mut module = crate::module_new!("hostile-typed-fp-folder-cast")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let f32_ty = m.f32_type();
         let f64_ty = m.f64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(&m, "entry");
+        let entry = m.view(f).append_basic_block(m, "entry");
 
         let stored: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(0.0).as_erased())?;
         let folder = HostileTypedFpFolder { stored };
-        let b = IrBuilder::with_folder(&m, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
 
         let src: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(1.0).as_erased())?;
         let err = b

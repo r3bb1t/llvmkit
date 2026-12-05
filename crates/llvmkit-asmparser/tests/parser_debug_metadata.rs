@@ -10,8 +10,8 @@ pub mod support;
 use support::{line_and_column, reported_line_and_column};
 
 fn parse_and_render(src: &str) -> String {
-    let module = Module::dynamic("parser_debug_metadata");
-    Parser::new(src.as_bytes(), &module)
+    let mut module = Module::dynamic("parser_debug_metadata");
+    Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("parser succeeds");
@@ -189,6 +189,24 @@ fn a_debug_record_value_operand_goes_through_parse_metadata() {
     );
 }
 
+/// A direct debug operand is stored by its record. LLVM's equivalent is
+/// `DbgVariableRecord` tracking the `ValueAsMetadata` from
+/// `LLParser::parseDebugRecord` (`llvm/lib/AsmParser/LLParser.cpp`).
+#[test]
+fn a_direct_debug_operand_registers_one_record_use() {
+    let source = DEBUG_MODULE.replace(
+        "  ret i32 0, !dbg !4",
+        "  %local = add i32 0, 0\n  #dbg_value(i32 %local, !5, !6, !4)\n  ret i32 0, !dbg !4",
+    );
+    let module = llvmkit_asmparser::parse_dynamic(&source).unwrap();
+    let function = module.view(module.function_dyn("f").unwrap());
+    let block = function.basic_blocks().next().unwrap();
+    let local = block.instructions().next().unwrap().to_erased();
+    assert_eq!(local.users().count(), 0);
+    assert_eq!(local.num_uses(), 1);
+    assert!(module.to_string().contains("#dbg_value(i32 %local,"));
+}
+
 /// Regression (broad-review Critical): an align-less alloca with attached
 /// `!dbg` metadata parses. The metadata comma must not be mis-consumed as an
 /// array size (`LLParser::parseAlloc` branches on `MetadataVar` before the
@@ -225,8 +243,8 @@ entry:
 
 /// Parse `src` expecting failure, returning the error.
 fn parse_err(src: &str) -> ParseError {
-    let module = Module::dynamic("parser_debug_metadata_invalid");
-    Parser::new(src.as_bytes(), &module)
+    let mut module = Module::dynamic("parser_debug_metadata_invalid");
+    Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect_err("parse must fail")
@@ -239,7 +257,7 @@ fn parse_err(src: &str) -> ParseError {
 #[test]
 fn dilocation_rejects_a_field_its_class_does_not_declare() {
     const FIXTURE: &str =
-        include_str!("fixtures/upstream/assembler-corpus/invalid-dilocation-field-bad.ll");
+        include_str!("fixtures/upstream/Assembler/invalid-dilocation-field-bad.ll");
 
     let err = parse_err(FIXTURE);
     assert!(
@@ -633,7 +651,7 @@ fn debug_info_flags_reject_a_signed_numeric_term() {
 /// `LLParser::parseDIExpressionBody` accepts.
 #[test]
 fn diexpression_forms_round_trip() {
-    const FIXTURE: &str = include_str!("fixtures/upstream/assembler-corpus/diexpression.ll");
+    const FIXTURE: &str = include_str!("fixtures/upstream/Assembler/diexpression.ll");
 
     // The fixture's own nine `; CHECK-SAME:` needles.
     const FORMS: [&str; 9] = [
@@ -1213,22 +1231,22 @@ fn exact_word_kind_families_accept_every_spelling_the_lexer_produces() {
 // --------------------------------------------------------------------------
 
 const DEBUG_VALUE_LIST: &str =
-    include_str!("fixtures/upstream/debug-value-list/debug_value_list.ll");
+    include_str!("fixtures/upstream/DebugInfo/Generic/debug_value_list.ll");
 
 const DBG_RECORD_INVALID_1: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-1.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-1.ll");
 const DBG_RECORD_INVALID_2: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-2.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-2.ll");
 const DBG_RECORD_INVALID_3: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-3.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-3.ll");
 const DBG_RECORD_INVALID_4: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-4.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-4.ll");
 const DBG_RECORD_INVALID_6: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-6.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-6.ll");
 const DBG_RECORD_INVALID_7: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-7.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-7.ll");
 const DBG_RECORD_INVALID_8: &str =
-    include_str!("fixtures/upstream/dbg-record-invalid/dbg-record-invalid-8.ll");
+    include_str!("fixtures/upstream/Assembler/dbg-record-invalid/dbg-record-invalid-8.ll");
 
 /// Ports `test/Assembler/dbg-record-invalid-1.ll`: a `#dbg_value` record and a
 /// `llvm.dbg.value` call in one module, record first.
@@ -1437,7 +1455,7 @@ fn metadata_string_hex_escapes_print_uppercase() {
     // audit rule requires a `mirror` row over an upstream `.ll` to load a
     // checked-in copy. This is the same file `parser_corpus_manifest.txt`
     // drives at `status=pass`; `!39` and `!40` are the two `source:` nodes.
-    const FIXTURE: &str = include_str!("fixtures/upstream/assembler-corpus/debug-info.ll");
+    const FIXTURE: &str = include_str!("fixtures/upstream/Assembler/debug-info.ll");
 
     let text = parse_render_reparse(FIXTURE);
     assert!(text.contains(r#"source: "int source() { }\0A""#), "{text}");
@@ -1508,7 +1526,7 @@ entry:
     );
 }
 /// Ports `test/DebugInfo/Generic/debug_value_list.ll`, byte-identical under
-/// `fixtures/upstream/debug-value-list/` — three `llvm.dbg.value` calls whose
+/// `fixtures/upstream/DebugInfo/Generic/` — three `llvm.dbg.value` calls whose
 /// first argument is `metadata !DIArgList(...)`.
 ///
 /// The construct this pins is `LLParser::parseMetadata`'s opening
@@ -1540,8 +1558,8 @@ entry:
 /// byte-identical to upstream's.
 #[test]
 fn upstream_debug_value_list_parses_with_di_arg_list_call_arguments() {
-    let module = Module::dynamic("debug_value_list");
-    Parser::new(DEBUG_VALUE_LIST.as_bytes(), &module)
+    let mut module = Module::dynamic("debug_value_list");
+    Parser::new(DEBUG_VALUE_LIST.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
         .expect("test/DebugInfo/Generic/debug_value_list.ll parses");

@@ -28,9 +28,9 @@ use super::ApInt;
 use super::capability::{Capability, ReadOnly};
 use super::constant_range::ConstantRange;
 use super::constant_range_list::ConstantRangeList;
-use super::fp_class::FpClassTest;
 use super::module::ModuleBrand;
 use super::r#type::{Type, TypeKind, TypeSlot, TypeSlotAccess};
+use crate::support::known_fp_class::FpClassTest;
 
 /// Whether an operation references memory, modifies memory, both, or neither.
 /// Mirrors `llvm::ModRefInfo` in `llvm/include/llvm/Support/ModRef.h`.
@@ -71,10 +71,18 @@ impl ModRefInfo {
     }
 }
 
+impl core::ops::BitOr for ModRefInfo {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self::from_bits(self.bits() | rhs.bits())
+    }
+}
+
 /// Memory location class used by the `memory(...)` function attribute.
 /// Mirrors `llvm::IRMemLocation`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MemoryLocation {
+pub enum MemoryClass {
     ArgMem,
     InaccessibleMem,
     ErrnoMem,
@@ -83,7 +91,7 @@ pub enum MemoryLocation {
     TargetMem1,
 }
 
-impl MemoryLocation {
+impl MemoryClass {
     const ALL: [Self; 6] = [
         Self::ArgMem,
         Self::InaccessibleMem,
@@ -117,7 +125,7 @@ impl MemoryLocation {
 }
 
 /// Encoded memory effects for `memory(...)`. Two bits are stored per
-/// [`MemoryLocation`], exactly matching `MemoryEffectsBase` in `ModRef.h`.
+/// [`MemoryClass`], exactly matching `MemoryEffectsBase` in `ModRef.h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MemoryEffects {
     data: u32,
@@ -143,20 +151,21 @@ impl MemoryEffects {
     }
 
     pub const fn arg_mem_only() -> Self {
-        Self::none().with_mod_ref(MemoryLocation::ArgMem, ModRefInfo::ModRef)
+        Self::none().with_mod_ref(MemoryClass::ArgMem, ModRefInfo::ModRef)
     }
 
     pub const fn inaccessible_mem_only() -> Self {
-        Self::none().with_mod_ref(MemoryLocation::InaccessibleMem, ModRefInfo::ModRef)
+        Self::none().with_mod_ref(MemoryClass::InaccessibleMem, ModRefInfo::ModRef)
     }
 
     pub const fn inaccessible_or_arg_mem_only() -> Self {
         Self::none()
-            .with_mod_ref(MemoryLocation::ArgMem, ModRefInfo::ModRef)
-            .with_mod_ref(MemoryLocation::InaccessibleMem, ModRefInfo::ModRef)
+            .with_mod_ref(MemoryClass::ArgMem, ModRefInfo::ModRef)
+            .with_mod_ref(MemoryClass::InaccessibleMem, ModRefInfo::ModRef)
     }
 
-    pub const fn create_from_int_value(data: u32) -> Self {
+    /// Decode the canonical packed value emitted by intrinsic TableGen.
+    pub(crate) const fn create_from_int_value(data: u32) -> Self {
         Self { data }
     }
 
@@ -168,11 +177,11 @@ impl MemoryEffects {
     ///
     /// Mirrors `MemoryEffectsBase::getModRef` (`ModRef.h`); the `get_` prefix
     /// is dropped per C-GETTER.
-    pub const fn mod_ref(self, location: MemoryLocation) -> ModRefInfo {
+    pub const fn mod_ref(self, location: MemoryClass) -> ModRefInfo {
         ModRefInfo::from_bits((self.data >> location.shift()) & Self::LOC_MASK)
     }
 
-    pub const fn with_mod_ref(self, location: MemoryLocation, mod_ref: ModRefInfo) -> Self {
+    pub const fn with_mod_ref(self, location: MemoryClass, mod_ref: ModRefInfo) -> Self {
         let shift = location.shift();
         Self {
             data: (self.data & !(Self::LOC_MASK << shift)) | (mod_ref.bits() << shift),
@@ -186,9 +195,9 @@ impl MemoryEffects {
         }
     }
 
-    fn aggregate_mod_ref(self) -> ModRefInfo {
+    pub(crate) fn aggregate_mod_ref(self) -> ModRefInfo {
         let mut bits = 0;
-        for location in MemoryLocation::ALL {
+        for location in MemoryClass::ALL {
             bits |= self.mod_ref(location).bits();
         }
         ModRefInfo::from_bits(bits)
@@ -264,7 +273,7 @@ impl core::ops::BitOrAssign for MemoryEffects {
 impl fmt::Display for MemoryEffects {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let effects = *self;
-        let other = effects.mod_ref(MemoryLocation::Other);
+        let other = effects.mod_ref(MemoryClass::Other);
         let aggregate = effects.aggregate_mod_ref();
         let mut first = true;
 
@@ -274,9 +283,9 @@ impl fmt::Display for MemoryEffects {
             first = false;
         }
 
-        for location in MemoryLocation::ALL {
+        for location in MemoryClass::ALL {
             let mod_ref = effects.mod_ref(location);
-            if mod_ref == other || location == MemoryLocation::Other {
+            if mod_ref == other || location == MemoryClass::Other {
                 continue;
             }
             if !first {
@@ -972,6 +981,14 @@ impl core::ops::BitOr for CaptureComponents {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
         Self(self.0 | rhs.0)
+    }
+}
+
+impl core::ops::BitAnd for CaptureComponents {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
     }
 }
 
@@ -1869,6 +1886,28 @@ impl AttributeStorage {
             })
     }
 
+    /// `AttributeSet::getCaptureInfo` (`Attributes.cpp`).
+    pub(crate) fn capture_info(&self, index: AttrIndex) -> CaptureInfo {
+        self.get(index)
+            .into_iter()
+            .flatten()
+            .find_map(|attribute| match attribute {
+                AttributeStored::Captures(info) => Some(*info),
+                _ => None,
+            })
+            .unwrap_or_else(CaptureInfo::all)
+    }
+
+    /// The allocation contract recorded on the function, when present.
+    pub(crate) fn allocation_kind(&self) -> Option<AllocFnKind> {
+        self.get(AttrIndex::Function)?
+            .iter()
+            .find_map(|attribute| match attribute {
+                AttributeStored::AllocKind(kind) => Some(*kind),
+                _ => None,
+            })
+    }
+
     /// The `range` attribute recorded at `index`, as its range.
     ///
     /// Ports `Attribute::getRange()` of the `getAttribute(Attribute::Range)`
@@ -2016,13 +2055,17 @@ impl AttributeStorage {
         })
     }
 
-    /// Drop every attribute of `kind` at `index`.
+    /// Drop every attribute of `kind` at `index`, removing an empty set.
     ///
-    /// Ports `AttrBuilder::removeAttribute(Attribute::AttrKind)`, whose one
-    /// in-tree caller is the same alignment move.
+    /// Ports `AttrBuilder::removeAttribute(Attribute::AttrKind)` and the empty
+    /// slot handling in `AttributeList::removeAttributeAtIndex`.
     pub fn remove(&mut self, index: AttrIndex, kind: AttrKind) {
         if let Some(pos) = self.entries.iter().position(|(i, _)| *i == index) {
-            self.entries[pos].1.retain(|attr| attr.kind() != Some(kind));
+            let attrs = &mut self.entries[pos].1;
+            attrs.retain(|attr| attr.kind() != Some(kind));
+            if attrs.is_empty() {
+                self.entries.remove(pos);
+            }
         }
     }
 }
@@ -2121,8 +2164,8 @@ mod tests {
                 "{}",
                 TestAttribute::<'_>::memory(
                     MemoryEffects::none()
-                        .with_mod_ref(MemoryLocation::ArgMem, ModRefInfo::Ref)
-                        .with_mod_ref(MemoryLocation::TargetMem0, ModRefInfo::Mod)
+                        .with_mod_ref(MemoryClass::ArgMem, ModRefInfo::Ref)
+                        .with_mod_ref(MemoryClass::TargetMem0, ModRefInfo::Mod)
                 )
             ),
             "memory(argmem: read, target_mem0: write)"

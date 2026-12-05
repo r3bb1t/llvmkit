@@ -19,13 +19,16 @@
 use std::collections::HashMap;
 
 use crate::Branded;
+use crate::asm_writer::block_slot_label;
 use crate::capability::Capability;
+use crate::dominators::DominatorTree;
+use crate::error::{BlockError, IrError, IrResult, PhiCoherenceViolation};
 use crate::function::FunctionValue;
-use crate::instruction::InstructionKindData;
+use crate::instruction::{InstructionKindData, InstructionView};
 use crate::marker::Dyn;
-use crate::module::{Module, ModuleBrand, Unverified};
+use crate::module::{Module, ModuleBrand, ModuleRef, Unverified};
 use crate::r#type::{Type, TypeSlot, TypeSlotAccess};
-use crate::value::{IsValue, ValueKindData, ValueSlot, ValueSlotAccess};
+use crate::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::ValueId;
 
 /// A single coherence violation for one phi, identified by the raw
@@ -64,11 +67,11 @@ pub(crate) enum PhiViolation {
 /// then per-block multiplicity, then same-block/differing-value, then
 /// incoming/result type — and the first failure is returned, so every
 /// caller reports the same first violation.
-pub(crate) fn check_phi_incoming(
+pub(crate) fn check_phi_incoming<Incoming: Copy + Eq>(
     result_ty: TypeSlot,
-    incoming: &[(ValueSlot, ValueSlot)],
+    incoming: &[(Incoming, ValueSlot)],
     preds: &[ValueSlot],
-    value_ty_of: &dyn Fn(ValueSlot) -> TypeSlot,
+    value_ty_of: &dyn Fn(Incoming) -> TypeSlot,
 ) -> Result<(), PhiViolation> {
     // Entry-count must equal predecessor-count (with multiplicity).
     if incoming.len() != preds.len() {
@@ -83,7 +86,7 @@ pub(crate) fn check_phi_incoming(
     for p in preds {
         *pred_counts.entry(*p).or_insert(0) += 1;
     }
-    let mut seen: HashMap<ValueSlot, ValueSlot> = HashMap::new();
+    let mut seen: HashMap<ValueSlot, Incoming> = HashMap::new();
     for &(val_id, block_id) in incoming {
         let Some(slot) = pred_counts.get_mut(&block_id) else {
             return Err(PhiViolation::NotAPredecessor { block: block_id });
@@ -112,6 +115,70 @@ pub(crate) fn check_phi_incoming(
     Ok(())
 }
 
+pub(super) fn valid_phi_result_type<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
+    ty.is_integer()
+        || ty.is_floating_point()
+        || ty.is_pointer()
+        || ty.is_vector()
+        || ty.is_array()
+        || (ty.is_struct() && ty.is_first_class())
+}
+
+/// The inline assembly arm of `Verifier::visitInstruction` (Verifier.cpp).
+/// A phi's operands can only be used as values, never as a call target.
+pub(super) fn check_phi_operand_kind<B: ModuleBrand, C: Capability>(
+    module: ModuleRef<'_, B, C>,
+    operand: ValueSlot,
+) -> Result<(), PhiCoherenceViolation> {
+    if matches!(module.value_data(operand).kind, ValueKindData::InlineAsm(_)) {
+        return Err(PhiCoherenceViolation::InlineAssemblyOperand);
+    }
+    Ok(())
+}
+
+/// Validate an existing value at a PHI incoming edge before editing IR.
+pub(super) fn check_incoming_availability<B: ModuleBrand, C: Capability>(
+    dominators: &DominatorTree,
+    function: ValueSlot,
+    value: Value<'_, B, C>,
+    predecessor: ValueSlot,
+    target: ValueSlot,
+) -> IrResult<()> {
+    let slot = value.slot_trusting_same_module();
+    check_phi_operand_kind(value.module, slot)?;
+    if value
+        .local_parent_function_id()
+        .is_some_and(|owner| owner != function)
+    {
+        return Err(BlockError::BlockNotInFunction.into());
+    }
+    if let Ok(instruction) = InstructionView::try_from(value) {
+        let block = instruction
+            .parent_slot()
+            .ok_or(IrError::InstructionHasNoParent)?;
+        check_incoming_dominance(dominators, value.module, slot, block, predecessor, target)?;
+    }
+    Ok(())
+}
+
+/// Check the availability of an already admitted instruction.
+pub(super) fn check_incoming_dominance<B: ModuleBrand, C: Capability>(
+    dominators: &DominatorTree,
+    module: ModuleRef<'_, B, C>,
+    instruction: ValueSlot,
+    definition: ValueSlot,
+    predecessor: ValueSlot,
+    target: ValueSlot,
+) -> IrResult<()> {
+    if dominators.dominates_phi_incoming(instruction, definition, predecessor, target) {
+        return Ok(());
+    }
+    Err(IrError::PhiIncomingNotDominating {
+        value_block: block_slot_label(module, definition),
+        pred_block: block_slot_label(module, predecessor),
+    })
+}
+
 /// A phi-coherence failure surfaced across the crate boundary.
 ///
 /// Internal contract for llvmkit-asmparser; not public API, may change
@@ -125,42 +192,39 @@ pub struct PhiCoherenceError<B: ModuleBrand> {
     /// named or numbered. Tagged rather than a bare slot, so a phi of another
     /// module can never match the caller's.
     pub phi: ValueId<B>,
-    /// Rendered coherence-failure message.
-    pub message: String,
+    /// The coherence rule that failed.
+    pub violation: PhiCoherenceViolation,
 }
 
-/// Render a [`PhiViolation`] to its human-readable message. Shared by the
-/// parser's end-of-function coherence check and the pass-side
-/// [`FnReshape::insert_phi`](crate::FnReshape::insert_phi), so the two report
-/// the same diagnostic for the same failure and cannot drift.
-pub(crate) fn render_phi_violation<B: ModuleBrand>(
-    violation: &PhiViolation,
+/// Describe an internal violation using labels and types from its module.
+/// The parser and pass editors use the same error text.
+pub(crate) fn describe_phi_violation<B: ModuleBrand>(
+    violation: PhiViolation,
     result_ty: TypeSlot,
     module: &Module<B, Unverified>,
-) -> String {
+) -> PhiCoherenceViolation {
     let module_ref = module.module_ref();
     match violation {
-        PhiViolation::CountMismatch { entries, preds } => {
-            format!("phi has {entries} incoming entries but block has {preds} predecessors")
+        PhiViolation::CountMismatch { entries, preds } => PhiCoherenceViolation::CountMismatch {
+            entries,
+            predecessors: preds,
+        },
+        PhiViolation::NotAPredecessor { block } => PhiCoherenceViolation::NotAPredecessor {
+            block: block_slot_label(module_ref, block),
+        },
+        PhiViolation::TooManyFromBlock { block } => PhiCoherenceViolation::TooManyFromBlock {
+            block: block_slot_label(module_ref, block),
+        },
+        PhiViolation::AmbiguousValues { block } => PhiCoherenceViolation::AmbiguousValues {
+            block: block_slot_label(module_ref, block),
+        },
+        PhiViolation::IncomingTypeMismatch { block, value_ty } => {
+            PhiCoherenceViolation::IncomingTypeMismatch {
+                block: block_slot_label(module_ref, block),
+                expected: Type::new(result_ty, module_ref).rendered(),
+                found: Type::new(value_ty, module_ref).rendered(),
+            }
         }
-        PhiViolation::NotAPredecessor { block } => format!(
-            "phi incoming block %{} is not a predecessor",
-            crate::asm_writer::block_slot_label(module_ref, *block)
-        ),
-        PhiViolation::TooManyFromBlock { block } => format!(
-            "phi has too many incoming entries from block %{}",
-            crate::asm_writer::block_slot_label(module_ref, *block)
-        ),
-        PhiViolation::AmbiguousValues { block } => format!(
-            "phi has multiple entries for block %{} with different values",
-            crate::asm_writer::block_slot_label(module_ref, *block)
-        ),
-        PhiViolation::IncomingTypeMismatch { block, value_ty } => format!(
-            "phi expects {} but incoming from %{} is {}",
-            Type::new(result_ty, module_ref),
-            crate::asm_writer::block_slot_label(module_ref, *block),
-            Type::new(*value_ty, module_ref),
-        ),
     }
 }
 
@@ -221,7 +285,7 @@ pub fn check_function_phi_coherence<'ctx, B: ModuleBrand, C: Capability>(
             if let Err(violation) = check_phi_incoming(result_ty, &incoming, preds, &value_ty_of) {
                 return Err(PhiCoherenceError {
                     phi: inst.to_erased().id(),
-                    message: render_phi_violation(&violation, result_ty, module),
+                    violation: describe_phi_violation(violation, result_ty, module),
                 });
             }
         }

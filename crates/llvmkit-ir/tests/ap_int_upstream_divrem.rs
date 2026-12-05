@@ -3,10 +3,12 @@
 //!
 //! Upstream's `testDiv` helpers check `(a * b + c) / a` through every div/rem
 //! entry point; the rows that follow are chosen to drive the rare branches of
-//! upstream's Knuth algorithm D. llvmkit's `udivrem` is a schoolbook
-//! bit-at-a-time long division rather than Knuth D, so the rows do not exercise
-//! the *same internal steps* — they do assert the same answers at the same
-//! magnitudes, which is what the fixture is for.
+//! upstream's Knuth algorithm D. llvmkit's `udivrem` ports `APInt::udivrem`,
+//! `APInt::divide` and `KnuthDiv`, so the rows drive the same internal steps:
+//! the D6 add-back among them. `divrem_big1`, `divrem_big2`, `divrem_big6`
+//! and `divrem_big7` reach it: with the add-back disabled in `knuth_div`, those
+//! four fail (`cargo +1.96.0 test -p llvmkit-ir --test ap_int_upstream_divrem`,
+//! on `69736e00` with the Knuth port applied).
 //!
 //! Two spelling differences, neither of which changes the logic:
 //!

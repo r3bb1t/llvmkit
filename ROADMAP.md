@@ -1,6 +1,6 @@
 # llvmkit Roadmap
 
-This roadmap is focused on making `llvmkit` a practical pure-Rust replacement for common `inkwell` usage in IR construction, binary-lifting-oriented IR cleanup, analysis-heavy deobfuscation, and controlled obfuscation pipelines. It is intentionally biased toward optimizations, value tracking, and pass infrastructure rather than code generation.
+llvmkit's long-term goal is a complete, independent LLVM replacement in pure Rust. The current roadmap schedules IR construction and analysis, transformations, and pass infrastructure. Common inkwell usage and lifting workloads help exercise that infrastructure. Code generation, target backends and object emission have no scheduled milestone here.
 
 ## Current baseline
 
@@ -40,8 +40,8 @@ Shipped today:
   verified-state, so over-claiming what a pass preserves is a compile error.
 - Built-in analyses: `DominatorTreeAnalysis`, `KnownBitsAnalysis`, and
   `DemandedBitsAnalysis`.
-- Built-in transform passes: worklist-driven `DcePass` and `InstSimplifyPass`
-  (fold-to-constant), plus `SimplifyDemandedBitsPass`.
+- Built-in transform passes include worklist-driven `dce()` and `InstSimplifyPass`
+  (fold-to-constant), plus `simplify_demanded_bits_pass()`.
 - LLVM 22.1.4-style `ConstantFolder` for the modeled IR-builder surface plus
   target-independent pure-constant `ConstantFold.cpp` folds for represented
   `ConstantExpr`, integer/float, cast, compare, select, GEP, vector, and
@@ -68,12 +68,15 @@ Hard gaps for replacing more LLVM/Inkwell workflows:
 - ~~Ordinary `clang` output does not parse.~~ **Closed 2026-07-31** (Milestone
   0). `clang -O0` / `-O2` output parses, verifies, and round-trips; a guard over
   the vendored `Attributes.td` keeps the keyword table from drifting again.
-- No runnable pass pipeline. `pass_pipeline.rs` parses
-  `"cleanup-lift,instcombine"` into an erased AST (`PassPipeline`), and nothing
-  consumes it: there is no NAME→pass-constructor registry, so a parsed recipe
-  cannot be run (Milestone 8). The shipped transform inventory is `DcePass`,
-  `InstSimplifyPass` and `SimplifyDemandedBitsPass`, over the analyses
+- ~~No runnable pass pipeline.~~ **Closed 2026-11-14.** `pass_builder.rs`
+  resolves a textual pipeline into a runnable `DynModulePipeline` /
+  `DynFunctionPipeline`, a port of `PassBuilder::parsePassPipeline`. The
+  registry (`RegisteredModulePass`, `RegisteredFunctionPass`) includes
+  `no-op-module`, `no-op-function`, `dce`, `instsimplify`, and
+  `require<domtree>`. `simplify_demanded_bits_pass()` is available in the
+  Rust API because upstream registers no pass by that name. The analyses include
   `DominatorTreeAnalysis`, `KnownBitsAnalysis` and `DemandedBitsAnalysis`.
+  What is still missing is passes, not plumbing.
 - Public API documentation is incomplete. `missing_docs` is denied per-module
   in `llvmkit-ir`'s `analysis`, `cfg_update`, `error`, `pass_access`,
   `pass_context`, `pass_manager` and `worklist` modules, so the ratchet has
@@ -92,11 +95,12 @@ Hard gaps for replacing more LLVM/Inkwell workflows:
   fixed-vector, and intrinsic-fact subset — entry-point coverage is not arm
   coverage, and `computeKnownFPClass` is the clearest case: it counts as one
   modeled entry point while its opcode dispatch is deliberately partial.
-- No pass-builder or pipeline *execution* engine yet: the named recipes and a
-  text parser ship (`pass_pipeline.rs`), but running a parsed pipeline still
-  needs a NAME→pass-constructor registry.
+- The named recipes (`cleanup-min`, `cleanup-lift`, `llvmkit-default<O1>`, …)
+  do not resolve: most of their passes are not ported, so they stay data
+  until those passes exist.
 - No loop PM / CGSCC PM.
-- No alias analysis, MemorySSA, ScalarEvolution, LazyValueInfo, or post-dominance.
+- Initial alias analysis and MemorySSA are available. ScalarEvolution,
+  LazyValueInfo, and post-dominance remain planned.
 - No bitcode reader/writer.
 - Metadata is parsed in places but instruction metadata propagation and full debug-info modeling are incomplete.
 - ~~Metadata *nodes* are the one currency the id work did not tag.~~ **Closed
@@ -387,7 +391,7 @@ The current baseline already includes:
      add/sub/mul, bitwise ops, casts, select, extract/insert/shuffle vectors,
      constant shifts, known-range variable shifts, and the shipped intrinsic
      operand-mask subset listed above.
-   - `SimplifyDemandedBitsPass` ships scalar-integer constant replacement,
+   - `simplify_demanded_bits_pass()` ships scalar-integer constant replacement,
      no-use dead instruction-chain erasure, and the upstream
      `assoc-cast-assoc.ll::AndZextAnd` demanded-mask transform
      (operand replacement, demanded-constant shrink, and `zext nneg` marking).
@@ -523,32 +527,37 @@ The current baseline already includes:
 
 Provide enough optimization to replace common LLVM `O1` cleanup for lifted or generated IR.
 
-### Passes to implement first
+### Full pass ports
 
-> Partly shipped already: a fold-to-constant `InstSimplifyPass` (item 1's
-> constant-folding slice) and a worklist-driven `DcePass` (item 3) are in-tree
-> and tested (`scalar_cleanup_passes.rs`). The list below is the fuller target
-> set — the algebraic/InstCombine depth and the CFG/SCCP/CSE/GVN passes remain.
+The existing `InstSimplifyPass` and `dce()` have partial LLVM coverage.
+Finish [DCE](docs/design/dce-port-completion.md) first, with its shared
+legality, debug salvage, and upstream regression checks. The MemorySSA
+load-elimination example demonstrates a dependency of EarlyCSE.
+
+A pass closes when its corresponding implementation and option-dependent
+behavior match the pinned LLVM release, with upstream regression coverage
+through the normal pass entry points. The bullets below identify each
+pass's role and dependencies.
 
 1. **InstSimplify**
    - Local algebraic simplifications that do not create new instructions.
    - Uses constant folder and KnownBits.
 
-2. **InstCombine subset**
+2. **InstCombine**
    - Canonicalize arithmetic/logical/cast patterns.
    - Fold redundant casts and mask chains.
    - Normalize compare/select idioms.
    - Prefer upstream-compatible canonical forms.
 
 3. **DCE / ADCE**
-   - Remove dead side-effect-free instructions.
-   - Preserve terminators and side-effecting memory/atomic/call instructions.
+   - Complete DCE's worklist and the upstream conditions for safe removal.
+   - Port ADCE independently with control dependence and post-dominance.
 
 4. **SimplifyCFG**
    - Remove unreachable blocks.
    - Merge trivial blocks.
    - Fold constant branches/switches.
-   - Thread obvious branches where no PHI repair complexity is needed.
+   - Port branch threading and its PHI repair.
 
 5. **SCCP**
    - Sparse conditional constant propagation over SSA values and executable blocks.
@@ -556,10 +565,10 @@ Provide enough optimization to replace common LLVM `O1` cleanup for lifted or ge
 
 6. **EarlyCSE**
    - Common-subexpression elimination using dominator tree.
-   - Initially only pure instructions; later memory-aware with MemorySSA.
+   - Complete the scalar and memory rules, including `early-cse<memssa>`.
 
-7. **GVN subset**
-   - Value-number pure expressions and simple load redundancies once alias analysis exists.
+7. **GVN**
+   - Port value numbering and the upstream memory and partial-redundancy rules.
 
 8. **BDCE / demanded bits**
    - Remove computations for bits that are never demanded.
@@ -641,33 +650,78 @@ Implement passes equivalent in spirit to the Mergen custom cleanup loop while ke
 
 ### Goal
 
-Make memory transforms safe enough for optimization and lifting cleanup.
+Give LLVM-compatible analyses and transforms a shared, conservative account of which memory an instruction or function may access. The proposed sequence and its upstream evidence are in the [architecture review](docs/design/memory-alias-architecture.md).
 
-### Analyses
+### Implemented
 
-1. **BasicAliasAnalysis**
-   - Distinguish allocas, globals, function arguments, GEP-derived locations, disjoint stack slots.
-   - DataLayout-aware offset reasoning.
+- **Shared instruction semantics.** `Module<B, Verified>::memory_instruction`
+  admits an attached read-only instruction from the same module. It exposes
+  aggregate `ModRefInfo`, per-class call bounds, and a borrow-scoped
+  `MemoryLocation` for LLVM's single-access cases. `LocationSize` preserves
+  exact, bounded, scalable and directional unknown extents. The call query
+  uses effective attributes, including operand bundles and volatility.
 
-2. **MemoryLocation model**
-   - Pointer value, size, alignment, volatility/atomic flags, invariant groups when modeled.
+- **Conservative alias queries.** `AAResults::without_providers` borrows a
+  verified function and implements LLVM's empty-chain alias and instruction
+  ModRef behavior. The query checks that observations came from that function.
 
-3. **MemorySSA**
-   - Track memory definitions/uses for loads/stores/calls.
-   - Enable load CSE, DSE, and memory-aware GVN.
+- **BasicAA entry checks.** `AAResults::with_basic_aa` can prove disjointness
+  for empty extents, undef and poison, invalid null bases and distinct
+  identified objects. It also recognizes a shared address after pointer
+  normalization and distinguishes argument-derived pointers from identified
+  function-local objects. Location-specific ModRef uses those proofs where
+  the instruction's ordering permits.
 
-4. **Dependence / ModRef basics**
-   - Classify calls and memory ops conservatively.
-   - Add attributes and function effects into the model.
+- **Constant GEP ranges.** BasicAA can compare exact fixed-size accesses
+  with constant offsets from a shared base. It uses DataLayout's pointer
+  index width and can distinguish adjacent, identical-start, and overlapping
+  ranges.
 
-5. **PostDominatorTree**
-   - Needed for ADCE, control dependence, and some obfuscation/deobfuscation transforms.
+- **Typed pass handlers.** Ordinary Rust parameters request function or
+  module analyses. The shared runners support read-only, two-phase and
+  iterative handlers. Read-only module handlers can select functions and
+  request their analyses. Typed reads can request `VerifiedRead` for instruction
+  memory queries. New verified generations reject stale manager entries.
+
+- **Typed alias evaluation.** Function handlers can request `AAResults`
+  from the function analysis manager. Body edits invalidate AA while the
+  capability-derived preservation rules can retain CFG analyses. The
+  `aa-eval` function pass emits a summary for each function and exposes
+  the counts to Rust handlers.
+
+- **MemorySSA and a first consumer.** `MemorySsaRead` exposes the def-use graph
+  and conservative load clobbers. `verify<memoryssa>` checks the graph from
+  a textual pipeline. The Rust pass `eliminate_redundant_loads` reuses a load
+  from the same block when both loads see the same memory version.
+
+- **Global memory effects.** `GlobalsModRefRead` uses the eager call graph and
+  propagates effects on tracked globals through recursive components. It
+  reports a missing summary separately from a proven lack of effects. The
+  [example IR and typed handler](crates/llvmkit-asmparser/examples/global_memory_effects/src/main.rs)
+  show how to read a function summary and query a call against a memory
+  location, accounting for the call's arguments. A typed module handler can
+  lend its GlobalsModRef result to a function's `AAResults` query.
+
+### Proposed work
+
+1. Port the remaining context-based passes. Establish memory-analysis
+   dependencies across scopes and test invalidation after a callee edit.
+2. Extend the evaluator's reporting and add BasicAA, CaptureTracking and
+   metadata providers in tested slices.
+3. Give standalone function pipelines access to cached module analyses and
+   track the resulting dependencies. Model owned indirect globals once the
+   allocation and deallocation contracts are available.
+4. Extend MemorySSA clobber reasoning across phis and model more precise call
+   effects. An updater and MemoryDependenceAnalysis are separate,
+   consumer-driven additions.
+5. Track PostDominatorTree independently for ADCE and control-dependence consumers.
 
 ### Acceptance criteria
 
-- No memory optimization runs without an alias result or explicit conservative fallback.
-- Volatile/atomic operations block unsafe rewrites.
-- Load/store simplifications have negative tests for aliasing hazards.
+- A pointer, call or single access that cannot be resolved retains its possible effects. An upper-bound size cannot justify a full overwrite.
+- The same typed and textual pipeline consumer observes fresh answers after body, CFG, attribute and module edits. A batch cannot carry facts across mutation.
+- Pinned upstream fixtures cover interposition, recursion, partial aliasing, scalable sizes and ordering. Negative consumer tests retain observable loads and stores.
+- A module consumer can distinguish a bounded set of possibly written globals from an incomplete enumeration.
 
 ---
 
@@ -755,13 +809,13 @@ let verified = unverified.verify()?;
 
 > Partly shipped: the named recipes (`cleanup-min`/`cleanup-lift`/`cleanup-o1-ish`,
 > `llvmkit-default<O0/O1>`) and a recursive-descent parser for the `name(a,b)`
-> syntax already ship (`pass_pipeline.rs`, tested in `pass_pipeline_data.rs`):
+> syntax already ship ([pipeline syntax](crates/llvmkit-ir/src/passes/pass_pipeline.rs), tested in `pass_pipeline_data.rs`):
 > the recipes as typed data, the parser's output as an erased AST
 > (`PassPipeline`). The names are scope-typed: `CLEANUP_MIN` /
 > `CLEANUP_LIFT` / `CLEANUP_O1_ISH` are `PipelineName<FunctionPipelineScope>`,
-> `DEFAULT_O0` / `DEFAULT_O1` are `PipelineName<ModulePipelineScope>`. What
-> remains is the `PassBuilder` and an execution engine — a NAME→pass-constructor
-> registry that turns a parsed recipe into a runnable pipeline.
+> `DEFAULT_O0` / `DEFAULT_O1` are `PipelineName<ModulePipelineScope>`. The
+> name→pass registry and the textual [`PassBuilder`](crates/llvmkit-transforms/src/passes/pass_builder.rs) ship.
+> What remains is resolving the recipe names, which waits on their passes.
 
 Named pipelines (the first three ship as recipe *names* today; the last two do
 not exist yet):
@@ -1017,14 +1071,14 @@ because every later stage is worth more once real-world IR can get in.
 - ConcreteImageLoadFoldPass.
 - NarrowLoadFromTruncPass.
 - PseudoStackPromotionPass.
-- `cleanup-lift` named pipeline — and the NAME→constructor registry that makes
-  a parsed pipeline runnable, since a recipe nobody can execute is not a
-  feature.
+- `cleanup-lift` named pipeline, resolvable through the shipped registry
+  (`pass_builder.rs`) once its passes exist, since a recipe nobody can
+  execute is not a feature.
 
 ### Stage 4: Memory and SSA promotion
 
+- Shared access-location and effect queries (Milestone 5).
 - BasicAA.
-- MemoryLocation.
 - Mem2Reg.
 - SROA subset.
 - EarlyCSE.
@@ -1071,11 +1125,8 @@ every member packages and verifies from its own tarball, metadata is complete
 categories), sizes are far inside the limit, and no `todo!()` / `unimplemented!()`
 remains in library source. Publishing works today.
 
-The workspace has **six** members as of 0.0.4 — `llvmkit`, `llvmkit-support`,
-`llvmkit-asmparser`, `llvmkit-ir`, `llvmkit-macros`, and `llvmkit-tablegen`.
-`llvmkit-tablegen` was split out of `llvmkit-ir` during the 0.0.4 cycle, so
-0.0.4 is its **first** publication; the other five are already on crates.io
-through 0.0.3. What is left:
+`llvmkit-tablegen` and `llvmkit-transforms` were split out of `llvmkit-ir`
+during the 0.0.4 cycle. That release will be their first publication.
 
 - [x] Ship the license text inside every `.crate`. `LICENSE` lived only at the
       workspace root, and Cargo auto-includes a license file only from the
@@ -1083,7 +1134,7 @@ through 0.0.3. What is left:
       field set and no license text in them — a real defect for a derivative
       work of the LLVM Project, since Apache-2.0 section 4(a) requires
       recipients of a distribution to receive a copy. Each package directory now
-      carries a verbatim copy, and CI compares all six against the root.
+      carries a verbatim copy, and CI compares the copies against the root.
 - [x] Add a `README.md` for `llvmkit-macros`, the one member without one; its
       crates.io page is otherwise blank. **Done 2026-07-31.**
 - [x] Add a `README.md` for `llvmkit-tablegen`. Splitting it out of
@@ -1105,8 +1156,9 @@ through 0.0.3. What is left:
       docs.rs reader.
 - [ ] Tag the release. The repository currently carries no tags at all.
 
-Publish order is `llvmkit-support`, `llvmkit-macros` and `llvmkit-tablegen`,
-then `llvmkit-ir`, then `llvmkit-asmparser`, then `llvmkit`.
+Publish `llvmkit-support`, `llvmkit-macros` and `llvmkit-tablegen` before
+`llvmkit-ir`. Publish `llvmkit-asmparser` and `llvmkit-transforms` after
+`llvmkit-ir` and before `llvmkit`.
 
 That order follows the actual graph, which is worth writing down because it is
 not the one people assume:
@@ -1118,7 +1170,8 @@ not the one people assume:
 | `llvmkit-tablegen` | — |
 | `llvmkit-ir` | `llvmkit-macros`; `llvmkit-tablegen` as a **build**-dependency |
 | `llvmkit-asmparser` | `llvmkit-macros`, `llvmkit-support`, `llvmkit-ir` |
-| `llvmkit` | `llvmkit-support`, `llvmkit-asmparser`, `llvmkit-ir` |
+| `llvmkit-transforms` | `llvmkit-ir` |
+| `llvmkit` | `llvmkit-support`, `llvmkit-asmparser`, `llvmkit-ir`, `llvmkit-transforms` |
 
 Note that `llvmkit-ir` does **not** depend on `llvmkit-support`: spans are the
 parser's currency, so `llvmkit-support` enters the graph at `llvmkit-asmparser`.
@@ -1158,10 +1211,7 @@ Keep the vendored `.td` tree and the build script.
 Planned, not written. They were blocked on exactly one thing: an API not stable
 enough to wrap, since wrapping a moving surface means rewriting the wrapper on
 every break. 0.0.4 is where that surface stops moving week to week — settled,
-not frozen, since the crate is pre-1.0. Bindings are **not**
-out of scope — what is out of scope for the project is code generation, target
-backends, linking / object emission, and any dependency on `llvm-sys`,
-`inkwell`, or `libLLVM`.
+not frozen, since the crate is pre-1.0. The planned bindings will expose llvmkit itself. Its build and runtime remain independent of `llvm-sys`, `inkwell` and `libLLVM`.
 
 Keeping the surface wrappable was a standing constraint on the 0.0.4 redesign,
 which is why the shape already fits: nothing is reachable only from inside a

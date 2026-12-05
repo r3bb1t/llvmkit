@@ -1,4 +1,4 @@
-//! Drift lock: `llvmkit_ir::dwarf`'s tables against the vendored `.def` files.
+//! Drift lock: `llvmkit_ir::binary_format::dwarf`'s tables against the vendored `.def` files.
 //!
 //! Modelled on `attribute_td_drift.rs`, and possible for the same reason: the
 //! inputs are vendored under this crate's `tablegen/` and **tracked**, unlike
@@ -10,7 +10,7 @@
 //! constant fails here rather than silently teaching the parser to accept a
 //! spelling upstream rejects — or to reject one it accepts.
 
-use llvmkit_ir::dwarf;
+use llvmkit_ir::binary_format::dwarf;
 
 const DWARF_DEF: &str = include_str!("../tablegen/llvm-22.1.4/include/llvm/BinaryFormat/Dwarf.def");
 const DEBUG_INFO_FLAGS_DEF: &str =

@@ -25,8 +25,10 @@ crate's own default `macros` feature. Turn them off with
 `default-features = false`; the proc-macro crate is compiled either way, so the
 feature gates only the re-export surface.
 
-Not here, and not planned in this crate: code generation, target backends,
-linking, and object emission. Bitcode and debug info are future work.
+The workspace aims to become a complete, independent LLVM replacement in
+Rust. The current umbrella surface focuses on textual IR, analyses, and
+transforms. Code generation, target backends, linking, and object emission
+are unscheduled. Bitcode remains future work.
 
 See the workspace [`README`](https://github.com/r3bb1t/llvmkit#readme) for the
 full status and roadmap.

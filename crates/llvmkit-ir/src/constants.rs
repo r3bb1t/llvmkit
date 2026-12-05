@@ -21,8 +21,6 @@
 
 use super::DebugLoc;
 use super::addr_space::{AddrSpace, SpaceDyn};
-use super::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
-use super::ap_int::ApInt;
 use super::array_len::ArrayLen;
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
@@ -30,8 +28,8 @@ use super::block_state::BlockTerminationState;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::constant::{
     CanonicalAggregate, Constant, ConstantData, ConstantExprData, ConstantExprFlags,
-    ConstantExprOpcode, ForwardRefValue, IntoConstantValue, IsConstant, Undefined,
-    canonical_aggregate, splat_canonical,
+    ConstantExprOpcode, ConstantExprShape, ForwardRefValue, IntoConstantValue, IsConstant,
+    Undefined, canonical_aggregate, splat_canonical,
 };
 use super::constant_fold::{
     constant_fold_binary_instruction_trusting_same_module,
@@ -46,13 +44,17 @@ use super::derived_types::{
     TargetExtType, VectorType,
 };
 use super::element::VecElem;
-use super::error::{IrError, IrResult, TypeKindLabel};
+use super::error::{
+    ConstantError, ConstantExprError, GepConstantError, IrError, IrResult, PtrAuthRequirement,
+    TypeKindLabel,
+};
 use super::function::FunctionValue;
-use super::instr_types::{BinaryOpcode, CastOpcode};
 use super::instruction::{rewrite_debug_record_value, rewrite_operand_cells};
 use super::instructions::cast_is_valid;
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{DynBrand, Module, ModuleBrand, ModuleCore, ModuleRef, Unverified};
+use crate::support::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
+use crate::support::ap_int::ApInt;
 // `Type::getScalarType` / `isIntOrIntVectorTy` / `isPtrOrPtrVectorTy` are
 // ported once, at the slot layer, in `type.rs`; these three names are imports,
 // not local definitions.
@@ -60,13 +62,13 @@ use super::r#type::{
     ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess, is_int_or_int_vector,
     is_ptr_or_ptr_vector, scalar_type_slot,
 };
-use super::type_size::TypeSize;
 use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData, ValueSlot,
     ValueSlotAccess, ValueUse, sealed,
 };
 use super::vec_len::VecLen;
 use crate::Branded;
+use crate::support::type_size::TypeSize;
 use core::convert::Infallible;
 use core::fmt;
 use core::marker::PhantomData;
@@ -569,9 +571,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> TryFrom<Constant<'ctx, B, Cap
             (TypeData::Integer { .. }, ValueKindData::Constant(ConstantData::Int(_))) => {
                 Ok(Self::from_parts_typed(c))
             }
-            (TypeData::Integer { .. }, _) => Err(IrError::InvalidOperation {
-                message: "constant is not an integer constant",
-            }),
+            (TypeData::Integer { .. }, _) => {
+                Err(IrError::Constant(ConstantError::NotAnIntegerConstant))
+            }
             _ => Err(IrError::TypeMismatch {
                 expected: TypeKindLabel::Integer,
                 got: ty.kind_label(),
@@ -595,9 +597,7 @@ macro_rules! impl_constant_int_static_try_from {
                         Ok(Self::from_parts_typed(c))
                     }
                     (TypeData::Integer { bits }, _) if *bits == $bits => {
-                        Err(IrError::InvalidOperation {
-                            message: "constant is not an integer constant",
-                        })
+                        Err(IrError::Constant(ConstantError::NotAnIntegerConstant))
                     }
                     (TypeData::Integer { bits }, _) => Err(IrError::OperandWidthMismatch {
                         lhs: $bits,
@@ -796,9 +796,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> TryFrom<Constant<'ctx, B, Cap
                 | TypeData::Fp128
                 | TypeData::PpcFp128,
                 _,
-            ) => Err(IrError::InvalidOperation {
-                message: "constant is not a floating-point constant",
-            }),
+            ) => Err(IrError::Constant(ConstantError::NotAFloatingPointConstant)),
             _ => Err(IrError::TypeMismatch {
                 expected: TypeKindLabel::Float,
                 got: ty.kind_label(),
@@ -819,9 +817,9 @@ macro_rules! impl_constant_float_static_try_from {
                     (TypeData::$variant, ValueKindData::Constant(ConstantData::Float(_))) => {
                         Ok(Self::from_parts_typed(c))
                     }
-                    (TypeData::$variant, _) => Err(IrError::InvalidOperation {
-                        message: "constant is not a floating-point constant",
-                    }),
+                    (TypeData::$variant, _) => {
+                        Err(IrError::Constant(ConstantError::NotAFloatingPointConstant))
+                    }
                     _ => Err(IrError::TypeMismatch {
                         expected: TypeKindLabel::$label,
                         got: ty.kind_label(),
@@ -1275,10 +1273,7 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
             && let Some(first) = ids.first().copied()
             && ids.iter().any(|id| *id != first)
         {
-            return Err(IrError::InvalidOperation {
-                message: "a scalable vector constant must be a splat: every lane \
-                          the same constant, as `ConstantVector::getSplat` builds it",
-            });
+            return Err(IrError::Constant(ConstantError::ScalableVectorNotSplat));
         }
         Ok(intern_aggregate(self.as_type(), ids.into_boxed_slice()))
     }
@@ -1468,9 +1463,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             .map(|f| f.slot_trusting_same_module())
             != Some(function_slot)
         {
-            return Err(IrError::InvalidOperation {
-                message: "blockaddress block must belong to function",
-            });
+            return Err(IrError::Constant(ConstantError::BlockAddressOfForeignBlock));
         }
         let ty = self
             .ptr_type(function.address_space())
@@ -1525,9 +1518,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             _ => false,
         };
         if !is_function_like {
-            return Err(IrError::InvalidOperation {
-                message: "dso_local_equivalent expects a function, alias to function, or ifunc",
-            });
+            return Err(IrError::Constant(ConstantError::DsoLocalEquivalentTarget));
         }
         let ty = global_value_type(value).slot_trusting_same_module();
         let id = self
@@ -1573,9 +1564,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             | ValueKindData::GlobalAlias(_)
             | ValueKindData::GlobalIfunc(_) => {}
             _ => {
-                return Err(IrError::InvalidOperation {
-                    message: "no_cfi expects a global value",
-                });
+                return Err(IrError::Constant(ConstantError::NoCfiTarget));
             }
         }
         let ty = global_value_type(value).slot_trusting_same_module();
@@ -1612,42 +1601,30 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         let addr_discriminator_slot = addr_discriminator.slot_in(owner)?;
         let deactivation_symbol_slot = deactivation_symbol.slot_in(owner)?;
         if !pointer.ty().is_pointer() {
-            return Err(IrError::InvalidOperation {
-                message: "constant ptrauth base pointer must be a pointer",
-            });
+            return Err(PtrAuthRequirement::BasePointer.into());
         }
         if !is_int_constant_with_type(
             self.module(),
             key_slot,
             self.i32_type().as_type().slot_trusting_same_module(),
         ) {
-            return Err(IrError::InvalidOperation {
-                message: "constant ptrauth key must be i32 constant",
-            });
+            return Err(PtrAuthRequirement::Key.into());
         }
         if !is_int_constant_with_type(
             self.module(),
             discriminator_slot,
             self.i64_type().as_type().slot_trusting_same_module(),
         ) {
-            return Err(IrError::InvalidOperation {
-                message: "constant ptrauth integer discriminator must be i64 constant",
-            });
+            return Err(PtrAuthRequirement::IntegerDiscriminator.into());
         }
         if !addr_discriminator.ty().is_pointer() {
-            return Err(IrError::InvalidOperation {
-                message: "constant ptrauth address discriminator must be a pointer",
-            });
+            return Err(PtrAuthRequirement::AddressDiscriminator.into());
         }
         if !deactivation_symbol.ty().is_pointer() {
-            return Err(IrError::InvalidOperation {
-                message: "constant ptrauth deactivation symbol must be a pointer",
-            });
+            return Err(PtrAuthRequirement::DeactivationSymbolType.into());
         }
         if !is_global_value_or_null_constant(self.module(), deactivation_symbol_slot) {
-            return Err(IrError::InvalidOperation {
-                message: "constant ptrauth deactivation symbol must be a global value or null",
-            });
+            return Err(PtrAuthRequirement::DeactivationSymbolValue.into());
         }
         let ty = pointer.ty().slot_trusting_same_module();
         let id = self.context().intern_constant_ptrauth(
@@ -1679,9 +1656,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             got: ty.kind_label(),
         })?;
         if !target_ty.has_property(TargetExtProperty::HasZeroInit) {
-            return Err(IrError::InvalidOperation {
-                message: "invalid type for null constant",
-            });
+            return Err(IrError::Constant(ConstantError::NullOfTypeWithoutZeroInit));
         }
         let id = self.context().intern_constant_target_ext_none(ty_slot);
         Ok(constant_handle::<B, _, _>(id, self, ty_slot))
@@ -1705,9 +1680,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     ) -> IrResult<ForwardRefValue<'ctx, B>> {
         let ty_slot = ty.slot_in(self.id())?;
         if !ty.is_first_class() {
-            return Err(IrError::InvalidOperation {
-                message: "forward-reference placeholder must have first-class type",
-            });
+            return Err(IrError::Constant(
+                ConstantError::ForwardReferenceNotFirstClass,
+            ));
         }
         let id = self
             .context()
@@ -1726,43 +1701,25 @@ fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Some(operands) = constant_expr_operands(module, &data.operands) else {
         return Ok(None);
     };
-    match data.opcode {
-        ConstantExprOpcode::Add | ConstantExprOpcode::Sub | ConstantExprOpcode::Xor => {
+    match data.opcode.shape() {
+        ConstantExprShape::Binary(opcode) => {
             let [lhs, rhs] = operands.as_slice() else {
                 return Ok(None);
             };
-            let opcode = match data.opcode {
-                ConstantExprOpcode::Add => BinaryOpcode::Add,
-                ConstantExprOpcode::Sub => BinaryOpcode::Sub,
-                ConstantExprOpcode::Xor => BinaryOpcode::Xor,
-                _ => return Ok(None),
-            };
             constant_fold_binary_instruction_trusting_same_module(opcode, *lhs, *rhs)
         }
-        ConstantExprOpcode::Trunc
-        | ConstantExprOpcode::PtrToAddr
-        | ConstantExprOpcode::PtrToInt
-        | ConstantExprOpcode::IntToPtr
-        | ConstantExprOpcode::BitCast
-        | ConstantExprOpcode::AddrSpaceCast => {
+        ConstantExprShape::Cast(opcode) => {
             let [operand] = operands.as_slice() else {
                 return Ok(None);
             };
-            let opcode = match data.opcode {
-                ConstantExprOpcode::Trunc => CastOpcode::Trunc,
-                ConstantExprOpcode::PtrToAddr => CastOpcode::PtrToAddr,
-                ConstantExprOpcode::PtrToInt => CastOpcode::PtrToInt,
-                ConstantExprOpcode::IntToPtr => CastOpcode::IntToPtr,
-                ConstantExprOpcode::BitCast => CastOpcode::BitCast,
-                ConstantExprOpcode::AddrSpaceCast => CastOpcode::AddrSpaceCast,
-                _ => return Ok(None),
-            };
             constant_fold_cast_instruction_trusting_same_module(opcode, *operand, result_ty)
         }
-        ConstantExprOpcode::GetElementPtr => {
-            let Some(source_ty) = data.source_ty.map(|id| Type::new(id, module)) else {
+        ConstantExprShape::GetElementPtr => {
+            // An expression without a source type is not one
+            // `ConstantFoldGetElementPtr` is handed.
+            if data.source_ty.is_none() {
                 return Ok(None);
-            };
+            }
             let Some((base, indices)) = operands.split_first() else {
                 return Ok(None);
             };
@@ -1770,21 +1727,21 @@ fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                 ConstantExprFlags::Gep(flags) => flags.in_range(),
                 _ => None,
             };
-            constant_fold_get_element_ptr_trusting_same_module(source_ty, *base, indices, in_range)
+            constant_fold_get_element_ptr_trusting_same_module(*base, indices, in_range)
         }
-        ConstantExprOpcode::ExtractElement => {
+        ConstantExprShape::ExtractElement => {
             let [vector, index] = operands.as_slice() else {
                 return Ok(None);
             };
             constant_fold_extract_element_instruction_trusting_same_module(*vector, *index)
         }
-        ConstantExprOpcode::InsertElement => {
+        ConstantExprShape::InsertElement => {
             let [vector, element, index] = operands.as_slice() else {
                 return Ok(None);
             };
             constant_fold_insert_element_instruction_trusting_same_module(*vector, *element, *index)
         }
-        ConstantExprOpcode::ShuffleVector => {
+        ConstantExprShape::ShuffleVector => {
             let [lhs, rhs, mask] = operands.as_slice() else {
                 return Ok(None);
             };
@@ -2002,9 +1959,7 @@ fn canonicalize_gep_operands(module: &ModuleCore, data: &mut ConstantExprData) -
         if let Some(index_count) = index_count
             && index_count != result_count
         {
-            return Err(IrError::InvalidOperation {
-                message: "invalid getelementptr constant expression",
-            });
+            return Err(GepConstantError::VectorWidthMismatch.into());
         }
         if is_struct_index {
             if index_count.is_some()
@@ -2233,7 +2188,7 @@ fn replace_value_uses_with(
     from_id: ValueSlot,
     replacement_id: ValueSlot,
 ) -> IrResult<()> {
-    let user_edges = module.context().use_list_of(from_id).borrow().clone();
+    let user_edges = module.context().use_list_of(from_id).borrow().to_vec();
     let mut direct_users = Vec::new();
     for edge in user_edges.iter().copied() {
         match edge {
@@ -2246,9 +2201,7 @@ fn replace_value_uses_with(
             }
             ValueUse::Constant(user_id) => {
                 if !is_constant_value(module, replacement_id) {
-                    return Err(IrError::InvalidOperation {
-                        message: "a value embedded in a constant can only be replaced by a constant",
-                    });
+                    return Err(IrError::Constant(ConstantError::NonConstantReplacement));
                 }
                 replace_constant_operand(
                     module,
@@ -2465,21 +2418,11 @@ fn take_edge_place(
 ) {
     let mut uses = module.context().use_list_of(holder).borrow_mut();
     let new_edge = ValueUse::Constant(new_id);
-    if let Some(fresh) = uses.iter().position(|edge| *edge == new_edge) {
-        uses.remove(fresh);
+    let old_edge = ValueUse::Constant(old_id);
+    uses.remove_first(new_edge);
+    if uses.replace_first(old_edge, new_edge) && later == OldEdges::DropLater {
+        uses.remove_all(old_edge);
     }
-    let mut placed = false;
-    uses.retain_mut(|edge| {
-        if *edge != ValueUse::Constant(old_id) {
-            return true;
-        }
-        if placed {
-            return later == OldEdges::KeepLater;
-        }
-        *edge = new_edge;
-        placed = true;
-        true
-    });
 }
 
 /// Hand `old_id`'s users to `new_id` in their order, rewriting each to name
@@ -2488,7 +2431,7 @@ fn take_edge_place(
 /// re-interned, under [`ReplacedOperand::InPlace`].
 fn move_users_in_place(module: &ModuleCore, old_id: ValueSlot, new_id: ValueSlot) -> IrResult<()> {
     let context = module.context();
-    let moved = core::mem::take(&mut *context.use_list_of(old_id).borrow_mut());
+    let moved = core::mem::take(&mut *context.use_list_of(old_id).borrow_mut()).to_vec();
     {
         let mut list = context.use_list_of(new_id).borrow_mut();
         // `moved` keeps its order, in front of what `new_id` already had.
@@ -2950,9 +2893,7 @@ fn validate_constant_expr_flags(data: &ConstantExprData) -> IrResult<()> {
             ConstantExprFlags::None,
         ) => {}
         _ => {
-            return Err(IrError::InvalidOperation {
-                message: "invalid constant expression flags",
-            });
+            return Err(ConstantExprError::FlagsForOpcode.into());
         }
     }
 
@@ -2960,9 +2901,7 @@ fn validate_constant_expr_flags(data: &ConstantExprData) -> IrResult<()> {
         && let Some(in_range) = flags.in_range()
         && !in_range.is_non_empty()
     {
-        return Err(IrError::InvalidOperation {
-            message: "expected end to be larger than start",
-        });
+        return Err(ConstantExprError::EmptyInRange.into());
     }
 
     Ok(())
@@ -2980,163 +2919,123 @@ pub(super) fn validate_constant_expr_data(
         .map(|id| Type::new(module.context().value_data(*id).ty, module))
         .collect();
     validate_constant_expr_flags(data)?;
-    match data.opcode {
-        ConstantExprOpcode::Trunc => {
-            // Each cast arm asks `CastInst::castIsValid`, as each
+    match data.opcode.shape() {
+        ConstantExprShape::Cast(cast) => {
+            // Each cast asks `CastInst::castIsValid`, as each
             // `ConstantExpr::get*` cast constructor asserts it.
             let [src_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "trunc constant expression expects one operand",
-                });
+                return Err(ConstantExprError::OperandCount {
+                    opcode: data.opcode,
+                }
+                .into());
             };
-            if !cast_is_valid(CastOpcode::Trunc, *src_ty, result_ty) {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid trunc constant expression",
-                });
+            if !cast_is_valid(cast, *src_ty, result_ty) {
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: data.opcode,
+                }
+                .into());
             }
         }
-        ConstantExprOpcode::PtrToAddr | ConstantExprOpcode::PtrToInt => {
-            let [src_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "ptrtoaddr/ptrtoint constant expression expects one operand",
-                });
-            };
-            let opcode = if matches!(data.opcode, ConstantExprOpcode::PtrToAddr) {
-                CastOpcode::PtrToAddr
-            } else {
-                CastOpcode::PtrToInt
-            };
-            if !cast_is_valid(opcode, *src_ty, result_ty) {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid ptrtoaddr/ptrtoint constant expression",
-                });
-            }
-        }
-        ConstantExprOpcode::IntToPtr => {
-            let [src_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "inttoptr constant expression expects one operand",
-                });
-            };
-            if !cast_is_valid(CastOpcode::IntToPtr, *src_ty, result_ty) {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid inttoptr constant expression",
-                });
-            }
-        }
-        ConstantExprOpcode::BitCast => {
-            let [src_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "bitcast constant expression expects one operand",
-                });
-            };
-            if !cast_is_valid(CastOpcode::BitCast, *src_ty, result_ty) {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid bitcast constant expression",
-                });
-            }
-        }
-        ConstantExprOpcode::AddrSpaceCast => {
-            let [src_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "addrspacecast constant expression expects one operand",
-                });
-            };
-            if !cast_is_valid(CastOpcode::AddrSpaceCast, *src_ty, result_ty) {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid addrspacecast constant expression",
-                });
-            }
-        }
-        ConstantExprOpcode::GetElementPtr => {
+        ConstantExprShape::GetElementPtr => {
             validate_gep_constant_expr(module, data, result_ty, &operand_tys)?;
         }
-        ConstantExprOpcode::ExtractElement => {
+        ConstantExprShape::ExtractElement => {
             let [vector_ty, index_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "extractelement constant expression expects two operands",
-                });
+                return Err(ConstantExprError::OperandCount {
+                    opcode: ConstantExprOpcode::ExtractElement,
+                }
+                .into());
             };
             let Some((elem, _, _)) = module
                 .context()
                 .type_data(vector_ty.slot_trusting_same_module())
                 .as_vector()
             else {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid extractelement constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ExtractElement,
+                }
+                .into());
             };
             if !index_ty.is_integer() || Type::new(elem, module) != result_ty {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid extractelement constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ExtractElement,
+                }
+                .into());
             }
         }
-        ConstantExprOpcode::InsertElement => {
+        ConstantExprShape::InsertElement => {
             let [vector_ty, value_ty, index_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "insertelement constant expression expects three operands",
-                });
+                return Err(ConstantExprError::OperandCount {
+                    opcode: ConstantExprOpcode::InsertElement,
+                }
+                .into());
             };
             let Some((elem, _, _)) = module
                 .context()
                 .type_data(vector_ty.slot_trusting_same_module())
                 .as_vector()
             else {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid insertelement constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::InsertElement,
+                }
+                .into());
             };
             if !index_ty.is_integer()
                 || *vector_ty != result_ty
                 || Type::new(elem, module) != *value_ty
             {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid insertelement constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::InsertElement,
+                }
+                .into());
             }
         }
-        ConstantExprOpcode::ShuffleVector => {
+        ConstantExprShape::ShuffleVector => {
             let [lhs_ty, rhs_ty, mask_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "shufflevector constant expression expects three operands",
-                });
+                return Err(ConstantExprError::OperandCount {
+                    opcode: ConstantExprOpcode::ShuffleVector,
+                }
+                .into());
             };
             let Some((lhs_elem, lhs_lanes, lhs_scalable)) = module
                 .context()
                 .type_data(lhs_ty.slot_trusting_same_module())
                 .as_vector()
             else {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid shufflevector constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ShuffleVector,
+                }
+                .into());
             };
             let Some((rhs_elem, rhs_lanes, rhs_scalable)) = module
                 .context()
                 .type_data(rhs_ty.slot_trusting_same_module())
                 .as_vector()
             else {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid shufflevector constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ShuffleVector,
+                }
+                .into());
             };
             let Some((mask_elem, mask_lanes, mask_scalable)) = module
                 .context()
                 .type_data(mask_ty.slot_trusting_same_module())
                 .as_vector()
             else {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid shufflevector constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ShuffleVector,
+                }
+                .into());
             };
             let Some((result_elem, result_lanes, result_scalable)) = module
                 .context()
                 .type_data(result_ty.slot_trusting_same_module())
                 .as_vector()
             else {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid shufflevector constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ShuffleVector,
+                }
+                .into());
             };
             let mask_id = data.operands[2];
             if !data.mask.is_empty()
@@ -3159,24 +3058,27 @@ pub(super) fn validate_constant_expr_data(
                 || result_lanes != mask_lanes
                 || result_scalable != mask_scalable
             {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid shufflevector constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: ConstantExprOpcode::ShuffleVector,
+                }
+                .into());
             }
         }
-        ConstantExprOpcode::Add | ConstantExprOpcode::Sub | ConstantExprOpcode::Xor => {
+        ConstantExprShape::Binary(_) => {
             let [lhs_ty, rhs_ty] = operand_tys.as_slice() else {
-                return Err(IrError::InvalidOperation {
-                    message: "binary constant expression expects two operands",
-                });
+                return Err(ConstantExprError::OperandCount {
+                    opcode: data.opcode,
+                }
+                .into());
             };
             if lhs_ty != rhs_ty
                 || *lhs_ty != result_ty
                 || !is_int_or_int_vector(module, lhs_ty.slot_trusting_same_module())
             {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid binary constant expression",
-                });
+                return Err(ConstantExprError::InvalidOperands {
+                    opcode: data.opcode,
+                }
+                .into());
             }
         }
     }
@@ -3191,9 +3093,10 @@ pub(super) fn verify_constant_expr_data(
     if matches!(data.opcode, ConstantExprOpcode::PtrToAddr) {
         let result_ty = Type::<DynBrand, ReadOnly>::new(data.result_ty, module);
         let [src] = data.operands.as_ref() else {
-            return Err(IrError::InvalidOperation {
-                message: "ptrtoaddr constant expression expects one operand",
-            });
+            unreachable!(
+                "`validate_constant_expr_data` admitted this `ptrtoaddr` with exactly one \
+                 operand (invariant)"
+            );
         };
         let src_ty = Type::<DynBrand, ReadOnly>::new(module.context().value_data(*src).ty, module);
         let addr_bits = pointer_address_space(
@@ -3202,9 +3105,7 @@ pub(super) fn verify_constant_expr_data(
         )
         .map(|as_id| module.data_layout().index_size_in_bits(as_id));
         if addr_bits != scalar_int_bits(module, result_ty.slot_trusting_same_module()) {
-            return Err(IrError::InvalidOperation {
-                message: "PtrToAddr result must be address width",
-            });
+            return Err(ConstantExprError::PtrToAddrResultWidth.into());
         }
     }
     Ok(())
@@ -3220,21 +3121,18 @@ fn validate_gep_constant_expr(
         .source_ty
         .map(|id| Type::<DynBrand, ReadOnly>::new(id, module))
     else {
-        return Err(IrError::InvalidOperation {
-            message: "getelementptr constant expression missing source type",
-        });
+        return Err(GepConstantError::MissingSourceType.into());
     };
     let Some((base_ty, index_tys)) = operand_tys.split_first() else {
-        return Err(IrError::InvalidOperation {
-            message: "getelementptr constant expression expects a pointer base",
-        });
+        return Err(ConstantExprError::OperandCount {
+            opcode: ConstantExprOpcode::GetElementPtr,
+        }
+        .into());
     };
     // `ConstantExpr::isSupportedGetElementPtr` — the source element type may
     // not be or contain a scalable vector.
     if source_ty.is_scalable() {
-        return Err(IrError::InvalidOperation {
-            message: "invalid base element for constant getelementptr",
-        });
+        return Err(GepConstantError::ScalableSourceElement.into());
     }
     if !is_ptr_or_ptr_vector(module, base_ty.slot_trusting_same_module())
         || !is_ptr_or_ptr_vector(module, result_ty.slot_trusting_same_module())
@@ -3243,61 +3141,72 @@ fn validate_gep_constant_expr(
             .iter()
             .any(|ty| !is_int_or_int_vector(module, ty.slot_trusting_same_module()))
     {
-        return Err(IrError::InvalidOperation {
-            message: "invalid getelementptr constant expression",
-        });
+        return Err(GepConstantError::OperandTypes.into());
     }
     let Some(base_addr_space) = pointer_address_space(
         module,
         scalar_type_slot(module, base_ty.slot_trusting_same_module()),
     ) else {
-        return Err(IrError::InvalidOperation {
-            message: "invalid getelementptr constant expression",
-        });
+        unreachable!(
+            "the base was checked `is_ptr_or_ptr_vector` above, so its scalar is a pointer \
+             (invariant)"
+        );
     };
     if pointer_address_space(
         module,
         scalar_type_slot(module, result_ty.slot_trusting_same_module()),
     ) != Some(base_addr_space)
     {
-        return Err(IrError::InvalidOperation {
-            message: "invalid getelementptr constant expression",
-        });
+        return Err(GepConstantError::AddressSpaceMismatch.into());
     }
     if let ConstantExprFlags::Gep(flags) = &data.flags
         && let Some(in_range) = flags.in_range()
     {
         let index_bit_width = module.data_layout().index_size_in_bits(base_addr_space);
         if in_range.bit_width() != index_bit_width {
-            return Err(IrError::InvalidOperation {
-                message: "invalid getelementptr inrange bit width",
-            });
+            return Err(GepConstantError::InRangeBitWidth.into());
         }
     }
     let element_count = |ty: TypeSlot| module.context().type_data(ty).element_count();
-    let mut gep_width = element_count(base_ty.slot_trusting_same_module());
-    for index_ty in index_tys {
-        if let Some(index_shape) = element_count(index_ty.slot_trusting_same_module()) {
-            match gep_width {
-                Some(pointer_shape) if index_shape != pointer_shape => {
-                    return Err(IrError::InvalidOperation {
-                        message: "invalid getelementptr constant expression",
-                    });
-                }
-                _ => gep_width = Some(index_shape),
-            }
-        }
-    }
+    let gep_width = gep_lane_count(
+        element_count(base_ty.slot_trusting_same_module()),
+        index_tys
+            .iter()
+            .map(|index_ty| element_count(index_ty.slot_trusting_same_module())),
+    )?;
     if element_count(result_ty.slot_trusting_same_module()) != gep_width {
-        return Err(IrError::InvalidOperation {
-            message: "invalid getelementptr constant expression",
-        });
+        return Err(GepConstantError::VectorWidthMismatch.into());
     }
     validate_gep_indices(
         module,
         source_ty.slot_trusting_same_module(),
         &data.operands[1..],
     )
+}
+
+/// The lane count the vector operands of a `getelementptr` agree on — the
+/// base's, else the first vector index's — or `None` when every operand is a
+/// scalar. Refused when two vector operands' lane counts differ, the
+/// disagreement `ConstantExpr::getGetElementPtr`'s caller asserts against
+/// (`"getelementptr index type missmatch"`, `Constants.cpp`).
+///
+/// The constant-expression validator and the constant folder's result type
+/// both ask this, so the two cannot disagree on a GEP's shape.
+pub(crate) fn gep_lane_count(
+    base: Option<ElementCount>,
+    indices: impl IntoIterator<Item = Option<ElementCount>>,
+) -> Result<Option<ElementCount>, GepConstantError> {
+    let mut lanes = base;
+    for index in indices.into_iter().flatten() {
+        match lanes {
+            Some(current) if current != index => {
+                return Err(GepConstantError::VectorWidthMismatch);
+            }
+            Some(_) => {}
+            None => lanes = Some(index),
+        }
+    }
+    Ok(lanes)
 }
 
 fn scalar_int_bits(module: &ModuleCore, id: TypeSlot) -> Option<u32> {
@@ -3331,32 +3240,22 @@ fn validate_gep_indices(
             TypeData::FixedVector { elem, .. } => current = *elem,
             TypeData::Struct(s) => {
                 let Some(field_index) = const_index_u64(module, *index) else {
-                    return Err(IrError::InvalidOperation {
-                        message: "invalid getelementptr indices",
-                    });
+                    return Err(GepConstantError::InvalidIndices.into());
                 };
                 let Ok(field_index) = usize::try_from(field_index) else {
-                    return Err(IrError::InvalidOperation {
-                        message: "invalid getelementptr indices",
-                    });
+                    return Err(GepConstantError::InvalidIndices.into());
                 };
                 let body = s.body.borrow();
                 let Some(body) = body.as_ref() else {
-                    return Err(IrError::InvalidOperation {
-                        message: "invalid getelementptr indices",
-                    });
+                    return Err(GepConstantError::InvalidIndices.into());
                 };
                 let Some(field_ty) = body.elements.get(field_index).copied() else {
-                    return Err(IrError::InvalidOperation {
-                        message: "invalid getelementptr indices",
-                    });
+                    return Err(GepConstantError::InvalidIndices.into());
                 };
                 current = field_ty;
             }
             _ => {
-                return Err(IrError::InvalidOperation {
-                    message: "invalid getelementptr indices",
-                });
+                return Err(GepConstantError::InvalidIndices.into());
             }
         }
     }

@@ -34,8 +34,6 @@ use core::marker::PhantomData;
 use super::AttrIndex;
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
-use super::align::MaybeAlign;
-use super::ap_float::ApFloatSemantics;
 use super::argument::Argument;
 use super::attributes::{AttrKind, Attribute, AttributeStorage, AttributeStored, StrBoolAttrKind};
 use super::basic_block::{BasicBlock, BasicBlockData};
@@ -45,15 +43,16 @@ use super::calling_conv::CallingConv;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::comdat::ComdatRef;
 use super::constant::{Constant, IsConstant};
-use super::denormal_mode::DenormalMode;
 use super::derived_types::FunctionType;
 use super::derived_types::{FloatType, IntType};
-use super::error::{IrError, IrResult, ValueCategoryLabel};
+use super::error::{BlockError, IrError, IrResult, ValueCategoryLabel};
 use super::float_kind::FloatKind;
 use super::function_signature::{
     FunctionParamList, FunctionReturn, FunctionSignature, TypedFunctionValue,
 };
-use super::global_value::{DllStorageClass, Linkage, Visibility, is_implicit_dso_local};
+use super::global_value::{
+    DllStorageClass, GlobalValue, Linkage, Visibility, is_implicit_dso_local,
+};
 use super::int_width::IntWidth;
 use super::intrinsics::{IntrinsicDescriptor, IntrinsicFunctionData, IntrinsicId};
 use super::marker::{Dyn, ReturnMarker};
@@ -70,7 +69,12 @@ use super::value::{
 use super::value_id::ViewIn;
 use super::value_id::{FunctionId, TypedFunctionId};
 use super::value_symbol_table::ValueSymbolTable;
+pub(crate) mod address_taken;
+
 use crate::Branded;
+use crate::support::alignment::MaybeAlign;
+use crate::support::ap_float::ApFloatSemantics;
+use crate::support::floating_point_mode::DenormalMode;
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -102,7 +106,12 @@ pub(super) struct FunctionData {
     /// LLVM does not allow adding parameters in place afterwards, so
     /// this stays effectively immutable past the constructor.
     pub(super) args: RefCell<Box<[ValueSlot]>>,
-    pub(super) basic_blocks: RefCell<Vec<ValueSlot>>,
+    /// The block value ids in layout order. A [`KeyedList`], as upstream's
+    /// block list is an intrusive list: inserting next to a block, erasing
+    /// one and `splice`-ing one to the end are constant time.
+    ///
+    /// [`KeyedList`]: crate::keyed_list::KeyedList
+    pub(super) basic_blocks: RefCell<crate::keyed_list::KeyedList<ValueSlot>>,
     pub(super) attributes: RefCell<AttributeStorage>,
     pub(super) function_attr_groups: RefCell<Vec<u32>>,
     pub(super) metadata: RefCell<MetadataAttachmentSet<StoredBrand>>,
@@ -141,7 +150,7 @@ impl FunctionData {
             personality_fn: Cell::new(None),
             comdat: RefCell::new(None),
             args: RefCell::new(Box::new([])),
-            basic_blocks: RefCell::new(Vec::new()),
+            basic_blocks: RefCell::new(crate::keyed_list::KeyedList::new()),
             attributes: RefCell::new(AttributeStorage::new()),
             function_attr_groups: RefCell::new(Vec::new()),
             metadata: RefCell::new(MetadataAttachmentSet::new()),
@@ -154,6 +163,19 @@ impl FunctionData {
 // --------------------------------------------------------------------------
 // Public handle
 // --------------------------------------------------------------------------
+
+/// Where a new block goes in its function's block list: upstream's
+/// `InsertBefore` argument to `BasicBlock::Create`, with "after" spelled
+/// rather than computed as the next block (`this->getNextNode()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockPlacement {
+    /// Last, as `InsertBefore = nullptr` puts it.
+    End,
+    /// Immediately before the given block.
+    Before(ValueSlot),
+    /// Immediately after the given block.
+    After(ValueSlot),
+}
 
 /// Typed handle to a function value parametrised by its return shape.
 ///
@@ -487,6 +509,31 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     #[inline]
     pub fn is_dso_local(self) -> bool {
         self.data().dso_local.get()
+    }
+
+    /// Whether this function has a body whose semantics cannot be replaced
+    /// with a differently optimized definition. Mirrors
+    /// `GlobalValue::hasExactDefinition` and `mayBeDerefined`.
+    pub fn has_exact_definition(self) -> bool {
+        self.entry_block().is_some() && self.definition_is_exact()
+    }
+
+    /// `GlobalValue::isDefinitionExact`, which also classifies declarations.
+    pub(crate) fn definition_is_exact(self) -> bool {
+        match self.linkage() {
+            Linkage::WeakOdr | Linkage::LinkOnceOdr | Linkage::AvailableExternally => false,
+            Linkage::WeakAny
+            | Linkage::LinkOnceAny
+            | Linkage::Common
+            | Linkage::ExternalWeak
+            | Linkage::External
+            | Linkage::Appending
+            | Linkage::Internal
+            | Linkage::Private => {
+                !GlobalValue::Function(self.as_dyn()).is_interposable()
+                    && (self.entry_block().is_none() || !self.has_fn_attribute(AttrKind::NoBuiltin))
+            }
+        }
     }
 
     /// Mirrors `GlobalValue::isImplicitDSOLocal`: a local linkage, or a
@@ -846,10 +893,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     where
         C: CanMutate,
     {
-        let mut groups = self.data().function_attr_groups.borrow_mut();
-        if !groups.contains(&group) {
-            groups.push(group);
-        }
+        self.data().function_attr_groups.borrow_mut().push(group);
     }
     pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attributes: AttributeStorage)
     where
@@ -914,11 +958,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// question `CallBase::hasFnAttrOnCalledFunction` asks as
     /// `F->getAttributes().hasFnAttr(Kind)`.
     ///
-    /// Upstream's list is one `AttributeList`; llvmkit's is the attributes
-    /// stored on the function plus its `#N` attribute groups, which
-    /// `LLParser::validateEndOfModule`'s `ForwardRefAttrGroups` loop merges
-    /// into the list upstream and llvmkit keeps beside the function, resolved
-    /// on lookup (`docs/divergences.md` D9).
+    /// Parsed groups are merged into the list during `validateEndOfModule`.
+    /// Modules under construction can still carry pending group numbers.
     ///
     /// An intrinsic declaration needs no third source: the attributes
     /// `Intrinsic::getAttributes` gives it — which upstream's `Function`
@@ -1105,22 +1146,21 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         Name: Into<String>,
         C: CanMutate,
     {
-        let end = self.data().basic_blocks.borrow().len();
-        self.insert_basic_block_at_unchecked(end, name)
+        self.insert_basic_block_unchecked(BlockPlacement::End, name)
     }
 
-    /// Create a fresh basic block at `index` in this function's block list,
-    /// ahead of the block currently there (or at the end when `index` is the
-    /// list's length). Mirrors `BasicBlock::Create(Context, Name, Parent,
+    /// Create a fresh basic block at `placement` in this function's block
+    /// list. Mirrors `BasicBlock::Create(Context, Name, Parent,
     /// InsertBefore)`: [`append_basic_block_unchecked`](Self::append_basic_block_unchecked)
     /// is the `InsertBefore = nullptr` case.
     ///
     /// Crate-internal, with the same capability argument as
-    /// `append_basic_block_unchecked`. `index` must be at most the list's
-    /// length; the split routines compute it from the same list.
-    pub(crate) fn insert_basic_block_at_unchecked<Name>(
+    /// `append_basic_block_unchecked`. An anchor in `placement` must be one
+    /// of this function's blocks; the split routines pass the block they are
+    /// splitting, after checking it is.
+    pub(crate) fn insert_basic_block_unchecked<Name>(
         self,
-        index: usize,
+        placement: BlockPlacement,
         name: Name,
     ) -> BasicBlock<'ctx, R, Unterminated, B>
     where
@@ -1141,8 +1181,21 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             kind: ValueKindData::BasicBlock(BasicBlockData::new(Some(self.id))),
             use_list: core::cell::RefCell::new(UseList::new()),
         });
-        // `index` is at most the length: both callers read it off this list.
-        self.data().basic_blocks.borrow_mut().insert(index, bb_id);
+        {
+            let mut blocks = self.data().basic_blocks.borrow_mut();
+            let placed = match placement {
+                BlockPlacement::End => {
+                    blocks.push_back(bb_id);
+                    true
+                }
+                BlockPlacement::Before(anchor) => blocks.insert_before(anchor, bb_id),
+                BlockPlacement::After(anchor) => blocks.insert_after(anchor, bb_id),
+            };
+            // The split routines check the anchor is in this list first.
+            if !placed {
+                unreachable!("a block placement's anchor is one of the function's blocks");
+            }
+        }
         if !name.is_empty() {
             self.set_local_value_name(bb_id, Some(&name));
         }
@@ -1173,22 +1226,16 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             });
         };
         if *data.parent.borrow() != Some(self.id) {
-            return Err(IrError::InvalidOperation {
-                message: "block does not belong to function",
-            });
+            return Err(BlockError::BlockNotInFunction.into());
         }
         let mut blocks = self.data().basic_blocks.borrow_mut();
-        // Searched from the back: the parser defines a block it has just
-        // appended, which is already last, so the common move costs nothing.
-        // Upstream's splice is constant time wherever the block sits; this
-        // is proportional to the block's distance from the end.
-        let Some(pos) = blocks.iter().rposition(|id| *id == block_id) else {
-            return Err(IrError::InvalidOperation {
-                message: "block does not belong to function",
-            });
-        };
-        let id = blocks.remove(pos);
-        blocks.push(id);
+        // Constant time, as upstream's splice is, wherever the block sits.
+        // The parent was checked above, so a block missing here is a block
+        // list out of step with its parents.
+        if !blocks.contains(block_id) {
+            return Err(BlockError::ParentListMissingBlock.into());
+        }
+        blocks.push_back(block_id);
         Ok(())
     }
 
@@ -1231,14 +1278,14 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             .as_type()
             .slot_trusting_same_module();
         let block_module = self.module;
-        let ids: Vec<ValueSlot> = self.data().basic_blocks.borrow().clone();
+        let ids: Vec<ValueSlot> = self.data().basic_blocks.borrow().to_vec();
         ids.into_iter()
             .map(move |id| BasicBlock::from_parts(id, block_module, label_ty))
     }
 
     /// The entry block, at this function's capability.
     pub fn entry_block(self) -> Option<BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>> {
-        let id = *self.data().basic_blocks.borrow().first()?;
+        let id = self.data().basic_blocks.borrow().first()?;
         let module = self.module.module();
         Some(BasicBlock::from_parts(
             id,
@@ -1273,9 +1320,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             });
         };
         if *data.parent.borrow() != Some(self.id) {
-            return Err(IrError::InvalidOperation {
-                message: "block does not belong to function",
-            });
+            return Err(BlockError::BlockNotInFunction.into());
         }
         let block = BasicBlock::from_parts(
             block_id,
@@ -1283,9 +1328,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             value.ty().slot_trusting_same_module(),
         );
         if block.terminator().is_some_and(|inst| inst.is_terminator()) {
-            return Err(IrError::InvalidOperation {
-                message: "cannot create insertion handle for terminated block",
-            });
+            return Err(BlockError::InsertionIntoTerminatedBlock.into());
         }
         Ok(block)
     }
@@ -1505,7 +1548,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntoIterator
             .label_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let ids: Vec<ValueSlot> = self.data().basic_blocks.borrow().clone();
+        let ids: Vec<ValueSlot> = self.data().basic_blocks.borrow().to_vec();
         FunctionBasicBlocks {
             ids: ids.into_iter(),
             module: self.module,
