@@ -1,6 +1,6 @@
 //! Parse an LLVM IR `.ll` file from disk and print the round-tripped module.
 //!
-//! Companion to [`lex_file`](./lex_file.rs); the same single-I/O-round-trip
+//! Companion to [`lex_file`](../lex_file/main.rs); the same single-I/O-round-trip
 //! pattern (read into `Vec<u8>`, hand the slice to the parser) but exercising
 //! the full module-level grammar instead of stopping at the token stream.
 //!

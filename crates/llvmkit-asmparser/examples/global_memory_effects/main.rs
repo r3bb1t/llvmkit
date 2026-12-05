@@ -18,7 +18,7 @@ enum ExampleError {
 fn main() -> Result<(), ExampleError> {
     // The sample IR has a direct call to @increment and an indirect call
     // through %callback. Every name below comes from that input.
-    let module = parse_dynamic(include_str!("global_memory_effects.ll"))?.verify()?;
+    let module = parse_dynamic(include_str!("fixtures/global_memory_effects.ll"))?.verify()?;
     let update = module
         .function::<()>("update")?
         .expect("sample defines @update");

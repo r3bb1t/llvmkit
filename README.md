@@ -74,9 +74,12 @@ runtime module tag. See [the ownership and capability model](docs/type-safety-vs
 
 ### More examples
 
+Find each example in its own folder under the crate's `examples/` directory.
+Cargo examples use `main.rs`, and sample IR lives in the example's `fixtures/`.
+
 | Learn to | Run |
 |---|---|
-| Parse and print a file | `cargo +1.96.0 run -p llvmkit-asmparser --example parse_file -- crates/llvmkit-asmparser/examples/parser_demo.ll` |
+| Parse and print a file | `cargo +1.96.0 run -p llvmkit-asmparser --example parse_file -- crates/llvmkit-asmparser/examples/parse_file/fixtures/parser_demo.ll` |
 | Build calls with Rust-typed signatures and struct fields | `cargo +1.96.0 run -p llvmkit-ir --example derived_struct_function` |
 | Use typed local variables in SSA | `cargo +1.96.0 run -p llvmkit-ir --example factorial_auto_ssa` |
 | Build typed vectors and arrays | `cargo +1.96.0 run -p llvmkit-ir --example typed_vector_array` |

@@ -111,8 +111,8 @@ let lex   = Lexer::new(&bytes);
 
 End-to-end examples:
 
-- `cargo run --example lex_file   -- examples/demo.ll`
-- `cargo run --example parse_file -- examples/parser_demo.ll`
+- `cargo run --example lex_file -- examples/lex_file/fixtures/demo.ll`
+- `cargo run --example parse_file -- examples/parse_file/fixtures/parser_demo.ll`
 
 The parser example prints the round-tripped module via the AsmWriter on
 success and a `(line:col)` diagnostic with a caret underline on failure.

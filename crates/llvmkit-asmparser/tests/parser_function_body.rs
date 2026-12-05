@@ -52,7 +52,7 @@ fn parses_void_function_body() {
 }
 
 /// Mirrors `unittests/IR/IRBuilderTest.cpp::TEST_F(IRBuilderTest, ...)`'s
-/// add-then-return shape and the `factorial.rs` example's first block.
+/// add-then-return shape and the `factorial` example's first block.
 #[test]
 fn parses_int_add_and_ret() {
     let printed = parse_and_print(
@@ -80,7 +80,7 @@ fn parses_unreachable_terminator() {
 }
 
 /// Conditional branch with `icmp eq` predicate. Mirrors the entry-block
-/// arm of `crates/llvmkit-ir/examples/factorial.rs`.
+/// arm of `crates/llvmkit-ir/examples/factorial/main.rs`.
 #[test]
 fn parses_icmp_and_cond_br() {
     let printed = parse_and_print(
@@ -393,7 +393,7 @@ fn an_unreachable_block_prints_no_predecessors() {
 }
 
 /// Sub / mul arms of `parse_int_binop`. Mirrors the loop body of
-/// `crates/llvmkit-ir/examples/factorial.rs` (next_acc / next_i lines).
+/// `crates/llvmkit-ir/examples/factorial/main.rs` (next_acc / next_i lines).
 #[test]
 fn parses_sub_and_mul() {
     let printed = parse_and_print(

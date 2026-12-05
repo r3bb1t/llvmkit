@@ -38,7 +38,7 @@
 //! lifter discovers its blocks from the input it is decoding, holds the
 //! builder across `&mut self` calls, and cannot thread a type-changing
 //! value through a suspend/resume boundary without a take/put-back dance
-//! (see `examples/lifter_session.rs`, which the old shape could not
+//! (see `examples/lifter_session/main.rs`, which the old shape could not
 //! express at all).
 //!
 //! What is emphatically **not** softened: [`crate::IrBuilder`]'s own
@@ -90,7 +90,7 @@ use super::{FloatType, IntType, IrError, IrResult, PointerType};
 /// this instead, but it also gives `IrError: From<E>` a second solution
 /// (`E = Infallible`, alongside the reflexive `E = IrError`) everywhere
 /// a `?`-chain's error type is inferred purely from an outer
-/// `IrError: From<E>` constraint -- `examples/derived_struct_function.rs`'s
+/// `IrError: From<E>` constraint -- `examples/derived_struct_function/main.rs`'s
 /// module-building block hits exactly that ambiguity. Converting on
 /// the CONCRETE `Result<T, Infallible>` / `Result<T, IrError>` types
 /// instead of adding an impl to `IrError` itself means this cannot

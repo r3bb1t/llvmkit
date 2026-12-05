@@ -1,6 +1,6 @@
 //! The consumer proof for 0.0.4, locked.
 //!
-//! `examples/lifter_session.rs` and `examples/module_per_batch.rs` are the two
+//! `examples/lifter_session/main.rs` and `examples/module_per_batch/main.rs` are the two
 //! shapes the API before the 0.0.4 redesign could not express. This file pins what they actually
 //! produce, so "the shape compiles" can never quietly degrade into "the shape
 //! compiles and emits nonsense":
@@ -14,8 +14,8 @@
 //!
 //! ## Upstream provenance
 //!
-//! example: locks output of `examples/lifter_session.rs` and
-//! `examples/module_per_batch.rs`. llvmkit-specific — LLVM has no on-the-fly
+//! example: locks output of `examples/lifter_session/main.rs` and
+//! `examples/module_per_batch/main.rs`. llvmkit-specific — LLVM has no on-the-fly
 //! SSA layer and no ownership story to lock; the closest functional relatives
 //! are `llvm/lib/Transforms/Utils/SSAUpdater.cpp` (incremental phi placement)
 //! and `std::unique_ptr<Module>` handoff in `llvm/tools/lli`.
@@ -26,10 +26,10 @@
 //! `Module::dynamic` where they can — the brand registry is process-global and
 //! the harness runs tests in parallel.
 
-#[path = "../examples/lifter_session.rs"]
+#[path = "../examples/lifter_session/main.rs"]
 mod lifter_session_example;
 
-#[path = "../examples/module_per_batch.rs"]
+#[path = "../examples/module_per_batch/main.rs"]
 mod module_per_batch_example;
 
 use llvmkit_ir::{IrError, Module};
@@ -50,7 +50,7 @@ const EXPECTED: &str = "; ModuleID = 'lifted'\n\
     L100c:                                            ; preds = %L1008\n  %sum = add i32 %r0, %r1\n  %next_i = sub i32 %r1, 1\n  br label %L1008\n\
     }\n";
 
-/// example: locks `examples/lifter_session.rs` output byte-for-byte.
+/// example: locks `examples/lifter_session/main.rs` output byte-for-byte.
 #[test]
 fn lifter_session_example_emits_locked_ir() -> Result<(), IrError> {
     // Function-pointer coercion: marks `main` as used without running it.
@@ -119,7 +119,7 @@ fn a_lifter_session_survives_being_moved_between_steps() -> Result<(), IrError> 
     Ok(())
 }
 
-/// example: `examples/module_per_batch.rs` really does hand each module away
+/// example: `examples/module_per_batch/main.rs` really does hand each module away
 /// by value, and the named brand it runs under is re-claimable every round --
 /// which is only true because the consumer took ownership and dropped it.
 #[test]

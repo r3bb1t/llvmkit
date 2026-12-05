@@ -68,7 +68,7 @@ fn build() -> Result<String, IrError> {
 }
 ```
 
-See the [runnable struct example](../crates/llvmkit-ir/examples/derived_struct_function.rs).
+See the [runnable struct example](../crates/llvmkit-ir/examples/derived_struct_function/main.rs).
 
 ```sh
 cargo +1.96.0 run -p llvmkit-ir --example derived_struct_function
