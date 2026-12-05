@@ -1,6 +1,6 @@
 [package]
-name = "global_memory_effects"
-description = "Query global memory effects"
+name = "reset_replay"
+description = "Generate deterministic replay wrappers with global state reset"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-llvmkit-asmparser = { workspace = true }
-llvmkit-ir = { workspace = true }
+clap = { workspace = true }
+llvmkit = { path = "../..", default-features = false }
 thiserror = { workspace = true }
 
 [lints]

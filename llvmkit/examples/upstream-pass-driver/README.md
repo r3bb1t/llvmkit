@@ -8,6 +8,6 @@ From this directory, run:
 printf 'define void @f() { ret void }\n' | cargo +1.96.0 run --locked -- -S -passes=no-op-module
 ```
 
-The command reads IR from stdin and prints the verified result. The [transform crate README](../../README.md) shows how to run the original upstream FileCheck assertions against the adapter.
+The command reads IR from stdin and prints the verified result. The [transform crate README](../../../crates/llvmkit-transforms/README.md) shows how to run the original upstream FileCheck assertions against the adapter.
 
 [Example source](src/main.rs)

@@ -74,19 +74,19 @@ runtime module tag. See [the ownership and capability model](docs/type-safety-vs
 
 ### More examples
 
-Browse the example projects for [IR construction and passes](crates/llvmkit-ir/examples),
-[textual IR](crates/llvmkit-asmparser/examples), and
-[optimizer testing](crates/llvmkit-transforms/examples). Each project has a
-Cargo manifest and a README. Run the commands below from the workspace root.
+Browse [IR-only examples](crates/llvmkit-ir/examples) and examples combining
+parsing, IR construction, and passes under [the umbrella crate](llvmkit/examples).
+Each project has a Cargo manifest and a README. Run the commands below from
+the workspace root.
 
 | Learn to | Run |
 |---|---|
-| [Parse and print a file](crates/llvmkit-asmparser/examples/parse_file/README.md) | `cargo +1.96.0 run --locked -p parse_file -- crates/llvmkit-asmparser/examples/parse_file/fixtures/parser_demo.ll` |
+| [Parse and print a file](llvmkit/examples/parse_file/README.md) | `cargo +1.96.0 run --locked -p parse_file -- llvmkit/examples/parse_file/fixtures/parser_demo.ll` |
 | [Build calls with Rust-typed signatures and struct fields](crates/llvmkit-ir/examples/derived_struct_function/README.md) | `cargo +1.96.0 run --locked -p derived_struct_function` |
 | [Use typed local variables in SSA](crates/llvmkit-ir/examples/factorial_auto_ssa/README.md) | `cargo +1.96.0 run --locked -p factorial_auto_ssa` |
 | [Build typed vectors and arrays](crates/llvmkit-ir/examples/typed_vector_array/README.md) | `cargo +1.96.0 run --locked -p typed_vector_array` |
-| [Write a pass and query alias analysis](crates/llvmkit-ir/examples/authored_pass/README.md) | `cargo +1.96.0 run --locked -p authored_pass` |
-| [Query a function and its callees for global memory effects](crates/llvmkit-asmparser/examples/global_memory_effects/README.md) | `cargo +1.96.0 run --locked -p global_memory_effects` |
+| [Write a pass and query alias analysis](llvmkit/examples/authored_pass/README.md) | `cargo +1.96.0 run --locked -p authored_pass` |
+| [Query a function and its callees for global memory effects](llvmkit/examples/global_memory_effects/README.md) | `cargo +1.96.0 run --locked -p global_memory_effects` |
 | [Spill an invoke result or clone a loop](crates/llvmkit-ir/examples/checked-transforms/README.md) | `cargo +1.96.0 run --locked -p checked-transforms -- spill-invoke` or `cargo +1.96.0 run --locked -p checked-transforms -- clone-loop` |
 
 For the Rust struct schema API, see the [IrStruct guide](docs/ir-struct-derive.md).

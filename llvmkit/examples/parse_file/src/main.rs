@@ -7,7 +7,7 @@
 //! Usage:
 //!     cargo +1.96.0 run --locked -p parse_file -- path/to/file.ll
 //!
-//! On success: prints the parsed [`llvmkit_ir::Module`] via its `Display`
+//! On success: prints the parsed [`llvmkit::ir::Module`] via its `Display`
 //! impl (the AsmWriter), giving a textual round-trip of the module (a `^N`
 //! module summary index in the input is skipped, since `Parser::new` builds
 //! no `ModuleSummaryIndex`). On a lex/parse error, prints a
@@ -18,16 +18,21 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use llvmkit_asmparser::ll_parser::Parser;
-use llvmkit_asmparser::parse_error::ParseError;
-use llvmkit_ir::module_new;
-use llvmkit_support::SourceMap;
+use clap::Parser as _;
+use llvmkit::asmparser::ll_parser::Parser;
+use llvmkit::asmparser::parse_error::ParseError;
+use llvmkit::ir::module_new;
+use llvmkit::support::SourceMap;
+
+#[derive(clap::Parser)]
+#[command(about = "Parse and print an LLVM IR module")]
+struct Arguments {
+    /// Path to a textual LLVM IR file.
+    path: PathBuf,
+}
 
 fn main() -> ExitCode {
-    let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) else {
-        eprintln!("usage: parse_file <path/to/file.ll>");
-        return ExitCode::from(2);
-    };
+    let Arguments { path } = Arguments::parse();
 
     // Single I/O round-trip — the parser borrows from this slice for its
     // entire run.

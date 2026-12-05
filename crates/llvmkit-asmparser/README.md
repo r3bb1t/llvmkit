@@ -111,8 +111,8 @@ let lex   = Lexer::new(&bytes);
 
 Run these projects from the workspace root:
 
-- `cargo +1.96.0 run --locked -p lex_file -- crates/llvmkit-asmparser/examples/lex_file/fixtures/demo.ll`
-- `cargo +1.96.0 run --locked -p parse_file -- crates/llvmkit-asmparser/examples/parse_file/fixtures/parser_demo.ll`
+- `cargo +1.96.0 run --locked -p lex_file -- llvmkit/examples/lex_file/fixtures/demo.ll`
+- `cargo +1.96.0 run --locked -p parse_file -- llvmkit/examples/parse_file/fixtures/parser_demo.ll`
 
 The parser example prints the round-tripped module via the AsmWriter on
 success and a `(line:col)` diagnostic with a caret underline on failure.

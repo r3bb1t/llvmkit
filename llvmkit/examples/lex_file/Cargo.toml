@@ -8,8 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-llvmkit-asmparser = { workspace = true }
-llvmkit-support = { workspace = true }
+clap = { workspace = true }
+llvmkit = { path = "../..", default-features = false }
 
 [lints]
 workspace = true

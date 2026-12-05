@@ -1,8 +1,8 @@
 //! Report per-global effects of functions and their callees.
 //! Run with `cargo +1.96.0 run --locked -p global_memory_effects`.
 
-use llvmkit_asmparser::{ParseError, parse_dynamic};
-use llvmkit_ir::{
+use llvmkit::asmparser::{ParseError, parse_dynamic};
+use llvmkit::ir::{
     AAResults, Analyses, DynBrand, GlobalsModRefAnalysis, GlobalsModRefRead, IrError, IrResult,
     ModRefInfo, VerifiedRead, inspect_module, run_module_pass,
 };

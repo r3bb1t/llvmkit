@@ -8,8 +8,7 @@ use llvmkit_ir::{
     inspect_module, iterative_module, run_module_pass,
 };
 
-const EXAMPLE: &str =
-    include_str!("../examples/global_memory_effects/fixtures/global_memory_effects.ll");
+const EXAMPLE: &str = include_str!("fixtures/global_memory_effects.ll");
 
 /// Ports GlobalsModRef.OptNone from llvm/unittests/Analysis/GlobalsModRefTest.cpp.
 #[test]

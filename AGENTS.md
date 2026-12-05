@@ -272,6 +272,9 @@ derived cases can use the original fixture's stem as a subdirectory.
 
 Crate examples live in Cargo projects under `examples/<name>/`. Each has a
 manifest, a README with run instructions, and an entry point under `src/`.
+Examples using one llvmkit crate live under that crate's `examples/`.
+Examples combining multiple llvmkit crates use the public umbrella API
+and live under `llvmkit/examples/`.
 Tests live under `tests/` or beside the implementation. The
 [documentation index](docs/README.md) points to current guides and design
 records. Add source files when they implement behavior. Record future

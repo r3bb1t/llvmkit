@@ -2,12 +2,11 @@
 resolver = "3"
 members  = [
     "llvmkit",
+    "llvmkit/examples/*",
     "crates/llvmkit-support",
     "crates/llvmkit-asmparser",
     "crates/llvmkit-ir",
     "crates/llvmkit-ir/examples/*",
-    "crates/llvmkit-asmparser/examples/*",
-    "crates/llvmkit-transforms/examples/*",
     "crates/llvmkit-macros",
     "crates/llvmkit-tablegen",
     "crates/llvmkit-transforms",
@@ -26,6 +25,7 @@ keywords     = ["llvm", "ir", "lexer", "parser", "compiler"]
 categories   = ["compilers", "parser-implementations", "development-tools"]
 
 [workspace.dependencies]
+clap              = { version = "4.5", features = ["derive"] }
 llvmkit-support   = { version = "0.0.4", path = "crates/llvmkit-support" }
 llvmkit-asmparser = { version = "0.0.4", path = "crates/llvmkit-asmparser" }
 llvmkit-ir        = { version = "0.0.4", path = "crates/llvmkit-ir", default-features = false }

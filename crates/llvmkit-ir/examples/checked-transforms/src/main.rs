@@ -4,12 +4,24 @@ mod clone_loop;
 mod debug_info;
 mod spill_invoke;
 
-use std::env;
-use std::process::ExitCode;
-
+use clap::{Parser, ValueEnum};
 use llvmkit_ir::IrResult;
 
-const USAGE: &str = "Usage: checked-transforms <spill-invoke|clone-loop> [--before]";
+#[derive(Clone, Copy, ValueEnum)]
+enum Demo {
+    SpillInvoke,
+    CloneLoop,
+}
+
+#[derive(Parser)]
+#[command(about = "Build, transform, verify, and print sample LLVM IR")]
+struct Arguments {
+    #[arg(value_enum)]
+    demo: Demo,
+    /// Print the IR before applying the transformation.
+    #[arg(long)]
+    before: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output {
@@ -17,28 +29,17 @@ enum Output {
     After,
 }
 
-fn main() -> IrResult<ExitCode> {
-    let arguments: Vec<_> = env::args().skip(1).collect();
-    let (demo, output) = match arguments.as_slice() {
-        [help] if matches!(help.as_str(), "--help" | "-h") => {
-            println!("{USAGE}");
-            return Ok(ExitCode::SUCCESS);
-        }
-        [demo] => (demo.as_str(), Output::After),
-        [demo, flag] if flag == "--before" => (demo.as_str(), Output::Before),
-        _ => {
-            eprintln!("{USAGE}");
-            return Ok(ExitCode::FAILURE);
-        }
+fn main() -> IrResult<()> {
+    let arguments = Arguments::parse();
+    let output = if arguments.before {
+        Output::Before
+    } else {
+        Output::After
     };
-    let module = match demo {
-        "spill-invoke" => spill_invoke::run(output)?,
-        "clone-loop" => clone_loop::run(output)?,
-        _ => {
-            eprintln!("{USAGE}");
-            return Ok(ExitCode::FAILURE);
-        }
+    let module = match arguments.demo {
+        Demo::SpillInvoke => spill_invoke::run(output)?,
+        Demo::CloneLoop => clone_loop::run(output)?,
     };
     print!("{module}");
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }

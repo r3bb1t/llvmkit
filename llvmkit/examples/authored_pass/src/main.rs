@@ -34,12 +34,12 @@
 //! }
 //! ```
 
-use llvmkit_ir::{
+use llvmkit::ir::{
     AAResults, Analyses, Dominators, FunctionView, IrBuilder, IrResult, Linkage, ModuleBrand,
     ModuleEditor, ModuleView, function_pipeline, inspect_function, inspect_then_rewrite,
     module_new, run_module_pass, verify_memory_ssa,
 };
-use llvmkit_transforms::eliminate_redundant_loads;
+use llvmkit::transforms::eliminate_redundant_loads;
 
 // The pass runner supplies both analyses for the current verified function.
 fn report_memory<'read, B: ModuleBrand>(
