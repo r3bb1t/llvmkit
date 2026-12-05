@@ -3,6 +3,30 @@ use std::process::Command;
 
 use llvmkit::asmparser::parse_dynamic;
 
+/// No upstream equivalent to this report. Direct edges follow
+/// `CallGraph::populateCallGraphNode` in `llvm/lib/Analysis/CallGraph.cpp`.
+#[test]
+fn report_distinguishes_global_accesses_from_opaque_calls() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/access_report.ll");
+    let output = Command::new(env!("CARGO_BIN_EXE_reset_replay"))
+        .args(["--report-only", "--entry", "receive"])
+        .arg(fixture)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty());
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("Entry @receive"));
+    assert!(report.contains("@receive block 0, instruction 0: unresolved memory address"));
+    assert!(report.contains("@receive block 0, instruction 1: calls @update"));
+    assert!(report.contains("@receive block 0, instruction 2: opaque call to @external"));
+    assert!(report.contains("@receive block 0, instruction 3: unresolved call"));
+    assert!(report.contains("@update block 0, instruction 0: calls @store_total"));
+    assert!(report.contains("@store_total block 0, instruction 0: write @total"));
+    assert!(!report.contains("@irrelevant"));
+    assert!(report.contains("Race status: unassessed"));
+}
+
 /// No upstream equivalent to wrapper generation. The memory summary used by
 /// the example follows `GlobalsAAResult::AnalyzeCallGraph` in
 /// `llvm/lib/Analysis/GlobalsModRef.cpp`.

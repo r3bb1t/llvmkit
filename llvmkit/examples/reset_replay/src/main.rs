@@ -1,3 +1,5 @@
+mod access_report;
+
 use std::io::{self, Write};
 use std::path::PathBuf;
 
@@ -23,8 +25,10 @@ enum Wrapper {
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("input must define an ordinary C-ABI i32 @step(i32)")]
-    Entry,
+    #[error("input must define @{0}")]
+    MissingDefinition(String),
+    #[error("wrapper mode requires an ordinary C-ABI i32 @{0}(i32)")]
+    EntrySignature(String),
     #[error("input already defines or declares @reset_replay")]
     WrapperName,
     #[error(transparent)]
@@ -38,8 +42,14 @@ enum Error {
 #[derive(Parser)]
 #[command(about = "Generate a wrapper that restores selected LLVM IR globals")]
 struct Arguments {
-    #[arg(long, value_enum)]
-    wrapper: Wrapper,
+    #[arg(long, value_enum, required_unless_present = "report_only")]
+    wrapper: Option<Wrapper>,
+    /// Print reachable call and access evidence without rewriting the module.
+    #[arg(long, conflicts_with = "wrapper")]
+    report_only: bool,
+    /// Name of the function where input enters the module.
+    #[arg(long, default_value = ENTRY)]
+    entry: String,
     /// Path to a self-contained textual LLVM IR module.
     input: PathBuf,
 }
@@ -169,6 +179,14 @@ fn emit<Params: FunctionParamList>(
 fn run() -> Result<(), Error> {
     let arguments = Arguments::parse();
     let module = parse_dynamic(std::fs::read(arguments.input)?)?.verify()?;
+    let root = module
+        .function_dyn(&arguments.entry)
+        .filter(|&id| module.view(id).entry_block().is_some())
+        .ok_or_else(|| Error::MissingDefinition(arguments.entry.clone()))?;
+    let Some(wrapper) = arguments.wrapper else {
+        access_report::write(module.verified_read(), root, &mut io::stdout().lock())?;
+        return Ok(());
+    };
     if module.function_dyn(WRAPPER).is_some()
         || module.global(WRAPPER).is_some()
         || module.alias(WRAPPER).is_some()
@@ -176,13 +194,15 @@ fn run() -> Result<(), Error> {
     {
         return Err(Error::WrapperName);
     }
-    let function = module.function::<i32>(ENTRY)?.ok_or(Error::Entry)?;
+    let function = module
+        .function::<i32>(&arguments.entry)?
+        .ok_or_else(|| Error::EntrySignature(arguments.entry.clone()))?;
     let function = module.view(function);
     if function.entry_block().is_none()
         || function.calling_conv() != CallingConv::C
         || function.address_space() != AddressSpace::DEFAULT
     {
-        return Err(Error::Entry);
+        return Err(Error::EntrySignature(arguments.entry));
     }
     let entry = function.with_typed_params::<(i32,)>()?;
     let (module, decisions) = analyze(module, entry)?;
@@ -197,7 +217,7 @@ fn run() -> Result<(), Error> {
         })
         .collect();
     let mut module = module.unverify();
-    match arguments.wrapper {
+    match wrapper {
         Wrapper::Replay => {
             let wrapper =
                 module.add_typed_function::<i32, (i32,), _>(WRAPPER, Linkage::External)?;

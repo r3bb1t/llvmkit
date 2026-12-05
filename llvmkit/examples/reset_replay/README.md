@@ -41,3 +41,25 @@ self-contained source with
 and pass `source.ll` in place of the fixture. The disabled `optnone`
 attribute lets the example obtain body summaries at `-O0`.
 Clang handles compilation and linking.
+
+## Trace memory accesses from an input entry
+
+```sh
+cargo +1.96.0 run --locked -- --report-only --entry receive fixtures/access_report.ll
+```
+
+The report walks exact, direct definitions reachable from the selected
+function. It prints call edges and memory operations with zero-based block
+and instruction positions. A named global means the IR gives the access a
+recognizable base object. An indirect call, a declaration, or an access
+whose base pointer cannot be identified stays visible as unresolved or
+opaque. Each function is visited once, so recursion does not repeat rows.
+
+The traversal starts at the function you name. It follows control flow
+and calls, with branch decisions treated as possible. It does not track
+which instructions depend on individual input bytes. Callback graph edges
+without a call-site location appear as evidence gaps. Race status is
+unassessed. A POSIX race analysis needs worker lifetimes from
+`pthread_create` and `pthread_join`, mutex identity and lock ordering,
+and evidence that conflicting accesses can reach the same byte range
+without a happens-before ordering.
