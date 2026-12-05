@@ -195,9 +195,8 @@ distinguishes an unknown summary from a proven lack of effects.
 cargo +1.96.0 run --locked -p global_memory_effects
 ```
 
-The [global reset replay example](../llvmkit/examples/reset_replay/README.md)
-uses those summaries to report which globals it can reset and adds a
-wrapper to a standalone textual IR module.
+The [POSIX race scanner example](../llvmkit/examples/posix_race_scan/README.md)
+uses verified IR views to compare accesses made by POSIX worker functions.
 
 ## Run a pipeline
 
