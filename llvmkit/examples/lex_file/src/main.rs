@@ -13,14 +13,19 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use llvmkit_asmparser::ll_lexer::{LexError, Lexer};
-use llvmkit_support::SourceMap;
+use clap::Parser as _;
+use llvmkit::asmparser::ll_lexer::{LexError, Lexer};
+use llvmkit::support::SourceMap;
+
+#[derive(clap::Parser)]
+#[command(about = "Print tokens and source locations from LLVM IR")]
+struct Arguments {
+    /// Path to a textual LLVM IR file.
+    path: PathBuf,
+}
 
 fn main() -> ExitCode {
-    let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) else {
-        eprintln!("usage: lex_file <path/to/file.ll>");
-        return ExitCode::from(2);
-    };
+    let Arguments { path } = Arguments::parse();
 
     // Single I/O round-trip — every later operation works on the borrowed slice.
     let bytes = match std::fs::read(&path) {
@@ -46,7 +51,7 @@ fn main() -> ExitCode {
                     s_end = spanned.span.end,
                     tok = spanned.value,
                 );
-                if matches!(spanned.value, llvmkit_asmparser::ll_token::Token::Eof) {
+                if matches!(spanned.value, llvmkit::asmparser::ll_token::Token::Eof) {
                     break;
                 }
                 count += 1;

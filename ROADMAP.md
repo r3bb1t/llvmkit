@@ -697,7 +697,7 @@ Give LLVM-compatible analyses and transforms a shared, conservative account of w
 - **Global memory effects.** `GlobalsModRefRead` uses the eager call graph and
   propagates effects on tracked globals through recursive components. It
   reports a missing summary separately from a proven lack of effects. The
-  [example IR and typed handler](crates/llvmkit-asmparser/examples/global_memory_effects/src/main.rs)
+  [example IR and typed handler](llvmkit/examples/global_memory_effects/src/main.rs)
   show how to read a function summary and query a call against a memory
   location, accounting for the call's arguments. A typed module handler can
   lend its GlobalsModRef result to a function's `AAResults` query.

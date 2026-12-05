@@ -17,12 +17,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use llvmkit_ir::{
+use llvmkit::ir::{
     Analyses, DominatorTreeAnalysis, Dominators, FunctionView, IntPredicate, IntValue, IrBuilder,
     IrError, LayoutToken, Linkage, Module, ModuleBrand, ModuleView, inspect_function,
     inspect_module, module_new, run_function_pass, run_module_pass,
 };
-use llvmkit_transforms::{InstSimplifyPass, dce};
+use llvmkit::transforms::{InstSimplifyPass, dce};
 
 fn report_function<B: ModuleBrand>(
     function: FunctionView<'_, B>,

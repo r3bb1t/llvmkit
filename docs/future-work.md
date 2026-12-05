@@ -3008,7 +3008,7 @@ you do the work. Build `parse_file` with
 `cargo +1.96.0 build --release -p parse_file` and run the binary over each
 `error=` row's fixture. Take the first stderr line, strip the `<path>:<line>:<col>: `
 prefix (which yields exactly the harness's `rendered`, since
-`crates/llvmkit-asmparser/examples/parse_file/src/main.rs` prints
+`llvmkit/examples/parse_file/src/main.rs` prints
 `eprintln!("{path}:{at}: {err}")`, `at` being a `LineCol` that displays as
 `line:column`, and the harness compares `format!("{error}")`), and bucket
 against the pin.

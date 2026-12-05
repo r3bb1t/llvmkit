@@ -37,7 +37,7 @@
 //! capability rungs, the three run modes, and mutating passes — is in the
 //! [`pass_manager`] module docs**; the `#[function_pass]` / `#[module_pass]`
 //! sugar is documented on [`macro@function_pass`]. Runnable end-to-end demos are
-//! in the crate's `examples/` (`pass_manager_demo`, `authored_pass`).
+//! in the umbrella crate's `llvmkit/examples/` (`pass_manager_demo`, `authored_pass`).
 //!
 //! # Where to look
 //!

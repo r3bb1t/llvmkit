@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+use clap::{Parser, ValueEnum};
 use llvmkit::asmparser::{ParseError, parse_dynamic};
 use llvmkit::ir::{
     AddressSpace, Align, Analyses, CallingConv, ConstantIntValue, DynBrand, FunctionParamList,
@@ -12,16 +13,16 @@ use llvmkit::ir::{
 const ENTRY: &str = "step";
 const WRAPPER: &str = "reset_replay";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, ValueEnum)]
 enum Wrapper {
+    /// Return the target's result.
     Replay,
+    /// Return one when the target's result differs from the expected value.
     Check,
 }
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: reset_replay --wrapper replay|check INPUT.ll")]
-    Usage,
     #[error("input must define an ordinary C-ABI i32 @step(i32)")]
     Entry,
     #[error("input already defines or declares @reset_replay")]
@@ -34,31 +35,13 @@ enum Error {
     Ir(#[from] IrError),
 }
 
+#[derive(Parser)]
+#[command(about = "Generate a wrapper that restores selected LLVM IR globals")]
 struct Arguments {
+    #[arg(long, value_enum)]
     wrapper: Wrapper,
+    /// Path to a self-contained textual LLVM IR module.
     input: PathBuf,
-}
-
-impl Arguments {
-    fn parse() -> Result<Self, Error> {
-        let mut arguments = std::env::args_os().skip(1);
-        if arguments
-            .next()
-            .is_none_or(|argument| argument != "--wrapper")
-        {
-            return Err(Error::Usage);
-        }
-        let wrapper = match arguments.next().as_deref().and_then(|mode| mode.to_str()) {
-            Some("replay") => Wrapper::Replay,
-            Some("check") => Wrapper::Check,
-            _ => return Err(Error::Usage),
-        };
-        let input = arguments.next().map(PathBuf::from).ok_or(Error::Usage)?;
-        if arguments.next().is_some() {
-            return Err(Error::Usage);
-        }
-        Ok(Self { wrapper, input })
-    }
 }
 
 enum Decision {
@@ -184,7 +167,7 @@ fn emit<Params: FunctionParamList>(
 }
 
 fn run() -> Result<(), Error> {
-    let arguments = Arguments::parse()?;
+    let arguments = Arguments::parse();
     let module = parse_dynamic(std::fs::read(arguments.input)?)?.verify()?;
     if module.function_dyn(WRAPPER).is_some()
         || module.global(WRAPPER).is_some()
