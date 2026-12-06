@@ -4381,25 +4381,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     where
         R: ReturnMarker,
     {
-        // `Module::getFunction` is `dyn_cast_or_null<Function>`: a name
-        // another kind of global value holds is no function.
-        let Some(id) = self
-            .core()
-            .named_value_of_kind(name, |kind| matches!(kind, ValueKindData::Function(_)))
-        else {
-            return Ok(None);
-        };
-        let return_type =
-            FunctionValue::<'_, Dyn, B, ReadOnly>::from_parts_unchecked(id, self.module_ref())
-                .return_type();
-        if !crate::function::signature_matches_marker::<R>(return_type.data()) {
-            return Err(IrError::ReturnTypeMismatch {
-                expected: crate::marker::marker_kind_label::<R>()
-                    .unwrap_or_else(|| unreachable!("Dyn marker matches every signature")),
-                got: return_type.kind_label(),
-            });
-        }
-        Ok(Some(FunctionId::<R, B>::from_raw(self.core().id, id)))
+        self.function_dyn(name)
+            .map(|id| {
+                self.as_view()
+                    .view(id)
+                    .with_return_marker::<R>()
+                    .map(|function| function.id())
+            })
+            .transpose()
     }
 
     /// Verify the module's structural invariants without consuming it.

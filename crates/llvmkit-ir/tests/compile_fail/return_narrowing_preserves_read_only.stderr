@@ -1,0 +1,10 @@
+error[E0308]: mismatched types
+ --> tests/compile_fail/return_narrowing_preserves_read_only.rs:9:5
+  |
+8 | ) -> IrResult<FunctionValue<'_, i32, B, Mutable>> {
+  |      -------------------------------------------- expected `Result<FunctionValue<'_, i32, B>, IrError>` because of return type
+9 |     function.with_return_marker::<i32>()
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Result<FunctionValue<'_, i32, B>, ...>`, found `Result<..., ...>`
+  |
+  = note: expected enum `Result<FunctionValue<'_, i32, B, Mutable>, IrError>`
+             found enum `Result<FunctionValue<'_, i32, B, llvmkit_ir::ReadOnly>, IrError>`

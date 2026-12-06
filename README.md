@@ -87,6 +87,7 @@ the workspace root.
 | [Build typed vectors and arrays](crates/llvmkit-ir/examples/typed_vector_array/README.md) | `cargo +1.96.0 run --locked -p typed_vector_array` |
 | [Write a pass and query alias analysis](llvmkit/examples/authored_pass/README.md) | `cargo +1.96.0 run --locked -p authored_pass` |
 | [Query a function and its callees for global memory effects](llvmkit/examples/global_memory_effects/README.md) | `cargo +1.96.0 run --locked -p global_memory_effects` |
+| [Scan for possible POSIX worker races](llvmkit/examples/posix_race_scan/README.md) | `cargo +1.96.0 run --locked -p posix_race_scan -- llvmkit/examples/posix_race_scan/fixtures/workers.ll` |
 | [Spill an invoke result or clone a loop](crates/llvmkit-ir/examples/checked-transforms/README.md) | `cargo +1.96.0 run --locked -p checked-transforms -- spill-invoke` or `cargo +1.96.0 run --locked -p checked-transforms -- clone-loop` |
 
 For the Rust struct schema API, see the [IrStruct guide](docs/ir-struct-derive.md).

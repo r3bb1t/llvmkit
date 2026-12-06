@@ -1,6 +1,6 @@
 [package]
-name = "reset_replay"
-description = "Generate deterministic replay wrappers with global state reset"
+name = "posix_race_scan"
+description = "Find possible POSIX data races in textual LLVM IR"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

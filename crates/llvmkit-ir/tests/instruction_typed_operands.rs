@@ -56,7 +56,9 @@ fn direct_call_callee_is_direct() -> Result<(), IrError> {
         Callee::Direct(function) => {
             assert_eq!(function.as_erased(), b.view(callee).as_erased())
         }
-        Callee::Indirect(_) => panic!("expected a direct call to classify as Direct"),
+        Callee::SignatureMismatch(_) | Callee::Indirect(_) => {
+            panic!("expected a direct call to classify as Direct")
+        }
     }
     Ok(())
 }
@@ -164,7 +166,9 @@ fn indirect_call_callee_is_indirect() -> Result<(), IrError> {
 
     match b.view(call).classify_callee() {
         Callee::Indirect(pointer) => assert_eq!(pointer.as_erased(), fp.as_erased()),
-        Callee::Direct(_) => panic!("expected an indirect call to classify as Indirect"),
+        Callee::SignatureMismatch(_) | Callee::Direct(_) => {
+            panic!("expected an indirect call to classify as Indirect")
+        }
     }
     Ok(())
 }

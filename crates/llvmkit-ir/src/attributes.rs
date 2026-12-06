@@ -459,6 +459,20 @@ pub struct AttributePositions {
     pub return_value: bool,
 }
 
+/// Kinds copied by `getParameterABIAttributes` in LLVM's Verifier.cpp, in upstream order.
+pub(super) const PARAMETER_ABI_ATTR_KINDS: [AttrKind; 10] = [
+    AttrKind::StructRet,
+    AttrKind::ByVal,
+    AttrKind::InAlloca,
+    AttrKind::InReg,
+    AttrKind::StackAlignment,
+    AttrKind::SwiftSelf,
+    AttrKind::SwiftAsync,
+    AttrKind::SwiftError,
+    AttrKind::Preallocated,
+    AttrKind::ByRef,
+];
+
 impl AttrKind {
     /// The positions `Attributes.td` declares for this attribute.
     ///
@@ -1802,6 +1816,19 @@ pub struct AttributeStorage {
 impl AttributeStorage {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn has_passing_attributes(&self) -> bool {
+        self.entries.iter().any(|(index, attributes)| {
+            *index != AttrIndex::Function
+                && attributes
+                    .iter()
+                    .filter_map(AttributeStored::kind)
+                    .any(|kind| {
+                        PARAMETER_ABI_ATTR_KINDS.contains(&kind)
+                            || matches!(kind, AttrKind::Sext | AttrKind::Zext | AttrKind::NoExt)
+                    })
+        })
     }
 
     /// Insert `attr` at `index`, **replacing** any attribute already stored

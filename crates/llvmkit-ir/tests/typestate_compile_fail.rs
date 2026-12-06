@@ -346,6 +346,7 @@ fn typestate_compile_fail() {
     // A `ReadOnly` route never reaches a mutator, not even through a function:
     // a verified call's callee, its entry block and an instruction there must
     // not come back `Mutable`.
+    t.compile_fail("tests/compile_fail/return_narrowing_preserves_read_only.rs");
     t.compile_fail("tests/compile_fail/verified_call_callee_is_not_a_mutable_route.rs");
     // The same through an argument: `Argument::parent_function` keeps the
     // argument's capability, so an operand that is an argument does not lead

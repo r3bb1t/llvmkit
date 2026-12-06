@@ -241,3 +241,45 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
     run_module_pass(pass, module, &mut analyses)?.verify()?;
     Ok(())
 }
+
+/// llvmkit-specific typed classification of the outcomes of
+/// `CallBase::getCalledFunction` in `llvm/include/llvm/IR/InstrTypes.h`.
+/// The forward reference uses the parser representation exercised by the
+/// late-declaration tests in `tests/speculation.rs`.
+#[test]
+fn discovered_call_targets_preserve_identity_signature_and_capability() -> IrResult<()> {
+    use llvmkit_ir::{Callee, FunctionValue, InstructionKind, ReadOnly};
+    let module = verified(
+        "
+        define void @caller(i32 %x) {
+            %exact = call i32 @target(i32 %x)
+            %different = call i64 @target(i32 %x)
+            ret void
+        }
+        declare i32 @target(i32)
+    ",
+    )?;
+    let target = function(&module, "target");
+    let caller = module.view(function(&module, "caller"));
+    let calls: Vec<_> = caller
+        .entry_block()
+        .unwrap()
+        .instructions()
+        .filter_map(|instruction| match instruction.kind() {
+            Some(InstructionKind::Call(call)) => Some(call.classify_callee()),
+            _ => None,
+        })
+        .collect();
+    let [Callee::Direct(exact), Callee::SignatureMismatch(different)] = &calls[..] else {
+        panic!("expected an exact call and a call through a different signature");
+    };
+    assert_eq!(exact.id(), target);
+    assert_eq!(different.id(), target);
+    let narrowed: FunctionValue<'_, i32, _, ReadOnly> = exact.with_return_marker()?;
+    assert_eq!(narrowed.id().as_dyn(), target);
+    assert!(matches!(
+        exact.with_return_marker::<i64>(),
+        Err(llvmkit_ir::IrError::ReturnTypeMismatch { .. })
+    ));
+    Ok(())
+}
