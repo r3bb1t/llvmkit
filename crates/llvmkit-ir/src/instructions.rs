@@ -41,7 +41,7 @@ use crate::support::atomic_ordering::AtomicOrdering;
 // Only the crate-internal raw-phi authoring surface lifts through these, and
 // that surface is `#[cfg(test)]` — block arguments are the public way to
 // author a phi. See `docs/design/phi-type-guarantees-design.md`, slice 7.
-use super::attributes::AttrKind;
+use super::attributes::{AttrKind, AttributeStorage};
 #[cfg(test)]
 use super::float_kind::IntoFloatValue;
 use super::float_kind::{Bfloat, FloatDyn, Fp128, Half, PpcFp128, X86Fp80};
@@ -51,7 +51,6 @@ use super::function_signature::{FunctionReturn, token::ValidatedCallResult};
 use super::gep_no_wrap_flags::GepNoWrapFlags;
 use super::instr_types::ShuffleMaskElem;
 use super::instr_types::TailCallKind;
-use super::instr_types::call_site_has_function_attribute;
 use super::instr_types::{
     AllocaInstData, AtomicCmpXchgInstData, AtomicRmwInstData, CallBrInstData, CallInstData,
     CatchPadInstData, CatchReturnInstData, CatchSwitchInstData, CleanupPadInstData,
@@ -68,6 +67,7 @@ use super::instr_types::{
 use super::instr_types::{
     CallAttributeData, CallSiteParts, OperandBundleDef, OperandBundleTag, OperandBundleUse,
 };
+use super::instr_types::{call_site_has_function_attribute, called_function};
 use super::instruction::state::Detached as InstructionDetached;
 use super::instruction::{
     Instruction, InstructionKindData, InstructionView, copy_debug_location,
@@ -788,12 +788,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
     }
 }
 
-/// The called operand of a call, split into the direct/indirect cases.
+/// The called operand classified against the call-site signature.
 /// Returned by [`CallInst::classify_callee`], at the call's capability.
 #[derive(Branded)]
 pub enum Callee<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     /// A direct call to a known function global.
     Direct(FunctionValue<'ctx, Dyn, B, C>),
+    /// The operand names a function with a different signature from the call.
+    SignatureMismatch(FunctionValue<'ctx, Dyn, B, C>),
     /// An indirect call through a function pointer.
     Indirect(PointerValue<'ctx, crate::SpaceDyn, B, C>),
 }
@@ -963,6 +965,18 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
             kind,
         )
     }
+    /// Whether the call site specifies a return or argument passing convention.
+    /// Uses the same attribute kinds as [`FunctionValue::has_passing_attributes`].
+    /// The callee declaration can carry additional attributes.
+    pub fn has_passing_attributes(self) -> bool {
+        let attributes = self.module.call_attributes(self.payload().attrs.get());
+        attributes.return_attrs().has_passing_attributes()
+            || attributes
+                .arg_attrs()
+                .iter()
+                .any(AttributeStorage::has_passing_attributes)
+    }
+
     /// The call's operand bundles, in order, at the call's capability.
     /// Mirrors reading `CallBase::getOperandBundleAt(0 .. getNumOperandBundles())`.
     pub fn operand_bundles(
@@ -997,17 +1011,20 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx, R, B, C> {
-    /// Split the callee into a direct call to a known [`FunctionValue`] or
-    /// an indirect call through a [`PointerValue`]. Mirrors the common
-    /// `CallBase::getCalledFunction()` "is this direct?" question, but the
-    /// answer is a typed enum instead of a nullable pointer. Both cases keep
-    /// this call's capability, so a `ReadOnly` call's callee is `ReadOnly`
-    /// and no setter is reachable through it.
+    /// Resolve the called operand at this call's capability. [`Callee::Direct`]
+    /// follows LLVM's `CallBase::getCalledFunction`. A named function with a
+    /// different signature remains available for diagnostics.
     pub fn classify_callee(self) -> Callee<'ctx, B, C> {
-        let callee = self.callee();
-        match FunctionValue::try_from(callee) {
-            Ok(function) => Callee::Direct(function),
-            Err(_) => Callee::Indirect(PointerValue::from_value_unchecked(callee)),
+        let payload = self.payload();
+        match called_function(self.module, payload.callee.get(), payload.fn_ty) {
+            Some(function) => Callee::Direct(function),
+            None => {
+                let operand = self.callee();
+                match FunctionValue::try_from(operand.resolve_global_reference()) {
+                    Ok(function) => Callee::SignatureMismatch(function),
+                    Err(_) => Callee::Indirect(PointerValue::from_value_unchecked(operand)),
+                }
+            }
         }
     }
 }

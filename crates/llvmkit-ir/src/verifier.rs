@@ -69,7 +69,9 @@ use crate::analysis::value_tracking::pointer_analysis::{
     global_value_or_self, strip_in_bounds_offsets, strip_pointer_casts,
     strip_pointer_casts_and_aliases,
 };
-use crate::attributes::{AttrIndex, AttrKind, AttributeStorage, AttributeStored};
+use crate::attributes::{
+    AttrIndex, AttrKind, AttributeStorage, AttributeStored, PARAMETER_ABI_ATTR_KINDS,
+};
 use crate::basic_block::BasicBlock;
 use crate::block_params::BlockParamsDyn;
 use crate::block_state::Unterminated;
@@ -7015,31 +7017,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
     }
 }
 
-// --------------------------------------------------------------------------
-// Predecessor map
-// --------------------------------------------------------------------------
-
-/// CFG predecessor map for one function. Mirrors LLVM's `pred_iterator`
-/// exposed via `BasicBlock::pred_begin`.
-///
-/// Read straight off [`crate::cfg::FunctionCfg`] rather than re-derived by
-/// transposing its edge list: the edge list is in block order and
-/// `pred_iterator` is a use-list view, and re-deriving here is what let the
-/// two disagree unnoticed.
-/// The ten kinds `getParameterABIAttributes` copies, in its own order.
-const PARAMETER_ABI_ATTR_KINDS: [AttrKind; 10] = [
-    AttrKind::StructRet,
-    AttrKind::ByVal,
-    AttrKind::InAlloca,
-    AttrKind::InReg,
-    AttrKind::StackAlignment,
-    AttrKind::SwiftSelf,
-    AttrKind::SwiftAsync,
-    AttrKind::SwiftError,
-    AttrKind::Preallocated,
-    AttrKind::ByRef,
-];
-
 /// Mirrors the file-local `getParameterABIAttributes` in
 /// `lib/IR/Verifier.cpp`, reading the attributes recorded at `index`.
 ///
@@ -7097,6 +7074,8 @@ fn parameter_abi_attributes_of_call_site(
     }
 }
 
+/// Read CFG predecessors from [`crate::cfg::FunctionCfg`]. LLVM's
+/// `pred_iterator` visits uses in use-list order.
 fn build_predecessors<B: ModuleBrand>(
     f: FunctionValue<'_, Dyn, B, ReadOnly>,
 ) -> HashMap<ValueSlot, Vec<ValueSlot>> {

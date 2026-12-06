@@ -1,347 +1,338 @@
-use std::collections::HashSet;
-use std::io::Write;
-use std::ops::ControlFlow;
+mod memory;
+mod posix;
+mod render;
+#[cfg(test)]
+mod tests;
 
-use llvmkit::ir::instr_types::Opcode;
+use std::collections::HashSet;
+
 use llvmkit::ir::{
-    AddressSpace, AtomicOrdering, CallInst, CallingConv, Dyn, DynBrand, FunctionId, FunctionValue,
-    GlobalId, GlobalVariable, InstructionKind, InstructionView, ModRefInfo, ModuleView, ReadOnly,
-    ThreadLocalMode, Value, VerifiedRead,
+    Branded, Dyn, FunctionId, InstructionKind, InstructionView, IrResult, ModRefInfo, ModuleBrand,
+    ReadOnly, TerminatorKind, ValueId, VerifiedRead,
 };
 
-use super::Error;
+use memory::{Access, Effect, MemoryGap, local_global};
+use posix::{Call, CallGap, Callback, Mutex};
 
-type Function = FunctionId<Dyn, DynBrand>;
-type Global = GlobalId<DynBrand>;
-type Call<'read> = CallInst<'read, Dyn, DynBrand, ReadOnly>;
-type Callee<'read> = FunctionValue<'read, Dyn, DynBrand, ReadOnly>;
-type Operand<'read> = Value<'read, DynBrand, ReadOnly>;
+type Function<B> = FunctionId<Dyn, B>;
 
-enum PosixCall {
-    Create,
-    Join,
-    Lock,
-    Unlock,
+#[derive(Branded)]
+struct Site<B: ModuleBrand> {
+    function: Function<B>,
+    index: usize,
+    instruction: ValueId<B>,
 }
 
-fn callee(call: Call<'_>) -> Option<Callee<'_>> {
-    FunctionValue::try_from(call.callee().resolve_global_reference())
-        .ok()
-        .filter(|function| function.signature() == call.function_type())
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BodyGap {
+    Inexact,
+    ControlFlow,
+    Recursion,
 }
 
-impl PosixCall {
-    fn classify(call: Call<'_>, callee: Callee<'_>) -> Option<Self> {
-        if callee.entry_block().is_some()
-            || call.calling_conv() != CallingConv::C
-            || callee.calling_conv() != CallingConv::C
-            || !callee.return_type().is_integer_of_width(32)
-        {
-            return None;
-        }
-        let mut arguments = call.args();
-        match (callee.name().as_deref(), arguments.len()) {
-            (Some("pthread_create"), 4) if arguments.all(|arg| arg.ty().is_pointer()) => {
-                Some(Self::Create)
-            }
-            (Some("pthread_join"), 2) => Some(Self::Join),
-            (Some("pthread_mutex_lock"), 1) if arguments.all(|arg| arg.ty().is_pointer()) => {
-                Some(Self::Lock)
-            }
-            (Some("pthread_mutex_unlock"), 1) if arguments.all(|arg| arg.ty().is_pointer()) => {
-                Some(Self::Unlock)
-            }
-            _ => None,
-        }
+enum Reason<B: ModuleBrand> {
+    Call(CallGap),
+    Memory(MemoryGap),
+    CoordinatorMemory,
+    CoordinatorCall,
+    ControlTransfer,
+    NestedThreadOperation,
+    LockProtocol,
+    AfterJoin(Site<B>),
+}
+
+enum Gap<B: ModuleBrand> {
+    Body {
+        function: Function<B>,
+        reason: BodyGap,
+        caller: Option<Site<B>>,
+    },
+    Instruction {
+        site: Site<B>,
+        reason: Reason<B>,
+    },
+}
+
+/// Mutexes definitely held on the modeled path. After a gap, further successful
+/// acquisitions can establish protection again even while other locks are unknown.
+#[derive(Branded)]
+#[branded(Clone, Default)]
+struct Lockset<B: ModuleBrand> {
+    known: HashSet<Mutex<B>>,
+    incomplete_since: Option<Site<B>>,
+}
+
+impl<B: ModuleBrand> Lockset<B> {
+    fn invalidate(&mut self, site: Site<B>) {
+        self.known.clear();
+        self.incomplete_since = Some(site);
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Operation {
-    Read,
-    Write,
+struct Observation<B: ModuleBrand> {
+    access: Access<B>,
+    site: Site<B>,
+    calls: Vec<Site<B>>,
+    locks: Lockset<B>,
 }
 
-#[derive(Clone, Copy)]
-struct Site {
-    function: Function,
-    instruction: usize,
+struct Worker<B: ModuleBrand> {
+    entry: Callback<B>,
+    launch: Site<B>,
+    accesses: Vec<Observation<B>>,
+    gaps: Vec<Gap<B>>,
 }
 
-struct Access {
-    global: Global,
-    operation: Operation,
-    ordering: AtomicOrdering,
-    mutexes: Vec<Global>,
-    site: Site,
+pub(super) struct Scan<B: ModuleBrand> {
+    coordinator: Function<B>,
+    workers: Vec<Worker<B>>,
+    gaps: Vec<Gap<B>>,
 }
 
-impl Access {
-    fn conflicts_with(&self, other: &Self) -> bool {
-        self.global == other.global
-            && (self.operation == Operation::Write || other.operation == Operation::Write)
-            && (self.ordering == AtomicOrdering::NotAtomic
-                || other.ordering == AtomicOrdering::NotAtomic)
-            && !self
-                .mutexes
+struct Witness<'scan, B: ModuleBrand> {
+    worker: &'scan Worker<B>,
+    observation: &'scan Observation<B>,
+}
+
+struct Finding<'scan, B: ModuleBrand> {
+    first: Witness<'scan, B>,
+    second: Witness<'scan, B>,
+}
+
+impl<B: ModuleBrand> Scan<B> {
+    fn findings(&self) -> impl Iterator<Item = Finding<'_, B>> {
+        self.workers.iter().enumerate().flat_map(|(index, left)| {
+            self.workers[index + 1..]
                 .iter()
-                .any(|mutex| other.mutexes.contains(mutex))
-    }
-}
-
-struct Worker {
-    launch: usize,
-    function: Function,
-    accesses: Vec<Access>,
-}
-
-fn local_global(pointer: Operand<'_>) -> Option<GlobalVariable<'_, DynBrand, ReadOnly>> {
-    GlobalVariable::try_from(pointer.resolve_global_reference())
-        .ok()
-        .filter(|global| {
-            global.linkage().is_local()
-                && global.has_initializer()
-                && global.address_space() == AddressSpace::DEFAULT
-                && global.thread_local_mode() == ThreadLocalMode::NotThreadLocal
-                && !global.is_externally_initialized()
+                .flat_map(move |right| left.conflicts_with(right))
         })
+    }
 }
 
-fn record_access(
-    instruction: InstructionView<'_, DynBrand, ReadOnly>,
-    site: Site,
-    mutexes: &HashSet<Global>,
-    accesses: &mut Vec<Access>,
-) -> ControlFlow<()> {
-    let (pointer, ty, operation, ordering) = match instruction.kind() {
-        Some(InstructionKind::Load(load)) => (
-            load.pointer().as_erased(),
-            load.loaded_ty(),
-            Operation::Read,
-            load.ordering(),
-        ),
-        Some(InstructionKind::Store(store)) => (
-            store.pointer().as_erased(),
-            store.value_operand().ty(),
-            Operation::Write,
-            store.ordering(),
-        ),
-        _ => return ControlFlow::Break(()),
-    };
-    if let Some(global) = local_global(pointer)
-        && ty.is_integer_of_width(32)
-        && global.value_type() == ty
-    {
-        if !global.is_constant() {
-            accesses.push(Access {
-                global: global.id(),
-                operation,
-                ordering,
-                mutexes: mutexes.iter().copied().collect(),
-                site,
-            });
-        }
-        return ControlFlow::Continue(());
+impl<B: ModuleBrand> Worker<B> {
+    fn conflicts_with<'scan>(
+        &'scan self,
+        other: &'scan Self,
+    ) -> impl Iterator<Item = Finding<'scan, B>> {
+        self.accesses.iter().flat_map(move |first| {
+            other.accesses.iter().filter_map(move |second| {
+                (first.access.conflicts_with(&second.access)
+                    && first.locks.known.is_disjoint(&second.locks.known))
+                .then_some(Finding {
+                    first: Witness {
+                        worker: self,
+                        observation: first,
+                    },
+                    second: Witness {
+                        worker: other,
+                        observation: second,
+                    },
+                })
+            })
+        })
     }
-    if InstructionView::try_from(pointer).is_ok_and(|base| base.opcode() == Opcode::Alloca) {
-        return ControlFlow::Continue(());
-    }
-    ControlFlow::Break(())
 }
 
-struct Report<'read, 'out, W> {
-    read: VerifiedRead<'read, DynBrand>,
-    out: &'out mut W,
+struct LocatedInstruction<'read, B: ModuleBrand> {
+    site: Site<B>,
+    instruction: InstructionView<'read, B, ReadOnly>,
 }
 
-impl<W: Write> Report<'_, '_, W> {
-    fn module(&self) -> ModuleView<'_, DynBrand> {
-        self.read.module()
-    }
-
-    fn name(&self, function: Function) -> String {
-        self.module()
-            .view(function)
-            .name()
-            .unwrap_or_else(|| "<unnamed>".into())
-    }
-
-    fn gap(&mut self, site: Site, reason: &str) -> std::io::Result<()> {
-        let function = self.name(site.function);
-        writeln!(
-            self.out,
-            "Unassessed @{function} instruction {}: {reason}",
-            site.instruction
-        )
-    }
-
-    fn walk_worker(
-        &mut self,
-        function: Function,
-        stack: &mut HashSet<Function>,
-        mutexes: &mut HashSet<Global>,
-        accesses: &mut Vec<Access>,
-    ) -> Result<(), Error> {
-        let body = self.read.module().view(function);
-        let Some(block) = body.entry_block().filter(|_| {
-            body.has_exact_definition() && body.basic_blocks().len() == 1 && stack.insert(function)
-        }) else {
-            let name = self.name(function);
-            writeln!(
-                self.out,
-                "Unassessed @{name}: expected an exact, nonrecursive, single-block definition"
-            )?;
-            mutexes.clear();
-            return Ok(());
-        };
-        for (index, instruction) in block.instructions().enumerate() {
-            let site = Site {
+fn instructions<B: ModuleBrand>(
+    read: VerifiedRead<'_, B>,
+    function: Function<B>,
+) -> Result<impl Iterator<Item = LocatedInstruction<'_, B>>, BodyGap> {
+    let body = read.module().view(function);
+    let block = body
+        .entry_block()
+        .filter(|_| body.basic_blocks().len() == 1)
+        .ok_or(BodyGap::ControlFlow)?;
+    Ok(block
+        .instructions()
+        .enumerate()
+        .map(move |(index, instruction)| LocatedInstruction {
+            site: Site {
                 function,
-                instruction: index,
-            };
-            if let Some(InstructionKind::Call(call)) = instruction.kind() {
-                if let Some(callee) = callee(call) {
-                    if callee.has_exact_definition() {
-                        self.walk_worker(callee.id(), stack, mutexes, accesses)?;
-                        continue;
-                    }
-                    let mutex = || {
-                        call.args()
-                            .next()
-                            .and_then(local_global)
-                            .filter(|global| !global.is_constant())
-                            .map(GlobalVariable::id)
-                    };
-                    let recognized = match PosixCall::classify(call, callee) {
-                        Some(PosixCall::Lock) => mutex().is_some_and(|id| mutexes.insert(id)),
-                        Some(PosixCall::Unlock) => mutex().is_some_and(|id| mutexes.remove(&id)),
-                        _ => false,
-                    };
-                    if recognized {
-                        continue;
-                    }
-                }
-                self.gap(site, "unmodeled call or mutex operation")?;
-                mutexes.clear();
-            } else if record_access(instruction, site, mutexes, accesses).is_break()
-                && (self.read.memory_instruction(instruction)?.effects() != ModRefInfo::NoModRef
-                    || matches!(instruction.kind(), Some(InstructionKind::Fence(_))))
-            {
-                self.gap(site, "memory access or synchronization outside the model")?;
-                mutexes.clear();
-            }
-        }
-        stack.remove(&function);
-        Ok(())
-    }
+                index,
+                instruction: instruction.to_erased().id(),
+            },
+            instruction,
+        }))
+}
 
-    fn workers(&mut self, entry: Function) -> Result<Vec<Worker>, Error> {
-        let body = self.read.module().view(entry);
-        let Some(block) = body
-            .entry_block()
-            .filter(|_| body.basic_blocks().len() == 1)
-        else {
-            let name = self.name(entry);
-            writeln!(
-                self.out,
-                "Unassessed @{name}: expected a single-block coordinator"
-            )?;
-            return Ok(Vec::new());
+struct Frame<B: ModuleBrand, I> {
+    function: Function<B>,
+    caller: Option<Site<B>>,
+    body: I,
+}
+
+fn worker_frame<B: ModuleBrand>(
+    read: VerifiedRead<'_, B>,
+    function: Function<B>,
+    caller: Option<Site<B>>,
+) -> Result<Frame<B, impl Iterator<Item = LocatedInstruction<'_, B>>>, Gap<B>> {
+    let body = if read.module().view(function).has_exact_definition() {
+        instructions(read, function)
+    } else {
+        Err(BodyGap::Inexact)
+    };
+    body.map(|body| Frame {
+        function,
+        caller,
+        body,
+    })
+    .map_err(|reason| Gap::Body {
+        function,
+        reason,
+        caller,
+    })
+}
+
+impl<B: ModuleBrand> Worker<B> {
+    fn analyze(read: VerifiedRead<'_, B>, launch: Site<B>, entry: Callback<B>) -> IrResult<Self> {
+        let mut worker = Self {
+            launch,
+            entry,
+            accesses: Vec::new(),
+            gaps: Vec::new(),
         };
-        let mut after_join = false;
-        let mut workers = Vec::new();
-        for (index, instruction) in block.instructions().enumerate() {
-            let Some(InstructionKind::Call(call)) = instruction.kind() else {
+        let mut locks = Lockset::default();
+        let root = match worker_frame(read, entry.as_function().as_dyn(), None) {
+            Ok(root) => root,
+            Err(gap) => {
+                worker.gaps.push(gap);
+                return Ok(worker);
+            }
+        };
+        let mut frames = vec![root];
+        while let Some(frame) = frames.last_mut() {
+            let Some(LocatedInstruction { site, instruction }) = frame.body.next() else {
+                frames.pop();
                 continue;
             };
-            let site = Site {
-                function: entry,
-                instruction: index,
-            };
-            match callee(call).and_then(|callee| PosixCall::classify(call, callee)) {
-                Some(PosixCall::Join) => after_join = true,
-                Some(PosixCall::Create) if !after_join => {
-                    let thread = call.args().nth(2).and_then(|value| {
-                        FunctionValue::try_from(value.resolve_global_reference()).ok()
-                    });
-                    let Some(thread) = thread else {
-                        self.gap(site, "worker entry is unresolved")?;
+            if let Some(terminator) = instruction.terminator_kind() {
+                if matches!(terminator, TerminatorKind::Ret(_)) {
+                    frames.pop();
+                    continue;
+                }
+                worker.gaps.push(Gap::Instruction {
+                    site,
+                    reason: Reason::ControlTransfer,
+                });
+                break;
+            }
+            let reason = if let Some(InstructionKind::Call(call)) = instruction.kind() {
+                match Call::decode(call) {
+                    Ok(Call::Helper(target)) => {
+                        if frames.iter().any(|frame| frame.function == target) {
+                            worker.gaps.push(Gap::Body {
+                                function: target,
+                                reason: BodyGap::Recursion,
+                                caller: Some(site),
+                            });
+                            // Each active body is straight-line. This path re-enters
+                            // an active call before it can return to its caller.
+                            break;
+                        }
+                        match worker_frame(read, target, Some(site)) {
+                            Ok(frame) => frames.push(frame),
+                            Err(gap) => {
+                                worker.gaps.push(gap);
+                                locks.invalidate(site);
+                            }
+                        }
                         continue;
-                    };
-                    let function = thread.id();
-                    let mut accesses = Vec::new();
-                    self.walk_worker(
-                        function,
-                        &mut HashSet::new(),
-                        &mut HashSet::new(),
-                        &mut accesses,
-                    )?;
-                    workers.push(Worker {
-                        launch: index,
-                        function,
-                        accesses,
-                    });
-                }
-                Some(PosixCall::Create) => self.gap(site, "launch after join")?,
-                _ => self.gap(site, "unmodeled coordinator call")?,
-            }
-        }
-        Ok(workers)
-    }
-}
-
-pub(super) fn report(
-    read: VerifiedRead<'_, DynBrand>,
-    entry: Function,
-    out: &mut impl Write,
-) -> Result<(), Error> {
-    let mut report = Report { read, out };
-    let coordinator = report.name(entry);
-    writeln!(
-        report.out,
-        "Checking @{coordinator} workers, assuming successful POSIX thread and mutex operations"
-    )?;
-    let workers = report.workers(entry)?;
-    let mut findings = 0;
-    for (index, left) in workers.iter().enumerate() {
-        for right in &workers[index + 1..] {
-            for first in &left.accesses {
-                for second in right
-                    .accesses
-                    .iter()
-                    .filter(|other| first.conflicts_with(other))
-                {
-                    let global = report.module().view(first.global).name();
-                    let global = global.as_deref().unwrap_or("<unnamed>");
-                    writeln!(report.out, "Possible race on @{global}")?;
-                    for (worker, access) in [(left, first), (right, second)] {
-                        let thread = report.name(worker.function);
-                        let function = report.name(access.site.function);
-                        writeln!(
-                            report.out,
-                            "  @{coordinator} instruction {} starts @{thread}, @{function} instruction {} {}",
-                            worker.launch,
-                            access.site.instruction,
-                            access.operation_label()
-                        )?;
                     }
-                    findings += 1;
+                    Ok(Call::Acquire(mutex)) if locks.known.insert(mutex) => continue,
+                    Ok(Call::Release(mutex))
+                        if locks.known.remove(&mutex) || locks.incomplete_since.is_some() =>
+                    {
+                        continue;
+                    }
+                    Ok(Call::Acquire(_) | Call::Release(_)) => Reason::LockProtocol,
+                    Ok(Call::Create(_) | Call::Join) => Reason::NestedThreadOperation,
+                    Err(reason) => Reason::Call(reason),
                 }
+            } else {
+                match memory::effect(read, instruction)? {
+                    Effect::Access(access) => {
+                        worker.accesses.push(Observation {
+                            access,
+                            site,
+                            calls: frames.iter().filter_map(|frame| frame.caller).collect(),
+                            locks: locks.clone(),
+                        });
+                        continue;
+                    }
+                    Effect::Irrelevant => continue,
+                    Effect::Unassessed(reason) => Reason::Memory(reason),
+                }
+            };
+            worker.gaps.push(Gap::Instruction { site, reason });
+            // An unassessed read or fence cannot release a POSIX mutex.
+            if !matches!(
+                instruction.kind(),
+                Some(InstructionKind::Load(_) | InstructionKind::Fence(_))
+            ) {
+                locks.invalidate(site);
             }
         }
+        Ok(worker)
     }
-    writeln!(
-        report.out,
-        "{findings} possible race(s) in modeled worker accesses"
-    )?;
-    Ok(())
 }
 
-impl Access {
-    fn operation_label(&self) -> &'static str {
-        match self.operation {
-            Operation::Read => "read",
-            Operation::Write => "write",
+pub(super) fn analyze<B: ModuleBrand>(
+    read: VerifiedRead<'_, B>,
+    coordinator: Function<B>,
+) -> IrResult<Scan<B>> {
+    let mut scan = Scan {
+        coordinator,
+        workers: Vec::new(),
+        gaps: Vec::new(),
+    };
+    let body = match instructions(read, coordinator) {
+        Ok(body) => body,
+        Err(reason) => {
+            scan.gaps.push(Gap::Body {
+                function: coordinator,
+                caller: None,
+                reason,
+            });
+            return Ok(scan);
         }
+    };
+    let mut first_join = None;
+    for LocatedInstruction { site, instruction } in body {
+        let reason = if let Some(InstructionKind::Call(call)) = instruction.kind() {
+            match Call::decode(call) {
+                Ok(Call::Create(entry)) => {
+                    if let Some(join) = first_join {
+                        Reason::AfterJoin(join)
+                    } else {
+                        scan.workers.push(Worker::analyze(read, site, entry)?);
+                        continue;
+                    }
+                }
+                Ok(Call::Join) => {
+                    first_join.get_or_insert(site);
+                    continue;
+                }
+                Ok(_) => Reason::CoordinatorCall,
+                Err(reason) => Reason::Call(reason),
+            }
+        } else if instruction
+            .terminator_kind()
+            .is_some_and(|term| !matches!(term, TerminatorKind::Ret(_)))
+        {
+            Reason::ControlTransfer
+        } else if !scan.workers.is_empty()
+            && read.memory_instruction(instruction)?.effects() != ModRefInfo::NoModRef
+        {
+            Reason::CoordinatorMemory
+        } else {
+            continue;
+        };
+        scan.gaps.push(Gap::Instruction { site, reason });
     }
+    Ok(scan)
 }

@@ -55,7 +55,7 @@ use super::global_value::{
 };
 use super::int_width::IntWidth;
 use super::intrinsics::{IntrinsicDescriptor, IntrinsicFunctionData, IntrinsicId};
-use super::marker::{Dyn, ReturnMarker};
+use super::marker::{Dyn, ReturnMarker, marker_kind_label};
 use super::metadata::MetadataAttachmentSet;
 use super::metadata::{MetadataAttachmentKind, MetadataId, StoredBrand};
 use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
@@ -237,6 +237,26 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand, C: Capability> core::fmt::Debug
 
 impl<R: ReturnMarker, B: ModuleBrand, C: Capability> CapabilityOf for FunctionValue<'_, R, B, C> {
     type Capability = C;
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> FunctionValue<'ctx, Dyn, B, C> {
+    /// Recover a return marker from a discovered function, preserving its capability.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::ReturnTypeMismatch`] when the IR return type disagrees with `R`.
+    pub fn with_return_marker<R: ReturnMarker>(self) -> IrResult<FunctionValue<'ctx, R, B, C>> {
+        let ty = self.return_type();
+        if let Some(expected) = marker_kind_label::<R>()
+            && !signature_matches_marker::<R>(ty.data())
+        {
+            return Err(IrError::ReturnTypeMismatch {
+                expected,
+                got: ty.kind_label(),
+            });
+        }
+        Ok(FunctionValue::from_parts_unchecked(self.id, self.module))
+    }
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<'ctx, R, B, C> {
@@ -867,6 +887,12 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         let id = id.into_stored(module.id())?;
         self.data().metadata.borrow_mut().insert(kind, id);
         Ok(())
+    }
+
+    /// Whether a return or parameter carries an explicit passing convention
+    /// (the verifier's musttail ABI kinds or an integer extension attribute).
+    pub fn has_passing_attributes(self) -> bool {
+        self.data().attributes.borrow().has_passing_attributes()
     }
 
     /// Add an attribute at `index` to an already-created function.

@@ -196,7 +196,11 @@ cargo +1.96.0 run --locked -p global_memory_effects
 ```
 
 The [POSIX race scanner example](../llvmkit/examples/posix_race_scan/README.md)
-uses verified IR views to compare accesses made by POSIX worker functions.
+uses verified memory locations and the module's data layout to compute the
+bytes touched by each worker. Function-scoped alias queries apply within a
+single function. To compare workers from different functions, the scanner
+resolves each supported pointer to a global and checks whether their byte
+ranges overlap.
 
 ## Run a pipeline
 
