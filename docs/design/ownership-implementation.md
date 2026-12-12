@@ -81,6 +81,91 @@ enabled by these changes.
   checks and the performance protocol. Record new failures separately from
   the handoff's known baseline. Do not start M6 until this gate passes.
 
+### M5 integration after the reviewed checkpoint
+
+The comparison baseline remains `fa413c65000d61cd7a7601dcecb448fc6a7f94d2`.
+The historical measurements below describe the reviewed checkpoint
+`5b59273f49921d2fe0e16d2e1deb3b264efcc16c`. Do not apply those timings to
+the new implementation. The entries below refer to source commit
+`95d73178ee76cdb4b5bfd8e7c0ce333fb2a66a85`.
+
+- [x] Replace the public panicking ID lookups on `Module`, `ModuleView`
+  and `IrBuilder` with `resolve(id)?`. Use `try_view` for probes where
+  the reason for absence is immaterial. A block's initial typestate
+  survives a separate builder terminating that block by ID.
+  `position_at_end` therefore admits live placement and termination
+  even for a unique brand. The positioned builder keeps the layout loan.
+  See `retained_open_blocks_cannot_reopen_after_termination_by_id`.
+- [x] Require a layout or module editor loan to append a block. The parser
+  can lend a `ForwardBlocks` grant for forward labels alongside
+  `BlockEmission`. The latter lends a positioned builder. It cannot
+  reorder a label or attach metadata through that loan until the builder
+  releases it. Name selection precedes publication.
+- [x] Check ordinary folding of unresolved references. Preserve the edge
+  that resolution still needs, including a nested reference and a
+  substitution supplied by a caller. The free folds that can materialize
+  constant users take a writer. See `ordinary_forward_folding`.
+- [x] Keep an open return projection for externally derived structures.
+  `IntoReturnValue::Operand` must satisfy the sealed lift for the return
+  marker. The receiving builder performs that lift. `Dyn`, `IntDyn` and
+  `FloatDyn` still compare exact types, including width or format. See
+  `downstream_return_conversion`, `derived_struct_schema` and
+  `erased_return_categories_preserve_exact_signature`.
+- [x] Use `layout.globals()` or `editor.globals()` for global declarations
+  and `edit_global(id)?` for a scoped editor. Test publication refusal
+  before adding reverse uses and interruption during initializer edits.
+- [x] Preflight SSA local names and dynamic variable types. Block creation
+  can return `NamedPublicationError`. Refusal during PHI completion
+  preserves pending work. Reject abandoned declarations and blocks,
+  and retired PHIs on resumption. See `ssa_publication` and
+  `module::emission_tests`. This still uses the current SSA builder.
+- [x] Require snapshot owner and recorded membership for dominance queries.
+  Consult live identities when returning assumption or branch handles.
+  See `snapshot_admission`. A historical snapshot cannot admit a new use.
+- [x] Track reachable attachment contents and debug-record rewrites.
+  `target.depending_on(other)` retains a flattened set of required
+  computation matches. `target.with_analysis(read)?` adds the supplying
+  verified read's analysis revision. This conservatively expires the
+  analysis premise on a revision change. Ordinary matches retain their
+  per-instruction checks. See `checked_instruction_clone`.
+
+**Verification of the integration slice.** The workspace command under
+[Rust and LLVM checks](#rust-and-llvm-checks) on source snapshot
+`bfba73342f624211d5a84788e53e8c9d433570f1` reported 3,562 passes,
+12 failures and 1 ignored test. The additional failure was
+`loose_types_do_not_grow`. Replace the tuple with `BlockWriters` and
+the string diagnostics with `ParseError::LayoutUnavailable` and
+`ParseError::BlockConstruction`. The latter retains its source error
+and location. The ratchet limits stayed unchanged.
+
+At `95d73178ee76cdb4b5bfd8e7c0ce333fb2a66a85` the focused command
+below reported 289 passes and 11 failures. The names and assertions
+matched the pinned failures after normalizing thread IDs, source
+coordinates and the backtrace hint. Formatting, strict workspace Clippy,
+strict rustdoc and doctests passed using the commands under
+[Rust and LLVM checks](#rust-and-llvm-checks). Doctests reported 58 passes
+and 8 ignored. The Record output matched M4 and passed LLVM assembly,
+verification and use-list checks. The final gate still needs the workspace,
+optimizer and performance comparisons after the remaining migrations.
+The workspace ran out of disk during earlier build attempts. The reruns
+kept incremental compilation enabled and reclaimed space from duplicate
+build outputs and superseded compiler sessions, retaining the current
+successful sessions and measurement data.
+
+```sh
+export CARGO_PROFILE_TEST_DEBUG=0
+RUSTC_WRAPPER="$CI_WRAPPER" cargo +1.96.0 test --offline --locked --all-features \
+  --no-fail-fast -p llvmkit-asmparser --test assumptions --test checked_instruction_clone \
+  --test parser_facade --test parser_forward_refs --test parser_metadata \
+  --test parser_module_level --test parser_auto_upgrade --test parser_eh_funclet \
+  --test parser_intrinsics --test parser_modifiers -p llvmkit-ir --test metadata_call \
+  --test typed_error_coverage --test loose_type_ratchet --test upstream_registry_drift \
+  --test ownership_boundaries > "$OUT/integration.log" 2>&1
+awk '/^test result: (ok|FAILED)\./ {p+=$4; f+=$6; i+=$8} END {print p,f,i}' "$OUT/integration.log"
+diff -u <(grep '\.\.\. FAILED' "$OUT/baseline.log" | sort) \
+        <(grep '\.\.\. FAILED' "$OUT/integration.log" | sort)
+```
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -118,9 +203,9 @@ enabled by these changes.
    cannot reinstate the old marker. Placement updates invalidate adjacent
    matches in observed blocks. `clone_target_before` checks this state again
    under editing authority. It still admits the destination and its uses.
-   Attachments are captured by identity. The target confers no guarantee
-   about transitive metadata content, analysis premises, equivalence,
-   speculation or availability elsewhere.
+   Reachable metadata markers also expire on content edits. A rule must
+   explicitly record any other computation or analysis premises. The target
+   confers no guarantee about equivalence, speculation or availability elsewhere.
 5. The erase guard covers the new debug expression, record replacement,
    reverse-use migration and retirement. `salvage_debug_info` borrows the
    existing `PendingSemanticEdit` for that expression. The block splitter
@@ -153,13 +238,13 @@ target.
 
 | Boundary | Next proof required |
 | --- | --- |
-| Owner and storage | Migrate remaining shared setters on functions, globals, aliases, ifuncs, call sites, PHIs, names, metadata and module declarations. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
-| Persistent identities | Replace panic-based legacy lookup at caller-controlled boundaries. Finish raw-slot and stale snapshot admission, including the marked infallible positioning boundaries. Audit teardown, type changes and all graph rewrites. |
-| Publication | Finish SSA and compound CFG publication, including block creation and local symbol preflight for named head PHIs. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
+| Owner and storage | Migrate remaining shared setters on functions, call sites, PHIs, metadata and module declarations. Audit restricted global edits and their storage leaves. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
+| Persistent identities | Audit remaining raw slots, historical assumptions, open conversions and marker admission. Check the typed ID boundary after handle erasure. Audit teardown, type changes and all graph rewrites. |
+| Publication | Finish variable-arity, compound CFG, SSA and interning paths. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
 | Targets | Test predicate, flag and metadata changes on every writable computation path. Either exclude changes during a loan or expire the affected evidence. Attach separate dependencies for any analysis or transitive facts the rule used. |
 | Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
 
-### Remaining ownership and lookup callers
+### Historical caller inventory at `5b59273f`
 
 The following rust-analyzer inventory separates the main legacy lookups
 from two representative writer routes. Counts are unique source locations
@@ -196,12 +281,11 @@ established its facts. Replacing each old lookup with an unchecked
 assumption would preserve the panic. Repeating the full admission in a
 loop would discard the benefit of the loan.
 
-Block creation is a separate problem. `LayoutToken::module` lends the
+At the reviewed checkpoint, block creation raised a separate problem. `LayoutToken::module` lends the
 shared reference for the module lifetime. Passing it as a capability
 argument to `FunctionValue::append_basic_block` does not exclude a second
-editor. Move the public write to the owner or the exclusive token and
-thread the pending edit into creation and naming. Check the pass adapters,
-parser and SSA builder independently. A verified read must exclude this
+editor. The integration slice moved block creation to a layout loan and
+threaded publication through creation and naming. A verified read must exclude this
 write at compile time even if an old function handle remains in scope.
 
 ### Publication and folding audit for the unnamed Record path
@@ -327,9 +411,9 @@ with at least 20 matching verified pairs per workload. Investigate a paired
 handle sizes, compilation costs, redundant checks and emitted LLVM behavior.
 Require allocation-free fixed-role projections and relationship extraction.
 
-## Working evidence at the M5 gate
+## Historical measurements at `5b59273f`
 
-All results here refer to the M5 checkpoint changes over
+Unless stated otherwise, the following results describe the reviewed M5 checkpoint over
 `fa413c65000d61cd7a7601dcecb448fc6a7f94d2` on x86-64 Linux. The
 comparison is the unchanged commit. Reproduce with Rust 1.96.0 and the
 LLVM 22.1.4 tools in the [handoff](ownership-feasibility/handoff.md#benchmark-reproduction).
@@ -361,6 +445,8 @@ compile_probe() {
 compile_probe "$HEAD_TARGET" "$review/record.rs" -o "$OUT/record"
 "$OUT/record" > "$OUT/record.ll"
 sed -e 's/ir.resolve(function)?/ir.view(function)/' \
+    -e 's/append_basic_block(\&mut key, "entry")?/append_basic_block(ir, "entry")/' \
+    -e 's/position_at_end(entry)?/position_at_end(entry)/' \
     -e 's/builder.resolve(next)?/builder.view(next)/' "$review/record.rs" > "$OUT/base.rs"
 compile_probe "$BASE" "$OUT/base.rs" -o "$OUT/old-record"
 "$OUT/old-record" > "$OUT/old-record.ll"
