@@ -187,10 +187,10 @@ fn a_gep_without_a_result_type_does_not_fold() -> Result<(), IrError> {
 
     let ptr_ty = m.ptr_type_in::<0>();
     let two_pointers = VectorType::of(ptr_ty, lanes::<2>())
-        .const_vector([ptr_ty.const_null(); 2])?
+        .const_vector(key.constants(), [ptr_ty.const_null(); 2])?
         .as_constant();
     let four_indices = VectorType::of(i64_ty, lanes::<4>())
-        .const_vector([i64_ty.const_int(1_i64); 4])?
+        .const_vector(key.constants(), [i64_ty.const_int(1_i64); 4])?
         .as_constant();
     assert_eq!(
         constant_fold_get_element_ptr(
@@ -239,10 +239,10 @@ fn vector_trunc_cast_folds_elementwise() -> Result<(), IrError> {
     let i16_ty = m.i16_type();
     let src_ty = VectorType::of(i32_ty, lanes::<2>());
     let dst_ty = VectorType::of(i16_ty, lanes::<2>());
-    let source = src_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
+    let source = src_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let folded = constant_fold_cast_instruction(
         &mut key,
         CastOpcode::Trunc,
@@ -250,10 +250,10 @@ fn vector_trunc_cast_folds_elementwise() -> Result<(), IrError> {
         dst_ty.as_type(),
     )?
     .expect("same-lane vector trunc folds");
-    let expected = dst_ty.const_vector::<ConstantIntValue<'_, i16, _>, _>([
-        i16_ty.const_int(1_i16),
-        i16_ty.const_int(2_i16),
-    ])?;
+    let expected = dst_ty.const_vector::<ConstantIntValue<'_, i16, _>, _>(
+        key.constants(),
+        [i16_ty.const_int(1_i16), i16_ty.const_int(2_i16)],
+    )?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -267,14 +267,14 @@ fn vector_integer_binary_folds_elementwise() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
-    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(3_i32),
-        i32_ty.const_int(4_i32),
-    ])?;
+    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
+    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(3_i32), i32_ty.const_int(4_i32)],
+    )?;
     let folded = constant_fold_binary_instruction(
         &mut key,
         BinaryOpcode::Add,
@@ -282,19 +282,21 @@ fn vector_integer_binary_folds_elementwise() -> Result<(), IrError> {
         rhs.as_constant(),
     )?
     .expect("vector add folds");
-    let expected = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(4_i32),
-        i32_ty.const_int(6_i32),
-    ])?;
+    let expected = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(4_i32), i32_ty.const_int(6_i32)],
+    )?;
     assert_eq!(folded, expected.as_constant());
 
-    let zero_vec = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_zero(),
-        i32_ty.const_zero(),
-    ])?;
+    let zero_vec = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_zero(), i32_ty.const_zero()],
+    )?;
     let poison_lane = i32_ty.as_type().poison().as_constant();
-    let poison_vec = vec_ty
-        .const_vector::<Constant<'_, _>, _>([poison_lane, i32_ty.const_int(7_i32).as_constant()])?;
+    let poison_vec = vec_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [poison_lane, i32_ty.const_int(7_i32).as_constant()],
+    )?;
     let folded = constant_fold_binary_instruction(
         &mut key,
         BinaryOpcode::Mul,
@@ -302,8 +304,10 @@ fn vector_integer_binary_folds_elementwise() -> Result<(), IrError> {
         poison_vec.as_constant(),
     )?
     .expect("vector mul folds per lane before absorber");
-    let expected = vec_ty
-        .const_vector::<Constant<'_, _>, _>([poison_lane, i32_ty.const_zero().as_constant()])?;
+    let expected = vec_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [poison_lane, i32_ty.const_zero().as_constant()],
+    )?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -317,14 +321,14 @@ fn vector_div_by_zero_splat_folds_to_vector_poison() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
-    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_zero(),
-        i32_ty.const_zero(),
-    ])?;
+    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
+    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_zero(), i32_ty.const_zero()],
+    )?;
     let folded = constant_fold_binary_instruction(
         &mut key,
         BinaryOpcode::Udiv,
@@ -349,10 +353,10 @@ fn scalable_vector_undef_binary_folds_before_bailout() -> Result<(), IrError> {
     let undef = vec_ty.as_type().undef().as_constant();
     let folded = constant_fold_binary_instruction(&mut key, BinaryOpcode::Xor, undef, undef)?
         .expect("scalable vector undef xor folds");
-    let expected = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_zero(),
-        i32_ty.const_zero(),
-    ])?;
+    let expected = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_zero(), i32_ty.const_zero()],
+    )?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -368,10 +372,10 @@ fn fixed_vector_undef_binary_folds_per_lane() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let undef = vec_ty.as_type().undef().as_constant();
-    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
+    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let folded =
         constant_fold_binary_instruction(&mut key, BinaryOpcode::Mul, undef, rhs.as_constant())?
             .expect("fixed vector undef mul folds per lane");
@@ -404,7 +408,8 @@ fn scalable_vector_trunc_splat_folds() -> Result<(), IrError> {
     let src_ty = VectorType::scalable_of(i32_ty, lanes::<2>());
     let dst_ty = VectorType::scalable_of(i16_ty, lanes::<2>());
     let one = i32_ty.const_int(1_i32);
-    let source = src_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([one, one])?;
+    let source =
+        src_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(key.constants(), [one, one])?;
     let folded = constant_fold_cast_instruction(
         &mut key,
         CastOpcode::Trunc,
@@ -412,10 +417,10 @@ fn scalable_vector_trunc_splat_folds() -> Result<(), IrError> {
         dst_ty.as_type(),
     )?
     .expect("scalable vector splat trunc folds");
-    let expected = dst_ty.const_vector::<ConstantIntValue<'_, i16, _>, _>([
-        i16_ty.const_int(1_i16),
-        i16_ty.const_int(1_i16),
-    ])?;
+    let expected = dst_ty.const_vector::<ConstantIntValue<'_, i16, _>, _>(
+        key.constants(),
+        [i16_ty.const_int(1_i16), i16_ty.const_int(1_i16)],
+    )?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -432,9 +437,10 @@ fn vector_bitcast_all_ones_to_float_splat_folds() -> Result<(), IrError> {
     let src_ty = VectorType::of(i16_ty, lanes::<4>());
     let dst_ty = VectorType::of(f32_ty, lanes::<2>());
     let minus_one = i16_ty.const_int(-1_i16);
-    let source = src_ty.const_vector::<ConstantIntValue<'_, i16, _>, _>([
-        minus_one, minus_one, minus_one, minus_one,
-    ])?;
+    let source = src_ty.const_vector::<ConstantIntValue<'_, i16, _>, _>(
+        key.constants(),
+        [minus_one, minus_one, minus_one, minus_one],
+    )?;
     let folded = constant_fold_cast_instruction(
         &mut key,
         CastOpcode::BitCast,
@@ -444,7 +450,7 @@ fn vector_bitcast_all_ones_to_float_splat_folds() -> Result<(), IrError> {
     .expect("all-ones vector bitcast to float folds");
     let all_ones_float = ApFloat::from_bits(ApFloatSemantics::IeeeSingle, &ApInt::all_ones(32))?;
     let scalar = f32_ty.const_ap_float(&all_ones_float)?.as_constant();
-    let expected = dst_ty.const_vector::<Constant<'_, _>, _>([scalar, scalar])?;
+    let expected = dst_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [scalar, scalar])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -468,7 +474,8 @@ fn scalar_all_ones_bitcast_to_vector_splat_folds() -> Result<(), IrError> {
     )?
     .expect("scalar all-ones bitcast folds");
     let all_ones = i32_ty.const_all_ones().as_constant();
-    let expected = dst_ty.const_vector::<Constant<'_, _>, _>([all_ones, all_ones])?;
+    let expected =
+        dst_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [all_ones, all_ones])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -491,7 +498,8 @@ fn fp_all_ones_bitcast_to_vector_splat_folds() -> Result<(), IrError> {
         constant_fold_cast_instruction(&mut key, CastOpcode::BitCast, operand, dst_ty.as_type())?
             .expect("FP all-ones bitcast folds");
     let all_ones = i32_ty.const_all_ones().as_constant();
-    let expected = dst_ty.const_vector::<Constant<'_, _>, _>([all_ones, all_ones])?;
+    let expected =
+        dst_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [all_ones, all_ones])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -537,7 +545,7 @@ fn same_lane_vector_ptrtoint_cast_builds_lane_constant_exprs() -> Result<(), IrE
     let ptr = m.resolve(g)?.as_global_constant_ptr();
     let src_ty = m.vector_type(ptr.ty(), lanes::<2>())?;
     let dst_ty = VectorType::of(i64_ty, lanes::<2>());
-    let vector = src_ty.const_vector::<Constant<'_, _>, _>([ptr, ptr])?;
+    let vector = src_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [ptr, ptr])?;
     let folded = constant_fold_cast_instruction(
         &mut key,
         CastOpcode::PtrToInt,
@@ -545,7 +553,7 @@ fn same_lane_vector_ptrtoint_cast_builds_lane_constant_exprs() -> Result<(), IrE
         dst_ty.as_type(),
     )?
     .expect("vector ptrtoint folds through lane constant expressions");
-    let scalar = m.constant_expr(
+    let scalar = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [ptr.as_erased()],
@@ -553,7 +561,7 @@ fn same_lane_vector_ptrtoint_cast_builds_lane_constant_exprs() -> Result<(), IrE
         [],
         ConstantExprFlags::none(),
     )?;
-    let expected = dst_ty.const_vector::<Constant<'_, _>, _>([scalar, scalar])?;
+    let expected = dst_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [scalar, scalar])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -610,7 +618,8 @@ fn extractelement_undef_and_out_of_range_indices_fold_to_poison() -> Result<(), 
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let one = i32_ty.const_int(1_i32);
     let two = i32_ty.const_int(2_i32);
-    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([one, two])?;
+    let vector =
+        vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(key.constants(), [one, two])?;
     let poison = i32_ty.as_type().poison().as_constant();
 
     let undef_index = i32_ty.as_type().undef().as_constant();
@@ -701,7 +710,7 @@ fn constant_expr_add_folds_before_interning() -> Result<(), IrError> {
     let ty = m.i32_type();
     let lhs = ty.const_int(1_i32);
     let rhs = ty.const_int(2_i32);
-    let expr = m.constant_expr(
+    let expr = key.constants().constant_expr(
         ty.as_type(),
         ConstantExprOpcode::Add,
         [lhs.as_erased(), rhs.as_erased()],
@@ -728,7 +737,7 @@ fn constant_int_refinement_rejects_unfolded_integer_constant_expr() -> Result<()
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_int = m.constant_expr(
+    let ptr_as_int = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -736,7 +745,7 @@ fn constant_int_refinement_rejects_unfolded_integer_constant_expr() -> Result<()
         [],
         ConstantExprFlags::none(),
     )?;
-    let expr = m.constant_expr(
+    let expr = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::Add,
         [ptr_as_int.as_erased(), i64_ty.const_int(1_i64).as_erased()],
@@ -759,7 +768,7 @@ fn extractelement_from_insertelement_constant_expr_folds_inserted_lane() -> Resu
     let i64_ty = m.i64_type();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let base = m.constant_expr(
+    let base = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::BitCast,
         [i64_ty.const_int(42_i64).as_erased()],
@@ -769,7 +778,7 @@ fn extractelement_from_insertelement_constant_expr_folds_inserted_lane() -> Resu
     )?;
     let inserted = i32_ty.const_int(7_i32).as_constant();
     let index = i32_ty.const_int(1_i32).as_constant();
-    let insert_expr = m.constant_expr(
+    let insert_expr = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::InsertElement,
         [base.as_erased(), inserted.as_erased(), index.as_erased()],
@@ -798,7 +807,7 @@ fn extractelement_from_insertelement_matches_indices_across_widths() -> Result<(
     let base = vec_ty.as_type().undef().as_constant();
     let inserted = i32_ty.const_int(7_i32).as_constant();
     let insert_index = i8_ty.const_int(1_i8).as_constant();
-    let insert_expr = m.constant_expr(
+    let insert_expr = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::InsertElement,
         [
@@ -834,7 +843,7 @@ fn extractelement_from_insertelement_matches_wide_indices() -> Result<(), IrErro
     let wide_index = i129_ty
         .const_ap_int(&ApInt::one_bit_set(129, 128))?
         .as_constant();
-    let insert_expr = m.constant_expr(
+    let insert_expr = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::InsertElement,
         [
@@ -867,7 +876,8 @@ fn extract_insert_poison_indices_and_zero_insert_fold_like_llvm() -> Result<(), 
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let one = i32_ty.const_int(1_i32);
     let two = i32_ty.const_int(2_i32);
-    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([one, two])?;
+    let vector =
+        vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(key.constants(), [one, two])?;
     let poison_index = i32_ty.as_type().poison().as_constant();
     let poison_element = i32_ty.as_type().poison().as_constant();
     let poison_vector = vec_ty.as_type().poison().as_constant();
@@ -886,10 +896,10 @@ fn extract_insert_poison_indices_and_zero_insert_fold_like_llvm() -> Result<(), 
     .expect("poison insertelement index folds");
     assert_eq!(folded, poison_vector);
 
-    let zero_vec = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_zero(),
-        i32_ty.const_zero(),
-    ])?;
+    let zero_vec = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_zero(), i32_ty.const_zero()],
+    )?;
     let out_of_range = i32_ty.const_int(99_i32).as_constant();
     let folded = constant_fold_insert_element_instruction(
         &mut key,
@@ -906,14 +916,17 @@ fn extract_insert_poison_indices_and_zero_insert_fold_like_llvm() -> Result<(), 
 /// returns a folded poison constant instead of interning an invalid fixed-lane extraction.
 #[test]
 fn constant_expr_extractelement_out_of_range_folds_to_poison() -> Result<(), IrError> {
-    let m = module_new!("fold-extractelement-expr")?;
+    let mut module = module_new!("fold-extractelement-expr")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let one = i32_ty.const_int(1_i32);
     let two = i32_ty.const_int(2_i32);
-    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([one, two])?;
+    let vector =
+        vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(key.constants(), [one, two])?;
     let out_of_range = i32_ty.const_int(2_i32);
-    let expr = m.constant_expr(
+    let expr = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::ExtractElement,
         [vector.as_erased(), out_of_range.as_erased()],
@@ -935,7 +948,7 @@ fn constant_expr_empty_gep_folds_before_interning() -> Result<(), IrError> {
     let ty = m.i32_type();
     let g = key.globals().add_global("g", ty.const_zero())?;
     let base = m.resolve(g)?.as_global_constant_ptr();
-    let expr = m.constant_expr_with_options(
+    let expr = key.constants().constant_expr_with_options(
         base.ty(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased()],
@@ -1105,10 +1118,10 @@ fn extractelement_fixed_vector_out_of_range_returns_poison() -> Result<(), IrErr
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
+    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let out_of_range = i32_ty.const_int(2_i32).as_constant();
 
     let folded =
@@ -1128,10 +1141,10 @@ fn extractelement_fixed_vector_undef_index_returns_poison() -> Result<(), IrErro
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
+    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let undef_index = i32_ty.as_type().undef().as_constant();
 
     let folded =
@@ -1152,10 +1165,10 @@ fn extractelement_fixed_vector_non_integer_index_declines() -> Result<(), IrErro
     let elem_ty = m.i32_type();
     let vector_ty = VectorType::of(elem_ty, lanes::<2>());
     let vector = vector_ty
-        .const_vector::<ConstantIntValue<'_, i32, _>, _>([
-            elem_ty.const_int(11_i32),
-            elem_ty.const_int(22_i32),
-        ])?
+        .const_vector::<ConstantIntValue<'_, i32, _>, _>(
+            key.constants(),
+            [elem_ty.const_int(11_i32), elem_ty.const_int(22_i32)],
+        )?
         .as_constant();
     let index = m.f32_type().const_float(0.0).as_constant();
 
@@ -1174,10 +1187,10 @@ fn insertelement_fixed_vector_replaces_lane() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
+    let vector = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let folded = constant_fold_insert_element_instruction(
         &mut key,
         vector.as_constant(),
@@ -1217,14 +1230,14 @@ fn shufflevector_fixed_mask_selects_lanes() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
-    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(3_i32),
-        i32_ty.const_int(4_i32),
-    ])?;
+    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
+    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(3_i32), i32_ty.const_int(4_i32)],
+    )?;
     let folded = constant_fold_shuffle_vector_instruction(
         &mut key,
         lhs.as_constant(),
@@ -1267,10 +1280,10 @@ fn shufflevector_scalable_all_poison_mask_folds() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::scalable_of(i32_ty, lanes::<2>());
-    let splat = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(1_i32),
-    ])?;
+    let splat = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(1_i32)],
+    )?;
     let folded = constant_fold_shuffle_vector_instruction(
         &mut key,
         splat.as_constant(),
@@ -1291,10 +1304,10 @@ fn insertvalue_array_replaces_element() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let array_ty = ArrayType::of(i32_ty, 2);
-    let aggregate = array_ty.const_array::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
+    let aggregate = array_ty.const_array::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let folded = constant_fold_insert_value_instruction(
         &mut key,
         aggregate.as_constant(),
@@ -1337,11 +1350,13 @@ fn extractvalue_undef_and_poison_aggregates_fold_to_typed_elements() -> Result<(
 /// trunc constant expressions consult `ConstantFoldCastInstruction` before interning.
 #[test]
 fn constant_expr_trunc_folds_before_interning() -> Result<(), IrError> {
-    let m = module_new!("fold-trunc-expr")?;
+    let mut module = module_new!("fold-trunc-expr")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i64_ty = m.i64_type();
     let i8_ty = m.i8_type();
     let wide = i64_ty.const_int(257_i64);
-    let expr = m.constant_expr(
+    let expr = key.constants().constant_expr(
         i8_ty.as_type(),
         ConstantExprOpcode::Trunc,
         [wide.as_erased()],
@@ -1366,7 +1381,7 @@ fn constant_expr_ptrtoaddr_uses_distinct_opcode() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let i_as0 = key.globals().add_global("i_as0", i32_ty.const_zero())?;
-    let cast_as0 = m.constant_expr(
+    let cast_as0 = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToAddr,
         [m.resolve(i_as0)?.as_global_constant_ptr().as_erased()],
@@ -1381,7 +1396,7 @@ fn constant_expr_ptrtoaddr_uses_distinct_opcode() -> Result<(), IrError> {
         .address_space(llvmkit_ir::address_space::<1>())
         .initializer(i32_ty.const_zero())
         .build()?;
-    let cast_as1 = m.constant_expr(
+    let cast_as1 = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToAddr,
         [m.resolve(i_as1)?.as_global_constant_ptr().as_erased()],
@@ -1417,7 +1432,7 @@ fn cast_of_cast_ptrtoint_trunc_folds_to_narrow_ptrtoint() -> Result<(), IrError>
     let i64_ty = m.i64_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
     let ptr = m.resolve(g)?.as_global_constant_ptr();
-    let wide = m.constant_expr(
+    let wide = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [ptr.as_erased()],
@@ -1428,7 +1443,7 @@ fn cast_of_cast_ptrtoint_trunc_folds_to_narrow_ptrtoint() -> Result<(), IrError>
     let folded =
         constant_fold_cast_instruction(&mut key, CastOpcode::Trunc, wide, i32_ty.as_type())?
             .expect("cast-of-cast ptrtoint trunc folds");
-    let expected = m.constant_expr(
+    let expected = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [ptr.as_erased()],
@@ -1492,7 +1507,7 @@ fn associative_constant_expr_binary_reassociates_folded_rhs() -> Result<(), IrEr
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_int = m.constant_expr(
+    let ptr_as_int = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -1503,7 +1518,7 @@ fn associative_constant_expr_binary_reassociates_folded_rhs() -> Result<(), IrEr
     let one = i64_ty.const_int(1_i64).as_constant();
     let two = i64_ty.const_int(2_i64).as_constant();
     let three = i64_ty.const_int(3_i64).as_constant();
-    let inner = m.constant_expr(
+    let inner = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::Add,
         [ptr_as_int.as_erased(), one.as_erased()],
@@ -1514,7 +1529,7 @@ fn associative_constant_expr_binary_reassociates_folded_rhs() -> Result<(), IrEr
 
     let folded = constant_fold_binary_instruction(&mut key, BinaryOpcode::Add, inner, two)?
         .expect("associative constexpr add folds nested constants");
-    let expected = m.constant_expr(
+    let expected = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::Add,
         [ptr_as_int.as_erased(), three.as_erased()],
@@ -1536,7 +1551,7 @@ fn commuted_desirable_binop_with_constant_expr_rhs_builds_swapped_expr() -> Resu
     let m = key.module();
     let i32_ty = m.i32_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_i32 = m.constant_expr(
+    let ptr_as_i32 = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -1548,7 +1563,7 @@ fn commuted_desirable_binop_with_constant_expr_rhs_builds_swapped_expr() -> Resu
 
     let folded = constant_fold_binary_instruction(&mut key, BinaryOpcode::Xor, one, ptr_as_i32)?
         .expect("commuted desirable constant expression folds");
-    let expected = m.constant_expr(
+    let expected = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::Xor,
         [ptr_as_i32.as_erased(), one.as_erased()],
@@ -1672,7 +1687,7 @@ fn scalable_vector_fsub_negative_zero_pattern_controls_undef_fold() -> Result<()
 
     // Matches `m_NegZeroFP`: the fold answers `undef`.
     let neg_zero_splat = vec_ty
-        .const_vector::<Constant<'_, _>, _>([neg_zero, neg_zero])?
+        .const_vector::<Constant<'_, _>, _>(key.constants(), [neg_zero, neg_zero])?
         .as_constant();
     let folded =
         constant_fold_binary_instruction(&mut key, BinaryOpcode::Fsub, neg_zero_splat, rhs)?
@@ -1682,7 +1697,7 @@ fn scalable_vector_fsub_negative_zero_pattern_controls_undef_fold() -> Result<()
     // Does not match: the generic finite-op-with-undef rule answers NaN.
     let pos_zero = f32_ty.const_float(0.0).as_constant();
     let pos_zero_splat = vec_ty
-        .const_vector::<Constant<'_, _>, _>([pos_zero, pos_zero])?
+        .const_vector::<Constant<'_, _>, _>(key.constants(), [pos_zero, pos_zero])?
         .as_constant();
     let folded =
         constant_fold_binary_instruction(&mut key, BinaryOpcode::Fsub, pos_zero_splat, rhs)?
@@ -1698,7 +1713,7 @@ fn scalable_vector_fsub_negative_zero_pattern_controls_undef_fold() -> Result<()
 
     // A poison splat is a `PoisonValue`: poison propagates before the undef rule.
     let poison_splat = vec_ty
-        .const_vector::<Constant<'_, _>, _>([poison_lane, poison_lane])?
+        .const_vector::<Constant<'_, _>, _>(key.constants(), [poison_lane, poison_lane])?
         .as_constant();
     let folded = constant_fold_binary_instruction(&mut key, BinaryOpcode::Fsub, poison_splat, rhs)?
         .expect("scalable poison - undef folds");
@@ -1755,12 +1770,17 @@ fn compare_undef_rules_fold_scalar_and_vector_results() -> Result<(), IrError> {
 
     let i32_vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let bool_vec_ty = VectorType::of(bool_ty, lanes::<2>());
-    let lhs = i32_vec_ty
-        .const_vector::<Constant<'_, _>, _>([undef_i32, i32_ty.const_int(7_i32).as_constant()])?;
-    let rhs = i32_vec_ty.const_vector::<Constant<'_, _>, _>([
-        i32_ty.const_int(5_i32).as_constant(),
-        i32_ty.const_int(7_i32).as_constant(),
-    ])?;
+    let lhs = i32_vec_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [undef_i32, i32_ty.const_int(7_i32).as_constant()],
+    )?;
+    let rhs = i32_vec_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [
+            i32_ty.const_int(5_i32).as_constant(),
+            i32_ty.const_int(7_i32).as_constant(),
+        ],
+    )?;
     let folded = constant_fold_compare_instruction(
         &mut key,
         CmpPredicate::Int(IntPredicate::Eq),
@@ -1768,10 +1788,13 @@ fn compare_undef_rules_fold_scalar_and_vector_results() -> Result<(), IrError> {
         rhs.as_constant(),
     )?
     .expect("fixed-vector icmp undef folds per lane");
-    let expected = bool_vec_ty.const_vector::<Constant<'_, _>, _>([
-        bool_ty.as_type().undef().as_constant(),
-        bool_ty.const_int(true).as_constant(),
-    ])?;
+    let expected = bool_vec_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [
+            bool_ty.as_type().undef().as_constant(),
+            bool_ty.const_int(true).as_constant(),
+        ],
+    )?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -1849,8 +1872,10 @@ fn compare_scalable_vector_splats_fold_before_scalable_bailout() -> Result<(), I
     let i32_vec_ty = VectorType::scalable_of(i32_ty, lanes::<2>());
     let bool_vec_ty = VectorType::scalable_of(bool_ty, lanes::<2>());
     let int_lane = i32_ty.const_int(9_i32).as_constant();
-    let lhs = i32_vec_ty.const_vector::<Constant<'_, _>, _>([int_lane, int_lane])?;
-    let rhs = i32_vec_ty.const_vector::<Constant<'_, _>, _>([int_lane, int_lane])?;
+    let lhs =
+        i32_vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [int_lane, int_lane])?;
+    let rhs =
+        i32_vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [int_lane, int_lane])?;
 
     let folded = constant_fold_compare_instruction(
         &mut key,
@@ -1860,7 +1885,8 @@ fn compare_scalable_vector_splats_fold_before_scalable_bailout() -> Result<(), I
     )?
     .expect("scalable vector splat compare folds");
     let bool_lane = bool_ty.const_int(true).as_constant();
-    let expected = bool_vec_ty.const_vector::<Constant<'_, _>, _>([bool_lane, bool_lane])?;
+    let expected =
+        bool_vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [bool_lane, bool_lane])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -1878,7 +1904,7 @@ fn compare_constant_expr_edge_cases_fold() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_i32 = m.constant_expr(
+    let ptr_as_i32 = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -1906,7 +1932,7 @@ fn compare_constant_expr_edge_cases_fold() -> Result<(), IrError> {
     .expect("C <u 0 folds for constant expressions");
     assert_eq!(ult_zero, bool_ty.const_int(false).as_constant());
 
-    let ptr_as_i1 = m.constant_expr(
+    let ptr_as_i1 = key.constants().constant_expr(
         i1_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -1931,7 +1957,7 @@ fn compare_constant_expr_edge_cases_fold() -> Result<(), IrError> {
         true_i1,
     )?
     .expect("i1 constexpr ne folds");
-    let expected_ne = m.constant_expr(
+    let expected_ne = key.constants().constant_expr(
         i1_ty.as_type(),
         ConstantExprOpcode::Xor,
         [ptr_as_i1.as_erased(), true_i1.as_erased()],
@@ -1941,7 +1967,7 @@ fn compare_constant_expr_edge_cases_fold() -> Result<(), IrError> {
     )?;
     assert_eq!(ne_true, expected_ne);
 
-    let fp_bits = m.constant_expr(
+    let fp_bits = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -1949,7 +1975,7 @@ fn compare_constant_expr_edge_cases_fold() -> Result<(), IrError> {
         [],
         ConstantExprFlags::none(),
     )?;
-    let fp_expr = m.constant_expr(
+    let fp_expr = key.constants().constant_expr(
         f32_ty.as_type(),
         ConstantExprOpcode::BitCast,
         [fp_bits.as_erased()],
@@ -1988,7 +2014,7 @@ fn compare_null_lhs_constant_expr_rhs_commutes_to_rhs_null_shortcut() -> Result<
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_i64 = m.constant_expr(
+    let ptr_as_i64 = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -2021,7 +2047,7 @@ fn compare_vector_constant_expr_operands_fold_by_extracting_lanes() -> Result<()
     let i64_ty = m.i64_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let bool_vec_ty = VectorType::of(bool_ty, lanes::<2>());
-    let vector = m.constant_expr(
+    let vector = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::BitCast,
         [i64_ty.const_int(42_i64).as_erased()],
@@ -2038,7 +2064,8 @@ fn compare_vector_constant_expr_operands_fold_by_extracting_lanes() -> Result<()
     )?
     .expect("vector constexpr compare folds per lane");
     let true_lane = bool_ty.const_int(true).as_constant();
-    let expected = bool_vec_ty.const_vector::<Constant<'_, _>, _>([true_lane, true_lane])?;
+    let expected =
+        bool_vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [true_lane, true_lane])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -2112,12 +2139,14 @@ fn compare_global_pointer_relations_fold() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("f", fn_ty, Linkage::Internal)?;
     let f_entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let f_addr = m.block_address(m.resolve(f)?, &f_entry)?;
+    let f_addr = key.constants().block_address(m.resolve(f)?, &f_entry)?;
     let other = key
         .globals()
         .add_function_dyn("other", fn_ty, Linkage::Internal)?;
     let other_entry = m.resolve(other)?.append_basic_block(&mut key, "entry")?;
-    let other_addr = m.block_address(m.resolve(other)?, &other_entry)?;
+    let other_addr = key
+        .constants()
+        .block_address(m.resolve(other)?, &other_entry)?;
 
     let block_ne_null = constant_fold_compare_instruction(
         &mut key,
@@ -2149,7 +2178,7 @@ fn compare_global_pointer_relations_fold() -> Result<(), IrError> {
     .expect("global != blockaddress relation folds");
     assert_eq!(global_ne_block, bool_ty.const_int(true).as_constant());
 
-    let gep = m.constant_expr_with_options(
+    let gep = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [g_ptr.as_erased(), m.i64_type().const_int(1_i64).as_erased()],
@@ -2443,7 +2472,7 @@ fn select_undef_arm_with_direct_global_arm_folds_to_global() -> Result<(), IrErr
     let i1_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let cond = m.constant_expr(
+    let cond = key.constants().constant_expr(
         i1_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -2472,21 +2501,30 @@ fn select_vector_undef_poison_and_equal_lanes_rebuild_result() -> Result<(), IrE
     let i32_ty = m.i32_type();
     let cond_ty = VectorType::of(bool_ty, lanes::<3>());
     let vec_ty = VectorType::of(i32_ty, lanes::<3>());
-    let condition = cond_ty.const_vector::<Constant<'_, _>, _>([
-        bool_ty.as_type().undef().as_constant(),
-        bool_ty.as_type().poison().as_constant(),
-        bool_ty.const_int(true).as_constant(),
-    ])?;
-    let true_value = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(11_i32),
-        i32_ty.const_int(22_i32),
-        i32_ty.const_int(33_i32),
-    ])?;
-    let false_value = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(44_i32),
-        i32_ty.const_int(55_i32),
-        i32_ty.const_int(33_i32),
-    ])?;
+    let condition = cond_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [
+            bool_ty.as_type().undef().as_constant(),
+            bool_ty.as_type().poison().as_constant(),
+            bool_ty.const_int(true).as_constant(),
+        ],
+    )?;
+    let true_value = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [
+            i32_ty.const_int(11_i32),
+            i32_ty.const_int(22_i32),
+            i32_ty.const_int(33_i32),
+        ],
+    )?;
+    let false_value = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [
+            i32_ty.const_int(44_i32),
+            i32_ty.const_int(55_i32),
+            i32_ty.const_int(33_i32),
+        ],
+    )?;
 
     let folded = constant_fold_select_instruction(
         &mut key,
@@ -2536,15 +2574,16 @@ fn select_vector_shortcuts_and_constant_expr_arms_fold() -> Result<(), IrError> 
     let scalable_cond_ty = VectorType::scalable_of(bool_ty, lanes::<2>());
     let scalable_value_ty = VectorType::scalable_of(i32_ty, lanes::<2>());
     let true_lane = bool_ty.const_int(true).as_constant();
-    let all_true = scalable_cond_ty.const_vector::<Constant<'_, _>, _>([true_lane, true_lane])?;
-    let true_value = scalable_value_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(11_i32),
-        i32_ty.const_int(11_i32),
-    ])?;
-    let false_value = scalable_value_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(22_i32),
-        i32_ty.const_int(22_i32),
-    ])?;
+    let all_true = scalable_cond_ty
+        .const_vector::<Constant<'_, _>, _>(key.constants(), [true_lane, true_lane])?;
+    let true_value = scalable_value_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(11_i32), i32_ty.const_int(11_i32)],
+    )?;
+    let false_value = scalable_value_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(22_i32), i32_ty.const_int(22_i32)],
+    )?;
     let folded = constant_fold_select_instruction(
         &mut key,
         all_true.as_constant(),
@@ -2556,11 +2595,14 @@ fn select_vector_shortcuts_and_constant_expr_arms_fold() -> Result<(), IrError> 
 
     let cond_ty = VectorType::of(bool_ty, lanes::<2>());
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let condition = cond_ty.const_vector::<Constant<'_, _>, _>([
-        bool_ty.const_int(true).as_constant(),
-        bool_ty.const_int(false).as_constant(),
-    ])?;
-    let true_expr = m.constant_expr(
+    let condition = cond_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [
+            bool_ty.const_int(true).as_constant(),
+            bool_ty.const_int(false).as_constant(),
+        ],
+    )?;
+    let true_expr = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::BitCast,
         [i64_ty.const_int(42_i64).as_erased()],
@@ -2568,10 +2610,10 @@ fn select_vector_shortcuts_and_constant_expr_arms_fold() -> Result<(), IrError> 
         [],
         ConstantExprFlags::none(),
     )?;
-    let false_vec = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(5_i32),
-        i32_ty.const_int(6_i32),
-    ])?;
+    let false_vec = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(5_i32), i32_ty.const_int(6_i32)],
+    )?;
     let folded = constant_fold_select_instruction(
         &mut key,
         condition.as_constant(),
@@ -2580,7 +2622,7 @@ fn select_vector_shortcuts_and_constant_expr_arms_fold() -> Result<(), IrError> 
     )?
     .expect("fixed-vector select with constexpr arm folds");
     let zero = i32_ty.const_zero().as_constant();
-    let lane_zero = m.constant_expr(
+    let lane_zero = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::ExtractElement,
         [true_expr.as_erased(), zero.as_erased()],
@@ -2588,8 +2630,10 @@ fn select_vector_shortcuts_and_constant_expr_arms_fold() -> Result<(), IrError> 
         [],
         ConstantExprFlags::none(),
     )?;
-    let expected = vec_ty
-        .const_vector::<Constant<'_, _>, _>([lane_zero, i32_ty.const_int(6_i32).as_constant()])?;
+    let expected = vec_ty.const_vector::<Constant<'_, _>, _>(
+        key.constants(),
+        [lane_zero, i32_ty.const_int(6_i32).as_constant()],
+    )?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -2613,7 +2657,7 @@ fn select_vector_condition_with_unresolved_lane_falls_through_to_poison_rule() -
     // `ptrtoint @g to i1` is a symbolic `ConstantExpr`: neither poison,
     // undef, nor a `ConstantInt`, so the per-lane condition switch can't
     // resolve it -- this is the "unresolved lane" upstream `break`s on.
-    let unresolved_cond = m.constant_expr(
+    let unresolved_cond = key.constants().constant_expr(
         i1_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -2622,15 +2666,15 @@ fn select_vector_condition_with_unresolved_lane_falls_through_to_poison_rule() -
         ConstantExprFlags::none(),
     )?;
     let cond_ty = VectorType::of(i1_ty, lanes::<2>());
-    let condition =
-        cond_ty.const_vector::<Constant<'_, _>, _>([unresolved_cond, unresolved_cond])?;
+    let condition = cond_ty
+        .const_vector::<Constant<'_, _>, _>(key.constants(), [unresolved_cond, unresolved_cond])?;
 
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let poison_true = vec_ty.as_type().poison().as_constant();
-    let false_value = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(5_i32),
-        i32_ty.const_int(6_i32),
-    ])?;
+    let false_value = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(5_i32), i32_ty.const_int(6_i32)],
+    )?;
 
     let folded = constant_fold_select_instruction(
         &mut key,
@@ -2678,14 +2722,14 @@ fn vector_and_aggregate_rebuilders_materialize_constants() -> Result<(), IrError
     assert_eq!(lane_zero, inserted);
     assert_eq!(lane_one, i32_ty.as_type().undef().as_constant());
 
-    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
-    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(3_i32),
-        i32_ty.const_int(4_i32),
-    ])?;
+    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
+    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(3_i32), i32_ty.const_int(4_i32)],
+    )?;
     let shuffled = constant_fold_shuffle_vector_instruction(
         &mut key,
         lhs.as_constant(),
@@ -2703,16 +2747,18 @@ fn vector_and_aggregate_rebuilders_materialize_constants() -> Result<(), IrError
 
     let inner_ty = ArrayType::of(i32_ty, 2);
     let outer_ty = ArrayType::of(inner_ty, 2);
-    let row_zero = inner_ty.const_array::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(2_i32),
-    ])?;
-    let row_one = inner_ty.const_array::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(3_i32),
-        i32_ty.const_int(4_i32),
-    ])?;
-    let aggregate = outer_ty
-        .const_array::<Constant<'_, _>, _>([row_zero.as_constant(), row_one.as_constant()])?;
+    let row_zero = inner_ty.const_array::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
+    let row_one = inner_ty.const_array::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(3_i32), i32_ty.const_int(4_i32)],
+    )?;
+    let aggregate = outer_ty.const_array::<Constant<'_, _>, _>(
+        key.constants(),
+        [row_zero.as_constant(), row_one.as_constant()],
+    )?;
     let rebuilt_aggregate = constant_fold_insert_value_instruction(
         &mut key,
         aggregate.as_constant(),
@@ -2742,7 +2788,7 @@ fn vector_rebuilders_extract_lanes_from_non_aggregate_constants() -> Result<(), 
     let i64_ty = m.i64_type();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let base = m.constant_expr(
+    let base = key.constants().constant_expr(
         vec_ty.as_type(),
         ConstantExprOpcode::BitCast,
         [i64_ty.const_int(42_i64).as_erased()],
@@ -2759,7 +2805,7 @@ fn vector_rebuilders_extract_lanes_from_non_aggregate_constants() -> Result<(), 
     )?
     .expect("insertelement rebuilds constexpr vector");
     let lane_one_index = i32_ty.const_int(1_i32).as_constant();
-    let expected_lane_one = m.constant_expr(
+    let expected_lane_one = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::ExtractElement,
         [base.as_erased(), lane_one_index.as_erased()],
@@ -2805,7 +2851,7 @@ fn constants_test_integer_i1_binary_folds() -> Result<(), IrError> {
         (ConstantExprOpcode::Sub, one, neg_one),
         (ConstantExprOpcode::Sub, one, one),
     ] {
-        let expr = m.constant_expr(
+        let expr = key.constants().constant_expr(
             i1_ty.as_type(),
             opcode,
             [lhs.as_erased(), rhs.as_erased()],
@@ -2864,7 +2910,7 @@ fn i1_constant_expr_binary_special_cases_fold() -> Result<(), IrError> {
     let i1_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_i1 = m.constant_expr(
+    let ptr_as_i1 = key.constants().constant_expr(
         i1_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -2876,7 +2922,7 @@ fn i1_constant_expr_binary_special_cases_fold() -> Result<(), IrError> {
 
     let add = constant_fold_binary_instruction(&mut key, BinaryOpcode::Add, ptr_as_i1, one)?
         .expect("i1 constexpr add folds to xor");
-    let expected_add = m.constant_expr(
+    let expected_add = key.constants().constant_expr(
         i1_ty.as_type(),
         ConstantExprOpcode::Xor,
         [ptr_as_i1.as_erased(), one.as_erased()],
@@ -2903,7 +2949,7 @@ fn vector_splat_desirable_binop_builds_splat_constant_expr() -> Result<(), IrErr
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let ptr_as_i32 = m.constant_expr(
+    let ptr_as_i32 = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -2912,8 +2958,9 @@ fn vector_splat_desirable_binop_builds_splat_constant_expr() -> Result<(), IrErr
         ConstantExprFlags::none(),
     )?;
     let one = i32_ty.const_int(1_i32).as_constant();
-    let lhs = vec_ty.const_vector::<Constant<'_, _>, _>([ptr_as_i32, ptr_as_i32])?;
-    let rhs = vec_ty.const_vector::<Constant<'_, _>, _>([one, one])?;
+    let lhs =
+        vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [ptr_as_i32, ptr_as_i32])?;
+    let rhs = vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [one, one])?;
 
     let folded = constant_fold_binary_instruction(
         &mut key,
@@ -2922,7 +2969,7 @@ fn vector_splat_desirable_binop_builds_splat_constant_expr() -> Result<(), IrErr
         rhs.as_constant(),
     )?
     .expect("vector splat desirable binop folds to splat constexpr");
-    let scalar = m.constant_expr(
+    let scalar = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::Add,
         [ptr_as_i32.as_erased(), one.as_erased()],
@@ -2930,7 +2977,7 @@ fn vector_splat_desirable_binop_builds_splat_constant_expr() -> Result<(), IrErr
         [],
         ConstantExprFlags::none(),
     )?;
-    let expected = vec_ty.const_vector::<Constant<'_, _>, _>([scalar, scalar])?;
+    let expected = vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [scalar, scalar])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -2947,7 +2994,7 @@ fn scalable_vector_fp_undef_binary_folds_to_nan_splat() -> Result<(), IrError> {
     let vec_ty = VectorType::scalable_of(f32_ty, lanes::<2>());
     let undef = vec_ty.as_type().undef().as_constant();
     let zero = f32_ty.const_float(0.0).as_constant();
-    let rhs = vec_ty.const_vector::<Constant<'_, _>, _>([zero, zero])?;
+    let rhs = vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [zero, zero])?;
 
     let folded =
         constant_fold_binary_instruction(&mut key, BinaryOpcode::Fadd, undef, rhs.as_constant())?
@@ -2985,10 +3032,10 @@ fn constant_fold_unary_fneg_undef_and_vector_elements() -> Result<(), IrError> {
     let vector_undef = vec_ty.as_type().undef().as_constant();
     let folded = constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, vector_undef)?
         .expect("fixed-vector fneg undef folds lane-wise");
-    let expected = vec_ty.const_vector::<Constant<'_, _>, _>([undef, undef])?;
+    let expected = vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [undef, undef])?;
     assert_eq!(folded, expected.as_constant());
 
-    let vector = vec_ty.const_vector::<Constant<'_, _>, _>([one, undef])?;
+    let vector = vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [one, undef])?;
     let folded =
         constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, vector.as_constant())?
             .expect("fixed-vector fneg folds");
@@ -3007,18 +3054,21 @@ fn constant_fold_unary_fneg_undef_and_vector_elements() -> Result<(), IrError> {
     assert_eq!(lane_zero, neg_one);
     assert_eq!(lane_one, undef);
 
-    let splat = vec_ty.const_vector::<Constant<'_, _>, _>([one, one])?;
+    let splat = vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [one, one])?;
     let folded = constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, splat.as_constant())?
         .expect("splat fneg folds");
-    let expected = vec_ty.const_vector::<Constant<'_, _>, _>([neg_one, neg_one])?;
+    let expected =
+        vec_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [neg_one, neg_one])?;
     assert_eq!(folded, expected.as_constant());
 
     let scalable_ty = VectorType::scalable_of(f32_ty, lanes::<2>());
-    let scalable_splat = scalable_ty.const_vector::<Constant<'_, _>, _>([one, one])?;
+    let scalable_splat =
+        scalable_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [one, one])?;
     let folded =
         constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, scalable_splat.as_constant())?
             .expect("scalable splat fneg folds");
-    let expected = scalable_ty.const_vector::<Constant<'_, _>, _>([neg_one, neg_one])?;
+    let expected =
+        scalable_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [neg_one, neg_one])?;
     assert_eq!(folded, expected.as_constant());
     let scalable_undef = scalable_ty.as_type().undef().as_constant();
     let folded = constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, scalable_undef)?
@@ -3073,10 +3123,10 @@ fn constant_fold_gep_poison_undef_and_noop_indices() -> Result<(), IrError> {
     assert_eq!(folded, base);
 
     let vec_i64_ty = VectorType::of(i64_ty, lanes::<2>());
-    let vec_zero = vec_i64_ty.const_vector::<ConstantIntValue<'_, i64, _>, _>([
-        i64_ty.const_zero(),
-        i64_ty.const_zero(),
-    ])?;
+    let vec_zero = vec_i64_ty.const_vector::<ConstantIntValue<'_, i64, _>, _>(
+        key.constants(),
+        [i64_ty.const_zero(), i64_ty.const_zero()],
+    )?;
     let folded = constant_fold_get_element_ptr(
         &mut key,
         i32_ty.as_type(),
@@ -3104,7 +3154,7 @@ fn constant_fold_gep_poison_undef_and_noop_indices() -> Result<(), IrError> {
     )?
     .expect("undef-base vector GEP folds");
     assert_eq!(vector_undef, vec_ptr_ty.as_type().undef().as_constant());
-    let expected = vec_ptr_ty.const_vector::<Constant<'_, _>, _>([base, base])?;
+    let expected = vec_ptr_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [base, base])?;
     assert_eq!(folded, expected.as_constant());
     Ok(())
 }
@@ -3125,7 +3175,7 @@ fn constant_fold_gep_inrange_noop_does_not_fold() -> Result<(), IrError> {
     let base = m.resolve(g)?.as_global_constant_ptr();
     let in_range =
         ConstantExprInRange::new(ApInt::from_words(64, &[0]), ApInt::from_words(64, &[1]));
-    let expr = m.constant_expr_with_options(
+    let expr = key.constants().constant_expr_with_options(
         base.ty(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), i64_ty.const_zero().as_erased()],
@@ -3219,7 +3269,7 @@ fn commuted_global_pointer_mask_folds_to_null() -> Result<(), IrError> {
         .align(MaybeAlign::from(Align::new(4)?))
         .initializer(i32_ty.const_zero())
         .build()?;
-    let ptr_as_int = m.constant_expr(
+    let ptr_as_int = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -3252,7 +3302,7 @@ fn global_pointer_zero_mask_folds_without_alignment() -> Result<(), IrError> {
         .global_builder("g", i32_ty.as_type())
         .initializer(i32_ty.const_zero())
         .build()?;
-    let ptr_as_int = m.constant_expr(
+    let ptr_as_int = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -3286,7 +3336,7 @@ fn global_variable_ptrtoint_and_ptrtoaddr_and_mask_fold_to_null() -> Result<(), 
         .build()?;
     let mask = i32_ty.const_int(2_i32).as_constant();
     for opcode in [ConstantExprOpcode::PtrToInt, ConstantExprOpcode::PtrToAddr] {
-        let ptr_as_int = m.constant_expr(
+        let ptr_as_int = key.constants().constant_expr(
             i32_ty.as_type(),
             opcode,
             [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -3317,7 +3367,7 @@ fn global_variable_ptrtoint_mask_uses_implicit_datalayout_alignment() -> Result<
         .global_builder("g", i32_ty.as_type())
         .initializer(i32_ty.const_zero())
         .build()?;
-    let ptr_as_int = m.constant_expr(
+    let ptr_as_int = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -3354,7 +3404,7 @@ fn function_ptr_and_mask_folds_to_zero(
         .function_builder::<(), _>("f", fn_ty)
         .align(function_align)
         .build()?;
-    let ptr_as_int = m.constant_expr(
+    let ptr_as_int = key.constants().constant_expr(
         i32_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(f)?.as_global_constant_ptr().as_erased()],

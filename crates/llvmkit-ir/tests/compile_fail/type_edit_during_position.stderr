@@ -1,0 +1,33 @@
+error[E0499]: cannot borrow `layout` as mutable more than once at a time
+  --> tests/compile_fail/type_edit_during_position.rs:21:5
+   |
+20 |     let builder = IrBuilder::at_end(&mut layout, entry)?;
+   |                                     ----------- first mutable borrow occurs here
+21 |     layout
+   |     ^^^^^^ second mutable borrow occurs here
+...
+25 |     builder.ret_void()?;
+   |     ------- first borrow later used here
+
+error[E0499]: cannot borrow `layout` as mutable more than once at a time
+  --> tests/compile_fail/type_edit_during_position.rs:24:35
+   |
+20 |     let builder = IrBuilder::at_end(&mut layout, entry)?;
+   |                                     ----------- first mutable borrow occurs here
+...
+24 |     pending.replace_all_uses_with(&mut layout, integer.const_zero().as_erased())?;
+   |                                   ^^^^^^^^^^^ second mutable borrow occurs here
+25 |     builder.ret_void()?;
+   |     ------- first borrow later used here
+
+error[E0499]: cannot borrow `operands` as mutable more than once at a time
+  --> tests/compile_fail/type_edit_during_position.rs:53:59
+   |
+51 |     ir.array_type_n::<i32, 2>().const_array(
+   |                                 ----------- first borrow later used by call
+52 |         operands.constants(),
+   |         -------- first mutable borrow occurs here
+53 |         std::iter::once(first).chain(std::iter::once_with(|| {
+   |                                                           ^^ second mutable borrow occurs here
+54 |             operands
+   |             -------- second borrow occurs due to use of `operands` in closure

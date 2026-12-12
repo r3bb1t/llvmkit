@@ -547,12 +547,14 @@ fn a_branch_target_rejects_a_block_from_another_module() {
 /// takes `ArrayRef<Constant *>`.
 #[test]
 fn a_constant_operand_rejects_a_constant_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut owner = Module::dynamic("home");
+    let mut key = owner.layout_token();
+    let home = key.module();
     let foreign = Module::dynamic("foreign");
     let array = ArrayType::of(home.i32_type(), 1);
 
     let before = format!("{home}");
-    let result = array.const_array([foreign.i32_type().const_int(1i32)]);
+    let result = array.const_array(key.constants(), [foreign.i32_type().const_int(1i32)]);
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
     assert_eq!(
         format!("{home}"),
@@ -631,7 +633,10 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
     // Take the token before the snapshot: interning a type is not the
     // mutation under test — upstream's `StructType`s live in the
     // `LLVMContext`, not the module.
-    let nest = home.get_or_insert_struct_of::<Nest>().expect("%Nest");
+    let nest = home_key
+        .types()
+        .get_or_insert_struct_of::<Nest>()
+        .expect("%Nest");
 
     let before = format!("{home}");
     let b = IrBuilder::new_for::<Dyn>(&mut home_key)
@@ -730,9 +735,11 @@ fn set_initializer_rejects_a_constant_from_another_module() {
 /// takes a `Value *`.
 #[test]
 fn metadata_constant_still_rejects_a_constant_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home = Module::dynamic("home");
     let foreign = Module::dynamic("foreign");
-    let result = home.metadata_constant(foreign.i32_type().const_int(1i32));
+    let result = home
+        .layout_token()
+        .metadata_constant(foreign.i32_type().const_int(1i32));
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
 }
 
@@ -827,7 +834,9 @@ fn the_vector_constructors_reject_an_element_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn the_struct_constructors_reject_an_element_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
     let view = home.as_view();
     let element = foreign.i32_type().as_type();
@@ -849,7 +858,7 @@ fn the_struct_constructors_reject_an_element_from_another_module() {
     assert!(problems.is_empty(), "{problems:#?}");
 
     let foreign_void = foreign.void_type().as_type();
-    let opaque = home.opaque_struct("S").expect("fresh name");
+    let opaque = home_key.types().opaque_struct("S").expect("fresh name");
     let problems = not_refused(vec![
         (
             "struct_type(void)",
@@ -869,7 +878,11 @@ fn the_struct_constructors_reject_an_element_from_another_module() {
         ),
         (
             "set_struct_body(void)",
-            without_value(home.set_struct_body(opaque, [foreign_void], false)),
+            without_value(
+                home_key
+                    .types()
+                    .set_struct_body(opaque, [foreign_void], false),
+            ),
         ),
     ]);
     assert!(problems.is_empty(), "{problems:#?}");
@@ -1302,12 +1315,14 @@ fn ifunc_builder_rejects_a_value_type_from_another_module() {
 /// takes `Constant *` operands and a `Type *` uniqued per `LLVMContext`.
 #[test]
 fn constant_expr_rejects_a_type_or_operand_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut owner = Module::dynamic("home");
+    let mut key = owner.layout_token();
+    let home = key.module();
     let foreign = Module::dynamic("foreign");
     let own = home.i32_type().const_int(1i32).as_erased();
     let before = format!("{home}");
 
-    let from_type = home.constant_expr(
+    let from_type = key.constants().constant_expr(
         foreign.i32_type().as_type(),
         llvmkit_ir::ConstantExprOpcode::Add,
         [own, own],
@@ -1319,7 +1334,7 @@ fn constant_expr_rejects_a_type_or_operand_from_another_module() {
         matches!(from_type, Err(IrError::ForeignType)),
         "{from_type:?}"
     );
-    let from_operand = home.constant_expr(
+    let from_operand = key.constants().constant_expr(
         home.i32_type().as_type(),
         llvmkit_ir::ConstantExprOpcode::Add,
         [foreign.i32_type().const_int(1i32).as_erased(), own],
@@ -1344,7 +1359,9 @@ fn constant_expr_rejects_a_type_or_operand_from_another_module() {
 /// a `BasicBlock *`, whose parent is its own function.
 #[test]
 fn block_address_rejects_a_block_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut owner = Module::dynamic("home");
+    let mut key = owner.layout_token();
+    let home = key.module();
     let mut foreign_owner = Module::dynamic("foreign");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
@@ -1362,7 +1379,9 @@ fn block_address_rejects_a_block_from_another_module() {
         .expect("append block");
 
     let before = format!("{home}");
-    let result = home.block_address(foreign.resolve(g).expect("live ID"), &foreign_block);
+    let result = key
+        .constants()
+        .block_address(foreign.resolve(g).expect("live ID"), &foreign_block);
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
     assert_eq!(
         format!("{home}"),
@@ -1379,19 +1398,27 @@ fn block_address_rejects_a_block_from_another_module() {
 /// (`lib/IR/Value.cpp`), which takes a `Value *`.
 #[test]
 fn forward_ref_placeholder_rejects_a_type_or_replacement_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut reference_layout = home_owner.layout_token();
+    let home = reference_layout.module();
     let foreign = Module::dynamic("foreign");
 
-    let foreign_type = home.forward_ref_value_placeholder(foreign.i32_type().as_type());
+    let foreign_type = reference_layout
+        .constants()
+        .forward_ref_value_placeholder(foreign.i32_type().as_type());
     assert!(
         matches!(foreign_type, Err(IrError::ForeignType)),
         "{foreign_type:?}"
     );
 
-    let placeholder = home
+    let placeholder = reference_layout
+        .constants()
         .forward_ref_value_placeholder(home.i32_type().as_type())
         .expect("placeholder");
-    let result = placeholder.replace_all_uses_with(foreign.i32_type().const_int(1i32).as_erased());
+    let result = placeholder.replace_all_uses_with(
+        &mut reference_layout,
+        foreign.i32_type().const_int(1i32).as_erased(),
+    );
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
 }
 
@@ -1402,7 +1429,9 @@ fn forward_ref_placeholder_rejects_a_type_or_replacement_from_another_module() {
 /// (`lib/IR/Constants.cpp`) take a `GlobalValue *`.
 #[test]
 fn global_wrapping_constants_reject_a_global_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut owner = Module::dynamic("home");
+    let mut key = owner.layout_token();
+    let home = key.module();
     let mut foreign_owner = Module::dynamic("foreign");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
@@ -1419,9 +1448,9 @@ fn global_wrapping_constants_reject_a_global_from_another_module() {
         .as_global_constant_ptr();
 
     let before = format!("{home}");
-    let dso = home.dso_local_equivalent_global(foreign_global);
+    let dso = key.constants().dso_local_equivalent_global(foreign_global);
     assert!(matches!(dso, Err(IrError::ForeignValueId)), "{dso:?}");
-    let no_cfi = home.no_cfi_global(foreign_global);
+    let no_cfi = key.constants().no_cfi_global(foreign_global);
     assert!(matches!(no_cfi, Err(IrError::ForeignValueId)), "{no_cfi:?}");
     assert_eq!(
         format!("{home}"),
@@ -1437,12 +1466,14 @@ fn global_wrapping_constants_reject_a_global_from_another_module() {
 /// takes `Constant *` operands.
 #[test]
 fn ptr_auth_rejects_a_pointer_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut owner = Module::dynamic("home");
+    let mut key = owner.layout_token();
+    let home = key.module();
     let foreign = Module::dynamic("foreign");
     let own_null = home.ptr_type_in::<0>().const_null();
 
     let before = format!("{home}");
-    let result = home.ptr_auth(
+    let result = key.constants().ptr_auth(
         foreign.ptr_type_in::<0>().const_null(),
         home.i32_type().const_int(0i32),
         home.i64_type().const_int(0i64),
@@ -1947,7 +1978,9 @@ fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
         .globals()
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
-    let foreign_asm = foreign.inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new());
+    let foreign_asm = foreign_layout
+        .inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new())
+        .expect("valid inline asm");
     let own_callee = home.resolve(h).expect("live ID").as_erased();
     let no_args = Vec::<Value<'_, DynBrand>>::new;
     let b = builder(&mut home_key, "f");
@@ -2069,7 +2102,9 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
         .globals()
         .add_typed_function::<i32, (), _>("typed_g", Linkage::External)
         .expect("typed_g");
-    let foreign_asm = foreign.inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new());
+    let foreign_asm = foreign_layout
+        .inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new())
+        .expect("valid inline asm");
     let home_null = home.ptr_type_in::<0>().const_null();
     let no_values: Vec<Value<'_, DynBrand>> = Vec::new();
     let no_args = Vec::<Value<'_, DynBrand>>::new;
@@ -2286,7 +2321,9 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
         .globals()
         .add_typed_function::<i32, (), _>("typed_h", Linkage::External)
         .expect("typed_h");
-    let home_asm = home.inline_asm(home_fn_ty, "nop", "=r", InlineAsmOptions::new());
+    let home_asm = home_key
+        .inline_asm(home_fn_ty, "nop", "=r", InlineAsmOptions::new())
+        .expect("valid inline asm");
     let home_null = home.ptr_type_in::<0>().const_null();
     let mixed = || {
         OperandBundleDef::new(
@@ -4990,15 +5027,21 @@ fn a_type_entry_rejects_a_type_from_another_module() {
     let mut home_owner = Module::dynamic("home");
     let mut home_layout = home_owner.layout_token();
     let home = home_layout.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_key = foreign_owner.layout_token();
+    let foreign = foreign_key.module();
     let home_i32 = home.i32_type().as_type();
     let foreign_i32 = foreign.i32_type().as_type();
     let foreign_fn = foreign
         .function_type_no_parameters(foreign.void_type())
         .expect("valid function type");
-    let home_struct = home.opaque_struct("S").expect("opaque");
-    let home_struct_dyn = home.opaque_struct("T").expect("opaque").as_dyn();
-    let foreign_struct = foreign.opaque_struct("S").expect("opaque");
+    let home_struct = home_layout.types().opaque_struct("S").expect("opaque");
+    let home_struct_dyn = home_layout
+        .types()
+        .opaque_struct("T")
+        .expect("opaque")
+        .as_dyn();
+    let foreign_struct = foreign_key.types().opaque_struct("S").expect("opaque");
     let abs = llvmkit_ir::IntrinsicId::ABS;
     let memcpy = llvmkit_ir::IntrinsicId::MEMCPY;
     let home_abs_ty = home
@@ -5047,22 +5090,34 @@ fn a_type_entry_rejects_a_type_from_another_module() {
         (
             "set_struct_body (element)",
             IrError::ForeignType,
-            without_value(home.set_struct_body(home_struct, [foreign_i32], false)),
+            without_value(
+                home_layout
+                    .types()
+                    .set_struct_body(home_struct, [foreign_i32], false),
+            ),
         ),
         (
             "set_struct_body (struct)",
             IrError::ForeignType,
-            without_value(home.set_struct_body(foreign_struct, [home_i32], false)),
+            without_value(
+                home_layout
+                    .types()
+                    .set_struct_body(foreign_struct, [home_i32], false),
+            ),
         ),
         (
             "set_struct_body_dyn (element)",
             IrError::ForeignType,
-            home.set_struct_body_dyn(home_struct_dyn, [foreign_i32], false),
+            home_layout
+                .types()
+                .set_struct_body_dyn(home_struct_dyn, [foreign_i32], false),
         ),
         (
             "set_struct_body_dyn (struct)",
             IrError::ForeignType,
-            home.set_struct_body_dyn(foreign_struct.as_dyn(), [home_i32], false),
+            home_layout
+                .types()
+                .set_struct_body_dyn(foreign_struct.as_dyn(), [home_i32], false),
         ),
         (
             "add_function_dyn",

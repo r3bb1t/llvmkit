@@ -34,11 +34,12 @@ impl LoopDebugInfo {
         };
 
         let ir = layout.module();
-        let file = ir.metadata_specialized(SpecializedMetadataNode::new(DiFile).with_fields([
-            MetadataField::new("filename", Field::String(SOURCE_FILE.into())),
-            MetadataField::new("directory", Field::String(".".into())),
-        ]))?;
-        let unit = ir.metadata_specialized(
+        let file =
+            layout.metadata_specialized(SpecializedMetadataNode::new(DiFile).with_fields([
+                MetadataField::new("filename", Field::String(SOURCE_FILE.into())),
+                MetadataField::new("directory", Field::String(".".into())),
+            ]))?;
+        let unit = layout.metadata_specialized(
             SpecializedMetadataNode::new(DiCompileUnit)
                 .distinct()
                 .with_fields([
@@ -49,24 +50,23 @@ impl LoopDebugInfo {
         )?;
         let units = layout.get_or_insert_named_metadata(NamedMetadataName::DbgCu)?;
         layout.named_metadata_add_operand(units, unit)?;
-        layout.add_module_flag(
-            ModuleFlagBehavior::Warning,
-            "Debug Info Version",
-            ir.metadata_constant(ir.i32_type().const_int(3_i32))?,
-        )?;
+        let version = layout.metadata_constant(ir.i32_type().const_int(3_i32))?;
+        layout.add_module_flag(ModuleFlagBehavior::Warning, "Debug Info Version", version)?;
 
-        let int =
-            ir.metadata_specialized(SpecializedMetadataNode::new(DiBasicType).with_fields([
+        let int = layout.metadata_specialized(
+            SpecializedMetadataNode::new(DiBasicType).with_fields([
                 MetadataField::new("name", Field::String("int".into())),
                 MetadataField::new("size", Field::Integer(32)),
                 MetadataField::new("encoding", Field::Integer(DW_ATE_SIGNED)),
-            ]))?;
-        let types = ir.metadata_tuple([int, int, ir.metadata_node(MetadataKind::Null)?])?;
-        let signature = ir.metadata_specialized(
+            ]),
+        )?;
+        let null = layout.metadata_node(MetadataKind::Null)?;
+        let types = layout.metadata_tuple([int, int, null])?;
+        let signature = layout.metadata_specialized(
             SpecializedMetadataNode::new(DiSubroutineType)
                 .field(MetadataField::new("types", Field::Metadata(types))),
         )?;
-        let scope = ir.metadata_specialized(
+        let scope = layout.metadata_specialized(
             SpecializedMetadataNode::new(DiSubprogram)
                 .distinct()
                 .with_fields([
@@ -86,8 +86,8 @@ impl LoopDebugInfo {
             .set_metadata(MetadataAttachmentKind::Dbg, scope)?;
 
         Ok(Self {
-            expression: ir.metadata_specialized(SpecializedMetadataNode::new(DiExpression))?,
-            variable: ir.metadata_specialized(
+            expression: layout.metadata_specialized(SpecializedMetadataNode::new(DiExpression))?,
+            variable: layout.metadata_specialized(
                 SpecializedMetadataNode::new(DiLocalVariable).with_fields([
                     MetadataField::new("name", Field::String("next".into())),
                     MetadataField::new("scope", Field::Metadata(scope)),
@@ -96,7 +96,7 @@ impl LoopDebugInfo {
                     MetadataField::new("type", Field::Metadata(int)),
                 ]),
             )?,
-            location: ir.metadata_specialized(
+            location: layout.metadata_specialized(
                 SpecializedMetadataNode::new(DiLocation).with_fields([
                     MetadataField::new("line", Field::Integer(2)),
                     MetadataField::new("scope", Field::Metadata(scope)),

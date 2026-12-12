@@ -30,7 +30,7 @@
 use core::num::NonZeroU32;
 
 use llvmkit_asmparser::ll_parser::Parser;
-use llvmkit_asmparser::{SlotMapping, parse_type, parse_type_at_beginning, parse_type_with_slots};
+use llvmkit_asmparser::{ParsedModule, parse_type, parse_type_at_beginning};
 use llvmkit_ir::{
     AddressSpace, AnyTypeEnum, ArrayType, DynBrand, IrError, LayoutToken, MAX_INT_BITS, Module,
     Type, VectorType, lanes,
@@ -175,10 +175,11 @@ fn an_array_constant_of_a_non_array_element_is_refused_at_its_first_element() {
 #[test]
 fn a_bare_void_is_refused_by_the_standalone_type_parser() {
     const SOURCE: &[u8] = b"void";
-    let m = Module::dynamic("type_validity");
+    let mut owner = Module::dynamic("type_validity");
+    let mut key = owner.layout_token();
     for error in [
-        parse_type(SOURCE, &m).expect_err("`parse_type` refuses a bare `void`"),
-        parse_type_at_beginning(SOURCE, &m)
+        parse_type(SOURCE, &mut key).expect_err("`parse_type` refuses a bare `void`"),
+        parse_type_at_beginning(SOURCE, &mut key)
             .expect_err("`parse_type_at_beginning` refuses a bare `void`"),
     ] {
         assert_eq!(
@@ -258,8 +259,9 @@ fn an_array_or_vector_type_reports_upstream_syntax_errors() {
             "{source}"
         );
     }
-    let m = Module::dynamic("type_validity");
-    let widest = parse_type(b"[18446744073709551615 x i8]", &m).expect("the count fits");
+    let mut owner = Module::dynamic("type_validity");
+    let mut key = owner.layout_token();
+    let widest = parse_type(b"[18446744073709551615 x i8]", &mut key).expect("the count fits");
     assert_eq!(widest.to_string(), "[18446744073709551615 x i8]");
 }
 
@@ -271,13 +273,12 @@ fn an_array_or_vector_type_reports_upstream_syntax_errors() {
 const GRID_SOURCE: &[u8] = b"%opaque = type opaque\n";
 
 /// Parses [`GRID_SOURCE`] into the module `key` is the layout token of, and
-/// returns the `SlotMapping` every grid spelling is parsed through.
-fn grid_slots(key: LayoutToken<'_, DynBrand>) -> SlotMapping<'_, DynBrand> {
+/// keeps the slot mapping for parsing each grid spelling.
+fn grid_slots(key: LayoutToken<'_, DynBrand>) -> ParsedModule<'_, DynBrand> {
     Parser::new(GRID_SOURCE, key)
         .expect("lexer primes")
         .parse_module()
         .expect("the grid's module parses")
-        .slot_mapping
 }
 
 /// The element kinds of the agreement grid, by `.ll` spelling.
@@ -498,7 +499,7 @@ fn the_builder_and_the_parser_agree_on_every_derived_type() {
     let mut module = Module::dynamic("agreement");
     let key = module.layout_token();
     let m = key.module();
-    let slots = grid_slots(key);
+    let mut grid = grid_slots(key);
     let mut unexpected = Vec::new();
     for container in Container::ALL {
         for &text in ELEMENTS {
@@ -506,7 +507,7 @@ fn the_builder_and_the_parser_agree_on_every_derived_type() {
             let spelled = container.spell(text);
             let label = container.label();
             let built = container.build(m, element);
-            let parsed = parse_type_with_slots(spelled.as_bytes(), m, &slots);
+            let parsed = grid.parse_type(spelled.as_bytes());
             match (built, parsed) {
                 (Ok(built), Ok(parsed)) => {
                     if built != parsed {
@@ -562,26 +563,29 @@ fn the_builder_and_the_parser_agree_on_every_derived_type() {
 /// upstream counterpart, for the reason the law above gives.
 #[test]
 fn the_builder_and_the_parser_agree_at_the_numeric_limits() {
-    let m = Module::dynamic("agreement");
+    let mut owner = Module::dynamic("agreement");
+    let mut key = owner.layout_token();
+    let m = key.module();
 
-    let parsed = parse_type(b"ptr addrspace(16777215)", &m).expect("the largest space parses");
+    let parsed =
+        parse_type(b"ptr addrspace(16777215)", &mut key).expect("the largest space parses");
     assert_eq!(parsed, m.ptr_type(AddressSpace::MAX).as_type());
     assert_eq!(
-        parse_type(b"ptr addrspace(16777216)", &m)
+        parse_type(b"ptr addrspace(16777216)", &mut key)
             .expect_err("one past the largest space")
             .to_string(),
         "invalid address space, must be a 24-bit integer"
     );
     assert_eq!(AddressSpace::new(16_777_216), None);
 
-    let parsed = parse_type(b"i8388608", &m).expect("the widest integer parses");
+    let parsed = parse_type(b"i8388608", &mut key).expect("the widest integer parses");
     let built = m
         .custom_width_int_type(MAX_INT_BITS)
         .expect("the widest integer builds");
     assert_eq!(parsed, built.as_type());
     for (spelled, bits) in [("i8388609", MAX_INT_BITS + 1), ("i0", 0)] {
         assert_eq!(
-            parse_type(spelled.as_bytes(), &m)
+            parse_type(spelled.as_bytes(), &mut key)
                 .expect_err("out of range")
                 .to_string(),
             "bitwidth for integer type out of range",
@@ -596,19 +600,19 @@ fn the_builder_and_the_parser_agree_at_the_numeric_limits() {
         );
     }
 
-    let parsed = parse_type(b"<4294967295 x i8>", &m).expect("the longest vector parses");
+    let parsed = parse_type(b"<4294967295 x i8>", &mut key).expect("the longest vector parses");
     let built = m
         .vector_type(m.i8_type(), NonZeroU32::MAX)
         .expect("the longest vector builds");
     assert_eq!(parsed, built.as_type());
     assert_eq!(
-        parse_type(b"<4294967296 x i8>", &m)
+        parse_type(b"<4294967296 x i8>", &mut key)
             .expect_err("one past the longest vector")
             .to_string(),
         "size too large for vector"
     );
     assert_eq!(
-        parse_type(b"<0 x i8>", &m)
+        parse_type(b"<0 x i8>", &mut key)
             .expect_err("no vector has zero elements")
             .to_string(),
         "zero element vector is illegal"
@@ -632,17 +636,17 @@ fn each_element_spells_the_type_the_builder_builds() {
     let mut module = Module::dynamic("agreement");
     let key = module.layout_token();
     let m = key.module();
-    let slots = grid_slots(key);
+    let mut grid = grid_slots(key);
     for &text in ELEMENTS {
         let built = element(m, text).expect("every grid element builds");
         let parsed = if text == "void" {
-            let function = parse_type_with_slots(b"void ()", m, &slots).expect("`void ()` parses");
+            let function = grid.parse_type(b"void ()").expect("`void ()` parses");
             match AnyTypeEnum::from(function) {
                 AnyTypeEnum::Function(function) => function.return_type(),
                 _ => panic!("`void ()` parses to a function type"),
             }
         } else {
-            parse_type_with_slots(text.as_bytes(), m, &slots)
+            grid.parse_type(text.as_bytes())
                 .unwrap_or_else(|e| panic!("`{text}`: {e}"))
         };
         assert_eq!(
@@ -669,8 +673,9 @@ fn each_container_spells_its_upstream_syntax() {
             "void (i32)",
         ]
     );
-    let m = Module::dynamic("agreement");
+    let mut owner = Module::dynamic("agreement");
+    let mut key = owner.layout_token();
     for text in &spelled {
-        parse_type(text.as_bytes(), &m).unwrap_or_else(|e| panic!("`{text}`: {e}"));
+        parse_type(text.as_bytes(), &mut key).unwrap_or_else(|e| panic!("`{text}`: {e}"));
     }
 }

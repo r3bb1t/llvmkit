@@ -42,8 +42,8 @@ use super::metadata::{
 use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified};
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::value::{
-    HasDebugLoc, HasName, SetName, Typed, UseList, Value, ValueData, ValueKindData, ValueSlot,
-    ValueSlotAccess, sealed,
+    HasDebugLoc, HasName, SetName, Typed, UseListStorage, Value, ValueData, ValueKindData,
+    ValueSlot, ValueSlotAccess, sealed,
 };
 use super::value_id::BlockId;
 use super::value_id::ViewIn;
@@ -751,7 +751,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlock<'ctx, Dyn, Unterminated, B> {
             name: RefCell::new((!name.is_empty()).then_some(name)),
             debug_loc: None,
             kind: ValueKindData::BasicBlock(BasicBlockData::new(None)),
-            use_list: RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         edit.complete();
         Ok(Self::from_parts(
@@ -1150,6 +1150,9 @@ impl<
     fn invalidate_adjacent(&self, slot: Option<ValueSlot>) {
         if let Some(slot) = slot
             && let ValueKindData::Instruction(inst) = &self.module.value_data(slot).kind
+            // Only computation targets observe neighbors. A branch plan
+            // depends on its own operands and placement.
+            && !inst.kind.is_terminator()
         {
             inst.invalidate_match();
         }
@@ -1442,7 +1445,8 @@ impl<
     /// # Errors
     ///
     /// [`IrError::ForeignLayoutToken`] if `key` is another module's, and
-    /// [`IrError::ForeignValueId`] if `dest` is.
+    /// [`IrError::ForeignValueId`] if `dest` is. Appending a nonempty
+    /// list past a terminator returns [`crate::BuilderError::PositionAfterTerminator`].
     pub fn splice_into<R2: ReturnMarker, S2: BlockTerminationState>(
         self,
         key: &mut LayoutToken<'ctx, B>,
@@ -1456,13 +1460,16 @@ impl<
         // Boundary: the caller's destination block, admitted against this
         // block's module before either block is read or drained.
         let dest_id = dest.to_erased().slot_in(self.module.id())?;
+        self.module.require_live(self.id)?;
         let module = self.module.module();
         let source_fn_id = self.parent_id();
         let dest_fn_id = dest.parent_id();
         let rehome_names = source_fn_id != dest_fn_id;
-        self.module.require_live(self.id)?;
         if self.id == dest_id || self.data().instructions.borrow().is_empty() {
             return Ok(());
+        }
+        if dest.terminator_slot().is_some() {
+            return Err(crate::BuilderError::PositionAfterTerminator.into());
         }
         let names = if rehome_names && let Some(dest_fn_id) = dest_fn_id {
             let dest_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(dest_fn_id, own);
@@ -1505,7 +1512,7 @@ impl<
 
     /// The terminator's slot, or `None` when the block is empty or its last
     /// instruction is not a terminator. Ports `BasicBlock::getTerminator`.
-    fn terminator_slot(&self) -> Option<ValueSlot> {
+    pub(super) fn terminator_slot(&self) -> Option<ValueSlot> {
         let last = self.data().instructions.borrow().last()?;
         match &self.module.value_data(last).kind {
             ValueKindData::Instruction(data) if data.kind.is_terminator() => Some(last),
@@ -1648,24 +1655,24 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C2: Capability,
     {
         key.admit(self.module.id())?;
-        self.split_at_in(key.module(), before, name, None)
+        self.split_at_in(key.module(), before, name.into(), None)
     }
 
     /// Crate-internal body of [`split_at`](Self::split_at), for a caller that
     /// already holds the module's layout permission further up (a pass
     /// context, which a pass reaches only through `&mut` borrows of it).
-    pub(crate) fn split_at_in<Name, C2>(
+    pub(crate) fn split_at_in<C2>(
         self,
         module_token: &'ctx Module<B, Unverified>,
         before: &InstructionView<'ctx, B, C2>,
-        name: Name,
+        name: String,
         writer_revision: Option<&Cell<u64>>,
     ) -> IrResult<BasicBlock<'ctx, R, Terminated, B>>
     where
-        Name: Into<String>,
         C: CanMutate,
         C2: Capability,
     {
+        self.module.require_live(self.id)?;
         let own = self.module.proven_mutable();
         // Boundary: the caller's split point, admitted before the block is
         // read or a new block created.
@@ -1684,10 +1691,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // DebugLoc Loc = I->getStableDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
         // The source is in this owner. If removing the atom creates a
         // metadata node it belongs to the same publication as the splice.
-        let name = parent_fn
-            .data()
-            .symbol_table
-            .prepare_local_name(&name.into())?;
+        let name = parent_fn.data().symbol_table.prepare_local_name(&name)?;
         let module = module_token.core_ref();
         // Removing the atom can itself publish a fresh metadata node.
         let edit = module.begin_publication(writer_revision)?;
@@ -1785,6 +1789,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C2: Capability,
     {
         key.admit(self.module.id())?;
+        let name = name.into();
+        self.module.require_live(self.id)?;
         let own = self.module.proven_mutable();
         // Boundary: the caller's split point, admitted before the block is
         // read or a new block created.
@@ -1810,10 +1816,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         }
         let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
-        let name = parent_fn
-            .data()
-            .symbol_table
-            .prepare_local_name(&name.into())?;
+        let name = parent_fn.data().symbol_table.prepare_local_name(&name)?;
         let module = key.module().core_ref();
         // Removing the atom can itself publish a fresh metadata node.
         let edit = module.begin_semantic_edit()?;
@@ -1860,7 +1863,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             };
             // TI->replaceSuccessorWith(this, New);
             if let ValueKindData::Instruction(data) = &self.module.value_data(terminator).kind {
-                crate::cfg::replace_successor_with(&edit, &data.kind, self.id, new_id);
+                crate::cfg::replace_successor_with(&edit, data, self.id, new_id);
             }
             crate::cfg::sync_block_uses(&edit, terminator, self.id);
             crate::cfg::sync_block_uses(&edit, terminator, new_id);

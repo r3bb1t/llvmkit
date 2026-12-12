@@ -55,14 +55,14 @@ fn node<B: ModuleBrand>(
 /// Debugify.cpp::applyDebugifyMetadata, using records for debug values.
 fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<()> {
     let module = editor.module_mut();
-    let file = module.metadata_specialized(node(
+    let file = editor.metadata_specialized(node(
         DiFile,
         [
             MetadataField::new("filename", Text(module.name().to_owned())),
             MetadataField::new("directory", Text("/".into())),
         ],
     ))?;
-    let unit = module.metadata_specialized(
+    let unit = editor.metadata_specialized(
         node(
             DiCompileUnit,
             [
@@ -96,13 +96,13 @@ fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<
 
     let counts = editor.get_or_insert_named_metadata(NamedMetadataName::Debugify)?;
     for count in [synthetic.next_line - 1, synthetic.next_variable - 1] {
-        let constant = module.metadata_constant(module.i32_type().const_int(count))?;
-        let tuple = module.metadata_tuple([constant])?;
+        let constant = editor.metadata_constant(module.i32_type().const_int(count))?;
+        let tuple = editor.metadata_tuple([constant])?;
         editor.named_metadata_add_operand(counts, tuple)?;
     }
     let version = ModuleFlagKey::from("Debug Info Version");
     if module.module_flag(&version).is_none() {
-        let value = module.metadata_constant(module.i32_type().const_int(3_u32))?;
+        let value = editor.metadata_constant(module.i32_type().const_int(3_u32))?;
         editor.add_module_flag(ModuleFlagBehavior::Warning, version, value)?;
     }
     Ok(())
@@ -129,8 +129,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         editor: &mut ModuleEditor<'module, B>,
         function: FunctionValue<'module, Dyn, B>,
     ) -> IrResult<()> {
-        let module = self.module;
-        let scope = module.metadata_reserve();
+        let scope = editor.metadata_reserve()?;
         let start = self.next_line;
         let mut variables = Vec::new();
         let mut first_terminator = None;
@@ -138,7 +137,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
             let mut locations = Vec::new();
             for instruction in block.instructions() {
                 let line = next(&mut self.next_line)?;
-                let metadata = module.metadata_specialized(node(
+                let metadata = editor.metadata_specialized(node(
                     DiLocation,
                     [
                         MetadataField::new("line", Integer(line.into())),
@@ -210,12 +209,10 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
             variables.push(self.variable(editor, scope, &location, location.instruction)?);
         }
 
-        let subroutine = module.metadata_specialized(node(
+        let types = editor.metadata_tuple([])?;
+        let subroutine = editor.metadata_specialized(node(
             DiSubroutineType,
-            [MetadataField::new(
-                "types",
-                Metadata(module.metadata_tuple([])?),
-            )],
+            [MetadataField::new("types", Metadata(types))],
         ))?;
         let name = function.name().unwrap_or_default();
         let mut flags = DispFlags::definition().union(DispFlags::flag("DISPFlagOptimized"));
@@ -234,11 +231,11 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
                 MetadataField::new("scopeLine", Integer(start.into())),
                 MetadataField::new("spFlags", MetadataFieldValue::DispFlags(flags)),
                 MetadataField::new("unit", Metadata(self.unit)),
-                MetadataField::new("retainedNodes", Metadata(module.metadata_tuple(variables)?)),
+                MetadataField::new("retainedNodes", Metadata(editor.metadata_tuple(variables)?)),
             ],
         )
         .distinct();
-        module.metadata_set(scope, MetadataKind::Specialized(program))?;
+        editor.metadata_set(scope, MetadataKind::Specialized(program))?;
         editor
             .globals()
             .edit_function(function.id())?
@@ -258,8 +255,8 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         } else {
             location.instruction.to_erased()
         };
-        let variable_type = self.variable_type(value.ty())?;
-        let variable = module.metadata_specialized(node(
+        let variable_type = self.variable_type(editor, value.ty())?;
+        let variable = editor.metadata_specialized(node(
             DiLocalVariable,
             [
                 MetadataField::new("name", Text(next(&mut self.next_variable)?.to_string())),
@@ -269,7 +266,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
                 MetadataField::new("type", Metadata(variable_type)),
             ],
         ))?;
-        let expression = module.metadata_specialized(node(DiExpression, []))?;
+        let expression = editor.metadata_specialized(node(DiExpression, []))?;
         editor.push_instruction_debug_record(
             anchor.to_erased().id(),
             DebugRecord::Variable(DebugVariableRecord::new(
@@ -283,7 +280,11 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         Ok(variable)
     }
 
-    fn variable_type(&mut self, ty: Type<'module, B>) -> IrResult<MetadataId<B>> {
+    fn variable_type(
+        &mut self,
+        editor: &mut ModuleEditor<'module, B>,
+        ty: Type<'module, B>,
+    ) -> IrResult<MetadataId<B>> {
         let size = SizedType::try_from(ty).map_or(0, |ty| {
             self.module
                 .as_view()
@@ -294,7 +295,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         if let Some(&ty) = self.types.get(&size) {
             return Ok(ty);
         }
-        let ty = self.module.metadata_specialized(node(
+        let ty = editor.metadata_specialized(node(
             DiBasicType,
             [
                 MetadataField::new("name", Text(format!("ty{size}"))),

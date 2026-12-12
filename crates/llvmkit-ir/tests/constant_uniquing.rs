@@ -120,10 +120,16 @@ fn structurally_equal_constants_are_one_node() -> Result<(), IrError> {
 /// llvmkit's arena model has to establish deliberately instead.
 #[test]
 fn forward_ref_placeholders_stay_distinct() -> Result<(), IrError> {
-    let m = module_new!("uniquing-placeholder")?;
+    let mut m_owner = module_new!("uniquing-placeholder")?;
+    let mut reference_layout = m_owner.layout_token();
+    let m = reference_layout.module();
     let ptr_ty = m.ptr_type_in::<0>();
-    let first = m.forward_ref_value_placeholder(ptr_ty.as_type())?;
-    let second = m.forward_ref_value_placeholder(ptr_ty.as_type())?;
+    let first = reference_layout
+        .constants()
+        .forward_ref_value_placeholder(ptr_ty.as_type())?;
+    let second = reference_layout
+        .constants()
+        .forward_ref_value_placeholder(ptr_ty.as_type())?;
     assert_ne!(
         first.as_constant(),
         second.as_constant(),
@@ -141,10 +147,16 @@ fn forward_ref_placeholders_stay_distinct() -> Result<(), IrError> {
 /// stands in for upstream's typed sentinel objects.
 #[test]
 fn forward_ref_placeholders_take_any_first_class_type() -> Result<(), IrError> {
-    let m = module_new!("placeholder-types")?;
+    let mut m_owner = module_new!("placeholder-types")?;
+    let mut reference_layout = m_owner.layout_token();
+    let m = reference_layout.module();
     let i32_ty = m.i32_type();
-    let first = m.forward_ref_value_placeholder(i32_ty.as_type())?;
-    let second = m.forward_ref_value_placeholder(i32_ty.as_type())?;
+    let first = reference_layout
+        .constants()
+        .forward_ref_value_placeholder(i32_ty.as_type())?;
+    let second = reference_layout
+        .constants()
+        .forward_ref_value_placeholder(i32_ty.as_type())?;
     assert_eq!(first.ty(), i32_ty.as_type());
     assert_ne!(
         first.as_constant(),
@@ -152,7 +164,9 @@ fn forward_ref_placeholders_take_any_first_class_type() -> Result<(), IrError> {
         "distinctness must not depend on the placeholder's type"
     );
     assert!(
-        m.forward_ref_value_placeholder(m.void_type().as_type())
+        reference_layout
+            .constants()
+            .forward_ref_value_placeholder(m.void_type().as_type())
             .is_err(),
         "a non-first-class type has no valid sentinel"
     );

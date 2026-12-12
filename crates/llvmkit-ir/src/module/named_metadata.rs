@@ -3,9 +3,9 @@
 //! positions are stable IDs, and a write needs its owner's pending edit.
 
 use super::{
-    LayoutToken, MetadataId, ModuleBrand, ModuleFlagBehavior, ModuleFlagKey, ModuleRef,
-    NamedMetadataId, NamedMetadataName, NamedMetadataNode, NamedMetadataSlot, PendingSemanticEdit,
-    ReadOnly, StoredBrand, ValueSlotAccess,
+    LayoutToken, MetadataId, MetadataKind, ModuleBrand, ModuleFlagBehavior, ModuleFlagKey,
+    ModuleRef, NamedMetadataId, NamedMetadataName, NamedMetadataNode, NamedMetadataSlot,
+    PendingSemanticEdit, ReadOnly, StoredBrand, ValueId, ValueSlotAccess,
 };
 use crate::{IrResult, ModuleEditor};
 
@@ -192,9 +192,10 @@ impl PendingSemanticEdit<'_> {
     }
 
     fn named_tuple(&self, operands: Vec<MetadataId<StoredBrand>>) -> MetadataId<StoredBrand> {
-        let core = self.core();
-        let slot = core.metadata.borrow_mut().push_tuple(false, operands);
-        MetadataId::from_raw(core.id(), slot)
+        self.push_metadata(MetadataKind::Tuple {
+            distinct: false,
+            operands,
+        })
     }
 
     fn publish_flag(
@@ -211,7 +212,7 @@ impl PendingSemanticEdit<'_> {
                 .map(|operand| {
                     let slot = match operand {
                         FlagOperand::Existing(id) => return id,
-                        FlagOperand::Text(text) => return core.metadata_string(text),
+                        FlagOperand::Text(text) => return self.intern_metadata_string(text),
                         FlagOperand::Integer(n) => {
                             module.i32_type().const_int(n).slot_trusting_same_module()
                         }
@@ -219,7 +220,7 @@ impl PendingSemanticEdit<'_> {
                             module.i8_type().const_int(n).slot_trusting_same_module()
                         }
                     };
-                    core.metadata_constant_value(slot)
+                    self.push_metadata(MetadataKind::Constant(ValueId::from_raw(core.id(), slot)))
                 })
                 .collect(),
         );

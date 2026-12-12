@@ -59,7 +59,10 @@ fn get_splat_value_round_trip() {
                     m.vector_type(c.ty(), lanes(min))
                 }
                 .expect("float, i32 and i8 are vector elements");
-                let splat = vector.const_splat(c).expect("getSplat").as_constant();
+                let splat = vector
+                    .const_splat(key.constants(), c)
+                    .expect("getSplat")
+                    .as_constant();
                 assert_eq!(
                     splat.splat_value(false).map(Constant::read_only),
                     Some(c),
@@ -79,12 +82,17 @@ fn get_splat_value_round_trip() {
 /// `ConstantDataVector` class, and the printed `splat (…)`.
 #[test]
 fn a_splat_costs_one_constant() {
-    let m = Module::dynamic("long_splat");
+    let mut module = Module::dynamic("long_splat");
+    let mut key = module.layout_token();
+    let m = key.module();
     let one = m.i32_type().const_int(1_i32).as_constant();
     let vector = m
         .vector_type(m.i32_type(), lanes(u32::MAX))
         .expect("i32 is a vector element");
-    let splat = vector.const_splat(one).expect("getSplat").as_constant();
+    let splat = vector
+        .const_splat(key.constants(), one)
+        .expect("getSplat")
+        .as_constant();
     assert_eq!(splat.splat_value(false), Some(one));
     assert_eq!(splat.aggregate_element(7), Some(one));
     assert_eq!(splat.aggregate_element(u32::MAX - 1), Some(one));
@@ -104,7 +112,9 @@ fn a_splat_costs_one_constant() {
 /// of `getSplat`) is the same `shufflevector` splat as `getSplat`.
 #[test]
 fn two_spellings_of_a_splat_are_one_constant() {
-    let m = Module::dynamic("one_splat");
+    let mut module = Module::dynamic("one_splat");
+    let mut key = module.layout_token();
+    let m = key.module();
     let one = m.i32_type().const_int(1_i32).as_constant();
     for vector in [
         m.vector_type(m.i32_type(), lanes(2)),
@@ -112,10 +122,13 @@ fn two_spellings_of_a_splat_are_one_constant() {
     ] {
         let vector = vector.expect("i32 is a vector element");
         let list = vector
-            .const_vector([one, one])
+            .const_vector(key.constants(), [one, one])
             .expect("two lanes")
             .as_constant();
-        let splat = vector.const_splat(one).expect("getSplat").as_constant();
+        let splat = vector
+            .const_splat(key.constants(), one)
+            .expect("getSplat")
+            .as_constant();
         assert_eq!(list, splat, "{list} and {splat}");
     }
 }
@@ -131,7 +144,9 @@ fn two_spellings_of_a_splat_are_one_constant() {
 /// `isa<UndefValue>` first.
 #[test]
 fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
-    let m = Module::dynamic("canonical_splats");
+    let mut module = Module::dynamic("canonical_splats");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     for vector in [
         m.vector_type(i32_ty, lanes(4)),
@@ -139,7 +154,10 @@ fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
     ] {
         let vector = vector.expect("i32 is a vector element");
         let null = vector
-            .const_splat(i32_ty.as_type().null_value().expect("i32 has a null value"))
+            .const_splat(
+                key.constants(),
+                i32_ty.as_type().null_value().expect("i32 has a null value"),
+            )
             .expect("getSplat")
             .as_constant();
         assert!(matches!(
@@ -147,7 +165,7 @@ fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
             ConstantKind::Data(ConstantDataKind::AggregateZero)
         ));
         let undef = vector
-            .const_splat(i32_ty.as_type().undef().as_constant())
+            .const_splat(key.constants(), i32_ty.as_type().undef().as_constant())
             .expect("getSplat")
             .as_constant();
         assert!(matches!(
@@ -155,7 +173,7 @@ fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
             ConstantKind::Data(ConstantDataKind::Undef(Undefined::Undef))
         ));
         let poison = vector
-            .const_splat(i32_ty.as_type().poison().as_constant())
+            .const_splat(key.constants(), i32_ty.as_type().poison().as_constant())
             .expect("getSplat")
             .as_constant();
         assert!(matches!(
@@ -184,7 +202,7 @@ fn a_splat_is_classified_as_its_lanes_are() {
     let fixed = m
         .vector_type(m.i32_type(), lanes(2))
         .expect("i32 is a vector element")
-        .const_splat(one)
+        .const_splat(key.constants(), one)
         .expect("getSplat")
         .as_constant();
     assert!(matches!(
@@ -195,7 +213,7 @@ fn a_splat_is_classified_as_its_lanes_are() {
     let scalable = m
         .scalable_vector_type(m.i32_type(), lanes(2))
         .expect("i32 is a vector element")
-        .const_splat(one)
+        .const_splat(key.constants(), one)
         .expect("getSplat")
         .as_constant();
     assert!(matches!(
@@ -211,7 +229,7 @@ fn a_splat_is_classified_as_its_lanes_are() {
     let pointers = m
         .vector_type(pointer.ty(), lanes(2))
         .expect("ptr is a vector element")
-        .const_splat(pointer)
+        .const_splat(key.constants(), pointer)
         .expect("getSplat")
         .as_constant();
     assert!(matches!(
@@ -239,7 +257,7 @@ fn a_constant_vector_splat_is_one_use_of_its_element() {
     let pointers = m
         .vector_type(pointer.ty(), lanes(2))
         .expect("ptr is a vector element")
-        .const_splat(pointer)
+        .const_splat(key.constants(), pointer)
         .expect("getSplat")
         .as_constant();
     assert!(matches!(
@@ -276,13 +294,20 @@ fn a_splat_of_a_compact_expression_is_no_select_arm_to_fold_to() {
     let vector = m
         .vector_type(pointer.ty(), lanes(2))
         .expect("ptr is a vector element");
-    let offsets = vector.const_splat(offset).expect("getSplat").as_constant();
-    let plain = vector.const_splat(pointer).expect("getSplat").as_constant();
+    let offsets = vector
+        .const_splat(key.constants(), offset)
+        .expect("getSplat")
+        .as_constant();
+    let plain = vector
+        .const_splat(key.constants(), pointer)
+        .expect("getSplat")
+        .as_constant();
     let undefined = vector.as_type().undef().as_constant();
     let bools = m
         .vector_type(m.bool_type(), lanes(2))
         .expect("i1 is a vector element");
-    let condition = m
+    let condition = key
+        .constants()
         .constant_expr(
             bools.as_type(),
             ConstantExprOpcode::PtrToInt,

@@ -771,8 +771,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> ForwardRefValue<'ctx, B> {
     /// placeholder. Mirrors the `Sentinel->replaceAllUsesWith(Inst)` step of
     /// `PerFunctionState::setInstName`.
     #[doc(hidden)]
-    pub fn replace_all_uses_with(self, replacement: Value<'ctx, B>) -> IrResult<()> {
-        crate::constants::replace_placeholder_uses_with(self.constant, replacement)
+    pub fn replace_all_uses_with(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        replacement: Value<'ctx, B>,
+    ) -> IrResult<()> {
+        crate::constants::replace_placeholder_uses_with(
+            layout.module().capability_ref(),
+            self.constant,
+            replacement,
+        )
     }
 }
 

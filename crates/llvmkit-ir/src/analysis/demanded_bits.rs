@@ -1212,9 +1212,8 @@ fn drop_zext_nneg_for_replaced_operand(
     let InstructionKindData::Cast(cast) = &inst.kind else {
         return;
     };
-    if cast.kind == CastOpcode::Zext && cast.src.get() == old_operand && cast.nneg.get() {
-        inst.invalidate_match();
-        cast.nneg.set(false);
+    if cast.src.get() == old_operand {
+        inst.set_zext_non_negative(edit, false);
     }
 }
 
@@ -1228,7 +1227,7 @@ fn mark_non_negative_zext<'a, 'ctx, B: ModuleBrand + 'ctx>(
     let InstructionKindData::Cast(cast) = &inst.kind else {
         return Ok(false);
     };
-    if cast.kind != CastOpcode::Zext || cast.nneg.get() {
+    if cast.kind != CastOpcode::Zext || cast.nneg() {
         return Ok(false);
     }
     let src = value_from_slot(value, cast.src.get());
@@ -1237,8 +1236,7 @@ fn mark_non_negative_zext<'a, 'ctx, B: ModuleBrand + 'ctx>(
         return Ok(false);
     }
     let edit = value.module().core_ref().begin_semantic_edit()?;
-    inst.invalidate_match();
-    cast.nneg.set(true);
+    inst.set_zext_non_negative(&edit, true);
     edit.complete();
     Ok(true)
 }
@@ -1329,8 +1327,8 @@ fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
     }
     operand.set(new_id);
     let edge = ValueUse::Instruction(slot);
-    module.context().remove_use(old_id, edge);
-    module.context().add_use(new_id, edge);
+    edit.remove_use(old_id, edge);
+    edit.add_use(new_id, edge);
     edit.complete();
     Ok(true)
 }

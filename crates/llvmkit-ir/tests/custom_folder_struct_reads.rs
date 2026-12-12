@@ -82,7 +82,7 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
     let mut module = module_new!("custom_folder_builds")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let point = m.get_or_insert_struct_of::<Point>()?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
 
     let f = key
         .globals()

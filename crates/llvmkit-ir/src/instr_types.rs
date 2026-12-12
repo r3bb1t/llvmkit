@@ -29,11 +29,11 @@ use crate::constant_range::{ConstantRange, PreferredRangeType};
 use crate::error::{IrError, IrResult};
 use crate::fmf::FastMathFlags;
 use crate::function::FunctionValue;
-use crate::instruction::InstructionKindData;
+use crate::instruction::{InstructionData, InstructionKindData};
 use crate::intrinsics::IntrinsicId;
 use crate::llvm_context::Context;
 use crate::marker::Dyn;
-use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef};
+use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef, PendingSemanticEdit};
 use crate::support::alignment::MaybeAlign;
 use crate::support::atomic_ordering::AtomicOrdering;
 use crate::support::known_fp_class::FpClassTest;
@@ -778,40 +778,55 @@ pub(crate) struct CastOpData {
     /// `nneg` flag: applies to `zext` and `uitofp`. When set, the source
     /// value is guaranteed non-negative. Mirrors `PossiblyNonNegInst` in
     /// `Operator.h`.
-    pub(crate) nneg: Cell<bool>,
+    nneg: PublicationCell<bool>,
     /// `nuw` flag: applies to `trunc`. Mirrors `PossiblyNoUnsignedWrapInst`.
-    pub(crate) nuw: Cell<bool>,
+    pub(crate) nuw: bool,
     /// `nsw` flag: applies to `trunc`. Mirrors `PossiblyNoSignedWrapInst`.
-    pub(crate) nsw: Cell<bool>,
-    /// Fast-math flags: apply to `fptrunc` and `fpext`, the two casts that
-    /// are `FPMathOperator`s. `LLParser::parseInstruction` eats them before
-    /// dispatching to `parseCast` for exactly those two keywords, then calls
-    /// `setFastMathFlags` on the result — hence a `Cell`, set after the
-    /// instruction exists rather than threaded through construction.
-    pub(crate) fmf: Cell<FastMathFlags>,
+    pub(crate) nsw: bool,
+    /// Fast-math flags for `fptrunc` and `fpext`, fixed before publication.
+    pub(crate) fmf: FastMathFlags,
 }
 
 impl CastOpData {
+    pub(crate) fn nneg(&self) -> bool {
+        self.nneg.get()
+    }
+
     pub(crate) fn new(kind: CastOpcode, src: ValueSlot) -> Self {
         Self {
             kind,
             src: Cell::new(src),
-            nneg: Cell::new(false),
-            nuw: Cell::new(false),
-            nsw: Cell::new(false),
-            fmf: Cell::new(FastMathFlags::empty()),
+            nneg: PublicationCell::new(false),
+            nuw: false,
+            nsw: false,
+            fmf: FastMathFlags::empty(),
         }
     }
 }
+
+impl InstructionData {
+    /// The published cast flag that SimplifyDemandedBits may infer or
+    /// drop. Invalidate retained matches even on a reused analysis key.
+    pub(crate) fn set_zext_non_negative(&self, edit: &PendingSemanticEdit<'_>, value: bool) {
+        if let InstructionKindData::Cast(cast) = &self.kind
+            && cast.kind == CastOpcode::Zext
+            && cast.nneg() != value
+        {
+            self.invalidate_match();
+            cast.nneg.set(edit, value);
+        }
+    }
+}
+
 impl Clone for CastOpData {
     fn clone(&self) -> Self {
         Self {
             kind: self.kind,
             src: Cell::new(self.src.get()),
-            nneg: Cell::new(self.nneg.get()),
-            nuw: Cell::new(self.nuw.get()),
-            nsw: Cell::new(self.nsw.get()),
-            fmf: Cell::new(self.fmf.get()),
+            nneg: PublicationCell::new(self.nneg.get()),
+            nuw: self.nuw,
+            nsw: self.nsw,
+            fmf: self.fmf,
         }
     }
 }
@@ -820,9 +835,9 @@ impl PartialEq for CastOpData {
         self.kind == other.kind
             && self.src.get() == other.src.get()
             && self.nneg.get() == other.nneg.get()
-            && self.nuw.get() == other.nuw.get()
-            && self.nsw.get() == other.nsw.get()
-            && self.fmf.get() == other.fmf.get()
+            && self.nuw == other.nuw
+            && self.nsw == other.nsw
+            && self.fmf == other.fmf
     }
 }
 impl Eq for CastOpData {}
@@ -831,9 +846,9 @@ impl core::hash::Hash for CastOpData {
         self.kind.hash(h);
         self.src.get().hash(h);
         self.nneg.get().hash(h);
-        self.nuw.get().hash(h);
-        self.nsw.get().hash(h);
-        self.fmf.get().bits().hash(h);
+        self.nuw.hash(h);
+        self.nsw.hash(h);
+        self.fmf.bits().hash(h);
     }
 }
 
@@ -1733,18 +1748,18 @@ impl CastOperation {
         }
     }
 
-    /// Write this operation's flags onto a cast's payload. Each arm is one of
-    /// the setters `LLParser::parseInstruction` calls after `parseCast`.
-    pub(crate) fn write_flags(self, payload: &CastOpData) {
+    /// Initialize private flags on a fresh cast before publishing it.
+    pub(crate) fn payload(self, source: ValueSlot) -> CastOpData {
+        let mut payload = CastOpData::new(self.opcode(), source);
         match self {
             Self::Trunc(flags) => {
-                payload.nuw.set(flags.nuw);
-                payload.nsw.set(flags.nsw);
+                payload.nuw = flags.nuw;
+                payload.nsw = flags.nsw;
             }
             Self::Zext(ZextFlags { nneg }) | Self::UiToFp(UiToFpFlags { nneg }) => {
-                payload.nneg.set(nneg);
+                *payload.nneg.get_mut() = nneg;
             }
-            Self::FpTrunc(fmf) | Self::FpExt(fmf) => payload.fmf.set(fmf),
+            Self::FpTrunc(fmf) | Self::FpExt(fmf) => payload.fmf = fmf,
             Self::Sext
             | Self::FpToUi
             | Self::FpToSi
@@ -1755,6 +1770,7 @@ impl CastOperation {
             | Self::BitCast
             | Self::AddrSpaceCast => {}
         }
+        payload
     }
 }
 
@@ -3354,39 +3370,29 @@ impl CallOperands {
     }
 }
 
-/// Keep the admitted attribute list local until the whole operand layout
-/// fits. Rebuilding with different bundles can reuse the original slot.
-enum CallAttributes<'ctx> {
-    Pending(&'ctx Context, CallAttributeData),
+/// A new list is interned only once its instruction can publish. Rebuilding
+/// with different bundles can reuse the original slot.
+enum CallAttributes {
+    Pending(CallAttributeData),
     Existing(CallAttributesSlot),
 }
 
-impl CallAttributes<'_> {
-    fn into_slot(self) -> CallAttributesSlot {
-        match self {
-            Self::Pending(context, attrs) => context.intern_call_attributes(attrs),
-            Self::Existing(slot) => slot,
-        }
-    }
-}
-
 /// One payload shared by call, invoke and callbr before publication.
-pub(crate) struct CallSiteParts<'ctx> {
+pub(crate) struct CallSiteParts {
     calling_conv: crate::CallingConv,
-    attrs: CallAttributes<'ctx>,
+    attrs: CallAttributes,
     operand_bundles: Box<[OperandBundleData]>,
 }
 
-impl<'ctx> CallSiteParts<'ctx> {
+impl CallSiteParts {
     pub(crate) fn new(
-        module: &'ctx ModuleCore,
         calling_conv: crate::CallingConv,
         attrs: CallAttributeData,
         operand_bundles: Box<[OperandBundleData]>,
     ) -> Self {
         Self {
             calling_conv,
-            attrs: CallAttributes::Pending(module.context(), attrs),
+            attrs: CallAttributes::Pending(attrs),
             operand_bundles,
         }
     }
@@ -3403,13 +3409,8 @@ impl<'ctx> CallSiteParts<'ctx> {
         }
     }
 
-    pub(crate) fn plain(module: &'ctx ModuleCore, calling_conv: crate::CallingConv) -> Self {
-        Self::new(
-            module,
-            calling_conv,
-            CallAttributeData::default(),
-            Box::new([]),
-        )
+    pub(crate) fn plain(calling_conv: crate::CallingConv) -> Self {
+        Self::new(calling_conv, CallAttributeData::default(), Box::new([]))
     }
 
     fn require_room(&self, site: CallOperands, arguments: usize) -> IrResult<()> {
@@ -3419,6 +3420,208 @@ impl<'ctx> CallSiteParts<'ctx> {
                 .iter()
                 .map(|bundle| bundle.inputs.len()),
         )
+    }
+}
+
+/// Most instructions can be built entirely off-module. A call needs the
+/// owner's attribute table once its name, insertion point and revision fit.
+pub(crate) trait IntoInstructionKind {
+    fn into_kind(self, edit: &PendingSemanticEdit<'_>) -> InstructionKindData;
+}
+
+impl IntoInstructionKind for InstructionKindData {
+    fn into_kind(self, _edit: &PendingSemanticEdit<'_>) -> Self {
+        self
+    }
+}
+
+/// The common part of CallInst::init, InvokeInst::init and CallBrInst::init
+/// (Instructions.cpp). Consume all iterators before starting publication.
+pub(crate) struct PreparedCall {
+    callee: ValueSlot,
+    fn_ty: crate::r#type::TypeSlot,
+    args: Box<[Cell<ValueSlot>]>,
+    parts: CallSiteParts,
+    kind: PreparedCallKind,
+}
+
+enum PreparedCallKind {
+    Call {
+        tail_kind: TailCallKind,
+        fmf: FastMathFlags,
+    },
+    Invoke {
+        normal_dest: ValueSlot,
+        unwind_dest: ValueSlot,
+    },
+    CallBr {
+        default_dest: ValueSlot,
+        indirect_dests: Box<[PublicationCell<ValueSlot>]>,
+    },
+}
+
+impl PreparedCall {
+    pub(crate) fn call<Args>(
+        callee: ValueSlot,
+        fn_ty: crate::r#type::TypeSlot,
+        args: Args,
+        tail_kind: TailCallKind,
+        fmf: FastMathFlags,
+        parts: CallSiteParts,
+    ) -> IrResult<Self>
+    where
+        Args: IntoIterator<Item = ValueSlot>,
+        Args::IntoIter: ExactSizeIterator,
+    {
+        let args = args.into_iter();
+        parts.require_room(CallOperands::Call, args.len())?;
+        Ok(Self {
+            callee,
+            fn_ty,
+            args: args.map(Cell::new).collect(),
+            parts,
+            kind: PreparedCallKind::Call { tail_kind, fmf },
+        })
+    }
+
+    /// A sealed fixed tuple with no bundles always fits with its callee.
+    /// The count proof comes from the lowering, not a schema's ARITY.
+    pub(crate) fn plain_typed(
+        callee: ValueSlot,
+        fn_ty: crate::r#type::TypeSlot,
+        args: crate::function_signature::FixedCallArguments,
+        calling_conv: crate::CallingConv,
+    ) -> Self {
+        Self {
+            callee,
+            fn_ty,
+            args: args.into_slots().into_iter().map(Cell::new).collect(),
+            parts: CallSiteParts::plain(calling_conv),
+            kind: PreparedCallKind::Call {
+                tail_kind: TailCallKind::None,
+                fmf: FastMathFlags::empty(),
+            },
+        }
+    }
+
+    pub(crate) fn invoke<Args>(
+        callee: ValueSlot,
+        fn_ty: crate::r#type::TypeSlot,
+        args: Args,
+        normal_dest: ValueSlot,
+        unwind_dest: ValueSlot,
+        parts: CallSiteParts,
+    ) -> IrResult<Self>
+    where
+        Args: IntoIterator<Item = ValueSlot>,
+        Args::IntoIter: ExactSizeIterator,
+    {
+        let args = args.into_iter();
+        parts.require_room(CallOperands::Invoke, args.len())?;
+        Ok(Self {
+            callee,
+            fn_ty,
+            args: args.map(Cell::new).collect(),
+            parts,
+            kind: PreparedCallKind::Invoke {
+                normal_dest,
+                unwind_dest,
+            },
+        })
+    }
+
+    pub(crate) fn call_br<Args, IndirectDests>(
+        callee: ValueSlot,
+        fn_ty: crate::r#type::TypeSlot,
+        args: Args,
+        default_dest: ValueSlot,
+        indirect_dests: IndirectDests,
+        parts: CallSiteParts,
+    ) -> IrResult<Self>
+    where
+        Args: IntoIterator<Item = ValueSlot>,
+        Args::IntoIter: ExactSizeIterator,
+        IndirectDests: IntoIterator<Item = ValueSlot>,
+        IndirectDests::IntoIter: ExactSizeIterator,
+    {
+        let args = args.into_iter();
+        let indirect_dests = indirect_dests.into_iter();
+        parts.require_room(
+            CallOperands::CallBr {
+                indirect: indirect_dests.len(),
+            },
+            args.len(),
+        )?;
+        Ok(Self {
+            callee,
+            fn_ty,
+            args: args.map(Cell::new).collect(),
+            parts,
+            kind: PreparedCallKind::CallBr {
+                default_dest,
+                indirect_dests: indirect_dests.map(PublicationCell::new).collect(),
+            },
+        })
+    }
+}
+
+impl IntoInstructionKind for PreparedCall {
+    fn into_kind(self, edit: &PendingSemanticEdit<'_>) -> InstructionKindData {
+        let Self {
+            callee,
+            fn_ty,
+            args,
+            parts,
+            kind,
+        } = self;
+        let CallSiteParts {
+            calling_conv,
+            attrs,
+            operand_bundles,
+        } = parts;
+        let callee = Cell::new(callee);
+        let attrs = PublicationCell::new(match attrs {
+            CallAttributes::Pending(attrs) => edit.intern_call_attributes(attrs),
+            CallAttributes::Existing(slot) => slot,
+        });
+        match kind {
+            PreparedCallKind::Call { tail_kind, fmf } => InstructionKindData::Call(CallInstData {
+                callee,
+                fn_ty,
+                args,
+                calling_conv,
+                attrs,
+                operand_bundles,
+                tail_kind: PublicationCell::new(tail_kind),
+                fmf,
+            }),
+            PreparedCallKind::Invoke {
+                normal_dest,
+                unwind_dest,
+            } => InstructionKindData::Invoke(InvokeInstData {
+                callee,
+                fn_ty,
+                args,
+                calling_conv,
+                attrs,
+                operand_bundles,
+                normal_dest: PublicationCell::new(normal_dest),
+                unwind_dest: PublicationCell::new(unwind_dest),
+            }),
+            PreparedCallKind::CallBr {
+                default_dest,
+                indirect_dests,
+            } => InstructionKindData::CallBr(CallBrInstData {
+                callee,
+                fn_ty,
+                args,
+                calling_conv,
+                attrs,
+                operand_bundles,
+                default_dest: PublicationCell::new(default_dest),
+                indirect_dests,
+            }),
+        }
     }
 }
 
@@ -3447,69 +3650,6 @@ impl CallInstData {
     /// `CallInst::isMustTailCall` in LLVM.
     pub(super) fn is_must_tail(&self) -> bool {
         self.tail_kind.get() == TailCallKind::MustTail
-    }
-
-    pub(crate) fn new<Args>(
-        callee: ValueSlot,
-        fn_ty: crate::r#type::TypeSlot,
-        args: Args,
-        tail_kind: TailCallKind,
-        fmf: FastMathFlags,
-        parts: CallSiteParts<'_>,
-    ) -> IrResult<Self>
-    where
-        Args: IntoIterator<Item = ValueSlot>,
-        Args::IntoIter: ExactSizeIterator,
-    {
-        let args = args.into_iter();
-        parts.require_room(CallOperands::Call, args.len())?;
-        Ok(Self::from_admitted(
-            callee, fn_ty, args, tail_kind, fmf, parts,
-        ))
-    }
-
-    /// A sealed fixed tuple with no bundles always fits with its callee.
-    /// The count proof comes from the lowering, not a schema's ARITY.
-    pub(crate) fn plain_typed(
-        callee: ValueSlot,
-        fn_ty: crate::r#type::TypeSlot,
-        args: crate::function_signature::FixedCallArguments,
-        module: &ModuleCore,
-        calling_conv: crate::CallingConv,
-    ) -> Self {
-        Self::from_admitted(
-            callee,
-            fn_ty,
-            args.into_slots().into_iter(),
-            TailCallKind::None,
-            FastMathFlags::empty(),
-            CallSiteParts::plain(module, calling_conv),
-        )
-    }
-
-    fn from_admitted(
-        callee: ValueSlot,
-        fn_ty: crate::r#type::TypeSlot,
-        args: impl Iterator<Item = ValueSlot>,
-        tail_kind: TailCallKind,
-        fmf: FastMathFlags,
-        parts: CallSiteParts<'_>,
-    ) -> Self {
-        let CallSiteParts {
-            calling_conv,
-            attrs,
-            operand_bundles,
-        } = parts;
-        Self {
-            callee: Cell::new(callee),
-            fn_ty,
-            args: args.map(Cell::new).collect(),
-            calling_conv,
-            tail_kind: crate::publication_cell::PublicationCell::new(tail_kind),
-            fmf,
-            attrs: crate::publication_cell::PublicationCell::new(attrs.into_slot()),
-            operand_bundles,
-        }
     }
 }
 impl Clone for CallInstData {
@@ -3572,11 +3712,8 @@ pub(crate) struct SelectInstData {
     pub(crate) cond: Cell<ValueSlot>,
     pub(crate) true_val: Cell<ValueSlot>,
     pub(crate) false_val: Cell<ValueSlot>,
-    /// Fast-math flags. A `select` is an `FPMathOperator` when its arms are
-    /// floating-point, so `LLParser::parseInstruction` eats flags before
-    /// `parseSelect` and applies them afterwards (rejecting them outright on
-    /// a non-FP result); the `Cell` mirrors that set-after-build order.
-    pub(crate) fmf: Cell<FastMathFlags>,
+    /// Fast-math flags for floating-point arms, fixed before publication.
+    pub(crate) fmf: FastMathFlags,
 }
 
 impl SelectInstData {
@@ -3585,7 +3722,7 @@ impl SelectInstData {
             cond: Cell::new(cond),
             true_val: Cell::new(true_val),
             false_val: Cell::new(false_val),
-            fmf: Cell::new(FastMathFlags::empty()),
+            fmf: FastMathFlags::empty(),
         }
     }
 }
@@ -3595,7 +3732,7 @@ impl Clone for SelectInstData {
             cond: Cell::new(self.cond.get()),
             true_val: Cell::new(self.true_val.get()),
             false_val: Cell::new(self.false_val.get()),
-            fmf: Cell::new(self.fmf.get()),
+            fmf: self.fmf,
         }
     }
 }
@@ -3604,7 +3741,7 @@ impl PartialEq for SelectInstData {
         self.cond.get() == other.cond.get()
             && self.true_val.get() == other.true_val.get()
             && self.false_val.get() == other.false_val.get()
-            && self.fmf.get() == other.fmf.get()
+            && self.fmf == other.fmf
     }
 }
 impl Eq for SelectInstData {}
@@ -3613,7 +3750,7 @@ impl core::hash::Hash for SelectInstData {
         self.cond.get().hash(h);
         self.true_val.get().hash(h);
         self.false_val.get().hash(h);
-        self.fmf.get().bits().hash(h);
+        self.fmf.bits().hash(h);
     }
 }
 
@@ -4230,38 +4367,6 @@ pub(crate) struct InvokeInstData {
     pub(crate) operand_bundles: Box<[OperandBundleData]>,
 }
 
-impl InvokeInstData {
-    pub(crate) fn new<Args>(
-        callee: ValueSlot,
-        fn_ty: crate::r#type::TypeSlot,
-        args: Args,
-        normal_dest: ValueSlot,
-        unwind_dest: ValueSlot,
-        parts: CallSiteParts<'_>,
-    ) -> IrResult<Self>
-    where
-        Args: IntoIterator<Item = ValueSlot>,
-        Args::IntoIter: ExactSizeIterator,
-    {
-        let args = args.into_iter();
-        parts.require_room(CallOperands::Invoke, args.len())?;
-        let CallSiteParts {
-            calling_conv,
-            attrs,
-            operand_bundles,
-        } = parts;
-        Ok(Self {
-            callee: Cell::new(callee),
-            fn_ty,
-            args: args.map(Cell::new).collect(),
-            calling_conv,
-            normal_dest: PublicationCell::new(normal_dest),
-            unwind_dest: PublicationCell::new(unwind_dest),
-            attrs: crate::publication_cell::PublicationCell::new(attrs.into_slot()),
-            operand_bundles,
-        })
-    }
-}
 impl Clone for InvokeInstData {
     fn clone(&self) -> Self {
         Self {
@@ -4327,46 +4432,6 @@ pub(crate) struct CallBrInstData {
     pub(crate) operand_bundles: Box<[OperandBundleData]>,
 }
 
-impl CallBrInstData {
-    pub(crate) fn new<Args, IndirectDests>(
-        callee: ValueSlot,
-        fn_ty: crate::r#type::TypeSlot,
-        args: Args,
-        default_dest: ValueSlot,
-        indirect_dests: IndirectDests,
-        parts: CallSiteParts<'_>,
-    ) -> IrResult<Self>
-    where
-        Args: IntoIterator<Item = ValueSlot>,
-        Args::IntoIter: ExactSizeIterator,
-        IndirectDests: IntoIterator<Item = ValueSlot>,
-        IndirectDests::IntoIter: ExactSizeIterator,
-    {
-        let args = args.into_iter();
-        let indirect_dests = indirect_dests.into_iter();
-        parts.require_room(
-            CallOperands::CallBr {
-                indirect: indirect_dests.len(),
-            },
-            args.len(),
-        )?;
-        let CallSiteParts {
-            calling_conv,
-            attrs,
-            operand_bundles,
-        } = parts;
-        Ok(Self {
-            callee: Cell::new(callee),
-            fn_ty,
-            args: args.map(Cell::new).collect(),
-            calling_conv,
-            default_dest: PublicationCell::new(default_dest),
-            indirect_dests: indirect_dests.map(PublicationCell::new).collect(),
-            attrs: crate::publication_cell::PublicationCell::new(attrs.into_slot()),
-            operand_bundles,
-        })
-    }
-}
 impl Clone for CallBrInstData {
     fn clone(&self) -> Self {
         Self {

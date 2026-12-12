@@ -478,8 +478,10 @@ fn a_forward_dso_local_equivalent_is_in_the_default_globals_space() {
 /// `none` is accepted for token constants.
 #[test]
 fn token_none_round_trips() {
-    let module = module_new!("parser_constants_none").expect("fresh module");
-    let parsed = parser::parse_constant_value(b"none", &module, module.token_type().as_type())
+    let mut owner = module_new!("parser_constants_none").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
+    let parsed = parser::parse_constant_value(b"none", &mut key, module.token_type().as_type())
         .expect("token none parses");
     assert_eq!(format!("{}", parsed.as_erased()), "token none");
 }
@@ -496,14 +498,17 @@ fn token_none_round_trips() {
 /// `ConstantTokenNone`, not two constants that happen to print alike.
 #[test]
 fn token_zeroinitializer_is_the_token_none_constant() {
-    let module = module_new!("parser_constants_token_zero").expect("fresh module");
+    let mut owner = module_new!("parser_constants_token_zero").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let token_ty = module.token_type().as_type();
 
-    let zero = parser::parse_constant_value(b"zeroinitializer", &module, token_ty)
+    let zero = parser::parse_constant_value(b"zeroinitializer", &mut key, token_ty)
         .expect("token zeroinitializer parses");
     assert_eq!(format!("{}", zero.as_erased()), "token none");
 
-    let none = parser::parse_constant_value(b"none", &module, token_ty).expect("token none parses");
+    let none =
+        parser::parse_constant_value(b"none", &mut key, token_ty).expect("token none parses");
     assert_eq!(zero.as_erased().id(), none.as_erased().id());
 }
 
@@ -875,25 +880,27 @@ fn constant_expr_gep_with_no_operands_reports_the_missing_base() {
 /// symbol.
 #[test]
 fn a_standalone_constant_value_accepts_only_upstreams_kinds() {
-    let module = module_new!("parser_constants_standalone").expect("fresh module");
+    let mut owner = module_new!("parser_constants_standalone").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let i32_ty = module.i32_type().as_type();
 
-    let parsed = parser::parse_constant_value(b"7", &module, i32_ty).expect("an integer parses");
+    let parsed = parser::parse_constant_value(b"7", &mut key, i32_ty).expect("an integer parses");
     assert_eq!(format!("{}", parsed.as_erased()), "i32 7");
 
     // `t_Null` at a non-pointer type is `getNullValue`, not a diagnostic.
-    let parsed = parser::parse_constant_value(b"null", &module, i32_ty).expect("null parses");
+    let parsed = parser::parse_constant_value(b"null", &mut key, i32_ty).expect("null parses");
     assert_eq!(format!("{}", parsed.as_erased()), "i32 0");
 
     // `t_GlobalName` is not in the accepted set, so the kind switch rejects it
     // before anything tries to resolve the name.
-    let err = parser::parse_constant_value(b"@g", &module, module.ptr_type_in::<0>().as_type())
+    let err = parser::parse_constant_value(b"@g", &mut key, module.ptr_type_in::<0>().as_type())
         .expect_err("a global name is not a constant value here");
     assert_eq!(err.to_string(), "expected a constant value");
 
     // Nor is `t_EmptyArray`, at any type.
     let empty_array = ArrayType::of(module.i32_type(), 0).as_type();
-    let err = parser::parse_constant_value(b"[]", &module, empty_array)
+    let err = parser::parse_constant_value(b"[]", &mut key, empty_array)
         .expect_err("an empty array is not a constant value here");
     assert_eq!(err.to_string(), "expected a constant value");
 }
@@ -986,8 +993,10 @@ fn dso_local_equivalent_requires_a_function_referent() {
 /// shipped parser subset.
 #[test]
 fn none_is_token_only() {
-    let module = module_new!("parser_constants_none_token").expect("fresh module");
-    let parsed = parser::parse_constant_value(b"none", &module, module.token_type().as_type())
+    let mut owner = module_new!("parser_constants_none_token").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
+    let parsed = parser::parse_constant_value(b"none", &mut key, module.token_type().as_type())
         .expect("token none parses");
     assert_eq!(format!("{}", parsed.as_erased()), "token none");
 
@@ -999,7 +1008,7 @@ fn none_is_token_only() {
         )
         .expect("valid target type")
         .as_type();
-    let err = parser::parse_constant_value(b"none", &module, target_ty)
+    let err = parser::parse_constant_value(b"none", &mut key, target_ty)
         .expect_err("target-extension none is rejected");
     assert!(matches!(err, ParseError::Message { .. }));
     assert_eq!(err.to_string(), "invalid type for none constant");
@@ -1020,7 +1029,9 @@ fn none_is_token_only() {
 /// [`zeroinitializer_of_an_unzeroable_type_is_an_invalid_null_constant`].
 #[test]
 fn target_ext_zeroinitializer_requires_zero_init_property() {
-    let module = module_new!("parser_constants_target_zero").expect("fresh module");
+    let mut owner = module_new!("parser_constants_target_zero").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let zero_ty = module
         .target_ext_type(
             "spirv.foo",
@@ -1029,7 +1040,7 @@ fn target_ext_zeroinitializer_requires_zero_init_property() {
         )
         .expect("valid target type")
         .as_type();
-    let zero = parser::parse_constant_value(b"zeroinitializer", &module, zero_ty)
+    let zero = parser::parse_constant_value(b"zeroinitializer", &mut key, zero_ty)
         .expect("zero-initializable target extension parses");
     assert_eq!(
         format!("{}", zero.as_erased()),
@@ -1044,7 +1055,7 @@ fn target_ext_zeroinitializer_requires_zero_init_property() {
         )
         .expect("valid target type")
         .as_type();
-    let err = parser::parse_constant_value(b"zeroinitializer", &module, image_ty)
+    let err = parser::parse_constant_value(b"zeroinitializer", &mut key, image_ty)
         .expect_err("non-zero-initializable target extension is rejected");
     match err {
         ParseError::Message { message, .. } => {
@@ -1135,12 +1146,17 @@ fn zeroinitializer_of_an_unzeroable_type_is_an_invalid_null_constant() {
 /// for `null` at a struct type.
 #[test]
 fn null_at_an_opaque_struct_is_its_aggregate_zero() {
-    let module = module_new!("parser_constants_null_opaque").expect("fresh module");
-    let opaque = module.opaque_struct("s").expect("a fresh name").as_type();
-    let zero = parser::parse_constant_value(b"null", &module, opaque)
+    let mut owner = module_new!("parser_constants_null_opaque").expect("fresh module");
+    let mut key = owner.layout_token();
+    let opaque = key
+        .types()
+        .opaque_struct("s")
+        .expect("a fresh name")
+        .as_type();
+    let zero = parser::parse_constant_value(b"null", &mut key, opaque)
         .expect("`null` at a struct type is its zero");
     assert_eq!(format!("{}", zero.as_erased()), "%s zeroinitializer");
-    let err = parser::parse_constant_value(b"zeroinitializer", &module, opaque)
+    let err = parser::parse_constant_value(b"zeroinitializer", &mut key, opaque)
         .expect_err("the `t_Zero` guard refuses an opaque struct");
     assert!(
         matches!(&err, ParseError::Message { message, .. } if message == "invalid type for null constant"),
@@ -1160,7 +1176,9 @@ fn null_at_an_opaque_struct_is_its_aggregate_zero() {
 /// no upstream test writes such a `zeroinitializer`.
 #[test]
 fn an_array_of_an_unzeroable_target_type_has_a_zeroinitializer() {
-    let module = module_new!("parser_constants_target_array_zero").expect("fresh module");
+    let mut owner = module_new!("parser_constants_target_array_zero").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let image_ty = module
         .target_ext_type(
             "spirv.Image",
@@ -1173,7 +1191,7 @@ fn an_array_of_an_unzeroable_target_type_has_a_zeroinitializer() {
         .array_type(image_ty, 2)
         .expect("a target type is an array element")
         .as_type();
-    let zero = parser::parse_constant_value(b"zeroinitializer", &module, array_ty)
+    let zero = parser::parse_constant_value(b"zeroinitializer", &mut key, array_ty)
         .expect("the `t_Zero` guards ask only the array type");
     assert_eq!(
         format!("{}", zero.as_erased()),

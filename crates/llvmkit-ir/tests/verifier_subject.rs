@@ -175,12 +175,11 @@ fn a_body_finding_names_the_function_and_its_block() -> Result<(), IrError> {
 #[test]
 fn a_module_flag_finding_has_no_named_subject() -> Result<(), IrError> {
     let mut m = module_new!("subject")?;
-    let one = m.metadata_constant(m.i32_type().const_int(1i32))?;
-    let tuple = m.metadata_tuple([one])?;
-    let flags = m
-        .layout_token()
-        .get_or_insert_named_metadata(NamedMetadataName::ModuleFlags)?;
-    m.layout_token().named_metadata_add_operand(flags, tuple)?;
+    let mut layout = m.layout_token();
+    let one = layout.metadata_constant(layout.module().i32_type().const_int(1i32))?;
+    let tuple = layout.metadata_tuple([one])?;
+    let flags = layout.get_or_insert_named_metadata(NamedMetadataName::ModuleFlags)?;
+    layout.named_metadata_add_operand(flags, tuple)?;
 
     let error = m
         .verify_borrowed()

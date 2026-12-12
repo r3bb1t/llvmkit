@@ -3,11 +3,8 @@
 //! reconstructed via the llvmkit IrBuilder because we do not yet ship a
 //! `.ll` parser; assertions match what the upstream test asserts.
 //!
-//! `replace_all_uses_with` is deferred to a future session because it
-//! requires an operand-mutation refactor (each `ValueSlot` slot becomes
-//! a `Cell<ValueSlot>`); the change is mechanical but touches every
-//! reader. Erase + use-list tracking is what DCE-lite (Session 4)
-//! requires today.
+//! Also covers llvmkit-specific placement and ownership preflight for
+//! replacement and erasure, including registered debug edges.
 
 use llvmkit_ir::metadata::{
     DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind, MetadataId,
@@ -84,14 +81,16 @@ fn use_test_sort() -> Result<(), IrError> {
 
     // `X.sortUseList([](L, R) { return L.getUser()->getName() < ...; })`
     x.as_erased()
-        .sort_use_list_by(|left, right| left.name().cmp(&right.name()));
+        .sort_use_list_by(&mut key, |left, right| left.name().cmp(&right.name()))
+        .expect("sort admitted users");
     let ascending = names(x.as_erased());
     assert_eq!(ascending.len(), 8, "upstream's ASSERT_EQ(8u, I)");
     assert_eq!(ascending, ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]);
 
     // The same list re-sorted the other way; upstream asserts `v(7 - I)`.
     x.as_erased()
-        .sort_use_list_by(|left, right| right.name().cmp(&left.name()));
+        .sort_use_list_by(&mut key, |left, right| right.name().cmp(&left.name()))
+        .expect("sort admitted users");
     let descending = names(x.as_erased());
     assert_eq!(descending.len(), 8, "upstream's ASSERT_EQ(8u, I)");
     assert_eq!(descending, ["v7", "v6", "v5", "v4", "v3", "v2", "v1", "v0"]);
@@ -386,8 +385,8 @@ fn metadata_constant_operand_counts_as_structural_value_use() -> Result<(), IrEr
     let c = i64_ty.const_int(4_i64);
     assert_eq!(c.as_erased().num_uses(), 0);
 
-    let md = m.metadata_constant(c)?;
-    let tuple = m.metadata_tuple([md])?;
+    let md = layout.metadata_constant(c)?;
+    let tuple = layout.metadata_tuple([md])?;
     let idx = layout.get_or_insert_named_metadata("uses")?;
     layout.named_metadata_add_operand(idx, tuple)?;
 
@@ -419,10 +418,10 @@ fn self_anchored_instruction_moves_are_no_ops() -> Result<(), IrError> {
     let block = builder.into_insert_block();
     let cursor = BlockCursor::at_start(block);
     let (a_inst, cursor) = cursor.step().expect("a instruction");
-    let a_anchor = a_inst.placed();
+    let a_anchor = a_inst.placed().expect("attached anchor");
     a_inst.move_before(&mut key, a_anchor)?;
     let (b_inst, cursor) = cursor.step().expect("b instruction");
-    let b_anchor = b_inst.placed();
+    let b_anchor = b_inst.placed().expect("attached anchor");
     b_inst.move_after(&mut key, b_anchor)?;
 
     let block = cursor.into_block();
@@ -464,17 +463,21 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
         .step()
         .expect("source instruction");
     let (to_erase, cursor) = cursor.step().expect("sum instruction");
-    let md = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let md = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     let record = |name, value| {
         DebugRecord::Variable(DebugVariableRecord::new(
             DebugVariableRecordKind::Value,
             DebugMetadataOperand::Value(value),
-            m.metadata_string(name),
+            name,
             md,
             md,
         ))
     };
-    let names = ["first", "second", "third"];
+    let names = [
+        key.metadata_string("first")?,
+        key.metadata_string("second")?,
+        key.metadata_string("third")?,
+    ];
     let [first, second, third] = names.map(|name| record(name, source_value.id()));
     key.push_instruction_debug_record(to_erase.to_erased().id(), first.clone())?;
 
@@ -486,10 +489,16 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     key.push_instruction_debug_record(terminator.to_erased().id(), second.clone())?;
     key.push_instruction_debug_record(terminator.to_erased().id(), third.clone())?;
 
-    let dead_id = to_erase.to_erased().id();
+    let dead = to_erase.to_erased();
+    let dead_id = dead.id();
     to_erase.erase_from_parent(&mut key)?;
+    assert_eq!(
+        dead.sort_use_list_by(&mut key, |_, _| core::cmp::Ordering::Equal),
+        Err(llvmkit_ir::UseListEditError::ErasedValue)
+    );
+    let stale = key.metadata_string("stale")?;
     assert!(matches!(
-        key.push_instruction_debug_record(terminator.to_erased().id(), record("stale", dead_id)),
+        key.push_instruction_debug_record(terminator.to_erased().id(), record(stale, dead_id)),
         Err(llvmkit_ir::IrError::ErasedValueId)
     ));
     assert_eq!(
@@ -532,7 +541,7 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     let cursor = BlockCursor::at_start(block);
     let (source_inst, cursor) = cursor.step().expect("source instruction");
     let (anchor_inst, cursor) = cursor.step().expect("anchor instruction");
-    let md = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let md = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     key.push_instruction_debug_record(
         anchor_inst.to_erased().id(),
         DebugRecord::Variable(DebugVariableRecord::new(
@@ -794,7 +803,8 @@ fn position_before_refuses_an_anchor_in_no_block_without_mutating() -> Result<()
     // instruction it emits lands before that anchor. Its left operand is a
     // parameter, so this builder's default folder cannot turn the add into a
     // constant and leave no instruction behind to find.
-    let positioned = IrBuilder::new_for::<Dyn>(&mut key).position_before(anchor.placed())?;
+    let positioned = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_before(anchor.placed().expect("attached anchor"))?;
     let _before = positioned.int_add(a, 2_i32, "before")?;
     assert_eq!(
         block
@@ -808,7 +818,7 @@ fn position_before_refuses_an_anchor_in_no_block_without_mutating() -> Result<()
     // The witness is minted while the anchor is still in its block, then the
     // anchor leaves it: the one case a `PlacedInstruction` cannot rule out,
     // because nothing freezes the layout between the mint and the call.
-    let stale = anchor.placed();
+    let stale = anchor.placed().expect("attached anchor");
     let detached = anchor.detach_from_parent(&mut key)?;
     assert_eq!(
         detached.as_view().placed().map(|placed| placed.block()),
@@ -858,7 +868,7 @@ fn a_move_or_insert_refuses_an_anchor_in_no_block_without_mutating() -> Result<(
     let block = cursor.into_block();
     // As in the positioning test: the witness is minted while the anchor is
     // in its block, and the anchor then leaves it.
-    let stale = anchor.placed();
+    let stale = anchor.placed().expect("attached anchor");
     let detached_anchor = anchor.detach_from_parent(&mut key)?;
     let printed_before = format!("{m}");
 
@@ -959,4 +969,279 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
         "the emitted instruction lands before the anchor the walk yielded"
     );
     Ok(())
+}
+
+/// llvmkit-specific placement evidence around Instruction::moveBefore and
+/// IRBuilderBase::SetInsertPoint. A moved instruction can still be an anchor
+/// through a fresh observation in the destination block.
+#[test]
+fn placement_does_not_follow_an_anchor_to_another_block() -> Result<(), IrError> {
+    let mut module = module_new!("moved-anchor")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let _x = b.int_add::<i32, _, _, _>(ty.const_int(1_u32), ty.const_int(2_u32), "x")?;
+    let _y = b.int_add::<i32, _, _, _>(ty.const_int(3_u32), ty.const_int(4_u32), "y")?;
+    let (anchor, cursor) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
+    let (mover, _) = cursor.step().unwrap();
+    let stale = anchor.placed().expect("attached anchor");
+    let anchor = anchor
+        .detach_from_parent(&mut key)?
+        .append_to(&mut key, &other)?;
+    let before = format!("{m}");
+    assert!(matches!(
+        IrBuilder::new_for::<Dyn>(&mut key).position_before(stale),
+        Err(IrError::Block(llvmkit_ir::BlockError::AnchorNotInBlock))
+    ));
+    assert!(matches!(
+        mover.move_before(&mut key, stale),
+        Err(IrError::Block(llvmkit_ir::BlockError::AnchorNotInBlock))
+    ));
+    assert_eq!(format!("{m}"), before);
+    let _positioned = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_before(anchor.placed().expect("attached anchor"))?;
+    Ok(())
+}
+
+/// llvmkit-specific ownership check before Value::doRAUW (llvm/lib/IR/Value.cpp).
+/// A parameter from another function can have the same type and module.
+#[test]
+fn replacement_rejects_another_functions_argument_before_publication() -> Result<(), IrError> {
+    let mut module = module_new!("foreign-replacement")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let fn_ty = m.function_type(ty, [ty.as_type()])?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let x = b.int_add::<i32, _, _, _>(ty.const_int(1_u32), ty.const_int(2_u32), "x")?;
+    let _y = b.int_add::<i32, _, _, _>(m.resolve(x)?, ty.const_int(3_u32), "y")?;
+    let (inst, _) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
+    let foreign = m.resolve(g)?.param(0)?;
+    let before = format!("{m}");
+    assert!(matches!(
+        inst.replace_all_uses_with(&mut key, foreign),
+        Err(IrError::Block(llvmkit_ir::BlockError::BlockNotInFunction))
+    ));
+    assert_eq!(format!("{m}"), before);
+    assert!(!foreign.as_erased().has_uses());
+    assert!(m.resolve(x)?.as_erased().has_uses());
+    Ok(())
+}
+
+/// llvmkit-specific. Two snapshots can name the same LLVM instruction list.
+/// After Instruction::eraseFromParent, removeFromParent or reattachment,
+/// a cursor must never hand out the old placement as an attached instruction.
+#[test]
+fn cursor_skips_erased_detached_and_relocated_instructions() -> Result<(), IrError> {
+    let mut module = module_new!("cursor")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let id = entry.id();
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    for name in ["removed", "detached", "relocated", "kept"] {
+        b.int_add::<i32, _, _, _>(ty.const_zero(), ty.const_zero(), name)?;
+    }
+    let snapshot = BlockCursor::at_start(b.into_insert_block());
+    let live = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(id)?;
+    let (removed, cursor) = BlockCursor::at_start(live.into_insert_block())
+        .step()
+        .unwrap();
+    let (detached, cursor) = cursor.step().unwrap();
+    let (relocated, _) = cursor.step().unwrap();
+    removed.erase_from_parent(&mut key)?;
+    let detached = detached.detach_from_parent(&mut key)?;
+    let _relocated = relocated
+        .detach_from_parent(&mut key)?
+        .append_to(&mut key, &other)?;
+    let (kept, rest) = snapshot.step().expect("surviving instruction");
+    assert_eq!(kept.name().as_deref(), Some("kept"));
+    assert!(rest.step().is_none());
+    detached.drop_detached(&mut key)?;
+    Ok(())
+}
+
+/// llvmkit-specific. An instruction lifecycle handle can survive a second
+/// cursor erasing or detaching it. LLVM Instruction::getParent then returns
+/// null. The read cannot recreate attachment and mutation must be refused.
+#[test]
+fn retained_lifecycle_checks_current_placement() -> Result<(), IrError> {
+    let mut module = module_new!("retained-lifecycle")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let id = entry.id();
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    for name in ["removed", "detached"] {
+        b.int_add::<i32, _, _, _>(ty.const_zero(), ty.const_zero(), name)?;
+    }
+    let (a, cursor) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
+    let (b, cursor) = cursor.step().unwrap();
+    assert_eq!(a.parent(), Some(id.as_dyn()));
+    let (removed, cursor) = BlockCursor::at_start(cursor.into_block()).step().unwrap();
+    let (detached, _) = cursor.step().unwrap();
+    removed.erase_from_parent(&mut key)?;
+    let detached = detached.detach_from_parent(&mut key)?;
+    assert!(a.parent().is_none());
+    assert!(a.placed().is_none());
+    assert!(b.parent().is_none());
+    assert!(b.placed().is_none());
+    assert!(matches!(
+        a.erase_from_parent(&mut key),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        b.erase_from_parent(&mut key),
+        Err(IrError::InstructionHasNoParent)
+    ));
+    detached.drop_detached(&mut key)?;
+    Ok(())
+}
+
+/// llvmkit-specific. IRBuilderBase::SetInsertPoint and Instruction::insertInto
+/// require a valid position. Closing the block by ID also closes an older
+/// construction handle, including a cursor taken before the return.
+#[test]
+fn stale_open_block_cannot_reissue_a_cursor_or_accept_an_append() -> Result<(), IrError> {
+    let mut module = module_new!("closed-cursor")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let id = entry.id();
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    for name in ["x", "y"] {
+        b.int_add::<i32, _, _, _>(ty.const_zero(), ty.const_zero(), name)?;
+    }
+    let (first, cursor) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
+    let detached = first.detach_from_parent(&mut key)?;
+    let tail = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(id)?;
+    let other = tail.into_insert_block();
+    IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end_dyn(id)?
+        .ret(ty.const_zero())?;
+    let printed = format!("{m}");
+    assert!(cursor.step().is_none());
+    assert!(matches!(
+        detached.append_to(&mut key, &other),
+        Err(IrError::Builder(
+            llvmkit_ir::BuilderError::PositionAfterTerminator
+        ))
+    ));
+    assert!(BlockCursor::at_start(other).step().is_none());
+    assert_eq!(format!("{m}"), printed);
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM Instruction::moveAfter and insertAfter consume
+/// instruction positions. A retained terminator is never an insertion point
+/// for another instruction after it.
+#[test]
+fn placement_after_a_terminator_does_not_unlink_the_source() -> Result<(), IrError> {
+    let mut module = module_new!("after-terminator")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    for name in ["x", "y"] {
+        b.int_add::<i32, _, _, _>(ty.const_zero(), ty.const_zero(), name)?;
+    }
+    let (a, cursor) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
+    let (b, cursor) = cursor.step().unwrap();
+    let detached = b.detach_from_parent(&mut key)?;
+    let (_, ret) = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(cursor.into_block())?
+        .ret(ty.const_zero())?;
+    let anchor = ret.placed().expect("attached return");
+    let printed = format!("{m}");
+    assert!(matches!(
+        a.move_after(&mut key, anchor),
+        Err(IrError::Builder(
+            llvmkit_ir::BuilderError::PositionAfterTerminator
+        ))
+    ));
+    assert!(matches!(
+        detached.insert_after(&mut key, anchor),
+        Err(IrError::Builder(
+            llvmkit_ir::BuilderError::PositionAfterTerminator
+        ))
+    ));
+    assert_eq!(format!("{m}"), printed);
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific. A BasicBlock::splice at the end must check the
+/// live destination before draining the source or transferring names.
+#[test]
+fn splice_rechecks_the_destination_before_draining_the_source() -> Result<(), IrError> {
+    let mut module = module_new!("closed-splice")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
+    let dest = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let source = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let source_id = source.id();
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(source)?;
+    b.int_add::<i32, _, _, _>(ty.const_zero(), ty.const_zero(), "x")?;
+    let (first, cursor) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
+    IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end_dyn(dest.id())?
+        .ret(ty.const_zero())?;
+    let printed = format!("{m}");
+    assert!(matches!(
+        cursor.into_block().splice_into(&mut key, dest),
+        Err(IrError::Builder(
+            llvmkit_ir::BuilderError::PositionAfterTerminator
+        ))
+    ));
+    assert_eq!(first.parent(), Some(source_id.as_dyn()));
+    assert_eq!(format!("{m}"), printed);
+    IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end_dyn(source_id)?
+        .ret(ty.const_zero())?;
+    module.verify().map(|_| ())
 }

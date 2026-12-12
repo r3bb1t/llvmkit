@@ -1273,6 +1273,12 @@ where
     B: ModuleBrand + 'ctx,
     C: Capability,
 {
+    // Both the layout token and a function patch admit the live instruction
+    // before this shared entry. Its fold may publish constant users.
+    instruction
+        .module()
+        .core_ref()
+        .require_no_assembly_observation()?;
     let value = instruction.as_erased();
     let ValueKindData::Instruction(data) = &value.data().kind else {
         return Ok(None);
@@ -1473,7 +1479,7 @@ pub fn constant_fold_inst_operands<'ctx, B, C: Capability>(
 where
     B: ModuleBrand + 'ctx,
 {
-    instruction.slot_in(key.module().id())?;
+    key.fold_writer().admit(*instruction)?;
     // Boundary: the caller's operands, admitted against `instruction`'s
     // module.
     let owner = instruction.as_erased().module.id();

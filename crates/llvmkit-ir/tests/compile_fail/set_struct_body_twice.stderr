@@ -1,15 +1,15 @@
 error[E0308]: mismatched types
-  --> tests/compile_fail/set_struct_body_twice.rs:20:31
+  --> tests/compile_fail/set_struct_body_twice.rs:25:26
    |
-20 |     let _ = m.set_struct_body(body_set, [i32_ty.as_type()], false);
-   |               --------------- ^^^^^^^^ expected `StructType<'_, Opaque, DynBrand, _>`, found `StructType<'_, BodySet, DynBrand>`
-   |               |
-   |               arguments to this method are incorrect
+25 |         .set_struct_body(body_set, [i32_ty.as_type()], false);
+   |          --------------- ^^^^^^^^ expected `StructType<'_, Opaque, DynBrand, _>`, found `StructType<'_, BodySet, DynBrand>`
+   |          |
+   |          arguments to this method are incorrect
    |
    = note: expected struct `StructType<'_, Opaque, DynBrand, _>`
               found struct `StructType<'_, BodySet, DynBrand, Mutable>`
 note: method defined here
-  --> src/module.rs
+  --> src/module/identified_types.rs
    |
    |     pub fn set_struct_body<I, T>(
    |            ^^^^^^^^^^^^^^^

@@ -377,8 +377,18 @@ pub(super) fn fmt_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     v: Value<'ctx, B, C>,
     slots: Option<&SlotTracker>,
 ) -> fmt::Result {
-    write!(f, "{} ", v.ty())?;
-    fmt_operand_ref(f, v, slots)
+    v.module()
+        .core_ref()
+        .with_assembly_observation(|| write_operand(f, v, slots))
+}
+
+fn write_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    f: &mut fmt::Formatter<'_>,
+    value: Value<'ctx, B, C>,
+    slots: Option<&SlotTracker>,
+) -> fmt::Result {
+    write!(f, "{} ", value.ty())?;
+    fmt_operand_ref(f, value, slots)
 }
 
 /// Print just the SSA reference part: `%name` / `@name` / `%slot` /
@@ -423,10 +433,12 @@ pub(super) fn fmt_operand_ref<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         ValueKindData::MetadataAsValue(id) => {
             let module_view = v.module();
             let module = module_view.core_ref();
-            write_fragment(f, |text| {
+            // Analyses can print an operand reference directly, without
+            // entering the enclosing module or instruction printer.
+            module.with_assembly_observation(|| {
                 let store = module_view.metadata_store();
                 fmt_metadata_operand(
-                    text,
+                    f,
                     *id,
                     module,
                     &store,
@@ -853,7 +865,7 @@ fn fmt_use_list_order(
             f.write_str(" ")?;
             fmt_operand_ref(f, value, slots)?;
         } else {
-            fmt_operand(f, value, slots)?;
+            write_operand(f, value, slots)?;
         }
     }
     f.write_str(", ")?;
@@ -1019,7 +1031,7 @@ pub(super) fn fmt_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                 }
                 let data = module.context().value_data(*id);
                 let value = Value::<B, ReadOnly>::from_parts(*id, module, data.ty);
-                fmt_operand(f, value, None)?;
+                write_operand(f, value, None)?;
             }
             f.write_str(")")
         }
@@ -1164,7 +1176,7 @@ fn fmt_constant_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         first = false;
         let data = module.context().value_data(*op_id);
         let value = Value::from_parts(*op_id, module, data.ty);
-        fmt_operand(f, value, None)?;
+        write_operand(f, value, None)?;
     }
     if expr.opcode.is_cast() {
         write!(f, " to {}", Type::new(expr.result_ty, module))?;
@@ -1648,7 +1660,7 @@ fn fmt_splat_shorthand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Value<'ctx, B, C>,
 ) -> fmt::Result {
     f.write_str("splat (")?;
-    fmt_operand(f, value, None)?;
+    write_operand(f, value, None)?;
     f.write_str(")")
 }
 
@@ -1698,7 +1710,7 @@ fn fmt_aggregate_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         first = false;
         let data = module.context().value_data(*id);
         let v = Value::from_parts(*id, module, data.ty);
-        fmt_operand(f, v, None)?;
+        write_operand(f, v, None)?;
     }
     f.write_str(close)
 }
@@ -1733,7 +1745,7 @@ fn fmt_splat_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         // and whose mask prints as the `i32` zero of the same element count.
         f.write_str("shufflevector (")?;
         let insert = Value::from_parts(insert, module, module.context().value_data(insert).ty);
-        fmt_operand(f, insert, None)?;
+        write_operand(f, insert, None)?;
         return write!(
             f,
             ", {ty} poison, <vscale x {} x i32> zeroinitializer)",
@@ -1745,7 +1757,7 @@ fn fmt_splat_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     struct Lane<'v, 'ctx, B: ModuleBrand, C: Capability>(&'v Value<'ctx, B, C>);
     impl<B: ModuleBrand, C: Capability> fmt::Display for Lane<'_, '_, B, C> {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            fmt_operand(f, *self.0, None)
+            write_operand(f, *self.0, None)
         }
     }
     let lane_text = Lane(&value).to_string();
@@ -1908,19 +1920,19 @@ fn fmt_cast(
     // `<keyword> <src-ty> <src-ref> to <dst-ty>`
     f.write_str(c.kind.keyword())?;
     // `fptrunc` and `fpext` are the two `FPMathOperator` casts.
-    if !c.fmf.get().is_empty() {
-        write!(f, " {}", c.fmf.get())?;
+    if !c.fmf.is_empty() {
+        write!(f, " {}", c.fmf)?;
     }
     match c.kind {
         CastOpcode::Trunc => {
-            if c.nuw.get() {
+            if c.nuw {
                 f.write_str(" nuw")?;
             }
-            if c.nsw.get() {
+            if c.nsw {
                 f.write_str(" nsw")?;
             }
         }
-        CastOpcode::Zext | CastOpcode::UiToFp if c.nneg.get() => {
+        CastOpcode::Zext | CastOpcode::UiToFp if c.nneg() => {
             f.write_str(" nneg")?;
         }
         _ => {}
@@ -2258,7 +2270,7 @@ fn fmt_ret(
             let data = module.context().value_data(id);
             let v = Value::from_parts(id, module, data.ty);
             f.write_str("ret ")?;
-            fmt_operand(f, v, Some(slots))
+            write_operand(f, v, Some(slots))
         }
     }
 }
@@ -2723,7 +2735,7 @@ fn fmt_operand_bundles(
             // `writeAsOperandInternal(Out, Input, WriterCtx, /*PrintType=*/true)`
             let data = module.context().value_data(id);
             let value = Value::<DynBrand, ReadOnly>::from_parts(id, module, data.ty);
-            fmt_operand(f, value, Some(slots))?;
+            write_operand(f, value, Some(slots))?;
         }
         // `Out << ')'`
         f.write_str(")")?;
@@ -3189,7 +3201,7 @@ fn fmt_br(
             let c_data = module.context().value_data(cid);
             let cv = Value::from_parts(cid, module, c_data.ty);
             f.write_str("br ")?;
-            fmt_operand(f, cv, Some(slots))?;
+            write_operand(f, cv, Some(slots))?;
             f.write_str(", label ")?;
             let t_data = module.context().value_data(*then_bb);
             let t = Value::from_parts(*then_bb, module, t_data.ty);
@@ -3343,7 +3355,7 @@ fn fmt_debug_metadata_operand(
         DebugMetadataOperand::Value(id) => {
             let slot = id.slot_trusting_same_module();
             let data = module.context().value_data(slot);
-            fmt_operand(
+            write_operand(
                 f,
                 Value::<DynBrand, ReadOnly>::from_parts(slot, module, data.ty),
                 Some(slots),
@@ -3582,15 +3594,12 @@ fn fmt_basic_block_annotated<S: BlockTerminationState, B: ModuleBrand>(
     for inst in bb.instructions() {
         let records = inst.debug_records_stored();
         if !records.is_empty() {
-            write_fragment(f, |text| {
-                let store = module_view.metadata_store();
-                let numbers = metadata_slots.get_or_init(|| metadata_slot_map(store.nodes()));
-                for record in records.iter() {
-                    fmt_debug_record(text, record, module_view.core_ref(), &store, numbers, slots)?;
-                    text.write_str("\n")?;
-                }
-                Ok(())
-            })?;
+            let store = module_view.metadata_store();
+            let numbers = metadata_slots.get_or_init(|| metadata_slot_map(store.nodes()));
+            for record in records.iter() {
+                fmt_debug_record(f, record, module_view.core_ref(), &store, numbers, slots)?;
+                f.write_str("\n")?;
+            }
         }
         annotations.instruction(f, inst.to_erased().id())?;
         write_instruction(f, &inst, slots)?;
@@ -3787,15 +3796,15 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     }
     if let Some(prefix) = func.prefix_data() {
         f.write_str(" prefix ")?;
-        fmt_operand(f, prefix.as_erased(), None)?;
+        write_operand(f, prefix.as_erased(), None)?;
     }
     if let Some(prologue) = func.prologue_data() {
         f.write_str(" prologue ")?;
-        fmt_operand(f, prologue.as_erased(), None)?;
+        write_operand(f, prologue.as_erased(), None)?;
     }
     if let Some(personality) = func.personality_fn() {
         f.write_str(" personality ")?;
-        fmt_operand(f, personality.as_erased(), None)?;
+        write_operand(f, personality.as_erased(), None)?;
     }
     // A *definition*'s metadata attachments sit here, after the header and
     // before the `{`. A declaration's were already emitted right after the
@@ -4007,10 +4016,10 @@ fn write_module_with_options(
                 },
             }
             f.write_str(" = type ")?;
-            write_fragment(f, |text| match s.body.borrow().as_ref() {
-                Some(body) => fmt_struct_body(text, body, m),
-                None => text.write_str("opaque"),
-            })?;
+            match s.body.borrow().as_ref() {
+                Some(body) => fmt_struct_body(f, body, m)?,
+                None => f.write_str("opaque")?,
+            }
             f.write_str("\n")?;
         }
     }
@@ -4079,22 +4088,7 @@ fn write_module_with_options(
         }
     }
 
-    write_fragment(f, |text| write_module_metadata(text, m))
-}
-
-// Until identified-struct writes and primitive metadata interning use the
-// publication fence, finish these fragments before calling an external sink.
-// An empty fragment allocates nothing. Ordinary instructions stream directly.
-fn write_fragment(
-    output: &mut fmt::Formatter<'_>,
-    render: impl Fn(&mut fmt::Formatter<'_>) -> fmt::Result,
-) -> fmt::Result {
-    let mut buffer = String::new();
-    write!(buffer, "{}", fmt::from_fn(render))?;
-    if !buffer.is_empty() {
-        output.write_str(&buffer)?;
-    }
-    Ok(())
+    write_module_metadata(f, m)
 }
 
 fn write_module_metadata(f: &mut fmt::Formatter<'_>, m: &ModuleCore) -> fmt::Result {
@@ -4234,7 +4228,7 @@ fn fmt_metadata_node(
             let slot = id.slot_trusting_same_module();
             let data = module.context().value_data(slot);
             let value = Value::<DynBrand, ReadOnly>::from_parts(slot, module, data.ty);
-            fmt_operand(f, value, value_slots)
+            write_operand(f, value, value_slots)
         }
     }
 }
@@ -4417,22 +4411,20 @@ fn fmt_metadata_attachments(
     if attachments.is_empty() {
         return Ok(());
     }
-    write_fragment(f, |text| {
-        let store = module.metadata_store();
-        let numbers = metadata_slot_map(store.nodes());
-        for (kind, id) in attachments.iter() {
-            write!(text, "{separator}!{} ", kind.name())?;
-            fmt_metadata_operand(
-                text,
-                id.slot_trusting_same_module(),
-                module,
-                &store,
-                &numbers,
-                value_slots,
-            )?;
-        }
-        Ok(())
-    })
+    let store = module.metadata_store();
+    let numbers = metadata_slot_map(store.nodes());
+    for (kind, id) in attachments.iter() {
+        write!(f, "{separator}!{} ", kind.name())?;
+        fmt_metadata_operand(
+            f,
+            id.slot_trusting_same_module(),
+            module,
+            &store,
+            &numbers,
+            value_slots,
+        )?;
+    }
+    Ok(())
 }
 
 /// Print a single metadata operand. `MDString`, `DIExpression`, and other
@@ -4665,7 +4657,7 @@ fn fmt_aliasee<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if is_constant_expr {
         fmt_operand_ref(f, aliasee, None)
     } else {
-        fmt_operand(f, aliasee, None)
+        write_operand(f, aliasee, None)
     }
 }
 
@@ -4789,8 +4781,8 @@ fn fmt_select(
     f.write_str("select")?;
     // `printInstruction` emits the FPMathOperator flags immediately after the
     // opcode, before the condition operand.
-    if !s.fmf.get().is_empty() {
-        write!(f, " {}", s.fmf.get())?;
+    if !s.fmf.is_empty() {
+        write!(f, " {}", s.fmf)?;
     }
     f.write_str(" ")?;
     let cd = module.context().value_data(s.cond.get());

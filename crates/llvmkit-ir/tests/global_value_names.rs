@@ -731,12 +731,12 @@ fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         m.function_type_no_parameters(m.void_type())?,
         "nop",
         "",
         InlineAsmOptions::new(),
-    );
+    )?;
     let refused = asm.as_erased().set_name(&mut key, "asm");
     assert!(
         matches!(
@@ -749,8 +749,9 @@ fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
         "{refused:?}"
     );
 
-    let node = m.metadata_tuple([m.metadata_string("x")])?;
-    let md = m.metadata_as_value(node)?;
+    let text = key.metadata_string("x")?;
+    let node = key.metadata_tuple([text])?;
+    let md = key.metadata_as_value(node)?;
     let refused = md.set_name(&mut key, "md");
     assert!(
         matches!(

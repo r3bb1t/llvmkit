@@ -599,6 +599,11 @@ where
     /// [`IrBuilder`]: crate::IrBuilder
     cursor: Option<super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>>,
     state: &'s mut SsaState<B>,
+    /// Resuming a snapshot revalidates the blocks it actually touches.
+    /// The builder's exclusive layout loan protects the checked sets,
+    /// and `terminate` publishes its own new edges to both representations.
+    /// A fresh builder knows all its blocks from construction.
+    checked_predecessors: Option<HashSet<ValueSlot>>,
     declaration_scope: u64,
     writer_revision: core::cell::Cell<u64>,
     /// The borrow of the module's [`LayoutToken`](crate::LayoutToken), taken
@@ -674,6 +679,7 @@ where
             function,
             folder,
             cursor: None,
+            checked_predecessors: (!state.block_order.is_empty()).then(HashSet::new),
             state,
             declaration_scope: module.next_ssa_builder_id()?,
             writer_revision: core::cell::Cell::new(0),
@@ -926,6 +932,41 @@ where
         Ok(())
     }
 
+    /// A clone can predate an edge published by another builder. In
+    /// particular, simplifying a PHI from an incomplete predecessor list
+    /// could replace all its users and retire a still-needed identity.
+    fn require_predecessors(&mut self, slot: ValueSlot) -> IrResult<()> {
+        let module = self.module_ref();
+        let Some(checked) = &mut self.checked_predecessors else {
+            return Ok(());
+        };
+        if checked.contains(&slot) {
+            return Ok(());
+        }
+        let recorded = self
+            .state
+            .preds
+            .get(&slot)
+            .ok_or(IrError::SsaForeignBlock)?;
+        let block = Value::from_parts(slot, module, module.live_value_data(slot)?.ty);
+        let mut current = crate::cfg::block_predecessors(block);
+        if current.len() != recorded.len() {
+            return Err(IrError::SsaPredecessorsChanged);
+        }
+        // Use lists normally run in reverse insertion order, but can
+        // be sorted independently. Compare edge multiplicities either way.
+        if !current.iter().rev().eq(recorded) {
+            let mut expected = recorded.clone();
+            current.sort_unstable();
+            expected.sort_unstable();
+            if current != expected {
+                return Err(IrError::SsaPredecessorsChanged);
+            }
+        }
+        checked.insert(slot);
+        Ok(())
+    }
+
     /// Snapshots share a session ID. Check the declaration itself before
     /// indexing the current state or interpreting a cached typed definition.
     fn check_owner_var(&self, owner: SsaBuilderId, index: VarIndex) -> IrResult<()> {
@@ -949,7 +990,9 @@ where
     }
 
     /// Braun `sealBlock`: the predecessor set is complete; complete this
-    /// block's incomplete phis.
+    /// block's incomplete phis. A resumed builder refuses a changed
+    /// predecessor set ([`IrError::SsaPredecessorsChanged`]) before
+    /// sealing the block or consuming pending PHIs.
     pub fn seal_block(&mut self, block: SsaBlock<R, B>) -> IrResult<()> {
         let block_id = self.admit_block(&block)?;
         if self.state.sealed.contains(&block_id)
@@ -965,6 +1008,7 @@ where
     // Keep completed phis. A refused declaration and any later ones are
     // still pending, so a retry never adds a second copy of an incoming.
     fn complete_block(&mut self, block_id: ValueSlot) -> IrResult<()> {
+        self.require_predecessors(block_id)?;
         let mut pending = self
             .state
             .incomplete_phis
@@ -1070,6 +1114,7 @@ where
         }
         for block_id in self.state.block_order.clone() {
             self.require_block(block_id)?;
+            self.require_predecessors(block_id)?;
             if !self.state.sealed.contains(&block_id)
                 || self.state.incomplete_phis.contains_key(&block_id)
             {
@@ -1298,9 +1343,12 @@ where
     // Reserve the write before consuming the cursor. The same guard covers
     // insertion and Braun's predecessor list, including duplicate edges.
     fn terminate(&mut self, kind: InstructionKindData) -> IrResult<()> {
+        let targets = crate::cfg::kind_successor_ids(&kind);
+        for &target in &targets {
+            self.require_predecessors(target)?;
+        }
         let cursor = self.ins()?;
         let src = cursor.insert_block().slot_trusting_same_module();
-        let targets = crate::cfg::kind_successor_ids(&kind);
         let edit = self
             .module
             .core_ref()
@@ -1547,6 +1595,7 @@ where
         let mut chased: Vec<ValueSlot> = Vec::new();
         loop {
             self.require_block(block)?;
+            self.require_predecessors(block)?;
             if self.state.sealed.contains(&block) && self.state.incomplete_phis.contains_key(&block)
             {
                 self.complete_block(block)?;
@@ -1682,6 +1731,7 @@ where
         pending: Option<Vec<(ValueSlot, ValueSlot)>>,
     ) -> IrResult<ValueSlot> {
         let (block, payload) = self.admit_phi(phi)?;
+        self.require_predecessors(block)?;
         let fresh = pending.is_some();
         let mut incoming = pending.unwrap_or_else(|| {
             payload

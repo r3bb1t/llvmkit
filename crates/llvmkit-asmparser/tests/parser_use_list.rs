@@ -510,11 +510,12 @@ fn function_operand_uses_survive_a_reversal_round_trip() {
 
     // `reverseUseLists`.
     let g = module.global("g").expect("@g is defined");
-    module
+    let mut key = module.layout_token();
+    key.module()
         .resolve(g)
         .expect("live ID")
         .as_erased()
-        .sort_use_list(&[5, 4, 3, 2, 1, 0])
+        .sort_use_list(&mut key, &[5, 4, 3, 2, 1, 0])
         .expect("@g has six uses");
     let printed = module.preserving_use_list_order().to_string();
     assert!(
@@ -617,13 +618,14 @@ fn a_forward_referenced_constant_keeps_its_users_order() {
 
     // `reverseUseLists`: the expression is the only value with two uses.
     let reference = module.global("alias.ref1").expect("@alias.ref1 is defined");
-    module
+    let mut key = module.layout_token();
+    key.module()
         .resolve(reference)
         .expect("live ID")
         .initializer()
         .expect("@alias.ref1 has an initializer")
         .as_erased()
-        .sort_use_list(&[3, 2, 1, 0])
+        .sort_use_list(&mut key, &[3, 2, 1, 0])
         .expect("the expression has four uses");
     let printed = module.preserving_use_list_order().to_string();
     assert!(

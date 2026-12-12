@@ -181,7 +181,7 @@ pub use analysis::memory_location::{
 };
 pub use analysis::memory_ssa::{
     MemoryAccess, MemoryAccessKind, MemoryIncoming, MemorySsa, MemorySsaAnalysis, MemorySsaRead,
-    MemorySsaViolation, MemoryVersion,
+    MemorySsaViolation, MemoryVersion, RedundantLoads,
 };
 pub use argument::Argument;
 pub use atomicrmw_binop::AtomicRmwBinOp;
@@ -252,7 +252,8 @@ pub use function::{
 };
 pub use function_signature::{
     CallArgs, CheckedCallArg, FunctionParam, FunctionParamList, FunctionReturn, FunctionSignature,
-    IntoCallArg, IntoTypedCallee, IntoVarArgsCallee, TypedFunctionValue, TypedVarArgsFunctionValue,
+    IntoCallArg, IntoTypedCallee, IntoVarArgsCallee, SignatureTypes, TypedFunctionValue,
+    TypedVarArgsFunctionValue,
 };
 pub use gep_no_wrap_flags::GepNoWrapFlags;
 pub use global_alias::{GlobalAlias, GlobalAliasBuilder};
@@ -307,17 +308,21 @@ pub use ir_builder::{
     PositionedAtEnd, PositionedBefore, Positioning, Repositionable, SelectArm, SelectNarrow,
     StoreBuilder, Terminating, Unpositioned,
 };
-pub use layout_token::{BlockEmission, BlockWriters, ForwardBlocks, LayoutToken};
+pub use layout_token::{
+    BlockEmission, BlockWriters, BodyOperands, ConstantWriter, ForwardBlocks, FunctionEmission,
+    FunctionWriters, LayoutToken,
+};
 pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use metadata::{
     DwarfExpressionOperand, MetadataAttachmentKind, MetadataAttachmentSet, MetadataField,
     MetadataFieldKind, MetadataFieldValue, MetadataId, MetadataKind, SpecializedMetadataBody,
     SpecializedMetadataField, SpecializedMetadataKind, SpecializedMetadataNode,
 };
+pub use module::metadata_edit::MetadataDeclarations;
 pub use module::{
     ComdatView, DynBrand, GlobalAliasView, GlobalIfuncView, GlobalVariableView, Module,
-    ModuleBrand, ModuleId, ModuleRef, ModuleView, PreservedUseListOrder, UniqueBrand, Unverified,
-    Verified,
+    ModuleBrand, ModuleId, ModuleRef, ModuleView, PreservedUseListOrder, TypeWriter, UniqueBrand,
+    Unverified, Verified,
 };
 pub use module_flags::{ModuleFlagBehavior, ModuleFlagEntry, ModuleFlagKey};
 pub use named_md_node::{NamedMetadataId, NamedMetadataName};
@@ -429,8 +434,8 @@ pub use r#use::Use;
 pub use user::User;
 pub use value::{
     ArrayValue, FloatValue, FunctionTypedValue, HasDebugLoc, HasName, IntValue, IntoErasedValue,
-    IntoPointerValue, IsValue, PointerValue, SetName, StructValue, Typed, UseListOrderError, Value,
-    ValueCategory, VectorValue,
+    IntoPointerValue, IsValue, PointerValue, SetName, StructValue, Typed, UseListEditError,
+    UseListOrderError, Value, ValueCategory, VectorValue,
 };
 pub use value_id::{
     AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,

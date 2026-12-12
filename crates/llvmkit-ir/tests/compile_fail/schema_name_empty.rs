@@ -6,11 +6,15 @@
 //! `cargo build` (the `t.pass` registration in `typestate_compile_fail.rs`).
 //! The derive's form of the same refusal is `ir_struct_empty_name.rs`.
 
-use llvmkit_ir::{Capability, ModuleBrand, Mutable, SchemaValue, StructSchema, StructSchemaValue, module_new};
+use llvmkit_ir::{
+    Capability, ModuleBrand, Mutable, SchemaValue, StructSchema, StructSchemaValue, module_new,
+};
 
 struct EmptyName;
 
-struct EmptyNameValue<'ctx, B: ModuleBrand, C: Capability = Mutable>(SchemaValue<'ctx, EmptyName, B, C>);
+struct EmptyNameValue<'ctx, B: ModuleBrand, C: Capability = Mutable>(
+    SchemaValue<'ctx, EmptyName, B, C>,
+);
 
 impl<'ctx, B: ModuleBrand, C: Capability> Clone for EmptyNameValue<'ctx, B, C> {
     fn clone(&self) -> Self {
@@ -40,7 +44,9 @@ impl StructSchema for EmptyName {
 }
 
 fn main() -> Result<(), llvmkit_ir::IrError> {
-    let m = module_new!("empty_name")?;
-    let _ = m.get_or_insert_struct_of::<EmptyName>();
+    let mut m_owner = module_new!("empty_name")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let _ = m_key.types().get_or_insert_struct_of::<EmptyName>();
     Ok(())
 }

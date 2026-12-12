@@ -133,7 +133,7 @@ fn ordinary_folds_use_closed_cfg_evidence_for_callbr_results() -> IrResult<()> {
             branch.br(definition.id())?;
         }
         let asm_ty = ir.function_type_no_parameters(ir.i32_type())?;
-        let asm = ir.inline_asm(asm_ty, "", "=r,!i", InlineAsmOptions::new());
+        let asm = layout.inline_asm(asm_ty, "", "=r,!i", InlineAsmOptions::new())?;
         let (_, callbr) = IrBuilder::at_end(&mut layout, definition)?
             .inline_asm_callbr::<i32, _, _, _, _, _, _>(
                 asm,

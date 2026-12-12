@@ -4,7 +4,8 @@
 
 use llvmkit_ir::function_signature::token::ValidatedFunctionParams;
 use llvmkit_ir::{
-    Argument, Capability, FunctionParam, IrResult, ModuleBrand, ModuleRef, ReadOnly, Type, Value,
+    Argument, Capability, FunctionParam, IrResult, ModuleBrand, ReadOnly, SignatureTypes, Type,
+    Value,
 };
 
 struct Leaker;
@@ -12,7 +13,7 @@ struct Leaker;
 impl FunctionParam for Leaker {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
 
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {

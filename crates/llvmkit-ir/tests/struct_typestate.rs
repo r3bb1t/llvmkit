@@ -14,8 +14,9 @@ use llvmkit_ir::{IrError, VectorType, lanes, module_new};
 /// `tests/type_components.rs` ports it.
 #[test]
 fn named_struct_retains_name() -> Result<(), IrError> {
-    let m = module_new!("t")?;
-    let opaque = m.opaque_struct("FooBar")?;
+    let mut m_owner = module_new!("t")?;
+    let mut m_key = m_owner.layout_token();
+    let opaque = m_key.types().opaque_struct("FooBar")?;
     assert_eq!(opaque.name(), Some("FooBar"));
     assert!(opaque.is_opaque());
     Ok(())
@@ -28,11 +29,16 @@ fn named_struct_retains_name() -> Result<(), IrError> {
 /// structs.
 #[test]
 fn opaque_to_body_set_transition() -> Result<(), IrError> {
-    let m = module_new!("t")?;
+    let mut m_owner = module_new!("t")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type();
-    let opaque = m.opaque_struct("Pair")?;
+    let opaque = m_key.types().opaque_struct("Pair")?;
     assert!(opaque.is_opaque());
-    let body_set = m.set_struct_body(opaque, [i32_ty.as_type(), i32_ty.as_type()], false)?;
+    let body_set =
+        m_key
+            .types()
+            .set_struct_body(opaque, [i32_ty.as_type(), i32_ty.as_type()], false)?;
     assert!(!body_set.is_opaque());
     assert_eq!(body_set.field_count(), 2);
     Ok(())
@@ -46,15 +52,20 @@ fn opaque_to_body_set_transition() -> Result<(), IrError> {
 /// `unittests/IR/TypesTest.cpp::TEST(TypesTest, StructType)`.
 #[test]
 fn double_set_body_runtime_path_rejects() -> Result<(), IrError> {
-    let m = module_new!("t")?;
+    let mut m_owner = module_new!("t")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type();
-    let opaque = m.opaque_struct("Once")?;
-    let _body_set = m.set_struct_body(opaque, [i32_ty.as_type(), i32_ty.as_type()], false)?;
+    let opaque = m_key.types().opaque_struct("Once")?;
+    let _body_set =
+        m_key
+            .types()
+            .set_struct_body(opaque, [i32_ty.as_type(), i32_ty.as_type()], false)?;
     // The typed `Opaque` handle has been consumed. Attempting another
     // `opaque_struct(name)` for the same name surfaces the runtime
     // `StructBodyAlreadySet` (since the second declaration pulls an
     // already-set named struct).
-    let err = m.opaque_struct("Once").unwrap_err();
+    let err = m_key.types().opaque_struct("Once").unwrap_err();
     assert!(matches!(err, IrError::StructBodyAlreadySet { .. }));
     Ok(())
 }
@@ -70,9 +81,11 @@ fn double_set_body_runtime_path_rejects() -> Result<(), IrError> {
 /// different file staying complete.
 #[test]
 fn self_referential_struct_body_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("t")?;
-    let opaque = m.opaque_struct("rec")?;
-    let err = m
+    let mut m_owner = module_new!("t")?;
+    let mut m_key = m_owner.layout_token();
+    let opaque = m_key.types().opaque_struct("rec")?;
+    let err = m_key
+        .types()
         .set_struct_body(opaque, [opaque.as_type()], false)
         .expect_err("a self-referential body is rejected");
     assert_eq!(
@@ -95,23 +108,34 @@ fn self_referential_struct_body_is_rejected() -> Result<(), IrError> {
 /// instructions belong to a later wave.
 #[test]
 fn struct_sizedness_follows_the_scalable_vector_rule() -> Result<(), IrError> {
-    let m = module_new!("t")?;
+    let mut m_owner = module_new!("t")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type().as_type();
     let scalable = VectorType::scalable_of(m.i32_type(), lanes::<2>()).as_type();
 
-    let mixed = m.set_struct_body(m.opaque_struct("mixed")?, [scalable, i32_ty], false)?;
+    let mixed_opaque = m_key.types().opaque_struct("mixed")?;
+    let mixed = m_key
+        .types()
+        .set_struct_body(mixed_opaque, [scalable, i32_ty], false)?;
     assert!(!mixed.as_type().is_sized());
     assert!(mixed.as_type().is_scalable());
 
+    let homogeneous_opaque = m_key.types().opaque_struct("homogeneous")?;
     let homogeneous =
-        m.set_struct_body(m.opaque_struct("homogeneous")?, [scalable, scalable], false)?;
+        m_key
+            .types()
+            .set_struct_body(homogeneous_opaque, [scalable, scalable], false)?;
     assert!(homogeneous.as_type().is_sized());
     assert!(homogeneous.as_type().is_scalable());
 
     // `Type::isScalableTy` walks array elements; `isSized` then refuses the
     // struct that holds the array.
     let array = m.array_type(scalable, 2)?.as_type();
-    let wrapped = m.set_struct_body(m.opaque_struct("wrapped")?, [array], false)?;
+    let wrapped_opaque = m_key.types().opaque_struct("wrapped")?;
+    let wrapped = m_key
+        .types()
+        .set_struct_body(wrapped_opaque, [array], false)?;
     assert!(wrapped.as_type().is_scalable());
     assert!(!wrapped.as_type().is_sized());
     Ok(())

@@ -520,7 +520,9 @@ fn primitive_and_target_extension_types_widen_to_distinct_type_enum_variants() -
 /// extension type spelling emitted for an overload can be parsed back.
 #[test]
 fn target_extension_overload_name_round_trips() -> Result<(), IrError> {
-    let m = module_new!("intrinsic-target-ext")?;
+    let mut m_owner = module_new!("intrinsic-target-ext")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let handle = m
         .target_ext_type("dx.Resource", Vec::<Type<'_, _>>::new(), Vec::<u32>::new())?
         .as_type();
@@ -529,7 +531,7 @@ fn target_extension_overload_name_round_trips() -> Result<(), IrError> {
     let descriptor = IntrinsicDescriptor::new(id, [handle])?;
     let name = descriptor.mangled_name()?;
     assert_eq!(name, "llvm.dx.resource.handlefrombinding.tdx.Resourcet");
-    let matched = m.intrinsic_descriptor_from_signature(&name, descriptor.function_type(&m)?)?;
+    let matched = m.intrinsic_descriptor_from_signature(&name, descriptor.function_type(m)?)?;
     assert_eq!(matched, descriptor);
 
     let element = m
@@ -546,10 +548,13 @@ fn target_extension_overload_name_round_trips() -> Result<(), IrError> {
     let raw_descriptor = IntrinsicDescriptor::new(raw_id, [raw_buffer])?;
     assert_eq!(raw_descriptor.mangled_name()?, raw_name);
     let raw_matched =
-        m.intrinsic_descriptor_from_signature(raw_name, raw_descriptor.function_type(&m)?)?;
+        m.intrinsic_descriptor_from_signature(raw_name, raw_descriptor.function_type(m)?)?;
     assert_eq!(raw_matched, raw_descriptor);
 
-    let layout_struct = m.get_or_insert_named_struct("__cblayout_d").as_type();
+    let layout_struct = m_key
+        .types()
+        .get_or_insert_named_struct("__cblayout_d")?
+        .as_type();
     let layout = m
         .target_ext_type("dx.Layout", [layout_struct], [16, 0, 4, 8, 12])?
         .as_type();
@@ -564,7 +569,7 @@ fn target_extension_overload_name_round_trips() -> Result<(), IrError> {
     let cbuffer_descriptor = IntrinsicDescriptor::new(cbuffer_id, [cbuffer])?;
     assert_eq!(cbuffer_descriptor.mangled_name()?, cbuffer_name);
     let cbuffer_matched =
-        m.intrinsic_descriptor_from_signature(cbuffer_name, cbuffer_descriptor.function_type(&m)?)?;
+        m.intrinsic_descriptor_from_signature(cbuffer_name, cbuffer_descriptor.function_type(m)?)?;
     assert_eq!(cbuffer_matched, cbuffer_descriptor);
     Ok(())
 }
@@ -581,14 +586,18 @@ fn target_extension_overload_name_round_trips() -> Result<(), IrError> {
 /// instead, on the type alone.
 #[test]
 fn named_struct_mangled_overload_suffix_round_trips() -> Result<(), IrError> {
-    let m = module_new!("intrinsic-struct-overload")?;
-    let point_struct = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(point_struct, [m.i32_type().as_type()], false)?;
+    let mut m_owner = module_new!("intrinsic-struct-overload")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let point_struct = m_key.types().get_or_insert_named_struct("Point")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(point_struct, [m.i32_type().as_type()], false)?;
     let name = "llvm.dx.resource.handlefrombinding.s_Points";
     let id = IntrinsicId::lookup(name).expect("dx overloaded intrinsic");
     let descriptor = IntrinsicDescriptor::new(id, [point_struct.as_type()])?;
     assert_eq!(descriptor.mangled_name()?, name);
-    let matched = m.intrinsic_descriptor_from_signature(name, descriptor.function_type(&m)?)?;
+    let matched = m.intrinsic_descriptor_from_signature(name, descriptor.function_type(m)?)?;
     assert_eq!(matched, descriptor);
     Ok(())
 }

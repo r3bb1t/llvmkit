@@ -9,7 +9,9 @@ fn main() -> IrResult<()> {
     let mut owner = Module::dynamic("folder");
     let mut key = owner.layout_token();
     let ir = key.module();
-    let array = ir.array_type_n::<i32, 2>().const_array([1_i32, 2_i32])?;
+    let array = ir
+        .array_type_n::<i32, 2>()
+        .const_array(key.constants(), [1_i32, 2_i32])?;
     let value = ir.i32_type().const_int(3_i32);
     let id = key
         .globals()

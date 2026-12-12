@@ -186,6 +186,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     ) -> IrResult<Constant<'ctx, B>> {
         let owner = self.module();
         let global = global.resolve_checked(owner)?;
+        owner.module().require_no_assembly_observation()?;
         let ptr_ty = owner
             .ptr_type(addr_space.unwrap_or_else(|| global.address_space()))
             .as_type()
@@ -218,6 +219,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         let base = base.resolve_checked(owner)?;
         let other = other.resolve_checked(owner)?;
         let module = owner.module();
+        module.require_no_assembly_observation()?;
         let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
         let id = module
             .context()
@@ -240,6 +242,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         let base = base.resolve_checked(owner)?;
         let other = other.resolve_checked(owner)?;
         let module = owner.module();
+        module.require_no_assembly_observation()?;
         let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
         let id = module
             .context()

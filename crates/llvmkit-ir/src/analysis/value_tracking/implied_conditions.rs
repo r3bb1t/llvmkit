@@ -932,8 +932,7 @@ fn nuw_trunc_source<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let InstructionKindData::Cast(data) = instruction_kind(value)? else {
         return None;
     };
-    (data.kind == CastOpcode::Trunc && data.nuw.get())
-        .then(|| value_from_slot(value, data.src.get()))
+    (data.kind == CastOpcode::Trunc && data.nuw).then(|| value_from_slot(value, data.src.get()))
 }
 
 /// The source of a `ptrtoint` or `ptrtoaddr`. Ports `m_PtrToIntOrAddr`.

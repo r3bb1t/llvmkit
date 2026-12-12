@@ -29,6 +29,10 @@ fn vector_binops_emit_elementwise_ir() {
         .expect("live ID")
         .append_basic_block(&mut key, "entry")
         .expect("append block");
+    let two = i64_ty.const_int(2i64);
+    let shamt = vec_ty
+        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i64, _>, _>(key.constants(), [two, two])
+        .expect("shamt vec");
     let b = IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(entry)
         .expect("open block");
@@ -48,10 +52,6 @@ fn vector_binops_emit_elementwise_ir() {
 
     let x = b.int_xor_dyn(a, c, "x").expect("xor vec");
     let s = b.int_add_dyn(x, a, "s").expect("add vec");
-    let two = i64_ty.const_int(2i64);
-    let shamt = vec_ty
-        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i64, _>, _>([two, two])
-        .expect("shamt vec");
     let _sh = b.int_shl_dyn(s, shamt.as_erased(), "sh").expect("shl vec");
 
     b.ret_void().expect("ret void");

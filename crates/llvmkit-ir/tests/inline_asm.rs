@@ -22,19 +22,19 @@ fn inline_asm_call_with_side_effects() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("add_via_asm", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let a = m.resolve(host)?.param(0).expect("param 0");
     let bb = m.resolve(host)?.param(1).expect("param 1");
 
     // i64 (i64, i64) inline asm with sideeffect.
     let asm_fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_fn_ty,
         "add $1, $0",
         "=r,r,r",
         llvmkit_ir::InlineAsmOptions::new().side_effects(),
-    );
+    )?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let r = b.inline_asm_call::<i64, _, _, _>(asm, [a, bb], "r")?;
     let ret = b.resolve(r)?.return_int_value();
@@ -80,17 +80,17 @@ fn inline_asm_call_without_side_effects() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("neg_via_asm", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let x = m.resolve(host)?.param(0).expect("param 0");
 
     let asm_fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_fn_ty,
         "neg $0",
         "=r,0",
         llvmkit_ir::InlineAsmOptions::new(),
-    );
+    )?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let r = b.inline_asm_call::<i32, _, _, _>(asm, [x], "r")?;
     let ret = b.resolve(r)?.return_int_value();
@@ -126,16 +126,16 @@ fn inline_asm_multiline_escapes_newline() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("fence_via_asm", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let asm_fn_ty = m.function_type_no_parameters(void_ty.as_type())?;
     // Two instructions separated by a newline in the template.
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_fn_ty,
         "nop\nnop",
         "",
         llvmkit_ir::InlineAsmOptions::new().side_effects(),
-    );
+    )?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     b.inline_asm_call::<(), _, _, _>(asm, Vec::<llvmkit_ir::Value<'_, _>>::new(), "")?;
     b.ret_void()?;
@@ -207,9 +207,9 @@ fn inline_asm_call_rejects_label_constraint() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("host", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let asm_ty = m.function_type_no_parameters(void_ty.as_type())?;
-    let asm = m.inline_asm(asm_ty, "", "!i", llvmkit_ir::InlineAsmOptions::new());
+    let asm = key.inline_asm(asm_ty, "", "!i", llvmkit_ir::InlineAsmOptions::new())?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.inline_asm_call::<(), _, _, _>(asm, Vec::<llvmkit_ir::Value<'_, _>>::new(), "")?;
     b.ret_void()?;
     let err = m
@@ -238,16 +238,16 @@ fn inline_asm_intel_dialect_keyword() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("id_via_asm", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x = m.resolve(host)?.param(0).expect("param 0");
 
     let asm_fn_ty = m.function_type(i64_ty, [i64_ty.as_type()])?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_fn_ty,
         "mov $0, $1",
         "=r,r",
         llvmkit_ir::InlineAsmOptions::new().with_dialect(AsmDialect::Intel),
-    );
+    )?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let r = b.inline_asm_call::<i64, _, _, _>(asm, [x], "r")?;
     let ret = b.resolve(r)?.return_int_value();

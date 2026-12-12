@@ -327,3 +327,183 @@ replacement:
     run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
     Ok(())
 }
+
+/// llvmkit-specific. BasicBlock::splitBasicBlock in llvm/lib/IR/BasicBlock.cpp
+/// assumes a current iterator. A Rust name conversion can re-enter the editor
+/// and retire the split point before publication.
+#[test]
+fn split_observes_layout_after_name_conversion() -> IrResult<()> {
+    struct Name<F>(F);
+    impl<F: FnOnce() -> String> From<Name<F>> for String {
+        fn from(name: Name<F>) -> Self {
+            (name.0)()
+        }
+    }
+
+    let source = r"
+define void @f(i32 %x) {
+entry:
+  %unused = add i32 %x, 1
+  ret void
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let entry = editor.function().entry_block().unwrap();
+            let before = entry.instructions().next().unwrap();
+            let unused = before.as_non_terminator().unwrap();
+            let name = Name(|| {
+                editor
+                    .erase(&unused)
+                    .expect("the existing instruction is unused");
+                String::from("tail")
+            });
+            assert!(matches!(
+                editor.split_block(entry.id(), &before, name),
+                Err(IrError::ErasedValueId)
+            ));
+            assert_eq!(editor.pending_cfg_updates().len(), 0);
+            assert_eq!(editor.function().basic_blocks().count(), 1);
+            assert_eq!(entry.instructions().count(), 1);
+            Ok(())
+        })
+    });
+    run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific retained plans around BranchInst::setSuccessor
+/// (llvm/include/llvm/IR/Instructions.h). Restoring the previous destination
+/// must leave the observation expired.
+#[test]
+fn restoring_branch_destination_does_not_refresh_a_plan() -> IrResult<()> {
+    let source = r"
+define void @f() {
+entry:
+  br label %original
+original:
+  ret void
+replacement:
+  ret void
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let entry = function.entry_block().unwrap();
+            let original = function.basic_blocks().nth(1).unwrap().id();
+            let replacement = function.basic_blocks().last().unwrap().id();
+            let observed = entry
+                .instructions()
+                .last()
+                .unwrap()
+                .replaceable_terminator()
+                .unwrap();
+            let mut plan = CfgEditPlan::new()?;
+            plan.replace_terminator(
+                observed,
+                CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                    block: replacement,
+                    incoming: Vec::new(),
+                }),
+            );
+            editor.edit_br(entry.id())?.redirect(replacement, &[])?;
+            editor.edit_br(entry.id())?.redirect(original, &[])?;
+            let count = editor.pending_cfg_updates().len();
+            assert!(matches!(
+                editor.apply_cfg_edit(plan),
+                Err(IrError::CfgPlan(CfgPlanError::StaleTerminator))
+            ));
+            assert_eq!(editor.pending_cfg_updates().len(), count);
+            Ok(())
+        })
+    });
+    run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific edit tracking around Value::doRAUW in llvm/lib/IR/Value.cpp.
+/// Neither a self replacement nor an empty use list rewrites any operand.
+#[test]
+fn empty_replacements_leave_the_editor_clean() -> IrResult<()> {
+    let source = r"
+define i32 @f(i32 %x) {
+entry:
+  %unused = add i32 %x, 1
+  %live = add i32 %x, 2
+  ret i32 %live
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let entry = editor.function().entry_block().unwrap();
+            let mut instructions = entry.instructions();
+            let unused = instructions.next().unwrap();
+            let live = instructions.next().unwrap();
+            editor.replace_all_uses(&live, live)?;
+            editor.replace_all_uses(&unused, live)?;
+            assert!(!editor.is_dirty());
+            Ok(())
+        })
+    });
+    run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific retained plans around Value::doRAUW (llvm/lib/IR/Value.cpp).
+/// Rewriting the branch condition preserves every successor occurrence.
+#[test]
+fn rewriting_a_condition_expires_the_observed_branch() -> IrResult<()> {
+    let source = r"
+define void @f(i32 %x) {
+entry:
+  %alt = icmp eq i32 %x, 1
+  %cond = icmp eq i32 %x, 2
+  br i1 %cond, label %left, label %right
+left:
+  ret void
+right:
+  ret void
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let entry = function.entry_block().unwrap();
+            let mut instructions = entry.instructions();
+            let alternate = instructions.next().unwrap();
+            let condition = instructions.next().unwrap();
+            let observed = instructions
+                .next()
+                .unwrap()
+                .replaceable_terminator()
+                .unwrap();
+            let mut plan = CfgEditPlan::new()?;
+            plan.replace_terminator(
+                observed,
+                CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                    block: function.basic_blocks().last().unwrap().id(),
+                    incoming: Vec::new(),
+                }),
+            );
+            editor.replace_all_uses(&condition, alternate)?;
+            assert!(matches!(
+                editor.apply_cfg_edit(plan),
+                Err(IrError::CfgPlan(CfgPlanError::StaleTerminator))
+            ));
+            assert_eq!(editor.pending_cfg_updates().len(), 0);
+            Ok(())
+        })
+    });
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert!(output.to_string().contains("br i1 %alt,"));
+    Ok(())
+}

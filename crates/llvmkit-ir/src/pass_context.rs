@@ -67,6 +67,7 @@ use core::marker::PhantomData;
 
 use super::BasicBlock;
 use super::IrResult;
+use super::analysis::memory_ssa::RedundantLoads;
 use super::basic_block::IntoBasicBlockLabel;
 use super::block_params::BlockParamsDyn;
 use super::block_state::{Terminated, Unterminated};
@@ -972,6 +973,31 @@ where
         )
     }
 
+    /// Apply one set of same-block replacements from
+    /// [`MemorySsaRead::redundant_loads`](crate::MemorySsaRead::redundant_loads).
+    /// A different function or a stale analysis premise is refused before
+    /// rewriting any use, even after earlier edits in this patch.
+    pub fn eliminate_redundant_loads(&mut self, plan: RedundantLoads<B>) -> IrResult<()> {
+        let replacements = plan.admit(self.function())?;
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        // Simultaneous substitutions from a single read. All replacements
+        // dominate the corresponding loads, no replacement is erased and
+        // removing an ordinary load does not add a memory definition.
+        for (redundant, previous) in replacements {
+            let load = Instruction::<state::Attached, B>::from_parts(
+                redundant,
+                self.module.capability_ref(),
+            );
+            load.replace_and_erase_in(&edit, previous);
+        }
+        edit.complete();
+        self.record_body_edit();
+        Ok(())
+    }
+
     /// Re-admit an owned computation match and clone it at a fresh anchor.
     /// Both the source and anchor must still belong to this function.
     /// The editor checks retained computation and analysis dependencies
@@ -1159,8 +1185,8 @@ where
             to,
             super::instruction::OperandSelection::One(observed.index()),
         );
-        context.remove_use(from, ValueUse::Instruction(user_slot));
-        context.add_use(to, ValueUse::Instruction(user_slot));
+        edit.remove_use(from, ValueUse::Instruction(user_slot));
+        edit.add_use(to, ValueUse::Instruction(user_slot));
         edit.complete();
         if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
             worklist.push(old.id());
@@ -1244,8 +1270,8 @@ where
         for (value, _) in values() {
             // Mirrors PHINode::setIncomingValue and Use::set.
             value.set(&edit, replacement_slot);
-            context.remove_use(old, ValueUse::Instruction(result));
-            context.add_use(replacement_slot, ValueUse::Instruction(result));
+            edit.remove_use(old, ValueUse::Instruction(result));
+            edit.add_use(replacement_slot, ValueUse::Instruction(result));
         }
         edit.complete();
         if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
@@ -1509,8 +1535,6 @@ where
     {
         let id = self.admit_instruction(view)?;
         let replacement = replacement.into_erased_value(self.module.capability_ref())?;
-        let owner = self.function.as_function().slot_trusting_same_module();
-        replacement.require_operand_owner(owner)?;
         // Capture the former users only when a worklist is active — the
         // inactive path must stay allocation-free (the field's zero-overhead
         // promise). The `borrow()` is a let-RHS temporary, released before the
@@ -1525,7 +1549,9 @@ where
             Vec::new()
         };
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
-        inst.replace_all_uses_in(self.module, Some(&self.writer_revision), replacement)?;
+        if !inst.replace_all_uses_in(self.module, Some(&self.writer_revision), replacement)? {
+            return Ok(());
+        }
         if let Some(wl) = self.worklist.borrow_mut().as_mut() {
             for user_id in users {
                 wl.push(user_id);
@@ -2033,6 +2059,21 @@ where
         self.split_selected_edge(&terminator, occurrence, name)
     }
 
+    /// Reserve after admission and expire retained CFG plans before the
+    /// first write. A subsequent inverse edit cannot revive their evidence.
+    fn begin_terminator_edit(
+        &self,
+        id: ValueSlot,
+    ) -> Result<crate::module::PendingSemanticEdit<'m>, crate::PublicationError> {
+        let edit = self
+            .patch
+            .module_mut()
+            .core_ref()
+            .begin_publication(Some(&self.patch.writer_revision))?;
+        edit.invalidate_instruction_match(id);
+        Ok(edit)
+    }
+
     fn forwarding_block(
         &self,
         source: ValueSlot,
@@ -2050,9 +2091,7 @@ where
             .admitted_at(module.capability_ref())?;
         self.resolve_basic_block(BlockId::from_raw(module.id(), target))?;
         let name = function.data().symbol_table.prepare_local_name(name)?;
-        let edit = module
-            .core_ref()
-            .begin_publication(Some(&self.patch.writer_revision))?;
+        let edit = self.begin_terminator_edit(source_terminator)?;
         let block =
             function.insert_basic_block_unchecked(&edit, BlockPlacement::After(source), name);
         let terminator = super::instruction::push_instruction(
@@ -2099,6 +2138,9 @@ where
             )
         {
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
+        }
+        if terminator.to_erased().has_uses() {
+            return Err(crate::IrError::InstructionStillUsed);
         }
         let metadata = terminator.metadata();
         if metadata
@@ -2166,9 +2208,9 @@ where
         );
         let new = InstructionView::from_parts(id, module_ref);
         super::instruction::copy_debug_location(&edit, old, id);
-        block
-            .insert_instruction_after(&edit, id, old)
-            .expect("the replaced terminator is the block's last instruction");
+        // The current terminator was admitted as the final instruction.
+        // Appending is infallible and lets erasure transfer debug records.
+        block.append_instruction(&edit, id);
         Instruction::<state::Attached, B>::from_parts(old, module_ref).erase_from_parent_in(&edit);
         self.patch.record_body_edit();
         edit.complete();
@@ -2439,6 +2481,9 @@ where
         Name: Into<String>,
         C2: Capability,
     {
+        // A caller-supplied conversion can re-enter this editor. Take every
+        // layout observation after it has returned, including the CFG log.
+        let name = name.into();
         // Capture the successors of `block`'s terminator *before* the split
         // moves that terminator into the new block. The split's effect on the
         // CFG is exactly: each edge `block → s` becomes `new_block → s`, and
@@ -2537,7 +2582,7 @@ where
                 });
             }
             for val_id in dropped_values {
-                ctx.remove_use(val_id, ValueUse::Instruction(inst_id));
+                edit.remove_use(val_id, ValueUse::Instruction(inst_id));
             }
             // Release this read borrow immediately — it must not be held into
             // pass 2, whose RAUW/erase re-enter the same phi storage. Only a
@@ -2606,12 +2651,7 @@ where
         let ctx = self.patch.module_mut().core_ref().context();
 
         // Reserve only once the occurrence is known to be current.
-        let begin = || {
-            self.patch
-                .module_mut()
-                .core_ref()
-                .begin_publication(Some(&self.patch.writer_revision))
-        };
+        let begin = || self.begin_terminator_edit(term_id);
         let edit;
         let target_id = match slot {
             EditSlot::SwitchCase(id) => {
@@ -2635,7 +2675,7 @@ where
                     }
                 });
                 for val_id in dropped_case_values {
-                    ctx.remove_use(val_id, ValueUse::Instruction(term_id));
+                    edit.remove_use(val_id, ValueUse::Instruction(term_id));
                 }
                 id
             }
@@ -2667,7 +2707,7 @@ where
                 };
                 edit = begin()?;
                 *branch.kind.write(&edit) = BranchKind::Unconditional(surviving);
-                ctx.remove_use(cond_id, ValueUse::Instruction(term_id));
+                edit.remove_use(cond_id, ValueUse::Instruction(term_id));
                 removed
             }
             EditSlot::SwitchDefault
@@ -2850,12 +2890,7 @@ where
             crate::instr_types::HungOffOperands::Phi
                 .require_room(phi.payload.incoming.borrow().len(), redirected)?;
         }
-        let begin = || {
-            self.patch
-                .module_mut()
-                .core_ref()
-                .begin_publication(Some(&self.patch.writer_revision))
-        };
+        let begin = || self.begin_terminator_edit(term_id);
         let edit;
         let old_id = match (&instruction.kind, slot) {
             (InstructionKindData::Switch(switch), EditSlot::SwitchCase(old)) => {

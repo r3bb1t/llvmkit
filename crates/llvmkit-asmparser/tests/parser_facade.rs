@@ -116,9 +116,12 @@ fn a_different_existing_body_is_refused() {
     let _ = x + y;
 
     let module = module_new!("parsed-point").expect("fresh brand");
-    let module = parse_into(module, "%Point = type { i64 }\n").expect("parse into succeeds");
+    let mut module = parse_into(module, "%Point = type { i64 }\n").expect("parse into succeeds");
     assert_eq!(
-        module.get_or_insert_struct_of::<Point>(),
+        module
+            .layout_token()
+            .types()
+            .get_or_insert_struct_of::<Point>(),
         Err(IrError::StructBodyMismatch {
             name: "Point".into(),
         })
@@ -177,9 +180,9 @@ fn parse_assembly_with_name_uses_the_given_module_name() {
 /// first type and reports the consumed byte count.
 #[test]
 fn parse_type_at_beginning_reports_read_count() {
-    let module = module_new!("facade_type_prefix").expect("fresh module");
-    let (ty, consumed) =
-        parser::parse_type_at_beginning(b"i32, rest", &module).expect("type prefix parses");
+    let mut module = module_new!("facade_type_prefix").expect("fresh module");
+    let (ty, consumed) = parser::parse_type_at_beginning(b"i32, rest", &mut module.layout_token())
+        .expect("type prefix parses");
     assert_eq!(consumed, 3);
     assert!(matches!(AnyTypeEnum::from(ty), AnyTypeEnum::Int(t) if t.bit_width() == 32));
 }
@@ -187,8 +190,9 @@ fn parse_type_at_beginning_reports_read_count() {
 /// Mirrors `LLParser.cpp::parseType`: the standalone facade requires EOF.
 #[test]
 fn parse_type_requires_end() {
-    let module = module_new!("facade_type_eof").expect("fresh module");
-    let err = parser::parse_type(b"i32 trailing", &module).expect_err("trailing token rejected");
+    let mut module = module_new!("facade_type_eof").expect("fresh module");
+    let err = parser::parse_type(b"i32 trailing", &mut module.layout_token())
+        .expect_err("trailing token rejected");
     match err {
         ParseError::Expected { expected, .. } => assert_eq!(expected, "end of string"),
         other => panic!("unexpected error variant: {other:?}"),
@@ -199,8 +203,8 @@ fn parse_type_requires_end() {
 /// their name plus type and integer parameters.
 #[test]
 fn parse_target_extension_type() {
-    let module = module_new!("facade_target_ext_type").expect("fresh module");
-    let ty = parser::parse_type(b"target(\"aarch64.svcount\")", &module)
+    let mut module = module_new!("facade_target_ext_type").expect("fresh module");
+    let ty = parser::parse_type(b"target(\"aarch64.svcount\")", &mut module.layout_token())
         .expect("target extension type parses");
     assert_eq!(format!("{ty}"), "target(\"aarch64.svcount\")");
     assert!(matches!(
@@ -208,8 +212,11 @@ fn parse_target_extension_type() {
         AnyTypeEnum::TargetExt(t) if t.name() == "aarch64.svcount"
     ));
 
-    let with_params = parser::parse_type(b"target(\"spirv.Image\", i32, 7)", &module)
-        .expect("target extension type with parameters parses");
+    let with_params = parser::parse_type(
+        b"target(\"spirv.Image\", i32, 7)",
+        &mut module.layout_token(),
+    )
+    .expect("target extension type with parameters parses");
     assert_eq!(format!("{with_params}"), "target(\"spirv.Image\", i32, 7)");
 }
 
@@ -219,18 +226,23 @@ fn parse_target_extension_type() {
 /// the `SeenInt` guard was ported.
 #[test]
 fn parse_target_extension_rejects_type_after_integer_param() {
-    let module = module_new!("facade_target_ext_bad_param_order").expect("fresh module");
-    let err = parser::parse_type(b"target(\"spirv.Image\", 7, i32)", &module)
-        .expect_err("type parameter after integer parameter is malformed");
+    let mut module = module_new!("facade_target_ext_bad_param_order").expect("fresh module");
+    let err = parser::parse_type(
+        b"target(\"spirv.Image\", 7, i32)",
+        &mut module.layout_token(),
+    )
+    .expect_err("type parameter after integer parameter is malformed");
     assert_eq!(err.to_string(), "expected uint32 param");
 }
 
 /// Mirrors `LLParser.cpp::parseStandaloneConstantValue` through the facade.
 #[test]
 fn parse_constant_value_uses_slot_mapping() {
-    let module = module_new!("facade_constant").expect("fresh module");
+    let mut owner = module_new!("facade_constant").expect("fresh module");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let i32_ty = module.i32_type().as_type();
-    let constant = parser::parse_constant_value(b"42", &module, i32_ty).expect("constant parses");
+    let constant = parser::parse_constant_value(b"42", &mut key, i32_ty).expect("constant parses");
     assert_eq!(constant.ty(), i32_ty);
 }
 
@@ -552,4 +564,94 @@ fn the_summary_index_scaffold_module_keeps_its_own_name() {
          is no identifier to match and routing this site through the \
          string-parse default would invent a behaviour rather than port one"
     );
+}
+
+/// llvmkit-specific follow-on use of the slots in
+/// llvm/lib/AsmParser/LLParser.cpp LLParser::parseStandaloneConstantValue.
+/// The resulting constant must survive another loan of the parser's writer.
+#[test]
+fn follow_on_constants_keep_the_parser_slots_and_owner() {
+    parser::parse_assembly("%Pair = type { i32, i32 }\n", |ir, mut parsed| {
+        let ty = parsed
+            .parse_type("[1 x %Pair]")
+            .expect("the parser supplied %Pair");
+        let text = "[%Pair { i32 7, i32 8 }]";
+        let seven = ir.i32_type().const_int(7_i32).as_erased();
+        assert_eq!(seven.num_uses(), 0);
+        let first = parsed.parse_constant_value(text, ty).expect("nested array");
+        let second = parsed
+            .parse_constant_value(text, ty)
+            .expect("same nested array");
+        assert_eq!(first, second);
+        assert_eq!(first.ty(), ty);
+        assert_eq!(seven.num_uses(), 1);
+    })
+    .expect("type definition");
+}
+
+/// llvmkit-specific owner checks before LLParser::parseConstantValue and
+/// LLParser::parseGlobalValueVector in llvm/lib/AsmParser/LLParser.cpp.
+#[test]
+fn standalone_constants_refuse_foreign_types_and_slots() {
+    let mut home = Module::dynamic("home");
+    let mut key = home.layout_token();
+    let ir = key.module();
+    let mut other = Module::dynamic("other");
+    let mut second = other.layout_token();
+    let foreign = second.module();
+    let ty = ir.i32_type().as_type();
+    let foreign_ty = foreign.i32_type().as_type();
+    let mut slots = llvmkit_asmparser::SlotMapping::new();
+    assert!(parser::parse_constant_value("7", &mut key, foreign_ty).is_err());
+    slots.named_types.insert("Foreign".into(), foreign_ty);
+    assert!(parser::parse_constant_value_with_slots("7", &mut key, ty, &slots).is_err());
+    assert!(parser::parse_type_with_slots("%Foreign", &mut key, &slots).is_err());
+    slots.named_types.clear();
+    let id = second
+        .globals()
+        .add_typed_function::<(), (), _>("f", llvmkit_ir::Linkage::External)
+        .expect("function");
+    let function = foreign.resolve(id).expect("live").as_function().as_dyn();
+    slots
+        .global_values
+        .add(0, function.into())
+        .expect("first slot");
+    assert!(parser::parse_constant_value_with_slots("7", &mut key, ty, &slots).is_err());
+    assert!(!function.as_erased().has_uses());
+    assert_eq!(
+        parser::parse_constant_value("7", &mut key, ty)
+            .expect("own type")
+            .ty(),
+        ty
+    );
+}
+
+/// llvm/lib/AsmParser/LLParser.cpp LLParser::parseGlobalValueVector and
+/// LLParser::parseValID. A nested constant operand needs the permission
+/// split off for the duration of a function body.
+#[test]
+fn function_operands_can_nest_constant_expressions() {
+    let module = parse_dynamic(
+        "define [2 x i32] @f() {\nentry:\n ret [2 x i32] [i32 add (i32 1, i32 2), i32 4]\n}\n",
+    )
+    .expect("constant array inside a block");
+    let verified = module.verify().expect("valid return");
+    assert!(
+        verified
+            .to_string()
+            .contains("ret [2 x i32] [i32 3, i32 4]")
+    );
+}
+
+/// llvm/lib/AsmParser/LLParser.cpp LLParser::parseMDNodeVector enters
+/// LLParser::parseValueAsMetadata with no local symbol scope, including
+/// while a block builder is active.
+#[test]
+fn instruction_metadata_can_contain_an_aggregate_operand() {
+    let module = parse_dynamic(
+        "define void @f() {\nentry:\n ret void, !custom !{[2 x i32] [i32 7, i32 8]}\n}\n",
+    )
+    .expect("inline metadata");
+    let verified = module.verify().expect("valid metadata");
+    assert!(verified.to_string().contains("[2 x i32] [i32 7, i32 8]"));
 }

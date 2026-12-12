@@ -150,7 +150,7 @@ struct BlockDeclaration<B: ModuleBrand> {
 struct TerminatorReplacement<B: ModuleBrand> {
     expected: ValueId<B>,
     parent: BlockId<Dyn, B>,
-    successors: Vec<ValueSlot>,
+    observed: std::sync::Weak<()>,
     terminator: CfgTerminator<B>,
 }
 
@@ -231,18 +231,20 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
     }
 
     /// Replace the observed branch or switch. Application rejects a terminator
-    /// which has moved or whose successor occurrences have changed.
+    /// that has moved or changed since this request, even if a later edit
+    /// restored the original operands.
     pub fn replace_terminator<C: Capability>(
         &mut self,
         expected: ReplaceableTerminator<'_, B, C>,
         terminator: CfgTerminator<B>,
     ) {
+        let observed = expected.observe_match();
         let placed = expected.placed();
         let expected = placed.instruction();
         self.replacements.push(TerminatorReplacement {
             expected: expected.to_erased().id(),
             parent: placed.block(),
-            successors: instruction_successor_ids(&expected),
+            observed,
             terminator,
         });
     }
@@ -291,7 +293,7 @@ pub enum CfgPlanError {
     /// Two edits try to install a terminator in the same block.
     #[error("multiple terminators specified for the same block")]
     RepeatedTerminator,
-    /// The expected instruction moved or its successor list changed.
+    /// The observed terminator moved or its payload changed.
     #[error("expected terminator or its successor occurrences changed")]
     StaleTerminator,
     /// Only ordinary branch and switch terminators can be replaced.
@@ -603,9 +605,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             let instruction =
                 InstructionView::try_from(value).map_err(|_| CfgPlanError::StaleTerminator)?;
             let parent = instruction.parent().ok_or(CfgPlanError::StaleTerminator)?;
-            if replacement.parent != parent
-                || replacement.successors != instruction_successor_ids(&instruction)
-            {
+            if replacement.parent != parent || replacement.observed.strong_count() == 0 {
                 return Err(CfgPlanError::StaleTerminator.into());
             }
             let block = validation.block(parent)?;
@@ -626,6 +626,9 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                 Some(TerminatorKind::Br(_) | TerminatorKind::Switch(_))
             ) {
                 return Err(CfgPlanError::UnsupportedTerminator.into());
+            }
+            if instruction.to_erased().has_uses() {
+                return Err(crate::IrError::InstructionStillUsed);
             }
             if instruction
                 .metadata()
@@ -1079,11 +1082,11 @@ pub(super) fn apply<B: ModuleBrand>(
             {
                 unmatched.remove(index);
             } else {
-                context.remove_use(value.get(), use_edge);
+                edit.remove_use(value.get(), use_edge);
             }
         }
         for value in unmatched {
-            context.add_use(value, use_edge);
+            edit.add_use(value, use_edge);
         }
         *existing = incoming;
     }
@@ -1130,6 +1133,65 @@ mod tests {
             );
             assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
         }
+    }
+
+    /// llvmkit-specific. A DebugRecord can name the old branch even though
+    /// Instruction::eraseFromParent (llvm/lib/IR/Instruction.cpp) sees no
+    /// ordinary SSA user. Replacement must leave that identity live.
+    #[test]
+    fn retained_debug_use_prevents_terminator_replacement() -> IrResult<()> {
+        use crate::metadata::{
+            DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind,
+            MetadataId,
+        };
+
+        let mut module = Module::dynamic("retained-branch");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let function = ir.resolve(f)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let exit = function.append_basic_block(&mut key, "exit")?;
+        let target = exit.id().as_dyn();
+        let (_, branch) = IrBuilder::at_end(&mut key, entry)?.br(exit.id())?;
+        let (_, ret) = IrBuilder::at_end(&mut key, exit)?.ret_void()?;
+        let md = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+        let id = branch.to_erased().id();
+        key.push_instruction_debug_record(
+            ret.to_erased().id(),
+            DebugRecord::Variable(DebugVariableRecord::new(
+                DebugVariableRecordKind::Value,
+                DebugMetadataOperand::Value(id),
+                md,
+                md,
+                md,
+            )),
+        )?;
+
+        let mut plan = CfgEditPlan::new()?;
+        plan.replace_terminator(
+            branch.as_view().replaceable_terminator().unwrap(),
+            CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                block: target,
+                incoming: Vec::new(),
+            }),
+        );
+        let revision = ir.as_view().analysis_revision();
+        let mut updates = Vec::new();
+        let result = apply(
+            ir,
+            function.as_function().as_view(),
+            plan,
+            &mut updates,
+            &Cell::new(0),
+        );
+        assert!(matches!(result, Err(IrError::InstructionStillUsed)));
+        assert!(updates.is_empty());
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        assert_eq!(ir.resolve(id)?.num_uses(), 1);
+        Ok(())
     }
 
     /// llvmkit-specific preflight before BasicBlock::eraseFromParent.

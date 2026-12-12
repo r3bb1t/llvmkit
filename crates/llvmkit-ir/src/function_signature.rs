@@ -122,16 +122,31 @@ pub mod token {
 
 use token::ValidatedFunctionParams;
 
+/// A short signature-construction loan for open parameter and return
+/// schemas. Implementations can inspect existing types or delegate to
+/// another schema. They cannot acquire a layout editor or rename a type.
+/// Only a declaration, type writer or builder can lend this authority.
+#[derive(crate::Branded)]
+#[branded(Debug)]
+pub struct SignatureTypes<'ctx, B: ModuleBrand> {
+    pub(super) owner: ModuleRef<'ctx, B>,
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> SignatureTypes<'ctx, B> {
+    /// Inspect types at the capability of a reader.
+    pub fn as_view(&self) -> crate::ModuleView<'ctx, B> {
+        self.owner.as_view()
+    }
+}
+
 /// Lifetime-free schema token for a function return type.
 pub trait FunctionReturn: Sized + 'static {
     /// Return-marker typestate used by [`FunctionValue`] and [`IrBuilder`].
     type Marker: ReturnMarker;
 
-    /// Construct this schema's LLVM IR return type in `module`, whose
-    /// reference is [`Mutable`] because a struct schema's type
-    /// is created here (D8). Other schemas read through
-    /// [`as_view`](ModuleRef::as_view).
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    /// Construct the LLVM return type. A struct schema may need to
+    /// declare a type here. Other schemas read through [`SignatureTypes::as_view`].
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx;
 
@@ -190,7 +205,7 @@ pub trait FunctionParam: Sized + 'static {
 
     /// Construct this schema's LLVM IR parameter type in `module`; see
     /// [`FunctionReturn::ir_type`].
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx;
 
@@ -261,7 +276,9 @@ pub trait FunctionParamList: Sized + 'static {
     type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability>;
 
     /// Construct the LLVM IR parameter type list in tuple order.
-    fn ir_types<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
+    fn ir_types<'ctx, B>(
+        module: &mut SignatureTypes<'ctx, B>,
+    ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx;
 
@@ -863,7 +880,7 @@ impl FunctionReturn for () {
     type Marker = ();
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -900,7 +917,7 @@ impl<const AS: u32> FunctionReturn for Ptr<AS> {
     type Marker = Ptr<AS>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -939,7 +956,7 @@ impl<const AS: u32> FunctionParam for Ptr<AS> {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = PointerValue<'ctx, Space<AS>, B, C>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -981,7 +998,7 @@ macro_rules! impl_int_signature_marker {
             type Marker = $marker;
 
             #[inline]
-            fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+            fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
             where
                 B: ModuleBrand + 'ctx,
             {
@@ -1018,7 +1035,7 @@ macro_rules! impl_int_signature_marker {
             type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = IntValue<'ctx, $marker, B, C>;
 
             #[inline]
-            fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+            fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
             where
                 B: ModuleBrand + 'ctx,
             {
@@ -1067,7 +1084,7 @@ impl<const N: u32> FunctionReturn for Width<N> {
     type Marker = Width<N>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -1104,7 +1121,7 @@ impl<const N: u32> FunctionParam for Width<N> {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = IntValue<'ctx, Width<N>, B, C>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -1146,7 +1163,9 @@ macro_rules! impl_float_signature_marker {
             type Marker = $marker;
 
             #[inline]
-            fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+            fn ir_type<'ctx, B>(
+                module: &mut SignatureTypes<'ctx, B>,
+            ) -> IrResult<Type<'ctx, B, ReadOnly>>
             where
                 B: ModuleBrand + 'ctx,
             {
@@ -1185,7 +1204,9 @@ macro_rules! impl_float_signature_marker {
                 FloatValue<'ctx, $marker, B, C>;
 
             #[inline]
-            fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+            fn ir_type<'ctx, B>(
+                module: &mut SignatureTypes<'ctx, B>,
+            ) -> IrResult<Type<'ctx, B, ReadOnly>>
             where
                 B: ModuleBrand + 'ctx,
             {
@@ -1250,7 +1271,9 @@ impl FunctionParamList for () {
     type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
 
     #[inline]
-    fn ir_types<'ctx, B>(_module: ModuleRef<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
+    fn ir_types<'ctx, B>(
+        _module: &mut SignatureTypes<'ctx, B>,
+    ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -1296,7 +1319,7 @@ macro_rules! impl_param_list_tuple {
             type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ($($param::Value<'ctx, B, C>,)+);
 
             #[inline]
-            fn ir_types<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
+            fn ir_types<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
             where
                 B: ModuleBrand + 'ctx,
             {

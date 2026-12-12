@@ -472,8 +472,10 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     let b = b_key.module();
 
     // Same shape in both, so the foreign slot is in range in the target.
-    let a_node = a.metadata_tuple([a.metadata_string("from-a")])?;
-    let b_node = b.metadata_tuple([b.metadata_string("from-b")])?;
+    let a_text = a_key.metadata_string("from-a")?;
+    let a_node = a_key.metadata_tuple([a_text])?;
+    let b_text = b_key.metadata_string("from-b")?;
+    let b_node = b_key.metadata_tuple([b_text])?;
     assert_eq!(
         a.metadata_count(),
         b.metadata_count(),
@@ -482,19 +484,19 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
 
     // ---- module-level constructors ----
     assert!(matches!(
-        b.metadata_tuple([a_node]),
+        b_key.metadata_tuple([a_node]),
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(
-        b.metadata_tuple_with_distinct(true, [a_node]),
+        b_key.metadata_tuple_with_distinct(true, [a_node]),
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(
-        b.metadata_node(MetadataKind::Ref(a_node)),
+        b_key.metadata_node(MetadataKind::Ref(a_node)),
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(
-        b.metadata_specialized(
+        b_key.metadata_specialized(
             SpecializedMetadataNode::new(SpecializedMetadataKind::DiFile).field(
                 MetadataField::new("filename", MetadataFieldValue::Metadata(a_node))
             )
@@ -502,11 +504,11 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(
-        b.metadata_as_value(a_node),
+        b_key.metadata_as_value(a_node),
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(
-        b.metadata_set(a_node, MetadataKind::Null),
+        b_key.metadata_set(a_node, MetadataKind::Null),
         Err(IrError::ForeignMetadataId)
     ));
     let named = b_key.get_or_insert_named_metadata("b.named")?;
@@ -623,7 +625,8 @@ fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
     let b_named = b
         .layout_token()
         .get_or_insert_named_metadata("shared.name")?;
-    let b_node = b.metadata_tuple([b.metadata_string("from-b")])?;
+    let text = b.layout_token().metadata_string("from-b")?;
+    let b_node = b.layout_token().metadata_tuple([text])?;
 
     // The appender refuses the foreign id even though its slot is in range —
     // and reports the *named-metadata* currency, not the operand's.
@@ -666,7 +669,8 @@ fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
 #[test]
 fn a_native_metadata_id_still_resolves_and_prints() -> Result<(), IrError> {
     let mut m = Module::dynamic("native");
-    let node = m.metadata_tuple([m.metadata_string("x")])?;
+    let text = m.layout_token().metadata_string("x")?;
+    let node = m.layout_token().metadata_tuple([text])?;
     let named = m.layout_token().get_or_insert_named_metadata("my.named")?;
     m.layout_token().named_metadata_add_operand(named, node)?;
     assert!(matches!(

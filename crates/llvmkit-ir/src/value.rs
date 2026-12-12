@@ -157,19 +157,23 @@ pub(super) struct ValueData {
     /// `uselistorder` index vector permutes and what
     /// `AsmWriter::predictValueUseListOrder` states its shuffle in terms of.
     ///
-    /// Every edge is added, removed and moved through `Context`'s use-list
-    /// doors (`add_use`, `remove_use`, `prepend_moved_uses`, `use_list_of`),
-    /// which read a `GlobalValueRef` wrapper through to its global — so a
+    /// Edges are published by a pending edit or the constant interner. The
+    /// shared list accessors read a `GlobalValueRef` wrapper through to its global — so a
     /// wrapper's own list stays empty (`docs/divergences.md` D3).
-    pub(super) use_list: RefCell<UseList>,
+    pub(super) use_list: UseListStorage,
 }
 
 impl ValueData {
     #[inline]
-    pub(super) fn is_retired(&self) -> bool {
+    pub(super) fn is_retired(
+        &self,
+        context: &crate::llvm_context::Context,
+        slot: ValueSlot,
+    ) -> bool {
         match &self.kind {
             ValueKindData::Instruction(inst) => inst.is_erased(),
             ValueKindData::BasicBlock(block) => block.is_erased(),
+            ValueKindData::Constant(_) => context.retired_constant(slot),
             _ => false,
         }
     }
@@ -190,7 +194,7 @@ impl ValueData {
     }
 }
 
-pub(super) use crate::use_list::UseList;
+pub(super) use crate::llvm_context::UseListStorage;
 
 /// One reverse use-list edge for a value. Instruction operands, constants,
 /// metadata nodes, and debug records have different mutation paths, so the
@@ -259,11 +263,30 @@ impl ValueUse {
     }
 }
 
+/// Failures while reordering a live value's reverse uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum UseListEditError {
+    /// The token was issued by a different module.
+    #[error("layout token belongs to another module")]
+    ForeignLayoutToken,
+    /// The value has been erased.
+    #[error("cannot sort the uses of an erased value")]
+    ErasedValue,
+    /// A comparator changed this list during sorting.
+    #[error("use list changed during comparison")]
+    ChangedDuringComparison,
+    /// The module cannot publish the new order.
+    #[error(transparent)]
+    Publication(#[from] crate::PublicationError),
+}
+
 /// Why a `uselistorder` index vector could not be applied to a value's use
-/// list. One variant per `error(...)` arm of `LLParser::sortUseListOrder`;
-/// the `Display` texts are that routine's, byte for byte.
+/// list. The index errors retain the exact parser diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum UseListOrderError {
+    /// The edit could not be admitted or published.
+    #[error(transparent)]
+    Edit(#[from] UseListEditError),
     /// The named value is not used anywhere.
     #[error("value has no uses")]
     NoUses,
@@ -440,7 +463,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// the global it names, since upstream's `GlobalValue` *is* that constant
     /// and has one list (`docs/divergences.md` D3).
     #[inline]
-    fn use_list(self) -> &'ctx RefCell<UseList> {
+    fn use_list(self) -> &'ctx UseListStorage {
         self.module.context().use_list_of(self.id)
     }
 
@@ -905,12 +928,18 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// does.
     ///
     /// Reordering a use list changes the printed `uselistorder`, so this is a
-    /// mutator: it needs a handle that [`CanMutate`].
-    pub fn sort_use_list_by<F>(self, mut compare: F)
+    /// mutator. The token must belong to this value's module. Comparison
+    /// finishes before publication and may read any use list.
+    pub fn sort_use_list_by<F>(
+        self,
+        key: &mut LayoutToken<'ctx, B>,
+        mut compare: F,
+    ) -> Result<(), UseListEditError>
     where
         F: FnMut(Value<'ctx, B, C>, Value<'ctx, B, C>) -> core::cmp::Ordering,
         C: CanMutate,
     {
+        self.admit_use_order(key)?;
         let module = self.module;
         let user_value = |slot: ValueSlot| {
             let data = module.value_data(slot);
@@ -926,7 +955,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             .map(|(position, _)| position)
             .collect();
         if positions.len() < 2 {
-            return;
+            return Ok(());
         }
         let mut selected: Vec<ValueUse> =
             positions.iter().map(|position| uses[*position]).collect();
@@ -938,27 +967,38 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
                 _ => core::cmp::Ordering::Equal,
             }
         });
+        // A custom destructor is caller code too. Finish it before the
+        // final admission and never overwrite an intervening publication.
+        drop(compare);
+        self.admit_use_order(key)?;
+        if !self.use_list().borrow().iter().eq(uses.iter().copied()) {
+            return Err(UseListEditError::ChangedDuringComparison);
+        }
         for (position, edge) in positions.iter().zip(selected) {
             uses[*position] = edge;
         }
-        self.use_list().borrow_mut().replace_head_first(uses);
+        self.publish_use_order(key, uses)
     }
 
     /// Permute this value's use list so that the use currently sitting at
     /// position `i` moves to index `indexes[i]`. Mirrors
     /// `LLParser::sortUseListOrder`, whose three `error(...)` arms are the
-    /// three [`UseListOrderError`] variants.
+    /// index diagnostics in [`UseListOrderError`].
     ///
     /// A value with no use list (see [`Self::has_use_list`]) is accepted and
     /// left alone, exactly as upstream's leading `if (!V->hasUseList())
     /// return false` does.
     ///
-    /// A mutator, like [`Self::sort_use_list_by`]: it needs a handle that
-    /// [`CanMutate`].
-    pub fn sort_use_list(self, indexes: &[u32]) -> Result<(), UseListOrderError>
+    /// As with [`Self::sort_use_list_by`], the layout token must belong to this value's module.
+    pub fn sort_use_list(
+        self,
+        key: &mut LayoutToken<'ctx, B>,
+        indexes: &[u32],
+    ) -> Result<(), UseListOrderError>
     where
         C: CanMutate,
     {
+        self.admit_use_order(key)?;
         if !self.has_use_list() {
             return Ok(());
         }
@@ -1002,7 +1042,30 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         for (position, (_, edge)) in positions.iter().zip(keyed_uses) {
             uses[*position] = edge;
         }
-        self.use_list().borrow_mut().replace_head_first(uses);
+        self.publish_use_order(key, uses).map_err(Into::into)
+    }
+
+    fn admit_use_order(self, key: &LayoutToken<'ctx, B>) -> Result<(), UseListEditError> {
+        key.admit(self.module.id())
+            .map_err(|_| UseListEditError::ForeignLayoutToken)?;
+        key.module().core_ref().require_publishable()?;
+        if self.data().is_retired(self.module.context(), self.id) {
+            return Err(UseListEditError::ErasedValue);
+        }
+        Ok(())
+    }
+
+    fn publish_use_order(
+        self,
+        key: &mut LayoutToken<'ctx, B>,
+        uses: Vec<ValueUse>,
+    ) -> Result<(), UseListEditError> {
+        if self.use_list().borrow().iter().eq(uses.iter().copied()) {
+            return Ok(());
+        }
+        let edit = key.module().core_ref().begin_publication(None)?;
+        edit.replace_use_order(self.id, uses);
+        edit.complete();
         Ok(())
     }
 

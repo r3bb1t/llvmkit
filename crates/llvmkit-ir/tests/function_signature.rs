@@ -138,7 +138,7 @@ fn function_pointer_alias_builds_typed_function_and_params() -> Result<(), IrErr
     let mut module = module_new!("alias")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let fn_ty = m.typed_function_type_of::<AddSig>()?;
+    let fn_ty = key.types().typed_function_type_of::<AddSig>()?;
     assert_eq!(format!("{fn_ty}"), "i32 (i32, i32)");
     let f = key
         .globals()

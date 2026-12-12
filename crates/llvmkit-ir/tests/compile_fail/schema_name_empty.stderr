@@ -1,3 +1,11 @@
+warning: unused variable: `m`
+  --> tests/compile_fail/schema_name_empty.rs:49:9
+   |
+49 |     let m = m_key.module();
+   |         ^ help: if this is intentional, prefix it with an underscore: `_m`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
 error[E0080]: evaluation panicked: a struct schema's NAME must not be empty
  --> $RUST/core/src/panic.rs
   |
@@ -25,5 +33,5 @@ note: erroneous constant encountered
 note: the above error was encountered while instantiating `fn ModuleRef::<'_, __LlvmkitGeneratedBrand>::mint_struct_of::<EmptyName>`
  --> src/struct_schema.rs
   |
-  |         let slot = module.mint_struct_of::<S>()?;
-  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |         let slot = module.mint_struct_of::<S>(token)?;
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

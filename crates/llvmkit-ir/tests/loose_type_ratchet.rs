@@ -72,9 +72,9 @@ impl Pattern {
 /// not see it at all).
 const CEILINGS: [(Pattern, usize); 5] = [
     (Pattern::InvalidOperationSite, 38),
-    (Pattern::StringParseDiagnostic, 503),
+    (Pattern::StringParseDiagnostic, 502),
     (Pattern::PublicTupleReturn, 46),
-    (Pattern::PublicBoolParameter, 43),
+    (Pattern::PublicBoolParameter, 42),
     (Pattern::PublicTupleAlias, 13),
 ];
 

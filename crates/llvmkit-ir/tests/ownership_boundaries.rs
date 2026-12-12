@@ -60,7 +60,7 @@ fn cross_function_argument() -> IrResult<()> {
     // An expression must not disguise a function-local definition as
     // a universally available constant. LLVM ConstantExpr::get requires
     // Constant operands even when the physical types happen to agree.
-    let invalid = ir.constant_expr(
+    let invalid = layout.constants().constant_expr(
         integer.as_type(),
         llvmkit_ir::ConstantExprOpcode::Add,
         [input, integer.const_int(1).as_erased()],
@@ -107,7 +107,9 @@ fn placeholder_has_no_protected_availability() -> IrResult<()> {
     let entry = ir
         .resolve(function)?
         .append_basic_block(&mut layout, "entry")?;
-    let placeholder = ir.forward_ref_value_placeholder(integer.as_type())?;
+    let placeholder = layout
+        .constants()
+        .forward_ref_value_placeholder(integer.as_type())?;
     let id = IntValue::<i32, _>::try_from(placeholder.as_value())?.id();
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     assert!(matches!(
@@ -142,8 +144,13 @@ fn unresolved_nested_instruction_constant() -> IrResult<()> {
     let entry = ir
         .resolve(function)?
         .append_basic_block(&mut layout, "entry")?;
-    let placeholder = ir.forward_ref_value_placeholder(integer.as_type())?;
-    let data = pair.const_array([placeholder.as_constant(), integer.const_int(7).into()])?;
+    let placeholder = layout
+        .constants()
+        .forward_ref_value_placeholder(integer.as_type())?;
+    let data = pair.const_array(
+        layout.constants(),
+        [placeholder.as_constant(), integer.const_int(7).into()],
+    )?;
     IrBuilder::with_folder(&mut layout, NoFolder)
         .try_position_at_end(entry)?
         .ret(data)?;
@@ -151,7 +158,7 @@ fn unresolved_nested_instruction_constant() -> IrResult<()> {
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
-    placeholder.replace_all_uses_with(integer.const_int(5).as_erased())?;
+    placeholder.replace_all_uses_with(&mut layout, integer.const_int(5).as_erased())?;
     module.verify().map(|_| ())
 }
 
@@ -170,12 +177,14 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
         .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
-    let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
-    let md = ir.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let pending = key
+        .constants()
+        .forward_ref_value_placeholder(ir.i32_type().as_type())?;
+    let md = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     let record = DebugRecord::Variable(DebugVariableRecord::new(
         DebugVariableRecordKind::Value,
         DebugMetadataOperand::Value(pending.as_value().id()),
-        ir.metadata_string("pending"),
+        key.metadata_string("pending")?,
         md,
         md,
     ));
@@ -184,11 +193,11 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
-    pending.replace_all_uses_with(ir.i32_type().const_zero().as_erased())?;
+    pending.replace_all_uses_with(&mut key, ir.i32_type().const_zero().as_erased())?;
     ir.verify_borrowed()?;
     // Verifier::visitValueAsMetadata rejects a metadata-to-value cycle.
-    let wrapped = ir.metadata_as_value(md)?;
-    ir.metadata_set(md, MetadataKind::Constant(wrapped.id()))?;
+    let wrapped = key.metadata_as_value(md)?;
+    key.metadata_set(md, MetadataKind::Constant(wrapped.id()))?;
     assert!(matches!(
         ir.verify_borrowed(),
         Err(IrError::VerifierFailure {
@@ -196,7 +205,7 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
             ..
         })
     ));
-    ir.metadata_set(md, MetadataKind::Null)?;
+    key.metadata_set(md, MetadataKind::Null)?;
     module.verify().map(|_| ())
 }
 
@@ -242,15 +251,15 @@ fn erased_and_detached_identities() -> IrResult<()> {
     let original = MetadataKind::ArgList {
         arguments: vec![param.as_erased().id()],
     };
-    let node = ir.metadata_node(original)?;
+    let node = key.metadata_node(original)?;
     let count = ir.metadata_count();
     assert!(matches!(
-        ir.metadata_node(MetadataKind::Constant(erased)),
+        key.metadata_node(MetadataKind::Constant(erased)),
         Err(IrError::ErasedValueId)
     ));
     assert_eq!(ir.metadata_count(), count);
     assert!(matches!(
-        ir.metadata_set(
+        key.metadata_set(
             node,
             MetadataKind::ArgList {
                 arguments: vec![param.as_erased().id(), erased],
@@ -346,20 +355,24 @@ fn erase_requires_retargeting_uses() -> IrResult<()> {
 /// Every argument tracks the replaced value, including duplicate uses.
 #[test]
 fn metadata_tracks_all_occurrences() -> IrResult<()> {
-    let module = Module::dynamic("metadata");
-    let placeholder = module.forward_ref_value_placeholder(module.i32_type().as_type())?;
+    let mut owner = Module::dynamic("metadata");
+    let mut key = owner.layout_token();
+    let module = key.module();
+    let placeholder = key
+        .constants()
+        .forward_ref_value_placeholder(module.i32_type().as_type())?;
     let before = placeholder.as_value().id();
     let constant = module.i32_type().const_int(42).as_erased();
     let after = constant.id();
-    let node = module.metadata_node(MetadataKind::ArgList {
+    let node = key.metadata_node(MetadataKind::ArgList {
         arguments: vec![before, after, before],
     })?;
-    placeholder.replace_all_uses_with(constant)?;
+    placeholder.replace_all_uses_with(&mut key, constant)?;
     assert!(
         matches!(module.metadata_get(node), Some(MetadataKind::ArgList { arguments }) if arguments == [after, after, after])
     );
     assert_eq!(constant.num_uses(), 3);
-    module.metadata_set(node, MetadataKind::Null)?;
+    key.metadata_set(node, MetadataKind::Null)?;
     assert!(!constant.has_uses());
     Ok(())
 }
@@ -381,14 +394,14 @@ fn debug_argument_membership_is_per_function() -> IrResult<()> {
         .globals()
         .add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
     let (local,) = ir.resolve(f)?.params();
-    let args = ir.metadata_node(MetadataKind::ArgList {
+    let args = key.metadata_node(MetadataKind::ArgList {
         arguments: vec![local.as_erased().id()],
     })?;
-    let md = ir.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let md = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     let record = DebugRecord::Variable(DebugVariableRecord::new(
         DebugVariableRecordKind::Value,
         DebugMetadataOperand::Metadata(args),
-        ir.metadata_string("local"),
+        key.metadata_string("local")?,
         md,
         md,
     ));
@@ -432,16 +445,18 @@ fn check_metadata_cycle(padding: usize) -> IrResult<()> {
         .resolve(function)?
         .append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
-    let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
+    let pending = key
+        .constants()
+        .forward_ref_value_placeholder(ir.i32_type().as_type())?;
     let aggregate = ir
         .array_type_n::<i32, 1>()
-        .const_array([pending.as_constant()])?;
+        .const_array(key.constants(), [pending.as_constant()])?;
     for _ in 0..padding {
-        ir.metadata_node(MetadataKind::Null)?;
+        key.metadata_node(MetadataKind::Null)?;
     }
-    let constant = ir.metadata_constant(aggregate)?;
-    let cycle = ir.metadata_reserve();
-    ir.metadata_set(
+    let constant = key.metadata_constant(aggregate)?;
+    let cycle = key.metadata_reserve()?;
+    key.metadata_set(
         cycle,
         MetadataKind::Tuple {
             distinct: true,
@@ -457,7 +472,7 @@ fn check_metadata_cycle(padding: usize) -> IrResult<()> {
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
-    pending.replace_all_uses_with(ir.i32_type().const_zero().as_erased())?;
+    pending.replace_all_uses_with(&mut key, ir.i32_type().const_zero().as_erased())?;
     module.verify().map(|_| ())
 }
 

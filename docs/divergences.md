@@ -775,7 +775,7 @@ so a refusal at construction would make `.ll` that LLVM reads unreadable here.
 **Severity:** model-gap, by D19's reading of the table: the grades name *input*
 and this is an API call. No `.ll` text is involved, since `LLParser` never
 renames a struct it has named.
-**Where:** `crates/llvmkit-ir/src/module.rs` — `Module::set_struct_name`, on the
+**Where:** `crates/llvmkit-ir/src/module/identified_types.rs` — `TypeWriter::set_struct_name`, on the
 `schema_held` mark `Context::hold_schema_struct` sets. Its doors are
 `ModuleRef::mint_struct_of`, `SchemaValue::try_new`, `IrBuilder::extract_field` and
 both `try_from_function`s in `crates/llvmkit-ir/src/function_signature.rs`.

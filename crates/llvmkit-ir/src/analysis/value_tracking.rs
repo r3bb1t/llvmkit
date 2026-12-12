@@ -5015,8 +5015,7 @@ fn trunc_source_and_no_unsigned_wrap<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     let InstructionKindData::Cast(data) = instruction_kind(value)? else {
         return None;
     };
-    (data.kind == CastOpcode::Trunc)
-        .then(|| (value_from_slot(value, data.src.get()), data.nuw.get()))
+    (data.kind == CastOpcode::Trunc).then(|| (value_from_slot(value, data.src.get()), data.nuw))
 }
 
 /// The condition operand of an `@llvm.assume`.
@@ -5603,9 +5602,7 @@ fn instruction_has_poison_generating_flags<'ctx, B: ModuleBrand + 'ctx, C: Capab
         // `case Instruction::Trunc:` — `if (auto *TI = dyn_cast<TruncInst>(this))
         // return TI->hasNoUnsignedWrap() || TI->hasNoSignedWrap();`, which an
         // instruction always is.
-        InstructionKindData::Cast(data) if data.kind == CastOpcode::Trunc => {
-            data.nuw.get() || data.nsw.get()
-        }
+        InstructionKindData::Cast(data) if data.kind == CastOpcode::Trunc => data.nuw || data.nsw,
         // `case Instruction::UDiv: case Instruction::SDiv: case
         // Instruction::AShr: case Instruction::LShr:` — `isExact()`.
         InstructionKindData::Udiv(data)
@@ -5625,7 +5622,7 @@ fn instruction_has_poison_generating_flags<'ctx, B: ModuleBrand + 'ctx, C: Capab
         InstructionKindData::Cast(data)
             if matches!(data.kind, CastOpcode::UiToFp | CastOpcode::Zext) =>
         {
-            data.nneg.get()
+            data.nneg()
         }
         // `case Instruction::ICmp:` — `cast<ICmpInst>(this)->hasSameSign()`.
         InstructionKindData::Icmp(data) => data.samesign,
@@ -7564,8 +7561,7 @@ mod tests {
             .expect("test fixture publication");
         let id = core.context().push_value(value);
         for op in operand_ids {
-            core.context()
-                .add_use(op, crate::value::ValueUse::Instruction(id));
+            edit.add_use(op, crate::value::ValueUse::Instruction(id));
         }
         let ValueKindData::BasicBlock(bb_data) = &core.context().value_data(bb_id).kind else {
             panic!("fabricate_instruction: bb_id is not a basic block");
@@ -7603,7 +7599,7 @@ mod tests {
             .add_function_dyn("f", fn_ty, crate::Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
 
-        let base = ptr_vec_ty.const_vector([ptr1_ty.const_null(); 2])?;
+        let base = ptr_vec_ty.const_vector(m_layout.constants(), [ptr1_ty.const_null(); 2])?;
         let minus_one = i32_ty.const_int(-1_i32);
         let gep_ty = ptr_vec_ty.as_type();
         let gep_id = fabricate_instruction(

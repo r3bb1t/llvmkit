@@ -26,7 +26,9 @@ fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
     )?;
     let (param,) = f.params();
     let entry = f.append_basic_block(&mut layout, "entry")?;
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let operand = IntValue::<i32, _>::try_from(pending.as_value())?;
     let builder = IrBuilder::at_end(&mut layout, entry)?;
     let sum = builder.int_add(operand, 9_i32, "sum")?;
@@ -37,7 +39,7 @@ fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
-    pending.replace_all_uses_with(param.as_erased())?;
+    pending.replace_all_uses_with(&mut layout, param.as_erased())?;
     let output = module.verify()?.to_string();
     assert!(output.contains("%sum = add i32 %0, 9"), "{output}");
     assert!(output.contains("%masked = and i32 %0, 0"), "{output}");
@@ -59,11 +61,13 @@ fn unused_arms_and_fields_cannot_hide_a_forward_reference() -> IrResult<()> {
         Linkage::External,
     )?;
     let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let seven = ty.const_int(7).as_constant();
     let pair = ir
         .array_type_n::<i32, 2>()
-        .const_array([seven, pending.as_constant()])?;
+        .const_array(layout.constants(), [seven, pending.as_constant()])?;
     let builder = IrBuilder::at_end(&mut layout, entry)?;
     let cond = ir.bool_type().const_int(true);
     let selected = builder.select_erased(cond, seven, pending.as_value(), "selected")?;
@@ -77,7 +81,7 @@ fn unused_arms_and_fields_cannot_hide_a_forward_reference() -> IrResult<()> {
     ));
     let select = InstructionView::try_from(ir.resolve(selected)?)?;
     assert!(constant_fold_instruction(&mut layout, &select)?.is_none());
-    pending.replace_all_uses_with(ty.const_zero().as_erased())?;
+    pending.replace_all_uses_with(&mut layout, ty.const_zero().as_erased())?;
     assert_eq!(
         constant_fold_instruction(&mut layout, &select)?,
         Some(seven)
@@ -99,9 +103,11 @@ fn eager_constant_folds_preserve_pending_operands() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let poison = ty.as_type().poison().as_constant();
-    let expr = ir.constant_expr(
+    let expr = layout.constants().constant_expr(
         ty.as_type(),
         ConstantExprOpcode::Add,
         [pending.as_value(), poison.as_erased()],
@@ -114,7 +120,7 @@ fn eager_constant_folds_preserve_pending_operands() -> IrResult<()> {
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
-    pending.replace_all_uses_with(ty.const_zero().as_erased())?;
+    pending.replace_all_uses_with(&mut layout, ty.const_zero().as_erased())?;
     assert!(
         module
             .verify()?
@@ -133,11 +139,13 @@ fn direct_folders_decline_incomplete_constants() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let zero = ty.const_zero().as_constant();
     let pair = ir
         .array_type_n::<i32, 2>()
-        .const_array([zero, pending.as_constant()])?;
+        .const_array(layout.constants(), [zero, pending.as_constant()])?;
     assert!(constant_fold_extract_value_instruction(pair.as_constant(), &[0]).is_none());
     assert!(
         constant_fold_binary_instruction(
@@ -212,7 +220,9 @@ fn custom_folder_cannot_consume_a_forward_operand() -> IrResult<()> {
             .add_typed_function::<i32, (), _>("f", Linkage::External)?,
     )?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let operand = IntValue::<i32, _>::try_from(pending.as_value())?;
     let builder = IrBuilder::with_folder(&mut layout, Substitute(ty.const_zero().as_erased()))
         .try_position_at_end(entry)?;
@@ -224,7 +234,7 @@ fn custom_folder_cannot_consume_a_forward_operand() -> IrResult<()> {
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
-    pending.replace_all_uses_with(ty.const_int(5).as_erased())?;
+    pending.replace_all_uses_with(&mut layout, ty.const_int(5).as_erased())?;
     assert!(module.verify()?.to_string().contains("%sum = add i32 5, 9"));
     Ok(())
 }
@@ -244,8 +254,10 @@ fn ordinary_integer_and_cast_folds_reject_nested_substitutions() -> IrResult<()>
             .add_typed_function::<i32, (), _>("f", Linkage::External)?,
     )?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
-    let expr = ir.constant_expr(
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
+    let expr = layout.constants().constant_expr(
         ty.as_type(),
         ConstantExprOpcode::Add,
         [pending.as_value(), ty.const_int(1).as_erased()],
@@ -282,7 +294,9 @@ fn ordinary_floating_point_folds_reject_pending_substitutions() -> IrResult<()> 
             .add_typed_function::<f32, (), _>("f", Linkage::External)?,
     )?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let builder = IrBuilder::with_folder(&mut layout, Substitute(pending.as_value()))
         .try_position_at_end(entry)?;
     assert!(matches!(
@@ -311,12 +325,14 @@ fn analysis_operands_wait_for_resolution() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
     let poison = ty.as_type().poison().as_constant();
     let dl = DataLayout::default();
     let pair = ir
         .array_type_n::<i32, 2>()
-        .const_array([poison, pending.as_constant()])?;
+        .const_array(layout.constants(), [poison, pending.as_constant()])?;
     assert!(
         constant_fold_binary_op_operands(
             &mut layout,
@@ -363,7 +379,9 @@ fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResul
     let mut owner = Module::dynamic("owner");
     let mut key = owner.layout_token();
     let ir = key.module();
-    let pair = ir.array_type_n::<i32, 2>().const_array([1_i32, 2_i32])?;
+    let pair = ir
+        .array_type_n::<i32, 2>()
+        .const_array(key.constants(), [1_i32, 2_i32])?;
     let global = key.globals().add_global("pair", pair)?;
     let view = ir.as_view();
     let address = view.resolve(global)?;
@@ -410,7 +428,9 @@ fn a_direct_hook_rejects_another_modules_writer_before_adding_uses() -> IrResult
     let mut owner = Module::dynamic("owner");
     let mut key = owner.layout_token();
     let ir = key.module();
-    let array = ir.array_type_n::<i32, 2>().const_array([1_i32, 2_i32])?;
+    let array = ir
+        .array_type_n::<i32, 2>()
+        .const_array(key.constants(), [1_i32, 2_i32])?;
     let scalar = ir.i32_type().const_int(3_i32).as_erased();
     let insert =
         |writer| ConstantFolder.fold_insert_value_dyn(writer, array.as_erased(), scalar, &[0]);
@@ -467,4 +487,115 @@ fn comparison_substitutions_check_the_owner_before_the_width() -> IrResult<()> {
     assert_eq!(builder.insert_block().instructions().len(), 0);
     builder.ret_void()?;
     owner.verify().map(|_| ())
+}
+
+/// llvmkit-specific admission before llvm/lib/IR/Constants.cpp
+/// DSOLocalEquivalent::get, NoCFIValue::get and ConstantArray::get.
+/// Dynamic modules may assign the same slots to different functions.
+#[test]
+fn constant_constructors_admit_the_owner_before_publishing_uses() -> IrResult<()> {
+    let mut left = Module::dynamic("left");
+    let mut right = Module::dynamic("right");
+    let mut local = left.layout_token();
+    let mut other = right.layout_token();
+    let left_ir = local.module();
+    let right_ir = other.module();
+    let here = local
+        .globals()
+        .add_typed_function::<(), (), _>("here", Linkage::External)?;
+    let there = other
+        .globals()
+        .add_typed_function::<(), (), _>("there", Linkage::External)?;
+    let target = left_ir.resolve(here)?.as_function().as_dyn();
+    let foreign = right_ir.resolve(there)?.as_function().as_dyn();
+    assert!(matches!(
+        local.constants().no_cfi(foreign),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        local.constants().dso_local_equivalent(foreign),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(!target.as_erased().has_uses());
+    assert!(!foreign.as_erased().has_uses());
+
+    let ty = left_ir.array_type_n::<i32, 1>();
+    let scalar = left_ir.i32_type().const_int(7_i32);
+    let read = std::cell::Cell::new(false);
+    let values = std::iter::once_with(|| {
+        read.set(true);
+        scalar
+    });
+    assert!(matches!(
+        ty.const_array(other.constants(), values),
+        Err(IrError::ForeignType)
+    ));
+    assert!(!read.get());
+    assert!(!scalar.as_erased().has_uses());
+    let first = ty.const_array(local.constants(), [scalar])?;
+    assert_eq!(scalar.as_erased().num_uses(), 1);
+    let second = ty.const_array(local.constants(), [scalar])?;
+    assert_eq!(first.as_erased(), second.as_erased());
+    assert_eq!(scalar.as_erased().num_uses(), 1);
+    assert!(matches!(
+        ty.const_array(other.constants(), [scalar]),
+        Err(IrError::ForeignType)
+    ));
+    let _wrapper = local.constants().no_cfi(target)?;
+    let _equivalent = local.constants().dso_local_equivalent(target)?;
+    assert_eq!(target.as_erased().num_uses(), 2);
+    Ok(())
+}
+
+/// llvmkit-specific disjoint permissions for emission and operand construction
+/// in llvm/lib/AsmParser/LLParser.cpp LLParser::parseFunctionBody.
+#[test]
+fn function_body_requires_its_own_operand_writer_to_finish() -> IrResult<()> {
+    let mut left = Module::dynamic("left");
+    let mut right = Module::dynamic("right");
+    let mut key = left.layout_token();
+    let mut other = right.layout_token();
+    let ir = key.module();
+    let there = other.module();
+    let home_id = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let away_id = other
+        .globals()
+        .add_typed_function::<(), (), _>("g", Linkage::External)?;
+    let home = ir.resolve(home_id)?.as_function().as_dyn();
+    let away = there.resolve(away_id)?.as_function().as_dyn();
+    let llvmkit_ir::FunctionWriters {
+        mut body,
+        mut operands,
+    } = key.into_function_body(home)?;
+    let mut writers = body.writers();
+    let entry = writers.declarations.append("entry")?;
+    let builder = writers.emission.at_end(entry)?;
+    let scalar = ir.i32_type().const_int(7_i32);
+    let aggregate = ir
+        .array_type_n::<i32, 1>()
+        .const_array(operands.constants(), [scalar])?;
+    assert_eq!(scalar.as_erased().num_uses(), 1);
+    builder.ret_void()?;
+    let mut key = body.finish(operands)?;
+    let again = ir
+        .array_type_n::<i32, 1>()
+        .const_array(key.constants(), [scalar])?;
+    assert_eq!(again.as_erased(), aggregate.as_erased());
+
+    let llvmkit_ir::FunctionWriters { body, operands } = key.into_function_body(home)?;
+    let llvmkit_ir::FunctionWriters {
+        body: foreign_body,
+        operands: foreign_operands,
+    } = other.into_function_body(away)?;
+    assert!(matches!(
+        body.finish(foreign_operands),
+        Err(IrError::ForeignLayoutToken)
+    ));
+    assert!(matches!(
+        foreign_body.finish(operands),
+        Err(IrError::ForeignLayoutToken)
+    ));
+    Ok(())
 }

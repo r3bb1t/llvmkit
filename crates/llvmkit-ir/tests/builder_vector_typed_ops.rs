@@ -40,6 +40,12 @@ fn typed_vector_binops_match_dyn_golden() {
         .expect("live ID")
         .append_basic_block(&mut key, "entry")
         .expect("append block");
+    let two = i64_ty.const_int(2i64);
+    let shamt_const = vec_ty
+        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i64, _>, _>(key.constants(), [two, two])
+        .expect("shamt vec");
+    let shamt: VectorValue<'_, i64, Len<2>, _> =
+        shamt_const.as_erased().try_into().expect("narrow shamt");
     let b = IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(entry)
         .expect("open block");
@@ -67,12 +73,6 @@ fn typed_vector_binops_match_dyn_golden() {
     let x = b.vector_int_xor(a, c, "x").expect("xor vec");
     let s = b.vector_int_add(x, a, "s").expect("add vec");
 
-    let two = i64_ty.const_int(2i64);
-    let shamt_const = vec_ty
-        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i64, _>, _>([two, two])
-        .expect("shamt vec");
-    let shamt: VectorValue<'_, i64, Len<2>, _> =
-        shamt_const.as_erased().try_into().expect("narrow shamt");
     let _sh = b.vector_int_shl(s, shamt, "sh").expect("shl vec");
 
     b.ret_void().expect("ret void");

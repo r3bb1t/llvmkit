@@ -76,7 +76,10 @@ fn every_keyed_edit_refuses_another_modules_token() {
     let detached = returning(&mut edited_key, "detached").ret;
     let moved_before = returning(&mut edited_key, "moved_before").ret;
     let moved_after = returning(&mut edited_key, "moved_after").ret;
-    let anchor = returning(&mut edited_key, "anchor").ret.placed();
+    let anchor = returning(&mut edited_key, "anchor")
+        .ret
+        .placed()
+        .expect("attached anchor");
     let inserted_before = returning(&mut edited_key, "inserted_before")
         .ret
         .detach_from_parent(&mut edited_key)
@@ -188,7 +191,10 @@ fn a_foreign_token_is_named_before_a_foreign_second_handle() {
     let edited = edited_key.module();
 
     // The second handles, all of the token's module.
-    let foreign_anchor = returning(&mut owner_key, "foreign_anchor").ret.placed();
+    let foreign_anchor = returning(&mut owner_key, "foreign_anchor")
+        .ret
+        .placed()
+        .expect("attached anchor");
     let foreign_dest = returning(&mut owner_key, "foreign_dest").block;
     let foreign_open_function = owner_key
         .globals()

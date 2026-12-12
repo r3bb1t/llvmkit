@@ -54,9 +54,9 @@ fn call_with_metadata_argument() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
 
     // !N = !{!"rsp"}  — a tuple whose only operand is the register name.
-    let s = m.metadata_string("rsp");
-    let node = m.metadata_tuple([s])?;
-    let md = m.metadata_as_value(node)?;
+    let s = key.metadata_string("rsp")?;
+    let node = key.metadata_tuple([s])?;
+    let md = key.metadata_as_value(node)?;
 
     // declare i64  @llvm.read_register.i64(metadata)
     let read = key
@@ -171,11 +171,12 @@ fn post_construction_function_attributes() -> Result<(), IrError> {
 /// the use-list is not fragmented across duplicates.
 #[test]
 fn metadata_as_value_is_uniqued() {
-    let m = module_new!("u").expect("fresh module");
-    let s = m.metadata_string("rsp");
-    let node = m.metadata_tuple([s]).expect("native operand");
-    let a = m.metadata_as_value(node).expect("native node");
-    let b = m.metadata_as_value(node).expect("native node");
+    let mut m = module_new!("u").expect("fresh module");
+    let mut key = m.layout_token();
+    let s = key.metadata_string("rsp").expect("string");
+    let node = key.metadata_tuple([s]).expect("native operand");
+    let a = key.metadata_as_value(node).expect("native node");
+    let b = key.metadata_as_value(node).expect("native node");
     assert_eq!(a, b, "same metadata node must yield the same Value");
 }
 
@@ -198,9 +199,9 @@ fn metadata_string_as_value_prints_inline() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("f", host_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let s = key.metadata_string("rsp")?;
+    let md = key.metadata_as_value(s)?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
-    let s = m.metadata_string("rsp");
-    let md = m.metadata_as_value(s)?;
     b.call_dyn(g, [md], "")?;
     b.ret_void()?;
 
@@ -217,15 +218,11 @@ fn metadata_string_as_value_prints_inline() -> Result<(), IrError> {
 #[test]
 fn string_referenced_by_named_metadata_is_not_dangling() {
     let mut m = module_new!("d").expect("fresh module");
-    let s = m.metadata_string("x");
-    let tuple = m.metadata_tuple([s]).expect("native operand");
-    let idx = m
-        .layout_token()
-        .get_or_insert_named_metadata("my.named")
-        .unwrap();
-    m.layout_token()
-        .named_metadata_add_operand(idx, tuple)
-        .unwrap();
+    let mut key = m.layout_token();
+    let s = key.metadata_string("x").expect("string");
+    let tuple = key.metadata_tuple([s]).expect("native operand");
+    let idx = key.get_or_insert_named_metadata("my.named").unwrap();
+    key.named_metadata_add_operand(idx, tuple).unwrap();
 
     let text = format!("{m}");
     assert_line(&text, r#"!0 = !{!"x"}"#);
@@ -237,21 +234,17 @@ fn string_referenced_by_named_metadata_is_not_dangling() {
 #[test]
 fn metadata_constant_tuple_prints_typed_constants() {
     let mut m = module_new!("mdc").expect("fresh module");
-    let i64_ty = m.i64_type();
-    let one = m
+    let mut key = m.layout_token();
+    let i64_ty = key.module().i64_type();
+    let one = key
         .metadata_constant(i64_ty.const_int(1_i64))
         .expect("native constant");
-    let five = m
+    let five = key
         .metadata_constant(i64_ty.const_int(5_i64))
         .expect("native constant");
-    let tuple = m.metadata_tuple([one, five]).expect("native operands");
-    let idx = m
-        .layout_token()
-        .get_or_insert_named_metadata("ranges")
-        .unwrap();
-    m.layout_token()
-        .named_metadata_add_operand(idx, tuple)
-        .unwrap();
+    let tuple = key.metadata_tuple([one, five]).expect("native operands");
+    let idx = key.get_or_insert_named_metadata("ranges").unwrap();
+    key.named_metadata_add_operand(idx, tuple).unwrap();
 
     let text = format!("{m}");
     assert_line(&text, "!0 = !{i64 1, i64 5}");
@@ -276,11 +269,11 @@ fn range_metadata_on_load_verifies_and_prints() -> Result<(), IrError> {
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
         m.resolve(f)?.param(0)?.try_into()?;
     let ld = b.int_load::<i8, _, _>(p, "v")?;
-    let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
-    let hi = m.metadata_constant(i8_ty.const_int(0x20_u8))?;
-    let range = m.metadata_tuple([lo, hi])?;
     let instruction = b.resolve(ld)?.as_erased().id();
     b.ret(ld)?;
+    let lo = key.metadata_constant(i8_ty.const_int(0x10_u8))?;
+    let hi = key.metadata_constant(i8_ty.const_int(0x20_u8))?;
+    let range = key.metadata_tuple([lo, hi])?;
     key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
     m.verify_borrowed()?;
@@ -308,10 +301,10 @@ fn range_metadata_rejects_odd_operand_count() -> Result<(), IrError> {
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
         m.resolve(f)?.param(0)?.try_into()?;
     let ld = b.int_load::<i8, _, _>(p, "v")?;
-    let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
-    let range = m.metadata_tuple([lo])?;
     let instruction = b.resolve(ld)?.as_erased().id();
     b.ret(ld)?;
+    let lo = key.metadata_constant(i8_ty.const_int(0x10_u8))?;
+    let range = key.metadata_tuple([lo])?;
     key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
     let err = m
@@ -340,9 +333,9 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<i8, (Ptr,), _>("callee", Linkage::External)?
         .as_function();
-    let lo = m.metadata_constant(i8_ty.const_int(0_i8))?;
-    let hi = m.metadata_constant(i8_ty.const_int(1_i8))?;
-    let range = m.metadata_tuple([lo, hi])?;
+    let lo = key.metadata_constant(i8_ty.const_int(0_i8))?;
+    let hi = key.metadata_constant(i8_ty.const_int(1_i8))?;
+    let range = key.metadata_tuple([lo, hi])?;
 
     let call_host_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
     let call_host = key
@@ -427,11 +420,11 @@ fn range_metadata_rejects_non_load_call_invoke_user() -> Result<(), IrError> {
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let add = b.int_add::<i8, _, _, _>(i8_ty.const_int(1_u8), i8_ty.const_int(2_u8), "sum")?;
-    let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
-    let hi = m.metadata_constant(i8_ty.const_int(0x20_u8))?;
-    let range = m.metadata_tuple([lo, hi])?;
     let instruction = b.resolve(add)?.as_erased().id();
     b.ret(add)?;
+    let lo = key.metadata_constant(i8_ty.const_int(0x10_u8))?;
+    let hi = key.metadata_constant(i8_ty.const_int(0x20_u8))?;
+    let range = key.metadata_tuple([lo, hi])?;
     key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
     let err = m
@@ -459,9 +452,9 @@ fn absolute_symbol_zero_zero_is_empty_range() -> Result<(), IrError> {
     let g = key
         .globals()
         .add_global("absolute_zero_zero", i8_ty.const_zero())?;
-    let lo = m.metadata_constant(i64_ty.const_int(0_i64))?;
-    let hi = m.metadata_constant(i64_ty.const_int(0_i64))?;
-    let range = m.metadata_tuple([lo, hi])?;
+    let lo = key.metadata_constant(i64_ty.const_int(0_i64))?;
+    let hi = key.metadata_constant(i64_ty.const_int(0_i64))?;
+    let range = key.metadata_tuple([lo, hi])?;
     key.globals()
         .edit_global(g)?
         .set_metadata(MetadataAttachmentKind::AbsoluteSymbol, range)?;

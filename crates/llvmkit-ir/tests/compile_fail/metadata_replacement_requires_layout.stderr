@@ -1,0 +1,21 @@
+error[E0599]: no method named `metadata_set` found for struct `MetadataDeclarations<'edit, 'ctx, B>` in the current scope
+  --> tests/compile_fail/metadata_replacement_requires_layout.rs:10:18
+   |
+10 |     declarations.metadata_set(node, MetadataKind::Null)
+   |                  ^^^^^^^^^^^^
+   |
+help: there is a method `metadata_reserve` with a similar name, but with different arguments
+  --> src/module/metadata_edit.rs
+   |
+   |     pub fn metadata_reserve(&mut self) -> IrResult<MetadataId<B>> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0502]: cannot borrow `*layout` as mutable because it is also borrowed as immutable
+  --> tests/compile_fail/metadata_replacement_requires_layout.rs:18:5
+   |
+17 |     let read = layout.analysis_read();
+   |                ------ immutable borrow occurs here
+18 |     layout.metadata_set(node, MetadataKind::Null)?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+19 |     std::hint::black_box(read);
+   |                          ---- immutable borrow later used here

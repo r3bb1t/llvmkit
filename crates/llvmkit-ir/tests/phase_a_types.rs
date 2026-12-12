@@ -155,14 +155,22 @@ fn literal_struct_intern() {
 /// `setName`; `tests/type_components.rs` ports it.
 #[test]
 fn named_struct_forward_decl_then_set_body() {
-    let m = module_new!("t").expect("fresh module");
-    let s = m.get_or_insert_named_struct("MyStruct");
+    let mut m_owner = module_new!("t").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let s = m_key
+        .types()
+        .get_or_insert_named_struct("MyStruct")
+        .expect("declare identified struct");
     assert!(s.is_opaque());
     assert_eq!(s.name(), Some("MyStruct"));
     assert_eq!(s.field_count(), 0);
 
     // Looking up the same name returns the same handle.
-    let s_again = m.get_or_insert_named_struct("MyStruct");
+    let s_again = m_key
+        .types()
+        .get_or_insert_named_struct("MyStruct")
+        .expect("declare identified struct");
     assert_eq!(s.as_type(), s_again.as_type());
     let s_lookup = m.named_struct("MyStruct").unwrap();
     assert_eq!(s.as_type(), s_lookup.as_type());
@@ -170,7 +178,9 @@ fn named_struct_forward_decl_then_set_body() {
     // Set body once.
     let i32 = m.i32_type();
     let i64 = m.i64_type();
-    m.set_struct_body_dyn(s, [i32.as_type(), i64.as_type()], false)
+    m_key
+        .types()
+        .set_struct_body_dyn(s, [i32.as_type(), i64.as_type()], false)
         .expect("first set_body succeeds");
 
     // Now opaque is false and we can read fields.
@@ -180,7 +190,8 @@ fn named_struct_forward_decl_then_set_body() {
     assert_eq!(s.field_type(1), Some(i64.as_type()));
 
     // Setting the body again fails with StructBodyAlreadySet.
-    let err = m
+    let err = m_key
+        .types()
         .set_struct_body_dyn(s, [i32.as_type()], false)
         .expect_err("second set_body must error");
     assert!(matches!(err, IrError::StructBodyAlreadySet { ref name } if name == "MyStruct"));
@@ -218,7 +229,9 @@ fn type_kind_discriminator_is_correct() {
 /// `Type::isSized()` (`lib/IR/Type.cpp`); rejection surface is `IrError::UnsizedType`.
 #[test]
 fn sized_refinement_accepts_sized_rejects_unsized() {
-    let m = module_new!("t").expect("fresh module");
+    let mut m_owner = module_new!("t").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32 = m.i32_type();
     let f64 = m.f64_type();
     let arr = ArrayType::of(i32, 4);
@@ -238,7 +251,11 @@ fn sized_refinement_accepts_sized_rejects_unsized() {
         m.function_type_no_parameters(m.void_type().as_type())
             .expect("valid function type")
             .as_type(),
-        m.get_or_insert_named_struct("Opaque").as_type(),
+        m_key
+            .types()
+            .get_or_insert_named_struct("Opaque")
+            .expect("declare identified struct")
+            .as_type(),
     ];
     for ty in unsized_kinds {
         let err = SizedType::try_from(ty).expect_err("unsized must error");
@@ -251,7 +268,9 @@ fn sized_refinement_accepts_sized_rejects_unsized() {
 /// predicate definition in `lib/IR/Type.cpp`.
 #[test]
 fn first_class_predicate_rejects_function_void_opaque() {
-    let m = module_new!("t").expect("fresh module");
+    let mut m_owner = module_new!("t").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     assert!(!m.void_type().as_type().is_first_class());
     assert!(
         !m.function_type_no_parameters(m.void_type().as_type())
@@ -260,15 +279,24 @@ fn first_class_predicate_rejects_function_void_opaque() {
             .is_first_class()
     );
     assert!(
-        !m.get_or_insert_named_struct("Opaque")
+        !m_key
+            .types()
+            .get_or_insert_named_struct("Opaque")
+            .expect("declare identified struct")
             .as_type()
             .is_first_class()
     );
 
     // Filling the body promotes it to first-class.
-    let s = m.get_or_insert_named_struct("Filled");
+    let s = m_key
+        .types()
+        .get_or_insert_named_struct("Filled")
+        .expect("declare identified struct");
     let i32 = m.i32_type();
-    m.set_struct_body_dyn(s, [i32.as_type()], false).unwrap();
+    m_key
+        .types()
+        .set_struct_body_dyn(s, [i32.as_type()], false)
+        .unwrap();
     assert!(s.as_type().is_first_class());
 
     assert!(m.i32_type().as_type().is_first_class());

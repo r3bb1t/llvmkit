@@ -82,7 +82,6 @@ use super::global_alias::{GlobalAlias, GlobalAliasBuilder, GlobalAliasData};
 use super::global_ifunc::{GlobalIfunc, GlobalIfuncBuilder, GlobalIfuncData};
 use super::global_value::{DllStorageClass, Linkage, ThreadLocalMode, Visibility};
 use super::global_variable::{GlobalBuilder, GlobalVariable, GlobalVariableData};
-use super::inline_asm::{InlineAsm, InlineAsmData, InlineAsmOptions};
 use super::instruction::InstructionKindData;
 use super::int_width::{IntDyn, Width};
 use super::intrinsics::IntrinsicFunctionData;
@@ -90,7 +89,7 @@ use super::intrinsics::{
     IntrinsicDescriptor, IntrinsicId, IntrinsicNameResolution, descriptor_for_name,
     match_intrinsic_fixed_types, resolve_intrinsic_name,
 };
-use super::llvm_context::{Context, NamedStructSlot};
+use super::llvm_context::Context;
 use super::marker::Dyn;
 use super::marker::ReturnMarker;
 use super::metadata::{
@@ -116,8 +115,8 @@ use super::type_components::{lanes, require_component};
 use super::typed_pointer_type::TypedPointerType;
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
-    AdmittedRename, GlobalFieldKind, UseList, Value, ValueData, ValueKindData, ValueSlot,
-    ValueSlotAccess, ValueUse,
+    AdmittedRename, GlobalFieldKind, UseListStorage, Value, ValueData, ValueKindData, ValueSlot,
+    ValueSlotAccess,
 };
 use super::value_id::{
     FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, TypedFunctionId, TypedVarArgsFunctionId,
@@ -133,10 +132,97 @@ use crate::support::ap_int::ApInt;
 #[cfg(test)]
 mod brand_registry_tests;
 
+mod identified_types;
+pub(crate) mod metadata_edit;
 pub(crate) mod named_metadata;
+pub use identified_types::TypeWriter;
 
 #[cfg(test)]
 mod emission_tests {
+    /// llvmkit-specific. InlineAsm::get (llvm/lib/IR/InlineAsm.cpp) uses
+    /// FTy->getContext(). An explicit writer must agree with that owner,
+    /// even when both contexts assigned the same slot to a function type.
+    #[test]
+    fn inline_asm_checks_owner_and_revision_before_allocating() -> IrResult<()> {
+        let mut module = Module::dynamic("asm");
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let foreign = Module::dynamic("other");
+        let local = ir.function_type_no_parameters(ir.i32_type())?;
+        let other = foreign.function_type_no_parameters(foreign.i64_type())?;
+        assert_eq!(
+            local.slot_trusting_same_module(),
+            other.slot_trusting_same_module()
+        );
+        let caller = layout
+            .globals()
+            .add_function_dyn("f", local, Linkage::External)?;
+        let core = ir.core_ref();
+        let before = core.context().value_count();
+        let options = crate::InlineAsmOptions::new();
+        assert!(matches!(
+            layout.inline_asm(other, "", "=r", options),
+            Err(IrError::ForeignType)
+        ));
+        let mut writers = layout.into_function_body(ir.resolve(caller)?)?;
+        assert!(matches!(
+            writers.operands.inline_asm(other, "", "=r", options),
+            Err(IrError::ForeignType)
+        ));
+        core.edit_revision.set(u64::MAX - 1);
+        let asm = writers.operands.inline_asm(local, "", "=r", options)?;
+        assert_eq!(asm.function_type().as_type(), local.as_type());
+        let mut layout = writers.body.finish(writers.operands)?;
+        assert!(matches!(
+            layout.inline_asm(local, "nop", "=r", options),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(core.context().value_count(), before + 1);
+        core.require_coherent()
+    }
+
+    /// llvmkit-specific. LLVM Type.cpp StructType::setBodyOrError and
+    /// StructType::setName publish completed declarations, one change each.
+    #[test]
+    fn named_types_refuse_before_definition_or_rename() -> IrResult<()> {
+        let mut module = Module::dynamic("identified");
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let named = layout.types().get_or_insert_named_struct("Named")?;
+        let completed = layout.types().get_or_insert_named_struct("Complete")?;
+        let elements = [ir.i32_type()];
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        layout
+            .types()
+            .set_struct_body_dyn(completed, elements, false)?;
+        let text = ir.to_string();
+        let found = layout.types().get_or_insert_named_struct("Named")?;
+        assert_eq!(found.as_type(), named.as_type());
+        assert!(matches!(
+            layout
+                .types()
+                .set_struct_body_dyn(completed, elements, false),
+            Err(IrError::StructBodyAlreadySet { .. })
+        ));
+        assert!(matches!(
+            layout.types().set_struct_body_dyn(named, elements, false),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            layout.types().set_struct_name(named, "Complete"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            layout.types().get_or_insert_named_struct("Fresh"),
+            Err(crate::PublicationError::RevisionExhausted)
+        ));
+        assert!(ir.named_struct("Fresh").is_none());
+        assert!(named.is_opaque());
+        assert_eq!(ir.to_string(), text);
+        core.require_coherent()
+    }
+
     use super::*;
 
     /// llvmkit-specific. Module::setSourceFileName and setDataLayout replace
@@ -181,11 +267,11 @@ mod emission_tests {
         let mut module = Module::dynamic("flags");
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let value = ir.metadata_string("value");
+        let value = layout.metadata_string("value")?;
         let core = ir.core_ref();
         let behavior = ir.i32_type().const_int(ModuleFlagBehavior::Error.raw());
-        let other = Module::dynamic("other");
-        let foreign = other.metadata_string("foreign");
+        let mut other = Module::dynamic("other");
+        let foreign = other.layout_token().metadata_string("foreign")?;
         let count = ir.metadata_count();
         let revision = core.edit_revision.get();
         assert!(matches!(
@@ -219,7 +305,7 @@ mod emission_tests {
         let mut module = Module::dynamic("named");
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let operand = ir.metadata_tuple([])?;
+        let operand = layout.metadata_tuple([])?;
         let id = layout.get_or_insert_named_metadata("list")?;
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX - 1);
@@ -252,7 +338,7 @@ mod emission_tests {
         let mut module = Module::dynamic("flags");
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let value = ir.metadata_string("value");
+        let value = layout.metadata_string("value")?;
         layout.set_module_flag(ModuleFlagBehavior::Warning, "Key", value)?;
         let behavior = ir.i32_type().const_int(ModuleFlagBehavior::Error.raw());
         let held = ir.core_ref().named_metadata.borrow();
@@ -282,7 +368,7 @@ mod emission_tests {
         let mut module = Module::dynamic("upgrade");
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let value = ir.metadata_constant(ir.i32_type().const_int(2u32))?;
+        let value = layout.metadata_constant(ir.i32_type().const_int(2u32))?;
         for behavior in [ModuleFlagBehavior::Error, ModuleFlagBehavior::Max] {
             layout.add_module_flag(behavior, ModuleFlagKey::PicLevel, value)?;
         }
@@ -988,7 +1074,7 @@ mod emission_tests {
             .globals()
             .add_typed_function::<(), (), _>("f", Linkage::External)?;
         let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
-        let schema = ir.get_or_insert_struct_of::<Pair>()?;
+        let schema = key.types().get_or_insert_struct_of::<Pair>()?;
         let builder =
             crate::IrBuilder::with_folder(&mut key, crate::NoFolder).position_at_end(entry)?;
         ir.core_ref().edit_revision.set(u64::MAX - 1);
@@ -1139,6 +1225,63 @@ mod emission_tests {
         Ok(())
     }
 
+    /// llvmkit-specific. LLVM Instruction::setNonNeg and
+    /// dropPoisonGeneratingFlags change a cast in place. Restoring the bit
+    /// cannot revive a target even if all writes share an analysis revision.
+    #[test]
+    fn flag_changes_expire_matches_on_a_shared_revision() -> IrResult<()> {
+        use crate::{InstructionCloneError, IrBuilder};
+        let mut module = Module::dynamic("cast-revision");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<i32, (i8,), _>("f", Linkage::External)?;
+        let view = ir.resolve(f)?;
+        let (param,) = view.params();
+        let entry = view.append_basic_block(&mut key, "entry")?;
+        let builder = IrBuilder::at_end(&mut key, entry)?;
+        let masked = builder.int_and(param, 127i8, "masked")?;
+        let wide = builder.zext(masked, ir.i32_type(), "wide")?;
+        builder.ret(wide)?;
+
+        let mut instructions = view.as_function().entry_block().unwrap().instructions();
+        let masked = instructions.next().unwrap().as_computation().unwrap();
+        let wide = instructions.next().unwrap();
+        let core = ir.core_ref();
+        let slot = wide.slot_trusting_same_module();
+        let ValueKindData::Instruction(data) = &core.context().value_data(slot).kind else {
+            unreachable!("the cast has an instruction payload");
+        };
+        let writer = Cell::new(0);
+        core.edit_revision.set(u64::MAX - 1);
+        let change = |non_negative| -> IrResult<()> {
+            let edit = core.begin_publication(Some(&writer))?;
+            data.set_zext_non_negative(&edit, non_negative);
+            edit.complete();
+            Ok(())
+        };
+        change(true)?;
+        let direct = masked.edit_target()?;
+        let cast = wide.as_computation().unwrap();
+        let before = direct.clone().depending_on(cast.edit_target()?);
+        change(false)?;
+        let changed = cast.edit_target()?;
+        change(true)?;
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        for stale in [&before, &changed] {
+            assert!(matches!(
+                stale.admit(ir.capability_ref()),
+                Err(IrError::InstructionClone(
+                    InstructionCloneError::StaleTarget
+                ))
+            ));
+        }
+        direct.admit(ir.capability_ref())?;
+        cast.edit_target()?.admit(ir.capability_ref())?;
+        ir.verify_borrowed()
+    }
+
     /// llvmkit-specific analysis dependency for Instruction::clone
     /// (llvm/lib/IR/Instruction.cpp). A read after a write fences that
     /// revision. Refusing the old premise must leave the writer usable.
@@ -1173,6 +1316,14 @@ mod emission_tests {
         assert_eq!(ir.core_ref().edit_revision.get(), u64::MAX);
         assert!(matches!(
             editor.clone_target_before(&dependent, ret, "stale"),
+            Err(IrError::InstructionClone(
+                InstructionCloneError::StaleTarget
+            ))
+        ));
+        // Attaching the old verified read late must not silently capture
+        // the newer revision. A refusal must leave the revision shareable.
+        assert!(matches!(
+            direct.clone().with_analysis(read),
             Err(IrError::InstructionClone(
                 InstructionCloneError::StaleTarget
             ))
@@ -1338,6 +1489,120 @@ mod emission_tests {
             builder.unreachable(),
             Err(PublicationError::Interrupted)
         ));
+        Ok(())
+    }
+
+    /// llvmkit-specific. Value::sortUseList in llvm/include/llvm/IR/Value.h
+    /// sorts only operand uses. Admission, comparator failure and exhaustion
+    /// all precede publication, even under a shared dynamic brand.
+    #[test]
+    fn use_order_checks_owner_and_publishes_only_real_changes() -> IrResult<()> {
+        use crate::{PublicationError, UseListEditError, UseListOrderError};
+        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+        let mut module = Module::dynamic("use-order");
+        let mut other = Module::dynamic("foreign");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let signature = ir.function_type(ir.void_type(), [ty.as_type()])?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", signature, Linkage::External)?;
+        let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let x: crate::IntValue<'_, i32, _> = ir.resolve(f)?.param(0)?.try_into()?;
+        let b = crate::IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
+        b.int_add(x, 1_i32, "a")?;
+        b.int_add(x, 2_i32, "b")?;
+        b.ret_void()?;
+        let value = x.as_erased();
+        let names = || {
+            value
+                .users()
+                .map(|user| user.name().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = ir.as_view().analysis_revision();
+        assert_eq!(names(), ["b", "a"]);
+        assert_eq!(
+            value.sort_use_list_by(&mut other.layout_token(), |_, _| core::cmp::Ordering::Equal),
+            Err(UseListEditError::ForeignLayoutToken)
+        );
+        let interrupted = catch_unwind(AssertUnwindSafe(|| {
+            value.sort_use_list_by(&mut key, |_, _| resume_unwind(Box::new(())))
+        }));
+        assert!(interrupted.is_err());
+        assert_eq!(value.sort_use_list(&mut key, &[0, 1]), Ok(()));
+        assert_eq!(names(), ["b", "a"]);
+        assert!(ir.as_view().matches_analysis_revision(before));
+        let slot = value.slot_trusting_same_module();
+        let core = ir.core_ref();
+        // Simulate an independent publisher changing the observed edges.
+        let result = value.sort_use_list_by(&mut key, |_, _| {
+            let edit = core.begin_semantic_edit().unwrap();
+            let mut uses = core.context().use_list_of(slot).borrow().to_vec();
+            uses.reverse();
+            edit.replace_use_order(slot, uses);
+            edit.complete();
+            core::cmp::Ordering::Equal
+        });
+        assert_eq!(result, Err(UseListEditError::ChangedDuringComparison));
+        assert_eq!(names(), ["a", "b"]);
+        assert!(!ir.as_view().matches_analysis_revision(before));
+
+        core.edit_revision.set(u64::MAX - 1);
+        assert_eq!(value.sort_use_list(&mut key, &[1, 0]), Ok(()));
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        assert_eq!(names(), ["b", "a"]);
+        assert_eq!(
+            value.sort_use_list(&mut key, &[1, 0]),
+            Err(UseListOrderError::Edit(UseListEditError::Publication(
+                PublicationError::RevisionExhausted
+            )))
+        );
+        assert_eq!(names(), ["b", "a"]);
+        core.require_coherent()
+    }
+
+    /// llvmkit-specific. ConstantArray::get (llvm/lib/IR/Constants.cpp)
+    /// materializes a user outside the function body. An unwind registering
+    /// its second operand must prevent any later semantic publication.
+    #[test]
+    fn interrupted_constant_use_publication_restricts_the_owner() -> IrResult<()> {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut module = Module::dynamic("constant-interruption");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let array = ir.array_type(ty, 2)?;
+        let first = ty.const_int(1i32).as_erased();
+        let second = ty.const_int(2i32).as_erased();
+        let context = ir.core_ref().context();
+        let before = ir.as_view().analysis_revision();
+        let held = context
+            .use_list_of(second.slot_trusting_same_module())
+            .borrow();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            context.intern_constant_aggregate(
+                array.as_type().slot_trusting_same_module(),
+                Box::new([
+                    first.slot_trusting_same_module(),
+                    second.slot_trusting_same_module(),
+                ]),
+            )
+        }));
+        drop(held);
+        assert!(result.is_err());
+        assert_eq!(first.num_uses(), 1);
+        assert_eq!(second.num_uses(), 0);
+        assert!(!ir.as_view().matches_analysis_revision(before));
+        assert_eq!(
+            first.sort_use_list(&mut key, &[0]),
+            Err(crate::UseListOrderError::Edit(
+                crate::UseListEditError::Publication(crate::PublicationError::Interrupted)
+            ))
+        );
+        assert!(matches!(module.verify(), Err(IrError::MutationInterrupted)));
         Ok(())
     }
 
@@ -1955,13 +2220,19 @@ impl<'ctx, B: ModuleBrand, C: Capability> ModuleRef<'ctx, B, C> {
         self.live_value_data(slot).map(|_| slot)
     }
 
+    /// Liveness alone when an enclosing loan already checked coherence.
+    #[inline]
+    pub(super) fn retired(self, slot: ValueSlot) -> bool {
+        self.value_data(slot).is_retired(self.context(), slot)
+    }
+
     /// Check liveness and recover the payload with a single arena access.
     /// The owner must have been admitted before looking up the slot.
     #[inline]
     pub(super) fn live_value_data(self, slot: ValueSlot) -> IrResult<&'ctx ValueData> {
         self.core.require_coherent()?;
         let data = self.value_data(slot);
-        if data.is_retired() {
+        if data.is_retired(self.context(), slot) {
             return Err(IrError::ErasedValueId);
         }
         Ok(data)
@@ -2424,24 +2695,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
 // Type interning above stays open to any capability: a structural type that
 // nothing uses prints nowhere.
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
-    /// Get or create the identified struct type `%name`, body unset.
-    pub(super) fn get_or_insert_named_struct(
-        self,
-        name: &str,
-    ) -> StructType<'ctx, StructBodyDyn, B> {
-        let id = self.core.ctx.get_or_create_named_struct(name).slot();
-        StructType::new(id, self)
-    }
-
-    /// A fresh identified struct with no name. Mirrors
-    /// `StructType::create(Context)` called without a name.
-    pub(super) fn anonymous_identified_struct(self) -> StructType<'ctx, StructBodyDyn, B> {
-        let id = self.core.ctx.create_anonymous_identified_struct();
-        StructType::new(id, self)
-    }
-
     /// Idempotently intern schema `S`'s named struct type; see
-    /// [`Module::get_or_insert_struct_of`].
+    /// [`TypeWriter::get_or_insert_struct_of`].
     pub(super) fn get_or_insert_struct_of<S>(self) -> IrResult<StructOf<'ctx, S, B>>
     where
         S: StructSchema,
@@ -2460,7 +2715,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// leaves the module as it was.
     pub(crate) fn mint_layout<L: FieldLayout>(self) -> IrResult<Type<'ctx, B>> {
         L::plan_mint(self.read_only(), &mut MintPlan::new(), CrateOnly(()))?;
-        L::mint_type(self, CrateOnly(()))
+        let mut publication = crate::struct_schema::SchemaPublication::new(self.core);
+        let ty = L::mint_type(self, &mut publication)?;
+        publication.complete();
+        Ok(ty)
     }
 
     /// Mint schema `S`'s named struct type in this module, its body built
@@ -2480,9 +2738,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// checked at compile time.
     ///
     /// Each struct this answers for is held by its schema from here on, so
-    /// [`Module::set_struct_name`] refuses it: a `StructOf` proves `%S`, a nested
+    /// [`TypeWriter::set_struct_name`] refuses it: a `StructOf` proves `%S`, a nested
     /// field's `%Point` included.
-    pub(crate) fn mint_struct_of<S>(self) -> IrResult<TypeSlot>
+    pub(crate) fn mint_struct_of<S>(
+        self,
+        publication: &mut crate::struct_schema::SchemaPublication<'ctx>,
+    ) -> IrResult<TypeSlot>
     where
         S: StructSchema,
     {
@@ -2507,20 +2768,28 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
                 return Ok(id);
             }
         }
-        let field_types = <S::Fields as FieldList>::mint_types(self, CrateOnly(()))?;
+        let field_types = <S::Fields as FieldList>::mint_types(self, publication)?;
         // Internal: each field type was minted in this module by its layout.
         let elements: Box<[TypeSlot]> = field_types
             .iter()
             .map(|t| t.slot_trusting_same_module())
             .collect();
-        let id = self.core.ctx.get_or_create_named_struct(S::NAME).slot();
-        self.core.ctx.set_named_struct_body(
-            id,
-            StructBody {
-                elements,
-                packed: S::PACKED,
-            },
-        )?;
+        let edit = publication.writing()?;
+        let id = self
+            .core
+            .ctx
+            .named_struct(S::NAME)
+            .unwrap_or_else(|| self.core.ctx.create_named_struct(edit, S::NAME));
+        self.core
+            .ctx
+            .prepare_struct_body(
+                id,
+                StructBody {
+                    elements,
+                    packed: S::PACKED,
+                },
+            )?
+            .publish(edit);
         self.core.ctx.hold_schema_struct(id);
         Ok(id)
     }
@@ -2575,7 +2844,7 @@ impl<B: ModuleBrand, C: Capability> core::fmt::Debug for ModuleRef<'_, B, C> {
 /// section below for why that is not a loosening). A [`StructSchema`]'s named
 /// struct is the exception: creating it or setting its body changes what the
 /// module prints, so that takes
-/// [`Module::get_or_insert_struct_of`] on an unverified module (D8).
+/// [`TypeWriter::get_or_insert_struct_of`] on an unverified module (D8).
 ///
 /// This is the **read capability** grade over a module's storage;
 /// [`ModuleRef`] is the bare **storage pointer** grade. The two have the same
@@ -2938,7 +3207,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         AnalysisRevision {
             verification: self.core.verification_generation,
             edit: self.core.edit_revision.get(),
-            constant_uses: self.context().last_constant_user.get(),
+            constant_uses: self.context().last_constant_user(),
         }
     }
 
@@ -3044,7 +3313,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     // constructor set as the [`Module<Unverified>`] token — code holding only a
     // view (a pass at any capability rung, for instance) can still name the
     // types it needs. *Declarations* — [`Globals::add_global`],
-    // [`Globals::add_function_dyn`], [`Module::set_struct_body`] and friends —
+    // [`Globals::add_function_dyn`], [`TypeWriter::set_struct_body`] and friends —
     // require module editing authority.
 
     /// `void`.
@@ -3711,10 +3980,10 @@ impl<B: ModuleBrand> core::fmt::Display for ModuleView<'_, B> {
 // --------------------------------------------------------------------------
 
 /// Generation of freshly verified IR within one module identity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct VerificationGeneration(u64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AnalysisRevision {
     verification: VerificationGeneration,
     edit: u64,
@@ -3885,7 +4154,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         }
         for (instruction, slot, attributes) in calls {
             instruction.invalidate_match();
-            slot.set(&edit, core.context().intern_call_attributes(attributes));
+            slot.set(&edit, edit.intern_call_attributes(attributes));
         }
         edit.complete();
         Ok(())
@@ -3923,8 +4192,7 @@ impl PendingSemanticEdit<'_> {
         &self,
         node: SpecializedMetadataNode<StoredBrand>,
     ) -> MetadataId<StoredBrand> {
-        let slot = self.0.metadata.borrow_mut().push_specialized(node);
-        MetadataId::from_raw(self.0.id, slot)
+        self.push_metadata(MetadataKind::Specialized(node))
     }
 
     pub(super) fn complete(self) {
@@ -3950,15 +4218,32 @@ impl ModuleCore {
 
     #[inline]
     pub(super) fn require_coherent(&self) -> IrResult<()> {
-        self.require_publishable().map_err(Into::into)
+        self.require_uninterrupted().map_err(Into::into)
     }
 
     #[inline]
-    pub(super) fn require_publishable(&self) -> Result<(), crate::PublicationError> {
-        if self.context().publishing_constant.get()
+    fn require_uninterrupted(&self) -> Result<(), crate::PublicationError> {
+        if self.context().publishing_constant()
             || self.verification_state.get() == PassVerification::Interrupted
         {
             return Err(crate::PublicationError::Interrupted);
+        }
+        Ok(())
+    }
+
+    /// Writing a constant user can change reverse uses without spending a
+    /// body revision. Both publication paths must respect the same reader.
+    #[inline]
+    pub(super) fn require_publishable(&self) -> Result<(), crate::PublicationError> {
+        self.require_uninterrupted()?;
+        self.require_no_assembly_observation()
+    }
+
+    /// The caller has already checked owner coherence during value admission.
+    #[inline]
+    pub(super) fn require_no_assembly_observation(&self) -> Result<(), crate::PublicationError> {
+        if self.printing_assembly.get() {
+            return Err(crate::PublicationError::PrintingAssembly);
         }
         Ok(())
     }
@@ -4000,11 +4285,6 @@ impl ModuleCore {
         writer: Option<&Cell<u64>>,
     ) -> Result<PendingSemanticEdit<'_>, crate::PublicationError> {
         self.require_publishable()?;
-        // Pure observations remain available to a nested formatter. Refuse
-        // writes before consuming a revision or arming interruption.
-        if self.printing_assembly.get() {
-            return Err(crate::PublicationError::PrintingAssembly);
-        }
         let current = self.edit_revision.get();
         if current == 0
             || self.revision_observed.get()
@@ -4084,17 +4364,16 @@ pub(super) struct ModuleCore {
     attribute_groups: PublicationStorage<Vec<(u32, AttributeStorage)>>,
     /// Module-level metadata node arena. Mirrors `LLVMContextImpl`'s
     /// metadata store (scoped to the module for simplicity).
-    metadata: core::cell::RefCell<MetadataStore>,
+    metadata: PublicationStorage<MetadataStore>,
     /// Named metadata nodes (`!llvm.module.flags`, `!llvm.ident`, ...).
     /// Mirrors `Module::NamedMDList`. Insertion order is preserved.
     named_metadata:
         crate::publication_cell::PublicationStorage<Vec<NamedMetadataNode<StoredBrand>>>,
-    /// Uniquing cache for [`metadata_as_value`](Self::metadata_as_value):
+    /// Uniquing cache for [`metadata_as_value`](LayoutToken::metadata_as_value):
     /// maps a metadata node to its wrapping value so repeated wraps of the
     /// same node return the identical `Value`. Mirrors LLVM's uniqued
     /// `MetadataAsValue::get`.
-    metadata_as_value_cache:
-        core::cell::RefCell<std::collections::HashMap<MetadataSlot, ValueSlot>>,
+    metadata_as_value_cache: PublicationStorage<std::collections::HashMap<MetadataSlot, ValueSlot>>,
     /// Monotonic id source for [`crate::ssa_builder::SsaBuilder`] instances
     /// created against this module. Mirrors the module-scoped counter shape
     /// of [`ModuleId::fresh`], but per-module (an `SsaBuilderId` only needs
@@ -4244,9 +4523,9 @@ impl<'ctx> ModuleCore {
             target_triple: crate::publication_cell::PublicationStorage::new(None),
             module_asm: crate::publication_cell::PublicationStorage::new(String::new()),
             attribute_groups: PublicationStorage::new(Vec::new()),
-            metadata: core::cell::RefCell::new(MetadataStore::default()),
+            metadata: PublicationStorage::new(MetadataStore::default()),
             named_metadata: crate::publication_cell::PublicationStorage::new(Vec::new()),
-            metadata_as_value_cache: core::cell::RefCell::new(std::collections::HashMap::new()),
+            metadata_as_value_cache: PublicationStorage::new(std::collections::HashMap::new()),
             next_ssa_builder_id: core::cell::Cell::new(0),
             liveness: std::sync::Arc::new(()),
         }
@@ -4775,8 +5054,9 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
         Params: FunctionParamList,
     {
         plan_signature_mint::<Ret, Params, B>(self)?;
-        let ret = Ret::ir_type(self)?;
-        let params = Params::ir_types(self)?;
+        let mut types = crate::SignatureTypes { owner: self };
+        let ret = Ret::ir_type(&mut types)?;
+        let params = Params::ir_types(&mut types)?;
         self.raw_function_type(ret, params, false)
     }
 
@@ -4786,8 +5066,9 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
         Params: FunctionParamList,
     {
         plan_signature_mint::<Ret, Params, B>(self)?;
-        let ret = Ret::ir_type(self)?;
-        let params = Params::ir_types(self)?;
+        let mut types = crate::SignatureTypes { owner: self };
+        let ret = Ret::ir_type(&mut types)?;
+        let params = Params::ir_types(&mut types)?;
         self.raw_function_type(ret, params, true)
     }
 
@@ -4834,7 +5115,7 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Function(Box::new(fn_data)),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
 
         let param_types: Vec<TypeSlot> = signature
@@ -4853,7 +5134,7 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
                     parent_fn: fn_id,
                     slot: slot_u32,
                 },
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             });
             arg_ids.push(id);
         }
@@ -5283,7 +5564,7 @@ impl<B: ModuleBrand> Globals<'_, '_, B> {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind,
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         edit.retarget_global_field_use(slot, field, None, operand);
         list.write(&edit).push(slot);
@@ -5407,149 +5688,6 @@ impl<'ctx> ModuleCore {
 
     // ---- Metadata ----
     //
-    // `ModuleCore` is brand-free, so these are generic in `B`: the brand rides
-    // on the caller's ids and on the ids handed back, while the arena speaks
-    // the crate-private storage form. Every one of them that *accepts* an id
-    // routes it through `MetadataId::into_stored`, which compares the module
-    // tag — the single choke point for the metadata currency, the same role
-    // `ViewIn::resolve_in` plays for the value currency.
-
-    /// Intern a metadata string node. Returns an existing id if an
-    /// identical string was already interned. Mirrors `MDString::get`.
-    pub fn metadata_string<B, S>(&self, s: S) -> MetadataId<B>
-    where
-        B: ModuleBrand,
-        S: Into<String>,
-    {
-        // A downstream conversion may itself access the metadata arena.
-        let text = s.into();
-        let slot = self.metadata.borrow_mut().intern_string(text);
-        MetadataId::from_raw(self.id, slot)
-    }
-
-    /// Create a metadata tuple node. Mirrors `MDTuple::get` (distinct).
-    ///
-    /// Accepts anything that borrows as a slice of
-    /// [`MetadataId`](crate::MetadataId) — both an owned `Vec` and a borrowed
-    /// `&[..]` work.
-    pub fn metadata_tuple<B, Ops>(&self, operands: Ops) -> IrResult<MetadataId<B>>
-    where
-        B: ModuleBrand,
-        Ops: AsRef<[MetadataId<B>]>,
-    {
-        self.metadata_tuple_with_distinct(false, operands)
-    }
-
-    /// Create a tuple node with explicit distinctness.
-    pub fn metadata_tuple_with_distinct<B, Ops>(
-        &self,
-        distinct: bool,
-        operands: Ops,
-    ) -> IrResult<MetadataId<B>>
-    where
-        B: ModuleBrand,
-        Ops: AsRef<[MetadataId<B>]>,
-    {
-        let operands = operands
-            .as_ref()
-            .iter()
-            .map(|id| id.into_stored(self.id))
-            .collect::<IrResult<Vec<_>>>()?;
-        let edit = self.begin_semantic_edit()?;
-        let slot = self.metadata.borrow_mut().push_tuple(distinct, operands);
-        edit.complete();
-        Ok(MetadataId::from_raw(self.id, slot))
-    }
-
-    /// Create a specialized debug metadata node.
-    pub fn metadata_specialized<B>(
-        &self,
-        node: SpecializedMetadataNode<B>,
-    ) -> IrResult<MetadataId<B>>
-    where
-        B: ModuleBrand,
-    {
-        let node = node.into_stored(self.id)?;
-        let edit = self.begin_semantic_edit()?;
-        let id = edit.push_specialized(node);
-        edit.complete();
-        Ok(MetadataId::from_stored(id))
-    }
-
-    /// Store an already-parsed metadata node and return its id.
-    pub fn metadata_node<B>(&self, kind: MetadataKind<B>) -> IrResult<MetadataId<B>>
-    where
-        B: ModuleBrand,
-    {
-        let kind = kind.into_stored(ModuleRef::new(self))?;
-        if let MetadataKind::Ref(id) = kind {
-            return Ok(MetadataId::from_raw(
-                self.id,
-                id.slot_trusting_same_module(),
-            ));
-        }
-        let edit = self.begin_semantic_edit()?;
-        let mut store = self.metadata.borrow_mut();
-        let slot = match kind {
-            MetadataKind::String(s) => store.intern_string(s),
-            MetadataKind::Tuple { distinct, operands } => store.push_tuple(distinct, operands),
-            MetadataKind::Specialized(node) => store.push_specialized(node),
-            MetadataKind::Constant(value) => store.push_constant(value),
-            MetadataKind::ArgList { arguments } => store.push_arg_list(arguments),
-            other => {
-                let slot = store.reserve();
-                store.set(slot, other);
-                slot
-            }
-        };
-        if let Some(node) = store.get(slot) {
-            for id in node.value_operands() {
-                self.register_metadata_value_use(slot, id.slot_trusting_same_module());
-            }
-        }
-        edit.complete();
-        Ok(MetadataId::from_raw(self.id, slot))
-    }
-
-    /// Reserve a fresh metadata node id with placeholder content, to be
-    /// filled via [`metadata_set`](Self::metadata_set). Used by the parser
-    /// to resolve forward references without assuming textual `!N` slots
-    /// equal arena indices.
-    pub fn metadata_reserve<B>(&self) -> MetadataId<B>
-    where
-        B: ModuleBrand,
-    {
-        let slot = self.metadata.borrow_mut().reserve();
-        MetadataId::from_raw(self.id, slot)
-    }
-
-    /// Overwrite a reserved metadata node with concrete content. Pairs
-    /// with [`metadata_reserve`](Self::metadata_reserve).
-    ///
-    /// `Err(IrError::ForeignMetadataId)` when `id` was minted by another
-    /// module. `Err(IrError::UnknownMetadataSlot)` is not a caller outcome:
-    /// every id this module mints names a node here, so that error means
-    /// llvmkit's own bookkeeping failed — see [`IrError::blame`].
-    pub fn metadata_set<B>(&self, id: MetadataId<B>, kind: MetadataKind<B>) -> IrResult<()>
-    where
-        B: ModuleBrand,
-    {
-        let slot = self.metadata_slot_of(id)?;
-        let kind = kind.into_stored(ModuleRef::new(self))?;
-        let edit = self.begin_semantic_edit()?;
-        let mut store = self.metadata.borrow_mut();
-        if let Some(old) = store.get(slot) {
-            for id in old.value_operands() {
-                self.deregister_metadata_value_use(slot, id.slot_trusting_same_module());
-            }
-        }
-        for id in kind.value_operands() {
-            self.register_metadata_value_use(slot, id.slot_trusting_same_module());
-        }
-        store.set(slot, kind);
-        edit.complete();
-        Ok(())
-    }
 
     /// The metadata arena's boundary: compare `id`'s module tag against this
     /// module, then range-check the slot it names.
@@ -5571,50 +5709,6 @@ impl<'ctx> ModuleCore {
             });
         }
         Ok(slot)
-    }
-
-    pub(super) fn metadata_constant_value<B>(&self, value_id: ValueSlot) -> MetadataId<B>
-    where
-        B: ModuleBrand,
-    {
-        let slot = self
-            .metadata
-            .borrow_mut()
-            .push_constant(ValueId::from_raw(self.id, value_id));
-        self.register_metadata_value_use(slot, value_id);
-        MetadataId::from_raw(self.id, slot)
-    }
-
-    pub(super) fn rewrite_metadata_value(
-        &self,
-        slot: MetadataSlot,
-        from: ValueSlot,
-        to: ValueSlot,
-    ) {
-        let mut store = self.metadata.borrow_mut();
-        // DIArgList::handleChangedOperand tracks each occurrence. Here
-        // the owner migrates all reverse edges in one batch, so update
-        // every matching operand while the node is borrowed.
-        let replace = |value_id: &mut ValueId<StoredBrand>| {
-            if value_id.slot_trusting_same_module() == from {
-                *value_id = ValueId::from_raw(value_id.tag(), to);
-            }
-        };
-        match store.get_mut(slot) {
-            Some(MetadataKind::Constant(value_id)) => replace(value_id),
-            Some(MetadataKind::ArgList { arguments }) => arguments.iter_mut().for_each(replace),
-            _ => {}
-        }
-    }
-
-    fn register_metadata_value_use(&self, metadata_slot: MetadataSlot, value_id: ValueSlot) {
-        self.ctx
-            .add_use(value_id, ValueUse::Metadata(metadata_slot));
-    }
-
-    fn deregister_metadata_value_use(&self, metadata_slot: MetadataSlot, value_id: ValueSlot) {
-        self.ctx
-            .remove_use(value_id, ValueUse::Metadata(metadata_slot));
     }
 
     /// Look up a metadata node by id. `None` for a foreign id or one whose
@@ -6352,15 +6446,18 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     }
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
-    /// Allocate the next per-module [`crate::ssa_builder::SsaBuilderId`].
-    #[inline]
-    pub(crate) fn next_ssa_builder_id(&'ctx self) -> IrResult<u64> {
-        self.core().next_ssa_builder_id()
+impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
+    /// Publish one distinct sentinel for a forward operand reference.
+    /// Resolve it through [`ForwardRefValue::replace_all_uses_with`].
+    pub fn forward_ref_value_placeholder(
+        self,
+        ty: Type<'ctx, B, impl Capability>,
+    ) -> IrResult<ForwardRefValue<'ctx, B>> {
+        self.module()?.forward_ref_value_placeholder(ty)
     }
 
     pub fn constant_expr<Operands, Indices, Mask>(
-        &'ctx self,
+        self,
         result_ty: Type<'ctx, B, impl Capability>,
         opcode: ConstantExprOpcode,
         operands: Operands,
@@ -6373,12 +6470,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         Indices: IntoIterator<Item = u32>,
         Mask: IntoIterator<Item = i32>,
     {
-        self.capability_ref()
+        self.module()?
             .constant_expr(result_ty, opcode, operands, indices, mask, flags)
     }
 
     pub fn constant_expr_with_options<Operands, Indices, Mask>(
-        &'ctx self,
+        self,
         result_ty: Type<'ctx, B, impl Capability>,
         opcode: ConstantExprOpcode,
         operands: Operands,
@@ -6391,14 +6488,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         Indices: IntoIterator<Item = u32>,
         Mask: IntoIterator<Item = i32>,
     {
-        self.capability_ref()
+        self.module()?
             .constant_expr_with_options(result_ty, opcode, operands, indices, mask, options)
     }
 
     /// `blockaddress(@function, %block)`, with the function and the block each
     /// at either capability: naming them is not mutating them.
     pub fn block_address<R, S, C, C2>(
-        &'ctx self,
+        self,
         function: FunctionValue<'ctx, R, B, C>,
         block: &BasicBlock<'ctx, R, S, B, BlockParamsDyn, C2>,
     ) -> IrResult<Constant<'ctx, B>>
@@ -6408,46 +6505,39 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         C: Capability,
         C2: Capability,
     {
-        self.capability_ref().block_address(function, block)
-    }
-
-    pub fn forward_ref_value_placeholder(
-        &'ctx self,
-        ty: Type<'ctx, B, impl Capability>,
-    ) -> IrResult<ForwardRefValue<'ctx, B>> {
-        self.capability_ref().forward_ref_value_placeholder(ty)
+        self.module()?.block_address(function, block)
     }
 
     /// `dso_local_equivalent @function`, with the function at either
     /// capability.
     pub fn dso_local_equivalent<C: Capability>(
-        &'ctx self,
+        self,
         function: FunctionValue<'ctx, Dyn, B, C>,
-    ) -> Constant<'ctx, B> {
-        self.capability_ref().dso_local_equivalent(function)
+    ) -> IrResult<Constant<'ctx, B>> {
+        self.module()?.dso_local_equivalent(function)
     }
 
     pub fn dso_local_equivalent_global(
-        &'ctx self,
+        self,
         global: Constant<'ctx, B>,
     ) -> IrResult<Constant<'ctx, B>> {
-        self.capability_ref().dso_local_equivalent_global(global)
+        self.module()?.dso_local_equivalent_global(global)
     }
 
     /// `no_cfi @function`, with the function at either capability.
     pub fn no_cfi<C: Capability>(
-        &'ctx self,
+        self,
         function: FunctionValue<'ctx, Dyn, B, C>,
-    ) -> Constant<'ctx, B> {
-        self.capability_ref().no_cfi(function)
+    ) -> IrResult<Constant<'ctx, B>> {
+        self.module()?.no_cfi(function)
     }
 
-    pub fn no_cfi_global(&'ctx self, global: Constant<'ctx, B>) -> IrResult<Constant<'ctx, B>> {
-        self.capability_ref().no_cfi_global(global)
+    pub fn no_cfi_global(self, global: Constant<'ctx, B>) -> IrResult<Constant<'ctx, B>> {
+        self.module()?.no_cfi_global(global)
     }
 
     pub fn ptr_auth<Pointer, Key, Discriminator, AddrDiscriminator, DeactivationSymbol>(
-        &'ctx self,
+        self,
         pointer: Pointer,
         key: Key,
         discriminator: Discriminator,
@@ -6461,13 +6551,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         AddrDiscriminator: IsConstant<'ctx, B>,
         DeactivationSymbol: IsConstant<'ctx, B>,
     {
-        self.capability_ref().ptr_auth(
+        self.module()?.ptr_auth(
             pointer,
             key,
             discriminator,
             addr_discriminator,
             deactivation_symbol,
         )
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
+    /// Allocate the next per-module [`crate::ssa_builder::SsaBuilderId`].
+    #[inline]
+    pub(crate) fn next_ssa_builder_id(&'ctx self) -> IrResult<u64> {
+        self.core().next_ssa_builder_id()
     }
 
     pub fn token_none(&'ctx self) -> Constant<'ctx, B> {
@@ -6840,221 +6938,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.capability_ref().literal_struct_type(elements, true)
     }
 
-    /// A fresh identified struct with no name — `%0 = type { i32 }`.
-    /// Mirrors `StructType::create(Context)` called without a name.
-    ///
-    /// Never uniqued: two calls give two distinct types even at the same
-    /// body, which is what makes `%0` and `%1` different types when both are
-    /// written `type { i32 }`. Body-setting goes through the same
-    /// `set_struct_body` path as a named one.
-    ///
-    /// Only an unverified module creates one: the module prints every
-    /// identified struct, so creating one changes its text (D8).
-    #[inline]
-    pub fn anonymous_identified_struct(&'ctx self) -> StructType<'ctx, StructBodyDyn, B> {
-        self.capability_ref().anonymous_identified_struct()
-    }
-
-    /// Get or create the identified struct type `%name`, leaving its body
-    /// unset.
-    ///
-    /// Only an unverified module creates one: the module prints every
-    /// identified struct, so creating one changes its text (D8).
-    pub fn get_or_insert_named_struct(
-        &'ctx self,
-        name: &str,
-    ) -> StructType<'ctx, StructBodyDyn, B> {
-        self.capability_ref().get_or_insert_named_struct(name)
-    }
-
-    pub fn opaque_struct(&'ctx self, name: &str) -> IrResult<StructType<'ctx, Opaque, B>> {
-        let found = self.core().ctx.get_or_create_named_struct(name);
-        if let NamedStructSlot::Existing(id) = found {
-            let s = self
-                .core()
-                .ctx
-                .type_data(id)
-                .as_struct()
-                .unwrap_or_else(|| unreachable!("named struct id stores struct data"));
-            if s.body.borrow().is_some() {
-                return Err(IrError::StructBodyAlreadySet {
-                    name: name.to_owned(),
-                });
-            }
-        }
-        Ok(StructType::new(found.slot(), self.capability_ref()))
-    }
-
     /// Look up an existing identified struct type by name. Delegates to
     /// [`ModuleView::named_struct`].
     pub fn named_struct(&'ctx self, name: &str) -> Option<StructType<'ctx, StructBodyDyn, B>> {
         self.capability_ref().named_struct(name)
-    }
-
-    /// Idempotently intern the named LLVM struct type described by schema `S`,
-    /// filling its body the first time from the field layouts.
-    ///
-    /// Only an unverified module can do this: it creates `%S` or sets the body
-    /// of an opaque one, both of which change what the module prints, so a
-    /// [`ModuleView`] or a verified module has no such method (D8). A body
-    /// that differs is refused with [`IrError::StructBodyMismatch`] rather
-    /// than rewritten. A struct this answers for keeps its name:
-    /// [`set_struct_name`](Self::set_struct_name) refuses it.
-    ///
-    /// Mirrors `StructType::setBodyOrError` for the body: a hand-written
-    /// schema that contains itself by value, directly or through others, is
-    /// [`IrError::RecursiveStructBody`]. An empty `S::NAME` does not compile.
-    ///
-    /// Every refusal comes before anything is created, at any depth of the
-    /// schema's fields, so a refused module is the module it was and a second
-    /// call answers the same.
-    pub fn get_or_insert_struct_of<S>(&'ctx self) -> IrResult<StructOf<'ctx, S, B>>
-    where
-        S: StructSchema,
-    {
-        self.capability_ref().get_or_insert_struct_of::<S>()
-    }
-
-    /// Set an identified struct's body through the erased handle.
-    ///
-    /// # Errors
-    ///
-    /// A struct or element type from another module is
-    /// [`IrError::ForeignType`]; an element that cannot live in a struct —
-    /// `void`, `label`, `metadata`, a function type or `token` — is
-    /// [`IrError::InvalidTypeComponent`] (stricter than `StructType::setBody`,
-    /// as [`struct_type`](Self::struct_type) explains); a literal struct is
-    /// [`IrError::LiteralStructBodyNotSettable`]; a body already set is
-    /// refused as `StructType::setBodyOrError` refuses it.
-    pub fn set_struct_body_dyn<I, T>(
-        &'ctx self,
-        st: StructType<'ctx, StructBodyDyn, B, impl Capability>,
-        elements: I,
-        packed: bool,
-    ) -> IrResult<()>
-    where
-        I: IntoIterator<Item = T>,
-        T: IrType<'ctx, B>,
-    {
-        // Boundary: the caller's struct and element types, admitted against
-        // this module before the struct is read or its body set.
-        let owner = self.id();
-        let st_id = st.slot_in(owner)?;
-        let elems = struct_element_slots(owner, elements)?;
-        let body = StructBody {
-            elements: elems,
-            packed,
-        };
-        let s = self
-            .core()
-            .ctx
-            .type_data(st_id)
-            .as_struct()
-            .unwrap_or_else(|| unreachable!("StructType wraps struct data"));
-        if s.identity.is_literal() {
-            // This used to report `TypeMismatch { expected: Struct, got:
-            // Struct }` — two literals, so it rendered "type mismatch:
-            // expected struct, got struct" unconditionally, for a refusal
-            // that is not a type mismatch at all. Both operands *are*
-            // structs; the fault is that a literal one has no body to set.
-            return Err(IrError::LiteralStructBodyNotSettable);
-        }
-        self.core().ctx.set_named_struct_body(st_id, body)
-    }
-
-    /// Rename an identified struct, or remove its name with an empty `name`.
-    /// Mirrors `StructType::setName`: a name already in use takes the first
-    /// free `.N` suffix, as `%Foo.0`, and a struct with no name prints by
-    /// number. A name read earlier through [`StructType::name`] stays valid.
-    ///
-    /// Stricter than `setName`, which renames anything: a struct a schema
-    /// minted, or a whole check confirmed, keeps its name, because a [`StructOf`] or a
-    /// [`SchemaValue`](crate::SchemaValue) proves the struct is `%S`, and the
-    /// typed builds rest on that proof.
-    ///
-    /// # Errors
-    ///
-    /// A struct from another module is [`IrError::ForeignType`]; a literal
-    /// struct is [`IrError::LiteralStructNameNotSettable`]; a struct a schema
-    /// holds is [`IrError::SchemaStructNameNotSettable`].
-    ///
-    /// ```
-    /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
-    /// let foo = m.get_or_insert_named_struct("Foo");
-    /// let bar = m.get_or_insert_named_struct("Bar");
-    /// m.set_struct_name(bar, "Foo")?;
-    /// assert_eq!(foo.name(), Some("Foo"));
-    /// assert_eq!(bar.name(), Some("Foo.0"));
-    /// # Ok::<(), llvmkit_ir::IrError>(())
-    /// ```
-    pub fn set_struct_name<Body>(
-        &'ctx self,
-        st: StructType<'ctx, Body, B, impl Capability>,
-        name: &str,
-    ) -> IrResult<()>
-    where
-        Body: StructBodyState,
-    {
-        // Boundary: the caller's struct, admitted against this module before
-        // it is read or renamed.
-        let id = st.slot_in(self.id())?;
-        if st.is_literal() {
-            return Err(IrError::LiteralStructNameNotSettable);
-        }
-        let held = self
-            .core()
-            .ctx
-            .type_data(id)
-            .as_struct()
-            .unwrap_or_else(|| unreachable!("StructType wraps struct data"))
-            .schema_held
-            .get();
-        if held {
-            return Err(IrError::SchemaStructNameNotSettable {
-                name: st.name().unwrap_or_default().to_owned(),
-            });
-        }
-        self.core().ctx.set_struct_name(id, name);
-        Ok(())
-    }
-
-    /// Set an opaque identified struct's body, upgrading the handle to
-    /// [`BodySet`].
-    ///
-    /// # Errors
-    ///
-    /// A struct or element type from another module is
-    /// [`IrError::ForeignType`]; an element that cannot live in a struct —
-    /// `void`, `label`, `metadata`, a function type or `token` — is
-    /// [`IrError::InvalidTypeComponent`] (stricter than `StructType::setBody`,
-    /// as [`struct_type`](Self::struct_type) explains); a body already set is
-    /// refused as `StructType::setBodyOrError` refuses it.
-    pub fn set_struct_body<I, T>(
-        &'ctx self,
-        opaque: StructType<'ctx, Opaque, B, impl Capability>,
-        elements: I,
-        packed: bool,
-    ) -> IrResult<StructType<'ctx, BodySet, B>>
-    where
-        I: IntoIterator<Item = T>,
-        T: IrType<'ctx, B>,
-    {
-        // Boundary: the caller's struct and element types, admitted against
-        // this module before the body is set; the struct is re-minted at this
-        // module's reference, so the body-set handle is `Mutable` whatever
-        // capability the opaque one was given at.
-        let owner = self.id();
-        let opaque = opaque.admitted_at(self.capability_ref())?;
-        // Internal: admitted on the line above.
-        let opaque_id = opaque.slot_trusting_same_module();
-        let elems = struct_element_slots(owner, elements)?;
-        let body = StructBody {
-            elements: elems,
-            packed,
-        };
-        self.core().ctx.set_named_struct_body(opaque_id, body)?;
-        Ok(opaque.retag::<BodySet>())
     }
 
     /// Function type `ret (params...)`.
@@ -7173,44 +7060,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         )
     }
 
-    /// Fixed-arity typed function type: `Ret (Params...)`.
-    pub fn typed_function_type<Ret, Params>(&'ctx self) -> IrResult<FunctionType<'ctx, B>>
-    where
-        Ret: FunctionReturn,
-        Params: FunctionParamList,
-    {
-        self.capability_ref().typed_function_type::<Ret, Params>()
-    }
-
-    /// Fixed-arity typed function type from a Rust function-pointer
-    /// schema (`fn(...) -> Ret`).
-    pub fn typed_function_type_of<Sig>(&'ctx self) -> IrResult<FunctionType<'ctx, B>>
-    where
-        Sig: FunctionSignature,
-    {
-        self.typed_function_type::<Sig::Ret, Sig::Params>()
-    }
-
-    /// Variadic typed function type: `Ret (Params..., ...)`. `Params`
-    /// describes only the fixed-prefix parameters — the trailing `...`
-    /// is not itself a schema-typed parameter.
-    pub fn typed_varargs_function_type<Ret, Params>(&'ctx self) -> IrResult<FunctionType<'ctx, B>>
-    where
-        Ret: FunctionReturn,
-        Params: FunctionParamList,
-    {
-        self.capability_ref()
-            .typed_varargs_function_type::<Ret, Params>()
-    }
-
-    /// Variadic typed function type from a Rust function-pointer schema.
-    pub fn typed_varargs_function_type_of<Sig>(&'ctx self) -> IrResult<FunctionType<'ctx, B>>
-    where
-        Sig: FunctionSignature,
-    {
-        self.typed_varargs_function_type::<Sig::Ret, Sig::Params>()
-    }
-
     /// Target extension type `target("name", type_params..., int_params...)`.
     ///
     /// # Errors
@@ -7265,170 +7114,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.core().global_empty()
     }
 
-    pub fn inline_asm<Asm, Constraints>(
-        &'ctx self,
-        fn_ty: FunctionType<'ctx, B, impl Capability>,
-        asm: Asm,
-        constraints: Constraints,
-        options: InlineAsmOptions,
-    ) -> InlineAsm<'ctx, B>
-    where
-        Asm: Into<String>,
-        Constraints: Into<String>,
-    {
-        let ptr_ty = self
-            .ptr_type(AddressSpace::DEFAULT)
-            .as_type()
-            .slot_trusting_same_module();
-        let data = InlineAsmData {
-            asm_string: asm.into(),
-            constraint_string: constraints.into(),
-            // `inline_asm` is infallible, so a function type of another module
-            // cannot be refused here.
-            // boundary (F1): refused by Task 26
-            fn_ty: fn_ty.as_type().slot_trusting_same_module(),
-            has_side_effects: options.has_side_effects(),
-            is_align_stack: options.is_align_stack(),
-            can_unwind: options.can_unwind(),
-            dialect: options.dialect(),
-        };
-        let id = self.core().ctx.push_value(ValueData {
-            ty: ptr_ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::InlineAsm(data),
-            use_list: core::cell::RefCell::new(UseList::new()),
-        });
-        InlineAsm::from_parts(id, self.capability_ref(), ptr_ty)
-    }
-
     // ---- Metadata ----
     //
-    // The public face of the metadata currency. Every entry point that accepts
-    // a [`MetadataId`] is fallible, because a caller can always hand over an id
-    // minted by a *different* module: that is `IrError::ForeignMetadataId`,
-    // never a silent mis-resolve against this module's arena. The two that
-    // cannot fail — interning a string and reserving a fresh node — say so by
-    // returning the id directly.
-
-    /// Intern a metadata string node, returning its storable
-    /// [`MetadataId`]. Mirrors `MDString::get`.
-    pub fn metadata_string<S>(&'ctx self, s: S) -> MetadataId<B>
-    where
-        S: Into<String>,
-    {
-        self.core().metadata_string(s)
-    }
-
-    /// Create a metadata tuple node. Mirrors `MDTuple::get`.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` if any operand was minted by another
-    /// module.
-    pub fn metadata_tuple<Ops>(&'ctx self, operands: Ops) -> IrResult<MetadataId<B>>
-    where
-        Ops: AsRef<[MetadataId<B>]>,
-    {
-        self.core().metadata_tuple(operands)
-    }
-
-    /// Create a metadata tuple node with explicit distinctness.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` if any operand was minted by another
-    /// module.
-    pub fn metadata_tuple_with_distinct<Ops>(
-        &'ctx self,
-        distinct: bool,
-        operands: Ops,
-    ) -> IrResult<MetadataId<B>>
-    where
-        Ops: AsRef<[MetadataId<B>]>,
-    {
-        self.core().metadata_tuple_with_distinct(distinct, operands)
-    }
-
-    /// Wrap a constant as a typed metadata operand (`i64 1`, `ptr null`, ...).
-    ///
-    /// `Err(IrError::ForeignValueId)` when `c` belongs to another module. Under
-    /// a shared brand ([`DynBrand`], or a re-issued named brand) the handle's
-    /// type says nothing about *which* module minted it, so the node would
-    /// otherwise be interned here pointing at a value slot that means something
-    /// else in this arena.
-    pub fn metadata_constant<C>(&'ctx self, c: C) -> IrResult<MetadataId<B>>
-    where
-        C: IsConstant<'ctx, B>,
-    {
-        let slot = c.as_constant().slot_in(self.core().id())?;
-        let edit = self.core().begin_semantic_edit()?;
-        let node = self.core().metadata_constant_value(slot);
-        edit.complete();
-        Ok(node)
-    }
-
-    /// Create a specialized `DI*` metadata node.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` if any field references a node minted
-    /// by another module.
-    pub fn metadata_specialized(
-        &'ctx self,
-        node: SpecializedMetadataNode<B>,
-    ) -> IrResult<MetadataId<B>> {
-        self.core().metadata_specialized(node)
-    }
-
-    /// Store an already-built metadata node and return its id.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` if the node references a node — or a
-    /// value — minted by another module.
-    pub fn metadata_node(&'ctx self, kind: MetadataKind<B>) -> IrResult<MetadataId<B>> {
-        self.core().metadata_node(kind)
-    }
-
-    /// Wrap a metadata node so it can appear where a [`Value`] is expected.
-    /// Mirrors LLVM's uniqued `MetadataAsValue::get`.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` when `md` was minted by another
-    /// module. `Err(IrError::UnknownMetadataSlot)` is not a caller outcome:
-    /// every id this module mints names a node here, so that error means
-    /// llvmkit's own bookkeeping failed — see [`IrError::blame`].
-    pub fn metadata_as_value(&'ctx self, md: MetadataId<B>) -> IrResult<Value<'ctx, B>> {
-        let slot = self.core().metadata_slot_of(md)?;
-        let ty = self.core().ctx.metadata();
-        if let Some(&id) = self.core().metadata_as_value_cache.borrow().get(&slot) {
-            return Ok(Value::from_parts(id, self.capability_ref(), ty));
-        }
-        let id = self.core().ctx.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::MetadataAsValue(slot),
-            use_list: core::cell::RefCell::new(UseList::new()),
-        });
-        self.core()
-            .metadata_as_value_cache
-            .borrow_mut()
-            .insert(slot, id);
-        Ok(Value::from_parts(id, self.capability_ref(), ty))
-    }
-
-    /// Reserve a fresh metadata node id with placeholder content, to be filled
-    /// via [`metadata_set`](Self::metadata_set). Used by the parser to resolve
-    /// forward references without assuming textual `!N` slots equal arena
-    /// indices.
-    pub fn metadata_reserve(&'ctx self) -> MetadataId<B> {
-        self.core().metadata_reserve()
-    }
-
-    /// Overwrite a reserved metadata node, pairing with `metadata_reserve`.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` when `id` was minted by another
-    /// module. `Err(IrError::UnknownMetadataSlot)` is not a caller outcome:
-    /// every id this module mints names a node here, so that error means
-    /// llvmkit's own bookkeeping failed — see [`IrError::blame`]. It used to
-    /// no-op silently, which the 2.0 contract forbids.
-    pub fn metadata_set(&'ctx self, id: MetadataId<B>, kind: MetadataKind<B>) -> IrResult<()> {
-        self.core().metadata_set(id, kind)
-    }
-
     /// Look up a metadata node by id. `None` when `id` belongs to another
     /// module or names nothing here — never another module's node.
     pub fn metadata_get(&'ctx self, id: MetadataId<B>) -> Option<MetadataKind<B>> {

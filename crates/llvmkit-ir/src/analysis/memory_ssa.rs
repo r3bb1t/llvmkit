@@ -8,20 +8,24 @@ use crate::asm_writer::{
     AssemblyAnnotations, SlotTracker, fmt_annotated_function, fmt_operand_ref,
 };
 use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
+use crate::error::BlockError;
+use crate::instr_types::Opcode;
 use crate::instruction::{
     Classified::Inst,
     InstructionKind::{Load, Store},
 };
 use crate::intrinsics::IntrinsicId;
+use crate::module::AnalysisRevision;
 use crate::pass_manager::analysis_manager::{
     FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisQueries, FunctionAnalysisResult,
     FunctionAnalysisVacancy, PrefetchableAnalysis, PreservedAnalyses,
 };
 use crate::support::atomic_ordering::AtomicOrdering::{NotAtomic, Unordered};
-use crate::value::ValueSlotAccess;
+use crate::r#type::TypeSlotAccess;
+use crate::value::{ValueSlot, ValueSlotAccess};
 use crate::{
-    AAManager, AAResults, BlockId, Branded, Dyn, FunctionView, InstructionView, IrResult,
-    ModRefInfo, ModuleBrand, ReadOnly, ValueCategory, ValueId, VerifiedRead,
+    AAManager, AAResults, BlockId, Branded, Dyn, FunctionId, FunctionView, InstructionView,
+    IrError, IrResult, ModRefInfo, ModuleBrand, ReadOnly, ValueCategory, ValueId, VerifiedRead,
 };
 
 /// A memory version established on entry, by a definition, or at a join.
@@ -131,6 +135,35 @@ impl<'ctx, B: ModuleBrand> FunctionAnalysisResult<'ctx, B> for MemorySsa<B> {
     }
 }
 
+/// A single, non-empty set of load replacements proven by a MemorySSA read.
+/// Apply it with [`FnPatch::eliminate_redundant_loads`](crate::FnPatch::eliminate_redundant_loads).
+#[derive(Branded)]
+#[branded(Debug)]
+pub struct RedundantLoads<B: ModuleBrand> {
+    function: FunctionId<Dyn, B>,
+    revision: AnalysisRevision,
+    replacements: Vec<(ValueSlot, ValueSlot)>,
+}
+
+impl<B: ModuleBrand> RedundantLoads<B> {
+    pub(crate) fn admit(
+        self,
+        function: FunctionView<'_, B>,
+    ) -> IrResult<Vec<(ValueSlot, ValueSlot)>> {
+        let module = function.module();
+        module.resolve(self.function)?;
+        if function.id() != self.function {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        // Every pair is private and was identified by walking live loads
+        // in this exact verified function. Its IR key fences the next write.
+        if !module.matches_analysis_revision(self.revision) {
+            return Err(IrError::StaleAnalysis);
+        }
+        Ok(self.replacements)
+    }
+}
+
 /// A verified function handler's live MemorySSA query.
 pub struct MemorySsaRead<'read, B: ModuleBrand, Scope = ()> {
     pub(crate) graph: &'read MemorySsa<B>,
@@ -201,6 +234,53 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
             numbers: self.graph.versions.iter().copied().zip(1..).collect(),
             optimized_uses,
         })
+    }
+
+    /// Find ordinary loads without attachments, of the same type at the same
+    /// global or allocation address, in one block and with the same clobber.
+    /// Follows the available-load lookup in `EarlyCSE::processNode`.
+    pub fn redundant_loads(&self) -> IrResult<Option<RedundantLoads<B>>> {
+        let function = self.function();
+        let revision = function.module().analysis_revision();
+        let mut replacements = Vec::new();
+        for block in function.basic_blocks() {
+            let mut available = HashMap::new();
+            for instruction in block.instructions() {
+                let Inst(Load(load)) = instruction.classify() else {
+                    continue;
+                };
+                if !instruction.metadata_stored().is_empty() {
+                    continue;
+                }
+                let pointer = load.pointer().as_erased().resolve_global_reference();
+                if pointer.category() != ValueCategory::GlobalVariable
+                    && !InstructionView::try_from(pointer)
+                        .is_ok_and(|definition| definition.opcode() == Opcode::Alloca)
+                {
+                    continue;
+                }
+                let Some(clobber) = self.load_clobber(instruction)? else {
+                    continue;
+                };
+                let key = (pointer.id(), load.loaded_ty().slot_trusting_same_module());
+                let current = instruction.slot_trusting_same_module();
+                // Only retain the first load for a version. A redundant
+                // load cannot itself supply a replacement. No load in this
+                // batch reads through a pointer computed by another load.
+                if let Some(&(previous, version)) = available.get(&key)
+                    && version == clobber
+                {
+                    replacements.push((current, previous));
+                } else {
+                    available.insert(key, (current, clobber));
+                }
+            }
+        }
+        Ok((!replacements.is_empty()).then_some(RedundantLoads {
+            function: function.id(),
+            revision,
+            replacements,
+        }))
     }
 
     /// Find a conservative clobber for an ordinary load. A phi represents an
@@ -682,7 +762,7 @@ fn classify_access<B: ModuleBrand>(
 #[cfg(all(test, feature = "macros"))]
 mod tests {
     use super::*;
-    use crate::{IrBuilder, IrError, Linkage, module_new};
+    use crate::{IrBuilder, Linkage, module_new};
 
     /// llvmkit-specific negative test for
     /// `llvm/lib/Analysis/MemorySSA.cpp::MemorySSA::verifyMemorySSA`.

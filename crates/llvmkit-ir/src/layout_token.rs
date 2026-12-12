@@ -84,6 +84,158 @@ impl<B: ModuleBrand> core::fmt::Debug for LayoutToken<'_, B> {
     }
 }
 
+/// A loan to construct constant users and publish their reverse edges.
+/// A constant returned by this loan lives in the module, independently of
+/// the temporary permission to create it.
+#[derive(crate::Branded)]
+#[branded(Debug)]
+pub struct ConstantWriter<'edit, 'ctx, B: ModuleBrand> {
+    owner: crate::module::ModuleRef<'ctx, B>,
+    _loan: PhantomData<&'edit mut ()>,
+}
+
+impl<'ctx, B: ModuleBrand> ConstantWriter<'_, 'ctx, B> {
+    /// Lend the same writer to one nested construction.
+    #[inline]
+    pub fn reborrow(&mut self) -> ConstantWriter<'_, 'ctx, B> {
+        ConstantWriter {
+            owner: self.owner,
+            _loan: PhantomData,
+        }
+    }
+
+    pub(super) fn module(self) -> IrResult<crate::module::ModuleRef<'ctx, B>> {
+        self.owner.module().require_publishable()?;
+        Ok(self.owner)
+    }
+}
+
+impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
+    /// Borrow the authority to construct constants with operands.
+    pub fn constants(&mut self) -> ConstantWriter<'_, 'ctx, B> {
+        ConstantWriter {
+            owner: self.module.capability_ref(),
+            _loan: PhantomData,
+        }
+    }
+}
+
+/// A function-body editor that can only loan block declarations and emission.
+/// Its matching [`BodyOperands`] permission is needed to restore the layout.
+#[derive(crate::Branded)]
+#[branded(Debug)]
+pub struct FunctionEmission<'ctx, B: ModuleBrand> {
+    layout: LayoutToken<'ctx, B>,
+    function: FunctionValue<'ctx, Dyn, B>,
+}
+
+/// Permission to build operands while the matching [`FunctionEmission`] emits
+/// blocks. No operand method can remove a value or reposition a builder.
+#[derive(crate::Branded)]
+#[branded(Debug)]
+pub struct BodyOperands<'ctx, B: ModuleBrand> {
+    module: &'ctx Module<B, Unverified>,
+}
+
+/// Disjoint construction permissions for one function body.
+#[derive(crate::Branded)]
+#[branded(Debug)]
+pub struct FunctionWriters<'ctx, B: ModuleBrand> {
+    pub body: FunctionEmission<'ctx, B>,
+    pub operands: BodyOperands<'ctx, B>,
+}
+
+impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
+    /// Create a context-owned inline assembly operand. During function
+    /// emission, use the matching [`BodyOperands::inline_asm`] permission.
+    pub fn inline_asm(
+        &mut self,
+        fn_ty: crate::FunctionType<'ctx, B, impl crate::Capability>,
+        asm: impl Into<String>,
+        constraints: impl Into<String>,
+        options: crate::InlineAsmOptions,
+    ) -> IrResult<crate::InlineAsm<'ctx, B>> {
+        BodyOperands {
+            module: self.module,
+        }
+        .inline_asm(fn_ty, asm, constraints, options)
+    }
+
+    /// Split the layout to read a function's operands while building blocks.
+    /// The split consumes the token. Use [`FunctionEmission::finish`] to reunite
+    /// the permissions when no loan on either side remains.
+    pub fn into_function_body(
+        self,
+        function: FunctionValue<'ctx, Dyn, B>,
+    ) -> IrResult<FunctionWriters<'ctx, B>> {
+        let function = function.admitted_at(self.module.capability_ref())?;
+        let operands = BodyOperands {
+            module: self.module,
+        };
+        Ok(FunctionWriters {
+            body: FunctionEmission {
+                layout: self,
+                function,
+            },
+            operands,
+        })
+    }
+}
+
+impl<'ctx, B: ModuleBrand> FunctionEmission<'ctx, B> {
+    /// Lend the block writers for the function admitted by this split.
+    pub fn writers(&mut self) -> BlockWriters<'_, 'ctx, B> {
+        self.layout.writers_for_admitted(self.function)
+    }
+
+    /// Reunite the two permissions, checking their dynamic module identities.
+    pub fn finish(self, operands: BodyOperands<'ctx, B>) -> IrResult<LayoutToken<'ctx, B>> {
+        self.layout.admit(operands.module().core_ref().id())?;
+        Ok(self.layout)
+    }
+}
+
+impl<'ctx, B: ModuleBrand> BodyOperands<'ctx, B> {
+    /// Rewriting a pending operand retires old constants. It needs both
+    /// halves of the body split, so an iterator or folder cannot trigger
+    /// retirement behind a builder or constant writer that admitted them.
+    pub fn resolve_at_end(
+        &mut self,
+        builder: &mut IrBuilder<'_, 'ctx, B, NoFolder, PositionedAtEnd, Dyn>,
+        reference: crate::ForwardRefValue<'ctx, B>,
+        definition: crate::Value<'ctx, B>,
+    ) -> IrResult<()> {
+        let owner = builder.mutable_ref();
+        if self.module.core_ref().id() != owner.id() {
+            return Err(IrError::ForeignLayoutToken);
+        }
+        crate::constants::replace_placeholder_uses_with(owner, reference.as_constant(), definition)
+    }
+
+    /// The same joint permission after publishing a terminator.
+    pub fn resolve_between_blocks(
+        &mut self,
+        emission: &mut BlockEmission<'_, 'ctx, B>,
+        reference: crate::ForwardRefValue<'ctx, B>,
+        definition: crate::Value<'ctx, B>,
+    ) -> IrResult<()> {
+        emission.layout.admit(self.module.core_ref().id())?;
+        reference.replace_all_uses_with(emission.layout, definition)
+    }
+
+    pub(crate) fn module(&self) -> &'ctx Module<B, Unverified> {
+        self.module
+    }
+
+    /// Construct a constant without disturbing the current insertion point.
+    pub fn constants(&mut self) -> ConstantWriter<'_, 'ctx, B> {
+        ConstantWriter {
+            owner: self.module().capability_ref(),
+            _loan: PhantomData,
+        }
+    }
+}
+
 /// Disjoint permissions for a producer that reads forward labels while
 /// emitting a function body. Neither grant can outlive the layout loan.
 pub struct BlockWriters<'edit, 'ctx, B: ModuleBrand> {
@@ -139,17 +291,33 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
         function: FunctionValue<'ctx, Dyn, B>,
     ) -> IrResult<BlockWriters<'_, 'ctx, B>> {
         let function = function.admitted_at(self.module.capability_ref())?;
-        Ok(BlockWriters {
+        Ok(self.writers_for_admitted(function))
+    }
+
+    fn writers_for_admitted(
+        &mut self,
+        function: FunctionValue<'ctx, Dyn, B>,
+    ) -> BlockWriters<'_, 'ctx, B> {
+        BlockWriters {
             declarations: ForwardBlocks {
                 function,
                 _loan: PhantomData,
             },
             emission: BlockEmission { layout: self },
-        })
+        }
     }
 }
 
 impl<'ctx, B: ModuleBrand, R: ReturnMarker> ForwardBlocks<'_, 'ctx, B, R> {
+    /// Declare a function-local sentinel during parsing. Neither this nor
+    /// its resolution can remove or reposition a block or instruction.
+    pub fn forward_ref_value_placeholder(
+        &mut self,
+        ty: crate::Type<'ctx, B>,
+    ) -> IrResult<crate::ForwardRefValue<'ctx, B>> {
+        self.function.module.forward_ref_value_placeholder(ty)
+    }
+
     /// Publish one new label through the admitted function's symbol table.
     pub fn append<Name: Into<String>>(
         &mut self,
@@ -171,6 +339,16 @@ impl<'ctx, B: ModuleBrand, R: ReturnMarker> ForwardBlocks<'_, 'ctx, B, R> {
 }
 
 impl<'ctx, B: ModuleBrand> BlockEmission<'_, 'ctx, B> {
+    /// Reorder the uses of a value between blocks, including the final
+    /// use-list directives parsed after all blocks in the function.
+    pub fn sort_use_list(
+        &mut self,
+        value: crate::Value<'ctx, B>,
+        indexes: &[u32],
+    ) -> Result<(), crate::UseListOrderError> {
+        value.sort_use_list(self.layout, indexes)
+    }
+
     /// Place the definition of a previously referenced label at the end.
     pub fn move_to_end(
         &mut self,

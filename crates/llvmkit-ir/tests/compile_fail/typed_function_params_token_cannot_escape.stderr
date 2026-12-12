@@ -1,37 +1,37 @@
 error: lifetime may not live long enough
-  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:35:22
+  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:36:22
    |
-29 |     fn value_from_argument<'ctx, B, C: Capability>(
+30 |     fn value_from_argument<'ctx, B, C: Capability>(
    |                            ---- lifetime `'ctx` defined here
 ...
-35 |         let _leaked: &'static _ = validated;
+36 |         let _leaked: &'static _ = validated;
    |                      ^^^^^^^^^^ type annotation requires that `'ctx` must outlive `'static`
 
 error: lifetime may not live long enough
-  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:35:22
+  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:36:22
    |
-30 |         validated: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
+31 |         validated: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
    |                    - let's call the lifetime of this reference `'1`
 ...
-35 |         let _leaked: &'static _ = validated;
+36 |         let _leaked: &'static _ = validated;
    |                      ^^^^^^^^^^ type annotation requires that `'1` must outlive `'static`
 
 help: replace `'ctx` with `'static`
 
 error: lifetime may not live long enough
-  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:44:22
+  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:45:22
    |
-38 |     fn value_from_value<'ctx, B, C: Capability>(
+39 |     fn value_from_value<'ctx, B, C: Capability>(
    |                         ---- lifetime `'ctx` defined here
 ...
-44 |         let _leaked: &'static _ = validated;
+45 |         let _leaked: &'static _ = validated;
    |                      ^^^^^^^^^^ type annotation requires that `'ctx` must outlive `'static`
 
 error: lifetime may not live long enough
-  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:44:22
+  --> tests/compile_fail/typed_function_params_token_cannot_escape.rs:45:22
    |
-39 |         validated: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
+40 |         validated: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
    |                    - let's call the lifetime of this reference `'1`
 ...
-44 |         let _leaked: &'static _ = validated;
+45 |         let _leaked: &'static _ = validated;
    |                      ^^^^^^^^^^ type annotation requires that `'1` must outlive `'static`

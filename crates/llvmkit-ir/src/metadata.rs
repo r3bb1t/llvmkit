@@ -94,9 +94,9 @@ impl ModuleBrand for StoredBrand {}
 /// `B`, exactly like [`ValueId`] and the borrowing handles, so two distinct
 /// named brands are two distinct id types.
 ///
-/// Mint one with [`Module::metadata_string`](crate::Module::metadata_string),
-/// [`metadata_tuple`](crate::Module::metadata_tuple),
-/// [`metadata_node`](crate::Module::metadata_node), and their siblings; read
+/// Mint one with [`LayoutToken::metadata_string`](crate::LayoutToken::metadata_string),
+/// [`metadata_tuple`](crate::LayoutToken::metadata_tuple),
+/// [`metadata_node`](crate::LayoutToken::metadata_node), and their siblings; read
 /// the node back with
 /// [`Module::metadata_get`](crate::Module::metadata_get).
 pub struct MetadataId<B: ModuleBrand> {
@@ -3090,8 +3090,8 @@ impl MetadataKind<StoredBrand> {
 
 impl<B: ModuleBrand> MetadataKind<B> {
     /// Crate-internal: admit the node's references against `module` and hand back the storage form. The choke point for
-    /// [`Module::metadata_node`](crate::Module::metadata_node) and
-    /// [`Module::metadata_set`](crate::Module::metadata_set).
+    /// [`LayoutToken::metadata_node`](crate::LayoutToken::metadata_node) and
+    /// [`LayoutToken::metadata_set`](crate::LayoutToken::metadata_set).
     pub(crate) fn into_stored(
         self,
         module: ModuleRef<'_, B, crate::ReadOnly>,
@@ -3275,74 +3275,23 @@ impl MetadataStore {
         Ok(dependencies)
     }
 
-    /// Intern a string node. Returns an existing slot if an identical string
-    /// was already inserted (mirrors `MDString::get`).
-    pub(crate) fn intern_string<S>(&mut self, s: S) -> MetadataSlot
-    where
-        S: Into<String>,
-    {
-        let s = s.into();
-        for (i, node) in self.nodes.iter().enumerate() {
-            if let MetadataKind::String(existing) = node
-                && *existing == s
-            {
-                return MetadataSlot(i);
-            }
-        }
-        let id = MetadataSlot(self.nodes.len());
-        self.nodes.push(MetadataKind::String(s));
-        id
+    /// MDString::get reuses an existing definition without publication.
+    pub(crate) fn string_slot(&self, text: &str) -> Option<MetadataSlot> {
+        self.nodes
+            .iter()
+            .position(|node| matches!(node, MetadataKind::String(existing) if existing == text))
+            .map(MetadataSlot)
     }
 
-    /// Create a tuple node with explicit distinctness.
-    pub(crate) fn push_tuple(
+    /// Append an admitted definition. Keep the stored value available for
+    /// registering each of its uses, including repeated DIArgList entries.
+    pub(crate) fn push(
         &mut self,
-        distinct: bool,
-        operands: Vec<MetadataId<StoredBrand>>,
-    ) -> MetadataSlot {
-        let id = MetadataSlot(self.nodes.len());
-        self.nodes.push(MetadataKind::Tuple { distinct, operands });
-        id
-    }
-
-    /// Store a typed constant metadata operand.
-    pub(crate) fn push_constant(&mut self, value: ValueId<StoredBrand>) -> MetadataSlot {
-        let id = MetadataSlot(self.nodes.len());
-        self.nodes.push(MetadataKind::Constant(value));
-        id
-    }
-
-    /// Create a specialized `DI*` metadata node.
-    pub(crate) fn push_specialized(
-        &mut self,
-        node: SpecializedMetadataNode<StoredBrand>,
-    ) -> MetadataSlot {
-        let id = MetadataSlot(self.nodes.len());
-        self.nodes.push(MetadataKind::Specialized(node));
-        id
-    }
-
-    /// Intern a `!DIArgList`.
-    ///
-    /// `DIArgList::get` uniques, but its operands may be function-local values,
-    /// so two lists that look alike across functions are not the same node.
-    /// This keeps them distinct by construction — the same choice
-    /// [`push_specialized`](Self::push_specialized) makes, and for the same
-    /// reason.
-    pub(crate) fn push_arg_list(&mut self, arguments: Vec<ValueId<StoredBrand>>) -> MetadataSlot {
-        let id = MetadataSlot(self.nodes.len());
-        self.nodes.push(MetadataKind::ArgList { arguments });
-        id
-    }
-
-    /// Reserve a fresh node slot with placeholder content.
-    pub(crate) fn reserve(&mut self) -> MetadataSlot {
-        let id = MetadataSlot(self.nodes.len());
-        self.nodes.push(MetadataKind::Tuple {
-            distinct: false,
-            operands: Vec::new(),
-        });
-        id
+        kind: MetadataKind<StoredBrand>,
+    ) -> (MetadataSlot, &MetadataKind<StoredBrand>) {
+        let slot = MetadataSlot(self.nodes.len());
+        self.nodes.push(kind);
+        (slot, &self.nodes[slot.0])
     }
 
     /// Overwrite the node at `id` with `kind`. No-op if `id` is out of range —

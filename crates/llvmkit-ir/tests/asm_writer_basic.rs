@@ -56,8 +56,9 @@ fn module_prints_blank_line_between_type_identities_and_first_function() -> Resu
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let point_ty = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(point_ty, [i32_ty.as_type(), i32_ty.as_type()], false)?;
+    let point_ty = key.types().get_or_insert_named_struct("Point")?;
+    key.types()
+        .set_struct_body_dyn(point_ty, [i32_ty.as_type(), i32_ty.as_type()], false)?;
 
     let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
     let f = key
@@ -477,7 +478,7 @@ fn assembly_observation_refuses_reentrant_writes_to_its_owner() -> Result<(), Ir
     let mut layout = module.layout_token();
     let ir = layout.module();
     layout.set_data_layout(DataLayout::parse("e-p:32:32").unwrap())?;
-    let operand = ir.metadata_tuple([])?;
+    let operand = layout.metadata_tuple([])?;
     let named = layout.get_or_insert_named_metadata("probe")?;
     layout.named_metadata_add_operand(named, operand)?;
     let expected = ir.to_string();
@@ -499,9 +500,10 @@ fn assembly_observation_refuses_reentrant_writes_to_its_owner() -> Result<(), Ir
             layout.named_metadata_add_operand(named, operand),
             Err(IrError::MutationWhilePrinting)
         );
-        // Primitive string interning currently does not require the writer.
-        // Its store must be unborrowed when the sink receives this fragment.
-        let _ = ir.metadata_string("from sink");
+        assert_eq!(
+            layout.metadata_string("from sink"),
+            Err(IrError::MutationWhilePrinting)
+        );
         Ok(())
     })
     .unwrap();
@@ -547,5 +549,239 @@ fn assembly_observation_ends_after_sink_error_or_unwind() -> Result<(), IrError>
     assert!(result.is_err());
     layout.set_target_triple("after-unwind")?;
     assert_eq!(ir.target_triple().as_deref(), Some("after-unwind"));
+    Ok(())
+}
+
+/// llvmkit-specific. AssemblyWriter::printTypeIdentities and
+/// writeAsOperandInternal in llvm/lib/IR/AsmWriter.cpp print identified
+/// bodies and inline metadata. LLVM has no reentrant Rust output sink.
+#[test]
+fn assembly_observation_protects_identified_bodies_and_metadata_operands() -> Result<(), IrError> {
+    use llvmkit_ir::{MetadataKind, Module};
+
+    let mut module = Module::dynamic("sink");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let structure = layout.types().get_or_insert_named_struct("Record")?;
+    let expected = ir.to_string();
+    let text = print_with_callback(ir, "opaque", || {
+        assert_eq!(
+            layout
+                .types()
+                .set_struct_body_dyn(structure, [ir.i32_type()], false),
+            Err(IrError::MutationWhilePrinting)
+        );
+        assert_eq!(
+            layout.types().set_struct_name(structure, "Other"),
+            Err(IrError::MutationWhilePrinting)
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(text, expected);
+    assert_eq!(structure.name(), Some("Record"));
+    layout
+        .types()
+        .set_struct_body_dyn(structure, [ir.i32_type()], false)?;
+
+    let node = layout.metadata_string("probe")?;
+    let value = layout.metadata_as_value(node)?;
+    let expected = value.to_string();
+    let text = print_with_callback(&value, "probe", || {
+        // A lookup, even through the interner, is still a read.
+        assert_eq!(layout.metadata_string("probe"), Ok(node));
+        assert_eq!(ir.resolve(value.id()).unwrap().id(), value.id());
+        assert_eq!(
+            layout.metadata_set(node, MetadataKind::String("new".into())),
+            Err(IrError::MutationWhilePrinting)
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(text, expected);
+    layout.metadata_set(node, MetadataKind::String("new".into()))?;
+    assert_ne!(value.to_string(), expected);
+    Ok(())
+}
+
+/// llvmkit-specific. ConstantFolder::FoldInsertValue (llvm/include/llvm/IR/ConstantFolder.h)
+/// can create a constant user with no emitted instruction. The assembly sink
+/// must neither add a reverse edge nor change the order of existing ones.
+#[test]
+fn assembly_observation_protects_constant_users_and_use_order() -> Result<(), IrError> {
+    use llvmkit_ir::{
+        ConstantFolder, IrBuilderFolder, Module, PublicationError, UseListEditError,
+        UseListOrderError,
+    };
+
+    let mut module = Module::dynamic("sink");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let array = ir.array_type_n::<i32, 2>();
+    let original = array.const_array(layout.constants(), [1_i32, 2_i32])?;
+    array.const_array(layout.constants(), [1_i32, 5_i32])?;
+    let operand = ir.i32_type().const_int(1_i32).as_erased();
+    let inserted = ir.i32_type().const_int(3_i32).as_erased();
+    assert_eq!(operand.num_uses(), 2);
+    assert_eq!(inserted.num_uses(), 0);
+
+    let constant = original.as_constant();
+    let expected = constant.to_string();
+    let text = print_with_callback(&constant, "[2 x i32]", || {
+        let refusal = UseListEditError::Publication(PublicationError::PrintingAssembly);
+        assert_eq!(
+            operand.sort_use_list_by(&mut layout, |_, _| panic!("should refuse before sorting")),
+            Err(refusal)
+        );
+        assert_eq!(
+            operand.sort_use_list(&mut layout, &[1, 0]),
+            Err(UseListOrderError::Edit(refusal))
+        );
+        assert!(matches!(
+            array.const_array(layout.constants(), [3_i32, 4_i32]),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            ConstantFolder.fold_insert_value_dyn(
+                layout.fold_writer(),
+                original.as_erased(),
+                inserted,
+                &[0]
+            ),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(text, expected);
+    assert_eq!(inserted.num_uses(), 0);
+    operand.sort_use_list(&mut layout, &[1, 0]).unwrap();
+    assert!(
+        ConstantFolder
+            .fold_insert_value_dyn(layout.fold_writer(), original.as_erased(), inserted, &[0])?
+            .is_some()
+    );
+    assert_eq!(inserted.num_uses(), 1);
+    Ok(())
+}
+
+/// llvmkit-specific. ConstantFoldInstruction and ConstantFoldInstOperands
+/// (llvm/include/llvm/Analysis/ConstantFolding.h) can materialize an insertvalue
+/// as a new constant user. A Rust output sink has no authority to do this.
+#[test]
+fn assembly_observation_guards_instruction_folders() -> Result<(), IrError> {
+    use llvmkit_ir::analysis::constant_folding;
+    use llvmkit_ir::{
+        FoldNonDeterminism, InstructionView, Module, NoFolder,
+        constant_fold_insert_value_instruction, constant_fold_instruction,
+    };
+
+    let mut module = Module::dynamic("sink");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = layout.globals().add_function_dyn(
+        "f",
+        ir.function_type_no_parameters(ir.void_type())?,
+        Linkage::External,
+    )?;
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
+    let array = ir
+        .array_type_n::<i32, 2>()
+        .const_array(layout.constants(), [1_i32, 2_i32])?
+        .as_constant();
+    let element = ir.i32_type().const_int(3_i32).as_constant();
+    let builder = IrBuilder::with_folder(&mut layout, NoFolder).try_position_at_end(entry)?;
+    let insert = builder.insert_value(array, element, [0], "inserted")?;
+    builder.ret_void()?;
+    let instruction = InstructionView::try_from(ir.resolve(insert)?)?;
+    assert_eq!(element.as_erased().num_uses(), 1);
+    let expected = instruction.to_string();
+    let text = print_with_callback(&instruction, "insertvalue", || {
+        assert!(matches!(
+            constant_fold_insert_value_instruction(&mut layout, array, element, &[0]),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            constant_fold_instruction(&mut layout, &instruction),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            constant_folding::constant_fold_instruction(
+                &mut layout,
+                &instruction,
+                &ir.data_layout(),
+                None
+            ),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            constant_folding::constant_fold_inst_operands(
+                &mut layout,
+                &instruction,
+                &[array, element],
+                &ir.data_layout(),
+                None,
+                FoldNonDeterminism::Allow
+            ),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(text, expected);
+    assert_eq!(element.as_erased().num_uses(), 1);
+    assert!(constant_fold_instruction(&mut layout, &instruction)?.is_some());
+    assert_eq!(element.as_erased().num_uses(), 2);
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM ConstantExpr::getGetElementPtr and getSub
+/// (llvm/lib/IR/Constants.cpp) can register new uses of a global. A
+/// reentrant assembly sink must leave the observed use order intact.
+#[test]
+fn assembly_observation_guards_global_constant_users() -> Result<(), IrError> {
+    use llvmkit_ir::{AddressSpace, Module};
+
+    let mut module = Module::dynamic("sink");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let first = layout.globals().add_global("first", 1_i32)?;
+    let second = layout.globals().add_global("second", 2_i32)?;
+    let function = layout.globals().add_function_dyn(
+        "f",
+        ir.function_type_no_parameters(ir.void_type())?,
+        Linkage::External,
+    )?;
+    let global = ir.resolve(first)?;
+    let expected = global.to_string();
+    let text = print_with_callback(&global, "first", || {
+        assert!(matches!(
+            layout.globals().ptr_offset(first, 1),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            layout.globals().try_delta_from(first, second),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            layout.globals().try_delta_from_plus(first, second, 1),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        assert!(matches!(
+            layout
+                .globals()
+                .as_aggregate_ptr(function, AddressSpace::DEFAULT),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(text, expected);
+    assert!(!global.as_erased().has_uses());
+    assert!(!ir.resolve(function)?.as_erased().has_uses());
+    layout.globals().ptr_offset(first, 1)?;
+    assert!(global.as_erased().has_one_use());
     Ok(())
 }

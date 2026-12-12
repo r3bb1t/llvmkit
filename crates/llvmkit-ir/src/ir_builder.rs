@@ -81,14 +81,15 @@ use super::inline_asm::InlineAsm;
 use super::instr_types::FnegInstData;
 use super::instr_types::{
     AddFlags, AllocaFlags, AllocaInstData, AshrFlags, AtomicCmpXchgConfig, AtomicCmpXchgInstData,
-    AtomicRmwConfig, AtomicRmwInstData, BranchInstData, BranchKind, CallBrInstData, CallInstData,
-    CastOperation, CatchPadInstData, CatchReturnInstData, CatchSwitchInstData, CleanupPadInstData,
+    AtomicRmwConfig, AtomicRmwInstData, BranchInstData, BranchKind, CastOperation,
+    CatchPadInstData, CatchReturnInstData, CatchSwitchInstData, CleanupPadInstData,
     CleanupReturnInstData, CmpInstData, ExtractElementInstData, ExtractValueInstData, FcmpInstData,
     FenceInstData, FreezeInstData, GepInstData, IcmpFlags, IndirectBrInstData,
-    InsertElementInstData, InsertValueInstData, IntBinOpFlags, InvokeInstData, LandingPadInstData,
-    LshrFlags, MulFlags, OrFlags, PhiData, ResumeInstData, SdivFlags, SelectInstData, ShlFlags,
-    ShuffleVectorInstData, SubFlags, SwitchInstData, TailCallKind, TruncFlags, UdivFlags,
-    UiToFpFlags, UnreachableInstData, VaArgInstData, WriteBinopFlags, ZextFlags,
+    InsertElementInstData, InsertValueInstData, IntBinOpFlags, IntoInstructionKind,
+    LandingPadInstData, LshrFlags, MulFlags, OrFlags, PhiData, PreparedCall, ResumeInstData,
+    SdivFlags, SelectInstData, ShlFlags, ShuffleVectorInstData, SubFlags, SwitchInstData,
+    TailCallKind, TruncFlags, UdivFlags, UiToFpFlags, UnreachableInstData, VaArgInstData,
+    WriteBinopFlags, ZextFlags,
 };
 use super::instr_types::{
     BinaryOpData, BinaryOpcode, CallAttributeData, CallSiteParts, CastOpData, CastOpcode,
@@ -661,12 +662,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> CallSiteConfig<'ctx, B> {
     /// calls it before the call site is created, so a refused input leaves the
     /// module unchanged: the bundles are admitted before the attribute list is
     /// interned.
-    pub(super) fn into_parts(self, module: &ModuleCore) -> IrResult<(String, CallSiteParts<'_>)> {
+    pub(super) fn into_parts(self, module: &ModuleCore) -> IrResult<(String, CallSiteParts)> {
         self.attrs.require_owner(module.id())?;
         let operand_bundles = store_operand_bundles(self.operand_bundles, module.id())?;
         Ok((
             self.name,
-            CallSiteParts::new(module, self.calling_conv, self.attrs, operand_bundles),
+            CallSiteParts::new(self.calling_conv, self.attrs, operand_bundles),
         ))
     }
 }
@@ -1019,9 +1020,7 @@ impl crate::module::PendingSemanticEdit<'_> {
             crate::publication_cell::PublicationCell::new(incoming),
             predecessor,
         ));
-        self.core()
-            .context()
-            .add_use(incoming, ValueUse::Instruction(result));
+        self.add_use(incoming, ValueUse::Instruction(result));
     }
 }
 
@@ -1270,8 +1269,8 @@ where
     ///
     /// Errors with [`IrError::ForeignValueId`] if `anchor` belongs to another
     /// module, and with [`IrError::InstructionHasNoParent`] if the anchor was
-    /// detached after the witness was made — the one case the witness cannot
-    /// rule out.
+    /// detached after the witness was made. Moving the anchor to a different
+    /// block yields [`crate::BlockError::AnchorNotInBlock`].
     ///
     /// The witness may be of any capability — naming an anchor is not
     /// mutating it; the builder's own module carries the authority.
@@ -1282,16 +1281,7 @@ where
     where
         S: Repositionable,
     {
-        let anchor = anchor.instruction();
-        // Boundary: the caller's anchor, admitted before its block is read.
-        let anchor_id = anchor.slot_in(self.module.id())?;
-        // `IRBuilderBase::SetInsertPoint(Instruction *I)` reads `I->getParent()`
-        // and inserts there. The current block is read rather than the
-        // witness's, so a detach between the mint and this call is refused
-        // instead of inserting into a block the anchor has left (D10).
-        let parent_block_id = anchor
-            .parent_slot()
-            .ok_or(IrError::InstructionHasNoParent)?;
+        let (anchor_id, parent_block_id) = anchor.admit(self.mutable_ref())?;
         let label_ty = self
             .module
             .label_type::<B>()
@@ -1828,7 +1818,9 @@ where
         // block (the erased sibling admits its `&[Type]` up front for the
         // same reason).
         plan_signature_mint::<(), Params, B>(self.mutable_ref())?;
-        let param_types = Params::ir_types(self.mutable_ref())?;
+        let param_types = Params::ir_types(&mut crate::SignatureTypes {
+            owner: self.mutable_ref(),
+        })?;
         let (bb, phi_values) = self.append_block_with_params(function, &param_types, name)?;
         // One head-phi per `ir_types` entry was built in order, so the
         // per-position `values_from_phi_values` wraps cannot mistype; the
@@ -2967,8 +2959,7 @@ where
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(folded.id());
         }
-        let payload = CastOpData::new(opcode, src.slot_trusting_same_module());
-        operation.write_flags(&payload);
+        let payload = operation.payload(src.slot_trusting_same_module());
         let inst = self.publish_instruction(dst_slot, InstructionKindData::Cast(payload), name)?;
         Ok(inst.to_erased().id())
     }
@@ -3135,12 +3126,12 @@ where
             return Ok(self.checked_folded_value(folded, result_ty)?.id());
         }
         // Internal: the condition and both arms were admitted by their lifts.
-        let payload = SelectInstData::new(
+        let mut payload = SelectInstData::new(
             cond.slot_trusting_same_module(),
             true_v.slot_trusting_same_module(),
             false_v.slot_trusting_same_module(),
         );
-        payload.fmf.set(fmf);
+        payload.fmf = fmf;
         let inst =
             self.publish_instruction(result_ty, InstructionKindData::Select(payload), name)?;
         Ok(inst.to_erased().id())
@@ -4576,8 +4567,7 @@ where
             .reminted_trusting_same_module(self.mutable_ref());
         if self
             .mutable_ref()
-            .value_data(aggregate.slot_trusting_same_module())
-            .is_retired()
+            .retired(aggregate.slot_trusting_same_module())
         {
             return Err(crate::FieldEmissionError::ErasedOperand);
         }
@@ -4686,12 +4676,8 @@ where
         // builder's module, so it is re-minted here with no module check.
         let aggregate = aggregate.as_erased().reminted_trusting_same_module(module);
         let value = value.lower(module).value();
-        if module
-            .value_data(aggregate.slot_trusting_same_module())
-            .is_retired()
-            || module
-                .value_data(value.slot_trusting_same_module())
-                .is_retired()
+        if module.retired(aggregate.slot_trusting_same_module())
+            || module.retired(value.slot_trusting_same_module())
         {
             return Err(crate::FieldEmissionError::ErasedOperand);
         }
@@ -5416,9 +5402,7 @@ where
         if let Some(folded) = self.fold_cast_to_int(CastOpcode::Trunc, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
-        let payload = CastOpData::new(CastOpcode::Trunc, value.slot_trusting_same_module());
-        payload.nuw.set(flags.nuw);
-        payload.nsw.set(flags.nsw);
+        let payload = CastOperation::Trunc(flags).payload(value.slot_trusting_same_module());
         Ok(self
             .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
@@ -5479,8 +5463,7 @@ where
         if let Some(folded) = self.fold_cast_to_int(CastOpcode::Zext, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
-        let payload = CastOpData::new(CastOpcode::Zext, value.slot_trusting_same_module());
-        payload.nneg.set(flags.nneg);
+        let payload = CastOperation::Zext(flags).payload(value.slot_trusting_same_module());
         Ok(self
             .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
@@ -5589,9 +5572,7 @@ where
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded).id());
         }
-        let payload = CastOpData::new(CastOpcode::Trunc, value.slot_trusting_same_module());
-        payload.nuw.set(flags.nuw);
-        payload.nsw.set(flags.nsw);
+        let payload = CastOperation::Trunc(flags).payload(value.slot_trusting_same_module());
         Ok(self
             .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
@@ -5648,8 +5629,7 @@ where
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded).id());
         }
-        let payload = CastOpData::new(CastOpcode::Zext, src.slot_trusting_same_module());
-        payload.nneg.set(flags.nneg);
+        let payload = CastOperation::Zext(flags).payload(src.slot_trusting_same_module());
         Ok(self
             .append_int_at(dst, InstructionKindData::Cast(payload), name)?
             .id())
@@ -6614,18 +6594,14 @@ where
         let arg_ids = args
             .lower(self.mutable_ref(), CrateOnly(()))?
             .for_call(self.module, || f.signature())?;
-        let payload = CallInstData::plain_typed(
+        let payload = PreparedCall::plain_typed(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids,
-            self.module,
             f.calling_conv(),
         );
-        let inst = self.publish_instruction(
-            f.return_type().slot_trusting_same_module(),
-            InstructionKindData::Call(payload),
-            name,
-        )?;
+        let inst =
+            self.publish_instruction(f.return_type().slot_trusting_same_module(), payload, name)?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6658,7 +6634,7 @@ where
             .lower(self.mutable_ref(), CrateOnly(()))?
             .for_call(self.module, || f.signature())?;
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids.into_slots(),
@@ -6666,11 +6642,8 @@ where
             FastMathFlags::empty(),
             parts,
         )?;
-        let inst = self.publish_instruction(
-            f.return_type().slot_trusting_same_module(),
-            InstructionKindData::Call(payload),
-            name,
-        )?;
+        let inst =
+            self.publish_instruction(f.return_type().slot_trusting_same_module(), payload, name)?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6740,19 +6713,16 @@ where
                     .slot_trusting_same_module(),
             );
         }
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids,
             TailCallKind::None,
             FastMathFlags::empty(),
-            CallSiteParts::plain(self.module, f.calling_conv()),
+            CallSiteParts::plain(f.calling_conv()),
         )?;
-        let inst = self.publish_instruction(
-            f.return_type().slot_trusting_same_module(),
-            InstructionKindData::Call(payload),
-            name,
-        )?;
+        let inst =
+            self.publish_instruction(f.return_type().slot_trusting_same_module(), payload, name)?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6921,7 +6891,7 @@ where
             .collect();
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let constant = crate::ArrayType::of(i8_ty, len)
-            .const_array(bytes)?
+            .fold_array(bytes)?
             .as_constant();
         // `i8` is sized by construction: its preferred alignment, through the
         // witness every default alignment takes.
@@ -7109,7 +7079,7 @@ where
         // `setFastMathFlags` / `setAttributes`: llvmkit's payload constructor
         // takes all five at once, so the five upstream statements land as one.
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             callee,
             fn_ty.slot_trusting_same_module(),
             arg_ids.into_boxed_slice(),
@@ -7117,7 +7087,7 @@ where
             fmf,
             parts,
         )?;
-        let inst = self.publish_instruction(return_ty, InstructionKindData::Call(payload), name)?;
+        let inst = self.publish_instruction(return_ty, payload, name)?;
         Ok(CallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -7147,8 +7117,9 @@ where
         plan_signature_mint::<Sig::Ret, Sig::Params, B>(module)?;
         // Lowered before the mint: a refused argument mints no part of `Sig`.
         let args = args.lower(module, CrateOnly(()))?;
-        let ret = <Sig::Ret as FunctionReturn>::ir_type(module)?;
-        let params = <Sig::Params as FunctionParamList>::ir_types(module)?;
+        let mut types = crate::SignatureTypes { owner: module };
+        let ret = <Sig::Ret as FunctionReturn>::ir_type(&mut types)?;
+        let params = <Sig::Params as FunctionParamList>::ir_types(&mut types)?;
         let fn_ty = self.schema_view().function_type(ret, params)?;
         let arg_ids = args.for_call(self.module, || fn_ty)?;
         crate::function_signature::check_schema::<Sig::Ret, Sig::Params, _>(fn_ty)?;
@@ -7156,16 +7127,15 @@ where
             fn_ty.return_type(),
         )?;
         let callee_v = IsValue::as_erased(callee);
-        let payload = CallInstData::plain_typed(
+        let payload = PreparedCall::plain_typed(
             callee_v.slot_trusting_same_module(),
             fn_ty.slot_trusting_same_module(),
             arg_ids,
-            self.module,
             crate::CallingConv::C,
         );
         let inst = self.publish_instruction(
             fn_ty.return_type().slot_trusting_same_module(),
-            InstructionKindData::Call(payload),
+            payload,
             name,
         )?;
         Ok(TypedCallInstId::from_raw(
@@ -7719,8 +7689,7 @@ where
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(FloatValue::<FloatDyn, B>::from_value_unchecked(folded).id());
         }
-        let payload = CastOpData::new(CastOpcode::FpTrunc, v.slot_trusting_same_module());
-        payload.fmf.set(fmf);
+        let payload = CastOperation::FpTrunc(fmf).payload(v.slot_trusting_same_module());
         Ok(self
             .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
@@ -7776,8 +7745,7 @@ where
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(FloatValue::<FloatDyn, B>::from_value_unchecked(folded).id());
         }
-        let payload = CastOpData::new(CastOpcode::FpExt, v.slot_trusting_same_module());
-        payload.fmf.set(fmf);
+        let payload = CastOperation::FpExt(fmf).payload(v.slot_trusting_same_module());
         Ok(self
             .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
@@ -7908,8 +7876,7 @@ where
         if let Some(folded) = self.fold_cast_to_fp(CastOpcode::UiToFp, v, dst_ty)? {
             return self.accept_folded_cast_fp(folded, dst_ty).map(|v| v.id());
         }
-        let payload = CastOpData::new(CastOpcode::UiToFp, v.slot_trusting_same_module());
-        payload.nneg.set(flags.nneg);
+        let payload = CastOperation::UiToFp(flags).payload(v.slot_trusting_same_module());
         Ok(self
             .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
@@ -7959,8 +7926,7 @@ where
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(FloatValue::<FloatDyn, B>::from_value_unchecked(folded).id());
         }
-        let payload = CastOpData::new(CastOpcode::UiToFp, src.slot_trusting_same_module());
-        payload.nneg.set(flags.nneg);
+        let payload = CastOperation::UiToFp(flags).payload(src.slot_trusting_same_module());
         Ok(self
             .append_fp_at(dst, InstructionKindData::Cast(payload), name)?
             .id())
@@ -10060,13 +10026,12 @@ where
     fn publish_invoke_edges(
         &self,
         result_type: TypeSlot,
-        payload: InvokeInstData,
+        payload: PreparedCall,
         name: &str,
         edges: [InvokeEdge<'ctx, '_, R, B>; 2],
     ) -> IrResult<Instruction<'ctx, Attached, B>> {
-        let kind = InstructionKindData::Invoke(payload);
         if edges.iter().all(|(_, arguments)| arguments.is_none()) {
-            return self.publish_instruction(result_type, kind, name);
+            return self.publish_instruction(result_type, payload, name);
         }
         for (_, arguments) in &edges {
             for argument in arguments.unwrap_or_default() {
@@ -10085,7 +10050,7 @@ where
         };
         let edges = self.admit_edge_pair(edges)?;
         let edit = self.begin_seeded_terminator(edges.into_iter().flatten())?;
-        let instruction = self.link_instruction(&edit, result_type, kind, None);
+        let instruction = self.link_instruction(&edit, result_type, payload.into_kind(&edit), None);
         if let Some(name) = name {
             name.publish(&edit, instruction.slot_trusting_same_module());
         }
@@ -10118,7 +10083,7 @@ where
             .lower(self.mutable_ref(), CrateOnly(()))?
             .for_call(self.module, || f.signature())?;
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = InvokeInstData::new(
+        let payload = PreparedCall::invoke(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids.into_slots(),
@@ -10298,7 +10263,7 @@ where
             })
             .collect::<IrResult<_>>()?;
         self.validate_call_site_args(fn_ty, &arg_ids)?;
-        let payload = InvokeInstData::new(
+        let payload = PreparedCall::invoke(
             callee_v.slot_trusting_same_module(),
             fn_ty.slot_trusting_same_module(),
             arg_ids,
@@ -10370,7 +10335,7 @@ where
         let normal_dest = self.plain_edge_target(normal_dest)?;
         let unwind_dest = self.plain_edge_target(unwind_dest)?;
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = InvokeInstData::new(
+        let payload = PreparedCall::invoke(
             callee,
             fn_ty.slot_trusting_same_module(),
             arg_ids,
@@ -10378,7 +10343,7 @@ where
             unwind_dest.slot_trusting_same_module(),
             parts,
         )?;
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
+        let inst = self.publish_instruction(ret_ty, payload, name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10461,7 +10426,7 @@ where
         let normal_dest = self.plain_edge_target(normal_dest)?;
         let unwind_dest = self.plain_edge_target(unwind_dest)?;
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = InvokeInstData::new(
+        let payload = PreparedCall::invoke(
             callee,
             fn_ty.slot_trusting_same_module(),
             arg_ids,
@@ -10469,7 +10434,7 @@ where
             unwind_dest.slot_trusting_same_module(),
             parts,
         )?;
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
+        let inst = self.publish_instruction(ret_ty, payload, name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10559,7 +10524,7 @@ where
                     .map(|l| l.slot_trusting_same_module())
             })
             .collect::<IrResult<_>>()?;
-        let payload = CallBrInstData::new(
+        let payload = PreparedCall::call_br(
             callee_v.slot_trusting_same_module(),
             fn_ty.slot_trusting_same_module(),
             arg_ids,
@@ -10567,7 +10532,7 @@ where
             indirect_ids,
             parts,
         )?;
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
+        let inst = self.publish_instruction(ret_ty, payload, name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10640,7 +10605,7 @@ where
             })
             .collect::<IrResult<_>>()?;
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = CallBrInstData::new(
+        let payload = PreparedCall::call_br(
             callee,
             fn_ty.slot_trusting_same_module(),
             arg_ids,
@@ -10648,7 +10613,7 @@ where
             indirect_ids,
             parts,
         )?;
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
+        let inst = self.publish_instruction(ret_ty, payload, name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10737,7 +10702,7 @@ where
             })
             .collect::<IrResult<_>>()?;
         let (name, parts) = config.into_parts(self.module)?;
-        let payload = CallBrInstData::new(
+        let payload = PreparedCall::call_br(
             callee,
             fn_ty.slot_trusting_same_module(),
             arg_ids,
@@ -10745,7 +10710,7 @@ where
             indirect_ids,
             parts,
         )?;
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
+        let inst = self.publish_instruction(ret_ty, payload, name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -11149,7 +11114,7 @@ where
     fn publish_instruction<N: AsRef<str>>(
         &self,
         ty: TypeSlot,
-        kind: InstructionKindData,
+        kind: impl IntoInstructionKind,
         name: N,
     ) -> IrResult<Instruction<'ctx, Attached, B>> {
         let name = name.as_ref();
@@ -11205,7 +11170,7 @@ where
     fn append_checked_value(
         &self,
         ty: TypeSlot,
-        kind: InstructionKindData,
+        kind: impl IntoInstructionKind,
         requested: &str,
     ) -> IrResult<Instruction<'ctx, Attached, B>> {
         if S::CHECK_AVAILABILITY {
@@ -11218,14 +11183,14 @@ where
     fn append_admitted_value(
         &self,
         ty: TypeSlot,
-        kind: InstructionKindData,
+        kind: impl IntoInstructionKind,
         requested: &str,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::NamedPublicationError> {
         let insert = |name| -> Result<_, crate::NamedPublicationError> {
             let edit = self
                 .module
                 .begin_publication(S::writer_revision(&self.publication))?;
-            let instruction = self.link_instruction(&edit, ty, kind, name);
+            let instruction = self.link_instruction(&edit, ty, kind.into_kind(&edit), name);
             Ok((instruction.slot_trusting_same_module(), (instruction, edit)))
         };
         let (instruction, edit) = if !requested.is_empty()
@@ -12099,23 +12064,18 @@ where
         self.validate_intrinsic_descriptor_args()?;
         self.parent
             .validate_call_site_args(self.fn_ty, &self.args)?;
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             callee,
             fn_ty,
             self.args.into_boxed_slice(),
             self.tail_kind,
             FastMathFlags::empty(),
-            CallSiteParts::new(
-                self.parent.module,
-                self.calling_conv,
-                self.attrs,
-                operand_bundles,
-            ),
+            CallSiteParts::new(self.calling_conv, self.attrs, operand_bundles),
         )?;
         self.parent.publish_instruction(
             // Internal: read from the callee or the override, both admitted above.
             self.return_ty.slot_trusting_same_module(),
-            InstructionKindData::Call(payload),
+            payload,
             self.name,
         )
     }
@@ -12296,22 +12256,17 @@ where
         // created.
         let operand_bundles = store_operand_bundles(self.operand_bundles, self.parent.module.id())?;
         let calling_conv = self.calling_conv.unwrap_or_else(|| f.calling_conv());
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids.into_slots(),
             self.tail_kind,
             FastMathFlags::empty(),
-            CallSiteParts::new(
-                self.parent.module,
-                calling_conv,
-                self.attrs,
-                operand_bundles,
-            ),
+            CallSiteParts::new(calling_conv, self.attrs, operand_bundles),
         )?;
         let inst = self.parent.publish_instruction(
             f.return_type().slot_trusting_same_module(),
-            InstructionKindData::Call(payload),
+            payload,
             self.name,
         )?;
         Ok(TypedCallInstId::from_raw(

@@ -2,8 +2,8 @@
 //! insert or move relative to an instruction take a `PlacedInstruction`, so an
 //! instruction that was never in a block cannot reach them at all. A plain
 //! `InstructionView` does not compile (`E0308`). Mint the witness with
-//! `InstructionView::placed` (checked, `Option`) or `Instruction::placed`
-//! (total: the `Attached` typestate is only minted in a block).
+//! `InstructionView::placed` or `Instruction::placed`. Both return
+//! `Option` because another cursor can detach an instruction.
 
 use llvmkit_ir::{Dyn, IrBuilder, Linkage, Module};
 

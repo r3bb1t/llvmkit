@@ -46,7 +46,7 @@ use super::derived_types::{
 use super::element::VecElem;
 use super::error::{
     ConstantError, ConstantExprError, GepConstantError, IrError, IrResult, PtrAuthRequirement,
-    TypeKindLabel,
+    TypeKindLabel, TypePosition,
 };
 use super::function::FunctionValue;
 use super::instruction::{rewrite_debug_record_value, rewrite_operand_cells};
@@ -63,6 +63,7 @@ use super::r#type::{
     ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess, is_int_or_int_vector,
     is_ptr_or_ptr_vector, scalar_type_slot,
 };
+use super::type_components::require_component;
 use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData, ValueSlot,
     ValueSlotAccess, ValueUse, sealed,
@@ -1156,12 +1157,17 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, Cap: Capability>
 {
     /// `[N x T] [...]`. Each element must have type `T` exactly.
     /// Mirrors `ConstantArray::get`.
-    pub fn const_array<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub fn const_array<C, I>(
+        self,
+        writer: crate::ConstantWriter<'_, 'ctx, B>,
+        elements: I,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         Cap: CanMutate,
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
+        self.as_type().slot_in(writer.module()?.id())?;
         self.fold_array(elements)
     }
 
@@ -1200,12 +1206,17 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, Cap: Capability>
 {
     /// `T { ... }`. Element types must match the struct's declared
     /// body. Mirrors `ConstantStruct::get`.
-    pub fn const_struct<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub fn const_struct<C, I>(
+        self,
+        writer: crate::ConstantWriter<'_, 'ctx, B>,
+        elements: I,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         Cap: CanMutate,
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
+        self.as_type().slot_in(writer.module()?.id())?;
         self.fold_struct(elements)
     }
 
@@ -1262,12 +1273,17 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
     /// A list whose lanes are all one constant is stored as that constant,
     /// as [`Self::const_splat`] stores it, so the two spellings are one
     /// constant.
-    pub fn const_vector<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub fn const_vector<C, I>(
+        self,
+        writer: crate::ConstantWriter<'_, 'ctx, B>,
+        elements: I,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         Cap: CanMutate,
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
+        self.as_type().slot_in(writer.module()?.id())?;
         self.fold_vector(elements)
     }
 
@@ -1316,11 +1332,16 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
     ///
     /// `element` must be of this type's element type, as
     /// `VectorType::get(V->getType(), EC)` makes it upstream.
-    pub fn const_splat<C>(self, element: C) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub fn const_splat<C>(
+        self,
+        writer: crate::ConstantWriter<'_, 'ctx, B>,
+        element: C,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         Cap: CanMutate,
         C: IntoConstantValue<'ctx, B>,
     {
+        self.as_type().slot_in(writer.module()?.id())?;
         self.fold_splat(element)
     }
 
@@ -1472,7 +1493,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             flags: canonical_constant_expr_flags(options.constant_flags().clone()),
         };
         canonicalize_constant_expr_data(self.module(), &mut data)?;
-        validate_constant_expr_data(self.module(), &data)?;
         if let Some(folded) = fold_constant_expr_data(self, result_ty, &data)? {
             return Ok(folded);
         }
@@ -1519,18 +1539,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     pub(crate) fn dso_local_equivalent<FunctionCapability: Capability>(
         self,
         function: FunctionValue<'ctx, Dyn, B, FunctionCapability>,
-    ) -> Constant<'ctx, B, C> {
+    ) -> IrResult<Constant<'ctx, B, C>> {
+        let function_slot = function.slot_in(self.id())?;
         let ty = self
             .ptr_type(function.address_space())
             .as_type()
             .slot_trusting_same_module();
-        // boundary (F1): refused by Task 26
-        // Infallible, so a function from another module is interned by its slot.
-        let function = function.slot_trusting_same_module();
         let id = self
             .context()
-            .intern_constant_dso_local_equivalent(ty, function);
-        constant_handle::<B, _, _>(id, self, ty)
+            .intern_constant_dso_local_equivalent(ty, function_slot);
+        Ok(constant_handle::<B, _, _>(id, self, ty))
     }
     /// `dso_local_equivalent` over a function, alias-to-function, or ifunc.
     pub(crate) fn dso_local_equivalent_global(
@@ -1571,16 +1589,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     pub(crate) fn no_cfi<FunctionCapability: Capability>(
         self,
         function: FunctionValue<'ctx, Dyn, B, FunctionCapability>,
-    ) -> Constant<'ctx, B, C> {
+    ) -> IrResult<Constant<'ctx, B, C>> {
+        let function_slot = function.slot_in(self.id())?;
         let ty = self
             .ptr_type(function.address_space())
             .as_type()
             .slot_trusting_same_module();
-        // boundary (F1): refused by Task 26
-        // Infallible, so a function from another module is interned by its slot.
-        let function = function.slot_trusting_same_module();
-        let id = self.context().intern_constant_no_cfi(ty, function);
-        constant_handle::<B, _, _>(id, self, ty)
+        let id = self.context().intern_constant_no_cfi(ty, function_slot);
+        Ok(constant_handle::<B, _, _>(id, self, ty))
     }
 
     /// `no_cfi` over any global value reference.
@@ -1743,9 +1759,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
                 ConstantError::ForwardReferenceNotFirstClass,
             ));
         }
-        let id = self
-            .context()
-            .push_constant_forward_ref_placeholder(ty_slot);
+        let edit = self.module().begin_semantic_edit()?;
+        let id = edit.push_constant_forward_ref_placeholder(ty_slot);
+        edit.complete();
         Ok(ForwardRefValue::from_constant(constant_handle::<B, _, _>(
             id, self, ty_slot,
         )))
@@ -1814,7 +1830,6 @@ fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// and otherwise interned ([`intern_constant_expr_or_splat`]).
 fn reinterned_expression(module: &ModuleCore, mut expr: ConstantExprData) -> IrResult<ValueSlot> {
     canonicalize_constant_expr_data(module, &mut expr)?;
-    validate_constant_expr_data(module, &expr)?;
     let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
     let result_ty = Type::new(expr.result_ty, module_ref);
     if let Some(folded) = fold_constant_expr_data(module_ref, result_ty, &expr)? {
@@ -1990,36 +2005,38 @@ fn canonical_constant_expr_flags(flags: ConstantExprFlags) -> ConstantExprFlags 
     }
 }
 
+/// Admit the constructor's canonical operands before publishing any splats.
+/// A verifier instead validates the stored operands exactly as written.
 fn canonicalize_constant_expr_data(
     module: &ModuleCore,
     data: &mut ConstantExprData,
 ) -> IrResult<()> {
-    if matches!(data.opcode, ConstantExprOpcode::GetElementPtr) {
-        canonicalize_gep_operands(module, data)?;
+    if matches!(data.opcode, ConstantExprOpcode::GetElementPtr)
+        && let Some(source_ty) = data.source_ty
+        && let Some(count) = module.context().type_data(data.result_ty).element_count()
+    {
+        return canonicalize_gep_operands(module, data, source_ty, count);
     }
-    Ok(())
+    validate_constant_expr_data(module, data)
 }
 
-fn canonicalize_gep_operands(module: &ModuleCore, data: &mut ConstantExprData) -> IrResult<()> {
-    let Some(source_ty) = data.source_ty else {
-        return Ok(());
-    };
-    let Some(result_count) = module.context().type_data(data.result_ty).element_count() else {
-        return Ok(());
-    };
-    let mut current = source_ty;
-    let mut first = true;
-    let mut operands = data.operands.to_vec();
-    if operands.len() <= 1 {
-        return Ok(());
-    }
-    for index in &mut operands[1..] {
+/// ConstantExpr::getGetElementPtr scalarizes vector struct indices and
+/// splats scalar sequential indices. Record where to splat while walking
+/// the path, since creating a splat can change an existing value's uses.
+fn canonicalize_gep_operands(
+    module: &ModuleCore,
+    data: &mut ConstantExprData,
+    mut current: TypeSlot,
+    result_count: ElementCount,
+) -> IrResult<()> {
+    let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
+    let mut splats = Vec::new();
+    let mut path = Ok(());
+    for (position, index) in data.operands.iter_mut().enumerate().skip(1) {
         let is_struct_index =
-            !first && matches!(module.context().type_data(current), TypeData::Struct(_));
-        let index_count = module
-            .context()
-            .type_data(module.context().value_data(*index).ty)
-            .element_count();
+            position > 1 && matches!(module.context().type_data(current), TypeData::Struct(_));
+        let index_ty = Type::new(module.context().value_data(*index).ty, module_ref);
+        let index_count = index_ty.data().element_count();
         if let Some(index_count) = index_count
             && index_count != result_count
         {
@@ -2032,45 +2049,45 @@ fn canonicalize_gep_operands(module: &ModuleCore, data: &mut ConstantExprData) -
                 *index = splat;
             }
         } else if index_count.is_none() {
-            *index = vector_splat_constant(module, *index, result_count)?;
+            require_component(TypePosition::VectorElement, index_ty)?;
+            splats.push(position);
         }
 
-        if first {
-            first = false;
+        if position == 1 {
             continue;
         }
         let Some(next) = advance_gep_index_type(module, current, *index) else {
+            // Report the path error after flag, operand type and lane errors.
+            path = Err(GepConstantError::InvalidIndices);
             break;
         };
         current = next;
     }
-    data.operands = operands.into_boxed_slice();
+
+    validate_constant_expr_flags(data)?;
+    let types = constant_expr_operand_types(module, data);
+    validate_gep_constant_expr(
+        module,
+        data,
+        Type::new(data.result_ty, module_ref),
+        &types,
+        (!splats.is_empty()).then_some(result_count),
+    )?;
+    path?;
+
+    for position in splats {
+        let scalar = data.operands[position];
+        let vector_ty = module.context().vector_type_with_scalability(
+            types[position].slot_trusting_same_module(),
+            result_count.min,
+            result_count.scalable,
+        );
+        data.operands[position] =
+            intern_canonical_aggregate(module, vector_ty, splat_canonical(module_ref, scalar));
+    }
     Ok(())
 }
 
-fn vector_splat_constant(
-    module: &ModuleCore,
-    scalar: ValueSlot,
-    count: ElementCount,
-) -> IrResult<ValueSlot> {
-    let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
-    let elem_ty = Type::new(module.context().value_data(scalar).ty, module_ref);
-    // `ConstantVector::getSplat`'s `VectorType::get(V->getType(), EC)`: the
-    // index's type is checked as a vector element, as that asserts.
-    let vector_ty = if count.scalable {
-        module_ref.scalable_vector_type(elem_ty, count.min)?
-    } else {
-        module_ref.vector_type(elem_ty, count.min)?
-    }
-    .as_type();
-    // `ConstantVector::getSplat(EC, V)`, through its canonicalisation rather
-    // than a list of `EC` lanes, so the cost does not depend on the count.
-    Ok(intern_canonical_aggregate(
-        module,
-        vector_ty.slot_trusting_same_module(),
-        splat_canonical(module_ref, scalar),
-    ))
-}
 /// Ports the mask-value tail of `ShuffleVectorInst::isValidOperands(const
 /// Value *V1, const Value *V2, const Value *Mask)` (`Instructions.cpp`),
 /// beginning at its
@@ -2193,29 +2210,27 @@ fn vector_splat_value(module: &ModuleCore, vector: ValueSlot) -> Option<ValueSlo
 /// which likewise accepts any `Value *` — the definition may be an
 /// instruction result or an argument, not only a constant.
 pub(super) fn replace_placeholder_uses_with<'ctx, B: ModuleBrand + 'ctx>(
+    owner: ModuleRef<'ctx, B>,
     from: Constant<'ctx, B>,
     replacement: Value<'ctx, B>,
 ) -> IrResult<()> {
     // Boundary: the replacement is the caller's. It is admitted before its type
     // slot is compared with the placeholder's and before any use moves.
-    let from_slot = from.slot_trusting_same_module();
-    let replacement_slot = replacement.slot_in(from.module.id())?;
+    let from_slot = from.slot_in(owner.id())?;
+    let replacement_slot = replacement.slot_in(owner.id())?;
     if replacement.ty().slot_trusting_same_module() != from.ty().slot_trusting_same_module() {
         return Err(IrError::TypeIdentityMismatch {
             expected: from.ty().rendered(),
             got: replacement.ty().rendered(),
         });
     }
-    if replacement_slot == from_slot {
-        return Ok(());
+    let module = owner.module();
+    if contains_reference(module, replacement_slot, from_slot) {
+        return Err(ConstantError::RecursiveReplacement.into());
     }
-    let module = from.module.module();
     // Direct instruction users may precede a constant user. Check the
     // whole replacement domain before redirecting even the first edge.
     let uses = module.context().use_list_of(from_slot).borrow();
-    if uses.is_empty() {
-        return Ok(());
-    }
     if !is_constant_value(module, replacement_slot)
         && uses
             .iter()
@@ -2226,8 +2241,36 @@ pub(super) fn replace_placeholder_uses_with<'ctx, B: ModuleBrand + 'ctx>(
     drop(uses);
     let edit = module.begin_semantic_edit()?;
     replace_value_uses_with(&edit, from_slot, replacement_slot)?;
+    edit.retire_forward_constant(from_slot);
     edit.complete();
     Ok(())
+}
+
+/// Value::doRAUW rejects a constant containing the sentinel. Local
+/// instructions may refer to themselves and terminate this walk, as do
+/// globals. Already complete constants cannot contain the pending reference.
+fn contains_reference(module: &ModuleCore, replacement: ValueSlot, reference: ValueSlot) -> bool {
+    let context = module.context();
+    if !context.is_unresolved_constant(replacement) {
+        return false;
+    }
+    let mut pending = vec![replacement];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(slot) = pending.pop() {
+        if slot == reference {
+            return true;
+        }
+        if visited.insert(slot)
+            && let ValueKindData::Constant(data) = &context.value_data(slot).kind
+        {
+            data.for_each_operand(|operand| {
+                if context.is_unresolved_constant(operand) {
+                    pending.push(operand);
+                }
+            });
+        }
+    }
+    false
 }
 
 /// `isa<Constant>(To)` — the question `Constant::handleOperandChange` asks
@@ -2271,15 +2314,17 @@ fn replace_value_uses_with(
     replacement_id: ValueSlot,
 ) -> IrResult<()> {
     let module = edit.core();
-    let user_edges = module.context().use_list_of(from_id).borrow().to_vec();
-    let mut direct_users = Vec::new();
-    for edge in user_edges.iter().copied() {
+    // Value::doRAUW re-reads use_begin() after every change. Rebuilding
+    // one expression can replace another user of this very same operand.
+    // A snapshot would then point at a retired constant and miss its
+    // still-pending replacement. Direct uses move in LLVM's head-first order.
+    while let Some(edge) = edit.pop_use(from_id) {
         match edge {
             ValueUse::Instruction(user_id) => {
                 if let ValueKindData::Instruction(inst) = &module.context().value_data(user_id).kind
                 {
                     rewrite_operand_cells(edit, inst, from_id, replacement_id);
-                    direct_users.push(edge);
+                    edit.add_use(replacement_id, edge);
                 }
             }
             ValueUse::Constant(user_id) => {
@@ -2292,12 +2337,12 @@ fn replace_value_uses_with(
                 )?;
             }
             ValueUse::Metadata(id) => {
-                module.rewrite_metadata_value(id, from_id, replacement_id);
-                direct_users.push(edge);
+                edit.rewrite_metadata_value(id, from_id, replacement_id);
+                edit.add_use(replacement_id, edge);
             }
             ValueUse::DebugRecord { inst, record } => {
-                rewrite_debug_record_value(module, inst, record, from_id, replacement_id);
-                direct_users.push(edge);
+                rewrite_debug_record_value(edit, inst, record, from_id, replacement_id);
+                edit.add_use(replacement_id, edge);
             }
             ValueUse::GlobalField { owner, field } => {
                 module.context().rewrite_global_field_cell(
@@ -2307,17 +2352,10 @@ fn replace_value_uses_with(
                     from_id,
                     replacement_id,
                 );
-                direct_users.push(edge);
+                edit.add_use(replacement_id, edge);
             }
         }
     }
-    module.context().use_list_of(from_id).borrow_mut().clear();
-    // Reversed, per `Value::replaceAllUsesWith` — see
-    // `Context::prepend_moved_uses`. A `ptr @g` replacement is the global, so
-    // the moved edges join the global's own list (`docs/divergences.md` D3).
-    module
-        .context()
-        .prepend_moved_uses(replacement_id, &direct_users);
     Ok(())
 }
 
@@ -2358,6 +2396,11 @@ fn replace_constant_operand(
     replaced: ReplacedOperand,
 ) -> IrResult<()> {
     let module = edit.core();
+    // Several edges can point to the same immutable user. Its first
+    // rewrite already replaced all occurrences and moved the reverse uses.
+    if module.context().retired_constant(user_id) {
+        return Ok(());
+    }
     let fresh_from = module.context().value_count();
     let Some(rewritten_id) =
         constant_with_replaced_operand(module, user_id, from_id, replacement_id)?
@@ -2367,6 +2410,7 @@ fn replace_constant_operand(
     if rewritten_id == user_id {
         return Ok(());
     }
+    edit.retire_forward_constant(user_id);
     let old_operands = constant_operands(module, user_id);
     let new_operands = constant_operands(module, rewritten_id);
     let in_place = rewritten_id.arena_index() >= fresh_from
@@ -2377,7 +2421,7 @@ fn replace_constant_operand(
             .all(|(old, new)| old == new || (*old == from_id && *new == replacement_id));
     if in_place {
         take_constant_place(
-            module,
+            edit,
             user_id,
             rewritten_id,
             &old_operands,
@@ -2406,7 +2450,7 @@ fn replace_constant_operand(
         // Upstream's updated `ConstantVector` keeps one `Use` per lane; the
         // splat keeps one (`docs/divergences.md` D39), at the place of the
         // list's first edge.
-        take_edge_place(module, *element, user_id, rewritten_id, OldEdges::DropLater);
+        take_edge_place(edit, *element, user_id, rewritten_id, OldEdges::DropLater);
         return move_users_in_place(edit, user_id, rewritten_id);
     }
     // `replaceAllUsesWith(Replacement); destroyConstant();`
@@ -2417,9 +2461,7 @@ fn replace_constant_operand(
             ReplacedOperand::InPlace if operand == from_id => replacement_id,
             ReplacedOperand::InPlace | ReplacedOperand::Set => operand,
         };
-        module
-            .context()
-            .remove_use(holder, ValueUse::Constant(user_id));
+        edit.remove_use(holder, ValueUse::Constant(user_id));
     }
     Ok(())
 }
@@ -2463,7 +2505,7 @@ fn constant_operands(module: &ModuleCore, constant: ValueSlot) -> Vec<ValueSlot>
 /// is a `Use::set`, so the new edge stays at the head of the replacement's
 /// list.
 fn take_constant_place(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     old_id: ValueSlot,
     new_id: ValueSlot,
     old_operands: &[ValueSlot],
@@ -2479,7 +2521,7 @@ fn take_constant_place(
             ReplacedOperand::InPlace if operand == from_id => replacement_id,
             ReplacedOperand::Set | ReplacedOperand::InPlace => operand,
         };
-        take_edge_place(module, holder, old_id, new_id, OldEdges::KeepLater);
+        take_edge_place(edit, holder, old_id, new_id, OldEdges::KeepLater);
     }
 }
 
@@ -2495,18 +2537,17 @@ enum OldEdges {
 /// operand's `Use` keeps through `replaceOperandsInPlace`. Under
 /// [`OldEdges::DropLater`], `old_id`'s later edges on the list go too.
 fn take_edge_place(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     holder: ValueSlot,
     old_id: ValueSlot,
     new_id: ValueSlot,
     later: OldEdges,
 ) {
-    let mut uses = module.context().use_list_of(holder).borrow_mut();
     let new_edge = ValueUse::Constant(new_id);
     let old_edge = ValueUse::Constant(old_id);
-    uses.remove_first(new_edge);
-    if uses.replace_first(old_edge, new_edge) && later == OldEdges::DropLater {
-        uses.remove_all(old_edge);
+    edit.remove_use(holder, new_edge);
+    if edit.replace_first_use(holder, old_edge, new_edge) && later == OldEdges::DropLater {
+        edit.remove_all_uses(holder, old_edge);
     }
 }
 
@@ -2521,13 +2562,17 @@ fn move_users_in_place(
 ) -> IrResult<()> {
     let module = edit.core();
     let context = module.context();
-    let moved = core::mem::take(&mut *context.use_list_of(old_id).borrow_mut()).to_vec();
-    {
-        let mut list = context.use_list_of(new_id).borrow_mut();
-        // `moved` keeps its order, in front of what `new_id` already had.
-        for edge in moved.iter().rev() {
-            list.push_front(*edge);
-        }
+    let mut moved = edit.transfer_constant_users(old_id, new_id);
+    // Transfer preserves the observable use order. Only the private walk
+    // needs dependency order. A constant is interned after its operands,
+    // so visiting outer users first prevents an inner rewrite from retiring
+    // an unvisited outer user. Instructions and globals stop the walk.
+    let order = |edge: &ValueUse| match edge {
+        ValueUse::Constant(user) => core::cmp::Reverse(user.arena_index()),
+        _ => core::cmp::Reverse(0),
+    };
+    if !moved.is_sorted_by_key(order) {
+        moved.sort_unstable_by_key(order);
     }
     for edge in moved {
         match edge {
@@ -2539,9 +2584,9 @@ fn move_users_in_place(
             ValueUse::Constant(user_id) => {
                 replace_constant_operand(edit, user_id, old_id, new_id, ReplacedOperand::InPlace)?;
             }
-            ValueUse::Metadata(id) => module.rewrite_metadata_value(id, old_id, new_id),
+            ValueUse::Metadata(id) => edit.rewrite_metadata_value(id, old_id, new_id),
             ValueUse::DebugRecord { inst, record } => {
-                rewrite_debug_record_value(module, inst, record, old_id, new_id);
+                rewrite_debug_record_value(edit, inst, record, old_id, new_id);
             }
             ValueUse::GlobalField { owner, field } => {
                 context.rewrite_global_field_cell(edit, owner, field, old_id, new_id);
@@ -2979,17 +3024,22 @@ fn validate_constant_expr_flags(data: &ConstantExprData) -> IrResult<()> {
     Ok(())
 }
 
-// --------------------------------------------------------------------------
+fn constant_expr_operand_types<'ctx>(
+    module: &'ctx ModuleCore,
+    data: &ConstantExprData,
+) -> Vec<Type<'ctx, DynBrand, ReadOnly>> {
+    data.operands
+        .iter()
+        .map(|id| Type::new(module.context().value_data(*id).ty, module))
+        .collect()
+}
+
 pub(super) fn validate_constant_expr_data(
     module: &ModuleCore,
     data: &ConstantExprData,
 ) -> IrResult<()> {
     let result_ty = Type::new(data.result_ty, module);
-    let operand_tys: Vec<Type<'_, DynBrand, ReadOnly>> = data
-        .operands
-        .iter()
-        .map(|id| Type::new(module.context().value_data(*id).ty, module))
-        .collect();
+    let operand_tys = constant_expr_operand_types(module, data);
     validate_constant_expr_flags(data)?;
     match data.opcode.shape() {
         ConstantExprShape::Cast(cast) => {
@@ -3009,7 +3059,8 @@ pub(super) fn validate_constant_expr_data(
             }
         }
         ConstantExprShape::GetElementPtr => {
-            validate_gep_constant_expr(module, data, result_ty, &operand_tys)?;
+            let source = validate_gep_constant_expr(module, data, result_ty, &operand_tys, None)?;
+            validate_gep_indices(module, source, &data.operands[1..])?;
         }
         ConstantExprShape::ExtractElement => {
             let [vector_ty, index_ty] = operand_tys.as_slice() else {
@@ -3188,7 +3239,8 @@ fn validate_gep_constant_expr(
     data: &ConstantExprData,
     result_ty: Type<'_, DynBrand, ReadOnly>,
     operand_tys: &[Type<'_, DynBrand, ReadOnly>],
-) -> IrResult<()> {
+    splat_count: Option<ElementCount>,
+) -> IrResult<TypeSlot> {
     let Some(source_ty) = data
         .source_ty
         .map(|id| Type::<DynBrand, ReadOnly>::new(id, module))
@@ -3240,20 +3292,19 @@ fn validate_gep_constant_expr(
         }
     }
     let element_count = |ty: TypeSlot| module.context().type_data(ty).element_count();
+    // A pending splat preserves the scalar integer domain. Its one extra
+    // fact for type checking is the lane count shared by all pending splats.
     let gep_width = gep_lane_count(
         element_count(base_ty.slot_trusting_same_module()),
         index_tys
             .iter()
-            .map(|index_ty| element_count(index_ty.slot_trusting_same_module())),
+            .map(|index_ty| element_count(index_ty.slot_trusting_same_module()))
+            .chain([splat_count]),
     )?;
     if element_count(result_ty.slot_trusting_same_module()) != gep_width {
         return Err(GepConstantError::VectorWidthMismatch.into());
     }
-    validate_gep_indices(
-        module,
-        source_ty.slot_trusting_same_module(),
-        &data.operands[1..],
-    )
+    Ok(source_ty.slot_trusting_same_module())
 }
 
 /// The lane count the vector operands of a `getelementptr` agree on — the
@@ -3515,6 +3566,67 @@ where
 mod tests {
     use super::*;
 
+    /// llvmkit-specific refusal before publishing a sequential index splat.
+    /// LLVM's ConstantExpr::getGetElementPtr (llvm/lib/IR/Constants.cpp)
+    /// asserts on a mismatched width or bad field instead of returning an error.
+    #[test]
+    fn rejected_vector_gep_leaves_no_index_users() -> IrResult<()> {
+        let mut module = crate::Module::dynamic("vector-gep");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ptr = ir.ptr_type_in::<0>();
+        let source = ir.struct_type([ir.i8_type()])?;
+        let index = ir.i64_type().const_int(1i64).as_erased();
+        let field = ir.i32_type();
+        let wrong_width = ir
+            .vector_type(field, crate::lanes::<2>())?
+            .as_type()
+            .null_value()
+            .expect("integer vector has a zero")
+            .as_erased();
+        for result in [
+            ir.vector_type(ptr, crate::lanes::<4>())?,
+            ir.scalable_vector_type(ptr, crate::lanes::<4>())?,
+        ] {
+            let base = result
+                .as_type()
+                .null_value()
+                .expect("pointer vector has a zero");
+            let mut gep = |member| {
+                key.constants().constant_expr_with_options(
+                    result.as_type(),
+                    ConstantExprOpcode::GetElementPtr,
+                    [base.as_erased(), index, member],
+                    [],
+                    [],
+                    ConstantExprOptions::new().source_ty(source.as_type()),
+                )
+            };
+            let uses = index.num_uses();
+            let bad_field = field.const_int(1i32).as_erased();
+            let before = ir.as_view().analysis_revision();
+            let count = ir.core_ref().context().value_count();
+            for (member, error) in [
+                (wrong_width, GepConstantError::VectorWidthMismatch),
+                (bad_field, GepConstantError::InvalidIndices),
+            ] {
+                assert_eq!(gep(member).unwrap_err(), IrError::from(error));
+                assert_eq!(index.num_uses(), uses);
+                assert_eq!(ir.core_ref().context().value_count(), count);
+                assert!(ir.as_view().matches_analysis_revision(before));
+            }
+            let valid = field.const_zero().as_erased();
+            let expression = gep(valid)?;
+            assert_eq!(index.num_uses(), uses + 1);
+            assert!(!ir.as_view().matches_analysis_revision(before));
+            let after = ir.as_view().analysis_revision();
+            assert_eq!(gep(valid)?, expression);
+            assert_eq!(index.num_uses(), uses + 1);
+            assert!(ir.as_view().matches_analysis_revision(after));
+        }
+        Ok(())
+    }
+
     /// llvmkit-specific unresolved leaf below two ConstantExpr operands.
     /// LLVM Verifier::visitConstantExprsRecursively walks the same graph.
     #[test]
@@ -3523,10 +3635,12 @@ mod tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i64_type();
-        let placeholder = ir.forward_ref_value_placeholder(ty.as_type())?;
+        let placeholder = key
+            .constants()
+            .forward_ref_value_placeholder(ty.as_type())?;
         let mut expr = placeholder.as_constant();
         for n in [1i64, 2i64] {
-            expr = ir.constant_expr(
+            expr = key.constants().constant_expr(
                 ty.as_type(),
                 ConstantExprOpcode::Add,
                 [expr.as_erased(), ty.const_int(n).as_erased()],
@@ -3550,7 +3664,7 @@ mod tests {
             ir.verify_borrowed(),
             Err(IrError::UnresolvedForwardReference)
         ));
-        placeholder.replace_all_uses_with(ty.const_int(5i64).as_erased())?;
+        placeholder.replace_all_uses_with(&mut key, ty.const_int(5i64).as_erased())?;
         module.verify()?;
         Ok(())
     }
@@ -3566,7 +3680,7 @@ mod tests {
         let i32_ty = m.i32_type();
         let i64_ty = m.i64_type();
         let global = key.globals().add_global("g", i32_ty.const_zero())?;
-        let ptr_as_int = m.constant_expr(
+        let ptr_as_int = key.constants().constant_expr(
             i64_ty.as_type(),
             ConstantExprOpcode::PtrToInt,
             [m.resolve(global)?.as_global_constant_ptr().as_erased()],
@@ -3574,7 +3688,7 @@ mod tests {
             [],
             ConstantExprFlags::none(),
         )?;
-        let expr = m.constant_expr(
+        let expr = key.constants().constant_expr(
             i64_ty.as_type(),
             ConstantExprOpcode::Add,
             [ptr_as_int.as_erased(), i64_ty.const_int(1_i64).as_erased()],

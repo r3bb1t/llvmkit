@@ -650,7 +650,7 @@ fn call_erased_carries_the_call_site_configuration_for_every_callee_shape() -> R
         .globals()
         .add_function_dyn("g", callee_ty, Linkage::External)?;
     // The same signature, spelled as inline asm.
-    let asm = m.inline_asm(callee_ty, "nop", "r", InlineAsmOptions::new());
+    let asm = key.inline_asm(callee_ty, "nop", "r", InlineAsmOptions::new())?;
 
     // define void @caller(ptr %fp, i32 %v)
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
@@ -903,7 +903,7 @@ fn alter_call_bundles() -> Result<(), IrError> {
         &mut key,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), ab),
     )?;
-    let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let dbg = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     key.set_instruction_metadata(
         call.as_view().to_erased().id(),
         MetadataAttachmentKind::Dbg,
@@ -981,7 +981,7 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
         &mut key,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), ab),
     )?;
-    let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let dbg = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     key.set_instruction_metadata(
         invoke.as_view().to_erased().id(),
         MetadataAttachmentKind::Dbg,
@@ -1154,7 +1154,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("h", fn_ty, Linkage::External)?;
     let deopt = |k: i32| OperandBundleDef::new(OperandBundleTag::Deopt, [i32_ty.const_int(k)]);
-    let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let dbg = key.metadata_tuple(Vec::<MetadataId<_>>::new())?;
 
     // define i32 @caller(i32 %x): a call, then an invoke and a callbr in
     // blocks of their own.

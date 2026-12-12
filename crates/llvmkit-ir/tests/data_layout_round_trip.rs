@@ -1123,7 +1123,9 @@ fn a_struct_mixing_scalable_and_fixed_sizes_has_no_layout() {
 /// rejecting structs upstream lays out.
 #[test]
 fn a_packed_struct_lays_out_an_unsized_field_that_has_an_alloc_size() {
-    let m = module_new!("m").expect("fresh module");
+    let mut m_owner = module_new!("m").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let dl = DataLayout::default();
     let i32x4 = VectorType::scalable_of(m.i32_type(), lanes::<4>()).as_type();
     let i16x8 = VectorType::scalable_of(m.i16_type(), lanes::<8>()).as_type();
@@ -1155,7 +1157,11 @@ fn a_packed_struct_lays_out_an_unsized_field_that_has_an_alloc_size() {
         let unpacked = m.struct_type([field]).expect("valid struct elements");
         assert!(dl.struct_layout(unpacked).is_none(), "{unpacked}");
     }
-    let opaque = m.opaque_struct("O").expect("fresh name").as_type();
+    let opaque = m_key
+        .types()
+        .opaque_struct("O")
+        .expect("fresh name")
+        .as_type();
     let no_layout = m
         .target_ext_type("spirv.Padding", Vec::<Type<'_, _>>::new(), Vec::new())
         .expect("`checkParams` admits it")
@@ -1186,9 +1192,11 @@ fn a_packed_struct_lays_out_an_unsized_field_that_has_an_alloc_size() {
 /// good here would answer `None` after the body is set.
 #[test]
 fn a_refusal_waiting_on_an_opaque_body_is_not_kept() {
-    let m = module_new!("m").expect("fresh module");
+    let mut m_owner = module_new!("m").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let dl = DataLayout::default();
-    let opaque = m.opaque_struct("O").expect("fresh name");
+    let opaque = m_key.types().opaque_struct("O").expect("fresh name");
     let holder = m
         .struct_type([opaque.as_type()])
         .expect("valid struct elements")
@@ -1206,7 +1214,9 @@ fn a_refusal_waiting_on_an_opaque_body_is_not_kept() {
     for ty in structs {
         assert!(dl.struct_layout(ty).is_none(), "{ty}: `%O` is opaque");
     }
-    m.set_struct_body(opaque, [m.i32_type().as_type()], false)
+    m_key
+        .types()
+        .set_struct_body(opaque, [m.i32_type().as_type()], false)
         .expect("the body is set once");
     for ty in structs {
         assert!(dl.struct_layout(ty).is_some(), "{ty}: `%O` has a body");
@@ -1236,7 +1246,9 @@ fn default_layout_is_default() {
 /// as `IrError::UnsizedType` (`docs/divergences.md` D43).
 #[test]
 fn value_or_abi_type_align() {
-    let m = module_new!("m").expect("fresh module");
+    let mut m_owner = module_new!("m").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let dl = DataLayout::default();
     let custom = MaybeAlign::from(Align::new(16).expect("a"));
     let i32_ty = m.i32_type();
@@ -1248,7 +1260,11 @@ fn value_or_abi_type_align() {
         dl.value_or_abi_type_align(MaybeAlign::default(), i32_ty),
         Ok(Align::new(4).expect("a"))
     );
-    let opaque = m.opaque_struct("O").expect("fresh name").as_type();
+    let opaque = m_key
+        .types()
+        .opaque_struct("O")
+        .expect("fresh name")
+        .as_type();
     assert_eq!(
         dl.value_or_abi_type_align(custom, opaque),
         Ok(Align::new(16).expect("a"))
@@ -1323,9 +1339,11 @@ fn equal_layouts_hash_equal() {
 /// earlier version had) would abort a public query.
 #[test]
 fn struct_layout_of_an_opaque_field_is_refused_and_not_cached() {
-    let m = module_new!("m").expect("fresh module");
+    let mut m_owner = module_new!("m").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let dl = DataLayout::default();
-    let opaque = m.opaque_struct("O").expect("fresh name");
+    let opaque = m_key.types().opaque_struct("O").expect("fresh name");
     let outer = m
         .struct_type([m.i8_type().as_type(), opaque.as_type()])
         .expect("valid struct elements");
@@ -1337,7 +1355,9 @@ fn struct_layout_of_an_opaque_field_is_refused_and_not_cached() {
         dl.struct_layout(outer).is_none(),
         "a struct holding an opaque struct has no layout"
     );
-    m.set_struct_body(opaque, [m.i32_type().as_type()], false)
+    m_key
+        .types()
+        .set_struct_body(opaque, [m.i32_type().as_type()], false)
         .expect("the body is set once");
     let outer_sized = SizedType::try_from(outer.as_type()).expect("sized once the body is set");
     assert_eq!(dl.type_alloc_size(outer_sized), TypeSize::fixed(8));
@@ -1436,10 +1456,12 @@ fn copy_assignment_invalidates_struct_layout() {
 /// be exercised.
 #[test]
 fn every_sized_type_answers_every_size_query() {
-    let m = module_new!("m").expect("fresh module");
+    let mut m_owner = module_new!("m").expect("fresh module");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i8_ty = m.i8_type().as_type();
     let i32_ty = m.i32_type();
-    let opaque = m.opaque_struct("O").expect("fresh name");
+    let opaque = m_key.types().opaque_struct("O").expect("fresh name");
     let scalable_i8 = VectorType::scalable_of(m.i8_type(), lanes::<8>()).as_type();
     let mut leaves: Vec<Type<'_, _>> = vec![
         m.bool_type().as_type(),
@@ -1585,7 +1607,9 @@ fn every_sized_type_answers_every_size_query() {
         (sized_count, unsized_count)
     };
     let (sized_before, unsized_before) = check(&all);
-    m.set_struct_body(opaque, [i32_ty.as_type()], false)
+    m_key
+        .types()
+        .set_struct_body(opaque, [i32_ty.as_type()], false)
         .expect("the body is set once");
     let (sized_after, unsized_after) = check(&all);
     assert!(

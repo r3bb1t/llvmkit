@@ -451,10 +451,12 @@ fn branch_successor_ids(d: &BranchInstData) -> Vec<ValueSlot> {
 /// re-establishes both blocks' edges with [`sync_block_uses`].
 pub(super) fn replace_successor_with(
     edit: &crate::module::PendingSemanticEdit<'_>,
-    kind: &InstructionKindData,
+    instruction: &crate::instruction::InstructionData,
     old: ValueSlot,
     new: ValueSlot,
 ) {
+    instruction.invalidate_match();
+    let kind = &instruction.kind;
     let replace = |slot: &mut ValueSlot| {
         if *slot == old {
             *slot = new;
@@ -589,18 +591,22 @@ pub(super) fn sync_block_uses(
             .count(),
         _ => 0,
     };
-    let mut uses = module.value_data(block).use_list.borrow_mut();
     let edge = ValueUse::Instruction(terminator);
-    let have = uses.iter().filter(|entry| *entry == edge).count();
+    let have = module
+        .use_list_of(block)
+        .borrow()
+        .iter()
+        .filter(|entry| *entry == edge)
+        .count();
     if have > wanted {
         // The surplus nearest the head goes, as a head-first `retain` that
         // dropped the first `have - wanted` equal edges took it.
         for _ in wanted..have {
-            uses.remove_first(edge);
+            edit.remove_use(block, edge);
         }
     } else {
         for _ in have..wanted {
-            uses.push_front(edge);
+            edit.add_use(block, edge);
         }
     }
 }

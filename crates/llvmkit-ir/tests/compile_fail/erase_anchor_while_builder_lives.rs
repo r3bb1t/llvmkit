@@ -33,7 +33,7 @@ fn main() {
         .ret_void()
         .unwrap();
     let before = IrBuilder::new_for::<()>(&mut key)
-        .position_before(ret.placed())
+        .position_before(ret.placed().expect("attached anchor"))
         .unwrap();
     // `before` still holds `key`: its anchor cannot be erased under it.
     ret.erase_from_parent(&mut key).unwrap();

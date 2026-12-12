@@ -431,7 +431,7 @@ pub fn match_select_pattern<'a, 'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // `isSupportedFloatingPointType(V->getType())`, which is wider than
     // `isFPOrFPVectorTy` — a homogeneous FP struct qualifies too.
     let fast_math_flags = if is_supported_floating_point_type(value.ty()) {
-        select.fmf.get()
+        select.fmf
     } else {
         FastMathFlags::empty()
     };

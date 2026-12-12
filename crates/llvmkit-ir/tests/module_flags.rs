@@ -23,8 +23,8 @@ fn set_module_flag() -> Result<(), IrError> {
     let mut layout = owner.layout_token();
     let m = layout.module();
     let key = ModuleFlagKey::from("Key");
-    let val1 = m.metadata_string("Val1");
-    let val2 = m.metadata_string("Val2");
+    let val1 = layout.metadata_string("Val1")?;
+    let val2 = layout.metadata_string("Val2")?;
     assert_eq!(m.module_flag(&key), None);
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
     assert_eq!(m.module_flag(&key), Some(val1));
@@ -54,11 +54,11 @@ fn set_module_flag_int() -> Result<(), IrError> {
             .try_zext_u64()
     };
     assert_eq!(m.module_flag(&key), None);
-    let val1 = m.metadata_constant(m.i32_type().const_int(1_u32))?;
+    let val1 = layout.metadata_constant(m.i32_type().const_int(1_u32))?;
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
     let a1 = m.module_flag(&key).and_then(extract);
     assert_eq!(a1, Some(1));
-    let val2 = m.metadata_constant(m.i32_type().const_int(2_u32))?;
+    let val2 = layout.metadata_constant(m.i32_type().const_int(2_u32))?;
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
     let a2 = m.module_flag(&key).and_then(extract);
     assert_eq!(a2, Some(2));
@@ -71,8 +71,12 @@ fn set_module_flag_int() -> Result<(), IrError> {
 /// value in place.
 #[test]
 fn set_module_flag_two_mod() -> Result<(), IrError> {
-    let mut ma = Module::dynamic("MA");
-    let mut mb = Module::dynamic("MB");
+    let mut ma_owner = Module::dynamic("MA");
+    let mut ma_layout = ma_owner.layout_token();
+    let ma = ma_layout.module();
+    let mut mb_owner = Module::dynamic("MB");
+    let mut mb_layout = mb_owner.layout_token();
+    let mb = mb_layout.module();
     let key = ModuleFlagKey::from("Key");
     let extract = |m: &llvmkit_ir::Module<llvmkit_ir::DynBrand>| -> Option<u64> {
         let id = m.module_flag(&key)?;
@@ -87,26 +91,23 @@ fn set_module_flag_two_mod() -> Result<(), IrError> {
 
     // Set a flag to MA
     assert_eq!(ma.module_flag(&key), None);
-    let a_val1 = ma.metadata_constant(ma.i32_type().const_int(1_u32))?;
-    ma.layout_token()
-        .set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val1)?;
-    assert_eq!(extract(&ma), Some(1));
+    let a_val1 = ma_layout.metadata_constant(ma.i32_type().const_int(1_u32))?;
+    ma_layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val1)?;
+    assert_eq!(extract(ma), Some(1));
 
     // Set a flag to MB
     assert_eq!(mb.module_flag(&key), None);
-    let b_val1 = mb.metadata_constant(mb.i32_type().const_int(1_u32))?;
-    mb.layout_token()
-        .set_module_flag(ModuleFlagBehavior::Error, key.clone(), b_val1)?;
-    assert_eq!(extract(&mb), Some(1));
+    let b_val1 = mb_layout.metadata_constant(mb.i32_type().const_int(1_u32))?;
+    mb_layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), b_val1)?;
+    assert_eq!(extract(mb), Some(1));
 
     // Change the flag of MA
-    let a_val2 = ma.metadata_constant(ma.i32_type().const_int(2_u32))?;
-    ma.layout_token()
-        .set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val2)?;
-    assert_eq!(extract(&ma), Some(2));
+    let a_val2 = ma_layout.metadata_constant(ma.i32_type().const_int(2_u32))?;
+    ma_layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val2)?;
+    assert_eq!(extract(ma), Some(2));
 
     // MB should keep the original flag value
-    assert_eq!(extract(&mb), Some(1));
+    assert_eq!(extract(mb), Some(1));
     Ok(())
 }
 
@@ -273,9 +274,9 @@ fn add_module_flag_prints_as_the_upstream_tuples() -> Result<(), IrError> {
     let mut owner = module_new!("flags")?;
     let mut layout = owner.layout_token();
     let m = layout.module();
-    let four = m.metadata_constant(m.i32_type().const_int(4_u32))?;
+    let four = layout.metadata_constant(m.i32_type().const_int(4_u32))?;
     layout.add_module_flag(ModuleFlagBehavior::Error, ModuleFlagKey::WcharSize, four)?;
-    let two = m.metadata_constant(m.i32_type().const_int(2_u32))?;
+    let two = layout.metadata_constant(m.i32_type().const_int(2_u32))?;
     layout.add_module_flag(ModuleFlagBehavior::Min, ModuleFlagKey::PicLevel, two)?;
     m.verify_borrowed()?;
     let text = format!("{m}");
@@ -302,14 +303,14 @@ fn module_flags_decodes_entries_and_skips_malformed() -> Result<(), IrError> {
     let mut owner = module_new!("flags")?;
     let mut layout = owner.layout_token();
     let m = layout.module();
-    let four = m.metadata_constant(m.i32_type().const_int(4_u32))?;
+    let four = layout.metadata_constant(m.i32_type().const_int(4_u32))?;
     layout.add_module_flag(ModuleFlagBehavior::Error, ModuleFlagKey::WcharSize, four)?;
-    let custom = m.metadata_string("v");
+    let custom = layout.metadata_string("v")?;
     layout.add_module_flag(ModuleFlagBehavior::Warning, "my-flag", custom)?;
     // A malformed two-operand tuple, appended directly to the named node —
     // the read path skips it; `verify` (not exercised here) rejects it.
-    let one = m.metadata_constant(m.i32_type().const_int(1_u32))?;
-    let malformed = m.metadata_tuple([one, custom])?;
+    let one = layout.metadata_constant(m.i32_type().const_int(1_u32))?;
+    let malformed = layout.metadata_tuple([one, custom])?;
     let flags_node = layout.get_or_insert_named_metadata("llvm.module.flags")?;
     layout.named_metadata_add_operand(flags_node, malformed)?;
 
@@ -334,9 +335,9 @@ fn add_appends_but_set_replaces_in_place() -> Result<(), IrError> {
     let mut owner = module_new!("flags")?;
     let mut layout = owner.layout_token();
     let m = layout.module();
-    let a = m.metadata_string("a");
-    let b = m.metadata_string("b");
-    let c = m.metadata_string("c");
+    let a = layout.metadata_string("a")?;
+    let b = layout.metadata_string("b")?;
+    let c = layout.metadata_string("c")?;
     layout.add_module_flag(ModuleFlagBehavior::Warning, "first", a)?;
     layout.add_module_flag(ModuleFlagBehavior::Warning, "second", b)?;
     // Replace the *first* flag: position preserved, no duplicate added.

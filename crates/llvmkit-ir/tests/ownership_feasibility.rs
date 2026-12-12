@@ -82,8 +82,8 @@ fn function_properties_publish_only_after_admission() -> IrResult<()> {
         Linkage::External,
     )?;
     let kind = MetadataAttachmentKind::Custom("owner".into());
-    let local = ir.metadata_tuple([])?;
-    let node = foreign.module().metadata_tuple([])?;
+    let local = key.metadata_tuple([])?;
+    let node = foreign.metadata_tuple([])?;
     let mut manager = FunctionAnalysisManager::new();
     manager.register_pass(ConfiguredValue(0));
     manager.result::<ConfiguredValue, _>(key.analysis_read(), id)?;
@@ -893,8 +893,8 @@ fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
     let (_, instruction) = IrBuilder::at_end(&mut layout, block)?.ret_void()?;
     let target = instruction.to_erased().id();
     let kind = MetadataAttachmentKind::Custom("example".to_owned());
-    let foreign_id = foreign.metadata_tuple([])?;
-    let owned_id = ir.metadata_tuple([])?;
+    let foreign_id = foreign.layout_token().metadata_tuple([])?;
+    let owned_id = layout.metadata_tuple([])?;
     assert!(matches!(
         foreign.set_instruction_metadata(target, kind.clone(), foreign_id),
         Err(IrError::ForeignValueId)
@@ -958,7 +958,7 @@ fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult
     let snapshot = manager
         .result::<CountAttachments, _>(layout.analysis_read(), function.as_function())?
         .0;
-    let node = ir.metadata_reserve();
+    let node = layout.metadata_reserve()?;
     layout.set_instruction_metadata(
         instruction,
         MetadataAttachmentKind::Custom("review".to_owned()),

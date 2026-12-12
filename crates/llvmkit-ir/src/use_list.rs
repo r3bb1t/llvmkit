@@ -93,6 +93,20 @@ impl UseList {
         }
     }
 
+    /// Drain the live head, skipping holes left by earlier operand rewrites.
+    pub(crate) fn pop_front(&mut self) -> Option<ValueUse> {
+        while let Some(slot) = self.slots.pop() {
+            if let Some(edge) = slot {
+                if self.index.is_some() {
+                    self.take_nearest_head(edge);
+                }
+                self.live -= 1;
+                return Some(edge);
+            }
+        }
+        None
+    }
+
     /// Remove the `edge` nearest the head, as `Use::removeFromList` unlinks
     /// one use. Returns whether there was one.
     pub(crate) fn remove_first(&mut self, edge: ValueUse) -> bool {

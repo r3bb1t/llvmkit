@@ -26,7 +26,7 @@ fn main() -> Result<(), IrError> {
     let mut left_owner = Module::branded::<Left, _>("left")?;
     let mut left_layout = left_owner.layout_token();
     let left = left_layout.module();
-    let point_ty = left.get_or_insert_struct_of::<Point>()?;
+    let point_ty = left_layout.types().get_or_insert_struct_of::<Point>()?;
     let fn_ty = left.function_type(left.void_type(), [point_ty.as_type()])?;
     let left_fn = left_layout
         .globals()

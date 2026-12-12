@@ -85,19 +85,6 @@ use super::parse_error::{MetadataKeywordFamily, SymbolId, SymbolKind};
 use super::parse_error::{ParseError, ParseResult};
 use super::slot_mapping::{GlobalRef, SlotMapping};
 
-/// Unwrap an `IrResult` from a metadata API the parser drives against **its own**
-/// module.
-///
-/// Every metadata id the parser hands back to `self.module` was minted by that
-/// same module a moment earlier (`metadata_reserve`, `metadata_string`,
-/// `metadata_node`, ...), so the module-tag check on the way in cannot fail and
-/// the slot cannot be out of range. Naming that once here keeps the parser free
-/// of a raw-slot escape hatch: it speaks the tagged currency like any other
-/// caller and simply has no foreign ids to hand over.
-fn own_metadata<T>(result: IrResult<T>) -> T {
-    result.expect("metadata id minted by the module the parser is populating")
-}
-
 /// Byte offset of the first byte of each line of `src`, `[0]` first.
 ///
 /// Stands in for the line table `SourceMgr` builds lazily in
@@ -306,6 +293,11 @@ pub struct Parser<'src, 'ctx, B: ModuleBrand> {
     /// `None` from the start for a standalone type or constant parser
     /// (`for_standalone`), which parses no block.
     layout: Option<LayoutToken<'ctx, B>>,
+    /// Only available inside a function definition. The matching block
+    /// editor is local to the function body driver.
+    body_operands: Option<llvmkit_ir::BodyOperands<'ctx, B>>,
+    /// Standalone type and constant parsing borrows a caller's token.
+    standalone: Option<&'src mut LayoutToken<'ctx, B>>,
 
     /// Named struct-type table (`%foo = type {...}`).
     named_types: HashMap<String, TypeEntry<'ctx, B>>,
@@ -550,14 +542,15 @@ impl<B: ModuleBrand> core::fmt::Debug for Parser<'_, '_, B> {
 /// `parse_constant_value` / `parse_type` calls (mirrors upstream's
 /// `parseAssemblyString(..., SlotMapping *)` pattern).
 ///
-/// The three fields are upstream's three out-parameters. `SlotMapping *` and
+/// The three public fields are upstream's three out-parameters. `SlotMapping *` and
 /// `AsmParserContext *` are filled in place there and are null when the caller
 /// did not ask for them; `ModuleSummaryIndex` comes back beside the module in
 /// `ParsedModuleAndIndex`. Here they travel together, because the by-product
 /// borrows the module it was parsed against.
 #[derive(Branded)]
-#[branded(Debug, Default)]
+#[branded(Debug)]
 pub struct ParsedModule<'ctx, B: ModuleBrand> {
+    layout: LayoutToken<'ctx, B>,
     pub slot_mapping: SlotMapping<'ctx, B>,
     /// The `ModuleSummaryIndex` half of upstream's `ParsedModuleAndIndex`.
     /// `None` when the parser was built without one, which is upstream's null
@@ -567,6 +560,37 @@ pub struct ParsedModule<'ctx, B: ModuleBrand> {
     /// [`Parser::with_context`]. `None` is upstream's null
     /// `AsmParserContext *`.
     pub parser_context: Option<AsmParserContext<'ctx, B>>,
+}
+
+impl<'ctx, B: ModuleBrand> ParsedModule<'ctx, B> {
+    /// Parse a type using this module's slot mapping.
+    pub fn parse_type(&mut self, src: impl AsRef<[u8]>) -> ParseResult<Type<'ctx, B>> {
+        crate::parser::parse_type_with_slots(src, &mut self.layout, &self.slot_mapping)
+    }
+
+    /// Parse a type prefix using this module's mapping and report bytes read.
+    pub fn parse_type_at_beginning(
+        &mut self,
+        src: impl AsRef<[u8]>,
+    ) -> ParseResult<(Type<'ctx, B>, usize)> {
+        crate::parser::parse_type_at_beginning_with_slots(src, &mut self.layout, &self.slot_mapping)
+    }
+
+    /// Parse another constant using the slot mapping from this module.
+    /// The parser keeps its exclusive loan so the result can retain references
+    /// into the module when the next constant is read.
+    pub fn parse_constant_value(
+        &mut self,
+        src: impl AsRef<[u8]>,
+        ty: Type<'ctx, B>,
+    ) -> ParseResult<Constant<'ctx, B>> {
+        crate::parser::parse_constant_value_with_slots(
+            src,
+            &mut self.layout,
+            ty,
+            &self.slot_mapping,
+        )
+    }
 }
 
 /// A `no_cfi @name` / `no_cfi @N` whose referent had not been defined when it
@@ -1217,7 +1241,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         Self::with_layout(src, key.module(), Some(key))
     }
 
-    /// A standalone parser has no editing authority. A block parser
+    /// A standalone parser has no layout-changing authority. A block parser
     /// lends its token to the builder until the current block ends.
     fn layout_mut(&mut self) -> ParseResult<&mut LayoutToken<'ctx, B>> {
         let loc = self.loc();
@@ -1226,15 +1250,43 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             .ok_or(ParseError::LayoutUnavailable { loc })
     }
 
-    /// Crate-internal: a parser that holds no [`LayoutToken`], for the
+    /// A metadata tuple inside a function can contain a nested constant
+    /// without a local symbol scope. Choose the active writer independently
+    /// of the grammar's optional function state.
+    fn constant_writer(&mut self) -> ParseResult<llvmkit_ir::ConstantWriter<'_, 'ctx, B>> {
+        let loc = self.loc();
+        match (
+            &mut self.body_operands,
+            &mut self.layout,
+            &mut self.standalone,
+        ) {
+            (Some(operands), _, _) => Ok(operands.constants()),
+            (_, Some(layout), _) => Ok(layout.constants()),
+            (_, _, Some(layout)) => Ok(layout.constants()),
+            _ => Err(ParseError::LayoutUnavailable { loc }),
+        }
+    }
+
+    fn body_operands_mut(
+        &mut self,
+        loc: Span,
+    ) -> ParseResult<&mut llvmkit_ir::BodyOperands<'ctx, B>> {
+        self.body_operands
+            .as_mut()
+            .ok_or(ParseError::LayoutUnavailable { loc })
+    }
+
+    /// Crate-internal: a parser that borrows a [`LayoutToken`] for the
     /// standalone type and constant entries (`parse_type`,
     /// `parse_constant_value` and their `_with_slots` and `_at_beginning`
     /// forms). They parse no basic block, so they change no layout.
     pub(crate) fn for_standalone(
         src: &'src [u8],
-        module: &'ctx Module<B, Unverified>,
+        key: &'src mut LayoutToken<'ctx, B>,
     ) -> ParseResult<Self> {
-        Self::with_layout(src, module, None)
+        let mut parser = Self::with_layout(src, key.module(), None)?;
+        parser.standalone = Some(key);
+        Ok(parser)
     }
 
     fn with_layout(
@@ -1253,6 +1305,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             parser_context: None,
             module,
             layout,
+            body_operands: None,
+            standalone: None,
             named_types: HashMap::new(),
             numbered_types: HashMap::new(),
             numbered_globals: NumberedValues::new(),
@@ -1310,7 +1364,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         key: LayoutToken<'ctx, B>,
         slots: &SlotMapping<'ctx, B>,
     ) -> ParseResult<Self> {
-        Ok(Self::new(src, key)?.seeded_from(slots))
+        Self::new(src, key)?.seeded_from(slots)
     }
 
     /// Crate-internal [`with_slot_mapping`](Self::with_slot_mapping) for the
@@ -1318,15 +1372,37 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// [`for_standalone`](Self::for_standalone).
     pub(crate) fn for_standalone_with_slots(
         src: &'src [u8],
-        module: &'ctx Module<B, Unverified>,
+        key: &'src mut LayoutToken<'ctx, B>,
         slots: &SlotMapping<'ctx, B>,
     ) -> ParseResult<Self> {
-        Ok(Self::for_standalone(src, module)?.seeded_from(slots))
+        Self::for_standalone(src, key)?.seeded_from(slots)
     }
 
     /// Seed the parser's numbered and named tables from a prior parse's slot
     /// mapping.
-    fn seeded_from(self, slots: &SlotMapping<'ctx, B>) -> Self {
+    fn seeded_from(self, slots: &SlotMapping<'ctx, B>) -> ParseResult<Self> {
+        // A caller can edit a public SlotMapping. Admit its types and global
+        // identities before a nested constant can use one as its receiver.
+        for ty in slots
+            .named_types
+            .values()
+            .chain(slots.numbered_types.values())
+        {
+            self.module
+                .admit_type(*ty)
+                .map_err(|error| self.builder_err("slot type", error))?;
+        }
+        for (_, global) in &slots.global_values {
+            let value = match *global {
+                GlobalRef::Function(f) => f.as_erased(),
+                GlobalRef::Variable(g) => g.as_erased(),
+                GlobalRef::Alias(a) => a.as_erased(),
+                GlobalRef::Ifunc(i) => i.as_erased(),
+            };
+            self.module
+                .resolve(value.id())
+                .map_err(|error| self.builder_err("slot global", error))?;
+        }
         let mut parser = self;
         parser.numbered_globals = slots.global_values.clone();
         parser.numbered_attr_groups = slots.attribute_groups.clone();
@@ -1370,7 +1446,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 )
             })
             .collect();
-        parser
+        Ok(parser)
     }
 
     /// A parser that also records the source range of every function, basic
@@ -1385,11 +1461,43 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         Ok(parser)
     }
 
-    fn resolve_md_slot(&mut self, slot: u32, loc: Span) -> MetadataId<B> {
-        if let Some(entry) = self.metadata_slots.get(&slot) {
-            return entry.id;
+    fn metadata_error(&self, source: IrError) -> ParseError {
+        ParseError::MetadataPublication {
+            source: Box::new(source),
+            loc: self.loc(),
         }
-        let id = self.module.metadata_reserve();
+    }
+
+    /// The builder holds the layout loan during a function body. Only its
+    /// disjoint append permission is needed to read a metadata operand.
+    fn metadata_mut(&mut self) -> ParseResult<llvmkit_ir::MetadataDeclarations<'_, 'ctx, B>> {
+        let loc = self.loc();
+        match (
+            &mut self.body_operands,
+            &mut self.layout,
+            &mut self.standalone,
+        ) {
+            (Some(operands), _, _) => Ok(operands.metadata()),
+            (_, Some(layout), _) => Ok(layout.metadata_declarations()),
+            (_, _, Some(layout)) => Ok(layout.metadata_declarations()),
+            _ => Err(ParseError::LayoutUnavailable { loc }),
+        }
+    }
+
+    fn store_metadata(&mut self, kind: MetadataKind<B>) -> ParseResult<MetadataId<B>> {
+        self.metadata_mut()?
+            .metadata_node(kind)
+            .map_err(|error| self.metadata_error(error))
+    }
+
+    fn resolve_md_slot(&mut self, slot: u32, loc: Span) -> ParseResult<MetadataId<B>> {
+        if let Some(entry) = self.metadata_slots.get(&slot) {
+            return Ok(entry.id);
+        }
+        let id = self
+            .metadata_mut()?
+            .metadata_reserve()
+            .map_err(|error| self.metadata_error(error))?;
         self.metadata_slots.insert(
             slot,
             MetadataSlotEntry {
@@ -1398,7 +1506,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 first_ref: loc,
             },
         );
-        id
+        Ok(id)
     }
 
     fn define_md_slot(
@@ -1418,19 +1526,23 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     loc,
                 });
             }
-            // The id was reserved by *this* module (`resolve_md_slot` ->
-            // `metadata_reserve`), so its tag matches and its slot is in range.
-            self.module
-                .metadata_set(entry.id, content)
-                .expect("metadata id was reserved by this module");
+            let layout = self
+                .layout
+                .as_mut()
+                .ok_or(ParseError::LayoutUnavailable { loc })?;
+            layout.metadata_set(entry.id, content).map_err(|source| {
+                ParseError::MetadataPublication {
+                    source: Box::new(source),
+                    loc,
+                }
+            })?;
             entry.defined = true;
             return Ok(entry.id);
         }
 
-        let id = self.module.metadata_reserve();
-        self.module
-            .metadata_set(id, content)
-            .expect("id returned by metadata_reserve on this module");
+        // Without a forward reference the definition can be published
+        // directly, without a separate empty placeholder.
+        let id = self.store_metadata(content)?;
         self.metadata_slots.insert(
             slot,
             MetadataSlotEntry {
@@ -1474,13 +1586,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             // `validateEndOfModule` opens with `if (!M) return false;`, so the
             // module-level resolution below is skipped whole.
             self.validate_end_of_index()?;
-            let summary_index = self.summary_index.take();
-            let parser_context = self.parser_context.take();
-            return Ok(ParsedModule {
-                slot_mapping: self.into_slot_mapping(),
-                summary_index,
-                parser_context,
-            });
+            return self.finish_parse();
         }
 
         // `if (M) { if (parseTargetDefinitions(DataLayoutCallback)) return true; }`.
@@ -1580,9 +1686,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // slot that `metadata_set` fills in place — so there is no step here.
         self.upgrade_tbaa_tags()?;
         llvmkit_ir::auto_upgrade::upgrade_module_flags(self.layout_mut()?)
-            .map_err(|error| self.builder_err("module flags", error))?;
+            .map_err(|error| self.metadata_error(error))?;
         llvmkit_ir::auto_upgrade::upgrade_nvvm_annotations(self.layout_mut()?)
-            .map_err(|error| self.builder_err("NVVM annotations", error))?;
+            .map_err(|error| self.metadata_error(error))?;
         llvmkit_ir::auto_upgrade::upgrade_section_attributes(self.layout_mut()?)
             .map_err(|error| self.builder_err("global section", error))?;
 
@@ -1591,12 +1697,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // reported only once the module itself is whole.
         self.validate_end_of_index()?;
 
-        let summary_index = self.summary_index.take();
-        let parser_context = self.parser_context.take();
+        self.finish_parse()
+    }
+
+    fn finish_parse(mut self) -> ParseResult<ParsedModule<'ctx, B>> {
+        let layout = self
+            .layout
+            .take()
+            .ok_or(ParseError::LayoutUnavailable { loc: self.loc() })?;
         Ok(ParsedModule {
+            layout,
+            summary_index: self.summary_index.take(),
+            parser_context: self.parser_context.take(),
             slot_mapping: self.into_slot_mapping(),
-            summary_index,
-            parser_context,
         })
     }
 
@@ -1609,22 +1722,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// nothing to upgrade, since an attachment set cannot lose an entry.
     fn upgrade_tbaa_tags(&mut self) -> ParseResult<()> {
         for (inst, loc) in core::mem::take(&mut self.insts_with_tbaa_tag) {
-            let Some(tag) = inst.metadata().get(&MetadataAttachmentKind::Tbaa) else {
-                continue;
-            };
-            let upgraded = llvmkit_ir::auto_upgrade::upgrade_tbaa_node(self.module, tag);
-            if upgraded != tag {
-                self.layout_mut()?
-                    .set_instruction_metadata(
-                        inst.to_erased().id(),
-                        MetadataAttachmentKind::Tbaa,
-                        upgraded,
-                    )
-                    .map_err(|error| ParseError::InstructionMetadataAttachment {
-                        source: Box::new(error),
-                        loc,
-                    })?;
-            }
+            llvmkit_ir::auto_upgrade::upgrade_tbaa_attachment(
+                self.layout_mut()?,
+                inst.to_erased().id(),
+            )
+            .map_err(|source| ParseError::InstructionMetadataAttachment {
+                source: Box::new(source),
+                loc,
+            })?;
         }
         Ok(())
     }
@@ -1652,7 +1757,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// The body of `ResolveForwardRefDSOLocalEquivalents`: the referent must
     /// exist, and its value type must be a function type.
     fn resolve_one_forward_ref_dso_local_equivalent(
-        &self,
+        &mut self,
         global: Option<GlobalRef<'ctx, B>>,
         name: &str,
         entry: ForwardRef<'ctx, B>,
@@ -1671,13 +1776,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 loc: entry.loc,
             });
         }
-        let equivalent = self
-            .module
-            .dso_local_equivalent_global(self.global_ref_to_constant(global))
-            .map_err(|e| self.builder_err("dso_local_equivalent", e))?;
+        let equivalent = {
+            let target = self.global_ref_to_constant(global);
+            self.constant_writer()?.dso_local_equivalent_global(target)
+        }
+        .map_err(|e| self.builder_err("dso_local_equivalent", e))?;
         entry
             .placeholder
-            .replace_all_uses_with(equivalent.as_erased())
+            .replace_all_uses_with(self.layout_mut()?, equivalent.as_erased())
             .map_err(|e| self.builder_err("forward dso_local_equivalent", e))
     }
 
@@ -1703,12 +1809,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     loc: item.loc,
                 });
             };
-            let no_cfi = self
-                .module
-                .no_cfi_global(self.global_ref_to_constant(global))
-                .map_err(|e| self.builder_err("no_cfi", e))?;
+            let no_cfi = {
+                let target = self.global_ref_to_constant(global);
+                self.constant_writer()?.no_cfi_global(target)
+            }
+            .map_err(|e| self.builder_err("no_cfi", e))?;
             item.placeholder
-                .replace_all_uses_with(no_cfi.as_erased())
+                .replace_all_uses_with(self.layout_mut()?, no_cfi.as_erased())
                 .map_err(|e| self.builder_err("forward no_cfi", e))?;
         }
         Ok(())
@@ -1719,6 +1826,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `LLParser::PerFunctionState::resolveForwardRefBlockAddresses`.
     fn resolve_block_addresses_for_function(
         &mut self,
+        emission: &mut BlockEmission<'_, 'ctx, B>,
         state: &PerFunctionState<'_, 'ctx, B>,
         function_ref: &NameOrId,
     ) -> ParseResult<()> {
@@ -1747,7 +1855,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             };
             let block = state.value_as_block_view(block, item.label_loc)?;
             let address = self
-                .module
+                .constant_writer()?
                 .block_address(state.func, &block)
                 .map_err(|e| self.builder_err("blockaddress", e))?;
             let expected = item.placeholder.ty();
@@ -1790,8 +1898,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     },
                 });
             }
-            item.placeholder
-                .replace_all_uses_with(address.as_erased())
+            self.body_operands_mut(item.label_loc)?
+                .resolve_between_blocks(emission, item.placeholder, address.as_erased())
                 .map_err(|e| self.builder_err("forward blockaddress", e))?;
         }
         Ok(())
@@ -1980,7 +2088,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let placeholder = entry.placeholder.as_value();
             let target = self.declare_incomplete_forward_ref(&name, placeholder, entry.loc)?;
             let target = self.global_ref_to_constant(target);
-            Self::rauw_forward_ref(entry, target)?;
+            self.rauw_forward_ref(entry, target)?;
         }
         // `if (!ForwardRefVals.empty()) return error(begin()->second.second,
         //    "use of undefined value '@" + begin()->first + "'");`
@@ -2078,6 +2186,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `AddrSpace` taken off the *aliasee's* pointer type, which is what
     /// `target_ty` is.
     fn resolve_alias_forward_ref(
+        &mut self,
         forward_ref: Option<ForwardRef<'ctx, B>>,
         definition: llvmkit_ir::Constant<'ctx, B>,
         target_ty: Type<'ctx, B>,
@@ -2092,19 +2201,20 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 loc: explicit_type_loc,
             });
         }
-        Self::rauw_forward_ref(entry, definition)
+        self.rauw_forward_ref(entry, definition)
     }
 
     /// `GVal->replaceAllUsesWith(GV); GVal->eraseFromParent();` — the half of
     /// every forward-reference block that carries no diagnostic. The erase is
     /// implicit: nothing holds the placeholder once its uses are rewritten.
     fn rauw_forward_ref(
+        &mut self,
         entry: ForwardRef<'ctx, B>,
         target: llvmkit_ir::Constant<'ctx, B>,
     ) -> ParseResult<()> {
         entry
             .placeholder
-            .replace_all_uses_with(target.as_erased())
+            .replace_all_uses_with(self.layout_mut()?, target.as_erased())
             .map_err(|e| ParseError::Message {
                 message: format!("cannot resolve forward reference: {e}").into(),
                 loc: entry.loc,
@@ -2299,13 +2409,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             check_valid_variable_type(loc, &format!("@{id}"), ty, placeholder_ty)?;
             return Ok(constant);
         }
-        let placeholder =
-            self.module
-                .forward_ref_value_placeholder(ty)
-                .map_err(|e| ParseError::Message {
-                    message: format!("cannot create forward reference: {e}").into(),
-                    loc,
-                })?;
+        let placeholder = self
+            .constant_writer()?
+            .forward_ref_value_placeholder(ty)
+            .map_err(|e| ParseError::Message {
+                message: format!("cannot create forward reference: {e}").into(),
+                loc,
+            })?;
         let constant = placeholder.as_constant();
         let entry = ForwardRef { placeholder, loc };
         match (name, id) {
@@ -2478,6 +2588,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         mut self,
         ty: Type<'ctx, B>,
     ) -> ParseResult<llvmkit_ir::Constant<'ctx, B>> {
+        let ty = self
+            .module
+            .admit_type(ty)
+            .map_err(|error| self.builder_err("constant type", error))?;
         // No re-wording. `LLParser::parseStandaloneConstantValue` propagates
         // `parseValID`, and its own `expected end of string` is a *parser*
         // diagnostic — `ErrorPriority::Parser` — so where the lexer already
@@ -5512,8 +5626,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// null at module level.
     fn parse_use_list_order(
         &mut self,
-        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
+        function: Option<(
+            &PerFunctionState<'_, 'ctx, B>,
+            &mut BlockEmission<'_, 'ctx, B>,
+        )>,
     ) -> ParseResult<()> {
+        let pfs = function.as_ref().map(|(state, _)| *state);
         let loc = self.loc();
         self.expect_keyword(Keyword::Uselistorder, "uselistorder directive")?;
         let ty = self.parse_type(false)?;
@@ -5521,20 +5639,26 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let value = self.convert_val_id_to_value(ty, val_id, pfs)?;
         self.expect_punct(PunctKind::Comma, "comma in uselistorder directive")?;
         let indexes = self.parse_use_list_order_indexes()?;
-        self.sort_use_list_order(value, &indexes, loc)
+        if let Some((_, emission)) = function {
+            emission
+                .sort_use_list(value, &indexes)
+                .map_err(|e| self.message_at(loc, e.to_string()))
+        } else {
+            self.sort_use_list_order(value, &indexes, loc)
+        }
     }
 
     /// `LLParser::sortUseListOrder`'s tail: apply the permutation and render
     /// its three `error(Loc, …)` texts, all of which anchor at the directive's
     /// first token rather than the current one.
     fn sort_use_list_order(
-        &self,
+        &mut self,
         value: llvmkit_ir::Value<'ctx, B>,
         indexes: &[u32],
         loc: Span,
     ) -> ParseResult<()> {
         value
-            .sort_use_list(indexes)
+            .sort_use_list(self.layout_mut()?, indexes)
             .map_err(|e| self.message_at(loc, e.to_string()))
     }
 
@@ -5709,7 +5833,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let named_metadata_id = self
             .layout_mut()?
             .get_or_insert_named_metadata(name)
-            .map_err(|error| self.builder_err("named metadata", error))?;
+            .map_err(|error| self.metadata_error(error))?;
 
         // Parse comma-separated operands. Almost all are `!N` slot
         // references, but `parseNamedMetadata` special-cases two spellings
@@ -5728,7 +5852,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     // metadata."
                     Some("DIExpression") => {
                         let content = self.parse_md_node_after_bang(false)?;
-                        own_metadata(self.module.metadata_node(content))
+                        self.store_metadata(content)?
                     }
                     // "DIArgLists should only appear inline in a function, as
                     // they may contain LocalAsMetadata arguments which require
@@ -5740,12 +5864,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         self.expect_exclaim("'!' before metadata operand")?;
                         let loc = self.loc();
                         let slot = self.parse_uint32()?;
-                        self.resolve_md_slot(slot, loc)
+                        self.resolve_md_slot(slot, loc)?
                     }
                 };
                 self.layout_mut()?
                     .named_metadata_add_operand(named_metadata_id, id)
-                    .map_err(|error| self.builder_err("named metadata operand", error))?;
+                    .map_err(|error| self.metadata_error(error))?;
                 if !self.eat_punct(PunctKind::Comma)? {
                     break;
                 }
@@ -5793,8 +5917,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Mirrors `LLParser::parseValueAsMetadata` statement for statement:
     /// record the type's location, parse the type under `TypeMsg`, reject a
     /// `metadata` type *before* any value is read, parse the value, then
-    /// `ValueAsMetadata::get`. Every caller upstream gives it arrives here, so
-    /// the roundtrip guard exists once, as upstream has it once.
+    /// `ValueAsMetadata::get`. The roundtrip guard lives in
+    /// [`Self::parse_metadata_value`], shared with DIArgList operands.
     ///
     /// `pfs` is upstream's nullable `PerFunctionState *`. `None` stands in for
     /// the no-function-state path and is rendered as `parse_global_value`,
@@ -5817,9 +5941,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     ) -> ParseResult<MetadataId<B>> {
         let value = self.parse_metadata_value(type_msg, pfs)?;
         // `MD = ValueAsMetadata::get(V);`
-        Ok(own_metadata(
-            self.module.metadata_node(MetadataKind::Constant(value)),
-        ))
+        self.store_metadata(MetadataKind::Constant(value))
     }
 
     /// The type and value evaluation in `LLParser::parseValueAsMetadata`,
@@ -5892,7 +6014,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let id = self.parse_metadata(pfs)?;
         // `parseMetadataAsValue`'s second statement,
         // `V = MetadataAsValue::get(Context, MD);`.
-        Ok(own_metadata(self.module.metadata_as_value(id)))
+        self.metadata_mut()?
+            .metadata_as_value(id)
+            .map_err(|error| self.metadata_error(error))
     }
 
     /// Mirrors `LLParser::parseMetadata(Metadata *&MD, PerFunctionState *PFS)`
@@ -5921,7 +6045,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 return self.parse_di_arg_list(pfs);
             }
             let kind = self.parse_md_node_after_bang(false)?;
-            return Ok(own_metadata(self.module.metadata_node(kind)));
+            return self.store_metadata(kind);
         }
 
         // `parseMetadata`'s fallthrough — `if (Lex.getKind() != lltok::exclaim)
@@ -5938,7 +6062,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let id = match self.peek() {
             Token::StringConstant(_) => {
                 let s = self.parse_string_constant("metadata string")?;
-                self.module.metadata_string(s)
+                self.store_metadata(MetadataKind::String(s))?
             }
             Token::LBrace => {
                 self.bump()?;
@@ -5952,16 +6076,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     }
                 }
                 self.expect_punct(PunctKind::RBrace, "end of metadata node")?;
-                own_metadata(self.module.metadata_tuple(operands))
+                self.store_metadata(MetadataKind::Tuple {
+                    distinct: false,
+                    operands,
+                })?
             }
             Token::MetadataVar(_) => {
                 let kind = self.parse_md_node_after_bang(false)?;
-                own_metadata(self.module.metadata_node(kind))
+                self.store_metadata(kind)?
             }
             _ => {
                 let loc = self.loc();
                 let slot = self.parse_uint32()?;
-                self.resolve_md_slot(slot, loc)
+                self.resolve_md_slot(slot, loc)?
             }
         };
         Ok(id)
@@ -5971,19 +6098,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         match self.peek() {
             Token::MetadataVar(_) => {
                 let kind = self.parse_md_node_after_bang(false)?;
-                Ok(own_metadata(self.module.metadata_node(kind)))
+                self.store_metadata(kind)
             }
             Token::Exclaim => {
                 self.bump()?;
                 match self.peek() {
                     Token::LBrace | Token::MetadataVar(_) => {
                         let kind = self.parse_md_node_after_bang(false)?;
-                        Ok(own_metadata(self.module.metadata_node(kind)))
+                        self.store_metadata(kind)
                     }
                     _ => {
                         let loc = self.loc();
                         let slot = self.parse_uint32()?;
-                        Ok(self.resolve_md_slot(slot, loc))
+                        self.resolve_md_slot(slot, loc)
                     }
                 }
             }
@@ -6017,12 +6144,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_md_tuple_operand(&mut self) -> ParseResult<MetadataId<B>> {
         if matches!(self.peek(), Token::Kw(Keyword::Null)) {
             self.bump()?;
-            return Ok(own_metadata(self.module.metadata_node(MetadataKind::Null)));
+            return self.store_metadata(MetadataKind::Null);
         }
 
         if matches!(self.peek(), Token::MetadataVar(_)) {
             let content = self.parse_md_node_after_bang(false)?;
-            return Ok(own_metadata(self.module.metadata_node(content)));
+            return self.store_metadata(content);
         }
 
         if self.peek_begins_a_type() {
@@ -6042,16 +6169,16 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         match self.peek() {
             Token::StringConstant(_) => {
                 let s = self.parse_string_constant("metadata string operand")?;
-                Ok(self.module.metadata_string(s))
+                self.store_metadata(MetadataKind::String(s))
             }
             Token::LBrace | Token::MetadataVar(_) => {
                 let content = self.parse_md_node_after_bang(false)?;
-                Ok(own_metadata(self.module.metadata_node(content)))
+                self.store_metadata(content)
             }
             _ => {
                 let loc = self.loc();
                 let slot = self.parse_uint32()?;
-                Ok(self.resolve_md_slot(slot, loc))
+                self.resolve_md_slot(slot, loc)
             }
         }
     }
@@ -6688,9 +6815,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             }
             Token::MetadataVar(_) => {
                 let content = self.parse_md_node_after_bang(false)?;
-                Ok(MetadataFieldValue::Metadata(own_metadata(
-                    self.module.metadata_node(content),
-                )))
+                Ok(MetadataFieldValue::Metadata(self.store_metadata(content)?))
             }
             Token::Exclaim => {
                 self.bump()?;
@@ -6711,19 +6836,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     }
                     Token::StringConstant(_) => {
                         let s = self.parse_string_constant("metadata string")?;
-                        Ok(MetadataFieldValue::Metadata(self.module.metadata_string(s)))
+                        Ok(MetadataFieldValue::Metadata(
+                            self.store_metadata(MetadataKind::String(s))?,
+                        ))
                     }
                     Token::MetadataVar(_) => {
                         let content = self.parse_md_node_after_bang(false)?;
-                        Ok(MetadataFieldValue::Metadata(own_metadata(
-                            self.module.metadata_node(content),
-                        )))
+                        Ok(MetadataFieldValue::Metadata(self.store_metadata(content)?))
                     }
                     _ => {
                         let loc = self.loc();
                         let slot = self.parse_uint32()?;
                         Ok(MetadataFieldValue::Metadata(
-                            self.resolve_md_slot(slot, loc),
+                            self.resolve_md_slot(slot, loc)?,
                         ))
                     }
                 }
@@ -6864,24 +6989,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // lookahead rather than requiring one operand.
         if !matches!(self.peek(), Token::RParen) {
             loop {
-                // `if (parseValueAsMetadata(MD, "expected value-as-metadata
-                // operand", PFS)) return true;` — the same routine
-                // `parseMetadata`'s fall-through uses, with `parseDIArgList`'s
-                // own `TypeMsg`. Inlining it here cost the `isMetadataTy`
-                // guard: `!DIArgList(metadata %a)` reported a type mismatch on
-                // the value instead of `invalid metadata-value-metadata
-                // roundtrip` on the type.
-                let md = self.parse_value_as_metadata("value-as-metadata operand", Some(state))?;
-                // `Args.push_back(dyn_cast<ValueAsMetadata>(MD));` — llvmkit
-                // stores a `DIArgList` operand as the value itself, which is
-                // what a `ValueAsMetadata` wraps, so the cast is the unwrap.
-                // `parse_value_as_metadata` returns on exactly one path and it
-                // builds `MetadataKind::Constant`, so the `else` is dead by
-                // construction, as upstream's `dyn_cast` never fails here.
-                let Some(MetadataKind::Constant(value_id)) = self.module.metadata_get(md) else {
-                    unreachable!("parse_value_as_metadata yields MetadataKind::Constant")
-                };
-                arguments.push(value_id);
+                // LLParser::parseDIArgList stores ValueAsMetadata operands.
+                // Our list stores value IDs directly, so a separate Constant
+                // node would register an extra use for every argument.
+                arguments
+                    .push(self.parse_metadata_value("value-as-metadata operand", Some(state))?);
                 if !self.eat_punct(PunctKind::Comma)? {
                     break;
                 }
@@ -6889,9 +7001,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
 
         self.expect_punct(PunctKind::RParen, "')' here")?;
-        Ok(own_metadata(self.module.metadata_node(
-            llvmkit_ir::metadata::MetadataKind::ArgList { arguments },
-        )))
+        self.store_metadata(MetadataKind::ArgList { arguments })
     }
 
     /// Whether the lookahead is the `!DIArgList` spelling, which is a
@@ -7201,7 +7311,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // the struct. This counts as a definition as far as the .ll file goes.
         if matches!(self.peek(), Token::Kw(Keyword::Opaque)) {
             self.bump()?;
-            return Ok(self.define_struct_entry(key, entry));
+            return self.define_struct_entry(key, entry);
         }
 
         // If the type starts with '<', then it is either a packed struct or a
@@ -7223,14 +7333,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
         // The entry is made before the body is parsed, so a body that names
         // this definition meets this struct.
-        let ty = self.define_struct_entry(key, entry);
+        let ty = self.define_struct_entry(key, entry)?;
         let struct_ty: StructType<'ctx, llvmkit_ir::StructBodyDyn, B> = StructType::try_from(ty)
-            .unwrap_or_else(|_| {
-                unreachable!(
-                    "`cast<StructType>(Entry.first)`: an undefined entry is a forward \
-                     reference, which `parseType` creates as a struct"
-                )
-            });
+            .map_err(|source| ParseError::TypeDeclaration {
+                source: Box::new(source),
+                loc: type_loc,
+            })?;
 
         let body = self.parse_struct_body()?;
         if is_packed {
@@ -7238,9 +7346,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
 
         // `setBodyOrError`'s message goes straight to `tokError`.
-        self.module
+        let loc = self.loc();
+        self.layout_mut()?
+            .types()
             .set_struct_body_dyn(struct_ty, body, is_packed)
-            .map_err(|e| self.message(e.to_string()))?;
+            .map_err(|source| ParseError::TypeDeclaration {
+                source: Box::new(source),
+                loc,
+            })?;
         Ok(ty)
     }
 
@@ -7251,11 +7364,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         &mut self,
         key: &TypeEntryKey,
         entry: Option<TypeEntry<'ctx, B>>,
-    ) -> Type<'ctx, B> {
+    ) -> ParseResult<Type<'ctx, B>> {
         let ty = match (entry, key) {
             (Some(entry), _) => entry.ty,
-            (None, TypeEntryKey::Named(name)) => self.create_identified_struct(Some(name)),
-            (None, TypeEntryKey::Numbered(_)) => self.create_identified_struct(None),
+            (None, TypeEntryKey::Named(name)) => self.create_identified_struct(Some(name))?,
+            (None, TypeEntryKey::Numbered(_)) => self.create_identified_struct(None)?,
         };
         self.set_type_entry(
             key,
@@ -7264,23 +7377,30 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 forward_ref_loc: None,
             },
         );
-        ty
+        Ok(ty)
     }
 
     /// Mirrors `StructType::create(Context, Name)`: always a new struct, and
     /// `setName` keeps its name unique, so a name the module already uses takes
     /// a `.N` suffix rather than meeting the struct that holds it.
-    fn create_identified_struct(&self, name: Option<&str>) -> Type<'ctx, B> {
-        let st = self.module.anonymous_identified_struct();
-        if let Some(name) = name {
-            self.module.set_struct_name(st, name).unwrap_or_else(|_| {
-                unreachable!(
-                    "a struct created on the line above is this module's, identified, \
-                     and held by no schema"
-                )
-            });
+    fn create_identified_struct(&mut self, name: Option<&str>) -> ParseResult<Type<'ctx, B>> {
+        let loc = self.loc();
+        let name = name.unwrap_or_default();
+        let st = match (
+            &mut self.body_operands,
+            &mut self.layout,
+            &mut self.standalone,
+        ) {
+            (Some(operands), _, _) => operands.create_identified_struct(name),
+            (_, Some(layout), _) => layout.types().create_identified_struct(name),
+            (_, _, Some(layout)) => layout.types().create_identified_struct(name),
+            _ => return Err(ParseError::LayoutUnavailable { loc }),
         }
-        st.as_type()
+        .map_err(|source| ParseError::TypeDeclaration {
+            source: Box::new(source),
+            loc,
+        })?;
+        Ok(st.as_type())
     }
 
     /// The entry at `key`: `NamedTypes[Name]` or `NumberedTypes[TypeID]`.
@@ -7401,13 +7521,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         .ok_or_else(|| self.expected("local identifier payload"))?;
                     let loc = self.loc();
                     self.bump()?;
-                    self.lookup_or_forward_named_type(&name, loc)
+                    self.lookup_or_forward_named_type(&name, loc)?
                 }
                 Token::LocalVarId(n) => {
                     let id = n;
                     let loc = self.loc();
                     self.bump()?;
-                    self.lookup_or_forward_numbered_type(id, loc)
+                    self.lookup_or_forward_numbered_type(id, loc)?
                 }
                 _ => {
                     return Err(ParseError::Expected {
@@ -7774,11 +7894,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// undefined `%name` becomes an opaque identified struct on the spot, and
     /// the reference's location is remembered so `validateEndOfModule` can
     /// blame it if no definition ever arrives.
-    fn lookup_or_forward_named_type(&mut self, name: &str, loc: Span) -> Type<'ctx, B> {
+    fn lookup_or_forward_named_type(
+        &mut self,
+        name: &str,
+        loc: Span,
+    ) -> ParseResult<Type<'ctx, B>> {
         if let Some(entry) = self.named_types.get(name) {
-            return entry.ty;
+            return Ok(entry.ty);
         }
-        let ty = self.create_identified_struct(Some(name));
+        let ty = self.create_identified_struct(Some(name))?;
         self.named_types.insert(
             name.to_owned(),
             TypeEntry {
@@ -7786,7 +7910,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 forward_ref_loc: Some(loc),
             },
         );
-        ty
+        Ok(ty)
     }
 
     /// The `lltok::LocalVarID` twin of [`Self::lookup_or_forward_named_type`],
@@ -7796,11 +7920,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// and `%1 = type {i32}` must stay distinct types, and a forward-referenced
     /// `%0` has to be the same type as the `%0` its definition later fills in.
     /// A literal empty struct could be neither.
-    fn lookup_or_forward_numbered_type(&mut self, id: u32, loc: Span) -> Type<'ctx, B> {
+    fn lookup_or_forward_numbered_type(
+        &mut self,
+        id: u32,
+        loc: Span,
+    ) -> ParseResult<Type<'ctx, B>> {
         if let Some(entry) = self.numbered_types.get(&id) {
-            return entry.ty;
+            return Ok(entry.ty);
         }
-        let ty = self.create_identified_struct(None);
+        let ty = self.create_identified_struct(None)?;
         self.numbered_types.insert(
             id,
             TypeEntry {
@@ -7808,7 +7936,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 forward_ref_loc: Some(loc),
             },
         );
-        ty
+        Ok(ty)
     }
 
     // ── Globals ──────────────────────────────────────────────────────────
@@ -8104,7 +8232,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // The `GVal->replaceAllUsesWith(GV); GVal->eraseFromParent();` half of
         // the block above, run once the definition exists.
         if let Some(entry) = forward_ref {
-            Self::rauw_forward_ref(entry, g.as_global_constant_ptr())?;
+            self.rauw_forward_ref(entry, g.as_global_constant_ptr())?;
         }
         if let NameOrId::Id(id) = name_id {
             self.numbered_globals
@@ -8269,7 +8397,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 .module
                 .resolve(a)
                 .map_err(|error| self.builder_err("value identity", error))?;
-            Self::resolve_alias_forward_ref(
+            self.resolve_alias_forward_ref(
                 forward_ref,
                 a_view.as_global_constant_ptr(),
                 target_ty,
@@ -8317,7 +8445,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 .module
                 .resolve(i)
                 .map_err(|error| self.builder_err("value identity", error))?;
-            Self::resolve_alias_forward_ref(
+            self.resolve_alias_forward_ref(
                 forward_ref,
                 i_view.as_global_constant_ptr(),
                 target_ty,
@@ -8574,7 +8702,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 };
                 self.check_aggregate_elements(&values, "array", first_elt_loc)?;
                 let c = array_ty
-                    .const_array(values)
+                    .const_array(self.constant_writer()?, values)
                     .map_err(|e| self.builder_err("array constant", e))?;
                 Ok(ValIdKind::Constant(c.as_constant()))
             }
@@ -8611,7 +8739,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .module
                     .vector_type(element_ty, lanes)
                     .map_err(|e| self.builder_err("vector constant", e))?
-                    .const_vector(values)
+                    .const_vector(self.constant_writer()?, values)
                     .map_err(|e| self.builder_err("vector constant", e))?;
                 Ok(ValIdKind::Constant(c.as_constant()))
             }
@@ -8640,7 +8768,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .map(|byte| i8_ty.const_int(*byte).as_constant())
                     .collect();
                 let c = ArrayType::of(i8_ty, u64::try_from(values.len()).unwrap_or(u64::MAX))
-                    .const_array(values)
+                    .const_array(self.constant_writer()?, values)
                     .map_err(|e| self.builder_err("c\"...\" constant", e))?;
                 Ok(ValIdKind::Constant(c.as_constant()))
             }
@@ -8781,7 +8909,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// words this one without the got/expected suffix its other mismatches
     /// carry.
     fn struct_initializer_constant(
-        &self,
+        &mut self,
         loc: Span,
         ty: Type<'ctx, B>,
         values: &[llvmkit_ir::Constant<'ctx, B>],
@@ -8811,13 +8939,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             }
         }
         struct_ty
-            .const_struct(values.to_vec())
+            .const_struct(self.constant_writer()?, values.iter().copied())
             .map(|c| c.as_constant())
             .map_err(|e| self.builder_err_at(loc, "struct constant", e))
     }
 
     fn splat_constant(
-        &self,
+        &mut self,
         loc: Span,
         ty: Type<'ctx, B>,
         scalar: llvmkit_ir::Constant<'ctx, B>,
@@ -8842,7 +8970,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // ID.ConstantVal)`, which stores no lane list, so a long vector costs
         // one constant.
         vec_ty
-            .const_splat(scalar)
+            .const_splat(self.constant_writer()?, scalar)
             .map(|c| c.as_constant())
             .map_err(|e| self.builder_err_at(loc, "splat constant", e))
     }
@@ -8986,10 +9114,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         match id.kind {
             ValIdKind::LocalName(name) => pfs
                 .ok_or_else(|| self.message_at(loc, "invalid use of function-local name"))?
-                .local_value(self.module, LocalRef::Named(&name), ty, loc),
+                .local_value(LocalRef::Named(&name), ty, loc),
             ValIdKind::LocalId(id) => pfs
                 .ok_or_else(|| self.message_at(loc, "invalid use of function-local name"))?
-                .local_value(self.module, LocalRef::Numbered(id), ty, loc),
+                .local_value(LocalRef::Numbered(id), ty, loc),
             ValIdKind::GlobalName(name) => self.resolve_global_name_as_value(loc, name, ty),
             ValIdKind::GlobalId(id) => self.resolve_global_id_as_value(loc, id, ty),
             ValIdKind::ApsInt(parsed) => {
@@ -9470,7 +9598,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     if let Some(block) = state.defined_block(&label) {
                         let block = state.value_as_block_view(block, label_loc)?;
                         return self
-                            .module
+                            .constant_writer()?
                             .block_address(function, &block)
                             .map_err(|e| self.builder_err("blockaddress", e));
                     }
@@ -9500,7 +9628,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                             .ok_or_else(|| {
                                 self.message_at(label_loc, "referenced value is not a basic block")
                             })?;
-                        self.module
+                        self.constant_writer()?
                             .block_address(function, &block)
                             .map_err(|e| self.builder_err("blockaddress", e))
                     }
@@ -9545,7 +9673,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         locs: BlockAddressLocs,
     ) -> ParseResult<llvmkit_ir::Constant<'ctx, B>> {
         let placeholder = self
-            .module
+            .constant_writer()?
             .forward_ref_value_placeholder(expected_ty)
             .map_err(|e| self.builder_err("blockaddress placeholder", e))?;
         let constant = placeholder.as_constant();
@@ -9620,9 +9748,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 loc: operand_loc,
             });
         }
-        self.module
-            .dso_local_equivalent_global(self.global_ref_to_constant(global))
-            .map_err(|e| self.builder_err("dso_local_equivalent", e))
+        {
+            let target = self.global_ref_to_constant(global);
+            self.constant_writer()?.dso_local_equivalent_global(target)
+        }
+        .map_err(|e| self.builder_err("dso_local_equivalent", e))
     }
 
     /// Mint — or re-use — the placeholder a forward `dso_local_equivalent`
@@ -9650,7 +9780,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Ok(entry.placeholder.as_constant());
         }
         let placeholder = self
-            .module
+            .constant_writer()?
             .forward_ref_value_placeholder(ptr_ty)
             .map_err(|e| self.builder_err("dso_local_equivalent placeholder", e))?;
         let constant = placeholder.as_constant();
@@ -9679,10 +9809,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             NameOrId::Id(id) => self.numbered_globals.get(*id).copied(),
         };
         if let Some(global) = global {
-            return self
-                .module
-                .no_cfi_global(self.global_ref_to_constant(global))
-                .map_err(|e| self.builder_err("no_cfi", e));
+            return {
+                let target = self.global_ref_to_constant(global);
+                self.constant_writer()?.no_cfi_global(target)
+            }
+            .map_err(|e| self.builder_err("no_cfi", e));
         }
         // `getGlobalVal`: the referent joins `ForwardRefVals` exactly as a bare
         // `@name` operand would, so an undefined one is reported by that
@@ -9694,7 +9825,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             NameOrId::Id(id) => self.global_forward_ref(None, Some(*id), ptr_ty, loc)?,
         };
         let placeholder = self
-            .module
+            .constant_writer()?
             .forward_ref_value_placeholder(ptr_ty)
             .map_err(|e| self.builder_err("no_cfi placeholder", e))?;
         let constant = placeholder.as_constant();
@@ -9736,7 +9867,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             self.module.ptr_type_in::<0>().const_null().as_constant()
         };
         self.expect_punct(PunctKind::RParen, "')' in constant ptrauth expression")?;
-        self.module
+        self.constant_writer()?
             .ptr_auth(
                 pointer,
                 key,
@@ -10156,7 +10287,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// validator is stricter than the parser's port of upstream's: it is kept
     /// as the typed [`ParseError::Constant`] rather than lost.
     fn build_constant_expr(
-        &self,
+        &mut self,
         id_loc: Span,
         result_ty: Type<'ctx, B>,
         source_ty: Option<Type<'ctx, B>>,
@@ -10169,7 +10300,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             Some(source_ty) => options.source_ty(source_ty),
             None => options,
         };
-        self.module
+        self.constant_writer()?
             .constant_expr_with_options(
                 result_ty,
                 opcode,
@@ -11974,7 +12105,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 // `if (FwdFn) { FwdFn->replaceAllUsesWith(Fn);
                 // FwdFn->eraseFromParent(); }`.
                 if let Some(entry) = forward_ref {
-                    Self::rauw_forward_ref(entry, f.as_global_constant_ptr())?;
+                    self.rauw_forward_ref(entry, f.as_global_constant_ptr())?;
                 }
                 for (slot, name) in param_names.into_iter().enumerate() {
                     if let Some(name) = name {
@@ -12040,7 +12171,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // every setter and the argument-name loop, and before `parseDeclare`
         // resumes with the attachments it read ahead of the header.
         if let Some(entry) = forward_ref {
-            Self::rauw_forward_ref(entry, f.as_global_constant_ptr())?;
+            self.rauw_forward_ref(entry, f.as_global_constant_ptr())?;
         }
         // `parseDeclare` applies the attachments it read *before* the header,
         // in the order they were written. There is no trailing form: a
@@ -12208,7 +12339,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // recursive call in the body below sees the real `Function`, not the
         // placeholder.
         if let Some(entry) = forward_ref {
-            Self::rauw_forward_ref(entry, f.as_global_constant_ptr())?;
+            self.rauw_forward_ref(entry, f.as_global_constant_ptr())?;
         }
         // `parseDefine` reads the attachments *after* the header, through
         // `parseOptionalFunctionMetadata`, and before the body's `{`.
@@ -12232,20 +12363,22 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
         self.expect_punct(PunctKind::LBrace, "'{' in function body")?;
 
-        let mut layout = self
+        let layout = self
             .layout
             .take()
             .ok_or(ParseError::LayoutUnavailable { loc: decl_loc })?;
+        let llvmkit_ir::FunctionWriters { mut body, operands } = layout
+            .into_function_body(f)
+            .map_err(|source| ParseError::BlockConstruction {
+                source: Box::new(source),
+                loc: decl_loc,
+            })?;
+        self.body_operands = Some(operands);
         let parsed = (|| {
             let llvmkit_ir::BlockWriters {
                 declarations,
                 mut emission,
-            } = layout
-                .forward_blocks(f)
-                .map_err(|source| ParseError::BlockConstruction {
-                    source: Box::new(source),
-                    loc: decl_loc,
-                })?;
+            } = body.writers();
             let mut state = PerFunctionState::new(f, declarations);
             // Mirrors `PerFunctionState::PerFunctionState`, which walks the
             // created function's arguments and hands every *unnamed* one the next
@@ -12287,7 +12420,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             // blocks the addresses name. llvmkit resolves at the close instead —
             // by then every block exists for real, so no placeholder blocks are
             // needed, and the labels are still numbered.
-            self.resolve_block_addresses_for_function(&state, &name_id)?;
+            self.resolve_block_addresses_for_function(&mut emission, &state, &name_id)?;
             // Upstream eats the `}` *then* runs `PFS.finishFunction()`, so a body
             // that both ends early and leaves a value undefined reports the
             // missing brace first.
@@ -12303,7 +12436,18 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             self.record_function_location(f, function_start);
             state.finish(self.module)
         })();
-        self.layout = Some(layout);
+        let operands = self
+            .body_operands
+            .take()
+            .ok_or(ParseError::LayoutUnavailable { loc: decl_loc })?;
+        self.layout =
+            Some(
+                body.finish(operands)
+                    .map_err(|source| ParseError::BlockConstruction {
+                        source: Box::new(source),
+                        loc: decl_loc,
+                    })?,
+            );
         parsed
     }
 
@@ -12382,7 +12526,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
         // Then, and only then, the `uselistorder` directives.
         while !matches!(self.peek(), Token::RBrace) {
-            self.parse_use_list_order(Some(state))?;
+            self.parse_use_list_order(Some((state, emission)))?;
         }
         Ok(())
     }
@@ -12440,7 +12584,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // A record immediately before an invoke or callbr can refer to
         // its result. Register both location and address uses before RAUW.
         if let Some(binding) = terminal {
-            state.bind_local(&binding.name, binding.value, binding.loc)?;
+            state.bind_local(&binding.name, binding.value, binding.loc, |reference| {
+                self.body_operands_mut(binding.loc)?
+                    .resolve_between_blocks(layout, reference, binding.value)
+                    .map_err(|source| ParseError::BlockConstruction {
+                        source: Box::new(source),
+                        loc: binding.loc,
+                    })
+            })?;
         }
         // `ParserContext->addBlockLocation(BB, FileLocRange(BBStart,
         // Lex.getPrevTokEndLineColumnPos()))`.
@@ -12754,7 +12905,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     builder.as_mut(),
                     instruction_start,
                 )?;
-                state.bind_local(&result_name, value, result_loc)?;
+                state.bind_local(&result_name, value, result_loc, |reference| {
+                    let active = borrow_live_builder(&mut builder, result_loc)?;
+                    self.body_operands_mut(result_loc)?
+                        .resolve_at_end(active, reference, value)
+                        .map_err(|source| ParseError::BlockConstruction {
+                            source: Box::new(source),
+                            loc: result_loc,
+                        })
+                })?;
                 seen_non_phi = true;
                 continue;
             }
@@ -12912,7 +13071,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 builder.as_mut(),
                 instruction_start,
             )?;
-            state.bind_local(&result_name, value, result_loc)?;
+            state.bind_local(&result_name, value, result_loc, |reference| {
+                let active = borrow_live_builder(&mut builder, result_loc)?;
+                self.body_operands_mut(result_loc)?
+                    .resolve_at_end(active, reference, value)
+                    .map_err(|source| ParseError::BlockConstruction {
+                        source: Box::new(source),
+                        loc: result_loc,
+                    })
+            })?;
         }
     }
 
@@ -15042,7 +15209,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         loc: data.loc,
                     }
                 })?;
-                self.module
+                self.body_operands
+                    .as_mut()
+                    .ok_or(ParseError::LayoutUnavailable { loc: data.loc })?
                     .inline_asm(parsed_fn_ty, data.asm, data.constraints, {
                         let mut options =
                             llvmkit_ir::InlineAsmOptions::new().with_dialect(data.dialect);
@@ -15057,6 +15226,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         }
                         options
                     })
+                    .map_err(|source| ParseError::InlineAsmPublication {
+                        source: Box::new(source),
+                        loc: data.loc,
+                    })?
             })),
             ParsedDirectCallee::Value { v, loc } => {
                 // Mirrors `PerFunctionState::getVal`'s type check: whatever
@@ -16405,12 +16578,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
         name: &str,
         loc: Span,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
-        self.local_value(
-            module,
-            LocalRef::Named(name),
-            module.label_type().as_type(),
-            loc,
-        )
+        self.local_value(LocalRef::Named(name), module.label_type().as_type(), loc)
     }
 
     /// Look up or lazily create the named basic block, as a label identity.
@@ -16527,12 +16695,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
         id: u32,
         loc: Span,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
-        self.local_value(
-            module,
-            LocalRef::Numbered(id),
-            module.label_type().as_type(),
-            loc,
-        )
+        self.local_value(LocalRef::Numbered(id), module.label_type().as_type(), loc)
     }
 
     /// Mirrors `PerFunctionState::getBB(unsigned ID, LocTy)` together with
@@ -16752,7 +16915,6 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
     /// through `convertValIDToValue` -> `getVal`, not through `getBB`.
     fn local_value(
         &self,
-        module: &'ctx Module<B, Unverified>,
         reference: LocalRef<'_>,
         ty: Type<'ctx, B>,
         loc: Span,
@@ -16810,13 +16972,15 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
             }
             return Ok(value);
         }
-        let placeholder =
-            module
-                .forward_ref_value_placeholder(ty)
-                .map_err(|e| ParseError::Message {
-                    message: format!("cannot create forward reference: {e}").into(),
-                    loc,
-                })?;
+        let placeholder = self
+            .forward_blocks
+            .try_borrow_mut()
+            .map_err(|_| ParseError::LayoutUnavailable { loc })?
+            .forward_ref_value_placeholder(ty)
+            .map_err(|e| ParseError::Message {
+                message: format!("cannot create forward reference: {e}").into(),
+                loc,
+            })?;
         let value = placeholder.as_value();
         let entry = ForwardRef { placeholder, loc };
         match reference {
@@ -16841,6 +17005,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
         entry: ForwardRef<'ctx, B>,
         definition: llvmkit_ir::Value<'ctx, B>,
         loc: Span,
+        resolve: impl FnOnce(llvmkit_ir::ForwardRefValue<'ctx, B>) -> ParseResult<()>,
     ) -> ParseResult<()> {
         if entry.placeholder.ty() != definition.ty() {
             return Err(ParseError::InstructionForwardReferencedWithType {
@@ -16848,13 +17013,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
                 loc,
             });
         }
-        entry
-            .placeholder
-            .replace_all_uses_with(definition)
-            .map_err(|e| ParseError::Message {
-                message: format!("cannot resolve forward reference: {e}").into(),
-                loc,
-            })
+        resolve(entry.placeholder)
     }
 
     /// Install an instruction's result name. Mirrors
@@ -16864,6 +17023,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
         lhs: &LocalLhs,
         v: llvmkit_ir::Value<'ctx, B>,
         loc: Span,
+        resolve: impl FnOnce(llvmkit_ir::ForwardRefValue<'ctx, B>) -> ParseResult<()>,
     ) -> ParseResult<()> {
         if v.ty().is_void() {
             return reject_named_void(lhs, loc);
@@ -16872,7 +17032,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
             LocalLhs::Named(n) => {
                 let forward = self.forward_ref_named.borrow_mut().remove(n.as_str());
                 if let Some(entry) = forward {
-                    Self::resolve_forward_ref(entry, v, loc)?;
+                    Self::resolve_forward_ref(entry, v, loc, resolve)?;
                 }
                 if self.local_named.insert(n.clone(), v).is_some() {
                     // `setInstName` sets the name and then notices the symbol
@@ -16902,7 +17062,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
                 }
                 let forward = self.forward_ref_numbered.borrow_mut().remove(&id);
                 if let Some(entry) = forward {
-                    Self::resolve_forward_ref(entry, v, loc)?;
+                    Self::resolve_forward_ref(entry, v, loc, resolve)?;
                 }
                 if self.local_numbered.insert(id, v).is_some() {
                     return Err(self.invalid_numbered_slot(id, loc));

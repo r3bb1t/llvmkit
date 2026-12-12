@@ -62,16 +62,16 @@ use super::metadata::{
     DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, StoredBrand,
 };
 use super::module::{
-    AnalysisRevision, Module, ModuleBrand, ModuleCore, ModuleRef, ModuleView, PendingSemanticEdit,
-    Unverified,
+    AnalysisRevision, Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified,
 };
 use super::pass_context::ModuleEditor;
+use super::publication_cell::PublicationStorage;
 use super::term_open_state::Closed as TermClosed;
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::r#use::Use;
 use super::user::User;
 use super::value::{
-    HasDebugLoc, HasName, IsValue, SetName, Typed, UseList, Value, ValueData, ValueKindData,
+    HasDebugLoc, HasName, IsValue, SetName, Typed, UseListStorage, Value, ValueData, ValueKindData,
     ValueSlot, ValueSlotAccess, ValueUse, sealed,
 };
 use super::value_id::{BlockId, ValueId, ViewIn};
@@ -127,8 +127,8 @@ pub(super) struct InstructionData {
     // after an edit and its inverse. No counter to wrap or reserve.
     matched: MatchState,
     pub(super) kind: InstructionKindData,
-    metadata: core::cell::RefCell<MetadataAttachmentSet<StoredBrand>>,
-    pub(super) debug_records: core::cell::RefCell<Vec<DebugRecord<StoredBrand>>>,
+    metadata: PublicationStorage<MetadataAttachmentSet<StoredBrand>>,
+    pub(super) debug_records: PublicationStorage<Vec<DebugRecord<StoredBrand>>>,
 }
 
 impl InstructionData {
@@ -159,8 +159,8 @@ impl InstructionData {
                 parent.map_or(Placement::Detached, Placement::Attached),
             )),
             kind,
-            metadata: core::cell::RefCell::new(MetadataAttachmentSet::new()),
-            debug_records: core::cell::RefCell::new(Vec::new()),
+            metadata: PublicationStorage::new(MetadataAttachmentSet::new()),
+            debug_records: PublicationStorage::new(Vec::new()),
         }
     }
 }
@@ -239,9 +239,10 @@ pub(super) fn push_instruction_debug_record<B: ModuleBrand>(
     let edit = core.begin_semantic_edit()?;
     let data = instruction.data();
     data.invalidate_match();
-    let mut records = data.debug_records.borrow_mut();
-    register_debug_record_uses(instruction.id, records.len(), &record, core);
+    let mut records = data.debug_records.write(&edit);
+    register_debug_record_uses(instruction.id, records.len(), &record, &edit);
     records.push(record);
+    drop(records);
     edit.complete();
     Ok(())
 }
@@ -259,10 +260,22 @@ fn set_instruction_metadata<B: ModuleBrand>(
     let core = module.core_ref();
     let node = MetadataId::from_raw(module.id(), core.metadata_slot_of(node)?);
     let edit = core.begin_semantic_edit()?;
-    instruction.data().invalidate_match();
-    instruction.data().metadata.borrow_mut().insert(kind, node);
+    instruction.set_metadata_in(&edit, kind, node);
     edit.complete();
     Ok(())
+}
+
+impl<B: ModuleBrand> InstructionView<'_, B> {
+    /// The caller has admitted the instruction and node in this owner.
+    pub(crate) fn set_metadata_in(
+        self,
+        edit: &PendingSemanticEdit<'_>,
+        kind: MetadataAttachmentKind,
+        node: MetadataId<StoredBrand>,
+    ) {
+        self.data().invalidate_match();
+        self.data().metadata.write(edit).insert(kind, node);
+    }
 }
 
 /// Lifetime-free per-opcode payload variant. Mirrors the opcode set
@@ -820,8 +833,11 @@ impl<B: ModuleBrand> ComputationTarget<B> {
     pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
         let module = read.module();
         module.resolve(self.matched.source)?;
+        if !module.matches_analysis_revision(read.revision()) {
+            return Err(InstructionCloneError::StaleTarget.into());
+        }
         self.dependencies
-            .push(TargetDependency::Analysis(module.analysis_revision()));
+            .push(TargetDependency::Analysis(read.revision()));
         Ok(self)
     }
 
@@ -934,18 +950,12 @@ impl<'ctx, B: ModuleBrand, C: Capability> ComputationInstruction<'ctx, B, C> {
 /// — what the entries that insert or move relative to an instruction take,
 /// so "this instruction was never in a block" cannot reach them (D1).
 ///
-/// There is no public constructor. It is minted where the block is known:
-/// [`InstructionView::placed`] (the one checked mint),
-/// [`Instruction::placed`] on the `Attached` typestate (total, since that
-/// state is only minted in a block), and the crate's own iteration paths.
+/// [`InstructionView::placed`] and [`Instruction::placed`] check the
+/// current placement. A block walk observes placement directly.
 ///
-/// It proves *was placed*, not *is placed*: llvmkit mutates through
-/// `&Module` with interior mutability, so nothing stops a
-/// [`detach_from_parent`](Instruction::detach_from_parent) between the mint
-/// and the use. The entries therefore re-read the current block and refuse a
-/// stale witness with [`IrError::InstructionHasNoParent`] — the narrow case
-/// the type cannot rule out. Freezing that would take exclusive access to the
-/// function's layout, which is its own design.
+/// The instruction can move after this witness is made. On use, a detached
+/// anchor is refused with [`IrError::InstructionHasNoParent`] and a moved
+/// anchor with [`crate::BlockError::AnchorNotInBlock`].
 ///
 /// No upstream counterpart: `Instruction *` carries a `Parent` pointer that
 /// upstream's callers dereference without asking.
@@ -970,6 +980,24 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PlacedInstruction<'ctx, B, C> {
         Self { view, block }
     }
 
+    /// Admission uses both halves of the observation. Moving an instruction
+    /// into a different block cannot redirect an outstanding insertion there.
+    pub(super) fn admit(self, module: ModuleRef<'ctx, B>) -> IrResult<(ValueSlot, ValueSlot)> {
+        let id = self.view.slot_in(module.id())?;
+        let current = self
+            .view
+            .parent_slot()
+            .ok_or(IrError::InstructionHasNoParent)?;
+        let expected = self
+            .block
+            .resolve_checked(module)?
+            .to_block::<Unterminated>();
+        if current != expected.slot_trusting_same_module() || !expected.holds_instruction(id) {
+            return Err(crate::BlockError::AnchorNotInBlock.into());
+        }
+        Ok((id, current))
+    }
+
     /// The instruction itself.
     #[inline]
     pub fn instruction(self) -> InstructionView<'ctx, B, C> {
@@ -992,6 +1020,16 @@ pub struct ReplaceableTerminator<'ctx, B: ModuleBrand, C: Capability = Mutable> 
 }
 
 impl<'ctx, B: ModuleBrand, C: Capability> ReplaceableTerminator<'ctx, B, C> {
+    /// Retain the identity of this payload at plan construction. Ordinary
+    /// terminator queries allocate nothing.
+    pub(super) fn observe_match(self) -> Weak<()> {
+        let data = self.placed.instruction().data();
+        if data.is_erased() {
+            return Weak::new();
+        }
+        data.observe_match()
+    }
+
     /// The observed terminator and its placement.
     pub fn placed(self) -> PlacedInstruction<'ctx, B, C> {
         self.placed
@@ -1663,29 +1701,23 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         }
     }
 
-    /// Containing basic block label. Total where
-    /// [`InstructionView::parent`] is not: the `Attached` typestate is minted
-    /// only by the routines that put the instruction in a block — the
-    /// builder's append and the insertion primitives below — so
-    /// `Instruction::getParent`'s null case is unrepresentable on this handle
-    /// (D1).
-    pub fn parent(&self) -> BlockId<Dyn, B> {
-        BlockId::<Dyn, B>::from_raw(self.module.id(), self.parent_slot())
+    /// The current containing block, if still attached. A second cursor
+    /// can detach or erase an instruction after this handle was issued.
+    pub fn parent(&self) -> Option<BlockId<Dyn, B>> {
+        let parent = self.require_attached().ok()?;
+        Some(BlockId::from_raw(self.module.id(), parent))
     }
 
-    /// This instruction paired with its block. Total where
-    /// [`InstructionView::placed`] is not, for the same reason
-    /// [`Self::parent`] is: the `Attached` typestate is only minted in a
-    /// block (D1).
+    /// The instruction and its current block, as on [`InstructionView::placed`].
     #[inline]
-    pub fn placed(&self) -> PlacedInstruction<'ctx, B> {
-        PlacedInstruction::in_block(self.as_view(), self.parent())
+    pub fn placed(&self) -> Option<PlacedInstruction<'ctx, B>> {
+        Some(PlacedInstruction::in_block(self.as_view(), self.parent()?))
     }
 
-    /// Crate-internal: the containing block's slot, the slot-level twin of
-    /// [`Self::parent`] and total for the same reason.
+    /// For erasure within an admitted publication. The parent cannot
+    /// change between admission and unlinking under the same edit guard.
     #[inline]
-    pub(crate) fn parent_slot(&self) -> ValueSlot {
+    fn parent_slot(&self) -> ValueSlot {
         self.as_view()
             .parent_slot()
             .unwrap_or_else(|| unreachable!("an attached instruction is in a block"))
@@ -1715,6 +1747,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     ) -> IrResult<()> {
         key.admit(self.module.id())?;
         self.replace_all_uses_in(key.module(), None, replacement)
+            .map(|_| ())
     }
 
     pub(crate) fn replace_all_uses_in<V: IsValue<'ctx, B>>(
@@ -1722,14 +1755,20 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         module_token: &'ctx Module<B, Unverified>,
         writer_revision: Option<&core::cell::Cell<u64>>,
         replacement: V,
-    ) -> IrResult<()> {
-        self.as_view().slot_in(module_token.id())?;
+    ) -> IrResult<bool> {
+        let source = self.as_view();
+        source.slot_in(module_token.id())?;
+        source
+            .parent_slot()
+            .ok_or(IrError::InstructionHasNoParent)?;
         let new_value = replacement.as_erased();
         // Boundary: the caller's replacement, admitted before anything reads it.
         let new_id = new_value.slot_in(self.module.id())?;
+        if let Some(owner) = self.to_erased().local_parent_function_id() {
+            new_value.require_operand_owner(owner)?;
+        }
         if new_id == self.id {
-            // `self.replaceAllUsesWith(self)` is a no-op upstream; mirror.
-            return Ok(());
+            return Ok(false);
         }
         if new_value.ty().slot_trusting_same_module() != self.ty {
             return Err(IrError::TypeIdentityMismatch {
@@ -1739,12 +1778,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         }
         let module = module_token.core_ref();
         if !self.to_erased().has_uses() {
-            return Ok(());
+            return Ok(false);
         }
         let edit = module.begin_publication(writer_revision)?;
         self.replace_admitted_uses_in(&edit, new_id);
         edit.complete();
-        Ok(())
+        Ok(true)
     }
 
     /// The caller already checked both values, their distinct identities
@@ -1776,10 +1815,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                     }
                 }
                 ValueUse::DebugRecord { inst, record } => {
-                    rewrite_debug_record_value(module, inst, record, self_id, new_id);
+                    rewrite_debug_record_value(edit, inst, record, self_id, new_id);
                 }
                 ValueUse::Metadata(id) => {
-                    module.rewrite_metadata_value(id, self_id, new_id);
+                    edit.rewrite_metadata_value(id, self_id, new_id);
                 }
                 ValueUse::GlobalField { owner, field } => {
                     module
@@ -1794,23 +1833,24 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         // time round and `Use::set`s it, which prepends to the new list, so
         // the moved run lands reversed — the reversal
         // `AsmWriter::predictValueUseListOrder` names `GetsReversed`.
-        module.context().use_list_of(self_id).borrow_mut().clear();
+        edit.clear_uses(self_id);
         // A `ptr @g` replacement is the global: the moved edges join its list.
-        module.context().prepend_moved_uses(new_id, &user_edges);
+        edit.prepend_moved_uses(new_id, &user_edges);
     }
 
     /// Remove this instruction from its parent block and deregister
     /// it from each operand's reverse use-list. Mirrors
     /// `Instruction::eraseFromParent` in `lib/IR/Instruction.cpp`.
     ///
-    /// Consumes `self`: use-after-erase is a *compile* error. Takes the
-    /// module's [`LayoutToken`] `&mut`, so no builder can be positioned at
-    /// this instruction while it is erased.
+    /// Consumes this handle and borrows the module's [`LayoutToken`]
+    /// exclusively, so no builder can be positioned at the instruction
+    /// during erasure. Another handle obtained before erasure must still
+    /// pass the liveness and attachment checks.
     ///
     /// # Errors
     ///
     /// A foreign token, stale definition, live use or exhausted revision
-    /// leaves the instruction attached.
+    /// leaves the IR unchanged.
     pub fn erase_from_parent(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
         key.admit(self.module.id())?;
         self.require_attached()?;
@@ -1920,18 +1960,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     ) -> IrResult<()> {
         key.admit(self.module.id())?;
         let module_token = key.module();
-        let other = &other.instruction();
-        // Boundary: the caller's anchor, admitted before its block is read.
-        let other_id = other.slot_in(self.module.id())?;
+        let (other_id, new_parent) = other.admit(module_token.capability_ref())?;
+        let other = other.instruction();
         let module = module_token.core_ref();
         let cur_parent = self.require_attached()?;
         let self_id = self.id;
         if self_id == other_id {
             return Ok(());
         }
-        // The anchor's block, read before this instruction leaves its own: an
-        // anchor in no block must not strand `self` out of one.
-        let new_parent = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let old_parent_fn = self.to_erased().local_parent_function_id();
         let new_parent_fn = other.to_erased().local_parent_function_id();
         let name = prepare_reinsertion(
@@ -1978,7 +2014,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     /// Errors with [`IrError::ForeignLayoutToken`] if `key` is another
     /// module's, with [`IrError::ForeignValueId`] if `other` belongs to
     /// another module, and with [`IrError::InstructionHasNoParent`] if it was
-    /// detached after the witness was made.
+    /// detached after the witness was made. A terminator anchor returns
+    /// [`crate::BuilderError::PositionAfterTerminator`].
     pub fn move_after<C2: Capability>(
         self,
         key: &mut LayoutToken<'ctx, B>,
@@ -1986,18 +2023,17 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     ) -> IrResult<()> {
         key.admit(self.module.id())?;
         let module_token = key.module();
-        let other = &other.instruction();
-        // Boundary: the caller's anchor, admitted before its block is read.
-        let other_id = other.slot_in(self.module.id())?;
+        let (other_id, new_parent) = other.admit(module_token.capability_ref())?;
+        let other = other.instruction();
         let module = module_token.core_ref();
         let cur_parent = self.require_attached()?;
         let self_id = self.id;
         if self_id == other_id {
             return Ok(());
         }
-        // As in `move_before`: the anchor's block is read before this
-        // instruction leaves its own.
-        let new_parent = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
+        if other.is_terminator() {
+            return Err(crate::BuilderError::PositionAfterTerminator.into());
+        }
         let old_parent_fn = self.to_erased().local_parent_function_id();
         let new_parent_fn = other.to_erased().local_parent_function_id();
         let name = prepare_reinsertion(
@@ -2054,12 +2090,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         key.admit(self.module.id())?;
         self.module.require_live(self.id)?;
         let module_token = key.module();
-        let other = &other.instruction();
-        // Boundary: the caller's anchor, admitted before its block is read.
-        let other_id = other.slot_in(self.module.id())?;
+        let (other_id, parent_id) = other.admit(module_token.capability_ref())?;
+        let other = other.instruction();
         let module = module_token.core_ref();
-        // The anchor's block, which an anchor in none cannot name.
-        let parent_id = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let parent_fn_id = other.to_erased().local_parent_function_id();
         let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
@@ -2088,7 +2121,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
     /// Errors with [`IrError::ForeignLayoutToken`] if `key` is another
     /// module's, with [`IrError::ForeignValueId`] if `other` belongs to
     /// another module, and with [`IrError::InstructionHasNoParent`] if it was
-    /// detached after the witness was made.
+    /// detached after the witness was made. A terminator anchor returns
+    /// [`crate::BuilderError::PositionAfterTerminator`].
     pub fn insert_after<C2: Capability>(
         self,
         key: &mut LayoutToken<'ctx, B>,
@@ -2097,12 +2131,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         key.admit(self.module.id())?;
         self.module.require_live(self.id)?;
         let module_token = key.module();
-        let other = &other.instruction();
-        // Boundary: the caller's anchor, admitted before its block is read.
-        let other_id = other.slot_in(self.module.id())?;
+        let (other_id, parent_id) = other.admit(module_token.capability_ref())?;
+        let other = other.instruction();
+        if other.is_terminator() {
+            return Err(crate::BuilderError::PositionAfterTerminator.into());
+        }
         let module = module_token.core_ref();
-        // The anchor's block, which an anchor in none cannot name.
-        let parent_id = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let parent_fn_id = other.to_erased().local_parent_function_id();
         let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
@@ -2128,7 +2162,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
     ///
     /// Errors with [`IrError::ForeignLayoutToken`] if `key` is another
     /// module's, and with [`IrError::ForeignValueId`] if `block` belongs to
-    /// another module.
+    /// another module. A block since terminated through its ID returns
+    /// [`crate::BuilderError::PositionAfterTerminator`].
     pub fn append_to<R: ReturnMarker>(
         self,
         key: &mut LayoutToken<'ctx, B>,
@@ -2139,6 +2174,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         let module_token = key.module();
         // Boundary: the caller's block, admitted before it is read.
         let parent_id = block.to_erased().slot_in(self.module.id())?;
+        if block.terminator_slot().is_some() {
+            return Err(crate::BuilderError::PositionAfterTerminator.into());
+        }
         let module = module_token.core_ref();
         let parent_fn_id = block.to_erased().local_parent_function_id();
         let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
@@ -2394,7 +2432,6 @@ fn deregister_operand_uses(
     edit: &PendingSemanticEdit<'_>,
 ) {
     use std::collections::HashMap;
-    let module = edit.core();
     let mut occurrences: HashMap<ValueSlot, usize> = HashMap::new();
     // Block successors are `Use`s upstream and are registered as such here, so
     // erasing a terminator has to drop them too.
@@ -2407,22 +2444,20 @@ fn deregister_operand_uses(
     }
     for (op_id, n) in occurrences {
         for _ in 0..n {
-            module
-                .context()
-                .remove_use(op_id, ValueUse::Instruction(inst_id));
+            edit.remove_use(op_id, ValueUse::Instruction(inst_id));
         }
     }
-    deregister_debug_record_uses(inst_id, module);
+    deregister_debug_record_uses(inst_id, edit);
 }
 
 pub(super) fn register_debug_record_uses(
     inst_id: ValueSlot,
     record_index: usize,
     record: &DebugRecord<StoredBrand>,
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
 ) {
     record.for_each_value(|value_id| {
-        module.context().add_use(
+        edit.add_use(
             value_id,
             ValueUse::DebugRecord {
                 inst: inst_id,
@@ -2460,22 +2495,19 @@ pub(super) fn absorb_debug_records(
     let ValueKindData::Instruction(into_data) = &context.value_data(into).kind else {
         return;
     };
-    let mut moved = core::mem::take(&mut *from_data.debug_records.borrow_mut());
+    let mut moved = core::mem::take(&mut *from_data.debug_records.write(edit));
     if moved.is_empty() {
         return;
     }
     from_data.invalidate_match();
     into_data.invalidate_match();
-    let mut records = into_data.debug_records.borrow_mut();
+    let mut records = into_data.debug_records.write(edit);
     let move_uses = |record: &DebugRecord<StoredBrand>, old_edge, new_edge| {
         // A record may name one value twice (a `DIArgList`, or a
         // `#dbg_assign` whose value is its address); each visit rewrites the
         // next edge still carrying the old key.
         record.for_each_value(|value_id| {
-            context
-                .use_list_of(value_id)
-                .borrow_mut()
-                .replace_first(old_edge, new_edge);
+            edit.replace_first_use(value_id, old_edge, new_edge);
         });
     };
     let offset = match placement {
@@ -2521,8 +2553,8 @@ pub(super) fn absorb_debug_records(
     }
 }
 
-fn deregister_debug_record_uses(inst_id: ValueSlot, module: &ModuleCore) {
-    let data = module.context().value_data(inst_id);
+fn deregister_debug_record_uses(inst_id: ValueSlot, edit: &PendingSemanticEdit<'_>) {
+    let data = edit.core().context().value_data(inst_id);
     let ValueKindData::Instruction(inst) = &data.kind else {
         return;
     };
@@ -2532,23 +2564,23 @@ fn deregister_debug_record_uses(inst_id: ValueSlot, module: &ModuleCore) {
                 inst: inst_id,
                 record: record_index,
             };
-            module.context().remove_use(value_id, edge);
+            edit.remove_use(value_id, edge);
         });
     }
 }
 
 pub(super) fn rewrite_debug_record_value(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     inst_id: ValueSlot,
     record_index: usize,
     from: ValueSlot,
     to: ValueSlot,
 ) {
-    let data = module.context().value_data(inst_id);
+    let data = edit.core().context().value_data(inst_id);
     let ValueKindData::Instruction(inst) = &data.kind else {
         return;
     };
-    if let Some(record) = inst.debug_records.borrow_mut().get_mut(record_index) {
+    if let Some(record) = inst.debug_records.write(edit).get_mut(record_index) {
         inst.invalidate_match();
         record.replace_value_slot(from, to);
     }
@@ -2582,6 +2614,12 @@ fn prepare_reinsertion<'ctx, B: ModuleBrand + 'ctx>(
 }
 
 impl PendingSemanticEdit<'_> {
+    pub(super) fn invalidate_instruction_match(&self, id: ValueSlot) {
+        if let ValueKindData::Instruction(data) = &self.core().context().value_data(id).kind {
+            data.invalidate_match();
+        }
+    }
+
     /// An admitted move also invalidates placement-dependent matches.
     pub(super) fn attach_instruction(&self, inst_id: ValueSlot, new_parent: ValueSlot) {
         self.place_instruction(inst_id, Placement::Attached(new_parent));
@@ -2607,8 +2645,9 @@ impl PendingSemanticEdit<'_> {
         if let Some(location) = location
             && let ValueKindData::Instruction(data) = &self.core().context().value_data(id).kind
         {
+            data.invalidate_match();
             data.metadata
-                .borrow_mut()
+                .write(self)
                 .insert(MetadataAttachmentKind::Dbg, location);
         }
     }
@@ -3230,9 +3269,7 @@ pub(super) fn register_instruction_uses(
         .into_iter()
         .chain(kind.block_operand_ids())
     {
-        edit.core()
-            .context()
-            .add_use(operand, ValueUse::Instruction(id));
+        edit.add_use(operand, ValueUse::Instruction(id));
     }
 }
 
@@ -3245,7 +3282,7 @@ pub(super) fn register_instruction_uses(
 pub(crate) fn create_detached_instruction<'ctx, B: ModuleBrand + 'ctx>(
     layout: &mut LayoutToken<'ctx, B>,
     ty: TypeSlot,
-    kind: InstructionKindData,
+    kind: impl crate::instr_types::IntoInstructionKind,
     name: &str,
     debug_source: Option<ValueSlot>,
 ) -> IrResult<Instruction<'ctx, state::Detached, B>> {
@@ -3255,7 +3292,13 @@ pub(crate) fn create_detached_instruction<'ctx, B: ModuleBrand + 'ctx>(
         crate::value_symbol_table::ValueSymbolTable::validate_name(name)?;
     }
     let edit = module.module().begin_semantic_edit()?;
-    let id = push_instruction(&edit, ty, None, kind, named.then(|| name.to_owned()));
+    let id = push_instruction(
+        &edit,
+        ty,
+        None,
+        kind.into_kind(&edit),
+        named.then(|| name.to_owned()),
+    );
     if let Some(source) = debug_source {
         copy_debug_location(&edit, source, id);
     }
@@ -3283,8 +3326,9 @@ pub(crate) fn copy_debug_location(edit: &PendingSemanticEdit<'_>, from: ValueSlo
     };
     let location = from.metadata.borrow().get(&MetadataAttachmentKind::Dbg);
     if let Some(location) = location {
+        to.invalidate_match();
         to.metadata
-            .borrow_mut()
+            .write(edit)
             .insert(MetadataAttachmentKind::Dbg, location);
     }
 }
@@ -3303,7 +3347,7 @@ pub(super) fn build_instruction_value(
         name: RefCell::new(name),
         debug_loc: None,
         kind: ValueKindData::Instruction(InstructionData::new(parent_bb, kind)),
-        use_list: RefCell::new(UseList::new()),
+        use_list: UseListStorage::new(),
     }
 }
 

@@ -17,20 +17,26 @@ use llvmkit_ir::{
 
 /// The class of a two-element fixed vector of `elements`.
 fn vector_kind<'m>(
-    m: &'m Module<DynBrand>,
+    key: &mut llvmkit_ir::LayoutToken<'m, DynBrand>,
     elements: [Constant<'m, DynBrand>; 2],
 ) -> IrResult<ConstantKind<'m, DynBrand>> {
-    let ty = m.vector_type(elements[0].ty(), lanes::<2>())?;
-    Ok(ty.const_vector(elements)?.as_constant().kind())
+    let ty = key.module().vector_type(elements[0].ty(), lanes::<2>())?;
+    Ok(ty
+        .const_vector(key.constants(), elements)?
+        .as_constant()
+        .kind())
 }
 
 /// The class of a two-element array of `elements`.
 fn array_kind<'m>(
-    m: &'m Module<DynBrand>,
+    key: &mut llvmkit_ir::LayoutToken<'m, DynBrand>,
     elements: [Constant<'m, DynBrand>; 2],
 ) -> IrResult<ConstantKind<'m, DynBrand>> {
-    let ty = m.array_type(elements[0].ty(), 2)?;
-    Ok(ty.const_array(elements)?.as_constant().kind())
+    let ty = key.module().array_type(elements[0].ty(), 2)?;
+    Ok(ty
+        .const_array(key.constants(), elements)?
+        .as_constant()
+        .kind())
 }
 
 /// `ConstantInt::get(T, 0)` and `ConstantInt::get(T, 1)` for the four integer
@@ -111,22 +117,24 @@ fn float_zero_and_one(m: &Module<DynBrand>) -> IrResult<[[Constant<'_, DynBrand>
 /// `docs/future-work.md` records the gap.
 #[test]
 fn build_constant_data_arrays() -> IrResult<()> {
-    let m = Module::dynamic("constants");
-    for elements in integer_zero_and_one(&m) {
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
+    for elements in integer_zero_and_one(m) {
         let ty = elements[0].ty();
         assert!(
             matches!(
-                array_kind(&m, elements)?,
+                array_kind(&mut key, elements)?,
                 ConstantKind::Data(ConstantDataKind::Sequential(ConstantSequentialKind::Array))
             ),
             "T = {ty}"
         );
     }
-    for elements in float_zero_and_one(&m)? {
+    for elements in float_zero_and_one(m)? {
         let ty = elements[0].ty();
         assert!(
             matches!(
-                array_kind(&m, elements)?,
+                array_kind(&mut key, elements)?,
                 ConstantKind::Data(ConstantDataKind::Sequential(ConstantSequentialKind::Array))
             ),
             "T = {ty}"
@@ -144,22 +152,24 @@ fn build_constant_data_arrays() -> IrResult<()> {
 /// the reason [`build_constant_data_arrays`] gives.
 #[test]
 fn build_constant_data_vectors() -> IrResult<()> {
-    let m = Module::dynamic("constants");
-    for elements in integer_zero_and_one(&m) {
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
+    for elements in integer_zero_and_one(m) {
         let ty = elements[0].ty();
         assert!(
             matches!(
-                vector_kind(&m, elements)?,
+                vector_kind(&mut key, elements)?,
                 ConstantKind::Data(ConstantDataKind::Sequential(ConstantSequentialKind::Vector))
             ),
             "T = {ty}"
         );
     }
-    for elements in float_zero_and_one(&m)? {
+    for elements in float_zero_and_one(m)? {
         let ty = elements[0].ty();
         assert!(
             matches!(
-                vector_kind(&m, elements)?,
+                vector_kind(&mut key, elements)?,
                 ConstantKind::Data(ConstantDataKind::Sequential(ConstantSequentialKind::Vector))
             ),
             "T = {ty}"
@@ -176,21 +186,25 @@ fn build_constant_data_vectors() -> IrResult<()> {
 /// upstream test isolates these branches.
 #[test]
 fn an_all_null_element_list_is_a_constant_aggregate_zero() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let zero = m.i32_type().const_int(0_i32).as_constant();
     let aggregate_zero = |kind: ConstantKind<'_, DynBrand>| {
         matches!(kind, ConstantKind::Data(ConstantDataKind::AggregateZero))
     };
-    assert!(aggregate_zero(vector_kind(&m, [zero, zero])?));
-    assert!(aggregate_zero(array_kind(&m, [zero, zero])?));
+    assert!(aggregate_zero(vector_kind(&mut key, [zero, zero])?));
+    assert!(aggregate_zero(array_kind(&mut key, [zero, zero])?));
     let pair = m.struct_type([m.i32_type(), m.i32_type()])?;
     assert!(aggregate_zero(
-        pair.const_struct([zero, zero])?.as_constant().kind()
+        pair.const_struct(key.constants(), [zero, zero])?
+            .as_constant()
+            .kind()
     ));
     let empty = ArrayType::of(m.i32_type(), 0);
     assert!(aggregate_zero(
         empty
-            .const_array(Vec::<Constant<'_, DynBrand>>::new())?
+            .const_array(key.constants(), Vec::<Constant<'_, DynBrand>>::new())?
             .as_constant()
             .kind()
     ));
@@ -204,7 +218,9 @@ fn an_all_null_element_list_is_a_constant_aggregate_zero() -> IrResult<()> {
 /// rule anchor (D11).
 #[test]
 fn an_all_poison_or_all_undef_element_list_is_that_undef_value() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type().as_type();
     let poison = i32_ty.poison().as_constant();
     let undef = i32_ty.undef().as_constant();
@@ -222,28 +238,34 @@ fn an_all_poison_or_all_undef_element_list_is_that_undef_value() -> IrResult<()>
         )
     };
 
-    assert!(poison_value(vector_kind(&m, [poison, poison])?));
-    assert!(poison_value(array_kind(&m, [poison, poison])?));
+    assert!(poison_value(vector_kind(&mut key, [poison, poison])?));
+    assert!(poison_value(array_kind(&mut key, [poison, poison])?));
     assert!(poison_value(
-        pair.const_struct([poison, poison])?.as_constant().kind()
+        pair.const_struct(key.constants(), [poison, poison])?
+            .as_constant()
+            .kind()
     ));
 
-    assert!(undef_value(vector_kind(&m, [undef, undef])?));
-    assert!(undef_value(array_kind(&m, [undef, undef])?));
+    assert!(undef_value(vector_kind(&mut key, [undef, undef])?));
+    assert!(undef_value(array_kind(&mut key, [undef, undef])?));
     assert!(undef_value(
-        pair.const_struct([undef, undef])?.as_constant().kind()
+        pair.const_struct(key.constants(), [undef, undef])?
+            .as_constant()
+            .kind()
     ));
 
     assert!(matches!(
-        vector_kind(&m, [poison, undef])?,
+        vector_kind(&mut key, [poison, undef])?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
     assert!(matches!(
-        array_kind(&m, [poison, undef])?,
+        array_kind(&mut key, [poison, undef])?,
         ConstantKind::Aggregate(ConstantAggregateKind::Array)
     ));
     assert!(matches!(
-        pair.const_struct([poison, undef])?.as_constant().kind(),
+        pair.const_struct(key.constants(), [poison, undef])?
+            .as_constant()
+            .kind(),
         ConstantKind::Aggregate(ConstantAggregateKind::Struct)
     ));
     Ok(())
@@ -264,11 +286,11 @@ fn a_list_that_is_not_all_simple_is_a_constant_aggregate() -> IrResult<()> {
         m.i128_type().const_int(2_i128).as_constant(),
     ];
     assert!(matches!(
-        vector_kind(m, wide)?,
+        vector_kind(&mut key, wide)?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
     assert!(matches!(
-        array_kind(m, wide)?,
+        array_kind(&mut key, wide)?,
         ConstantKind::Aggregate(ConstantAggregateKind::Array)
     ));
 
@@ -280,20 +302,22 @@ fn a_list_that_is_not_all_simple_is_a_constant_aggregate() -> IrResult<()> {
         m.resolve(g)?.as_constant(),
     ];
     assert!(matches!(
-        vector_kind(m, pointers)?,
+        vector_kind(&mut key, pointers)?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
 
     let one = m.i32_type().const_int(1_i32).as_constant();
     let undef = m.i32_type().as_type().undef().as_constant();
     assert!(matches!(
-        vector_kind(m, [one, undef])?,
+        vector_kind(&mut key, [one, undef])?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
 
     let pair = m.struct_type([m.i32_type(), m.i32_type()])?;
     assert!(matches!(
-        pair.const_struct([one, one])?.as_constant().kind(),
+        pair.const_struct(key.constants(), [one, one])?
+            .as_constant()
+            .kind(),
         ConstantKind::Aggregate(ConstantAggregateKind::Struct)
     ));
     Ok(())
@@ -306,22 +330,30 @@ fn a_list_that_is_not_all_simple_is_a_constant_aggregate() -> IrResult<()> {
 /// llvmkit-specific rule anchor (D11).
 #[test]
 fn a_scalable_vector_is_classified_as_get_splat_builds_it() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let scalable = VectorType::scalable_of(m.i32_type(), lanes::<2>());
     let seven = m.i32_type().const_int(7_i32).as_constant();
     let zero = m.i32_type().const_int(0_i32).as_constant();
     let poison = m.i32_type().as_type().poison().as_constant();
     assert!(matches!(
-        scalable.const_vector([seven, seven])?.as_constant().kind(),
+        scalable
+            .const_vector(key.constants(), [seven, seven])?
+            .as_constant()
+            .kind(),
         ConstantKind::Expr(ConstantExprOpcode::ShuffleVector)
     ));
     assert!(matches!(
-        scalable.const_vector([zero, zero])?.as_constant().kind(),
+        scalable
+            .const_vector(key.constants(), [zero, zero])?
+            .as_constant()
+            .kind(),
         ConstantKind::Data(ConstantDataKind::AggregateZero)
     ));
     assert!(matches!(
         scalable
-            .const_vector([poison, poison])?
+            .const_vector(key.constants(), [poison, poison])?
             .as_constant()
             .kind(),
         ConstantKind::Data(ConstantDataKind::Undef(Undefined::Poison))
@@ -398,8 +430,12 @@ fn a_global_widened_to_a_constant_is_a_global_value() -> IrResult<()> {
 /// llvmkit-specific (D11).
 #[test]
 fn a_forward_reference_placeholder_is_its_own_kind() -> IrResult<()> {
-    let m = Module::dynamic("constants");
-    let placeholder = m.forward_ref_value_placeholder(m.ptr_type_in::<0>().as_type())?;
+    let mut m_owner = Module::dynamic("constants");
+    let mut reference_layout = m_owner.layout_token();
+    let m = reference_layout.module();
+    let placeholder = reference_layout
+        .constants()
+        .forward_ref_value_placeholder(m.ptr_type_in::<0>().as_type())?;
     assert!(matches!(
         placeholder.as_constant().kind(),
         ConstantKind::ForwardReference
@@ -417,24 +453,26 @@ fn a_forward_reference_placeholder_is_its_own_kind() -> IrResult<()> {
 /// llvmkit-specific (D11).
 #[test]
 fn constant_data_membership_follows_the_class() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let zero = m.i32_type().const_int(0_i32).as_constant();
     let one = m.i32_type().const_int(1_i32).as_constant();
     let undef = m.i32_type().as_type().undef().as_constant();
 
     let data_vector = VectorType::of(m.i32_type(), lanes::<2>())
-        .const_vector([zero, one])?
+        .const_vector(key.constants(), [zero, one])?
         .as_constant();
     assert!(data_vector.is_constant_data());
     assert!(!data_vector.as_erased().has_use_list());
 
     let undef_vector = VectorType::of(m.i32_type(), lanes::<2>())
-        .const_vector([undef, undef])?
+        .const_vector(key.constants(), [undef, undef])?
         .as_constant();
     assert!(undef_vector.is_constant_data());
 
     let aggregate = VectorType::of(m.i32_type(), lanes::<2>())
-        .const_vector([one, undef])?
+        .const_vector(key.constants(), [one, undef])?
         .as_constant();
     assert!(!aggregate.is_constant_data());
     assert!(aggregate.as_erased().has_use_list());
@@ -452,7 +490,9 @@ fn constant_data_membership_follows_the_class() -> IrResult<()> {
 /// remains. llvmkit-specific rule anchor (D11).
 #[test]
 fn token_none_and_target_none_are_null_values() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     assert!(m.token_none().is_null_value());
     let target = m
         .target_ext_type("spirv.foo", Vec::<Type<'_, _>>::new(), Vec::<u32>::new())?
@@ -465,7 +505,7 @@ fn token_none_and_target_none_are_null_values() -> IrResult<()> {
     assert!(none.is_null_value());
     let pair = m
         .array_type(target, 2)?
-        .const_array([none, none])?
+        .const_array(key.constants(), [none, none])?
         .as_constant();
     assert!(pair.is_null_value());
     assert!(matches!(
@@ -487,7 +527,7 @@ fn a_whole_value_fold_sees_an_all_poison_list_as_poison() -> IrResult<()> {
     let m = key.module();
     let poison = m.f32_type().as_type().poison().as_constant();
     let list = VectorType::of(m.f32_type(), lanes::<2>())
-        .const_vector([poison, poison])?
+        .const_vector(key.constants(), [poison, poison])?
         .as_constant();
     let folded = constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, list)?
         .expect("fneg of a constant folds");
@@ -560,37 +600,45 @@ fn a_compact_form_is_classified_as_upstream_folds_it() -> IrResult<()> {
 /// empty list never clears it. llvmkit-specific rule anchor (D11).
 #[test]
 fn nested_and_empty_lists_are_classified_through_their_class() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let undef = i32_ty.as_type().undef().as_constant();
     let zero = i32_ty.const_int(0_i32).as_constant();
     let one = i32_ty.const_int(1_i32).as_constant();
     let inner = ArrayType::of(i32_ty, 2);
 
-    let undef_inner = inner.const_array([undef, undef])?.as_constant();
+    let undef_inner = inner
+        .const_array(key.constants(), [undef, undef])?
+        .as_constant();
     let undef_outer = m
         .array_type(undef_inner.ty(), 2)?
-        .const_array([undef_inner, undef_inner])?
+        .const_array(key.constants(), [undef_inner, undef_inner])?
         .as_constant();
     assert!(matches!(
         undef_outer.kind(),
         ConstantKind::Data(ConstantDataKind::Undef(Undefined::Undef))
     ));
 
-    let zero_inner = inner.const_array([zero, zero])?.as_constant();
+    let zero_inner = inner
+        .const_array(key.constants(), [zero, zero])?
+        .as_constant();
     let zero_outer = m
         .array_type(zero_inner.ty(), 2)?
-        .const_array([zero_inner, zero_inner])?
+        .const_array(key.constants(), [zero_inner, zero_inner])?
         .as_constant();
     assert!(matches!(
         zero_outer.kind(),
         ConstantKind::Data(ConstantDataKind::AggregateZero)
     ));
 
-    let simple_inner = inner.const_array([zero, one])?.as_constant();
+    let simple_inner = inner
+        .const_array(key.constants(), [zero, one])?
+        .as_constant();
     let mixed_outer = m
         .array_type(simple_inner.ty(), 2)?
-        .const_array([simple_inner, zero_inner])?
+        .const_array(key.constants(), [simple_inner, zero_inner])?
         .as_constant();
     assert!(matches!(
         mixed_outer.kind(),
@@ -599,7 +647,7 @@ fn nested_and_empty_lists_are_classified_through_their_class() -> IrResult<()> {
 
     let empty_struct = m
         .struct_type(Vec::<Type<'_, _>>::new())?
-        .const_struct(Vec::<Constant<'_, _>>::new())?
+        .const_struct(key.constants(), Vec::<Constant<'_, _>>::new())?
         .as_constant();
     assert!(matches!(
         empty_struct.kind(),
@@ -619,14 +667,16 @@ fn nested_and_empty_lists_are_classified_through_their_class() -> IrResult<()> {
 /// llvmkit-specific rule anchor (D11).
 #[test]
 fn an_aggregate_zero_list_prints_as_zeroinitializer() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let target = m
         .target_ext_type("spirv.foo", Vec::<Type<'_, _>>::new(), Vec::<u32>::new())?
         .as_type();
     let none = m.target_ext_none(target)?;
     let pair = m
         .array_type(target, 2)?
-        .const_array([none, none])?
+        .const_array(key.constants(), [none, none])?
         .as_constant();
     assert!(matches!(
         pair.kind(),
@@ -638,7 +688,7 @@ fn an_aggregate_zero_list_prints_as_zeroinitializer() -> IrResult<()> {
     );
     let zero_byte = m.i8_type().const_int(0_i8).as_constant();
     let zero_bytes = ArrayType::of(m.i8_type(), 2)
-        .const_array([zero_byte, zero_byte])?
+        .const_array(key.constants(), [zero_byte, zero_byte])?
         .as_constant();
     assert_eq!(zero_bytes.to_string(), "[2 x i8] zeroinitializer");
     Ok(())

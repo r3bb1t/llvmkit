@@ -1433,7 +1433,7 @@ pub enum IrError {
     /// contract as `assert(isOpaque() && "Struct body already set!")`; a
     /// literal struct is never opaque, so that assert is what upstream fires.
     ///
-    /// Only the `_dyn` setter can reach this. `Module::set_struct_body` takes
+    /// Only the `_dyn` setter can reach this. `TypeWriter::set_struct_body` takes
     /// a `StructType<'ctx, Opaque, B>`, whose typestate has already answered
     /// the question; `set_struct_body_dyn`'s `StructBodyDyn` marker erases it.
     #[error("a literal struct type has no settable body")]
@@ -1445,6 +1445,9 @@ pub enum IrError {
     /// identity for a name to attach to.
     #[error("a literal struct type has no settable name")]
     LiteralStructNameNotSettable,
+    /// All suffixes in the context's unsigned sequence are occupied.
+    #[error("identified struct name suffixes exhausted")]
+    StructNameExhausted,
 
     /// A name was set on a struct a schema minted, or a whole check confirmed.
     /// llvmkit-only: upstream has no schemas, and `StructType::setName` renames anything. A
@@ -1967,6 +1970,9 @@ pub enum IrError {
         /// Type name of the analysis whose cached result is absent.
         name: &'static str,
     },
+    /// The IR changed after an edit plan recorded its analysis premise.
+    #[error("the analysis premise of this edit is stale")]
+    StaleAnalysis,
     /// Writing an alias evaluation report failed.
     #[error("could not write the alias analysis evaluator report: {kind}")]
     AliasEvaluationOutput {
@@ -2098,6 +2104,11 @@ pub enum IrError {
     #[error("SSA block belongs to a different SsaBuilder")]
     SsaForeignBlock,
 
+    /// A resumed [`crate::SsaBuilder`] found a predecessor edge missing
+    /// from its saved state or missing from the current CFG.
+    #[error("saved SSA predecessor edges differ from the current control-flow graph")]
+    SsaPredecessorsChanged,
+
     /// A storable value id (e.g. [`crate::IntValueId`]) was resolved against a
     /// different [`Module`](crate::Module) than the one that minted it. The
     /// id's module tag did not match the target module, so it cannot name a
@@ -2112,7 +2123,7 @@ pub enum IrError {
     /// builders, [`GlobalEditor::set_initializer`](crate::GlobalEditor::set_initializer),
     /// [`GlobalEditor::set_aliasee`](crate::GlobalEditor::set_aliasee),
     /// [`GlobalEditor::set_resolver`](crate::GlobalEditor::set_resolver) and
-    /// [`Module::metadata_constant`](crate::Module::metadata_constant). And
+    /// [`LayoutToken::metadata_constant`](crate::LayoutToken::metadata_constant). And
     /// for a block of another module by every builder-positioning entry —
     /// [`IrBuilder::at_end`](crate::IrBuilder::at_end),
     /// [`BasicBlock::builder`](crate::BasicBlock::builder),
@@ -2187,8 +2198,8 @@ pub enum IrError {
     /// [`Module`](crate::Module) — the id's tag matched, but its slot is past
     /// the end of the arena.
     ///
-    /// Raised by [`Module::metadata_set`](crate::Module::metadata_set) and
-    /// [`Module::metadata_as_value`](crate::Module::metadata_as_value). A
+    /// Raised by [`LayoutToken::metadata_set`](crate::LayoutToken::metadata_set) and
+    /// [`LayoutToken::metadata_as_value`](crate::LayoutToken::metadata_as_value). A
     /// *foreign* id is [`ForeignMetadataId`](Self::ForeignMetadataId) instead:
     /// the tag separates the two cases, so an in-range slot from another module
     /// is rejected rather than silently mis-resolved.
@@ -2210,9 +2221,9 @@ pub enum IrError {
     ///
     /// The metadata twin of [`ForeignValueId`](Self::ForeignValueId), raised by
     /// every module-level metadata API that accepts an id
-    /// ([`Module::metadata_tuple`](crate::Module::metadata_tuple),
-    /// [`metadata_node`](crate::Module::metadata_node),
-    /// [`metadata_set`](crate::Module::metadata_set),
+    /// ([`LayoutToken::metadata_tuple`](crate::LayoutToken::metadata_tuple),
+    /// [`metadata_node`](crate::LayoutToken::metadata_node),
+    /// [`metadata_set`](crate::LayoutToken::metadata_set),
     /// [`named_metadata_add_operand`](crate::LayoutToken::named_metadata_add_operand),
     /// …) and by the attachment setters
     /// ([`Module::set_instruction_metadata`](crate::Module::set_instruction_metadata),
@@ -2466,6 +2477,7 @@ impl IrError {
             // Struct bodies the caller set, reset, or described inconsistently.
             Self::StructBodyAlreadySet { .. }
             | Self::LiteralStructBodyNotSettable
+            | Self::StructNameExhausted
             | Self::LiteralStructNameNotSettable
             | Self::SchemaStructNameNotSettable { .. }
             | Self::RecursiveStructBody { .. }
@@ -2539,6 +2551,7 @@ impl IrError {
             | Self::MemorySsaOutput { .. }
             | Self::AnalysisNotRegistered { .. }
             | Self::AnalysisNotCached { .. }
+            | Self::StaleAnalysis
             | Self::AnalysisDependencyCycle { .. }
             | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,
 
@@ -2559,6 +2572,7 @@ impl IrError {
             | Self::SsaUnfilledBlock { .. }
             | Self::SsaForeignVariable
             | Self::SsaForeignBlock
+            | Self::SsaPredecessorsChanged
             | Self::SsaFunctionHasBlocks
             | Self::SsaForeignFunction
             | Self::SsaUnpositioned => Blame::UsageError,
@@ -2771,6 +2785,9 @@ pub enum ConstantError {
     /// constant: a constant's operands are constants.
     #[error("a value embedded in a constant can only be replaced by a constant")]
     NonConstantReplacement,
+    /// Value::doRAUW forbids replacing a sentinel by itself or a constant containing it.
+    #[error("constant replacement contains the forward reference")]
+    RecursiveReplacement,
     /// A constant expression whose operands, flags or shape do not fit its
     /// opcode.
     #[error(transparent)]

@@ -672,8 +672,12 @@ fn shuffle_vector_scalable_constant_operand_survives_folding() -> Result<(), IrE
 /// its mask lands past the end of B's arena, i.e. on the panicking half.
 #[test]
 fn shuffle_vector_operands_reject_a_mask_from_another_module() -> Result<(), IrError> {
-    let a = Module::dynamic("shuffle-mask-a");
-    let b = Module::dynamic("shuffle-mask-b");
+    let mut a_owner = Module::dynamic("shuffle-mask-a");
+    let mut a_key = a_owner.layout_token();
+    let a = a_key.module();
+    let mut b_owner = Module::dynamic("shuffle-mask-b");
+    let mut b_key = b_owner.layout_token();
+    let b = b_key.module();
 
     // Module A: padding constants first, so the mask below lands at an arena
     // index past anything module B holds.
@@ -683,12 +687,15 @@ fn shuffle_vector_operands_reject_a_mask_from_another_module() -> Result<(), IrE
     }
     let a_mask_ty = VectorType::of(a_i32, lanes::<4>());
     let a_mask = a_mask_ty
-        .const_vector([
-            a_i32.const_int(0_i32),
-            a_i32.const_int(1_i32),
-            a_i32.const_int(2_i32),
-            a_i32.const_int(3_i32),
-        ])?
+        .const_vector(
+            a_key.constants(),
+            [
+                a_i32.const_int(0_i32),
+                a_i32.const_int(1_i32),
+                a_i32.const_int(2_i32),
+                a_i32.const_int(3_i32),
+            ],
+        )?
         .as_erased();
 
     // Module B: two well-formed `<4 x i32>` operands and its own mask, which is
@@ -698,12 +705,15 @@ fn shuffle_vector_operands_reject_a_mask_from_another_module() -> Result<(), IrE
     let b_lhs = b_vec_ty.as_type().poison().as_erased();
     let b_rhs = b_vec_ty.as_type().poison().as_erased();
     let b_mask = b_vec_ty
-        .const_vector([
-            b_i32.const_int(0_i32),
-            b_i32.const_int(1_i32),
-            b_i32.const_int(2_i32),
-            b_i32.const_int(3_i32),
-        ])?
+        .const_vector(
+            b_key.constants(),
+            [
+                b_i32.const_int(0_i32),
+                b_i32.const_int(1_i32),
+                b_i32.const_int(2_i32),
+                b_i32.const_int(3_i32),
+            ],
+        )?
         .as_erased();
 
     assert!(
@@ -750,7 +760,10 @@ fn scalable_const_vector_admits_only_a_splat() -> Result<(), IrError> {
 
     // Lanes disagree — `getSplat` has one value, so there is nothing to build.
     assert!(matches!(
-        vec_ty.const_vector::<llvmkit_ir::Constant<'_, _>, _>([seven, eight, seven, seven]),
+        vec_ty.const_vector::<llvmkit_ir::Constant<'_, _>, _>(
+            key.constants(),
+            [seven, eight, seven, seven]
+        ),
         Err(IrError::Constant(
             llvmkit_ir::ConstantError::ScalableVectorNotSplat
         ))
@@ -758,12 +771,13 @@ fn scalable_const_vector_admits_only_a_splat() -> Result<(), IrError> {
     // A short list is refused too: it used to be accepted for scalable types
     // only, which let `<vscale x 4 x i32>` print a two-element list.
     assert!(matches!(
-        vec_ty.const_vector::<llvmkit_ir::Constant<'_, _>, _>([seven, seven]),
+        vec_ty.const_vector::<llvmkit_ir::Constant<'_, _>, _>(key.constants(), [seven, seven]),
         Err(IrError::OperandWidthMismatch { .. })
     ));
 
     // The splat builds, and prints in the one form LLVM has for it.
-    let splat = vec_ty.const_vector::<llvmkit_ir::Constant<'_, _>, _>([seven; 4])?;
+    let splat =
+        vec_ty.const_vector::<llvmkit_ir::Constant<'_, _>, _>(key.constants(), [seven; 4])?;
     key.globals().add_global("g", splat.as_constant())?;
     let text = format!("{m}");
     assert!(

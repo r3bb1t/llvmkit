@@ -84,8 +84,9 @@ fn struct_gep() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
-    let s_ty = m.get_or_insert_named_struct("S");
-    m.set_struct_body_dyn(s_ty, [i32_ty.as_type(), i64_ty.as_type()], false)?;
+    let s_ty = key.types().get_or_insert_named_struct("S")?;
+    key.types()
+        .set_struct_body_dyn(s_ty, [i32_ty.as_type(), i64_ty.as_type()], false)?;
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type()])?;
     let f = key
@@ -224,16 +225,22 @@ fn gep_erased_rejects_invalid_indices() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("gvbad", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let five_nine = vec_i32_ty
+        .const_vector(
+            key.constants(),
+            [i32_ty.const_int(5_i32), i32_ty.const_int(9_i32)],
+        )?
+        .as_erased();
+    let zero_one = vec_i32_ty
+        .const_vector(
+            key.constants(),
+            [i32_ty.const_int(0_i32), i32_ty.const_int(1_i32)],
+        )?
+        .as_erased();
+
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let vector_base = m.resolve(f)?.param(0)?;
-    let five_nine = vec_i32_ty
-        .const_vector([i32_ty.const_int(5_i32), i32_ty.const_int(9_i32)])?
-        .as_erased();
-    let zero_one = vec_i32_ty
-        .const_vector([i32_ty.const_int(0_i32), i32_ty.const_int(1_i32)])?
-        .as_erased();
-
     let built = b.gep_erased(
         s_ty,
         vector_base,

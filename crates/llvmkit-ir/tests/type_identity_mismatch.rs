@@ -74,10 +74,10 @@ fn same_kind_operands_still_render_distinctly() -> Result<(), IrError> {
     // `StructType::const_struct` — a field constant against the struct's own
     // field type. Both are literal structs, so both label `struct`.
     let outer = m.struct_type([struct_i32.as_type()])?;
-    let wrong_field = struct_i64.const_struct([i64_ty.const_int(0i64)])?;
+    let wrong_field = struct_i64.const_struct(key.constants(), [i64_ty.const_int(0i64)])?;
     rejections.push(
         outer
-            .const_struct([wrong_field])
+            .const_struct(key.constants(), [wrong_field])
             .expect_err("a field of the wrong struct type is rejected"),
     );
 
@@ -87,7 +87,7 @@ fn same_kind_operands_still_render_distinctly() -> Result<(), IrError> {
         .globals()
         .global_builder("g", struct_i32.as_type())
         .build()?;
-    let wrong_body = struct_i64.const_struct([i64_ty.const_int(0i64)])?;
+    let wrong_body = struct_i64.const_struct(key.constants(), [i64_ty.const_int(0i64)])?;
     rejections.push(
         key.globals()
             .edit_global(global)?
@@ -144,12 +144,15 @@ fn same_kind_operands_still_render_distinctly() -> Result<(), IrError> {
 /// No upstream counterpart: upstream asserts, so there is no value to port.
 #[test]
 fn a_literal_struct_has_no_settable_body() -> Result<(), IrError> {
-    let m = module_new!("literal")?;
+    let mut m_owner = module_new!("literal")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type();
     // `struct_type` interns a *literal* struct — its body is its identity.
     let literal = m.struct_type([i32_ty.as_type()])?;
 
-    let error = m
+    let error = m_key
+        .types()
         .set_struct_body_dyn(literal, [i32_ty.as_type()], false)
         .expect_err("a literal struct's body cannot be set");
     assert_eq!(error, IrError::LiteralStructBodyNotSettable);

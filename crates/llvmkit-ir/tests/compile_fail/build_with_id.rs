@@ -24,7 +24,7 @@ fn main() -> Result<(), IrError> {
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();
-    let point = m.get_or_insert_struct_of::<Point>()?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
     let _ = point.build(&b, x.id(), 7_i32, "p");
     Ok(())
 }

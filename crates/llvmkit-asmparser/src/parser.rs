@@ -476,62 +476,59 @@ where
 /// lexer.
 pub fn parse_type<'ctx, B: ModuleBrand + 'ctx, S: AsRef<[u8]>>(
     src: S,
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut llvmkit_ir::LayoutToken<'ctx, B>,
 ) -> ParseResult<Type<'ctx, B>> {
-    Parser::for_standalone(src.as_ref(), module)?.parse_standalone_type()
+    Parser::for_standalone(src.as_ref(), layout)?.parse_standalone_type()
 }
 
 /// [`parse_type`], resolving numbered/named forward references through a
 /// caller-supplied slot mapping (parsed-IR workflows).
 pub fn parse_type_with_slots<'ctx, B: ModuleBrand + 'ctx, S: AsRef<[u8]>>(
     src: S,
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut llvmkit_ir::LayoutToken<'ctx, B>,
     slots: &SlotMapping<'ctx, B>,
 ) -> ParseResult<Type<'ctx, B>> {
-    Parser::for_standalone_with_slots(src.as_ref(), module, slots)?.parse_standalone_type()
+    Parser::for_standalone_with_slots(src.as_ref(), layout, slots)?.parse_standalone_type()
 }
 
 /// Parse one LLVM type prefix and report the number of consumed bytes.
 pub fn parse_type_at_beginning<'ctx, B: ModuleBrand + 'ctx, S: AsRef<[u8]>>(
     src: S,
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut llvmkit_ir::LayoutToken<'ctx, B>,
 ) -> ParseResult<(Type<'ctx, B>, usize)> {
-    Parser::for_standalone(src.as_ref(), module)?.parse_type_at_beginning()
+    Parser::for_standalone(src.as_ref(), layout)?.parse_type_at_beginning()
 }
 
 /// [`parse_type_at_beginning`] with a caller-supplied slot mapping.
 pub fn parse_type_at_beginning_with_slots<'ctx, B: ModuleBrand + 'ctx, S: AsRef<[u8]>>(
     src: S,
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut llvmkit_ir::LayoutToken<'ctx, B>,
     slots: &SlotMapping<'ctx, B>,
 ) -> ParseResult<(Type<'ctx, B>, usize)> {
-    Parser::for_standalone_with_slots(src.as_ref(), module, slots)?.parse_type_at_beginning()
+    Parser::for_standalone_with_slots(src.as_ref(), layout, slots)?.parse_type_at_beginning()
 }
 
 /// Parse one constant value of the supplied LLVM type and require EOF.
 ///
-/// `ty` is a `Mutable` type: [`ParseError`](crate::parse_error::ParseError)
-/// has no variant for a type of
-/// another module, so a `ReadOnly` one is re-minted first with
-/// [`Module::admit_type`] on the `module` passed here, which refuses another
-/// module's.
+/// A constant can publish a reverse edge even when parsed in isolation.
+/// The writer must belong to the same module as `ty`.
 pub fn parse_constant_value<'ctx, B: ModuleBrand + 'ctx, S: AsRef<[u8]>>(
     src: S,
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut llvmkit_ir::LayoutToken<'ctx, B>,
     ty: Type<'ctx, B>,
 ) -> ParseResult<Constant<'ctx, B>> {
-    Parser::for_standalone(src.as_ref(), module)?.parse_standalone_constant_value(ty)
+    Parser::for_standalone(src.as_ref(), layout)?.parse_standalone_constant_value(ty)
 }
 
-/// [`parse_constant_value`] with a caller-supplied slot mapping; `ty` is
-/// re-minted the same way.
+/// [`parse_constant_value`] with a caller-supplied slot mapping.
+/// Closure-based parsers can use [`ParsedModule::parse_constant_value`].
 pub fn parse_constant_value_with_slots<'ctx, B: ModuleBrand + 'ctx, S: AsRef<[u8]>>(
     src: S,
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut llvmkit_ir::LayoutToken<'ctx, B>,
     ty: Type<'ctx, B>,
     slots: &SlotMapping<'ctx, B>,
 ) -> ParseResult<Constant<'ctx, B>> {
-    Parser::for_standalone_with_slots(src.as_ref(), module, slots)?
+    Parser::for_standalone_with_slots(src.as_ref(), layout, slots)?
         .parse_standalone_constant_value(ty)
 }
 

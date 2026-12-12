@@ -958,6 +958,6 @@ fn shuffle_mask_constant<'ctx, B: ModuleBrand + 'ctx>(
         VectorType::of(i32_ty, lanes)
     })
     .as_dyn()
-    .const_vector(elements)
+    .fold_vector(elements)
     .map(|constant| constant.as_constant())
 }

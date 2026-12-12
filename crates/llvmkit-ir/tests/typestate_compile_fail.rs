@@ -27,6 +27,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/add_function_removed.rs");
     t.compile_fail("tests/compile_fail/downstream_return_conversion.rs");
     t.compile_fail("tests/compile_fail/call_edit_during_position.rs");
+    t.compile_fail("tests/compile_fail/metadata_replacement_requires_layout.rs");
     t.compile_fail("tests/compile_fail/position_at_end_terminated_block.rs");
     // Cycle E: the *linearity* half of "one terminator per block", which the
     // fixture above does not cover. `position_at_end_terminated_block` proves a
@@ -51,6 +52,9 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/pass_global_edit_during_patch.rs");
     t.compile_fail("tests/compile_fail/rename_during_position.rs");
     t.compile_fail("tests/compile_fail/readonly_constant_users.rs");
+    t.compile_fail("tests/compile_fail/type_edit_during_position.rs");
+    t.compile_fail("tests/compile_fail/read_cannot_declare_signature_types.rs");
+    t.compile_fail("tests/compile_fail/constant_writer_exclusion.rs");
     // A module pass's function cursor lends one mutator at a time, so it
     // cannot hold two (each could hand out a builder). Primary error is
     // rustc's stable `E0499`.

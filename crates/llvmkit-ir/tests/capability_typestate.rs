@@ -812,7 +812,10 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
     let v2 = vec_ty.as_type().poison().as_erased();
     let lanes = [ShuffleMaskElem::Lane(0), ShuffleMaskElem::Lane(3)];
     let mask = vec_ty
-        .const_vector([i32_ty.const_int(0_i32), i32_ty.const_int(3_i32)])?
+        .const_vector(
+            key.constants(),
+            [i32_ty.const_int(0_i32), i32_ty.const_int(3_i32)],
+        )?
         .as_erased();
     assert!(ShuffleVectorInst::is_valid_operands(v1, v2, &lanes));
     assert!(ShuffleVectorInst::is_valid_operands(
@@ -1183,7 +1186,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
 
 /// A typed facade's parameters and a typed call's result come back at the
 /// facade's and the call's capability — `ReadOnly` from a verified module —
-/// and the authoring entries that only name a function (`Module::no_cfi`,
+/// and the authoring entries that only name a function (`ConstantWriter::no_cfi`,
 /// `dso_local_equivalent`, `block_address`, `IrBuilder::append_block_typed`,
 /// `append_block_with_params`, `position_past_allocas` and
 /// `SsaState::for_function`) accept a `ReadOnly` function of their own module,
@@ -1226,7 +1229,7 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
         no_parameters,
         "body",
     )?;
-    let address = m.block_address(g_read_only, &body)?;
+    let address = key.constants().block_address(g_read_only, &body)?;
     IrBuilder::new_for::<()>(&mut key)
         .try_position_at_end(body)?
         .ret_void()?;
@@ -1235,9 +1238,9 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
         address.to_string().contains("blockaddress(@g, %body)"),
         "{address}"
     );
-    let no_cfi = m.no_cfi(g_read_only.as_dyn());
+    let no_cfi = key.constants().no_cfi(g_read_only.as_dyn())?;
     assert!(no_cfi.to_string().contains("no_cfi @g"), "{no_cfi}");
-    let equivalent = m.dso_local_equivalent(g_read_only.as_dyn());
+    let equivalent = key.constants().dso_local_equivalent(g_read_only.as_dyn())?;
     assert!(
         equivalent.to_string().contains("dso_local_equivalent @g"),
         "{equivalent}"
@@ -1372,7 +1375,8 @@ fn a_patch_body_pass_builds_with_a_type_read_through_its_view() -> Result<(), Ir
     let (_, ret) = IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)?
         .ret(parameter)?;
-    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_before(ret.placed())?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_before(ret.placed().expect("attached anchor"))?;
     // A type of another module is refused before anything is built.
     let other = Module::dynamic("other");
     let refused = builder.trunc::<i32, i8, _, _>(parameter, other.as_view().i8_type(), "u");

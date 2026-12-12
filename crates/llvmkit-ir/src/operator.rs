@@ -126,7 +126,7 @@ pub(crate) fn fp_math_operator_flags<'ctx, B: ModuleBrand + 'ctx, C: Capability>
         InstructionKindData::Cast(data)
             if matches!(data.kind, CastOpcode::FpTrunc | CastOpcode::FpExt) =>
         {
-            Some(data.fmf.get())
+            Some(data.fmf)
         }
         // `case Instruction::FCmp: return true;`
         InstructionKindData::Fcmp(data) => Some(data.fmf),
@@ -136,7 +136,7 @@ pub(crate) fn fp_math_operator_flags<'ctx, B: ModuleBrand + 'ctx, C: Capability>
             is_supported_floating_point_type(ty).then(|| data.fmf.get())
         }
         InstructionKindData::Select(data) => {
-            is_supported_floating_point_type(ty).then(|| data.fmf.get())
+            is_supported_floating_point_type(ty).then_some(data.fmf)
         }
         InstructionKindData::Call(data) => is_supported_floating_point_type(ty).then_some(data.fmf),
         // `default: return false;` — matched exhaustively, so a new opcode has

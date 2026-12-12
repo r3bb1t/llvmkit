@@ -36,8 +36,11 @@ impl<B: ModuleBrand> FoldWriter<'_, B> {
     /// A custom folder may forward a different leading operand. Admit the
     /// operand before the built-in folder reads or publishes anything.
     #[inline]
-    pub(super) fn admit<'ctx>(self, operand: impl IsValue<'ctx, B>) -> IrResult<()> {
+    pub(crate) fn admit<'ctx>(self, operand: impl IsValue<'ctx, B>) -> IrResult<()> {
         operand.slot_in(self.owner.id())?;
+        // slot_in already checked coherence. A fold that interns a constant
+        // user can change reverse uses without publishing an instruction.
+        self.owner.module().require_no_assembly_observation()?;
         Ok(())
     }
 }

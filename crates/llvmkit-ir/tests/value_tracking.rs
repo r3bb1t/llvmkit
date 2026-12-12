@@ -304,14 +304,14 @@ fn load_range_metadata_matches_known_bits_fixture() -> Result<(), IrError> {
     let b0 = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry0)?;
     let p0: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f0)?.param(0)?.try_into()?;
     let val0 = b0.int_load::<i8, _, _>(p0, "val")?;
-    let lo0 = m.metadata_constant(i8_ty.const_int(-50_i8))?;
-    let hi0 = m.metadata_constant(i8_ty.const_int(0_i8))?;
-    let range0 = m.metadata_tuple([lo0, hi0])?;
     let val0_id = b0.resolve(val0)?.as_erased().id();
     let mask128 = i8_ty.const_ap_int(&ApInt::from_words(8, &[128]))?;
     let and0 = b0.int_and::<i8, _, _, _>(val0, mask128, "and")?;
     let cmp0 = b0.icmp_eq::<i8, _, _, _>(and0, mask128, "is.eq")?;
     b0.ret(cmp0)?;
+    let lo0 = key.metadata_constant(i8_ty.const_int(-50_i8))?;
+    let hi0 = key.metadata_constant(i8_ty.const_int(0_i8))?;
+    let range0 = key.metadata_tuple([lo0, hi0])?;
     key.set_instruction_metadata(val0_id, MetadataAttachmentKind::Range, range0)?;
 
     let f1 = key
@@ -321,14 +321,14 @@ fn load_range_metadata_matches_known_bits_fixture() -> Result<(), IrError> {
     let b1 = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry1)?;
     let p1: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f1)?.param(0)?.try_into()?;
     let val1 = b1.int_load::<i8, _, _>(p1, "val")?;
-    let lo1 = m.metadata_constant(i8_ty.const_int(64_i8))?;
-    let hi1 = m.metadata_constant(i8_ty.const_ap_int(&ApInt::from_words(8, &[128]))?)?;
-    let range1 = m.metadata_tuple([lo1, hi1])?;
     let val1_id = b1.resolve(val1)?.as_erased().id();
     let mask64 = i8_ty.const_int(64_i8);
     let and1 = b1.int_and::<i8, _, _, _>(val1, mask64, "and")?;
     let cmp1 = b1.icmp_eq::<i8, _, _, _>(and1, mask64, "is.eq")?;
     b1.ret(cmp1)?;
+    let lo1 = key.metadata_constant(i8_ty.const_int(64_i8))?;
+    let hi1 = key.metadata_constant(i8_ty.const_ap_int(&ApInt::from_words(8, &[128]))?)?;
+    let range1 = key.metadata_tuple([lo1, hi1])?;
     key.set_instruction_metadata(val1_id, MetadataAttachmentKind::Range, range1)?;
 
     let f2 = key
@@ -338,13 +338,13 @@ fn load_range_metadata_matches_known_bits_fixture() -> Result<(), IrError> {
     let b2 = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry2)?;
     let p2: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f2)?.param(0)?.try_into()?;
     let val2 = b2.int_load::<i8, _, _>(p2, "val")?;
-    let lo2 = m.metadata_constant(i8_ty.const_int(64_i8))?;
-    let hi2 = m.metadata_constant(i8_ty.const_ap_int(&ApInt::from_words(8, &[129]))?)?;
-    let range2 = m.metadata_tuple([lo2, hi2])?;
     let val2_id = b2.resolve(val2)?.as_erased().id();
     let and2 = b2.int_and::<i8, _, _, _>(val2, mask64, "and")?;
     let cmp2 = b2.icmp_eq::<i8, _, _, _>(and2, mask64, "is.eq")?;
     b2.ret(cmp2)?;
+    let lo2 = key.metadata_constant(i8_ty.const_int(64_i8))?;
+    let hi2 = key.metadata_constant(i8_ty.const_ap_int(&ApInt::from_words(8, &[129]))?)?;
+    let range2 = key.metadata_tuple([lo2, hi2])?;
     key.set_instruction_metadata(val2_id, MetadataAttachmentKind::Range, range2)?;
 
     m.verify_borrowed()?;
@@ -926,6 +926,10 @@ fn gep_and_vector_lane_operations_compute_known_bits() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let rhs = vec_ty.const_vector::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>(
+        key.constants(),
+        [i8_ty.const_int(0x55_u8), i8_ty.const_int(0xaa_u8)],
+    )?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let slot = b.alloca_with_align(i32_ty, Align::new(16)?, "slot")?;
@@ -946,10 +950,6 @@ fn gep_and_vector_lane_operations_compute_known_bits() -> Result<(), IrError> {
     )?;
     let extract = b.extract_element(lane01, i8_ty.const_int(1_u8), "extract")?;
 
-    let rhs = vec_ty.const_vector::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>([
-        i8_ty.const_int(0x55_u8),
-        i8_ty.const_int(0xaa_u8),
-    ])?;
     let shuffle = b.shuffle_vector(lane01, rhs, &[ShuffleMaskElem::Lane(1)], "shuffle")?;
     let shuffle_extract = b.extract_element(shuffle, i8_ty.const_int(0_u8), "shuf.ext")?;
 
@@ -974,19 +974,22 @@ fn gep_and_vector_lane_operations_compute_known_bits() -> Result<(), IrError> {
 /// index width.
 #[test]
 fn vector_gep_known_bits_use_element_pointer_address_space_index_width() -> Result<(), IrError> {
-    let mut m = module_new!("vt-vector-gep-as")?;
-    m.layout_token()
-        .set_data_layout(DataLayout::parse("p1:64:64:64:32")?)?;
+    let mut owner = module_new!("vt-vector-gep-as")?;
+    let mut key = owner.layout_token();
+    let m = key.module();
+    key.set_data_layout(DataLayout::parse("p1:64:64:64:32")?)?;
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let ptr1_ty = m.ptr_type_in::<1>();
     let ptr_vec_ty = VectorType::of(ptr1_ty, lanes::<2>());
     let i32_vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let base = ptr_vec_ty.const_vector([ptr1_ty.const_null(); 2])?;
+    let base = ptr_vec_ty.const_vector(key.constants(), [ptr1_ty.const_null(); 2])?;
     let minus_one = i32_ty.const_int(-1_i32);
-    let index = i32_vec_ty
-        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>([minus_one, minus_one])?;
-    let gep = m.constant_expr_with_options(
+    let index = i32_vec_ty.const_vector::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [minus_one, minus_one],
+    )?;
+    let gep = key.constants().constant_expr_with_options(
         ptr_vec_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), index.as_erased()],

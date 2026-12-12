@@ -1,0 +1,46 @@
+error[E0499]: cannot borrow `key` as mutable more than once at a time
+  --> tests/compile_fail/constant_writer_exclusion.rs:17:20
+   |
+16 |     let builder = IrBuilder::at_end(&mut key, block)?;
+   |                                     -------- first mutable borrow occurs here
+17 |     ty.const_array(key.constants(), [7_i32])?;
+   |                    ^^^ second mutable borrow occurs here
+18 |     builder.ret_void()?;
+   |     ------- first borrow later used here
+
+error[E0499]: cannot borrow `writer` as mutable more than once at a time
+  --> tests/compile_fail/constant_writer_exclusion.rs:29:30
+   |
+27 |     ty.const_array(
+   |        ----------- first borrow later used by call
+28 |         writer.reborrow(),
+   |         ------ first mutable borrow occurs here
+29 |         std::iter::once_with(|| {
+   |                              ^^ second mutable borrow occurs here
+30 |             ty.const_array(writer.reborrow(), [7_i32]).expect("nested");
+   |                            ------ second borrow occurs due to use of `writer` in closure
+
+error[E0505]: cannot move out of `operands` because it is borrowed
+  --> tests/compile_fail/constant_writer_exclusion.rs:47:28
+   |
+45 |     let llvmkit_ir::FunctionWriters { body, mut operands } = key.into_function_body(function)?;
+   |                                             ------------ binding `operands` declared here
+46 |     let writer = operands.constants();
+   |                  -------- borrow of `operands` occurs here
+47 |     let _key = body.finish(operands)?;
+   |                            ^^^^^^^^ move out of `operands` occurs here
+48 |     ir.array_type_n::<i32, 1>().const_array(writer, [7_i32])?;
+   |                                             ------ borrow later used here
+
+error[E0505]: cannot move out of `body` because it is borrowed
+  --> tests/compile_fail/constant_writer_exclusion.rs:64:16
+   |
+60 |     let llvmkit_ir::FunctionWriters { mut body, operands } = key.into_function_body(function)?;
+   |                                       -------- binding `body` declared here
+61 |     let mut writers = body.writers();
+   |                       ---- borrow of `body` occurs here
+...
+64 |     let _key = body.finish(operands)?;
+   |                ^^^^ move out of `body` occurs here
+65 |     builder.ret_void()?;
+   |     ------- borrow later used here

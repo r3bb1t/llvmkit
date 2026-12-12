@@ -283,7 +283,7 @@ pub(crate) fn salvage_debug_info<B: ModuleBrand>(
         else {
             continue;
         };
-        let mut records = anchor.debug_records.borrow_mut();
+        let mut records = anchor.debug_records.write(edit);
         let Some(record @ DebugRecord::Variable(_)) = records.get_mut(user.index) else {
             continue;
         };
@@ -329,8 +329,8 @@ pub(crate) fn salvage_debug_info<B: ModuleBrand>(
                 inst: user.anchor,
                 record: user.index,
             };
-            record.for_each_value(|value| core.context().remove_use(value, edge));
-            register_debug_record_uses(user.anchor, user.index, &rewritten, core);
+            record.for_each_value(|value| edit.remove_use(value, edge));
+            register_debug_record_uses(user.anchor, user.index, &rewritten, edit);
             *record = rewritten;
         }
     }

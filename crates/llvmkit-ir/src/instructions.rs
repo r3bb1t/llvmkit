@@ -66,6 +66,7 @@ use super::instr_types::{
 };
 use super::instr_types::{
     CallAttributeData, CallSiteParts, OperandBundleDef, OperandBundleTag, OperandBundleUse,
+    PreparedCall,
 };
 use super::instr_types::{call_site_has_function_attribute, called_function};
 use super::instruction::state::Detached as InstructionDetached;
@@ -1086,7 +1087,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> CallInst<'ctx, R, B> {
             args,
         } = admit_erased_call_operands::<R, B, I, V>(module_ref, fn_ty, callee, args, &config)?;
         let (name, parts) = config.into_parts(module)?;
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             callee,
             fn_ty.slot_trusting_same_module(),
             args,
@@ -1094,13 +1095,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> CallInst<'ctx, R, B> {
             FastMathFlags::empty(),
             parts,
         )?;
-        let instruction = create_detached_instruction(
-            layout,
-            return_ty,
-            InstructionKindData::Call(payload),
-            &name,
-            None,
-        )?;
+        let instruction = create_detached_instruction(layout, return_ty, payload, &name, None)?;
         let call = Self::from_raw(
             instruction.slot_trusting_same_module(),
             module_ref,
@@ -1150,7 +1145,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
     {
         attrs.require_owner(layout.module().id())?;
         self.as_view().publish_call_property(layout, |edit| {
-            let slot = edit.core().context().intern_call_attributes(attrs);
+            let slot = edit.intern_call_attributes(attrs);
             self.payload().attrs.set(edit, slot);
         })
     }
@@ -1191,7 +1186,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
         //  NewCI->SubclassOptionalData = CI->SubclassOptionalData;
         //  NewCI->setAttributes(CI->getAttributes());` — the last naming the
         // same interned list, as upstream's copy shares the `AttributeList`.
-        let payload = CallInstData::new(
+        let payload = PreparedCall::call(
             original.callee.get(),
             original.fn_ty,
             original.args.iter().map(core::cell::Cell::get),
@@ -1204,13 +1199,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
             ),
         )?;
         let name = self.as_view().name().unwrap_or_default();
-        let instruction = create_detached_instruction(
-            layout,
-            self.ty,
-            InstructionKindData::Call(payload),
-            &name,
-            Some(self.id),
-        )?;
+        let instruction =
+            create_detached_instruction(layout, self.ty, payload, &name, Some(self.id))?;
         let copy = Self::from_raw(
             instruction.slot_trusting_same_module(),
             self.module,
@@ -1413,7 +1403,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> SelectInst<'ctx, B, C> {
     /// Fast-math flags. Mirrors `FPMathOperator::getFastMathFlags`, which a
     /// `select` answers when its arms are floating-point.
     pub fn fast_math_flags(self) -> FastMathFlags {
-        self.payload().fmf.get()
+        self.payload().fmf
     }
     pub fn condition(self) -> Value<'ctx, B, C> {
         let id = self.payload().cond.get();
@@ -1803,9 +1793,7 @@ fn phi_remove_incoming<'ctx, B: ModuleBrand + 'ctx, C: CanMutate>(
     let ty = module.live_value_data(removed)?.ty;
     let edit = module.module().begin_semantic_edit()?;
     payload.incoming.write(&edit).swap_remove(index);
-    edit.core()
-        .context()
-        .remove_use(removed, ValueUse::Instruction(phi_id));
+    edit.remove_use(removed, ValueUse::Instruction(phi_id));
     edit.complete();
     Ok(Value::from_parts(removed, module, ty))
 }
@@ -3297,12 +3285,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         }
         let edit = module.begin_semantic_edit()?;
         payload.value.set(value_id);
-        module
-            .context()
-            .remove_use(old_id, ValueUse::Instruction(self.id));
-        module
-            .context()
-            .add_use(value_id, ValueUse::Instruction(self.id));
+        edit.remove_use(old_id, ValueUse::Instruction(self.id));
+        edit.add_use(value_id, ValueUse::Instruction(self.id));
         edit.complete();
         Ok(())
     }
@@ -3547,15 +3531,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen<'_>, B,
         let target_id = target.slot_trusting_same_module();
         crate::instr_types::HungOffOperands::Switch.require_room(self.case_count(), 1)?;
         let edit = self.module.module().begin_semantic_edit()?;
+        edit.invalidate_instruction_match(self.id);
         self.payload().cases.write(&edit).push((
             crate::publication_cell::PublicationCell::new(v_id),
             target_id,
         ));
-        let context = edit.core().context();
-        context.add_use(v_id, ValueUse::Instruction(self.id));
+        edit.add_use(v_id, ValueUse::Instruction(self.id));
         // LLVM 22 stores the case constant in its extra-values array and
         // the destination as an operand. llvmkit registers both references.
-        context.add_use(target_id, ValueUse::Instruction(self.id));
+        edit.add_use(target_id, ValueUse::Instruction(self.id));
         edit.complete();
         Ok(self)
     }
@@ -3737,9 +3721,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> IndirectBrInst<'ctx, TermOpen<'_>, B> {
         let edit = self.module.module().begin_semantic_edit()?;
         self.payload().destinations.write(&edit).push(target_id);
         // `IndirectBrInst::addDestination` appends a real operand.
-        edit.core()
-            .context()
-            .add_use(target_id, ValueUse::Instruction(self.id));
+        edit.add_use(target_id, ValueUse::Instruction(self.id));
         edit.complete();
         Ok(self)
     }
@@ -3956,7 +3938,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
             .slot_trusting_same_module();
         require_no_block_parameters(module_ref, unwind_dest)?;
         let (name, parts) = config.into_parts(module)?;
-        let payload = InvokeInstData::new(
+        let payload = PreparedCall::invoke(
             callee,
             fn_ty.slot_trusting_same_module(),
             args,
@@ -3964,13 +3946,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
             unwind_dest,
             parts,
         )?;
-        let instruction = create_detached_instruction(
-            layout,
-            return_ty,
-            InstructionKindData::Invoke(payload),
-            &name,
-            None,
-        )?;
+        let instruction = create_detached_instruction(layout, return_ty, payload, &name, None)?;
         let invoke = Self::from_raw(
             instruction.slot_trusting_same_module(),
             module_ref,
@@ -3993,7 +3969,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
     {
         attrs.require_owner(layout.module().id())?;
         self.as_view().publish_call_property(layout, |edit| {
-            let slot = edit.core().context().intern_call_attributes(attrs);
+            let slot = edit.intern_call_attributes(attrs);
             self.payload().attrs.set(edit, slot);
         })
     }
@@ -4030,7 +4006,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
         //  NewII->setCallingConv(II->getCallingConv());
         //  NewII->SubclassOptionalData = II->SubclassOptionalData;
         //  NewII->setAttributes(II->getAttributes());`
-        let payload = InvokeInstData::new(
+        let payload = PreparedCall::invoke(
             original.callee.get(),
             original.fn_ty,
             original.args.iter().map(core::cell::Cell::get),
@@ -4043,13 +4019,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
             ),
         )?;
         let name = self.as_view().name().unwrap_or_default();
-        let instruction = create_detached_instruction(
-            layout,
-            self.ty,
-            InstructionKindData::Invoke(payload),
-            &name,
-            Some(self.id),
-        )?;
+        let instruction =
+            create_detached_instruction(layout, self.ty, payload, &name, Some(self.id))?;
         let copy = Self::from_raw(
             instruction.slot_trusting_same_module(),
             self.module,
@@ -4163,7 +4134,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
     {
         attrs.require_owner(layout.module().id())?;
         self.as_view().publish_call_property(layout, |edit| {
-            let slot = edit.core().context().intern_call_attributes(attrs);
+            let slot = edit.intern_call_attributes(attrs);
             self.payload().attrs.set(edit, slot);
         })
     }
@@ -4203,7 +4174,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
         //  NewCBI->setCallingConv(CBI->getCallingConv());
         //  NewCBI->SubclassOptionalData = CBI->SubclassOptionalData;
         //  NewCBI->setAttributes(CBI->getAttributes());`
-        let payload = CallBrInstData::new(
+        let payload = PreparedCall::call_br(
             original.callee.get(),
             original.fn_ty,
             original.args.iter().map(core::cell::Cell::get),
@@ -4219,13 +4190,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
             ),
         )?;
         let name = self.as_view().name().unwrap_or_default();
-        let instruction = create_detached_instruction(
-            layout,
-            self.ty,
-            InstructionKindData::CallBr(payload),
-            &name,
-            Some(self.id),
-        )?;
+        let instruction =
+            create_detached_instruction(layout, self.ty, payload, &name, Some(self.id))?;
         let copy = Self::from_raw(
             instruction.slot_trusting_same_module(),
             self.module,
@@ -4514,9 +4480,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen<'_>, B> {
             LandingPadClauseKind::Catch,
             crate::publication_cell::PublicationCell::new(v_id),
         ));
-        edit.core()
-            .context()
-            .add_use(v_id, ValueUse::Instruction(self.id));
+        edit.add_use(v_id, ValueUse::Instruction(self.id));
         edit.complete();
         Ok(self)
     }
@@ -4535,9 +4499,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen<'_>, B> {
             LandingPadClauseKind::Filter,
             crate::publication_cell::PublicationCell::new(v_id),
         ));
-        edit.core()
-            .context()
-            .add_use(v_id, ValueUse::Instruction(self.id));
+        edit.add_use(v_id, ValueUse::Instruction(self.id));
         edit.complete();
         Ok(self)
     }
@@ -4855,9 +4817,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> CatchSwitchInst<'ctx, TermOpen<'_>, B> {
         let edit = self.module.module().begin_semantic_edit()?;
         self.payload().handlers.write(&edit).push(handler_id);
         // `CatchSwitchInst::addHandler` appends a real operand.
-        edit.core()
-            .context()
-            .add_use(handler_id, ValueUse::Instruction(self.id));
+        edit.add_use(handler_id, ValueUse::Instruction(self.id));
         edit.complete();
         Ok(self)
     }

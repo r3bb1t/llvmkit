@@ -3016,7 +3016,9 @@ mod tests {
     /// demangle.
     #[test]
     fn every_mangled_type_demangles_to_itself() -> IrResult<()> {
-        let module = crate::module_new!("intrinsic-mangling")?;
+        let mut module_owner = crate::module_new!("intrinsic-mangling")?;
+        let mut module_key = module_owner.layout_token();
+        let module = module_key.module();
         let module_ref = module.capability_ref();
         let context = module_ref.module().context();
         let i32_ty = module.i32_type().as_type();
@@ -3053,7 +3055,7 @@ mod tests {
             fn_type_with_var_arg(module_ref, i32_ty, [i32_ty, ptr_ty], false)?.as_type(),
             fn_type_with_var_arg(module_ref, void_type(module_ref), [i32_ty], true)?.as_type(),
             module.struct_type([i32_ty, ptr_ty])?.as_type(),
-            module.opaque_struct("named")?.as_type(),
+            module_key.types().opaque_struct("named")?.as_type(),
             target_ext_type(module_ref, "aarch64.svcount", [], []),
             target_ext_type(module_ref, "spirv.Image", [void_type(module_ref)], [0, 1]),
         ];
@@ -3079,8 +3081,10 @@ mod tests {
         // The function arm's whole spelling: `"f_"`, the result, a named
         // struct's `"s_" + name + "s"`, a pointer, `"vararg"`, and the closing
         // `"f"`.
-        let point = module.get_or_insert_named_struct("Point");
-        module.set_struct_body_dyn(point, [i32_ty], false)?;
+        let point = module_key.types().get_or_insert_named_struct("Point")?;
+        module_key
+            .types()
+            .set_struct_body_dyn(point, [i32_ty], false)?;
         let with_struct =
             fn_type_with_var_arg(module_ref, i32_ty, [point.as_type(), ptr_ty], true)?.as_type();
         let mut name = String::new();
@@ -3103,7 +3107,10 @@ mod tests {
         let (back, consumed) = parse_mangled_type_prefix(module_ref, followed)?;
         assert_eq!(
             (back, consumed),
-            (module.opaque_struct("named")?.as_type(), "s_nameds".len())
+            (
+                module_key.types().opaque_struct("named")?.as_type(),
+                "s_nameds".len()
+            )
         );
 
         // Spellings no type mangles to: the demangler refuses them rather

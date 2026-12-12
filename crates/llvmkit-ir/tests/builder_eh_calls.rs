@@ -177,12 +177,12 @@ fn callbr_two_indirect_dests_print_form() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let asm_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_ty,
         "",
         "~{flags},!i",
         InlineAsmOptions::new().side_effects(),
-    );
+    )?;
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let caller = key
         .globals()
@@ -302,7 +302,7 @@ fn the_indirect_and_inline_asm_call_sites_honour_a_call_site_type_override() -> 
     let ptr_ty = m.ptr_type_in::<0>();
     let fallback = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let override_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let asm = m.inline_asm(fallback, "nop", "", InlineAsmOptions::new());
+    let asm = key.inline_asm(fallback, "nop", "", InlineAsmOptions::new())?;
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
     let caller = key
         .globals()

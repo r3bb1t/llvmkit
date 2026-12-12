@@ -48,6 +48,12 @@ fn main() -> Result<(), IrError> {
                 Linkage::External,
             )?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        // Resolve the named schemas before the builder borrows the layout.
+        let mut types = key.types();
+        let point = types.get_or_insert_struct_of::<Point>()?;
+        let rect = types.get_or_insert_struct_of::<Rect>()?;
+        let window = types.get_or_insert_struct_of::<WindowPlacement>()?;
+
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let (placement,) = m.resolve(f)?.params();
 
@@ -56,12 +62,6 @@ fn main() -> Result<(), IrError> {
         let max = normal_position.max(&b)?;
         let min_x = min.x(&b)?;
         let max_y = max.y(&b)?;
-
-        // The struct types, each with its schema's body: the one fallible
-        // step. A build from one needs no `?`.
-        let point = m.get_or_insert_struct_of::<Point>()?;
-        let rect = m.get_or_insert_struct_of::<Rect>()?;
-        let window = m.get_or_insert_struct_of::<WindowPlacement>()?;
 
         let rebuilt_min = point.build(&b, min_x, max_y, "normal_position.min")?;
         let rebuilt_rect = rect.build(&b, rebuilt_min, max, "normal_position")?;

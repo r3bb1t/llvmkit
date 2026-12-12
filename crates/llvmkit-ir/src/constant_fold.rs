@@ -59,7 +59,10 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
     /// before entering the folder, even when the answer might be cached.
     pub(crate) fn admit_fold(&mut self, owner: ModuleId) -> IrResult<()> {
         self.admit(owner)?;
-        self.module().core_ref().require_coherent()
+        self.module()
+            .core_ref()
+            .require_publishable()
+            .map_err(Into::into)
     }
 }
 
@@ -77,7 +80,7 @@ where
     B: ModuleBrand + 'ctx,
     C: Capability,
 {
-    instruction.slot_in(key.module().id())?;
+    key.fold_writer().admit(*instruction)?;
     let value = instruction.as_erased();
     // The operands are minted on the instruction's own reference, so a fold
     // keeps the instruction's capability (R12).

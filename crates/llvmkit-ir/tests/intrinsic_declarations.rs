@@ -98,6 +98,7 @@ impl Fixture {
 
     /// `Constant::getNullValue` of `ty`, a vector of `element`.
     fn null_vector<'m, E>(
+        m_layout: &mut LayoutToken<'m, DynBrand>,
         ty: VectorType<'m, ElemDyn, LenDyn, DynBrand>,
         element: E,
     ) -> Constant<'m, DynBrand>
@@ -105,7 +106,7 @@ impl Fixture {
         E: IntoConstantValue<'m, DynBrand> + Copy,
     {
         let count = usize::try_from(ty.min_len().get()).expect("the count fits");
-        ty.const_vector(core::iter::repeat_n(element, count))
+        ty.const_vector(m_layout.constants(), core::iter::repeat_n(element, count))
             .expect("the elements have the vector's element type")
             .as_constant()
     }
@@ -314,13 +315,13 @@ fn upstream_ir_builder_create_intrinsic_vector() {
     let mut f = Fixture::set_up();
     let mut key = f.m.layout_token();
     let m = key.module();
-    let mut builder = Fixture::builder(&mut key);
-
     let ret_ty = m
         .vector_type(m.i32_type(), lanes::<4>())
         .expect("a valid element");
-    let null = Fixture::null_vector(ret_ty, m.i32_type().const_zero());
+    let null = Fixture::null_vector(&mut key, ret_ty, m.i32_type().const_zero());
     let args = [null.as_erased(), null.as_erased()];
+
+    let mut builder = Fixture::builder(&mut key);
 
     let id = intrinsic("llvm.umax");
     let call = builder
@@ -427,8 +428,9 @@ fn a_signature_no_overload_fits_is_refused() {
 /// each table does accept is the positive control.
 #[test]
 fn a_parameter_past_the_table_is_refused_by_the_intrinsics_name() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut type_layout = f.m.layout_token();
+    let m = type_layout.module();
     let i1_ty = m.bool_type().as_type();
     let i32_ty = m.i32_type().as_type();
     let i64_ty = m.i64_type().as_type();
@@ -462,7 +464,8 @@ fn a_parameter_past_the_table_is_refused_by_the_intrinsics_name() {
             .err(),
         mismatch("llvm.experimental.stackmap")
     );
-    let fits = m
+    let fits = type_layout
+        .types()
         .typed_varargs_function_type::<(), (i64, i32)>()
         .expect("a valid function type");
     assert!(stackmap.match_signature(m.into(), fits).is_ok());

@@ -25,7 +25,7 @@ use super::capability::Mutable;
 use super::instruction::{Instruction, state};
 use super::marker::ReturnMarker;
 use super::module::ModuleBrand;
-use super::value::ValueSlot;
+use super::value::{ValueKindData, ValueSlot};
 use crate::Branded;
 
 /// Single-pass cursor over an instruction list. Each [`Self::step`]
@@ -43,9 +43,8 @@ pub struct BlockCursor<'ctx, R: ReturnMarker, S: BlockTerminationState, B: Modul
     /// Snapshot of the block's instruction list at cursor creation.
     /// We snapshot once and walk by index so subsequent mutations to
     /// the *underlying* list (insertions before us, splices, etc.) do
-    /// not perturb the iteration order. The cursor walks the original
-    /// observation; the caller is responsible for any extra-curricular
-    /// mutations they might perform on the live list.
+    /// not perturb the iteration order. A retained block ID can admit
+    /// another cursor, so each step also checks current membership.
     snapshot: Vec<ValueSlot>,
     next_index: usize,
 }
@@ -90,18 +89,26 @@ where
         self.block
     }
 
-    /// Yield the instruction at the current position, returning `Some`
-    /// of it together with a fresh cursor advanced past it. Returns
-    /// `None` when the snapshot is exhausted.
-    pub fn step(self) -> Option<BlockCursorStep<'ctx, R, S, B>> {
-        let id = *self.snapshot.get(self.next_index)?;
+    /// Yield the next instruction still attached to this open block.
+    /// Erased, detached or moved entries are skipped. The walk ends if
+    /// another writer has closed the block or interrupted the owner.
+    pub fn step(mut self) -> Option<BlockCursorStep<'ctx, R, S, B>> {
         let module = self.block.module_ref();
-        let inst = Instruction::from_parts(id, module);
-        let next = BlockCursor {
-            block: self.block,
-            snapshot: self.snapshot,
-            next_index: self.next_index + 1,
-        };
-        Some((inst, next))
+        let parent = self.block.slot_trusting_same_module();
+        module.require_live(parent).ok()?;
+        if self.block.terminator_slot().is_some() {
+            return None;
+        }
+        while let Some(&id) = self.snapshot.get(self.next_index) {
+            self.next_index += 1;
+            if let ValueKindData::Instruction(data) = &module.value_data(id).kind
+                && data.parent.get() == Some(parent)
+                && !data.kind.is_terminator()
+                && self.block.holds_instruction(id)
+            {
+                return Some((Instruction::from_parts(id, module), self));
+            }
+        }
+        None
     }
 }

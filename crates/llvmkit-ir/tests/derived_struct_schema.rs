@@ -89,24 +89,19 @@ fn derive_builds_nested_named_structs_and_accessors() -> Result<(), IrError> {
             Linkage::External,
         )?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let mut types = key.types();
+    let point = types.get_or_insert_struct_of::<Point>()?;
+    let rect_type = types.get_or_insert_struct_of::<Rect>()?;
+    let window = types.get_or_insert_struct_of::<WindowPlacement>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (placement,) = m.resolve(f)?.params();
     let rect = placement.normal_position(&b)?;
     let min = rect.min(&b)?;
     let max = rect.max(&b)?;
     let x = min.x(&b)?;
-    let adjusted_min =
-        m.get_or_insert_struct_of::<Point>()?
-            .build(&b, x, max.y(&b)?, "adjusted_min")?;
-    let adjusted_rect =
-        m.get_or_insert_struct_of::<Rect>()?
-            .build(&b, adjusted_min, max, "adjusted_rect")?;
-    let rebuilt = m.get_or_insert_struct_of::<WindowPlacement>()?.build(
-        &b,
-        placement.show_cmd(&b)?,
-        adjusted_rect,
-        "rebuilt",
-    )?;
+    let adjusted_min = point.build(&b, x, max.y(&b)?, "adjusted_min")?;
+    let adjusted_rect = rect_type.build(&b, adjusted_min, max, "adjusted_rect")?;
+    let rebuilt = window.build(&b, placement.show_cmd(&b)?, adjusted_rect, "rebuilt")?;
     b.ret(rebuilt)?;
 
     let text = format!("{m}");
@@ -186,16 +181,12 @@ fn derive_struct_fields_unpacks_top_level_fields() -> Result<(), IrError> {
             Linkage::External,
         )?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let window = key.types().get_or_insert_struct_of::<WindowPlacement>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (show_cmd, normal_position) = m.resolve(f)?.params();
     let _: IntValue<'_, i32, _> = show_cmd;
     let _: RectValue<'_, _> = normal_position;
-    let rebuilt = m.get_or_insert_struct_of::<WindowPlacement>()?.build(
-        &b,
-        show_cmd,
-        normal_position,
-        "rebuilt",
-    )?;
+    let rebuilt = window.build(&b, show_cmd, normal_position, "rebuilt")?;
     b.ret(rebuilt)?;
     let text = format!("{m}");
     assert!(
@@ -231,14 +222,9 @@ fn derive_build_accepts_fields_named_like_helper_parameters() -> Result<(), IrEr
         .globals()
         .add_typed_function::<CollisionNames, (), _>("collision", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let collision = key.types().get_or_insert_struct_of::<CollisionNames>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
-    let value = m.get_or_insert_struct_of::<CollisionNames>()?.build(
-        &b,
-        1_i32,
-        2_i32,
-        3_i32,
-        "collision",
-    )?;
+    let value = collision.build(&b, 1_i32, 2_i32, 3_i32, "collision")?;
     b.ret(value)?;
     let text = format!("{m}");
     assert!(
@@ -262,8 +248,10 @@ fn derive_supports_name_override_and_packed() -> Result<(), IrError> {
     let rust_pair = Pair { a: 1, b: 2 };
     let _ = rust_pair.a + rust_pair.b;
 
-    let m = module_new!("attrs")?;
-    let _ = m.get_or_insert_struct_of::<Pair>()?;
+    let mut m_owner = module_new!("attrs")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let _ = m_key.types().get_or_insert_struct_of::<Pair>()?;
     let text = format!("{m}");
     assert!(
         text.contains("%Renamed = type <{ i32, i32 }>"),
@@ -289,8 +277,10 @@ fn a_derived_body_comes_from_its_field_layouts() -> Result<(), IrError> {
     let Sample { a, b, c, d } = rust_sample;
     let _ = (a, b, c, d.x + d.y);
 
-    let m = module_new!("layouts")?;
-    let _ = m.get_or_insert_struct_of::<Sample>()?;
+    let mut m_owner = module_new!("layouts")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let _ = m_key.types().get_or_insert_struct_of::<Sample>()?;
     let text = format!("{m}");
     assert!(
         text.contains("%Sample = type { i32, [4 x float], ptr, %Point }"),
@@ -359,9 +349,9 @@ fn a_build_reports_only_field_emission_errors() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<Point, (i32,), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();
-    let point = m.get_or_insert_struct_of::<Point>()?;
     let result: Result<_, llvmkit_ir::FieldEmissionError> = point.build(&b, x, 7_i32, "p");
     let p = result?;
     b.ret(p)?;
@@ -391,9 +381,9 @@ fn a_pointer_field_takes_a_space_zero_pointer() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<Node, (), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let node = key.types().get_or_insert_struct_of::<Node>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = m.resolve(b.alloca_in::<0, _, _>(m.i32_type(), "slot")?)?;
-    let node = m.get_or_insert_struct_of::<Node>()?;
     let n = node.build(&b, slot, "n")?;
     b.ret(n)?;
     let text = format!("{m}");
@@ -468,15 +458,14 @@ fn a_field_type_is_not_shadowed_by_the_derive() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<(), (A, Person), _>("take", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let outer = key.types().get_or_insert_struct_of::<A>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (a, person) = m.resolve(f)?.params();
     let inner: BValue<'_, _> = a.b(&b)?;
     let _ = inner.b(&b)?;
     let name: NameValue<'_, _> = person.try_name(&b)?;
     let _ = name.name(&b)?;
-    let rebuilt = m
-        .get_or_insert_struct_of::<A>()?
-        .try_build(&b, inner, "again")?;
+    let rebuilt = outer.try_build(&b, inner, "again")?;
     let _ = rebuilt;
     b.ret_void()?;
     let text = format!("{m}");
@@ -509,11 +498,11 @@ fn a_raw_identifier_names_nothing_in_the_ir() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<(), (Raw,), _>("take", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let token = key.types().get_or_insert_struct_of::<Raw>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (value,) = m.resolve(f)?.params();
     let _ = value.r#type(&b)?;
     let _ = value.try_type(&b)?;
-    let token = m.get_or_insert_struct_of::<Raw>()?;
     let _ = token.build(&b, 1_i32, "built")?;
     b.ret_void()?;
     let text = format!("{m}");
@@ -542,10 +531,10 @@ fn a_narrowed_space_dyn_pointer_goes_through_try_build() -> Result<(), IrError> 
         .globals()
         .add_typed_function::<Node, (), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let node = key.types().get_or_insert_struct_of::<Node>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = m.resolve(b.alloca(m.i32_type(), "slot")?)?;
     let narrowed = PointerValue::<Space<0>, _>::try_from(slot)?;
-    let node = m.get_or_insert_struct_of::<Node>()?;
     let n = node.try_build(&b, narrowed, "n")?;
 
     let far = m
@@ -580,10 +569,10 @@ fn a_nested_field_takes_a_derived_value() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<Rect, (i32,), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
+    let rect = key.types().get_or_insert_struct_of::<Rect>()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();
-    let point = m.get_or_insert_struct_of::<Point>()?;
-    let rect = m.get_or_insert_struct_of::<Rect>()?;
     let lo = point.build(&b, x, 1_i32, "lo")?;
     let hi = point.build(&b, 2_i32, x, "hi")?;
     let r = rect.build(&b, lo, hi, "r")?;
@@ -630,8 +619,8 @@ fn a_stale_id_is_refused_by_try_build() -> Result<(), IrError> {
     let entry = second
         .resolve(f)?
         .append_basic_block(&mut second_key, "entry")?;
+    let point = second_key.types().get_or_insert_struct_of::<Point>()?;
     let b = IrBuilder::with_folder(&mut second_key, NoFolder).try_position_at_end(entry)?;
-    let point = second.get_or_insert_struct_of::<Point>()?;
     assert_eq!(
         point.try_build(&b, stale, 7_i32, "p").map(|_| ()),
         Err(IrError::ForeignValueId)
@@ -677,10 +666,14 @@ fn a_constant_struct_field_read_folds() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let point = m
+    let point = key
+        .types()
         .get_or_insert_struct_of::<Point>()?
         .struct_type()
-        .const_struct([i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)])?;
+        .const_struct(
+            key.constants(),
+            [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+        )?;
     let p = PointValue::try_from(point.as_constant())?;
     let f = key
         .globals()
@@ -707,10 +700,11 @@ fn a_constant_struct_build_folds() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let point = m.get_or_insert_struct_of::<Point>()?;
-    let expected = point
-        .struct_type()
-        .const_struct([i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)])?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
+    let expected = point.struct_type().const_struct(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)],
+    )?;
     let f = key
         .globals()
         .add_typed_function::<Point, (), _>("one_two", Linkage::External)?;
@@ -765,11 +759,10 @@ fn derived_fields_keep_their_types_before_a_terminator() -> Result<(), IrError> 
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let (block, _) = IrBuilder::at_end(&mut layout, entry)?.ret(point)?;
     let anchor = block.placed_instructions().last().unwrap();
+    let rect_type = layout.types().get_or_insert_struct_of::<Rect>()?;
     let builder = IrBuilder::<_, _, _, llvmkit_ir::Dyn>::with_folder(&mut layout, NoFolder)
         .position_before(anchor)?;
-    let rect: RectValue<'_, _> = m
-        .get_or_insert_struct_of::<Rect>()?
-        .try_build(&builder, point, point, "rect")?;
+    let rect: RectValue<'_, _> = rect_type.try_build(&builder, point, point, "rect")?;
     let min: PointValue<'_, _> = rect.try_min(&builder)?;
     let _: IntValue<'_, i32, _> = min.try_x(&builder)?;
     let text = module.verify()?.to_string();
@@ -823,11 +816,15 @@ fn a_custom_field_kind_names_its_layout() -> Result<(), IrError> {
 /// `llvmkit-asmparser/tests/parser_facade.rs::a_different_existing_body_is_refused`.
 #[test]
 fn a_hand_built_different_body_is_refused() -> Result<(), IrError> {
-    let m = module_new!("hand_built_point")?;
-    let point = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(point, [m.i64_type()], false)?;
+    let mut m_owner = module_new!("hand_built_point")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let point = m_key.types().get_or_insert_named_struct("Point")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(point, [m.i64_type()], false)?;
     assert_eq!(
-        m.get_or_insert_struct_of::<Point>(),
+        m_key.types().get_or_insert_struct_of::<Point>(),
         Err(IrError::StructBodyMismatch {
             name: "Point".into(),
         })
@@ -837,7 +834,7 @@ fn a_hand_built_different_body_is_refused() -> Result<(), IrError> {
 
 /// llvmkit-specific (D10), no upstream counterpart: `StructType::setName`
 /// renames anything, and LLVM has no schemas. A `StructOf` proves its struct is
-/// `%Point`, so `Module::set_struct_name` refuses it, and through
+/// `%Point`, so `TypeWriter::set_struct_name` refuses it, and through
 /// `ConstantFolder` the rebuild of a `%Rect` constant from it neither reaches
 /// `fold_field_insert`'s `unreachable!` nor leaves a second `%Point`.
 #[test]
@@ -849,15 +846,15 @@ fn renaming_a_schema_struct_is_refused_with_constant_folder() -> Result<(), IrEr
         .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
-    let point = m.get_or_insert_struct_of::<Point>()?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
     assert_eq!(
-        m.set_struct_name(point.struct_type(), "Old"),
+        key.types().set_struct_name(point.struct_type(), "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
     );
-    let rect = m.get_or_insert_struct_of::<Rect>()?;
+    let rect = key.types().get_or_insert_struct_of::<Rect>()?;
+    let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
     let p = point.build(&b, 1_i32, 2_i32, "p")?;
     let r = rect.build(&b, p, p, "r")?;
     let _ = r;
@@ -881,15 +878,15 @@ fn renaming_a_schema_struct_is_refused_with_no_folder() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
-    let point = m.get_or_insert_struct_of::<Point>()?;
+    let point = key.types().get_or_insert_struct_of::<Point>()?;
     assert_eq!(
-        m.set_struct_name(point.struct_type(), "Old"),
+        key.types().set_struct_name(point.struct_type(), "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
     );
-    let rect = m.get_or_insert_struct_of::<Rect>()?;
+    let rect = key.types().get_or_insert_struct_of::<Rect>()?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let p = point.build(&b, 1_i32, 2_i32, "p")?;
     let r = rect.build(&b, p, p, "r")?;
     let _ = r;
@@ -908,11 +905,13 @@ fn renaming_a_schema_struct_is_refused_with_no_folder() -> Result<(), IrError> {
 /// exactly that struct.
 #[test]
 fn a_nested_schema_struct_keeps_its_name() -> Result<(), IrError> {
-    let m = module_new!("rename_nested")?;
-    let _ = m.get_or_insert_struct_of::<Rect>()?;
+    let mut m_owner = module_new!("rename_nested")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let _ = m_key.types().get_or_insert_struct_of::<Rect>()?;
     let point = m.named_struct("Point").expect("the nested mint created it");
     assert_eq!(
-        m.set_struct_name(point, "Old"),
+        m_key.types().set_struct_name(point, "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
@@ -925,16 +924,22 @@ fn a_nested_schema_struct_keeps_its_name() -> Result<(), IrError> {
 /// the nested `%Point`.
 #[test]
 fn a_confirmed_struct_keeps_its_name_and_so_do_its_fields() -> Result<(), IrError> {
-    let m = module_new!("rename_confirmed")?;
+    let mut m_owner = module_new!("rename_confirmed")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type();
-    let point = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(point, [i32_ty, i32_ty], false)?;
-    let rect = m.get_or_insert_named_struct("Rect");
-    m.set_struct_body_dyn(rect, [point.as_type(), point.as_type()], false)?;
-    let _ = m.get_or_insert_struct_of::<Rect>()?;
+    let point = m_key.types().get_or_insert_named_struct("Point")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(point, [i32_ty, i32_ty], false)?;
+    let rect = m_key.types().get_or_insert_named_struct("Rect")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(rect, [point.as_type(), point.as_type()], false)?;
+    let _ = m_key.types().get_or_insert_struct_of::<Rect>()?;
     for (held, name) in [(point, "Point"), (rect, "Rect")] {
         assert_eq!(
-            m.set_struct_name(held, "Old"),
+            m_key.types().set_struct_name(held, "Old"),
             Err(IrError::SchemaStructNameNotSettable { name: name.into() })
         );
     }
@@ -951,22 +956,23 @@ fn a_struct_a_schema_value_checked_keeps_its_name() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let hand = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
+    let hand = key.types().get_or_insert_named_struct("Point")?;
+    key.types()
+        .set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = m.function_type(m.void_type(), [hand.as_type()])?;
     let f = key
         .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let p = PointValue::try_from(m.resolve(f)?.param(0)?)?;
     assert_eq!(
-        m.set_struct_name(hand, "Old"),
+        key.types().set_struct_name(hand, "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
     );
-    let rect = m.get_or_insert_struct_of::<Rect>()?;
+    let rect = key.types().get_or_insert_struct_of::<Rect>()?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let r = rect.build(&b, p, p, "r")?;
     let _ = r;
     b.ret_void()?;
@@ -986,23 +992,24 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let hand = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
+    let hand = key.types().get_or_insert_named_struct("Point")?;
+    key.types()
+        .set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = m.function_type(m.void_type(), [hand.as_type()])?;
     let f = key
         .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let p = PointValue::try_from(m.as_view().resolve(f)?.param(0)?)?;
     assert_eq!(
-        m.set_struct_name(hand, "Old"),
+        key.types().set_struct_name(hand, "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
     );
-    let rect = m.get_or_insert_struct_of::<Rect>()?;
+    let rect = key.types().get_or_insert_struct_of::<Rect>()?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let r = rect.build(&b, p, p, "r")?;
     let _ = r;
     b.ret_void()?;
@@ -1012,8 +1019,10 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
     let mut second_layout = second_owner.layout_token();
     let second = second_layout.module();
     let i32_ty = second.i32_type();
-    let hand = second.get_or_insert_named_struct("Point");
-    second.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
+    let hand = second_layout.types().get_or_insert_named_struct("Point")?;
+    second_layout
+        .types()
+        .set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = second.function_type(second.void_type(), [hand.as_type()])?;
     second_layout
         .globals()
@@ -1021,10 +1030,12 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
     let g = second.function::<()>("g")?.expect("declared above");
     let verified = second_owner.verify()?;
     let typed = verified.resolve(g)?.with_typed_signature::<fn(Point)>()?;
-    let second = verified.unverify();
+    let mut second_owner = verified.unverify();
+    let mut second_layout = second_owner.layout_token();
+    let second = second_layout.module();
     let hand = second.named_struct("Point").expect("defined above");
     assert_eq!(
-        second.set_struct_name(hand, "Old"),
+        second_layout.types().set_struct_name(hand, "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
@@ -1044,15 +1055,17 @@ fn a_struct_a_typed_signature_checked_keeps_its_name() -> Result<(), IrError> {
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let i32_ty = m.i32_type();
-    let hand = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
+    let hand = m_layout.types().get_or_insert_named_struct("Point")?;
+    m_layout
+        .types()
+        .set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = m.function_type(hand.as_type(), [hand.as_type()])?;
     let f = m_layout
         .globals()
         .add_function_dyn("echo", fn_ty, Linkage::External)?;
     let _ = m.resolve(f)?.with_typed_signature::<fn(Point) -> Point>()?;
     assert_eq!(
-        m.set_struct_name(hand, "Old"),
+        m_layout.types().set_struct_name(hand, "Old"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "Point".into(),
         })
@@ -1065,15 +1078,19 @@ fn a_struct_a_typed_signature_checked_keeps_its_name() -> Result<(), IrError> {
 /// struct no schema touched and for one whose body a schema refused.
 #[test]
 fn a_struct_no_schema_holds_can_be_renamed() -> Result<(), IrError> {
-    let m = module_new!("rename_free")?;
-    let free = m.get_or_insert_named_struct("Free");
-    m.set_struct_name(free, "Renamed")?;
+    let mut m_owner = module_new!("rename_free")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let free = m_key.types().get_or_insert_named_struct("Free")?;
+    m_key.types().set_struct_name(free, "Renamed")?;
     assert_eq!(free.name(), Some("Renamed"));
 
-    let point = m.get_or_insert_named_struct("Point");
-    m.set_struct_body_dyn(point, [m.i64_type()], false)?;
-    assert!(m.get_or_insert_struct_of::<Point>().is_err());
-    m.set_struct_name(point, "Old")?;
+    let point = m_key.types().get_or_insert_named_struct("Point")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(point, [m.i64_type()], false)?;
+    assert!(m_key.types().get_or_insert_struct_of::<Point>().is_err());
+    m_key.types().set_struct_name(point, "Old")?;
     assert_eq!(point.name(), Some("Old"));
     Ok(())
 }

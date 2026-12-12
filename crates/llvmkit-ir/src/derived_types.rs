@@ -458,8 +458,8 @@ impl<'ctx, B: ModuleBrand, C: Capability> TryFrom<Type<'ctx, B, C>>
 ///
 /// The `B: StructBodyState` parameter (default
 /// [`crate::StructBodyDyn`]) tracks whether the struct's body has
-/// been set. [`crate::Module::opaque_struct`] yields a
-/// `StructType<'ctx, Opaque>`; [`crate::Module::set_struct_body`]
+/// been set. [`crate::TypeWriter::opaque_struct`] yields a
+/// `StructType<'ctx, Opaque>`; [`crate::TypeWriter::set_struct_body`]
 /// consumes the opaque handle and produces a `StructType<'ctx,
 /// BodySet>`. The runtime-checked default keeps existing parsed-IR /
 /// literal-struct call sites working without churn.
@@ -539,7 +539,7 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, C: Capability>
     }
 
     /// Re-tag the body-state marker. Crate-internal: only
-    /// [`crate::Module::set_struct_body`] flips the public marker.
+    /// [`crate::TypeWriter::set_struct_body`] flips the public marker.
     #[inline]
     pub(super) fn retag<Body2: StructBodyState>(self) -> StructType<'ctx, Body2, B, C> {
         StructType {

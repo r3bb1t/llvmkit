@@ -31,8 +31,8 @@ struct Right;
 impl ModuleBrand for Right {}
 
 fn main() {
-    let left = Module::branded::<Left, _>("left").unwrap();
-    let left_node = left.metadata_string("from-left");
+    let mut left = Module::branded::<Left, _>("left").unwrap();
+    let left_node = left.layout_token().metadata_string("from-left").unwrap();
 
     let mut right = Module::branded::<Right, _>("right").unwrap();
     let named = right

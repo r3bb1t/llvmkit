@@ -212,8 +212,9 @@ impl StructSchema for PackedPair {
 
 /// What minting `S` into a fresh module answers, as a verdict that compares.
 fn mint_answer<S: StructSchema>() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    m.get_or_insert_struct_of::<S>().map(|_| ())
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    m_key.types().get_or_insert_struct_of::<S>().map(|_| ())
 }
 
 /// `StructBodyMismatch` naming `name`.
@@ -259,9 +260,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Hand<'ctx, Rect, B> {
 /// for idempotent identified-struct lookup.
 #[test]
 fn struct_schema_reuses_matching_named_body() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let first = m.get_or_insert_struct_of::<Point>()?;
-    let second = m.get_or_insert_struct_of::<Point>()?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let first = m_key.types().get_or_insert_struct_of::<Point>()?;
+    let second = m_key.types().get_or_insert_struct_of::<Point>()?;
     assert_eq!(first.as_type(), second.as_type());
     let text = format!("{m}");
     assert_eq!(text.matches("%Point = type { i32, i32 }").count(), 1);
@@ -272,10 +275,11 @@ fn struct_schema_reuses_matching_named_body() -> Result<(), IrError> {
 /// coverage is `lib/IR/LLVMContextImpl.cpp::getOrCreateNamedStruct` reuse rules.
 #[test]
 fn struct_schema_rejects_mismatched_existing_named_body() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let _ = m.get_or_insert_struct_of::<Point>()?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let _ = m_key.types().get_or_insert_struct_of::<Point>()?;
     assert_eq!(
-        m.get_or_insert_struct_of::<BadPoint>(),
+        m_key.types().get_or_insert_struct_of::<BadPoint>(),
         Err(IrError::StructBodyMismatch {
             name: String::from("Point"),
         })
@@ -290,9 +294,10 @@ fn struct_schema_rejects_mismatched_existing_named_body() -> Result<(), IrError>
 /// rather than recursing, and the body setter refuses the cycle.
 #[test]
 fn struct_schema_rejects_recursive_named_body() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
     assert_eq!(
-        m.get_or_insert_struct_of::<RecursiveNode>(),
+        m_key.types().get_or_insert_struct_of::<RecursiveNode>(),
         Err(IrError::RecursiveStructBody {
             name: String::from("RecursiveNode"),
         })
@@ -309,9 +314,10 @@ fn struct_schema_rejects_recursive_named_body() -> Result<(), IrError> {
 /// — with no unbounded recursion on the way.
 #[test]
 fn mutually_recursive_schemas_are_refused() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
     assert_eq!(
-        m.get_or_insert_struct_of::<CycleA>(),
+        m_key.types().get_or_insert_struct_of::<CycleA>(),
         Err(IrError::RecursiveStructBody {
             name: String::from("CycleA"),
         })
@@ -326,11 +332,16 @@ fn mutually_recursive_schemas_are_refused() -> Result<(), IrError> {
 /// leftover and said `StructBodyMismatch`.
 #[test]
 fn a_second_mint_of_a_refused_cycle_is_refused() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let before = format!("{m}");
     for _ in 0..2 {
         assert_eq!(
-            m.get_or_insert_struct_of::<CycleA>().map(|_| ()),
+            m_key
+                .types()
+                .get_or_insert_struct_of::<CycleA>()
+                .map(|_| ()),
             recursive("CycleA")
         );
         assert!(m.named_struct("CycleA").is_none());
@@ -345,16 +356,26 @@ fn a_second_mint_of_a_refused_cycle_is_refused() -> Result<(), IrError> {
 /// behind, in a module that prints every identified struct.
 #[test]
 fn a_refused_mint_leaves_nothing_at_any_depth() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let existing = m.get_or_insert_named_struct("Existing");
-    m.set_struct_body_dyn(existing, [m.i64_type()], false)?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let existing = m_key.types().get_or_insert_named_struct("Existing")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(existing, [m.i64_type()], false)?;
     let before = format!("{m}");
     assert_eq!(
-        m.get_or_insert_struct_of::<FreshThenExisting>().map(|_| ()),
+        m_key
+            .types()
+            .get_or_insert_struct_of::<FreshThenExisting>()
+            .map(|_| ()),
         mismatch("Existing")
     );
     assert_eq!(
-        m.get_or_insert_struct_of::<FreshThenCycle>().map(|_| ()),
+        m_key
+            .types()
+            .get_or_insert_struct_of::<FreshThenCycle>()
+            .map(|_| ()),
         recursive("CycleA")
     );
     assert!(m.named_struct("Fresh").is_none());
@@ -370,8 +391,9 @@ fn a_refused_mint_through_the_builder_leaves_nothing() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let existing = m.get_or_insert_named_struct("Existing");
-    m.set_struct_body_dyn(existing, [m.i64_type()], false)?;
+    let existing = key.types().get_or_insert_named_struct("Existing")?;
+    key.types()
+        .set_struct_body_dyn(existing, [m.i64_type()], false)?;
     let f = key
         .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?;
@@ -408,8 +430,9 @@ fn a_refused_signature_mints_no_part_of_it() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let existing = m.get_or_insert_named_struct("Existing");
-    m.set_struct_body_dyn(existing, [m.i64_type()], false)?;
+    let existing = key.types().get_or_insert_named_struct("Existing")?;
+    key.types()
+        .set_struct_body_dyn(existing, [m.i64_type()], false)?;
     let f = key
         .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?;
@@ -439,7 +462,9 @@ fn a_refused_signature_mints_no_part_of_it() -> Result<(), IrError> {
         refused
     );
     assert_eq!(
-        m.typed_function_type::<Fresh, (Existing,)>().map(|_| ()),
+        key.types()
+            .typed_function_type::<Fresh, (Existing,)>()
+            .map(|_| ()),
         refused
     );
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
@@ -631,17 +656,21 @@ fn a_refused_check_holds_no_struct() -> Result<(), IrError> {
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let i32_ty = m.i32_type();
-    let inner = m.get_or_insert_named_struct("HoldInner");
-    m.set_struct_body_dyn(inner, [i32_ty], false)?;
-    let outer = m.get_or_insert_named_struct("HoldOuter");
-    m.set_struct_body_dyn(outer, [inner.as_type(), i32_ty.as_type()], false)?;
+    let inner = m_layout.types().get_or_insert_named_struct("HoldInner")?;
+    m_layout
+        .types()
+        .set_struct_body_dyn(inner, [i32_ty], false)?;
+    let outer = m_layout.types().get_or_insert_named_struct("HoldOuter")?;
+    m_layout
+        .types()
+        .set_struct_body_dyn(outer, [inner.as_type(), i32_ty.as_type()], false)?;
     let fn_ty = m.function_type(m.void_type(), [outer.as_type()])?;
     let f = m_layout
         .globals()
         .add_function_dyn("take", fn_ty, Linkage::External)?;
 
     assert!(SchemaValue::<HoldOuter, _>::try_new(m.resolve(f)?.param(0)?).is_err());
-    m.set_struct_name(inner, "RenamedInner")?;
+    m_layout.types().set_struct_name(inner, "RenamedInner")?;
     assert_eq!(inner.name(), Some("RenamedInner"));
     Ok(())
 }
@@ -655,10 +684,12 @@ fn a_checked_field_read_holds_the_field_alone() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let inner = m.get_or_insert_named_struct("HoldInner");
-    m.set_struct_body_dyn(inner, [m.i32_type()], false)?;
-    let outer = m.get_or_insert_named_struct("HoldOuter");
-    m.set_struct_body_dyn(outer, [inner.as_type(), m.i64_type().as_type()], false)?;
+    let inner = key.types().get_or_insert_named_struct("HoldInner")?;
+    key.types()
+        .set_struct_body_dyn(inner, [m.i32_type()], false)?;
+    let outer = key.types().get_or_insert_named_struct("HoldOuter")?;
+    key.types()
+        .set_struct_body_dyn(outer, [inner.as_type(), m.i64_type().as_type()], false)?;
     let fn_ty = m.function_type(m.void_type(), [outer.as_type()])?;
     let f = key
         .globals()
@@ -669,12 +700,12 @@ fn a_checked_field_read_holds_the_field_alone() -> Result<(), IrError> {
     let aggregate = m.resolve(f)?.param(0)?;
     let _ = b.extract_field::<HoldOuter, HoldInner, _, _>(aggregate, 0, "field")?;
     assert_eq!(
-        m.set_struct_name(inner, "RenamedInner"),
+        key.types().set_struct_name(inner, "RenamedInner"),
         Err(IrError::SchemaStructNameNotSettable {
             name: "HoldInner".into(),
         })
     );
-    m.set_struct_name(outer, "RenamedOuter")?;
+    key.types().set_struct_name(outer, "RenamedOuter")?;
     Ok(())
 }
 
@@ -687,8 +718,10 @@ fn a_refused_signature_holds_no_struct() -> Result<(), IrError> {
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let i32_ty = m.i32_type();
-    let inner = m.get_or_insert_named_struct("HoldInner");
-    m.set_struct_body_dyn(inner, [i32_ty], false)?;
+    let inner = m_layout.types().get_or_insert_named_struct("HoldInner")?;
+    m_layout
+        .types()
+        .set_struct_body_dyn(inner, [i32_ty], false)?;
     let fn_ty = m.function_type(inner.as_type(), [inner.as_type(), i32_ty.as_type()])?;
     let f = m_layout
         .globals()
@@ -699,7 +732,7 @@ fn a_refused_signature_holds_no_struct() -> Result<(), IrError> {
             .with_typed_signature::<fn(HoldInner, i64) -> HoldInner>()
             .is_err()
     );
-    m.set_struct_name(inner, "RenamedInner")?;
+    m_layout.types().set_struct_name(inner, "RenamedInner")?;
     assert_eq!(inner.name(), Some("RenamedInner"));
     Ok(())
 }
@@ -713,10 +746,16 @@ fn a_passing_signature_holds_every_struct_it_names() -> Result<(), IrError> {
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let i32_ty = m.i32_type();
-    let inner = m.get_or_insert_named_struct("HoldInner");
-    m.set_struct_body_dyn(inner, [i32_ty], false)?;
-    let outer = m.get_or_insert_named_struct("HoldOuter");
-    m.set_struct_body_dyn(outer, [inner.as_type(), m.i64_type().as_type()], false)?;
+    let inner = m_layout.types().get_or_insert_named_struct("HoldInner")?;
+    m_layout
+        .types()
+        .set_struct_body_dyn(inner, [i32_ty], false)?;
+    let outer = m_layout.types().get_or_insert_named_struct("HoldOuter")?;
+    m_layout.types().set_struct_body_dyn(
+        outer,
+        [inner.as_type(), m.i64_type().as_type()],
+        false,
+    )?;
     let fn_ty = m.function_type(inner.as_type(), [outer.as_type()])?;
     let f = m_layout
         .globals()
@@ -727,7 +766,7 @@ fn a_passing_signature_holds_every_struct_it_names() -> Result<(), IrError> {
         .with_typed_signature::<fn(HoldOuter) -> HoldInner>()?;
     for (held, name) in [(inner, "HoldInner"), (outer, "HoldOuter")] {
         assert_eq!(
-            m.set_struct_name(held, "Renamed"),
+            m_layout.types().set_struct_name(held, "Renamed"),
             Err(IrError::SchemaStructNameNotSettable { name: name.into() })
         );
     }
@@ -758,13 +797,17 @@ fn a_mint_answers_by_the_bodies_it_has_set_so_far() {
 /// check: a spelling that drifted would refuse a struct it should reuse.
 #[test]
 fn every_layout_confirms_the_body_it_minted() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let first = m.get_or_insert_struct_of::<EveryLayout>()?;
-    let second = m.get_or_insert_struct_of::<EveryLayout>()?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let first = m_key.types().get_or_insert_struct_of::<EveryLayout>()?;
+    let second = m_key.types().get_or_insert_struct_of::<EveryLayout>()?;
     assert_eq!(first.as_type(), second.as_type());
-    let packed = m.get_or_insert_struct_of::<PackedPair>()?;
+    let packed = m_key.types().get_or_insert_struct_of::<PackedPair>()?;
     assert_eq!(
-        m.get_or_insert_struct_of::<PackedPair>()?.as_type(),
+        m_key
+            .types()
+            .get_or_insert_struct_of::<PackedPair>()?
+            .as_type(),
         packed.as_type()
     );
     Ok(())
@@ -776,16 +819,27 @@ fn every_layout_confirms_the_body_it_minted() -> Result<(), IrError> {
 /// first meets the opaque field and is refused.
 #[test]
 fn a_mint_confirms_an_existing_body_against_what_it_set_earlier() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let point = m.get_or_insert_named_struct("Point");
-    let rect = m.get_or_insert_named_struct("Rect");
-    m.set_struct_body_dyn(rect, [point.as_type(), point.as_type()], false)?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let point = m_key.types().get_or_insert_named_struct("Point")?;
+    let rect = m_key.types().get_or_insert_named_struct("Rect")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(rect, [point.as_type(), point.as_type()], false)?;
     assert_eq!(
-        m.get_or_insert_struct_of::<RectThenPoint>().map(|_| ()),
+        m_key
+            .types()
+            .get_or_insert_struct_of::<RectThenPoint>()
+            .map(|_| ()),
         mismatch("Rect")
     );
     assert!(point.is_opaque());
-    assert!(m.get_or_insert_struct_of::<PointThenRect>().is_ok());
+    assert!(
+        m_key
+            .types()
+            .get_or_insert_struct_of::<PointThenRect>()
+            .is_ok()
+    );
     assert!(!point.is_opaque());
     Ok(())
 }
@@ -797,12 +851,16 @@ fn a_mint_confirms_an_existing_body_against_what_it_set_earlier() -> Result<(), 
 /// in the parser's tests is the parsed form of the same refusal.
 #[test]
 fn a_refused_mint_leaves_no_nested_struct() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let rect = m.get_or_insert_named_struct("Rect");
-    m.set_struct_body_dyn(rect, [m.i32_type()], false)?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let rect = m_key.types().get_or_insert_named_struct("Rect")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(rect, [m.i32_type()], false)?;
     let before = format!("{m}");
     assert_eq!(
-        m.get_or_insert_struct_of::<Rect>(),
+        m_key.types().get_or_insert_struct_of::<Rect>(),
         Err(IrError::StructBodyMismatch {
             name: String::from("Rect"),
         })
@@ -820,19 +878,22 @@ fn a_refused_mint_leaves_no_nested_struct() -> Result<(), IrError> {
 #[test]
 fn an_existing_body_over_an_opaque_field_is_refused_until_the_field_has_a_body()
 -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let point = m.get_or_insert_named_struct("Point");
-    let rect = m.get_or_insert_named_struct("Rect");
-    m.set_struct_body_dyn(rect, [point.as_type(), point.as_type()], false)?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_key = m_owner.layout_token();
+    let point = m_key.types().get_or_insert_named_struct("Point")?;
+    let rect = m_key.types().get_or_insert_named_struct("Rect")?;
+    m_key
+        .types()
+        .set_struct_body_dyn(rect, [point.as_type(), point.as_type()], false)?;
     assert_eq!(
-        m.get_or_insert_struct_of::<Rect>(),
+        m_key.types().get_or_insert_struct_of::<Rect>(),
         Err(IrError::StructBodyMismatch {
             name: String::from("Rect"),
         })
     );
     assert!(point.is_opaque());
-    let _ = m.get_or_insert_struct_of::<Point>()?;
-    assert!(m.get_or_insert_struct_of::<Rect>().is_ok());
+    let _ = m_key.types().get_or_insert_struct_of::<Point>()?;
+    assert!(m_key.types().get_or_insert_struct_of::<Rect>().is_ok());
     Ok(())
 }
 
@@ -840,16 +901,17 @@ fn an_existing_body_over_an_opaque_field_is_refused_until_the_field_has_a_body()
 /// coverage is `unittests/IR/FunctionTest.cpp::TEST(FunctionTest, hasLazyArguments)`.
 #[test]
 fn struct_schema_params_are_branded_wrappers() -> Result<(), IrError> {
-    let mut m = module_new!("schema")?;
-    let f = m
-        .layout_token()
+    let mut owner = module_new!("schema")?;
+    let mut m_key = owner.layout_token();
+    let m = m_key.module();
+    let f = m_key
         .globals()
         .add_typed_function::<(), (Point,), _>("takes_point", Linkage::External)?;
     let (point,) = m.resolve(f)?.params();
     let _: Hand<'_, Point, _> = point;
     assert_eq!(
         point.as_struct_value().ty().as_type(),
-        m.get_or_insert_struct_of::<Point>()?.as_type()
+        m_key.types().get_or_insert_struct_of::<Point>()?.as_type()
     );
     Ok(())
 }
@@ -861,7 +923,7 @@ fn struct_schema_try_new_wraps_raw_struct() -> Result<(), IrError> {
     let mut m_owner = module_new!("schema")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
-    let point_ty = m.get_or_insert_struct_of::<Point>()?;
+    let point_ty = m_layout.types().get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [point_ty.as_type()])?;
     let f = m_layout
         .globals()
@@ -869,7 +931,10 @@ fn struct_schema_try_new_wraps_raw_struct() -> Result<(), IrError> {
     let point = Hand::from_schema_value(SchemaValue::<Point, _>::try_new(m.resolve(f)?.param(0)?)?);
     assert_eq!(
         point.as_struct_value().ty().as_type(),
-        m.get_or_insert_struct_of::<Point>()?.as_type()
+        m_layout
+            .types()
+            .get_or_insert_struct_of::<Point>()?
+            .as_type()
     );
     Ok(())
 }
@@ -895,7 +960,7 @@ fn a_refused_schema_check_mints_nothing() -> Result<(), IrError> {
     let mut m_owner = module_new!("schema")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
-    let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
+    let rect_ty = m_layout.types().get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
     let f = m_layout
         .globals()
@@ -921,7 +986,7 @@ fn a_refused_schema_check_mints_nothing() -> Result<(), IrError> {
     assert!(m.named_struct("needs quotes").is_none());
     assert_eq!(format!("{m}"), before);
 
-    let opaque = m.opaque_struct("needs quotes")?;
+    let opaque = m_layout.types().opaque_struct("needs quotes")?;
     assert!(SchemaValue::<Quoted, _>::try_new(m.resolve(f)?.param(0)?).is_err());
     assert!(opaque.is_opaque());
     Ok(())
@@ -937,7 +1002,7 @@ fn a_refused_schema_check_spells_the_type_the_schema_mints() -> Result<(), IrErr
     let mut m_owner = module_new!("schema")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
-    let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
+    let rect_ty = m_layout.types().get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
     let f = m_layout
         .globals()
@@ -947,7 +1012,7 @@ fn a_refused_schema_check_spells_the_type_the_schema_mints() -> Result<(), IrErr
     else {
         panic!("a Rect is not a Quoted");
     };
-    let minted = m.get_or_insert_struct_of::<Quoted>()?;
+    let minted = m_layout.types().get_or_insert_struct_of::<Quoted>()?;
     assert_eq!(expected, minted.as_type().rendered());
     assert_eq!(minted.as_type().to_string(), "%\"needs quotes\"");
     Ok(())
@@ -985,7 +1050,7 @@ fn struct_schema_try_new_rejects_wrong_schema() -> Result<(), IrError> {
     let mut m_owner = module_new!("schema")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
-    let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
+    let rect_ty = m_layout.types().get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
     let f = m_layout
         .globals()
@@ -994,7 +1059,7 @@ fn struct_schema_try_new_rejects_wrong_schema() -> Result<(), IrError> {
     // rendered "type mismatch: expected struct, got struct" — an assertion
     // that would have passed just as well had the schemas been swapped, or
     // had any other struct arrived.
-    let point_ty = m.get_or_insert_struct_of::<Point>()?;
+    let point_ty = m_layout.types().get_or_insert_struct_of::<Point>()?;
     assert_eq!(
         SchemaValue::<Point, _>::try_new(m.resolve(f)?.param(0)?),
         Err(IrError::TypeIdentityMismatch {
@@ -1045,7 +1110,7 @@ fn struct_schema_extracts_and_inserts_typed_fields() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let point_ty = m.get_or_insert_struct_of::<Point>()?;
+    let point_ty = key.types().get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [point_ty.as_type()])?;
     let f = key
         .globals()
@@ -1073,7 +1138,7 @@ fn struct_schema_extract_field_mismatch_does_not_append_instruction() -> Result<
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let point_ty = m.get_or_insert_struct_of::<Point>()?;
+    let point_ty = key.types().get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [point_ty.as_type()])?;
     let f = key
         .globals()
@@ -1111,7 +1176,7 @@ fn insert_field_refuses_a_lift_of_another_struct_type() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let literal = m.struct_type([m.i32_type(), m.i32_type()])?;
-    let point_ty = m.get_or_insert_struct_of::<Point>()?;
+    let point_ty = key.types().get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [literal.as_type()])?;
     let f = key
         .globals()
@@ -1145,12 +1210,13 @@ fn struct_schema_can_be_function_return() -> Result<(), IrError> {
         .globals()
         .add_typed_function::<Point, (), _>("origin", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new(&mut key).position_at_end(entry)?;
-    let poison = m
+    let poison = key
+        .types()
         .get_or_insert_struct_of::<Point>()?
         .as_type()
         .poison()
         .as_constant();
+    let b = IrBuilder::new(&mut key).position_at_end(entry)?;
     let point = b.insert_field::<Point, i32, _, _, _>(poison, 1_i32, 0, "p0")?;
     let point = b.insert_field::<Point, i32, _, _, _>(point, 2_i32, 1, "p1")?;
     b.ret(point.as_struct_value())?;
@@ -1173,7 +1239,7 @@ fn nested_struct_schema_accessors_return_nested_wrapper() -> Result<(), IrError>
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
+    let rect_ty = key.types().get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
     let f = key
         .globals()

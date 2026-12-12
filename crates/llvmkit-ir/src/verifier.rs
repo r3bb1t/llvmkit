@@ -7489,7 +7489,7 @@ mod tests {
     use crate::instruction::{InstructionKindData, build_instruction_value};
     use crate::marker::Dyn;
     use crate::module::Module;
-    use crate::value::{UseList, ValueData, ValueKindData, ValueSlot};
+    use crate::value::{UseListStorage, ValueData, ValueKindData, ValueSlot};
 
     /// Append a fabricated instruction to a block, bypassing the
     /// IrBuilder's typestate. Returns the new instruction's value id.
@@ -7497,10 +7497,11 @@ mod tests {
         m: &Module<B>,
         bb_id: ValueSlot,
         result_ty: TypeSlot,
-        kind: InstructionKindData,
+        kind: impl crate::instr_types::IntoInstructionKind,
     ) -> ValueSlot {
         let m = m.core_ref();
-        let v = build_instruction_value(result_ty, Some(bb_id), kind, None);
+        let edit = m.begin_semantic_edit().expect("test fixture publication");
+        let v = build_instruction_value(result_ty, Some(bb_id), kind.into_kind(&edit), None);
         // `IrBuilder::append_instruction`'s use registration, verbatim —
         // `operand_ids()` extended with `block_operand_ids()`. Fabricating
         // without it left the block use-lists empty, so a `br` built here was
@@ -7514,11 +7515,9 @@ mod tests {
             }
             _ => Vec::new(),
         };
-        let edit = m.begin_semantic_edit().expect("test fixture publication");
         let id = m.context().push_value(v);
         for op in operand_ids {
-            m.context()
-                .add_use(op, crate::value::ValueUse::Instruction(id));
+            edit.add_use(op, crate::value::ValueUse::Instruction(id));
         }
         let bb_data = match &m.context().value_data(bb_id).kind {
             ValueKindData::BasicBlock(b) => b,
@@ -7541,7 +7540,7 @@ mod tests {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::Int(Box::new([value]))),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         })
     }
 
@@ -7553,7 +7552,7 @@ mod tests {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::PointerNull),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         })
     }
     fn skeleton<'ctx, B: crate::ModuleBrand + 'ctx>(
@@ -8065,22 +8064,17 @@ mod tests {
             m,
             entry.slot_trusting_same_module(),
             i32_ty.slot_trusting_same_module(),
-            InstructionKindData::Call(
-                CallInstData::new(
-                    m.resolve(callee)
-                        .expect("live ID")
-                        .slot_trusting_same_module(),
-                    callee_fn_ty.as_type().slot_trusting_same_module(),
-                    [arg_id],
-                    crate::instr_types::TailCallKind::None,
-                    crate::fmf::FastMathFlags::empty(),
-                    crate::instr_types::CallSiteParts::plain(
-                        m.core_ref(),
-                        crate::CallingConv::default(),
-                    ),
-                )
-                .expect("the malformed signature still fits in a call"),
-            ),
+            crate::instr_types::PreparedCall::call(
+                m.resolve(callee)
+                    .expect("live ID")
+                    .slot_trusting_same_module(),
+                callee_fn_ty.as_type().slot_trusting_same_module(),
+                [arg_id],
+                crate::instr_types::TailCallKind::None,
+                crate::fmf::FastMathFlags::empty(),
+                crate::instr_types::CallSiteParts::plain(crate::CallingConv::default()),
+            )
+            .expect("the malformed signature still fits in a call"),
         );
         append_ret_void(m, entry.slot_trusting_same_module());
         let err = m.verify_borrowed().unwrap_err();

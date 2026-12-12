@@ -2,7 +2,7 @@
 use llvmkit_ir::function_signature::token::ValidatedFunctionParams;
 use llvmkit_ir::{
     Capability, FunctionParamList, FunctionValue, IrError, IrResult, Linkage, Module, ModuleBrand,
-    ModuleRef, ReadOnly, ReturnMarker, Type, Value,
+    ReadOnly, ReturnMarker, SignatureTypes, Type, Value,
 };
 
 struct Refusing<const N: u32>;
@@ -11,7 +11,9 @@ impl<const N: u32> FunctionParamList for Refusing<N> {
     const ARITY: u32 = N;
     type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
 
-    fn ir_types<'ctx, B>(_module: ModuleRef<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
+    fn ir_types<'ctx, B>(
+        _module: &mut SignatureTypes<'ctx, B>,
+    ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -106,7 +108,7 @@ impl llvmkit_ir::FunctionReturn for InconsistentReturn {
     type Marker = i32;
 
     fn ir_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
+        module: &mut SignatureTypes<'ctx, B>,
     ) -> IrResult<Type<'ctx, B, ReadOnly>> {
         Ok(module.as_view().i64_type().as_type())
     }

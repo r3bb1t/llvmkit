@@ -273,12 +273,12 @@ fn build_callbr_caller<'ctx, B: UniqueBrand + 'ctx>(
     let m = key.module();
     let void_ty = m.void_type();
     let asm_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_ty,
         "",
         "!i",
         llvmkit_ir::InlineAsmOptions::new().side_effects(),
-    );
+    )?;
     let caller = key
         .globals()
         .add_typed_function::<(), (), _>("caller", Linkage::External)?
@@ -571,7 +571,7 @@ fn build_two_functions<'ctx, B: UniqueBrand + 'ctx>(
         .position_at_end(other_entry)?
         .ret_void()?;
     let before_other_ret = IrBuilder::new_for::<()>(key)
-        .position_before(ret.placed())?
+        .position_before(ret.placed().expect("attached anchor"))?
         .save_insert_point();
     let orphan = BasicBlock::create_orphan(key, "orphan")?.id();
     Ok(TwoFunctionFixture {

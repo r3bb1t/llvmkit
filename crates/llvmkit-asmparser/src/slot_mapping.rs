@@ -105,9 +105,9 @@ impl<'ctx, B: ModuleBrand, C: Capability> From<GlobalIfunc<'ctx, B, C>> for Glob
 /// the upstream pass-pointer-and-fill-it pattern in `parseAssemblyString` /
 /// `parseConstantValue`).
 ///
-/// Lifetime brand: `'ctx` ties every stored handle to a single
-/// [`llvmkit_ir::Module`]. Cross-module mixing is rejected by the borrow
-/// checker (Doctrine D7).
+/// The brand separates distinct static modules. Parsers admitting a public
+/// mapping also check its types and global identities against their owner
+/// because two dynamic modules share a brand.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct SlotMapping<'ctx, B: ModuleBrand> {

@@ -3,6 +3,7 @@
 use core::marker::PhantomData;
 
 use crate::error::BlockError;
+use crate::module::AnalysisRevision;
 use crate::{
     AddrSpace, Branded, Dyn, FunctionId, InstructionKind, InstructionView, IrError, IrResult,
     MemoryEffects, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo, Module,
@@ -211,12 +212,26 @@ pub struct MemoryInstruction<'read, B: ModuleBrand> {
 #[derive(Branded)]
 pub struct VerifiedRead<'read, B: ModuleBrand> {
     module: ModuleView<'read, B>,
+    revision: AnalysisRevision,
 }
 
 impl<'read, B: ModuleBrand> VerifiedRead<'read, B> {
     pub(crate) fn for_pass(module: ModuleView<'read, B>) -> IrResult<Self> {
         module.verify_for_pass()?;
-        Ok(Self { module })
+        Ok(Self::new(module))
+    }
+
+    fn new(module: ModuleView<'read, B>) -> Self {
+        // Fence the read when its evidence is lent. Attaching the premise
+        // later must never stamp old observations with a newer IR key.
+        Self {
+            module,
+            revision: module.analysis_revision(),
+        }
+    }
+
+    pub(crate) fn revision(self) -> AnalysisRevision {
+        self.revision
     }
 
     /// The module observed during this read.
@@ -242,9 +257,7 @@ impl<'read, B: ModuleBrand> VerifiedRead<'read, B> {
 impl<B: ModuleBrand> Module<B, Verified> {
     /// Lend the verified read of this module.
     pub fn verified_read(&self) -> VerifiedRead<'_, B> {
-        VerifiedRead {
-            module: self.as_view(),
-        }
+        VerifiedRead::new(self.as_view())
     }
 
     /// Admit an attached instruction from this verified module.

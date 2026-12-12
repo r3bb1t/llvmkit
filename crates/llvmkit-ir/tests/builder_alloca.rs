@@ -94,7 +94,7 @@ fn alloca_load_and_store_refuse_to_guess_an_unsized_alignment() -> Result<(), Ir
     let mut module = module_new!("unsized")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let opaque = m.opaque_struct("O")?;
+    let opaque = key.types().opaque_struct("O")?;
     let holder = m.struct_type([m.i8_type().as_type(), opaque.as_type()])?;
     let fn_ty = m.function_type(m.void_type(), [m.ptr_type_in::<0>().as_type()])?;
     let f = key

@@ -701,11 +701,10 @@ fn const_struct_initializer() {
     let undef_i8 = i8_ty.as_type().undef();
     let poison_i64 = i64_ty.as_type().poison();
     let s = st
-        .const_struct::<llvmkit_ir::Constant<'_, _>, _>([
-            neg_one.as_constant(),
-            undef_i8.into(),
-            poison_i64.into(),
-        ])
+        .const_struct::<llvmkit_ir::Constant<'_, _>, _>(
+            key.constants(),
+            [neg_one.as_constant(), undef_i8.into(), poison_i64.into()],
+        )
         .expect("struct");
     key.globals().add_global_constant("c", s).expect("add");
     let text = module_text(m);
@@ -728,7 +727,10 @@ fn const_array_i32_initializer() {
     let zero = i32_ty.const_int(0i32);
     let one = i32_ty.const_int(1i32);
     let a = arr
-        .const_array::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>([zero, one, zero])
+        .const_array::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>(
+            key.constants(),
+            [zero, one, zero],
+        )
         .expect("array");
     key.globals()
         .add_global_constant("constant.array.i32", a)
@@ -753,7 +755,10 @@ fn const_array_i8_prints_as_cstring() {
     let zero = i8_ty.const_int(0i8);
     let one = i8_ty.const_int(1i8);
     let a = arr
-        .const_array::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>([zero, one, zero])
+        .const_array::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>(
+            key.constants(),
+            [zero, one, zero],
+        )
         .expect("array");
     key.globals()
         .add_global_constant("constant.array.i8", a)
@@ -782,7 +787,7 @@ fn appending_global_cstring() {
         i8_ty.const_int(b't' as i8),
     ];
     let a = arr
-        .const_array::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>(bytes)
+        .const_array::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>(key.constants(), bytes)
         .expect("array");
     key.globals()
         .global_builder("g.appending", arr.as_type())
@@ -809,7 +814,10 @@ fn const_vector_initializer() {
     let zero = i32_ty.const_int(0i32);
     let one = i32_ty.const_int(1i32);
     let v = vec_ty
-        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>([zero, one, zero])
+        .const_vector::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>(
+            key.constants(),
+            [zero, one, zero],
+        )
         .expect("vector");
     key.globals()
         .add_global_constant("constant.vector.i32", v)
@@ -863,7 +871,7 @@ fn function_pointer_aggregate_initializer_prints_ptr_base() -> Result<(), IrErro
     let elem = key
         .globals()
         .as_aggregate_ptr(callee, llvmkit_ir::AddressSpace::DEFAULT)?;
-    let init = arr_ty.const_array([elem])?;
+    let init = arr_ty.const_array(key.constants(), [elem])?;
     key.globals().add_global_constant("table", init)?;
     let text = format!("{m}");
     assert!(
@@ -1400,7 +1408,7 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
     m.verify_borrowed()?;
 
     let dl = DataLayout::parse("e-p:64:64:64")?;
-    let gep = m.constant_expr_with_options(
+    let gep = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
@@ -1639,7 +1647,7 @@ fn metadata_cannot_authorize_a_foreign_global() -> Result<(), IrError> {
         .globals()
         .ifunc_builder("ifunc", owner.i32_type(), owner.resolve(global)?)
         .build()?;
-    let node = other.metadata_tuple([])?;
+    let node = other.layout_token().metadata_tuple([])?;
     let kind = MetadataAttachmentKind::Custom("example".to_owned());
     assert!(matches!(
         other

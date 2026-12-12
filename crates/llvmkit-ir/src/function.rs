@@ -65,8 +65,8 @@ use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
-    FunctionOperand, GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed, UseList,
-    Value, ValueData, ValueKindData, ValueSlot, ValueSlotAccess, sealed,
+    FunctionOperand, GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed,
+    UseListStorage, Value, ValueData, ValueKindData, ValueSlot, ValueSlotAccess, sealed,
 };
 use super::value_id::ViewIn;
 use super::value_id::{FunctionId, TypedFunctionId};
@@ -1149,7 +1149,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             name: RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::BasicBlock(BasicBlockData::new(Some(self.id))),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         {
             let mut blocks = self.data().basic_blocks.write(edit);
@@ -1359,6 +1359,7 @@ impl<'ctx, B: ModuleBrand> Globals<'_, 'ctx, B> {
     ) -> IrResult<Constant<'ctx, B>> {
         let owner = self.module();
         let function = function.resolve_checked(owner)?;
+        owner.module().require_no_assembly_observation()?;
         let ptr_ty = owner
             .ptr_type(addr_space)
             .as_type()

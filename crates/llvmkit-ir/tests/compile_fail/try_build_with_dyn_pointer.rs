@@ -23,7 +23,7 @@ fn main() -> Result<(), IrError> {
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = m.resolve(b.alloca(m.i32_type(), "slot")?)?;
-    let node = m.get_or_insert_struct_of::<Node>()?;
+    let node = key.types().get_or_insert_struct_of::<Node>()?;
     let _ = node.try_build(&b, slot, "n")?;
     Ok(())
 }

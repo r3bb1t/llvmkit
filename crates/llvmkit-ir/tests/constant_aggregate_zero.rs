@@ -34,15 +34,19 @@ fn null_kind_of<'m>(ty: Type<'m, DynBrand>) -> ConstantKind<'m, DynBrand> {
 fn initializer_after_replacing<'m>(
     key: &mut llvmkit_ir::LayoutToken<'m, DynBrand>,
     name: &str,
-    build: impl FnOnce(Constant<'m, DynBrand>) -> IrResult<Constant<'m, DynBrand>>,
+    build: impl FnOnce(
+        llvmkit_ir::ConstantWriter<'_, 'm, DynBrand>,
+        Constant<'m, DynBrand>,
+    ) -> IrResult<Constant<'m, DynBrand>>,
     replacement: Constant<'m, DynBrand>,
 ) -> IrResult<Constant<'m, DynBrand>> {
     let m = key.module();
-    let placeholder = m.forward_ref_value_placeholder(m.i32_type().as_type())?;
-    let global = key
-        .globals()
-        .add_global(name, build(placeholder.as_constant())?)?;
-    placeholder.replace_all_uses_with(replacement.as_erased())?;
+    let placeholder = key
+        .constants()
+        .forward_ref_value_placeholder(m.i32_type().as_type())?;
+    let init = build(key.constants(), placeholder.as_constant())?;
+    let global = key.globals().add_global(name, init)?;
+    placeholder.replace_all_uses_with(key, replacement.as_erased())?;
     Ok(m.resolve(global)?.initializer().expect("an initializer"))
 }
 
@@ -155,7 +159,9 @@ fn extractvalue_reads_one_element_of_a_long_array() -> IrResult<()> {
 /// upstream test isolates these arms.
 #[test]
 fn two_spellings_of_zero_are_one_constant() -> IrResult<()> {
-    let m = Module::dynamic("zero");
+    let mut module = Module::dynamic("zero");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let same_id = |spelled: Constant<'_, DynBrand>, ty: Type<'_, DynBrand>| {
         let zero = ty.null_value().expect("an aggregate has a null value");
@@ -164,34 +170,41 @@ fn two_spellings_of_zero_are_one_constant() -> IrResult<()> {
 
     let array = ArrayType::of(i32_ty, 2);
     same_id(
-        array.const_array([i32_ty.const_zero(); 2])?.as_constant(),
+        array
+            .const_array(key.constants(), [i32_ty.const_zero(); 2])?
+            .as_constant(),
         array.as_type(),
     );
     let empty = ArrayType::of(i32_ty, 0);
     same_id(
         empty
-            .const_array(Vec::<Constant<'_, DynBrand>>::new())?
+            .const_array(key.constants(), Vec::<Constant<'_, DynBrand>>::new())?
             .as_constant(),
         empty.as_type(),
     );
     let pair = m.struct_type([i32_ty.as_type(), m.i64_type().as_type()])?;
     same_id(
-        pair.const_struct([
-            i32_ty.const_zero().as_constant(),
-            m.i64_type().const_zero().as_constant(),
-        ])?
+        pair.const_struct(
+            key.constants(),
+            [
+                i32_ty.const_zero().as_constant(),
+                m.i64_type().const_zero().as_constant(),
+            ],
+        )?
         .as_constant(),
         pair.as_type(),
     );
     let vector = VectorType::of(i32_ty, lanes::<2>());
     same_id(
-        vector.const_vector([i32_ty.const_zero(); 2])?.as_constant(),
+        vector
+            .const_vector(key.constants(), [i32_ty.const_zero(); 2])?
+            .as_constant(),
         vector.as_type(),
     );
     let scalable = VectorType::scalable_of(i32_ty, lanes::<2>());
     same_id(
         scalable
-            .const_vector([i32_ty.const_zero(); 2])?
+            .const_vector(key.constants(), [i32_ty.const_zero(); 2])?
             .as_constant(),
         scalable.as_type(),
     );
@@ -206,7 +219,9 @@ fn two_spellings_of_zero_are_one_constant() -> IrResult<()> {
 /// `isa<PoisonValue>` / `isa<UndefValue>` arms of `ConstantArray::getImpl`.
 #[test]
 fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
-    let m = Module::dynamic("undef-poison");
+    let mut module = Module::dynamic("undef-poison");
+    let mut key = module.layout_token();
+    let m = key.module();
     let int32_ty = m.i32_type();
     let s_ty = m.struct_type([int32_ty.as_type(), int32_ty.as_type()])?;
     let a_ty = ArrayType::of(int32_ty, 2);
@@ -215,10 +230,10 @@ fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
 
     {
         let v_ty = VectorType::of(int32_ty, lanes::<2>());
-        let cuu = v_ty.const_vector([cu, cu])?.as_constant();
-        let cpp = v_ty.const_vector([cp, cp])?.as_constant();
-        let cup = v_ty.const_vector([cu, cp])?.as_constant();
-        let cpu = v_ty.const_vector([cp, cu])?.as_constant();
+        let cuu = v_ty.const_vector(key.constants(), [cu, cu])?.as_constant();
+        let cpp = v_ty.const_vector(key.constants(), [cp, cp])?.as_constant();
+        let cup = v_ty.const_vector(key.constants(), [cu, cp])?.as_constant();
+        let cpu = v_ty.const_vector(key.constants(), [cp, cu])?.as_constant();
         assert_eq!(cuu, cuu.ty().undef().as_constant());
         assert_eq!(cpp, cpp.ty().poison().as_constant());
         assert_ne!(cup, cup.ty().undef().as_constant());
@@ -226,10 +241,10 @@ fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
     }
 
     {
-        let cuu = s_ty.const_struct([cu, cu])?.as_constant();
-        let cpp = s_ty.const_struct([cp, cp])?.as_constant();
-        let cup = s_ty.const_struct([cu, cp])?.as_constant();
-        let cpu = s_ty.const_struct([cp, cu])?.as_constant();
+        let cuu = s_ty.const_struct(key.constants(), [cu, cu])?.as_constant();
+        let cpp = s_ty.const_struct(key.constants(), [cp, cp])?.as_constant();
+        let cup = s_ty.const_struct(key.constants(), [cu, cp])?.as_constant();
+        let cpu = s_ty.const_struct(key.constants(), [cp, cu])?.as_constant();
         assert_eq!(cuu, cuu.ty().undef().as_constant());
         assert_eq!(cpp, cpp.ty().poison().as_constant());
         assert_ne!(cup, cup.ty().undef().as_constant());
@@ -237,10 +252,10 @@ fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
     }
 
     {
-        let cuu = a_ty.const_array([cu, cu])?.as_constant();
-        let cpp = a_ty.const_array([cp, cp])?.as_constant();
-        let cup = a_ty.const_array([cu, cp])?.as_constant();
-        let cpu = a_ty.const_array([cp, cu])?.as_constant();
+        let cuu = a_ty.const_array(key.constants(), [cu, cu])?.as_constant();
+        let cpp = a_ty.const_array(key.constants(), [cp, cp])?.as_constant();
+        let cup = a_ty.const_array(key.constants(), [cu, cp])?.as_constant();
+        let cpu = a_ty.const_array(key.constants(), [cp, cu])?.as_constant();
         assert_eq!(cuu, cuu.ty().undef().as_constant());
         assert_eq!(cpp, cpp.ty().poison().as_constant());
         assert_ne!(cup, cup.ty().undef().as_constant());
@@ -263,7 +278,9 @@ fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
 /// upstream test isolates these arms.
 #[test]
 fn a_null_value_is_the_null_of_its_type() -> IrResult<()> {
-    let m = Module::dynamic("null-value");
+    let mut m_owner = Module::dynamic("null-value");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
 
     assert!(matches!(
         null_kind_of(m.i32_type().as_type()),
@@ -292,7 +309,7 @@ fn a_null_value_is_the_null_of_its_type() -> IrResult<()> {
     ));
     for ty in [
         m.struct_type([m.i32_type().as_type()])?.as_type(),
-        m.opaque_struct("opaque")?.as_type(),
+        m_key.types().opaque_struct("opaque")?.as_type(),
         ArrayType::of(m.i8_type(), 3).as_type(),
         VectorType::of(m.i8_type(), lanes::<3>()).as_type(),
         VectorType::scalable_of(m.i8_type(), lanes::<3>()).as_type(),
@@ -341,7 +358,9 @@ fn a_null_value_is_the_null_of_its_type() -> IrResult<()> {
 /// elements. llvmkit-specific (D11): no upstream test isolates the arm.
 #[test]
 fn a_zero_aggregate_answers_each_element_from_its_type() -> IrResult<()> {
-    let m = Module::dynamic("zero-elements");
+    let mut module = Module::dynamic("zero-elements");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let i64_ty = m.i64_type();
 
@@ -372,14 +391,14 @@ fn a_zero_aggregate_answers_each_element_from_its_type() -> IrResult<()> {
     // `ConstantVector::getSplat` builds, which no `dyn_cast` arm admits: it
     // reaches the bail-out, though llvmkit keeps its lanes as a list.
     let one = VectorType::scalable_of(i8_ty, lanes::<2>())
-        .const_vector([i8_ty.const_int(1_i8); 2])?
+        .const_vector(key.constants(), [i8_ty.const_int(1_i8); 2])?
         .as_constant();
     assert!(matches!(one.kind(), ConstantKind::Expr(_)));
     assert_eq!(one.aggregate_element(0), None);
     // The positive control: the same lanes at a fixed width are a
     // `ConstantDataVector`, whose element is there.
     let fixed_one = VectorType::of(i8_ty, lanes::<2>())
-        .const_vector([i8_ty.const_int(1_i8); 2])?
+        .const_vector(key.constants(), [i8_ty.const_int(1_i8); 2])?
         .as_constant();
     assert_eq!(
         fixed_one.aggregate_element(0),
@@ -387,7 +406,7 @@ fn a_zero_aggregate_answers_each_element_from_its_type() -> IrResult<()> {
     );
 
     assert_eq!(
-        zero_of(m.opaque_struct("opaque")?.as_type()).aggregate_element(0),
+        zero_of(key.types().opaque_struct("opaque")?.as_type()).aggregate_element(0),
         None
     );
     Ok(())
@@ -429,7 +448,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     let struct_zero = initializer_after_replacing(
         &mut key,
         "struct_zero",
-        |p| Ok(pair.const_struct([p, p])?.as_constant()),
+        |writer, p| Ok(pair.const_struct(writer, [p, p])?.as_constant()),
         zero,
     )?;
     assert_eq!(struct_zero.to_string(), "{ i32, i32 } zeroinitializer");
@@ -438,7 +457,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
         initializer_after_replacing(
             &mut key,
             "struct_poison",
-            |p| Ok(pair.const_struct([p, p])?.as_constant()),
+            |writer, p| Ok(pair.const_struct(writer, [p, p])?.as_constant()),
             poison,
         )?
         .to_string(),
@@ -447,7 +466,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     let array_zero = initializer_after_replacing(
         &mut key,
         "array_zero",
-        |p| Ok(array.const_array([p, p])?.as_constant()),
+        |writer, p| Ok(array.const_array(writer, [p, p])?.as_constant()),
         zero,
     )?;
     assert_eq!(array_zero.to_string(), "[2 x i32] zeroinitializer");
@@ -456,7 +475,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
         initializer_after_replacing(
             &mut key,
             "array_poison",
-            |p| Ok(array.const_array([p, p])?.as_constant()),
+            |writer, p| Ok(array.const_array(writer, [p, p])?.as_constant()),
             poison,
         )?
         .to_string(),
@@ -466,7 +485,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
         initializer_after_replacing(
             &mut key,
             "vector_poison",
-            |p| Ok(vector.const_vector([p, p])?.as_constant()),
+            |writer, p| Ok(vector.const_vector(writer, [p, p])?.as_constant()),
             poison,
         )?
         .to_string(),
@@ -478,9 +497,9 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
         initializer_after_replacing(
             &mut key,
             "struct_partial",
-            |p| {
+            |writer, p| {
                 Ok(pair
-                    .const_struct([p, i32_ty.const_int(1_i32).as_constant()])?
+                    .const_struct(writer, [p, i32_ty.const_int(1_i32).as_constant()])?
                     .as_constant())
             },
             zero,
@@ -492,9 +511,9 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     let in_place = initializer_after_replacing(
         &mut key,
         "struct_in_place",
-        |p| {
+        |writer, p| {
             Ok(mixed
-                .const_struct([p, i64_ty.const_zero().as_constant()])?
+                .const_struct(writer, [p, i64_ty.const_zero().as_constant()])?
                 .as_constant())
         },
         zero,
@@ -518,7 +537,9 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
 /// `VectorUtilsTest.cpp` has no case for it.
 #[test]
 fn a_zero_mask_demands_every_lane_as_upstream_answers() -> IrResult<()> {
-    let m = Module::dynamic("mask");
+    let mut module = Module::dynamic("mask");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i1_ty = m.bool_type();
     let mask_ty = VectorType::of(i1_ty, lanes::<4>());
     let lane_off = i1_ty.const_int(false).as_constant();
@@ -532,13 +553,17 @@ fn a_zero_mask_demands_every_lane_as_upstream_answers() -> IrResult<()> {
 
     assert_eq!(demanded(zero_of(mask_ty.as_type())), 0b1111);
     assert_eq!(
-        demanded(mask_ty.const_vector([lane_off; 4])?.as_constant()),
+        demanded(
+            mask_ty
+                .const_vector(key.constants(), [lane_off; 4])?
+                .as_constant()
+        ),
         0b1111
     );
     assert_eq!(
         demanded(
             mask_ty
-                .const_vector([lane_on, lane_off, lane_on, lane_off])?
+                .const_vector(key.constants(), [lane_on, lane_off, lane_on, lane_off])?
                 .as_constant()
         ),
         0b0101
@@ -546,7 +571,7 @@ fn a_zero_mask_demands_every_lane_as_upstream_answers() -> IrResult<()> {
     assert_eq!(
         demanded(
             mask_ty
-                .const_vector([undef, lane_off, lane_on, lane_off])?
+                .const_vector(key.constants(), [undef, lane_off, lane_on, lane_off])?
                 .as_constant()
         ),
         0b0101

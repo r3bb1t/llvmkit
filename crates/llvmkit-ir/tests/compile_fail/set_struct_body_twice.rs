@@ -9,13 +9,18 @@
 use llvmkit_ir::Module;
 
 fn main() {
-    let m = Module::dynamic("t");
+    let mut m_owner = Module::dynamic("t");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type();
-    let opaque = m.opaque_struct("S").unwrap();
-    let body_set = m
+    let opaque = m_key.types().opaque_struct("S").unwrap();
+    let body_set = m_key
+        .types()
         .set_struct_body(opaque, [i32_ty.as_type()], false)
         .unwrap();
     // `body_set` is `StructType<'_, BodySet>`, not `Opaque`; passing it
     // to `set_struct_body` is a compile error.
-    let _ = m.set_struct_body(body_set, [i32_ty.as_type()], false);
+    let _ = m_key
+        .types()
+        .set_struct_body(body_set, [i32_ty.as_type()], false);
 }

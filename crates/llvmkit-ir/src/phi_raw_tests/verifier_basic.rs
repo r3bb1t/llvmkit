@@ -258,12 +258,12 @@ fn verify_phi_predecessors_through_callbr_passes() -> Result<(), IrError> {
     // the one indirect destination — the shape `test/Verifier/callbr.ll`
     // spells `@correct_label_constraints`.
     let asm_ty = m.function_type(void_ty.as_type(), Vec::<crate::Type<'_, _>>::new())?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_ty,
         "",
         "!i",
         crate::InlineAsmOptions::new().side_effects(),
-    );
+    )?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = key
         .globals()
@@ -311,12 +311,12 @@ fn verify_phi_predecessors_through_callbr_rejects_missing_edge() -> Result<(), I
     // the one indirect destination — the shape `test/Verifier/callbr.ll`
     // spells `@correct_label_constraints`.
     let asm_ty = m.function_type(void_ty.as_type(), Vec::<crate::Type<'_, _>>::new())?;
-    let asm = m.inline_asm(
+    let asm = key.inline_asm(
         asm_ty,
         "",
         "!i",
         crate::InlineAsmOptions::new().side_effects(),
-    );
+    )?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = key
         .globals()

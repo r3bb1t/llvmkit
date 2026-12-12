@@ -30,8 +30,8 @@ use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
 use crate::derived_types::FunctionType;
 use crate::module::{ModuleBrand, ModuleRef, ModuleView};
-use crate::r#type::TypeSlot;
-use crate::value::{Value, ValueSlot};
+use crate::r#type::{TypeSlot, TypeSlotAccess};
+use crate::value::{UseListStorage, Value, ValueData, ValueSlot};
 
 // --------------------------------------------------------------------------
 // Assembly dialect
@@ -143,6 +143,42 @@ pub(crate) struct InlineAsmData {
     pub(crate) dialect: AsmDialect,
 }
 
+impl<'ctx, B: ModuleBrand> crate::BodyOperands<'ctx, B> {
+    /// Create an inline assembly operand while the builder holds the block
+    /// writer. Like `InlineAsm::get` (llvm/lib/IR/InlineAsm.cpp), the
+    /// function type and the unqualified pointer belong to the same context.
+    pub fn inline_asm(
+        &mut self,
+        fn_ty: FunctionType<'ctx, B, impl Capability>,
+        asm: impl Into<String>,
+        constraints: impl Into<String>,
+        options: InlineAsmOptions,
+    ) -> crate::IrResult<InlineAsm<'ctx, B>> {
+        let module = self.module();
+        let core = module.core_ref();
+        let data = InlineAsmData {
+            fn_ty: fn_ty.slot_in(core.id())?,
+            asm_string: asm.into(),
+            constraint_string: constraints.into(),
+            has_side_effects: options.has_side_effects(),
+            is_align_stack: options.is_align_stack(),
+            can_unwind: options.can_unwind(),
+            dialect: options.dialect(),
+        };
+        let edit = core.begin_semantic_edit()?;
+        let ty = core.context().ptr_type(crate::AddressSpace::DEFAULT);
+        let id = core.context().push_value(ValueData {
+            ty,
+            name: core::cell::RefCell::new(None),
+            debug_loc: None,
+            kind: ValueKindData::InlineAsm(data),
+            use_list: UseListStorage::new(),
+        });
+        edit.complete();
+        Ok(InlineAsm::from_parts(id, module.capability_ref(), ty))
+    }
+}
+
 // --------------------------------------------------------------------------
 // Public handle
 // --------------------------------------------------------------------------
@@ -186,9 +222,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> core::fmt::Display for InlineAs
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InlineAsm<'ctx, B, C> {
-    /// Construct from raw parts. Crate-internal: only
-    /// [`Module::inline_asm`](crate::module::Module::inline_asm) hands
-    /// these out, after pushing the value into the arena.
+    /// Construct a handle for a known inline assembly value in this module.
     #[inline]
     pub(crate) fn from_parts<M>(id: ValueSlot, module: M, ty: TypeSlot) -> Self
     where

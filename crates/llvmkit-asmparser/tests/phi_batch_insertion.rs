@@ -170,12 +170,15 @@ fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
         .split_inclusive('\n')
         .filter(|line| !line.trim_start().starts_with("%a ="))
         .collect();
-    let module = parse_dynamic(baseline.replace("ret i32 %a", "ret i32 %i")).unwrap();
-    let unresolved = module
+    let mut module_owner = parse_dynamic(baseline.replace("ret i32 %a", "ret i32 %i")).unwrap();
+    let mut reference_layout = module_owner.layout_token();
+    let module = reference_layout.module();
+    let unresolved = reference_layout
+        .constants()
         .forward_ref_value_placeholder(module.i32_type().as_type())?
         .as_value()
         .id();
-    let module = module.verify()?;
+    let module = module_owner.verify()?;
     let original = module.to_string();
     let function = module.function_dyn("test").unwrap();
     let pass = iterative_patch(
@@ -241,10 +244,12 @@ fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
 /// `llvm/lib/IR/Verifier.cpp::Verifier::visitInstruction`.
 #[test]
 fn rejects_inline_assembly_as_a_phi_incoming_value() -> IrResult<()> {
-    let module = parse_dynamic(CYCLIC_PHIS).unwrap();
-    let signature = module.function_type_no_parameters(module.void_type())?;
-    let assembly = module
-        .inline_asm(signature, "", "", InlineAsmOptions::new())
+    let mut module = parse_dynamic(CYCLIC_PHIS).unwrap();
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let signature = ir.function_type_no_parameters(ir.void_type())?;
+    let assembly = layout
+        .inline_asm(signature, "", "", InlineAsmOptions::new())?
         .as_erased()
         .id();
     let module = module.verify()?;

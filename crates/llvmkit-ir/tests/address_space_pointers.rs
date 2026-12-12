@@ -719,8 +719,10 @@ fn a_ptr_field_is_in_its_address_space() -> Result<(), IrError> {
     };
     assert!(rust_value.near.as_ptr().is_null() && rust_value.far.as_ptr().is_null());
 
-    let m = module_new!("spaces")?;
-    let _ = m.get_or_insert_struct_of::<Spaced>()?;
+    let mut m_owner = module_new!("spaces")?;
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let _ = m_key.types().get_or_insert_struct_of::<Spaced>()?;
     let text = format!("{m}");
     assert!(
         text.contains("%Spaced = type { ptr, ptr addrspace(1) }"),

@@ -137,6 +137,9 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
         let BranchKind::Unconditional(entry) = *branch_kind.kind.borrow() else {
             return Err(RegionCloneError::InvalidEntryEdge.into());
         };
+        if branch.to_erased().has_uses() {
+            return Err(crate::IrError::InstructionStillUsed);
+        }
         if selected.contains(&dispatch_slot) || !selected.contains(&entry) {
             return Err(RegionCloneError::InvalidEntryEdge.into());
         }
@@ -363,7 +366,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         let successors: HashSet<_> = kind_successor_ids(&payload.kind).into_iter().collect();
         for old in successors {
             if let Some(&mapped) = block_map.get(&old) {
-                replace_successor_with(&edit, &payload.kind, old, mapped);
+                replace_successor_with(&edit, payload, old, mapped);
             }
         }
         if let InstructionKindData::Phi(phi) = &payload.kind {
@@ -378,7 +381,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         // Same-function records share their variable, expression and location
         // metadata. Remap their direct value operands as in RemapDbgRecord.
         let records = instruction_data(module_ref, origin).debug_records.borrow();
-        let mut copied = payload.debug_records.borrow_mut();
+        let mut copied = payload.debug_records.write(&edit);
         for (index, record) in records.iter().enumerate() {
             let mut record = record.clone();
             let mut operands = Vec::new();
@@ -388,7 +391,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                     record.replace_value_slot(value, mapped);
                 }
             }
-            register_debug_record_uses(cloned, index, &record, core);
+            register_debug_record_uses(cloned, index, &record, &edit);
             copied.push(record);
         }
     }
@@ -426,7 +429,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                     .collect();
                 for value in cloned_values {
                     incoming.push((PublicationCell::new(value), cloned));
-                    context.add_use(value, ValueUse::Instruction(result));
+                    edit.add_use(value, ValueUse::Instruction(result));
                 }
             }
         }

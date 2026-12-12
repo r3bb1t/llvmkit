@@ -81,6 +81,34 @@ mod mint_plan {
     }
 }
 
+/// Authority for the mint phase of an already checked schema. The sealed
+/// layout and field-list implementations share one guard for newly visible
+/// declarations. Looking up an existing body consumes no revision.
+#[doc(hidden)]
+pub struct SchemaPublication<'ctx> {
+    owner: &'ctx crate::module::ModuleCore,
+    edit: Option<crate::module::PendingSemanticEdit<'ctx>>,
+}
+
+impl<'ctx> SchemaPublication<'ctx> {
+    pub(crate) fn new(owner: &'ctx crate::module::ModuleCore) -> Self {
+        Self { owner, edit: None }
+    }
+
+    pub(crate) fn writing(&mut self) -> IrResult<&crate::module::PendingSemanticEdit<'ctx>> {
+        match &mut self.edit {
+            Some(edit) => Ok(edit),
+            slot @ None => Ok(slot.insert(self.owner.begin_semantic_edit()?)),
+        }
+    }
+
+    pub(crate) fn complete(self) {
+        if let Some(edit) = self.edit {
+            edit.complete();
+        }
+    }
+}
+
 pub(crate) use mint_plan::MintPlan;
 use mint_plan::{Frame, PlannedBody};
 
@@ -219,7 +247,7 @@ pub trait FieldLayout: layout_sealed::Sealed + Sized + 'static {
     #[doc(hidden)]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,
-        token: CrateOnly,
+        token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Type<'ctx, B>>;
 
     /// What [`mint_type`](Self::mint_type) would answer here, with nothing
@@ -699,9 +727,9 @@ where
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,
-        _token: CrateOnly,
+        token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Type<'ctx, B>> {
-        let slot = module.mint_struct_of::<S>()?;
+        let slot = module.mint_struct_of::<S>(token)?;
         Ok(Type::new(slot, module))
     }
 
@@ -875,7 +903,7 @@ macro_rules! impl_int_layout {
             #[inline]
             fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
                 module: ModuleRef<'ctx, B>,
-                _token: CrateOnly,
+                _token: &mut SchemaPublication<'ctx>,
             ) -> IrResult<Type<'ctx, B>> {
                 Ok(module.$method().as_type())
             }
@@ -983,7 +1011,7 @@ impl<const N: u32> FieldLayout for Width<N> {
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,
-        _token: CrateOnly,
+        _token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Type<'ctx, B>> {
         Ok(module.int_type_n::<N>().as_type())
     }
@@ -1070,7 +1098,7 @@ macro_rules! impl_float_layout {
             #[inline]
             fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
                 module: ModuleRef<'ctx, B>,
-                _token: CrateOnly,
+                _token: &mut SchemaPublication<'ctx>,
             ) -> IrResult<Type<'ctx, B>> {
                 Ok(module.$method().as_type())
             }
@@ -1153,7 +1181,7 @@ impl<const AS: u32> FieldLayout for Ptr<AS> {
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,
-        _token: CrateOnly,
+        _token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Type<'ctx, B>> {
         Ok(module.ptr_type_in::<AS>().as_type())
     }
@@ -1245,7 +1273,7 @@ impl<L: ArrayElementLayout, const N: usize> FieldLayout for [L; N] {
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,
-        token: CrateOnly,
+        token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Type<'ctx, B>> {
         let element = L::mint_type(module, token)?;
         Ok(module.array_type(element, static_len_u64(N))?.as_type())
@@ -1450,7 +1478,7 @@ pub trait FieldList: field_list_sealed::Sealed {
     #[doc(hidden)]
     fn mint_types<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,
-        token: CrateOnly,
+        token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Vec<Type<'ctx, B>>>;
 
     /// Whether `types` are the fields' types: one per field, each its
@@ -1491,7 +1519,7 @@ impl FieldList for () {
     #[inline]
     fn mint_types<'ctx, B: ModuleBrand + 'ctx>(
         _module: ModuleRef<'ctx, B>,
-        _token: CrateOnly,
+        _token: &mut SchemaPublication<'ctx>,
     ) -> IrResult<Vec<Type<'ctx, B>>> {
         Ok(Vec::new())
     }
@@ -1539,7 +1567,7 @@ macro_rules! impl_field_list {
             #[inline]
             fn mint_types<'ctx, B: ModuleBrand + 'ctx>(
                 module: ModuleRef<'ctx, B>,
-                token: CrateOnly,
+                token: &mut SchemaPublication<'ctx>,
             ) -> IrResult<Vec<Type<'ctx, B>>> {
                 Ok(vec![$(<$f::Layout as FieldLayout>::mint_type(module, token)?),+])
             }
@@ -1680,7 +1708,9 @@ where
         <S::Fields as FunctionParamList>::Values<'ctx, B, C>;
 
     #[inline]
-    fn ir_types<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
+    fn ir_types<'ctx, B>(
+        module: &mut crate::SignatureTypes<'ctx, B>,
+    ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -1763,11 +1793,17 @@ where
     type Marker = Dyn;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut crate::SignatureTypes<'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
-        Ok(module.get_or_insert_struct_of::<S>()?.as_type().read_only())
+        Ok(module
+            .owner
+            .get_or_insert_struct_of::<S>()?
+            .as_type()
+            .read_only())
     }
 
     #[inline]
@@ -1822,11 +1858,17 @@ where
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = S::Value<'ctx, B, C>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: ModuleRef<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut crate::SignatureTypes<'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
-        Ok(module.get_or_insert_struct_of::<S>()?.as_type().read_only())
+        Ok(module
+            .owner
+            .get_or_insert_struct_of::<S>()?
+            .as_type()
+            .read_only())
     }
 
     #[inline]
@@ -1916,10 +1958,9 @@ mod tests {
             .globals()
             .add_typed_function::<i32, (Point,), _>("consume_point", Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let schema = key.types().get_or_insert_struct_of::<Point>()?;
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
-        let point = m
-            .get_or_insert_struct_of::<Point>()?
-            .build(&b, 1_i32, 2_i32, "point")?;
+        let point = schema.build(&b, 1_i32, 2_i32, "point")?;
 
         let ids = <(_,) as CallArgs<'_, (Point,), _>>::lower((point,), m.into(), CrateOnly(()))?;
 

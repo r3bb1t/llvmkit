@@ -19,12 +19,15 @@ entry:
 ";
     // A parser placeholder outside the verified body is still a live
     // identity. A checked editor must not introduce it into the function.
-    let module = parse_dynamic(source).unwrap();
-    let unresolved = module
+    let mut module_owner = parse_dynamic(source).unwrap();
+    let mut reference_layout = module_owner.layout_token();
+    let module = reference_layout.module();
+    let unresolved = reference_layout
+        .constants()
         .forward_ref_value_placeholder(module.i32_type().as_type())?
         .as_value()
         .id();
-    let module = module.verify()?;
+    let module = module_owner.verify()?;
     let function = module.function_dyn("f").unwrap();
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {

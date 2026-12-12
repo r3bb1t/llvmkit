@@ -418,7 +418,11 @@ fn an_overload_cannot_make_an_intrinsic_signature_invalid() {
         .function_type_no_parameters(m.i32_type())
         .expect("a valid function type")
         .as_type();
-    let opaque = m.opaque_struct("Opaque").expect("fresh name").as_type();
+    let opaque = m_layout
+        .types()
+        .opaque_struct("Opaque")
+        .expect("fresh name")
+        .as_type();
     for overload in [
         m.metadata_type().as_type(),
         m.label_type().as_type(),
@@ -597,8 +601,10 @@ fn demangling_a_struct_name_creates_no_struct() -> Result<(), IrError> {
         m.named_struct("Missing").is_none(),
         "demangling must not create `%Missing`"
     );
-    let present = m.opaque_struct("Present")?;
-    m.set_struct_body(present, [m.i32_type()], false)?;
+    let present = m_layout.types().opaque_struct("Present")?;
+    m_layout
+        .types()
+        .set_struct_body(present, [m.i32_type()], false)?;
     m_layout
         .globals()
         .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.s_Presents")?;
@@ -618,7 +624,9 @@ fn demangling_a_struct_name_creates_no_struct() -> Result<(), IrError> {
 /// does for arrays.
 #[test]
 fn a_struct_refuses_an_invalid_element() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type().as_type();
     let refused = m.struct_type([i32_ty, m.label_type().as_type()]);
     assert!(matches!(
@@ -632,8 +640,10 @@ fn a_struct_refuses_an_invalid_element() {
         refused.expect_err("refused above").to_string(),
         "invalid element type for struct (element 1): label"
     );
-    let opaque = m.opaque_struct("S").expect("fresh name");
-    let body = m.set_struct_body(opaque, [m.token_type().as_type()], false);
+    let opaque = m_key.types().opaque_struct("S").expect("fresh name");
+    let body = m_key
+        .types()
+        .set_struct_body(opaque, [m.token_type().as_type()], false);
     assert!(matches!(
         body,
         Err(IrError::InvalidTypeComponent {
@@ -728,16 +738,25 @@ fn a_target_type_checks_its_parameters_when_built() {
 /// false `hasName`.
 #[test]
 fn upstream_struct_type() {
-    let m = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_key = m_owner.layout_token();
 
     // PR13522
-    let st = m.get_or_insert_named_struct("FooBar");
+    let st = m_key
+        .types()
+        .get_or_insert_named_struct("FooBar")
+        .expect("declare identified struct");
     assert_eq!(st.name(), Some("FooBar"));
     let name = st.name().expect("named above");
-    m.set_struct_name(st, &name[..3])
+    m_key
+        .types()
+        .set_struct_name(st, &name[..3])
         .expect("an identified one");
     assert_eq!(st.name(), Some("Foo"));
-    m.set_struct_name(st, "").expect("an identified one");
+    m_key
+        .types()
+        .set_struct_name(st, "")
+        .expect("an identified one");
     assert!(st.name().unwrap_or_default().is_empty());
     assert!(st.name().is_none());
 }
@@ -745,10 +764,17 @@ fn upstream_struct_type() {
 /// Port of `unittests/IR/TypesTest.cpp::TEST(TypesTest, LayoutIdenticalEmptyStructs)`.
 #[test]
 fn upstream_layout_identical_empty_structs() {
-    let m = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_key = m_owner.layout_token();
 
-    let foo = m.get_or_insert_named_struct("Foo");
-    let bar = m.get_or_insert_named_struct("Bar");
+    let foo = m_key
+        .types()
+        .get_or_insert_named_struct("Foo")
+        .expect("declare identified struct");
+    let bar = m_key
+        .types()
+        .get_or_insert_named_struct("Bar")
+        .expect("declare identified struct");
     assert!(foo.is_layout_identical(bar));
 }
 
@@ -758,7 +784,9 @@ fn upstream_layout_identical_empty_structs() {
 /// `print` is the type's `Display`.
 #[test]
 fn upstream_target_ext_type() {
-    let m = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let no_types = Vec::<Type<'_, _>>::new;
 
     let a = m
@@ -785,8 +813,13 @@ fn upstream_target_ext_type() {
     let float_type = m.f32_type().as_type();
     let elements = [int32_type, float_type];
 
-    let st = m.get_or_insert_named_struct("MyStruct");
-    m.set_struct_body_dyn(st, elements, false)
+    let st = m_key
+        .types()
+        .get_or_insert_named_struct("MyStruct")
+        .expect("declare identified struct");
+    m_key
+        .types()
+        .set_struct_body_dyn(st, elements, false)
         .expect("a valid body");
     let target_extension_type = m
         .target_ext_type("structTET", [st], [0, 1])
@@ -822,17 +855,37 @@ fn upstream_target_ext_type() {
 /// one struct, with no collision.
 #[test]
 fn renaming_a_struct_follows_set_name() {
-    let m = Module::dynamic("TypesTest");
-    let foo = m.get_or_insert_named_struct("Foo");
-    let bar = m.get_or_insert_named_struct("Bar");
-    let baz = m.get_or_insert_named_struct("Baz");
+    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
+    let foo = m_key
+        .types()
+        .get_or_insert_named_struct("Foo")
+        .expect("declare identified struct");
+    let bar = m_key
+        .types()
+        .get_or_insert_named_struct("Bar")
+        .expect("declare identified struct");
+    let baz = m_key
+        .types()
+        .get_or_insert_named_struct("Baz")
+        .expect("declare identified struct");
 
-    m.set_struct_name(foo, "Foo").expect("an identified one");
+    m_key
+        .types()
+        .set_struct_name(foo, "Foo")
+        .expect("an identified one");
     assert_eq!(foo.name(), Some("Foo"));
 
-    m.set_struct_name(bar, "Foo").expect("an identified one");
+    m_key
+        .types()
+        .set_struct_name(bar, "Foo")
+        .expect("an identified one");
     assert_eq!(bar.name(), Some("Foo.0"));
-    m.set_struct_name(baz, "Foo").expect("an identified one");
+    m_key
+        .types()
+        .set_struct_name(baz, "Foo")
+        .expect("an identified one");
     assert_eq!(baz.name(), Some("Foo.1"));
     assert_eq!(
         m.named_struct("Foo.0").map(|s| s.as_type()),
@@ -840,10 +893,16 @@ fn renaming_a_struct_follows_set_name() {
     );
 
     assert!(m.named_struct("Bar").is_none());
-    let new_bar = m.get_or_insert_named_struct("Bar");
+    let new_bar = m_key
+        .types()
+        .get_or_insert_named_struct("Bar")
+        .expect("declare identified struct");
     assert_ne!(new_bar.as_type(), bar.as_type());
 
-    m.set_struct_name(foo, "").expect("an identified one");
+    m_key
+        .types()
+        .set_struct_name(foo, "")
+        .expect("an identified one");
     assert!(m.named_struct("Foo").is_none());
     assert_eq!(foo.as_type().to_string(), "%0");
     assert!(m.to_string().contains("%0 = type opaque\n"), "{m}");
@@ -851,7 +910,7 @@ fn renaming_a_struct_follows_set_name() {
 
     let literal = m.struct_type([m.i32_type()]).expect("a valid body");
     assert_eq!(
-        m.set_struct_name(literal, "Named"),
+        m_key.types().set_struct_name(literal, "Named"),
         Err(IrError::LiteralStructNameNotSettable)
     );
     assert!(m.named_struct("Named").is_none());
@@ -863,7 +922,9 @@ fn renaming_a_struct_follows_set_name() {
 /// reaches only the last, with two empty ones.
 #[test]
 fn layout_identity_follows_is_layout_identical() {
-    let m = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_key = m_owner.layout_token();
+    let m = m_key.module();
     let i32_ty = m.i32_type().as_type();
     let f32_ty = m.f32_type().as_type();
 
@@ -872,8 +933,13 @@ fn layout_identity_follows_is_layout_identical() {
         .packed_struct_type([i32_ty, f32_ty])
         .expect("a valid body");
     let other = m.struct_type([f32_ty, i32_ty]).expect("a valid body");
-    let named = m.get_or_insert_named_struct("Named");
-    m.set_struct_body_dyn(named, [i32_ty, f32_ty], false)
+    let named = m_key
+        .types()
+        .get_or_insert_named_struct("Named")
+        .expect("declare identified struct");
+    m_key
+        .types()
+        .set_struct_body_dyn(named, [i32_ty, f32_ty], false)
         .expect("a valid body");
 
     assert!(literal.is_layout_identical(literal));

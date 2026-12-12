@@ -21,10 +21,11 @@
 
 use core::cell::{Cell, OnceCell, RefCell};
 use core::num::NonZeroU32;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::module::PendingSemanticEdit;
-use super::value::{GlobalFieldKind, UseList, ValueUse};
+use super::use_list::UseList;
+use super::value::{GlobalFieldKind, ValueUse};
 use crate::addr_space::AddressSpace;
 use crate::constant::{ConstantData, ConstantExprData};
 use crate::instr_types::{CallAttributeData, CallAttributesSlot};
@@ -33,21 +34,58 @@ use crate::r#type::{
 };
 use crate::value::{ValueData, ValueKindData, ValueSlot};
 
-/// What [`Context::get_or_create_named_struct`] answered with: the identified
-/// struct already registered under the name, or the bodiless one it created.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NamedStructSlot {
-    /// A struct of that name was already registered; its body may be set.
-    Existing(TypeSlot),
-    /// No struct had that name; this one was just created, with no body.
-    Created(TypeSlot),
+use crate::publication_cell::{PublicationCell, PublicationStorage};
+
+pub(crate) struct PreparedStructBody<'ctx> {
+    destination: &'ctx PublicationStorage<Option<StructBody>>,
+    body: StructBody,
 }
 
-impl NamedStructSlot {
-    /// The struct's slot, whichever way it was obtained.
-    pub(crate) const fn slot(self) -> TypeSlot {
-        match self {
-            Self::Existing(slot) | Self::Created(slot) => slot,
+impl PreparedStructBody<'_> {
+    pub(crate) fn publish(self, edit: &PendingSemanticEdit<'_>) {
+        *self.destination.write(edit) = Some(self.body);
+    }
+}
+
+pub(crate) struct PreparedStructName<'ctx> {
+    id: TypeSlot,
+    old: Option<&'ctx str>,
+    held: &'ctx PublicationCell<Option<usize>>,
+    name: AvailableStructName,
+}
+
+impl PreparedStructName<'_> {
+    pub(crate) fn publish(self, edit: &PendingSemanticEdit<'_>) {
+        let ctx = edit.core().context();
+        let mut table = ctx.named_struct_types.write(edit);
+        if let Some(old) = self.old {
+            table.remove(old);
+        }
+        let name = self.name.unique;
+        let stored = if name.is_empty() {
+            None
+        } else {
+            table.insert(name.clone(), self.id);
+            Some(ctx.struct_names.push(name))
+        };
+        ctx.named_struct_types_unique_id.set(edit, self.name.next);
+        self.held.set(edit, stored);
+    }
+}
+
+pub(crate) struct AvailableStructName {
+    unique: String,
+    next: u32,
+}
+
+impl AvailableStructName {
+    pub(crate) fn create(self, edit: &PendingSemanticEdit<'_>) -> TypeSlot {
+        let ctx = edit.core().context();
+        ctx.named_struct_types_unique_id.set(edit, self.next);
+        if self.unique.is_empty() {
+            ctx.create_anonymous_identified_struct(edit)
+        } else {
+            ctx.create_named_struct(edit, &self.unique)
         }
     }
 }
@@ -81,17 +119,17 @@ pub(crate) struct Context {
     scalable_vector_types: RefCell<HashMap<(TypeSlot, NonZeroU32), TypeSlot>>,
     function_types: RefCell<HashMap<FunctionKey, TypeSlot>>,
     literal_struct_types: RefCell<HashMap<LiteralStructKey, TypeSlot>>,
-    named_struct_types: RefCell<HashMap<String, TypeSlot>>,
+    named_struct_types: PublicationStorage<HashMap<String, TypeSlot>>,
     /// Insertion-ordered list of named-struct ids, parallel to
     /// `named_struct_types` (which is unordered). Lets the printer emit the
     /// `%Name = type {...}` identity block in declaration order.
-    named_struct_order: RefCell<Vec<TypeSlot>>,
+    named_struct_order: PublicationStorage<Vec<TypeSlot>>,
     /// Every name an identified struct has held, append-only: `StructType::name`
     /// hands out a `&'ctx str`, which has to outlive a rename.
     struct_names: boxcar::Vec<String>,
     /// The next suffix a renamed struct's colliding name takes. Mirrors
     /// `LLVMContextImpl::NamedStructTypesUniqueID`.
-    named_struct_types_unique_id: Cell<u32>,
+    named_struct_types_unique_id: PublicationCell<u32>,
     /// Typed pointers — `(pointee, address space)` records in a table of their
     /// own, not in the type arena: a typed pointer is no IR type, so no
     /// `TypeSlot` names one. Indexed by `TypedPointerSlot`; uniqued through
@@ -105,13 +143,13 @@ pub(crate) struct Context {
     values: boxcar::Vec<ValueData>,
     // Fresh constant users mutate reverse edges even on fold-only paths.
     // Append-only slots identify these publications without a wrapping counter.
-    pub(super) last_constant_user: Cell<Option<ValueSlot>>,
-    pub(super) publishing_constant: Cell<bool>,
+    last_constant_user: Cell<Option<ValueSlot>>,
+    publishing_constant: Cell<bool>,
 
     // Only allocated when the parser mints a placeholder. Constant payloads
     // are immutable. RAUW re-interns their users, so old slots stay incomplete
     // and replacement slots inherit the status of their own operands.
-    unresolved_constants: OnceCell<RefCell<HashSet<ValueSlot>>>,
+    unresolved_constants: OnceCell<RefCell<HashMap<ValueSlot, ForwardState>>>,
 
     // ---- Per-kind constant interning. Mirrors
     // `LLVMContextImpl::IntConstants` / `FPConstants` / etc.
@@ -147,7 +185,7 @@ pub(crate) struct Context {
     // another call site shares; the arena is append-only, so a reader's
     // `&CallAttributeData` stays valid however many lists are added after it.
     call_attribute_lists: boxcar::Vec<CallAttributeData>,
-    call_attribute_slots: RefCell<HashMap<CallAttributeData, CallAttributesSlot>>,
+    call_attribute_slots: PublicationStorage<HashMap<CallAttributeData, CallAttributesSlot>>,
 }
 
 /// Intern key for [`ConstantData::Int`](crate::constant::ConstantData::Int):
@@ -206,7 +244,161 @@ pub(crate) struct TargetExtKey {
     pub int_params: Box<[u32]>,
 }
 
+/// Reverse edges can be observed through a shared value. The only writers
+/// are pending edits of its owner and the guarded constant interner here.
+#[derive(Debug)]
+pub(super) struct UseListStorage(RefCell<UseList>);
+
+impl UseListStorage {
+    pub(super) fn new() -> Self {
+        Self(RefCell::new(UseList::new()))
+    }
+
+    pub(super) fn borrow(&self) -> core::cell::Ref<'_, UseList> {
+        self.0.borrow()
+    }
+}
+
+/// A consumed sentinel and the immutable constant users rebuilt during
+/// its replacement must no longer be admitted through retained identities.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForwardState {
+    Pending,
+    Retired,
+}
+
 impl PendingSemanticEdit<'_> {
+    /// Intern an admitted list while publishing its call or changing its
+    /// attributes. Mirrors AttributeList::getImpl's FoldingSet lookup in
+    /// LLVMContextImpl::AttrsLists. Equal lists share one slot.
+    pub(crate) fn intern_call_attributes(&self, attrs: CallAttributeData) -> CallAttributesSlot {
+        let context = self.core().context();
+        if let Some(&slot) = context.call_attribute_slots.borrow().get(&attrs) {
+            return slot;
+        }
+        let slot = CallAttributesSlot::from_index(context.call_attribute_lists.push(attrs.clone()));
+        context.call_attribute_slots.write(self).insert(attrs, slot);
+        slot
+    }
+
+    /// A forward reference awaiting its referent.
+    ///
+    /// **The one constant kind that is deliberately not uniqued.** Placeholders
+    /// carry no payload, so every one of them is structurally identical — yet
+    /// each stands for a *different* unresolved reference that the parser
+    /// replaces individually as the named value is reached. Interning them
+    /// would collapse every pending forward reference in a module into one
+    /// node, and resolving the first would silently resolve them all. The name
+    /// says `push`, not `intern`, for that reason.
+    pub(super) fn push_constant_forward_ref_placeholder(&self, ty: TypeSlot) -> ValueSlot {
+        let context = self.core().context();
+        let id = context.push_value(ValueData {
+            ty,
+            name: core::cell::RefCell::new(None),
+            debug_loc: None,
+            kind: ValueKindData::Constant(ConstantData::ForwardRefPlaceholder),
+            use_list: UseListStorage::new(),
+        });
+        context
+            .unresolved_constants
+            .get_or_init(RefCell::default)
+            .borrow_mut()
+            .insert(id, ForwardState::Pending);
+        id
+    }
+
+    pub(super) fn retire_forward_constant(&self, id: ValueSlot) {
+        let context = self.core().context();
+        context
+            .unresolved_constants
+            .get_or_init(RefCell::default)
+            .borrow_mut()
+            .insert(id, ForwardState::Retired);
+    }
+
+    fn use_list_mut(&self, slot: ValueSlot) -> core::cell::RefMut<'_, UseList> {
+        self.core().context().use_list_of(slot).0.borrow_mut()
+    }
+
+    /// Register `edge` as a new use of `value`.
+    ///
+    /// Mirrors `Value::addUse` (`Value.h`), which forwards to
+    /// `Use::addToList` (`Use.h`): upstream threads its use list through the
+    /// uses themselves and a new one becomes the **head**, so the list reads
+    /// newest-first. llvmkit stores the same sequence rather than appending,
+    /// because the sequence is contractual — `LLParser::sortUseListOrder`
+    /// keys each use by its position in it, and
+    /// `AsmWriter::predictValueUseListOrder` emits a shuffle against it.
+    ///
+    /// Amortised constant time, as upstream's is constant: the [`UseList`]
+    /// keeps its edges oldest first, so the new head is a push. Shifting a
+    /// `Vec` instead made a value with K uses cost K squared to build.
+    pub(crate) fn add_use(&self, value: ValueSlot, edge: ValueUse) {
+        self.use_list_mut(value).push_front(edge);
+    }
+
+    /// Drop the first `edge` from `value`'s use list, if it is there.
+    /// Mirrors `Use::removeFromList` (`Use.h`); an operand that names a value
+    /// twice holds two equal edges, and each removal takes one. Amortised
+    /// constant time, as upstream's unlinking is constant ([`UseList`]).
+    pub(crate) fn remove_use(&self, value: ValueSlot, edge: ValueUse) {
+        self.use_list_mut(value).remove_first(edge);
+    }
+
+    /// Move `edges` — a head-first snapshot of another value's use list —
+    /// onto the head of `value`'s.
+    ///
+    /// Mirrors the drain loop in `Value::replaceAllUsesWith`
+    /// (`lib/IR/Value.cpp`), which repeatedly takes the *head* of the old
+    /// list and `Use::set`s it, prepending each in turn to the new list. The
+    /// net effect reverses the moved run — which is exactly the reversal
+    /// `AsmWriter::predictValueUseListOrder` compensates for with its
+    /// `GetsReversed` flag, so reproducing it here is what makes a
+    /// forward-referenced value's printed shuffle match upstream's.
+    pub(crate) fn prepend_moved_uses(&self, value: ValueSlot, edges: &[ValueUse]) {
+        if edges.is_empty() {
+            return;
+        }
+        let mut list = self.use_list_mut(value);
+        // Prepending each edge in snapshot order leaves the last one at the
+        // head: the moved run lands reversed, in front of the list.
+        for edge in edges {
+            list.push_front(*edge);
+        }
+    }
+
+    /// Return the current head even if re-uniquing another user rewrote it.
+    pub(super) fn pop_use(&self, value: ValueSlot) -> Option<ValueUse> {
+        self.use_list_mut(value).pop_front()
+    }
+
+    pub(super) fn clear_uses(&self, slot: ValueSlot) {
+        self.use_list_mut(slot).clear();
+    }
+
+    pub(super) fn remove_all_uses(&self, slot: ValueSlot, edge: ValueUse) {
+        self.use_list_mut(slot).remove_all(edge);
+    }
+
+    pub(super) fn replace_first_use(&self, slot: ValueSlot, old: ValueUse, new: ValueUse) -> bool {
+        self.use_list_mut(slot).replace_first(old, new)
+    }
+
+    pub(super) fn replace_use_order(&self, slot: ValueSlot, uses: Vec<ValueUse>) {
+        self.use_list_mut(slot).replace_head_first(uses);
+    }
+
+    /// Keep the relative order when an interned constant takes the place of
+    /// another. The caller rewrites the moved users under the same guard.
+    pub(super) fn transfer_constant_users(&self, old: ValueSlot, new: ValueSlot) -> Vec<ValueUse> {
+        let moved = core::mem::take(&mut *self.use_list_mut(old)).to_vec();
+        let mut list = self.use_list_mut(new);
+        for edge in moved.iter().rev() {
+            list.push_front(*edge);
+        }
+        moved
+    }
+
     /// Move a global object's single-slot field edge from `old` to `new`.
     ///
     /// The counterpart of `Use::set` for the fields llvmkit stores as bare
@@ -228,10 +420,10 @@ impl PendingSemanticEdit<'_> {
         }
         let edge = ValueUse::GlobalField { owner, field };
         if let Some(old) = old {
-            context.remove_use(old, edge);
+            self.remove_use(old, edge);
         }
         if let Some(new) = new {
-            context.add_use(new, edge);
+            self.add_use(new, edge);
         }
     }
 }
@@ -260,10 +452,10 @@ impl Context {
             scalable_vector_types: RefCell::new(HashMap::new()),
             function_types: RefCell::new(HashMap::new()),
             literal_struct_types: RefCell::new(HashMap::new()),
-            named_struct_types: RefCell::new(HashMap::new()),
-            named_struct_order: RefCell::new(Vec::new()),
+            named_struct_types: PublicationStorage::new(HashMap::new()),
+            named_struct_order: PublicationStorage::new(Vec::new()),
             struct_names: boxcar::Vec::new(),
-            named_struct_types_unique_id: Cell::new(0),
+            named_struct_types_unique_id: PublicationCell::new(0),
             typed_pointers: RefCell::new(Vec::new()),
             typed_pointer_ids: RefCell::new(HashMap::new()),
             target_ext_types: RefCell::new(HashMap::new()),
@@ -291,7 +483,7 @@ impl Context {
             target_ext_none_constants: RefCell::new(HashMap::new()),
             ptrauth_constants: RefCell::new(HashMap::new()),
             call_attribute_lists: boxcar::Vec::new(),
-            call_attribute_slots: RefCell::new(HashMap::new()),
+            call_attribute_slots: PublicationStorage::new(HashMap::new()),
         }
     }
 
@@ -473,7 +665,7 @@ impl Context {
         }
         let id = self.push(TypeData::Struct(crate::r#type::StructTypeData {
             identity: crate::r#type::StructIdentity::Literal,
-            body: RefCell::new(Some(StructBody { elements, packed })),
+            body: PublicationStorage::new(Some(StructBody { elements, packed })),
             schema_held: Cell::new(false),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
@@ -535,28 +727,26 @@ impl Context {
         id
     }
 
-    /// The identified struct type named `name`: the one already registered,
-    /// or a fresh one with no body. The variant says which, so a caller that
-    /// cares (`Module::opaque_struct`, which refuses a name whose struct
-    /// already has a body) cannot misread a positional flag.
-    pub(crate) fn get_or_create_named_struct(&self, name: &str) -> NamedStructSlot {
-        if let Some(&id) = self.named_struct_types.borrow().get(name) {
-            return NamedStructSlot::Existing(id);
-        }
+    /// Insert a fresh name after admission has established its absence.
+    pub(crate) fn create_named_struct(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        name: &str,
+    ) -> TypeSlot {
         let id = self.push(TypeData::Struct(crate::r#type::StructTypeData {
             identity: crate::r#type::StructIdentity::Identified {
-                name: Cell::new(Some(self.struct_names.push(name.to_owned()))),
+                name: PublicationCell::new(Some(self.struct_names.push(name.to_owned()))),
             },
-            body: RefCell::new(None),
+            body: PublicationStorage::new(None),
             schema_held: Cell::new(false),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
         }));
         self.named_struct_types
-            .borrow_mut()
+            .write(edit)
             .insert(name.to_owned(), id);
-        self.named_struct_order.borrow_mut().push(id);
-        NamedStructSlot::Created(id)
+        self.named_struct_order.write(edit).push(id);
+        id
     }
 
     /// An identified struct with no name — what `%0 = type { i32 }` is.
@@ -564,25 +754,28 @@ impl Context {
     ///
     /// Never interned: two anonymous identified structs with the same body are
     /// still two types, which is the whole point of the identified regime.
-    pub(crate) fn create_anonymous_identified_struct(&self) -> TypeSlot {
+    pub(crate) fn create_anonymous_identified_struct(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+    ) -> TypeSlot {
         let id = self.push(TypeData::Struct(crate::r#type::StructTypeData {
             identity: crate::r#type::StructIdentity::Identified {
-                name: Cell::new(None),
+                name: PublicationCell::new(None),
             },
-            body: RefCell::new(None),
+            body: PublicationStorage::new(None),
             schema_held: Cell::new(false),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
         }));
-        self.named_struct_order.borrow_mut().push(id);
+        self.named_struct_order.write(edit).push(id);
         id
     }
 
     /// Hold the struct `id`, and every struct it holds by value, by name: a
     /// schema minted it or a whole check confirmed it, so a `StructOf` or a
     /// `SchemaValue` may rest on that name from here on, and
-    /// `Module::set_struct_name` refuses it. A struct already held has its own
-    /// fields held, and a by-value body is finite (`set_named_struct_body`), so
+    /// `TypeWriter::set_struct_name` refuses it. A struct already held has its own
+    /// fields held, and a by-value body is finite (`prepare_struct_body`), so
     /// the walk ends.
     pub(crate) fn hold_schema_struct(&self, id: TypeSlot) {
         let Some(data) = self.type_data(id).as_struct() else {
@@ -608,38 +801,56 @@ impl Context {
     /// the same name changes nothing, the old name leaves the table first, and
     /// a name in use takes the first free `.N` suffix from
     /// `NamedStructTypesUniqueID`, a counter that only rises.
-    pub(crate) fn set_struct_name(&self, id: TypeSlot, name: &str) {
+    pub(crate) fn prepare_struct_name(
+        &self,
+        id: TypeSlot,
+        name: &str,
+    ) -> crate::IrResult<Option<PreparedStructName<'_>>> {
         let data = self
             .type_data(id)
             .as_struct()
-            .expect("set_struct_name invariant: id refers to a Struct");
+            .ok_or(crate::IrError::LiteralStructNameNotSettable)?;
         let crate::r#type::StructIdentity::Identified { name: held } = &data.identity else {
-            unreachable!("set_struct_name invariant: Module::set_struct_name refuses a literal");
+            return Err(crate::IrError::LiteralStructNameNotSettable);
         };
         let old = data.identity.name(self);
+        if data.schema_held.get() {
+            return Err(crate::IrError::SchemaStructNameNotSettable {
+                name: old.unwrap_or_default().to_owned(),
+            });
+        }
         if old.unwrap_or_default() == name {
-            return;
+            return Ok(None);
         }
+        Ok(Some(PreparedStructName {
+            id,
+            old,
+            held,
+            name: self.available_struct_name(name, old)?,
+        }))
+    }
 
-        let mut table = self.named_struct_types.borrow_mut();
-        if let Some(old) = old {
-            table.remove(old);
-        }
-
-        if name.is_empty() {
-            held.set(None);
-            return;
-        }
-
+    /// LLVM StructType::setName removes the old name before probing.
+    /// Ignore that same slot here to make the probe read-only.
+    pub(crate) fn available_struct_name(
+        &self,
+        name: &str,
+        old: Option<&str>,
+    ) -> crate::IrResult<AvailableStructName> {
+        let table = self.named_struct_types.borrow();
+        let initial = self.named_struct_types_unique_id.get();
+        let mut next = initial;
         let mut unique = name.to_owned();
-        while table.contains_key(&unique) {
-            let suffix = self.named_struct_types_unique_id.get();
-            self.named_struct_types_unique_id
-                .set(suffix.wrapping_add(1));
-            unique = format!("{name}.{suffix}");
+        if !name.is_empty() {
+            while old != Some(unique.as_str()) && table.contains_key(&unique) {
+                unique = format!("{name}.{next}");
+                next = next.wrapping_add(1);
+                if initial == next && old != Some(unique.as_str()) && table.contains_key(&unique) {
+                    return Err(crate::IrError::StructNameExhausted);
+                }
+            }
         }
-        table.insert(unique.clone(), id);
-        held.set(Some(self.struct_names.push(unique)));
+        Ok(AvailableStructName { unique, next })
     }
 
     /// This anonymous identified struct's position among the module's
@@ -676,28 +887,32 @@ impl Context {
         self.named_struct_order.borrow().clone()
     }
 
-    pub(crate) fn set_named_struct_body(
+    pub(crate) fn prepare_struct_body(
         &self,
         id: TypeSlot,
         body: StructBody,
-    ) -> crate::IrResult<()> {
-        let s = self
+    ) -> crate::IrResult<PreparedStructBody<'_>> {
+        let data = self
             .type_data(id)
             .as_struct()
-            .expect("set_named_struct_body invariant: id refers to a Struct");
-        let mut slot = s.body.borrow_mut();
-        if slot.is_some() {
+            .ok_or(crate::IrError::LiteralStructBodyNotSettable)?;
+        if data.identity.is_literal() {
+            return Err(crate::IrError::LiteralStructBodyNotSettable);
+        }
+        if data.body.borrow().is_some() {
             return Err(crate::IrError::StructBodyAlreadySet {
-                name: s.identity.name(self).unwrap_or_default().to_owned(),
+                name: data.identity.name(self).unwrap_or_default().to_owned(),
             });
         }
         if self.body_would_be_recursive(id, &body) {
             return Err(crate::IrError::RecursiveStructBody {
-                name: s.identity.name(self).unwrap_or_default().to_owned(),
+                name: data.identity.name(self).unwrap_or_default().to_owned(),
             });
         }
-        *slot = Some(body);
-        Ok(())
+        Ok(PreparedStructBody {
+            destination: &data.body,
+            body,
+        })
     }
 
     /// Mirrors `StructType::checkBody`: one worklist, a `SmallSetVector`
@@ -791,18 +1006,6 @@ impl Context {
 
     // ---- Call-site attribute lists ----
 
-    /// The slot holding `attrs`, interning it on first sight. Mirrors
-    /// `AttributeList::getImpl`'s `FoldingSet` lookup in
-    /// `LLVMContextImpl::AttrsLists`: equal lists get one slot.
-    pub(crate) fn intern_call_attributes(&self, attrs: CallAttributeData) -> CallAttributesSlot {
-        if let Some(&slot) = self.call_attribute_slots.borrow().get(&attrs) {
-            return slot;
-        }
-        let slot = CallAttributesSlot::from_index(self.call_attribute_lists.push(attrs.clone()));
-        self.call_attribute_slots.borrow_mut().insert(attrs, slot);
-        slot
-    }
-
     /// The attribute list a call site's slot names. Address is stable for the
     /// lifetime of the owning module, as [`Self::value_data`]'s is.
     pub(crate) fn call_attributes(&self, slot: CallAttributesSlot) -> &CallAttributeData {
@@ -812,6 +1015,14 @@ impl Context {
                 "invalid CallAttributesSlot: minted only by intern_call_attributes on this context"
             ),
         }
+    }
+
+    pub(super) fn last_constant_user(&self) -> Option<ValueSlot> {
+        self.last_constant_user.get()
+    }
+
+    pub(super) fn publishing_constant(&self) -> bool {
+        self.publishing_constant.get()
     }
 
     /// Publish the value, its reverse edges and the interning entry together.
@@ -829,12 +1040,17 @@ impl Context {
             let mut unresolved = self.unresolved_constants.get().map(RefCell::borrow_mut);
             data.for_each_operand(|operand| {
                 if let Some(slots) = &mut unresolved
-                    && slots.contains(&operand)
+                    && slots.contains_key(&operand)
                 {
-                    slots.insert(user);
+                    slots.insert(user, ForwardState::Pending);
                 }
-                self.add_use(operand, ValueUse::Constant(user));
+                // This new constant owns its publication. No body revision
+                // is spent, and an unwind leaves publishing_constant set.
                 self.last_constant_user.set(Some(user));
+                self.use_list_of(operand)
+                    .0
+                    .borrow_mut()
+                    .push_front(ValueUse::Constant(user));
             });
         }
         table.borrow_mut().insert(key, user);
@@ -872,55 +1088,8 @@ impl Context {
 
     /// The use list of `value`, read through the wrapper. Mirrors
     /// `Value::UseList` (`Value.h`).
-    pub(crate) fn use_list_of(&self, value: ValueSlot) -> &RefCell<UseList> {
+    pub(crate) fn use_list_of(&self, value: ValueSlot) -> &UseListStorage {
         &self.value_data(self.use_edge_target(value)).use_list
-    }
-
-    /// Register `edge` as a new use of `value`.
-    ///
-    /// Mirrors `Value::addUse` (`Value.h`), which forwards to
-    /// `Use::addToList` (`Use.h`): upstream threads its use list through the
-    /// uses themselves and a new one becomes the **head**, so the list reads
-    /// newest-first. llvmkit stores the same sequence rather than appending,
-    /// because the sequence is contractual — `LLParser::sortUseListOrder`
-    /// keys each use by its position in it, and
-    /// `AsmWriter::predictValueUseListOrder` emits a shuffle against it.
-    ///
-    /// Amortised constant time, as upstream's is constant: the [`UseList`]
-    /// keeps its edges oldest first, so the new head is a push. Shifting a
-    /// `Vec` instead made a value with K uses cost K squared to build.
-    pub(crate) fn add_use(&self, value: ValueSlot, edge: ValueUse) {
-        self.use_list_of(value).borrow_mut().push_front(edge);
-    }
-
-    /// Drop the first `edge` from `value`'s use list, if it is there.
-    /// Mirrors `Use::removeFromList` (`Use.h`); an operand that names a value
-    /// twice holds two equal edges, and each removal takes one. Amortised
-    /// constant time, as upstream's unlinking is constant ([`UseList`]).
-    pub(crate) fn remove_use(&self, value: ValueSlot, edge: ValueUse) {
-        self.use_list_of(value).borrow_mut().remove_first(edge);
-    }
-
-    /// Move `edges` — a head-first snapshot of another value's use list —
-    /// onto the head of `value`'s.
-    ///
-    /// Mirrors the drain loop in `Value::replaceAllUsesWith`
-    /// (`lib/IR/Value.cpp`), which repeatedly takes the *head* of the old
-    /// list and `Use::set`s it, prepending each in turn to the new list. The
-    /// net effect reverses the moved run — which is exactly the reversal
-    /// `AsmWriter::predictValueUseListOrder` compensates for with its
-    /// `GetsReversed` flag, so reproducing it here is what makes a
-    /// forward-referenced value's printed shuffle match upstream's.
-    pub(crate) fn prepend_moved_uses(&self, value: ValueSlot, edges: &[ValueUse]) {
-        if edges.is_empty() {
-            return;
-        }
-        let mut list = self.use_list_of(value).borrow_mut();
-        // Prepending each edge in snapshot order leaves the last one at the
-        // head: the moved run lands reversed, in front of the list.
-        for edge in edges {
-            list.push_front(*edge);
-        }
     }
 
     /// Point a global object's single-slot field at `replacement` when it
@@ -1000,7 +1169,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::Int(words)),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.int_constants.borrow_mut().insert(key, id);
         id
@@ -1016,7 +1185,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::Float(bits)),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.float_constants.borrow_mut().insert(key, id);
         id
@@ -1031,7 +1200,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::PointerNull),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.null_constants.borrow_mut().insert(ty, id);
         id
@@ -1046,7 +1215,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::Undef),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.undef_constants.borrow_mut().insert(ty, id);
         id
@@ -1061,7 +1230,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::Poison),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.poison_constants.borrow_mut().insert(ty, id);
         id
@@ -1081,7 +1250,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::GlobalValueRef { value }),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.global_value_ref_constants.borrow_mut().insert(key, id);
         id
@@ -1093,31 +1262,14 @@ impl Context {
     pub(super) fn is_unresolved_constant(&self, slot: ValueSlot) -> bool {
         self.unresolved_constants
             .get()
-            .is_some_and(|slots| slots.borrow().contains(&slot))
+            .is_some_and(|slots| slots.borrow().contains_key(&slot))
     }
 
-    /// A forward reference awaiting its referent.
-    ///
-    /// **The one constant kind that is deliberately not uniqued.** Placeholders
-    /// carry no payload, so every one of them is structurally identical — yet
-    /// each stands for a *different* unresolved reference that the parser
-    /// replaces individually as the named value is reached. Interning them
-    /// would collapse every pending forward reference in a module into one
-    /// node, and resolving the first would silently resolve them all. The name
-    /// says `push`, not `intern`, for that reason.
-    pub(crate) fn push_constant_forward_ref_placeholder(&self, ty: TypeSlot) -> ValueSlot {
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::ForwardRefPlaceholder),
-            use_list: core::cell::RefCell::new(UseList::new()),
-        });
+    #[inline]
+    pub(super) fn retired_constant(&self, slot: ValueSlot) -> bool {
         self.unresolved_constants
-            .get_or_init(RefCell::default)
-            .borrow_mut()
-            .insert(id);
-        id
+            .get()
+            .is_some_and(|slots| slots.borrow().get(&slot) == Some(&ForwardState::Retired))
     }
 
     /// Materialise a `getelementptr inbounds (i8, ptr @<base>, i64 <off>)`
@@ -1138,7 +1290,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::GepOffset { base_id, off }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.gep_offset_constants,
             key,
@@ -1161,7 +1313,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::SymbolDelta { hi_id, lo_id }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.symbol_delta_constants,
             key,
@@ -1189,7 +1341,7 @@ impl Context {
                     lo_id,
                     addend,
                 }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.symbol_delta_plus_constants,
             key,
@@ -1211,7 +1363,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::Aggregate(elements)),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.aggregate_constants,
             key,
@@ -1229,7 +1381,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::AggregateZero),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.aggregate_zero_constants.borrow_mut().insert(ty, id);
         id
@@ -1349,7 +1501,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::Splat { element, insert }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.splat_constants,
             key,
@@ -1368,7 +1520,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::Expr(data)),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.expr_constants,
             key,
@@ -1391,7 +1543,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::BlockAddress { function, block }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.block_address_constants,
             key,
@@ -1413,7 +1565,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::DsoLocalEquivalent { function }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.dso_local_equivalent_constants,
             key,
@@ -1431,7 +1583,7 @@ impl Context {
                 name: core::cell::RefCell::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Constant(ConstantData::NoCfi { function }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.no_cfi_constants,
             key,
@@ -1447,7 +1599,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::TokenNone),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.token_none_constant.set(Some(id));
         id
@@ -1462,7 +1614,7 @@ impl Context {
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::TargetExtNone),
-            use_list: core::cell::RefCell::new(UseList::new()),
+            use_list: UseListStorage::new(),
         });
         self.target_ext_none_constants.borrow_mut().insert(ty, id);
         id
@@ -1500,7 +1652,7 @@ impl Context {
                     addr_discriminator,
                     deactivation_symbol,
                 }),
-                use_list: core::cell::RefCell::new(UseList::new()),
+                use_list: UseListStorage::new(),
             },
             &self.ptrauth_constants,
             map_key,
@@ -1529,4 +1681,52 @@ fn function_parameter_limit_leaves_room_for_return_type() {
         Err(crate::IrError::TooManyFunctionParameters)
     ));
     assert!(require_function_parameter_count(usize::MAX).is_err());
+}
+
+/// llvmkit-specific. AttributeList::getImpl (llvm/lib/IR/Attributes.cpp)
+/// uniques equal lists. A refused CallInst::Create must leave that table
+/// alone, even when the refusal happens after operand admission.
+#[test]
+fn call_attributes_are_interned_only_during_publication() -> crate::IrResult<()> {
+    use crate::{CallInst, CallSiteConfig, Dyn, IrBuilder, IrError, Linkage, Module};
+
+    let mut module = Module::dynamic("call-lists");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let callee = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("callee", Linkage::External)?;
+    let target = ir.resolve(callee)?.as_function();
+    let arg = ir.i32_type().const_int(1_i32);
+    let context = ir.core_ref().context();
+    let before = context.call_attribute_lists.count();
+    assert!(matches!(
+        CallInst::<Dyn, _>::create_detached(
+            &mut layout,
+            target.signature(),
+            target.as_erased(),
+            [arg],
+            CallSiteConfig::new("bad\0name"),
+        ),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert_eq!(context.call_attribute_lists.count(), before);
+
+    let caller = layout
+        .globals()
+        .add_typed_function::<i32, (), _>("caller", Linkage::External)?;
+    let entry = ir
+        .resolve(caller)?
+        .append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    assert!(matches!(
+        builder.call_with_config(callee, (arg,), CallSiteConfig::new("bad\0name")),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert_eq!(context.call_attribute_lists.count(), before);
+    builder.call_with_config(callee, (arg,), CallSiteConfig::new("first"))?;
+    let second = builder.call_with_config(callee, (arg,), CallSiteConfig::new("second"))?;
+    assert_eq!(context.call_attribute_lists.count(), before + 1);
+    builder.ret(ir.resolve(second)?.result())?;
+    Ok(())
 }

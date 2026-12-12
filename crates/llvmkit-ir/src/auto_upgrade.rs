@@ -32,12 +32,14 @@ use crate::error::IrResult;
 use crate::function::FunctionValue;
 use crate::layout_token::LayoutToken;
 use crate::marker::Dyn;
-use crate::metadata::{MetadataId, StoredBrand};
+use crate::metadata::{MetadataAttachmentKind, MetadataId, MetadataKind, StoredBrand};
 use crate::module::named_metadata::{FlagChange, FlagOperand};
 use crate::module::{Module, ModuleBrand, Unverified};
 use crate::module_flags::ModuleFlagBehavior;
 use crate::named_md_node::NamedMetadataName;
 use crate::support::ap_int::ApInt;
+use crate::value::ValueSlotAccess;
+use crate::{InstructionView, ValueId};
 
 /// Upgrade the module-flag tuples of `llvm.module.flags` in place. `true` when
 /// anything changed. Mirrors `llvm::UpgradeModuleFlags`
@@ -668,45 +670,66 @@ fn trim_spaces(section: &str) -> String {
 /// * three operands — `!{ !{name, parent}, !{name, parent}, i64 0, const }`;
 /// * anything else — `!{ tag, tag, i64 0 }`.
 pub fn upgrade_tbaa_node<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut LayoutToken<'ctx, B>,
     tag: MetadataId<B>,
-) -> MetadataId<B> {
-    let Some(operands) = module.metadata_tuple_operands(tag) else {
-        // Not a tuple at all: upstream's `MDNode &` cannot be reached with
-        // one, so there is nothing to upgrade.
-        return tag;
-    };
-    if operands.is_empty() {
-        // Invalid, punt to a verifier error.
-        return tag;
-    }
-
-    // Check if the tag uses struct-path aware TBAA format.
-    if operands.len() >= 3 && module.metadata_tuple_operands(operands[0]).is_some() {
-        return tag;
-    }
-
-    // `ConstantAsMetadata::get(Constant::getNullValue(Int64Ty))`.
-    let zero = module.i64_type().const_zero();
-    let zero = module
-        .metadata_constant(zero)
-        .unwrap_or_else(|_| unreachable!("constant interned in this module"));
-
-    if operands.len() == 3 {
-        let scalar_type = tuple(module, &[operands[0], operands[1]]);
-        // Create a MDNode <ScalarType, ScalarType, offset 0, const>
-        tuple(module, &[scalar_type, scalar_type, zero, operands[2]])
-    } else {
-        // Create a MDNode <MD, MD, offset 0>
-        tuple(module, &[tag, tag, zero])
-    }
+) -> IrResult<MetadataId<B>> {
+    let tag = tag.into_stored(layout.module().id())?;
+    upgrade_tbaa(layout, tag, None).map(MetadataId::from_stored)
 }
 
-fn tuple<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    operands: &[MetadataId<B>],
-) -> MetadataId<B> {
-    module
-        .metadata_tuple(operands)
-        .unwrap_or_else(|_| unreachable!("operands were read out of this module"))
+/// Upgrade an instruction's current TBAA tag. As in LLParser's
+/// validateEndOfModule, a missing or current tag is left alone. Register the
+/// new nodes and attach the result under the same pending edit.
+pub fn upgrade_tbaa_attachment<'ctx, B: ModuleBrand + 'ctx>(
+    layout: &mut LayoutToken<'ctx, B>,
+    instruction: ValueId<B>,
+) -> IrResult<()> {
+    let instruction = InstructionView::try_from(layout.module().resolve(instruction)?)?;
+    let Some(tag) = instruction
+        .metadata_stored()
+        .get(&MetadataAttachmentKind::Tbaa)
+    else {
+        return Ok(());
+    };
+    upgrade_tbaa(layout, tag, Some(instruction))?;
+    Ok(())
+}
+
+fn upgrade_tbaa<'ctx, B: ModuleBrand + 'ctx>(
+    layout: &mut LayoutToken<'ctx, B>,
+    tag: MetadataId<StoredBrand>,
+    instruction: Option<InstructionView<'ctx, B>>,
+) -> IrResult<MetadataId<StoredBrand>> {
+    let module = layout.module();
+    let core = module.core_ref();
+    core.require_coherent()?;
+    let Some(operands) = core.metadata_tuple_operands(tag) else {
+        return Ok(tag);
+    };
+    if operands.is_empty()
+        || (operands.len() >= 3 && core.metadata_tuple_operands(operands[0]).is_some())
+    {
+        return Ok(tag);
+    }
+
+    let edit = core.begin_semantic_edit()?;
+    let zero = module.i64_type().const_zero().slot_trusting_same_module();
+    let zero = edit.push_metadata(MetadataKind::Constant(ValueId::from_raw(core.id(), zero)));
+    let tuple = |operands| {
+        edit.push_metadata(MetadataKind::Tuple {
+            distinct: false,
+            operands,
+        })
+    };
+    let updated = if let [name, parent, constant] = operands.as_slice() {
+        let scalar_type = tuple(vec![*name, *parent]);
+        tuple(vec![scalar_type, scalar_type, zero, *constant])
+    } else {
+        tuple(vec![tag, tag, zero])
+    };
+    if let Some(instruction) = instruction {
+        instruction.set_metadata_in(&edit, MetadataAttachmentKind::Tbaa, updated);
+    }
+    edit.complete();
+    Ok(updated)
 }

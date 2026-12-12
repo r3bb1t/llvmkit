@@ -50,7 +50,7 @@ fn main() {
         .expect("append block");
     let b = llvmkit_ir::IrBuilder::at_end(&mut key, entry).unwrap();
     b.ret_void();
-    let node = m.metadata_string("attached");
+    let node = key.metadata_string("attached").unwrap();
 
     // Consumes the `Unverified` token: `module` is moved into `verify`.
     let verified = module.verify().unwrap();

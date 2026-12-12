@@ -24,7 +24,8 @@
 //! Bit-width constants [`MIN_INT_BITS`] / [`MAX_INT_BITS`] mirror
 //! `IntegerType::MIN_INT_BITS` / `MAX_INT_BITS` (`DerivedTypes.h`).
 
-use core::cell::{Cell, RefCell};
+use super::publication_cell::{PublicationCell, PublicationStorage};
+use core::cell::Cell;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::num::{NonZeroU32, NonZeroUsize};
@@ -313,10 +314,10 @@ pub(crate) struct ElementCount {
 #[derive(Debug)]
 pub(crate) struct StructTypeData {
     pub(crate) identity: StructIdentity,
-    pub(crate) body: RefCell<Option<StructBody>>,
+    pub(crate) body: PublicationStorage<Option<StructBody>>,
     /// Whether a schema minted this struct, or a whole check confirmed it, and
     /// from then on a `StructOf` or a `SchemaValue` may rest on its name, so
-    /// `Module::set_struct_name` refuses it. `Context::hold_schema_struct` sets
+    /// `TypeWriter::set_struct_name` refuses it. `Context::hold_schema_struct` sets
     /// it. llvmkit-only: upstream has no schemas, and `StructType::setName`
     /// renames anything.
     pub(crate) schema_held: Cell<bool>,
@@ -325,7 +326,7 @@ pub(crate) struct StructTypeData {
     /// `StructType::isSized` reads it. Only true is remembered, as upstream
     /// remembers only true: an unsized answer may come from an opaque field
     /// that a later body makes sized. A sized answer cannot go stale, because
-    /// a body is set once (`Context::set_named_struct_body` refuses a second).
+    /// a body is set once (`Context::prepare_struct_body` refuses a second).
     pub(crate) sized: Cell<SizedMemo>,
     /// Mirrors the `SCDB_ContainsScalableVector` and
     /// `SCDB_NotContainsScalableVector` bits: settled once [`is_scalable`]
@@ -386,7 +387,9 @@ pub(crate) enum ScalableMemo {
 #[derive(Debug)]
 pub(crate) enum StructIdentity {
     Literal,
-    Identified { name: Cell<Option<usize>> },
+    Identified {
+        name: PublicationCell<Option<usize>>,
+    },
 }
 
 impl StructIdentity {

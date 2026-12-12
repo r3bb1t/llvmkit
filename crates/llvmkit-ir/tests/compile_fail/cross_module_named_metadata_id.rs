@@ -34,7 +34,7 @@ fn main() {
         .unwrap();
 
     let mut right = Module::branded::<Right, _>("right").unwrap();
-    let right_node = right.metadata_string("from-right");
+    let right_node = right.layout_token().metadata_string("from-right").unwrap();
     // `left_named` is a `NamedMetadataId<Left>`; `right` accepts only a
     // `NamedMetadataId<Right>`.
     let _ = right

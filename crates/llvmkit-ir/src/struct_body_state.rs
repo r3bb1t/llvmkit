@@ -3,7 +3,7 @@
 //!
 //! LLVM's `StructType::setBody` (`lib/IR/Type.cpp`) asserts at runtime
 //! that the named struct has not already received a body. llvmkit's
-//! [`crate::Module::set_struct_body`] consumes a `StructType<Opaque>`
+//! [`crate::TypeWriter::set_struct_body`] consumes a `StructType<Opaque>`
 //! and produces a `StructType<BodySet>`; calling `set_struct_body`
 //! twice is a compile error because the second call cannot acquire
 //! another `StructType<Opaque>` for the same id.

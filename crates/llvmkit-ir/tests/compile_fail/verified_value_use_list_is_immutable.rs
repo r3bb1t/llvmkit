@@ -1,12 +1,8 @@
 //! llvmkit typestate compile-fail (D1, D8): reordering a value's use list is
 //! a mutation, and a value a `Module<B, Verified>` mints is `ReadOnly`.
 //!
-//! `sort_use_list` and `sort_use_list_by` take no `&Module<B, Unverified>`
-//! token, so before the capability parameter nothing stopped them on a
-//! verified module's values: the order `users()` walks, and the
-//! `uselistorder` directives the printer emits when asked to preserve it,
-//! could be rewritten after `verify()`. The handle's own capability is now
-//! the only guard — and the one this fixture holds in place.
+//! Even a token from another module of this brand cannot turn a verified
+//! value into a writable one. The capability is checked statically.
 //!
 //! No upstream counterpart: `Value::sortUseList` is a plain non-const method
 //! and LLVM has no verified-module typestate.
@@ -38,9 +34,10 @@ fn main() {
     let sum = b.int_add::<i32, _, _, _>(one, one, "s").expect("add");
     b.ret(m.resolve(sum).expect("live ID")).expect("ret");
     let m = module.verify().expect("verifies");
+    let mut other = Module::dynamic("other");
     let _ = m
         .resolve(sum)
         .expect("live ID")
         .as_erased()
-        .sort_use_list(&[0]);
+        .sort_use_list(&mut other.layout_token(), &[0]);
 }

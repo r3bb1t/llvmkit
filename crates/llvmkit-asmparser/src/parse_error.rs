@@ -266,9 +266,21 @@ pub enum ParseError {
         loc: Span,
     },
 
+    /// Identified type declaration, admission or definition failed.
+    #[error("{source}")]
+    TypeDeclaration { source: Box<IrError>, loc: Span },
+
     /// Resolving, declaring or positioning a basic block failed.
     #[error("{source}")]
     BlockConstruction { source: Box<IrError>, loc: Span },
+
+    /// Publication of an inline assembly operand failed.
+    #[error("{source}")]
+    InlineAsmPublication { source: Box<IrError>, loc: Span },
+
+    /// Publication of a metadata definition or named operand failed.
+    #[error("{source}")]
+    MetadataPublication { source: Box<IrError>, loc: Span },
 
     /// The IR refused to apply an instruction metadata attachment.
     #[error("expected valid instruction metadata attachment: {source}")]
@@ -448,7 +460,10 @@ impl ParseError {
             | ParseError::Constant { loc, .. }
             | ParseError::LayoutUnavailable { loc }
             | ParseError::DirectivePublication { loc, .. }
+            | ParseError::TypeDeclaration { loc, .. }
             | ParseError::BlockConstruction { loc, .. }
+            | ParseError::InlineAsmPublication { loc, .. }
+            | ParseError::MetadataPublication { loc, .. }
             | ParseError::InstructionMetadataAttachment { loc, .. }
             | ParseError::Redefinition { loc, .. }
             | ParseError::UndefinedSymbol { loc, .. }

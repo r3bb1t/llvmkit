@@ -248,3 +248,94 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
         .verify()
         .map(|_| ())
 }
+
+/// llvmkit-specific. SSAUpdaterTraits::FindPredecessorBlocks in
+/// llvm/lib/Transforms/Utils/SSAUpdater.cpp reads current predecessors.
+/// Restoring an older builder must not eliminate a PHI from an incomplete
+/// predecessor list or retire an ID that the current state still needs.
+#[test]
+fn older_predecessors_cannot_simplify_a_pending_phi() -> IrResult<()> {
+    let mut module = Module::dynamic("ssa-predecessors");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let (other, join, x, phi) = {
+        let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        let entry = b.create_block("entry")?;
+        let other = b.create_block("other")?;
+        let join = b.create_block("join")?;
+        let x = b.declare_int_var::<i32, _>("x");
+        b.switch_to_block(entry)?;
+        b.def_int_var(x, 1_i32)?;
+        b.br(join)?;
+        b.switch_to_block(join)?;
+        let phi = b.use_int_var(x)?.id();
+        b.ret_void()?;
+        (other, join, x, phi)
+    };
+    let mut restored = state.clone();
+    {
+        let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        b.switch_to_block(other)?;
+        b.def_int_var(x, 2_i32)?;
+        b.br(join)?;
+    }
+    let before = format!("{ir}");
+    {
+        let mut stale = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut restored)?;
+        for _ in 0..2 {
+            assert!(matches!(
+                stale.seal_block(join),
+                Err(IrError::SsaPredecessorsChanged)
+            ));
+        }
+    }
+    assert!(ir.try_view(phi).is_some());
+    assert_eq!(format!("{ir}"), before);
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+    b.seal_block(join)?;
+    b.finish()?;
+    assert!(ir.try_view(phi).is_some());
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific. LLVM's pred_iterator preserves both arms reaching
+/// the same label. A resumed builder must retain both edges, including when
+/// the actual predecessor use list is in reverse publication order.
+#[test]
+fn resumed_predecessors_keep_duplicate_branch_edges() -> IrResult<()> {
+    let mut module = Module::dynamic("ssa-duplicates");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let (join, x) = {
+        let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        let entry = b.create_block("entry")?;
+        let other = b.create_block("other")?;
+        let join = b.create_block("join")?;
+        let x = b.declare_int_var::<i32, _>("x");
+        b.switch_to_block(entry)?;
+        b.def_int_var(x, 1_i32)?;
+        b.cond_br(true, join, join)?;
+        b.switch_to_block(other)?;
+        b.def_int_var(x, 2_i32)?;
+        b.br(join)?;
+        (join, x)
+    };
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+    b.switch_to_block(join)?;
+    b.seal_block(join)?;
+    let phi = b.use_int_var(x)?.id();
+    b.ret_void()?;
+    b.finish()?;
+    assert!(ir.try_view(phi).is_some());
+    module.verify().map(|_| ())
+}

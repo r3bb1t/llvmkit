@@ -461,7 +461,7 @@ fn not_poison<'ctx, C: Capability>(
 /// the arms inside it.
 #[test]
 fn is_known_not_undef_or_poison_of_an_argument_and_of_constants() {
-    let module = parse(
+    let mut owner = parse(
         r"
 declare void @f(i32 noundef)
 define void @test(i32 %x) {
@@ -471,10 +471,12 @@ define void @test(i32 %x) {
 }
 ",
     );
+    let mut key = owner.layout_token();
+    let module = key.module();
     let data_layout = module.data_layout();
     let query = ValueTrackingQuery::<DynBrand>::new(&data_layout);
 
-    assert!(well_defined(named_value(&module, "A"), &query));
+    assert!(well_defined(named_value(module, "A"), &query));
     let i8_ty = module.i8_type().as_type();
     assert!(!well_defined(i8_ty.undef().as_erased(), &query));
     assert!(!well_defined(i8_ty.poison().as_erased(), &query));
@@ -488,19 +490,22 @@ define void @test(i32 %x) {
     let two = i32_ty.const_int(2_i32).as_constant();
     let pair = VectorType::of(i32_ty, lanes::<2>());
 
-    let v1 = pair.const_vector([one, two]).expect("a vector").as_erased();
+    let v1 = pair
+        .const_vector(key.constants(), [one, two])
+        .expect("a vector")
+        .as_erased();
     assert!(well_defined(v1, &query));
     assert!(not_poison(v1, &query));
 
     let v2 = pair
-        .const_vector([one, undef])
+        .const_vector(key.constants(), [one, undef])
         .expect("a vector")
         .as_erased();
     assert!(!well_defined(v2, &query));
     assert!(not_poison(v2, &query));
 
     let v3 = pair
-        .const_vector([one, poison])
+        .const_vector(key.constants(), [one, poison])
         .expect("a vector")
         .as_erased();
     assert!(!well_defined(v3, &query));

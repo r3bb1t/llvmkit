@@ -40,10 +40,10 @@ fn load_from_const_ptr_uses_little_endian_layout() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let i16_ty = m.i16_type();
     let arr_ty = ArrayType::of(i8_ty, 2);
-    let init = arr_ty.const_array::<ConstantIntValue<'_, i8, _>, _>([
-        i8_ty.const_int(0x34_i8),
-        i8_ty.const_int(0x12_i8),
-    ])?;
+    let init = arr_ty.const_array::<ConstantIntValue<'_, i8, _>, _>(
+        key.constants(),
+        [i8_ty.const_int(0x34_i8), i8_ty.const_int(0x12_i8)],
+    )?;
     let g = key.globals().add_global_constant("bytes", init)?;
 
     let folded = constant_fold_load_from_const_ptr(
@@ -73,7 +73,8 @@ fn a_load_past_the_end_of_a_constant_reads_zero_bytes() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let arr_ty = ArrayType::of(i8_ty, 1);
-    let init = arr_ty.const_array::<ConstantIntValue<'_, i8, _>, _>([i8_ty.const_int(7_i8)])?;
+    let init = arr_ty
+        .const_array::<ConstantIntValue<'_, i8, _>, _>(key.constants(), [i8_ty.const_int(7_i8)])?;
     let g = key.globals().add_global_constant("one", init)?;
 
     let folded = constant_fold_load_from_const_ptr(
@@ -367,7 +368,7 @@ fn a_scalable_splat_is_flushed_and_an_expression_is_kept() -> Result<(), IrError
     let element = f32_ty.const_ap_float(&denormal)?.as_constant();
     let splat = m
         .scalable_vector_type(f32_ty, lanes::<2>())?
-        .const_splat(element)?
+        .const_splat(key.constants(), element)?
         .as_constant();
     let mode = DenormalMode::new(
         DenormalModeKind::PreserveSign,
@@ -380,7 +381,7 @@ fn a_scalable_splat_is_flushed_and_an_expression_is_kept() -> Result<(), IrError
 
     let integers = m
         .scalable_vector_type(m.i32_type(), lanes::<2>())?
-        .const_splat(m.i32_type().const_int(1_i32))?
+        .const_splat(key.constants(), m.i32_type().const_int(1_i32))?
         .as_constant();
     assert_eq!(
         flush_fp_constant(&mut key, integers, mode, DenormalModeSide::Input)?,
@@ -407,16 +408,16 @@ fn fp_vector_fadd_folds_elementwise_through_analysis_path() -> Result<(), IrErro
     let vec_ty = VectorType::of(f32_ty, lanes::<2>());
 
     let lhs = vec_ty
-        .const_vector::<ConstantFloatValue<'_, f32, _>, _>([
-            f32_ty.const_float(1.0),
-            f32_ty.const_float(2.0),
-        ])?
+        .const_vector::<ConstantFloatValue<'_, f32, _>, _>(
+            key.constants(),
+            [f32_ty.const_float(1.0), f32_ty.const_float(2.0)],
+        )?
         .as_constant();
     let rhs = vec_ty
-        .const_vector::<ConstantFloatValue<'_, f32, _>, _>([
-            f32_ty.const_float(3.0),
-            f32_ty.const_float(4.0),
-        ])?
+        .const_vector::<ConstantFloatValue<'_, f32, _>, _>(
+            key.constants(),
+            [f32_ty.const_float(3.0), f32_ty.const_float(4.0)],
+        )?
         .as_constant();
 
     let folded = constant_fold_fp_inst_operands(
@@ -697,7 +698,8 @@ fn public_analysis_constant_folding_api_surface_is_usable() -> Result<(), IrErro
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let arr_ty = ArrayType::of(i8_ty, 1);
-    let init = arr_ty.const_array::<ConstantIntValue<'_, i8, _>, _>([i8_ty.const_int(0_i8)])?;
+    let init = arr_ty
+        .const_array::<ConstantIntValue<'_, i8, _>, _>(key.constants(), [i8_ty.const_int(0_i8)])?;
     let g = key.globals().add_global_constant("api_bytes", init)?;
     let c2_i = i32_ty.const_int(2_i32);
     let c5_i = i32_ty.const_int(5_i32);
@@ -932,22 +934,34 @@ fn freeze_folds_a_vector_constant_but_no_other_aggregate() -> Result<(), IrError
     let offset = key.globals().ptr_offset(g, 4)?;
     let record = m
         .struct_type([i32_ty.as_type(), i32_ty.as_type()])?
-        .const_struct([one, two])?
+        .const_struct(key.constants(), [one, two])?
         .as_constant();
     let array = ArrayType::of(i32_ty, 2)
-        .const_array([one, two])?
+        .const_array(key.constants(), [one, two])?
         .as_constant();
     let pointer_pair = VectorType::of(ptr_ty, lanes::<2>());
     let cases = [
-        (pair.const_vector([one, two])?.as_constant(), true),
-        (pair.as_type().null_value().expect("a zero vector"), true),
-        (pair.const_vector([undef, one])?.as_constant(), false),
         (
-            pointer_pair.const_vector([global, offset])?.as_constant(),
+            pair.const_vector(key.constants(), [one, two])?
+                .as_constant(),
+            true,
+        ),
+        (pair.as_type().null_value().expect("a zero vector"), true),
+        (
+            pair.const_vector(key.constants(), [undef, one])?
+                .as_constant(),
             false,
         ),
         (
-            pointer_pair.const_vector([global, global])?.as_constant(),
+            pointer_pair
+                .const_vector(key.constants(), [global, offset])?
+                .as_constant(),
+            false,
+        ),
+        (
+            pointer_pair
+                .const_vector(key.constants(), [global, global])?
+                .as_constant(),
             true,
         ),
         (record, false),
@@ -1071,14 +1085,17 @@ fn recursive_gep_load_through_bitcast_from_global_folds() -> Result<(), IrError>
     let i64_ty = m.i64_type();
     let f32_ty = m.f32_type();
     let arr_ty = ArrayType::of(i32_ty, 2);
-    let init = arr_ty.const_array::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(0x3f80_0000_i32),
-        i32_ty.const_int(0x4000_0000_i32),
-    ])?;
+    let init = arr_ty.const_array::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [
+            i32_ty.const_int(0x3f80_0000_i32),
+            i32_ty.const_int(0x4000_0000_i32),
+        ],
+    )?;
     let g = key.globals().add_global_constant("fp_bits", init)?;
     let zero = i64_ty.const_zero();
     let one = i64_ty.const_int(1_i64);
-    let gep = m.constant_expr_with_options(
+    let gep = key.constants().constant_expr_with_options(
         m.ptr_type_in::<0>().as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
@@ -1354,7 +1371,7 @@ fn inttoptr_vs_null_folds_via_integer_compare() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let five = i64_ty.const_int(5_i64).as_constant();
-    let lhs = m.constant_expr(
+    let lhs = key.constants().constant_expr(
         ptr_ty.as_type(),
         ConstantExprOpcode::IntToPtr,
         [five.as_erased()],
@@ -1394,7 +1411,7 @@ fn ptrtoint_eq_null_folds_to_false_for_nonweak_global() -> Result<(), IrError> {
     let g = key
         .globals()
         .add_global_constant("g", i8_ty.const_int(0_i8))?;
-    let ptrtoint = m.constant_expr(
+    let ptrtoint = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g)?.as_global_constant_ptr().as_erased()],
@@ -1430,7 +1447,7 @@ fn inttoptr_pair_ult_folds_via_integer_compare() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let four = i64_ty.const_int(4_i64).as_constant();
     let eight = i64_ty.const_int(8_i64).as_constant();
-    let lhs = m.constant_expr(
+    let lhs = key.constants().constant_expr(
         ptr_ty.as_type(),
         ConstantExprOpcode::IntToPtr,
         [four.as_erased()],
@@ -1438,7 +1455,7 @@ fn inttoptr_pair_ult_folds_via_integer_compare() -> Result<(), IrError> {
         [],
         ConstantExprFlags::none(),
     )?;
-    let rhs = m.constant_expr(
+    let rhs = key.constants().constant_expr(
         ptr_ty.as_type(),
         ConstantExprOpcode::IntToPtr,
         [eight.as_erased()],
@@ -1479,7 +1496,7 @@ fn ptrtoint_pair_eq_folds_via_pointer_operand_compare() -> Result<(), IrError> {
     let g2 = key
         .globals()
         .add_global_constant("g2", i8_ty.const_int(0_i8))?;
-    let lhs = m.constant_expr(
+    let lhs = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g1)?.as_global_constant_ptr().as_erased()],
@@ -1487,7 +1504,7 @@ fn ptrtoint_pair_eq_folds_via_pointer_operand_compare() -> Result<(), IrError> {
         [],
         ConstantExprFlags::none(),
     )?;
-    let rhs = m.constant_expr(
+    let rhs = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(g2)?.as_global_constant_ptr().as_erased()],
@@ -1532,7 +1549,7 @@ fn same_base_inbounds_gep_ult_folds_via_offset_compare() -> Result<(), IrError> 
     let inbounds = ConstantExprOptions::new()
         .source_ty(i8_ty.as_type())
         .flags(ConstantExprFlags::gep(GepNoWrapFlags::IN_BOUNDS));
-    let lhs = m.constant_expr_with_options(
+    let lhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), four.as_erased()],
@@ -1540,7 +1557,7 @@ fn same_base_inbounds_gep_ult_folds_via_offset_compare() -> Result<(), IrError> 
         [],
         inbounds.clone(),
     )?;
-    let rhs = m.constant_expr_with_options(
+    let rhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), eight.as_erased()],
@@ -1581,7 +1598,7 @@ fn non_inbounds_same_base_gep_eq_still_folds() -> Result<(), IrError> {
     let base = m.resolve(g)?.as_global_constant_ptr();
     let four = i64_ty.const_int(4_i64).as_constant();
     let eight = i64_ty.const_int(8_i64).as_constant();
-    let lhs = m.constant_expr_with_options(
+    let lhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), four.as_erased()],
@@ -1589,7 +1606,7 @@ fn non_inbounds_same_base_gep_eq_still_folds() -> Result<(), IrError> {
         [],
         ConstantExprOptions::new().source_ty(i8_ty.as_type()),
     )?;
-    let rhs = m.constant_expr_with_options(
+    let rhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), eight.as_erased()],
@@ -1632,7 +1649,7 @@ fn non_inbounds_same_base_gep_ult_declines_to_fold() -> Result<(), IrError> {
     let base = m.resolve(g)?.as_global_constant_ptr();
     let four = i64_ty.const_int(4_i64).as_constant();
     let eight = i64_ty.const_int(8_i64).as_constant();
-    let lhs = m.constant_expr_with_options(
+    let lhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), four.as_erased()],
@@ -1640,7 +1657,7 @@ fn non_inbounds_same_base_gep_ult_declines_to_fold() -> Result<(), IrError> {
         [],
         ConstantExprOptions::new().source_ty(i8_ty.as_type()),
     )?;
-    let rhs = m.constant_expr_with_options(
+    let rhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [base.as_erased(), eight.as_erased()],
@@ -1735,7 +1752,7 @@ fn nested_gep_over_gep_offset_mid_folds_via_offset_compare() -> Result<(), IrErr
     let inbounds = ConstantExprOptions::new()
         .source_ty(i8_ty.as_type())
         .flags(ConstantExprFlags::gep(GepNoWrapFlags::IN_BOUNDS));
-    let lhs = m.constant_expr_with_options(
+    let lhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [mid_lhs.as_erased(), one.as_erased()],
@@ -1743,7 +1760,7 @@ fn nested_gep_over_gep_offset_mid_folds_via_offset_compare() -> Result<(), IrErr
         [],
         inbounds.clone(),
     )?;
-    let rhs = m.constant_expr_with_options(
+    let rhs = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [mid_rhs.as_erased(), two.as_erased()],
@@ -1824,7 +1841,7 @@ fn gep_i32_index_canonicalizes_to_i8_offset() -> Result<(), IrError> {
         .globals()
         .add_global_constant("g", i32_ty.const_int(0_i32))?;
     let four = i64_ty.const_int(4_i64).as_constant();
-    let gep = m.constant_expr_with_options(
+    let gep = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
@@ -1869,7 +1886,7 @@ fn only_a_vector_or_an_expression_is_folded_as_a_constant() -> Result<(), IrErro
     let g = key
         .globals()
         .add_global_constant("g", i32_ty.const_int(0_i32))?;
-    let gep = m.constant_expr_with_options(
+    let gep = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
@@ -1888,14 +1905,16 @@ fn only_a_vector_or_an_expression_is_folded_as_a_constant() -> Result<(), IrErro
         canonical
     );
 
-    let array = ArrayType::of(ptr_ty, 1).const_array([gep])?.as_constant();
+    let array = ArrayType::of(ptr_ty, 1)
+        .const_array(key.constants(), [gep])?
+        .as_constant();
     assert_eq!(constant_fold_constant(&mut key, array, &dl, None)?, array);
     let pair = m.struct_type([ptr_ty.as_type()])?;
-    let record = pair.const_struct([gep])?.as_constant();
+    let record = pair.const_struct(key.constants(), [gep])?.as_constant();
     assert_eq!(constant_fold_constant(&mut key, record, &dl, None)?, record);
 
     let vector = VectorType::of(ptr_ty, lanes::<1>())
-        .const_vector([gep])?
+        .const_vector(key.constants(), [gep])?
         .as_constant();
     let folded = constant_fold_constant(&mut key, vector, &dl, None)?;
     assert_ne!(folded, vector);
@@ -1929,7 +1948,7 @@ fn nested_gep_merges_into_single_i8_offset() -> Result<(), IrError> {
     let inbounds = ConstantExprOptions::new()
         .source_ty(i32_ty.as_type())
         .flags(ConstantExprFlags::gep(GepNoWrapFlags::IN_BOUNDS));
-    let inner = m.constant_expr_with_options(
+    let inner = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
@@ -1940,7 +1959,7 @@ fn nested_gep_merges_into_single_i8_offset() -> Result<(), IrError> {
         [],
         inbounds.clone(),
     )?;
-    let outer = m.constant_expr_with_options(
+    let outer = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [inner.as_erased(), one.as_erased()],
@@ -1988,7 +2007,7 @@ fn nested_gep_cancelling_offsets_fold_to_base_pointer() -> Result<(), IrError> {
     let inbounds = ConstantExprOptions::new()
         .source_ty(i32_ty.as_type())
         .flags(ConstantExprFlags::gep(GepNoWrapFlags::IN_BOUNDS));
-    let inner = m.constant_expr_with_options(
+    let inner = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [g_ptr.as_erased(), one.as_erased()],
@@ -1996,7 +2015,7 @@ fn nested_gep_cancelling_offsets_fold_to_base_pointer() -> Result<(), IrError> {
         [],
         inbounds.clone(),
     )?;
-    let outer = m.constant_expr_with_options(
+    let outer = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [inner.as_erased(), neg_one.as_erased()],
@@ -2058,7 +2077,7 @@ fn nested_gep_non_constant_index_intersects_inner_no_wrap_flags() -> Result<(), 
     let h = key
         .globals()
         .add_global_constant("h", i32_ty.const_int(0_i32))?;
-    let h_int = m.constant_expr(
+    let h_int = key.constants().constant_expr(
         i64_ty.as_type(),
         ConstantExprOpcode::PtrToInt,
         [m.resolve(h)?.as_global_constant_ptr().as_erased()],
@@ -2070,7 +2089,7 @@ fn nested_gep_non_constant_index_intersects_inner_no_wrap_flags() -> Result<(), 
     // Inner GEP: deliberately *not* inbounds, and its index is a
     // constant expression rather than a plain `ConstantInt` so the merge
     // loop cannot accumulate its offset.
-    let inner = m.constant_expr_with_options(
+    let inner = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
@@ -2082,7 +2101,7 @@ fn nested_gep_non_constant_index_intersects_inner_no_wrap_flags() -> Result<(), 
         ConstantExprOptions::new().source_ty(i32_ty.as_type()),
     )?;
     let four = i64_ty.const_int(4_i64).as_constant();
-    let outer = m.constant_expr_with_options(
+    let outer = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [inner.as_erased(), four.as_erased()],
@@ -2101,7 +2120,7 @@ fn nested_gep_non_constant_index_intersects_inner_no_wrap_flags() -> Result<(), 
     // construction `build_canonical_i8_gep` falls back to, so the two
     // printed forms line up exactly if (and only if) no flag survived.
     let sixteen = i64_ty.const_int(16_i64).as_constant();
-    let expected = m.constant_expr_with_options(
+    let expected = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [inner.as_erased(), sixteen.as_erased()],
@@ -2116,7 +2135,7 @@ fn nested_gep_non_constant_index_intersects_inner_no_wrap_flags() -> Result<(), 
     // unconditionally (the inner level's flags were computed but
     // discarded when its offset failed to peel), which would print with
     // an `inbounds` keyword this construction never gets.
-    let wrongly_inbounds = m.constant_expr_with_options(
+    let wrongly_inbounds = key.constants().constant_expr_with_options(
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [inner.as_erased(), sixteen.as_erased()],
@@ -2149,7 +2168,7 @@ fn a_load_past_the_known_minimum_of_a_scalable_constant_is_not_poison() -> Resul
     let fixed = VectorType::of(i32_ty, lanes::<4>());
     let sixteen = ApInt::from_words(64, &[16]);
 
-    let scalable_zero = scalable.const_vector([i32_ty.const_zero(); 4])?;
+    let scalable_zero = scalable.const_vector(key.constants(), [i32_ty.const_zero(); 4])?;
     assert_eq!(
         constant_fold_load_from_const(
             &mut key,
@@ -2171,7 +2190,7 @@ fn a_load_past_the_known_minimum_of_a_scalable_constant_is_not_poison() -> Resul
         Some(i32_ty.as_type().undef().as_constant())
     );
 
-    let fixed_zero = fixed.const_vector([i32_ty.const_zero(); 4])?;
+    let fixed_zero = fixed.const_vector(key.constants(), [i32_ty.const_zero(); 4])?;
     assert_eq!(
         constant_fold_load_from_const(
             &mut key,
@@ -2201,6 +2220,7 @@ fn a_uniform_zero_loads_as_the_null_of_any_type() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_zero().as_constant();
+    let opaque = key.types().opaque_struct("opaque")?;
     let mut load = |ty| -> Result<Option<String>, IrError> {
         Ok(constant_fold_load_from_uniform_value(&mut key, zero, ty, &dl)?.map(|c| c.to_string()))
     };
@@ -2229,7 +2249,7 @@ fn a_uniform_zero_loads_as_the_null_of_any_type() -> Result<(), IrError> {
     assert_eq!(load(no_zero.as_type())?, None);
     assert_eq!(load(m.x86_amx_type())?, None);
     assert_eq!(
-        load(m.opaque_struct("opaque")?.as_type())?.as_deref(),
+        load(opaque.as_type())?.as_deref(),
         Some("%opaque zeroinitializer")
     );
     Ok(())
@@ -2281,6 +2301,10 @@ fn a_scalable_zero_drills_to_its_element_for_an_x86_amx_load() -> Result<(), IrE
     let dl = DataLayout::parse("e-p:64:64:64")?;
     let wide = m.custom_width_int_type(8192)?;
     let amx = m.x86_amx_type();
+    let one = wide.const_int_arbitrary_precision(&[1])?.as_constant();
+    let scalable_one = VectorType::scalable_of(wide, lanes::<1>())
+        .const_vector(key.constants(), [one])?
+        .as_constant();
     let mut drill = |source| -> Result<Option<String>, IrError> {
         Ok(constant_fold_load_through_bitcast(&mut key, source, amx, &dl)?.map(|c| c.to_string()))
     };
@@ -2296,10 +2320,6 @@ fn a_scalable_zero_drills_to_its_element_for_an_x86_amx_load() -> Result<(), IrE
         Some("x86_amx bitcast (<1 x i8192> zeroinitializer to x86_amx)")
     );
 
-    let one = wide.const_int_arbitrary_precision(&[1])?.as_constant();
-    let scalable_one = VectorType::scalable_of(wide, lanes::<1>())
-        .const_vector([one])?
-        .as_constant();
     assert_eq!(drill(scalable_one)?, None);
     Ok(())
 }
@@ -2319,7 +2339,7 @@ fn a_reinterpreted_load_past_the_known_minimum_is_not_poison() -> Result<(), IrE
     let sixteen = ApInt::from_words(64, &[16]);
 
     let scalable = VectorType::scalable_of(i32_ty, lanes::<4>());
-    let splat = scalable.const_vector([i32_ty.const_int(1_i32); 4])?;
+    let splat = scalable.const_vector(key.constants(), [i32_ty.const_int(1_i32); 4])?;
     assert_eq!(
         constant_fold_load_from_const(
             &mut key,
@@ -2332,7 +2352,7 @@ fn a_reinterpreted_load_past_the_known_minimum_is_not_poison() -> Result<(), IrE
     );
 
     let fixed = VectorType::of(i32_ty, lanes::<4>());
-    let lanes_of_one = fixed.const_vector([i32_ty.const_int(1_i32); 4])?;
+    let lanes_of_one = fixed.const_vector(key.constants(), [i32_ty.const_int(1_i32); 4])?;
     assert_eq!(
         constant_fold_load_from_const(
             &mut key,
@@ -2369,13 +2389,13 @@ fn a_load_from_a_scalable_splat_is_not_folded() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let f32_ty = m.f32_type();
     let nxv4i32 = VectorType::scalable_of(i32_ty, lanes::<4>())
-        .const_vector([i32_ty.const_int(1_i32); 4])?
+        .const_vector(key.constants(), [i32_ty.const_int(1_i32); 4])?
         .as_constant();
     let nxv8i8 = VectorType::scalable_of(i8_ty, lanes::<8>())
-        .const_vector([i8_ty.const_int(1_i8); 8])?
+        .const_vector(key.constants(), [i8_ty.const_int(1_i8); 8])?
         .as_constant();
     let nxv4f32 = VectorType::scalable_of(f32_ty, lanes::<4>())
-        .const_vector([f32_ty.const_float(1.0); 4])?
+        .const_vector(key.constants(), [f32_ty.const_float(1.0); 4])?
         .as_constant();
 
     for (stored, load_ty) in [
@@ -2416,9 +2436,9 @@ fn a_scalable_splat_loads_through_a_bitcast_of_its_own_size() -> Result<(), IrEr
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let nxv16i8 = VectorType::scalable_of(i8_ty, lanes::<16>()).as_type();
-    let splat =
-        VectorType::scalable_of(i32_ty, lanes::<4>()).const_vector([i32_ty.const_int(4_i32); 4])?;
-    let expected = m.constant_expr(
+    let splat = VectorType::scalable_of(i32_ty, lanes::<4>())
+        .const_vector(key.constants(), [i32_ty.const_int(4_i32); 4])?;
+    let expected = key.constants().constant_expr(
         nxv16i8,
         ConstantExprOpcode::BitCast,
         [splat.as_erased()],
@@ -2437,7 +2457,7 @@ fn a_scalable_splat_loads_through_a_bitcast_of_its_own_size() -> Result<(), IrEr
     let i64_ty = m.i64_type();
     let nxv2i64 = VectorType::scalable_of(i64_ty, lanes::<2>());
     let all_ones = VectorType::scalable_of(i32_ty, lanes::<4>())
-        .const_vector([i32_ty.const_all_ones(); 4])?
+        .const_vector(key.constants(), [i32_ty.const_all_ones(); 4])?
         .as_constant();
     assert_eq!(
         constant_fold_cast_operand(
@@ -2449,7 +2469,7 @@ fn a_scalable_splat_loads_through_a_bitcast_of_its_own_size() -> Result<(), IrEr
         )?,
         Some(
             nxv2i64
-                .const_vector([i64_ty.const_all_ones(); 2])?
+                .const_vector(key.constants(), [i64_ty.const_all_ones(); 2])?
                 .as_constant()
         )
     );
@@ -2472,7 +2492,7 @@ fn a_uniform_constant_answers_before_its_bytes_are_read() -> Result<(), IrError>
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let zero = ArrayType::of(i8_ty, 4)
-        .const_array([i8_ty.const_zero(); 4])?
+        .const_array(key.constants(), [i8_ty.const_zero(); 4])?
         .as_constant();
     let mut load = |offset: u64| {
         constant_fold_load_from_const(
@@ -2507,11 +2527,11 @@ fn a_fixed_constant_does_not_load_through_a_bitcast_to_a_scalable_type() -> Resu
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let fixed_zero = VectorType::of(i32_ty, lanes::<4>())
-        .const_vector([i32_ty.const_zero(); 4])?
+        .const_vector(key.constants(), [i32_ty.const_zero(); 4])?
         .as_constant();
     let scalable = VectorType::scalable_of(i64_ty, lanes::<2>());
     let scalable_zero = scalable
-        .const_vector([i64_ty.const_zero(); 2])?
+        .const_vector(key.constants(), [i64_ty.const_zero(); 2])?
         .as_constant();
 
     assert_eq!(
@@ -2548,9 +2568,9 @@ fn a_load_at_an_offset_into_an_array_of_scalable_vectors_is_not_folded() -> Resu
     let dl = DataLayout::parse("e-p:64:64:64")?;
     let i32_ty = m.i32_type();
     let scalable = VectorType::scalable_of(i32_ty, lanes::<4>());
-    let splat = scalable.const_vector([i32_ty.const_int(1_i32); 4])?;
+    let splat = scalable.const_vector(key.constants(), [i32_ty.const_int(1_i32); 4])?;
     let array = ArrayType::of(scalable, 2)
-        .const_array([splat, splat])?
+        .const_array(key.constants(), [splat, splat])?
         .as_constant();
 
     assert_eq!(
@@ -2590,10 +2610,10 @@ fn a_load_at_an_offset_into_a_scalable_struct_is_not_folded() -> Result<(), IrEr
     let dl = DataLayout::parse("e-p:64:64:64")?;
     let i32_ty = m.i32_type();
     let scalable = VectorType::scalable_of(i32_ty, lanes::<4>());
-    let splat = scalable.const_vector([i32_ty.const_int(1_i32); 4])?;
+    let splat = scalable.const_vector(key.constants(), [i32_ty.const_int(1_i32); 4])?;
     let pair = m
         .struct_type([scalable.as_type(), scalable.as_type()])?
-        .const_struct([splat, splat])?
+        .const_struct(key.constants(), [splat, splat])?
         .as_constant();
 
     assert_eq!(
@@ -2608,10 +2628,13 @@ fn a_load_at_an_offset_into_a_scalable_struct_is_not_folded() -> Result<(), IrEr
     );
 
     let empty_ty = ArrayType::of(scalable, 0);
-    let empty = empty_ty.const_array::<Constant<'_, _>, _>([])?;
+    let empty = empty_ty.const_array::<Constant<'_, _>, _>(key.constants(), [])?;
     let trailing = m
         .struct_type([i32_ty.as_type(), empty_ty.as_type()])?
-        .const_struct([i32_ty.const_int(1_i32).as_constant(), empty.as_constant()])?
+        .const_struct(
+            key.constants(),
+            [i32_ty.const_int(1_i32).as_constant(), empty.as_constant()],
+        )?
         .as_constant();
     assert_eq!(
         constant_fold_load_from_const(
@@ -2653,7 +2676,7 @@ fn a_load_from_a_constant_of_unsized_type_is_not_folded() -> Result<(), IrError>
     let m = key.module();
     let dl = DataLayout::parse("e-p:64:64:64")?;
     let i32_ty = m.i32_type();
-    let opaque = m.opaque_struct("O")?.as_type();
+    let opaque = key.types().opaque_struct("O")?.as_type();
     let holder = m.struct_type([opaque])?;
     let zero = i32_ty.const_zero().as_constant();
     let holder_zero = constant_fold_load_from_uniform_value(&mut key, zero, holder.as_type(), &dl)?
@@ -2672,7 +2695,9 @@ fn a_load_from_a_constant_of_unsized_type_is_not_folded() -> Result<(), IrError>
 
     let pair = m.struct_type([holder.as_type(), i32_ty.as_type()])?;
     let seven = i32_ty.const_int(7_u32).as_constant();
-    let constant = pair.const_struct([holder_zero, seven])?.as_constant();
+    let constant = pair
+        .const_struct(key.constants(), [holder_zero, seven])?
+        .as_constant();
     assert_eq!(
         constant_fold_load_through_bitcast(&mut key, constant, i32_ty.as_type(), &dl)?,
         None
@@ -2723,14 +2748,20 @@ fn a_load_through_an_unsized_struct_with_a_layout_is_folded() -> Result<(), IrEr
     let empty = constant_fold_load_from_uniform_value(&mut key, zero, empty_scalable, &dl)?
         .expect("a uniform zero loads as the zero of any array");
     let inner_constant = inner
-        .const_struct([
-            empty,
-            i32_ty.const_int(7_u32).as_constant(),
-            i32_ty.const_int(9_u32).as_constant(),
-        ])?
+        .const_struct(
+            key.constants(),
+            [
+                empty,
+                i32_ty.const_int(7_u32).as_constant(),
+                i32_ty.const_int(9_u32).as_constant(),
+            ],
+        )?
         .as_constant();
     let constant = outer
-        .const_struct([i32_ty.const_int(5_u32).as_constant(), inner_constant])?
+        .const_struct(
+            key.constants(),
+            [i32_ty.const_int(5_u32).as_constant(), inner_constant],
+        )?
         .as_constant();
     let mut load = |offset: u64| {
         constant_fold_load_from_const(

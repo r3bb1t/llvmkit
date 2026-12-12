@@ -302,10 +302,10 @@ fn constant_folder_vector_gep_nonzero_index_builds_vector_expr() -> Result<(), I
     let ptr_vec_ty = VectorType::of(m.ptr_type_in::<0>(), lanes::<2>());
     let index_ty = VectorType::of(i64_ty, lanes::<2>());
     let g = key.globals().add_global("g", i32_ty.const_zero())?;
-    let index = index_ty.const_vector::<ConstantIntValue<'_, i64, _>, _>([
-        i64_ty.const_int(1_i64),
-        i64_ty.const_int(2_i64),
-    ])?;
+    let index = index_ty.const_vector::<ConstantIntValue<'_, i64, _>, _>(
+        key.constants(),
+        [i64_ty.const_int(1_i64), i64_ty.const_int(2_i64)],
+    )?;
 
     let folded = ConstantFolder
         .fold_gep_dyn(
@@ -376,14 +376,14 @@ fn constant_folder_scalable_shuffle_builds_scalable_mask_expr() -> Result<(), Ir
     let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::scalable_of(i32_ty, lanes::<2>());
-    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(1_i32),
-        i32_ty.const_int(1_i32),
-    ])?;
-    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
-        i32_ty.const_int(3_i32),
-        i32_ty.const_int(3_i32),
-    ])?;
+    let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(1_i32), i32_ty.const_int(1_i32)],
+    )?;
+    let rhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>(
+        key.constants(),
+        [i32_ty.const_int(3_i32), i32_ty.const_int(3_i32)],
+    )?;
 
     let folded = ConstantFolder
         .fold_shuffle_vector_dyn(
@@ -428,7 +428,7 @@ fn constant_folder_pointer_cast_helpers_allow_one_lane_pointer_bitcasts() -> Res
         .create_pointer_cast(key.fold_writer(), scalar, vec_ptr_ty.as_type())?
         .expect("pointer cast helper uses bitcast for one-lane vector destination");
 
-    let vector = vec_ptr_ty.const_vector::<Constant<'_, _>, _>([scalar])?;
+    let vector = vec_ptr_ty.const_vector::<Constant<'_, _>, _>(key.constants(), [scalar])?;
     let to_scalar = ConstantFolder
         .create_pointer_bitcast_or_addrspace_cast(
             key.fold_writer(),

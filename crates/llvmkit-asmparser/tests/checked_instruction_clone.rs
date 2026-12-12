@@ -190,11 +190,11 @@ fn retained_target_expires_on_metadata_replacement() -> IrResult<()> {
         .unwrap()
         .to_erased()
         .id();
-    let first = module.metadata_node(MetadataKind::Tuple {
+    let first = module.layout_token().metadata_node(MetadataKind::Tuple {
         distinct: true,
         operands: vec![],
     })?;
-    let second = module.metadata_node(MetadataKind::Tuple {
+    let second = module.layout_token().metadata_node(MetadataKind::Tuple {
         distinct: true,
         operands: vec![],
     })?;
@@ -367,31 +367,32 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
         .unwrap()
         .to_erased()
         .id();
-    let leaf = module.metadata_reserve();
-    let other = module.metadata_reserve();
-    let root = module.metadata_reserve();
-    module.metadata_set(
+    let mut layout = module.layout_token();
+    let leaf = layout.metadata_reserve()?;
+    let other = layout.metadata_reserve()?;
+    let root = layout.metadata_reserve()?;
+    layout.metadata_set(
         root,
         MetadataKind::Tuple {
             distinct: true,
             operands: vec![root, leaf, leaf],
         },
     )?;
-    module.set_instruction_metadata(
+    layout.set_instruction_metadata(
         instruction,
         MetadataAttachmentKind::Custom("test".into()),
         root,
     )?;
-    let computation = InstructionView::try_from(module.resolve(instruction)?)?
+    let computation = InstructionView::try_from(layout.module().resolve(instruction)?)?
         .as_computation()
         .unwrap();
-    let original = module.metadata_get(leaf).unwrap();
+    let original = layout.module().metadata_get(leaf).unwrap();
     let before = computation.edit_target()?;
-    module.metadata_set(leaf, MetadataKind::Null)?;
+    layout.metadata_set(leaf, MetadataKind::Null)?;
     let changed = computation.edit_target()?;
-    module.metadata_set(leaf, original)?;
+    layout.metadata_set(leaf, original)?;
     let current = computation.edit_target()?;
-    module.metadata_set(other, MetadataKind::Null)?;
+    layout.metadata_set(other, MetadataKind::Null)?;
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
@@ -429,6 +430,7 @@ fn targets_preserve_transitive_computation_dependencies() -> IrResult<()> {
     let source = r"
 define i32 @f(float %x, float %y, i32 %a, i32 %b) {
 entry:
+  %alternate = fcmp ogt float %x, %y
   %cmp = fcmp olt float %x, %y
   %chosen = select i1 %cmp, i32 %a, i32 %b
   %sum = add i32 %chosen, %b
@@ -442,6 +444,7 @@ entry:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let mut instructions = editor.function().entry_block().unwrap().instructions();
+                let alternate = instructions.next().unwrap();
                 let comparison = instructions.next().unwrap();
                 let select = instructions.next().unwrap();
                 let sum = instructions.next().unwrap();
@@ -460,6 +463,32 @@ entry:
                 let dependent = direct.clone().depending_on(chosen);
                 editor.replace_operand_erased(other.operand_use(0).unwrap(), a)?;
                 editor.clone_target_before(&dependent, ret, "current")?;
+                // Predicates are immutable on published comparisons.
+                // Substitute a comparison with the same operands and the
+                // opposite predicate, then restore the original condition.
+                editor.replace_all_uses(&comparison, alternate.to_erased())?;
+                let swapped = direct
+                    .clone()
+                    .depending_on(select.as_computation().unwrap().edit_target()?);
+                editor.replace_all_uses(&alternate, comparison.to_erased())?;
+                for stale in [&dependent, &swapped] {
+                    assert!(matches!(
+                        editor.clone_target_before(stale, ret, "condition"),
+                        Err(IrError::InstructionClone(
+                            InstructionCloneError::StaleTarget
+                        ))
+                    ));
+                }
+                // A fresh dependency on the comparison itself must also
+                // expire when its own operands change and are restored.
+                let condition = comparison.as_computation().unwrap().edit_target()?;
+                let dependent = direct.clone().depending_on(
+                    select
+                        .as_computation()
+                        .unwrap()
+                        .edit_target()?
+                        .depending_on(condition),
+                );
                 let x = comparison.operand(0).unwrap().id();
                 let y = comparison.operand(1).unwrap().id();
                 editor.replace_operand_erased(comparison.operand_use(0).unwrap(), y)?;
@@ -582,15 +611,19 @@ entry:
                 let right = instructions.next().unwrap();
                 let sum = instructions.next().unwrap().as_computation().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
+                editor.replace_operand_erased(
+                    left.operand_use(0).unwrap(),
+                    left.operand(1).unwrap().id(),
+                )?;
                 let before = sum.edit_target()?;
-                assert!(left.to_erased().has_uses());
+                assert_eq!(left.to_erased().num_uses(), 2);
                 assert!(!right.to_erased().has_uses());
                 editor.replace_all_uses(&left, right.to_erased())?;
                 assert!(!left.to_erased().has_uses());
-                assert!(right.to_erased().has_uses());
+                assert_eq!(right.to_erased().num_uses(), 2);
                 let changed = sum.edit_target()?;
                 editor.replace_all_uses(&right, left.to_erased())?;
-                assert!(left.to_erased().has_uses());
+                assert_eq!(left.to_erased().num_uses(), 2);
                 assert!(!right.to_erased().has_uses());
                 for stale in [&before, &changed] {
                     assert!(matches!(

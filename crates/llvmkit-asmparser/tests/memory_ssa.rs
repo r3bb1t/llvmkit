@@ -317,3 +317,131 @@ fn eliminates_only_across_the_disjoint_array_slot() -> IrResult<()> {
     );
     Ok(())
 }
+
+/// llvmkit-specific. EarlyCSE::processNode checks the available load each
+/// time. A batch exported by the MemorySSA read must refuse an intervening
+/// edit even after its original addresses are restored.
+#[test]
+fn stale_load_replacements_are_refused_before_any_rewrite() -> IrResult<()> {
+    use llvmkit_ir::{FunctionPhases, IrError, PatchBody, User, iterative_patch};
+    let module = parse_dynamic(
+        r"
+define i32 @f(i32 %a, i32 %b) {
+entry:
+  %p = alloca i32
+  %q = alloca i32
+  store i32 %a, ptr %p
+  %first = load i32, ptr %p
+  %second = load i32, ptr %p
+  %third = load i32, ptr %p
+  %other = add i32 %a, %b
+  %sum = add i32 %second, %third
+  ret i32 %sum
+}
+",
+    )
+    .unwrap()
+    .verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            phases.edit(|editor| {
+                let entry = editor.function().entry_block().unwrap();
+                let other = entry.instructions().nth(6).unwrap();
+                editor.replace_operand_erased(
+                    other.operand_use(0).unwrap(),
+                    other.operand(1).unwrap().id(),
+                )
+            })?;
+            let stale = phases
+                .read(|memory: MemorySsaRead<'_, DynBrand>| memory.redundant_loads())??
+                .unwrap();
+            phases.edit(|editor| {
+                let entry = editor.function().entry_block().unwrap();
+                let p = entry.instructions().next().unwrap().to_erased().id();
+                let q = entry.instructions().nth(1).unwrap().to_erased().id();
+                let second = entry.instructions().nth(4).unwrap();
+                let third = entry.instructions().nth(5).unwrap();
+                editor.replace_operand_erased(third.operand_use(0).unwrap(), q)?;
+                editor.replace_operand_erased(third.operand_use(0).unwrap(), p)?;
+                assert!(matches!(
+                    editor.eliminate_redundant_loads(stale),
+                    Err(IrError::StaleAnalysis)
+                ));
+                assert!(second.to_erased().has_one_use());
+                assert!(third.to_erased().has_one_use());
+                Ok(())
+            })?;
+            let fresh = phases
+                .read(|memory: MemorySsaRead<'_, DynBrand>| memory.redundant_loads())??
+                .unwrap();
+            phases.edit(|editor| editor.eliminate_redundant_loads(fresh))
+        },
+    );
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    let text = output.to_string();
+    assert!(text.contains("%sum = add i32 %first, %first"));
+    assert!(!text.contains("%second") && !text.contains("%third"));
+    Ok(())
+}
+
+/// llvmkit-specific. EarlyCSE::processNode tracks available loads in a
+/// function. Equal slots or matching module revisions in a second owner
+/// must never admit a retained substitution.
+#[test]
+fn load_replacements_require_the_original_function() -> IrResult<()> {
+    use llvmkit_ir::{BlockError, FunctionPhases, IrError, PatchBody, iterative_patch};
+    let source = r"
+define i32 @f() {
+entry:
+  %p = alloca i32
+  store i32 1, ptr %p
+  %first = load i32, ptr %p
+  %second = load i32, ptr %p
+  ret i32 %second
+}
+define void @other() {
+entry:
+  ret void
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let mut plans = Vec::new();
+    let capture = |memory: MemorySsaRead<'_, DynBrand>| -> IrResult<()> {
+        plans.push(memory.redundant_loads()?.unwrap());
+        plans.push(memory.redundant_loads()?.unwrap());
+        Ok(())
+    };
+    let module = run_function_pass(
+        inspect_function(capture),
+        module,
+        function,
+        &mut Analyses::new(),
+    )?;
+    let foreign = parse_dynamic(source).unwrap().verify()?;
+    for (module, name, expected) in [
+        (
+            module,
+            "other",
+            IrError::Block(BlockError::BlockNotInFunction),
+        ),
+        (foreign, "f", IrError::ForeignValueId),
+    ] {
+        let target = module.function_dyn(name).unwrap();
+        let before = module.to_string();
+        let refuse = iterative_patch(
+            |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+                phases.edit(|editor| {
+                    let result = editor.eliminate_redundant_loads(plans.pop().unwrap());
+                    assert_eq!(result.as_ref().unwrap_err(), &expected);
+                    assert!(!editor.is_dirty());
+                    Ok(())
+                })
+            },
+        );
+        let module = run_function_pass(refuse, module, target, &mut Analyses::new())?.verify()?;
+        assert_eq!(module.to_string(), before);
+    }
+    Ok(())
+}
