@@ -3,8 +3,9 @@
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Dyn, DynBrand, FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult, FunctionView,
-    IcmpFlags, IntPredicate, IrBuilder, IrResult, Module, ir_builder::no_folder::NoFolder,
+    BinaryOpcode, Dyn, DynBrand, FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult,
+    FunctionView, IcmpFlags, IntPredicate, IrBuilder, IrBuilderFolder, IrResult, Module,
+    OverflowFlags, Value, ir_builder::no_folder::NoFolder,
 };
 
 // llvmkit-specific case. LLVM's dominance verifier is the reference for
@@ -39,6 +40,20 @@ struct Count;
 struct InstructionCount(usize);
 
 struct ReplacesSelf(usize);
+
+struct FoldTo<'context>(Value<'context, DynBrand>);
+
+impl<'context> IrBuilderFolder<'context, DynBrand> for FoldTo<'context> {
+    fn fold_no_wrap_bin_op_dyn(
+        &self,
+        _: BinaryOpcode,
+        _: Value<'context, DynBrand>,
+        _: Value<'context, DynBrand>,
+        _: OverflowFlags,
+    ) -> IrResult<Option<Value<'context, DynBrand>>> {
+        Ok(Some(self.0))
+    }
+}
 
 impl<'context> FunctionAnalysisResult<'context, DynBrand> for InstructionCount {}
 
@@ -183,6 +198,27 @@ fn wrong_owner() -> IrResult<()> {
     Ok(())
 }
 
+fn ordinary_fold() -> Result<(), Box<dyn std::error::Error>> {
+    let mut module = parse_dynamic(ERASED_ANCHOR.as_bytes())?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.as_view().functions().next().ok_or("no function")?;
+    let anchor = function
+        .entry_block()
+        .and_then(|block| block.placed_instructions().next())
+        .ok_or("no anchor")?;
+    let later = ir.view(anchor.instruction().to_erased().id());
+    let mut cursor = IrBuilder::<_, _, _, Dyn>::with_folder(&mut layout, FoldTo(later))
+        .position_before(anchor)?;
+    let scoped = cursor.with_position(|builder| builder.int_add(1i32, 2i32, "fold").map(|_| ()));
+    let ordinary = cursor.int_add(1i32, 2i32, "fold")?;
+    cursor.icmp_eq(ordinary, 0i32, "use")?;
+    println!("scoped fold {scoped:?}");
+    println!("ordinary fold accepted its own anchor as a substitute");
+    println!("llvmkit verifier {:?}", module.verify().map(|_| ()));
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
@@ -191,8 +227,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("stale-analysis") => stale(),
         Some("replaced-provider") => replaced_provider(),
         Some("wrong-owner") => Ok(wrong_owner()?),
+        Some("ordinary-fold") => ordinary_fold(),
         _ => Err(
-            "choose erased-anchor, callbr-landingpad, stale-analysis, replaced-provider or wrong-owner"
+            "choose erased-anchor, callbr-landingpad, stale-analysis, replaced-provider, wrong-owner or ordinary-fold"
                 .into(),
         ),
     }

@@ -21,11 +21,13 @@ performance threshold. Close those issues within the feasibility slice.
 |---|---|---|---|
 | Scoped builder. Operand availability and all semantic stores must honor the position's proof. | `with_position` exposes `int_cmp_erased`, which accepts the anchor as both operands and calls the legacy append leaf. Both verifiers reject the emitted use before definition. | Expose only operations that use protected admission and the checked write leaf. Keep erased parser forward references on the ordinary path. | Compile-fail the call to an unconverted emitter on a protected builder. Keep an ordinary erased forward-reference parser case and a positive typed scoped case at the same anchor. |
 | LLVM insertion geometry. A `llvm.callbr.landingpad` must be first in its block. | `with_position` admits the intrinsic as an anchor. Even tracked typed integer addition violates placement. Both verifiers reject the result. | Share the verifier's intrinsic recognition when admitting an insertion point. | Start with the valid adaptation of LLVM's fixture. Check refusal before the intrinsic without touching use lists, then emit after it and verify with LLVM. |
+| Custom folder substitution. A successful fold should return an operand that is valid for reuse at the builder's position. | The scoped builder rejects the current anchor as its own folded substitute. The ordinary builder accepts it, and immediate reuse emits a use before definition. | Reject provably unavailable substitutions on the ordinary path too. Keep this contract separate from admission of explicit parser forward operands and leave unknown cross-block dominance to the verification boundary. | Run the same custom folder at the same anchor through both paths. Both should refuse the substitute without creating new uses. An earlier definition and a built-in constant fold should still succeed. |
 | Analysis acquisition. A new read must use evidence for the current subject and edit. | An independent instruction-count analysis cached 2. A covered typed write inserted a third instruction. A fresh acquisition returned 2. | Make covered writes expire affected cache entries at acquisition, including repeated edits during one verification interval. A conservative tracked-write stamp can suffice for the slice. | Prime two bundles and standalone managers with function and module instruction counts. Query after two edits before verification, after recovering an edited module from a failing pass, and after re-verification. |
 | Provider configuration. A publication belongs to the provider set that computed it. | `replaced-provider` registers provider 2 while provider 1 is running. The next acquisition still returns 1. Both legacy provider contracts expose their full mutable manager. | Supply a query-only manager during provider execution. Keep registration on the owning bundle or standalone manager, and invalidate dependent results. | Compile-fail registration from both provider callbacks. Replace an upstream provider between acquisitions and verify a dependent provider recomputes in that bundle while an independent bundle retains its own configuration. |
 | Scoped pass authority and verified failure evidence. Recovery should preserve the owner's strongest supported state. | Mutating entry paths can conservatively return `Modified` on clean failures during prefetch. Legacy writers can bypass interruption accounting. | Establish mutation at the enforced write boundary. Use unchanged evidence only when no semantic store occurred, and restrict recovery after interruption. | Exercise admission refusal, clean prefetch failure, a successful write followed by error, and caught unwinding in function and module drivers. Generalize to pipelines after slice approval. |
 
-`boundaries.rs` exercises the first four paths through the public
+`boundaries.rs` exercises the position, custom-folder, freshness and
+provider cases through the public
 interfaces. The invalid landing-pad fixture derives from
 `llvm/test/Verifier/callbr.ll` at `llvmorg-22.1.4`, with the originally
 invalid preceding call removed to create the valid starting state.
@@ -239,7 +241,7 @@ rustc +1.96.0 --edition=2024 -C opt-level=1 \
   --extern llvmkit_ir="$M4_HEAD/release/libllvmkit_ir.rlib" \
   --extern llvmkit_asmparser="$M4_HEAD/release/libllvmkit_asmparser.rlib" \
   "$review_dir/boundaries.rs" -o "$M4_HEAD/boundaries"
-for case in erased-anchor callbr-landingpad stale-analysis replaced-provider wrong-owner; do
+for case in erased-anchor callbr-landingpad ordinary-fold stale-analysis replaced-provider wrong-owner; do
   "$M4_HEAD/boundaries" "$case"
 done
 ```
