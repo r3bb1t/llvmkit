@@ -294,6 +294,80 @@ optimizer fixture logs matched M4 byte for byte (11 passed, 11 failed).
 LLVM 22.1.4 passed all 22 from the same runner. These checks do not
 replace the outstanding performance runs.
 
+### M5 pass recovery and owned occurrences
+
+Source `2e7046ef7d940a236d6537a7d588acacc3a22b05`. The current authority and performance gates remain open.
+
+- [x] A fresh constant user changes reverse edges even if no instruction is
+  emitted. Carry `ConstantPublication` through the folder and interner.
+  The public lifting trait for constant inputs is sealed. Test cache hits
+  with `a_new_constant_user_expires_preservation_once`. The
+  `ordinary_forward_folding` suite covers unresolved inputs, nested
+  aggregates and retired sentinels. An independently supplied substitution
+  still needs admission.
+- [x] Check pending named-type registrations before a typed block or
+  function declaration. Exercise existing bodies, fresh definitions and
+  an interrupted writer in `module::signature_publication_tests`.
+- [x] Capture the observed user, block, prior value and revision for
+  operand replacement. A PHI target groups all parallel occurrences from
+  one predecessor. Use `depending_on` and `with_analysis` when a rule
+  consulted another computation or an analysis. The editor checks those
+  premises again. The targets also depend on reachable metadata and debug
+  records. Only the computation match observes its neighbours. Erasing
+  a neighbour must not depend on which other matches were previously
+  captured. The optional marker pair lives out of line and adds an
+  allocation on first capture. Measure that cost for retained edits.
+  See `checked_instruction_clone`, `checked_operand_replacement` and
+  `checked_phi_replacement` in the parser crate. The occurrence selector
+  by index remains transitional until M6 supplies semantic roles.
+- [x] A live worklist exclusively borrows the patch. Edit through this
+  scope. The `one_live_worklist` downstream case rejects a second loan.
+- [x] Bind reports to the pass subject and revisions. Restrict dispatch
+  to the driver. Empty edits preserve the verified owner. A caught unwind
+  during publication blocks both a new phase and successful driver exit.
+  Analysis repair must verify the changed body before running user code.
+  An independent review identified cold and warm cache divergence and
+  premature repair. Reproductions include
+  `mid_reshape_verifies_dominance_before_invoking_repair`,
+  `cfg_verification_is_independent_of_cached_analyses` and
+  `interrupted_pass_edits_reject_reentry`. This was a partial review.
+
+**Checks.** The full workspace run on tree
+`c3ed64e086717cce3291687d47f1048a54ced7d3` yielded 3,667 passes, 13
+failures and 1 ignored. It includes the downstream compiler fixtures.
+Two failures were new. The four audited mask reads moved unchanged into
+`decode_resolved_mask`. The lane audit now names that helper and retains
+the existing storage warning. The second failure affected the strict
+optimizer run as well. Constant narrowing in debug salvage ran while
+the publication guard was active. Decide the debug rewrite once during
+preflight, then publish the record changes and erasure under one guard.
+No change to the LLVM fixture or its expected DWARF operations.
+
+The corrected source ran the following subset with the same environment
+as the [workspace checks](#rust-and-llvm-checks). This includes all previously
+failing targets and the occurrence and recovery tests.
+
+```sh
+RUSTC_WRAPPER="$CI_WRAPPER" cargo +1.96.0 test --offline --locked \
+  --workspace --lib --all-features --no-fail-fast \
+  --test parser_auto_upgrade --test parser_eh_funclet \
+  --test parser_intrinsics --test parser_modifiers \
+  --test lane_read_drift --test metadata_call --test typed_error_coverage \
+  --test dead_code_elimination --test upstream_registry_drift \
+  --test loose_type_ratchet --test ssa_publication --test analysis_preservation \
+  --test checked_instruction_clone --test checked_operand_replacement \
+  --test checked_phi_replacement --test ordinary_forward_folding \
+  --test ownership_feasibility
+```
+
+The rerun gave 666 passes and the same 11 normalized failures as M4.
+It is a subset, so the two totals cannot be summed. The strict optimizer
+logs matched M4 byte for byte with 11 passes and 11 failures. LLVM passed
+all 22. The unnamed Record matched M4 and passed LLVM assembly, verification
+and use-list checks. Strict Clippy, formatting and license checks passed.
+Binary checks and strict rustdoc passed. Doctests gave 59 passes and
+8 ignored. Performance comparisons remain pending.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -366,10 +440,10 @@ target.
 
 | Boundary | Next proof required |
 | --- | --- |
-| Owner and storage | Check pass entry and editor exclusivity, operand and symbol-table storage, immutable interning and propagation of constant publication authority inside folds. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
-| Persistent identities | Audit remaining raw slots, historical assumptions, open conversions and marker admission. Check the typed ID boundary after handle erasure. Audit teardown, type changes and all graph rewrites. |
-| Publication | Finish remaining compound CFG, SSA, signature and interning paths. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
-| Targets | Test predicate, flag and metadata changes on every writable computation path. Either exclude changes during a loan or expire the affected evidence. Attach separate dependencies for any analysis or transitive facts the rule used. |
+| Owner and storage | Finish exclusive loans for shared CFG, SSA and pass editor entry points. Recheck storage and the restricted write paths from the public owner through each internal writer. |
+| Persistent identities | Exercise interrupted signature refinement and symbol lookup. Reject foreign worklist entries and fresh edit targets for retired instructions. Review teardown, type changes and graph rewrites. |
+| Publication | Preflight typed memory registration, first schema name holds and instruction publication together where required. Complete region and CFG updates under the same guard as the edit. Preserve parallel incoming and reverse edges while recording changes to block adjacency. |
+| Targets | Audit the remaining writable payload and placement paths. Keep target premises separate from coalesced analysis invalidation. Exercise dependent edits through CFG and SSA updates. |
 | Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
 
 ### Historical caller inventory at `5b59273f`

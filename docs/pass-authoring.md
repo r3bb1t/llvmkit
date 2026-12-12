@@ -185,7 +185,13 @@ endpoints and index for inspection, but cannot prove they stayed current.
 The editor checks the user's identity, placement and revision before writing.
 Changing the instruction and restoring its old operand still expires the
 observation. Acquire a new target for a second edit of the same instruction.
-A no-op leaves the target current.
+A no-op leaves the target current. A change to reachable metadata also
+expires the observation. Attach any other computation match with
+`target.depending_on(other)` and the analysis revision used for the decision
+with `target.with_analysis(read)?` before leaving the read phase. An
+occurrence on its own makes no claim about neighbouring instructions.
+The computation match includes its neighbours. None of these checks
+establishes that a replacement is semantically equivalent.
 
 During a worklist walk, apply either target through the mutable
 `WorklistScope` returned by `editor.worklist()`. This exclusively borrows the patch. Call
