@@ -114,6 +114,11 @@ redesign, follow review of the feasibility results.
 
 ## Implementation boundaries
 
+The feasibility review records measured behavior and remaining acceptance
+blockers in [M4 evidence](ownership-feasibility/review.md). These observations
+describe the implementation at `645c2111`. The construction and observation
+contracts above remain the target for the slice.
+
 The slice exercises integer addition and comparisons in the existing
 builder, ordinary and scoped analysis injection, a receiver-based
 DSO-local write, and recovery through single-pass drivers. Position
@@ -124,10 +129,21 @@ an observation backed by current CFG evidence.
 The checked write path reserves a revision at the first covered edit
 since verification and stores interruption before the first structural
 write. Function linkage, visibility and DSO-local setters also advance a
-shared revision used at both manager boundaries. Reuse across independently
-edited bodies needs the full dependency stamps. Bundle registration expires
-both caches outside provider execution. Completing the configuration
-boundary requires separating queries from registration in provider callbacks.
+shared revision used at both manager boundaries. A covered body edit can
+currently leave independent analysis managers serving an older result. For
+acceptance, cache acquisition must reject stale evidence even after repeated
+edits between verifications. Precise reuse across independently edited
+bodies needs the full dependency stamps. Bundle registration expires both
+caches outside provider execution. Provider callback APIs still permit
+reentrant registration and therefore need a configuration boundary.
+
+The anchor loan rules out layout operations that require the same token.
+Legacy methods inherited by the protected positioning state can still
+skip admission and the checked write leaf. For acceptance, expose only
+operations whose position, operands and publication are covered. Protect
+mandatory instruction placement as well as dominance, including
+`llvm.callbr.landingpad` and the musttail suffix. A same-module check on
+an erased operand establishes identity only.
 
 The slice retains legacy setters, the existing arena and the existing
 folder error type. The recovering drivers are
