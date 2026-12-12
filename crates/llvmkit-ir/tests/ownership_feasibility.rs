@@ -1,11 +1,12 @@
+use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::ir_builder::IntoPositionedIntValue;
 use llvmkit_ir::{
     Analyses, BinaryOpcode, BuilderError, Dominators, Dyn, DynBrand, FnCx, FnReport,
     FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult, FunctionPass, FunctionView,
     InFunction, InstructionView, IntValue, IntValueId, IrBuilder, IrBuilderFolder, IrError,
-    IrResult, Linkage, MemorySsaRead, Module, ModuleBrand, OverflowFlags, PatchBody, Positioning,
-    RecoveredModule, ReturnMarker, Value, inspect_function, run_function_pass,
-    run_function_pass_recover,
+    IrResult, Linkage, MemorySsaRead, Module, ModuleBrand, ModuleEditor, ModuleView, OverflowFlags,
+    PatchBody, Positioning, RecoveredModule, ReturnMarker, Value, inspect_function,
+    inspect_then_rewrite, run_function_pass, run_function_pass_recover, run_module_pass_recover,
 };
 use std::cell::Cell;
 
@@ -177,6 +178,15 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
         })?;
     assert_eq!(builder.view(equal).name().as_deref(), Some("equal"));
     builder.ret(sum)?;
+    let sum_users: Vec<_> = ir
+        .view(sum)
+        .as_erased()
+        .users()
+        .map(|instruction| instruction.opcode())
+        .collect();
+    assert_eq!(sum_users, [Opcode::Ret, Opcode::Icmp]);
+    assert_eq!(ir.view(input).as_erased().num_uses(), 2);
+    assert_eq!(ir.view(equal).as_erased().num_uses(), 0);
 
     fn inspect<'module, 'function>(
         dominators: Dominators<'_, DynBrand, InFunction<'module, 'function>>,
@@ -395,5 +405,44 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     assert!(printed.contains("%sum = add i32 %0, 1"));
     assert!(printed.contains("%zero1 = icmp eq i32 %sum, 0"));
     assert!(printed.contains("ret i32 %0"));
+    Ok(())
+}
+
+/// llvmkit-specific driver recovery lock. LLVM's in-place module pass
+/// interface does not move verified ownership or return a failed owner.
+/// The closest upstream driver coverage is `llvm/unittests/IR/PassManagerTest.cpp`.
+#[test]
+fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
+    fn select(_: ModuleView<'_, DynBrand>) -> Option<&'static str> {
+        Some("marker")
+    }
+
+    fn edit(editor: &mut ModuleEditor<'_, DynBrand>, name: &str) -> IrResult<()> {
+        editor.module_mut().add_global(name, 0i32)?;
+        Err(BuilderError::OperandUnavailable.into())
+    }
+
+    let module = Module::dynamic("module-recovery").verify()?;
+    let original_id = module.id();
+    let failure = run_module_pass_recover(
+        inspect_then_rewrite(select, edit),
+        module,
+        &mut Analyses::new(),
+    )
+    .expect_err("the editor returns a failure after adding the marker");
+    let RecoveredModule::Modified(module) = failure.module else {
+        panic!("the driver must return the actual edited module");
+    };
+    assert_eq!(module.id(), original_id);
+    assert!(matches!(
+        *failure.cause,
+        IrError::Builder(BuilderError::OperandUnavailable)
+    ));
+    assert!(
+        module
+            .verify()?
+            .to_string()
+            .contains("@marker = global i32 0")
+    );
     Ok(())
 }

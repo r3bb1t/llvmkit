@@ -2464,6 +2464,7 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-ir/tests/ownership_feasibility.rs::scoped_admission_checks_where_a_custom_fold_result_is_defined` | `llvm/lib/IR/Verifier.cpp::Verifier::verifyDominatesUse` | llvmkit-specific checked fold substitution |
 | `crates/llvmkit-ir/tests/ownership_feasibility.rs::scoped_emission_preserves_a_musttail_suffix` | `llvm/lib/IR/Verifier.cpp::Verifier::verifyMustTailCall` | llvmkit-specific insertion proof |
 | `crates/llvmkit-ir/tests/ownership_feasibility.rs::scoped_pass_builds_before_an_anchor_and_recovers_completed_edits` | `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::CreateICmp` | llvmkit-specific position and pass ownership recovery |
+| `crates/llvmkit-ir/tests/ownership_feasibility.rs::module_pass_failure_returns_the_actual_changed_module` | `llvm/unittests/IR/PassManagerTest.cpp` | llvmkit-specific module ownership recovery |
 | `crates/llvmkit-ir/tests/ownership_feasibility.rs::provider_replacement_expires_only_its_bundle` | `llvm/unittests/IR/PassManagerTest.cpp` | llvmkit-specific provider replacement and independent cache ownership |
 | `crates/llvmkit-ir/tests/ownership_feasibility.rs::function_dso_local_is_edited_through_its_owner` | `llvm/include/llvm/IR/GlobalValue.h::GlobalValue::setDSOLocal` | llvmkit-specific checked owner admission |
 | `crates/llvmkit-ir/src/module.rs::interrupted_emission_cannot_publish_verification` | `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::Insert` | llvmkit-specific checked revision and caught unwind |
