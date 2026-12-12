@@ -11,7 +11,7 @@ M5–M7 remain gated on M4.
 | M1 | Covered typed writes reserve an edit stamp and mark interruption at the shared publication leaf. Explicit global and function DSO-local writes use the owner. Instruction attachment checks the receiving owner and the metadata ID before writing. Legacy interior mutability remains outside these bounds. |
 | M2 | Protected views are read-only. Only the checked typed addition and comparison family has protected emission. `available_value` retains integer widths, float kinds and pointer spaces. The verified callbr and musttail regressions cover placement. Custom folds used by the checked integer path reject invalid local substitutes on ordinary and protected builders. |
 | M3 | Covered writes expire previous acquisitions in both manager kinds. Provider callbacks get subject-bound queries, and typed prefetch gets its own vacant registration. Test coverage includes replacement, dependency cycles and failed-pass recovery. A clean prefetch refusal returns the original verified module. A pass that could have exercised a legacy writer receives conservative recovery. |
-| M4 | The integrated LLVM 22.1.4 differential and timing gate passed for the measured workloads. The pinned focused tests passed. Approval still requires review of slice limits and the remaining compiler and workspace quality gates. |
+| M4 | The integrated LLVM 22.1.4 differential and timing gate passed for the measured workloads. The pinned focused tests passed. Broader Rust QA is blocked by the generated `IrStruct` position bound described below. |
 
 Focused validation command, using Rust 1.96.0
 
@@ -88,6 +88,15 @@ to reproduce the unnamed comparison separately.
 
 ## Outstanding review
 
+- `cargo +1.96.0 test --offline --locked -p llvmkit-ir --lib` cannot
+  compile the existing `struct_schema.rs` unit tests. E0599 reports that
+  generated methods for `extract_field`, `insert_field`, and
+  `try_struct_poison` still use a generic `Positioning` bound. Those
+  operations require `OrdinaryPosition` after the protected builder was
+  restricted. Migrate the generated bounds in
+  `crates/llvmkit-macros/src/ir_struct.rs`, then rerun the macro/schema
+  tests and compile-fail cases. The macro is separate from the removed
+  pass-authoring macros.
 - Run the full pinned quality gates and compare intended compiler errors
   against the earlier baseline using the same Rust source configuration.
 - Confirm that the accepted scoped writer and cache claims stop at the
