@@ -476,15 +476,15 @@ fn a_function_adaptor_invalidates_as_its_parameter_says() -> Result<(), IrError>
     let mut analyses = Analyses::new();
     analyses.register_function_analysis(DominatorTreeAnalysis);
     let verified = module.verify()?;
-    analyses.function_result::<DominatorTreeAnalysis, _>(verified.view(f))?;
+    analyses.function_result::<DominatorTreeAnalysis, _>(verified.analysis_read(), f)?;
 
     let mut from_report: DynModulePipeline<'_, DynBrand> =
         parse_module_pass_pipeline("function(no-op-function)")?;
-    let after = from_report.run(verified, &mut analyses)?;
+    let mut after = from_report.run(verified, &mut analyses)?;
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DominatorTreeAnalysis, _>(after.view(f))
+            .cached_result::<DominatorTreeAnalysis, _>(after.layout_token().analysis_read(), f)
             .is_some(),
         "a pipeline that preserves everything keeps the dominator tree"
     );
@@ -495,11 +495,11 @@ fn a_function_adaptor_invalidates_as_its_parameter_says() -> Result<(), IrError>
         eager.pass_names().collect::<Vec<_>>(),
         ["function<eager-inv>"]
     );
-    let after = eager.run(after.verify()?, &mut analyses)?;
+    let mut after = eager.run(after.verify()?, &mut analyses)?;
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DominatorTreeAnalysis, _>(after.view(f))
+            .cached_result::<DominatorTreeAnalysis, _>(after.layout_token().analysis_read(), f)
             .is_none(),
         "eager invalidation drops the dominator tree"
     );

@@ -1,25 +1,24 @@
-error[E0277]: the trait bound `FunctionView<'_, Right>: From<FunctionView<'_, Left>>` is not satisfied
-  --> tests/compile_fail/function_analysis_wrong_brand.rs:36:49
+error[E0277]: the trait bound `FunctionValue<'_, (), Left>: IntoFunctionId<Right>` is not satisfied
+  --> tests/compile_fail/function_analysis_wrong_brand.rs:37:49
    |
-36 |     let _ = fam.result::<DominatorTreeAnalysis, _>(left_function.as_view());
-   |                 ------                          ^ the trait `From<FunctionView<'_, Left>>` is not implemented for `FunctionView<'_, Right>`
+37 |     let _ = fam.result::<DominatorTreeAnalysis, _>(right.analysis_read(), left_function);
+   |                 ------                          ^ the trait `IntoFunctionId<Right>` is not implemented for `FunctionValue<'_, (), Left>`
    |                 |
    |                 required by a bound introduced by this call
    |
-help: the trait `From<FunctionView<'_, Left>>` is not implemented for `FunctionView<'_, Right>`
-      but trait `From<FunctionValue<'_, _, Right, _>>` is implemented for it
+help: the trait `IntoFunctionId<Right>` is not implemented for `FunctionValue<'_, (), Left>`
+      but trait `IntoFunctionId<Left>` is implemented for it
   --> src/pass_context.rs
    |
-   | / impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> From<FunctionValue<'ctx, R, B, C>>
-   | |     for FunctionView<'ctx, B>
-   | |_____________________________^
-   = help: for that trait implementation, expected `FunctionValue<'_, _, Right, _>`, found `FunctionView<'_, Left>`
-   = note: required for `FunctionView<'_, Left>` to implement `Into<FunctionView<'_, Right>>`
+   | / impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntoFunctionId<B>
+   | |     for FunctionValue<'ctx, R, B, C>
+   | |____________________________________^
+   = help: for that trait implementation, expected `Left`, found `Right`
 note: required by a bound in `FunctionAnalysisManager::<'ctx, B>::result`
   --> src/pass_manager/analysis_manager.rs
    |
-   |     pub fn result<'r, 'v, A, F>(&'r mut self, function: F) -> IrResult<&'r A::Result>
+   |     pub fn result<'read, A, F>(
    |            ------ required by a bound in this associated function
 ...
-   |         F: Into<FunctionView<'v, B>>,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `FunctionAnalysisManager::<'ctx, B>::result`
+   |         F: IntoFunctionId<B>,
+   |            ^^^^^^^^^^^^^^^^^ required by this bound in `FunctionAnalysisManager::<'ctx, B>::result`

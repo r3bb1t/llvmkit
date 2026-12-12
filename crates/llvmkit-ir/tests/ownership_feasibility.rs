@@ -93,33 +93,53 @@ fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
     second.register_function_analysis(ConfiguredValue(2));
     let function_id = function;
     let function = module.view(function_id);
-    assert_eq!(first.function_result::<ConfiguredValue, _>(function)?.0, 1);
-    assert_eq!(second.function_result::<ConfiguredValue, _>(function)?.0, 2);
+    assert_eq!(
+        first
+            .function_result::<ConfiguredValue, _>(module.analysis_read(), function)?
+            .0,
+        1
+    );
+    assert_eq!(
+        second
+            .function_result::<ConfiguredValue, _>(module.analysis_read(), function)?
+            .0,
+        2
+    );
     first.register_function_analysis(ConfiguredValue(3));
     assert!(
         first
             .function_manager()
-            .cached_result::<ConfiguredValue, _>(function)
+            .cached_result::<ConfiguredValue, _>(module.analysis_read(), function)
             .is_none()
     );
     assert_eq!(
         second
             .function_manager()
-            .cached_result::<ConfiguredValue, _>(function)
+            .cached_result::<ConfiguredValue, _>(module.analysis_read(), function)
             .map(|result| result.0),
         Some(2)
     );
-    assert_eq!(first.function_result::<ConfiguredValue, _>(function)?.0, 3);
+    assert_eq!(
+        first
+            .function_result::<ConfiguredValue, _>(module.analysis_read(), function)?
+            .0,
+        3
+    );
     let mut module = module.unverify();
     module.set_function_dso_local(function_id, true)?;
-    let function = module.view(function_id);
+    let layout = module.layout_token();
     assert!(
         second
             .function_manager()
-            .cached_result::<ConfiguredValue, _>(function)
+            .cached_result::<ConfiguredValue, _>(layout.analysis_read(), function_id)
             .is_none()
     );
-    assert_eq!(first.function_result::<ConfiguredValue, _>(function)?.0, 4);
+    assert_eq!(
+        first
+            .function_result::<ConfiguredValue, _>(layout.analysis_read(), function_id)?
+            .0,
+        4
+    );
     Ok(())
 }
 
@@ -364,7 +384,7 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     let mut independent = FunctionAnalysisManager::new();
     independent.register_pass(CountInstructions);
     let count = independent
-        .result::<CountInstructions, _>(FunctionView::from(module.view(function.as_function())))?
+        .result::<CountInstructions, _>(module.analysis_read(), function.as_function())?
         .0;
     let failure = run_function_pass_recover(
         Instrument {
@@ -376,17 +396,20 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
         &mut analyses,
     )
     .expect_err("the instrumentation rejects after emission");
-    let RecoveredModule::Modified(module) = failure.module else {
+    let RecoveredModule::Modified(mut module) = failure.module else {
         panic!("the driver must return the actual edited module");
     };
-    let function = FunctionView::from(module.as_view().view(function.as_function()));
+    let layout = module.layout_token();
+    let function = function.as_function();
     assert!(
         independent
-            .cached_result::<CountInstructions, _>(function)
+            .cached_result::<CountInstructions, _>(layout.analysis_read(), function)
             .is_none()
     );
     assert_eq!(
-        independent.result::<CountInstructions, _>(function)?.0,
+        independent
+            .result::<CountInstructions, _>(layout.analysis_read(), function)?
+            .0,
         count + 2
     );
     let printed = format!("{}", module.verify()?);
@@ -462,14 +485,15 @@ fn each_checked_write_expires_independent_results() -> IrResult<()> {
     let verified = module.verify()?;
     assert_eq!(module_cache.result::<CountInstructions>(&verified)?.0, 1);
     let mut module = verified.unverify();
+    let mut layout = module.layout_token();
     for (before, name) in [(1, "first"), (2, "second")] {
-        let view = FunctionView::from(module.as_view().view(function.as_function()));
         assert_eq!(
-            function_cache.result::<CountInstructions, _>(view)?.0,
+            function_cache
+                .result::<CountInstructions, _>(layout.analysis_read(), function.as_function())?
+                .0,
             before
         );
         {
-            let mut layout = module.layout_token();
             let view = layout.module().view(function.as_function());
             let anchor = view
                 .entry_block()
@@ -480,19 +504,23 @@ fn each_checked_write_expires_independent_results() -> IrResult<()> {
             let builder = IrBuilder::<_, _, _, Dyn>::new(&mut layout).position_before(anchor)?;
             builder.int_add(parameter, 1i32, name)?;
         }
-        let view = FunctionView::from(module.as_view().view(function.as_function()));
         assert!(
             function_cache
-                .cached_result::<CountInstructions, _>(view)
+                .cached_result::<CountInstructions, _>(
+                    layout.analysis_read(),
+                    function.as_function()
+                )
                 .is_none()
         );
         assert!(
             module_cache
-                .cached_result::<CountInstructions, _>(module.as_view())
+                .cached_result::<CountInstructions>(layout.analysis_read())
                 .is_none()
         );
         assert_eq!(
-            function_cache.result::<CountInstructions, _>(view)?.0,
+            function_cache
+                .result::<CountInstructions, _>(layout.analysis_read(), function.as_function())?
+                .0,
             before + 1
         );
     }
@@ -656,20 +684,87 @@ fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
         .as_dyn()
         .append_basic_block(ir, "entry");
     let (_, instruction) = IrBuilder::at_end(&mut layout, block)?.ret_void()?;
+    let target = instruction.to_erased().id();
     let kind = MetadataAttachmentKind::Custom("example".to_owned());
     let foreign_id = foreign.metadata_tuple([])?;
     let owned_id = ir.metadata_tuple([])?;
     assert!(matches!(
-        instruction.set_metadata(&foreign, kind.clone(), foreign_id),
+        foreign.set_instruction_metadata(target, kind.clone(), foreign_id),
         Err(IrError::ForeignValueId)
     ));
     assert!(matches!(
-        instruction.set_metadata(ir, kind.clone(), foreign_id),
+        layout.set_instruction_metadata(target, kind.clone(), foreign_id),
         Err(IrError::ForeignMetadataId)
     ));
     assert!(instruction.metadata().is_empty());
-    instruction.set_metadata(ir, kind, owned_id)?;
+    layout.set_instruction_metadata(target, kind, owned_id)?;
     assert!(!instruction.metadata().is_empty());
+    module.verify()?;
+    Ok(())
+}
+
+struct CountAttachments;
+struct AttachmentCount(usize);
+
+impl<'context> FunctionAnalysisResult<'context, DynBrand> for AttachmentCount {}
+
+impl<'context> FunctionAnalysis<'context, DynBrand> for CountAttachments {
+    type Result = AttachmentCount;
+
+    fn run<'read>(
+        &self,
+        function: FunctionView<'read, DynBrand>,
+        _: FunctionAnalysisQueries<'_, 'context, DynBrand>,
+    ) -> IrResult<AttachmentCount>
+    where
+        'context: 'read,
+    {
+        Ok(AttachmentCount(
+            function
+                .basic_blocks()
+                .flat_map(|block| block.instructions())
+                .map(|instruction| instruction.metadata().iter().len())
+                .sum(),
+        ))
+    }
+}
+
+/// llvmkit-specific live acquisition and historical snapshot boundary.
+/// The closest LLVM APIs are `AnalysisManager::getResult` in
+/// `llvm/include/llvm/IR/PassManager.h` and `Instruction::setMetadata` in
+/// `llvm/lib/IR/Metadata.cpp`.
+#[test]
+fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult<()> {
+    let mut module = Module::dynamic("attachment-revision");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let (_, instruction) = IrBuilder::at_end(&mut layout, entry)?.ret_void();
+    let instruction = instruction.to_erased().id();
+    let mut manager = FunctionAnalysisManager::new();
+    manager.register_pass(CountAttachments);
+    let snapshot = manager
+        .result::<CountAttachments, _>(layout.analysis_read(), function.as_function())?
+        .0;
+    let node = ir.metadata_reserve();
+    layout.set_instruction_metadata(
+        instruction,
+        MetadataAttachmentKind::Custom("review".to_owned()),
+        node,
+    )?;
+    assert_eq!(snapshot, 0);
+    assert!(
+        manager
+            .cached_result::<CountAttachments, _>(layout.analysis_read(), function.as_function())
+            .is_none()
+    );
+    assert_eq!(
+        manager
+            .result::<CountAttachments, _>(layout.analysis_read(), function.as_function())?
+            .0,
+        1
+    );
     module.verify()?;
     Ok(())
 }

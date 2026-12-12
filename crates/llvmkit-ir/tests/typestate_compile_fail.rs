@@ -70,6 +70,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/available_width_cannot_change.rs");
     t.compile_fail("tests/compile_fail/protected_position_refuses_erased_emission.rs");
     t.compile_fail("tests/compile_fail/protected_position_refuses_derived_fields.rs");
+    t.compile_fail("tests/compile_fail/instruction_metadata_requires_releasing_analysis.rs");
     t.compile_fail("tests/compile_fail/protected_position_views_are_read_only.rs");
     t.compile_fail("tests/compile_fail/protected_availability_requires_typed_value.rs");
     t.compile_fail("tests/compile_fail/memory_ssa_rejects_another_function_scope.rs");

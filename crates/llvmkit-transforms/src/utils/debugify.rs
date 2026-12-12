@@ -90,7 +90,7 @@ fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<
     for function in module.as_view().functions() {
         let function = module.view(function.id());
         if function.has_exact_definition() {
-            synthetic.function(function)?;
+            synthetic.function(editor, function)?;
         }
     }
 
@@ -124,7 +124,11 @@ struct InstructionLocation<'module, B: ModuleBrand> {
 }
 
 impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
-    fn function(&mut self, function: FunctionValue<'module, Dyn, B>) -> IrResult<()> {
+    fn function(
+        &mut self,
+        editor: &mut ModuleEditor<'module, B>,
+        function: FunctionValue<'module, Dyn, B>,
+    ) -> IrResult<()> {
         let module = self.module;
         let scope = module.metadata_reserve();
         let start = self.next_line;
@@ -142,7 +146,11 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
                         MetadataField::new("scope", Metadata(scope)),
                     ],
                 ))?;
-                instruction.set_metadata(module, MetadataAttachmentKind::Dbg, metadata)?;
+                editor.set_instruction_metadata(
+                    instruction.to_erased().id(),
+                    MetadataAttachmentKind::Dbg,
+                    metadata,
+                )?;
                 locations.push(InstructionLocation {
                     instruction,
                     line,

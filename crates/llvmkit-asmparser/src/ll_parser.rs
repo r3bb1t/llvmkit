@@ -325,7 +325,8 @@ pub struct Parser<'src, 'ctx, B: ModuleBrand> {
     /// fills and `validateEndOfModule` drains through `UpgradeTBAANode`.
     /// Global-object attachments are deliberately not recorded — upstream
     /// pushes only from the instruction routine.
-    insts_with_tbaa_tag: Vec<llvmkit_ir::InstructionView<'ctx, B>>,
+    insts_with_tbaa_tag: Vec<(llvmkit_ir::InstructionView<'ctx, B>, Span)>,
+    pending_instruction_attachments: Vec<PendingInstructionAttachment<B>>,
     /// `@name` referenced before it was defined, holding the placeholder
     /// minted at the first use. Mirrors `LLParser::ForwardRefVals`; ordered
     /// because `validateEndOfModule` reports `begin()`.
@@ -568,6 +569,24 @@ struct PendingNoCfi<'ctx, B: ModuleBrand> {
     placeholder: llvmkit_ir::ForwardRefValue<'ctx, B>,
     reference: NameOrId,
     loc: Span,
+}
+
+struct PendingInstructionAttachment<B: ModuleBrand> {
+    instruction: llvmkit_ir::ValueId<B>,
+    kind: MetadataAttachmentKind,
+    node: MetadataId<B>,
+    loc: Span,
+}
+
+impl<B: ModuleBrand> PendingInstructionAttachment<B> {
+    fn apply(self, layout: &mut LayoutToken<'_, B>) -> ParseResult<()> {
+        layout
+            .set_instruction_metadata(self.instruction, self.kind, self.node)
+            .map_err(|error| ParseError::Expected {
+                expected: format!("valid instruction metadata attachment: {error}").into(),
+                loc: self.loc,
+            })
+    }
 }
 
 struct DeferredBlockAddress<'ctx, B: ModuleBrand> {
@@ -1229,6 +1248,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             deferred_alias_targets: Vec::new(),
             deferred_intrinsic_attribute_checks: Vec::new(),
             insts_with_tbaa_tag: Vec::new(),
+            pending_instruction_attachments: Vec::new(),
             forward_ref_comdats: BTreeMap::new(),
             forward_ref_globals: BTreeMap::new(),
             forward_ref_global_ids: BTreeMap::new(),
@@ -1542,7 +1562,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // immediately before the TBAA loop. llvmkit's metadata arena has no
         // temporary-node forwarding to resolve — a forward `!N` is a reserved
         // slot that `metadata_set` fills in place — so there is no step here.
-        self.upgrade_tbaa_tags();
+        self.upgrade_tbaa_tags()?;
         llvmkit_ir::auto_upgrade::upgrade_module_flags(self.module);
         llvmkit_ir::auto_upgrade::upgrade_nvvm_annotations(self.module);
         llvmkit_ir::auto_upgrade::upgrade_section_attributes(self.module);
@@ -1568,20 +1588,26 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream asserts the attachment is still present (it dropped only
     /// under `-allow-incomplete-ir`); here a missing attachment is simply
     /// nothing to upgrade, since an attachment set cannot lose an entry.
-    fn upgrade_tbaa_tags(&mut self) {
-        for inst in core::mem::take(&mut self.insts_with_tbaa_tag) {
+    fn upgrade_tbaa_tags(&mut self) -> ParseResult<()> {
+        for (inst, loc) in core::mem::take(&mut self.insts_with_tbaa_tag) {
             let Some(tag) = inst.metadata().get(&MetadataAttachmentKind::Tbaa) else {
                 continue;
             };
             let upgraded = llvmkit_ir::auto_upgrade::upgrade_tbaa_node(self.module, tag);
             if upgraded != tag {
-                own_metadata(inst.set_metadata(
-                    self.module,
-                    MetadataAttachmentKind::Tbaa,
-                    upgraded,
-                ));
+                let Some(layout) = self.layout.as_mut() else {
+                    unreachable!("only a module parser can collect instruction TBAA attachments");
+                };
+                PendingInstructionAttachment {
+                    instruction: inst.to_erased().id(),
+                    kind: MetadataAttachmentKind::Tbaa,
+                    node: upgraded,
+                    loc,
+                }
+                .apply(layout)?;
             }
         }
+        Ok(())
     }
 
     /// Drain `ForwardRefDSOLocalEquivalentIDs`, then
@@ -6974,6 +7000,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
         while matches!(self.peek(), Token::Comma) {
             self.bump()?;
+            let loc = self.loc();
             let name = match self.peek() {
                 Token::MetadataVar(bytes) => std::str::from_utf8(bytes.as_ref())
                     .map_err(|_| self.expected("valid UTF-8 metadata attachment name"))?
@@ -6990,12 +7017,18 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let id = self.parse_metadata_attachment_operand()?;
             if let Some(inst) = bb.instructions().last() {
                 let kind = MetadataAttachmentKind::from_name(&name);
-                own_metadata(inst.set_metadata(self.module, kind.clone(), id));
                 // `if (MDK == LLVMContext::MD_tbaa)
                 //    InstsWithTBAATag.push_back(&Inst);`
                 if kind == MetadataAttachmentKind::Tbaa {
-                    self.insts_with_tbaa_tag.push(inst);
+                    self.insts_with_tbaa_tag.push((inst, loc));
                 }
+                self.pending_instruction_attachments
+                    .push(PendingInstructionAttachment {
+                        instruction: inst.to_erased().id(),
+                        kind,
+                        node: id,
+                        loc,
+                    });
             }
         }
         Ok(())
@@ -12281,8 +12314,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             ),
         };
         let parsed = self.parse_basic_block_instructions(state, Some(builder), bb_value);
+        // The builder held the layout loan while parsing operands. Apply the
+        // attachments already parsed even if a later token refused the block.
+        let attachments = core::mem::take(&mut self.pending_instruction_attachments)
+            .into_iter()
+            .try_for_each(|attachment| attachment.apply(&mut layout));
         self.layout = Some(layout);
         parsed?;
+        attachments?;
         // `ParserContext->addBlockLocation(BB, FileLocRange(BBStart,
         // Lex.getPrevTokEndLineColumnPos()))`.
         self.record_block_location(state, bb_value, header_loc.start)?;

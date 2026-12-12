@@ -8,8 +8,8 @@
 //! `FunctionValue::add_attribute` setter for forward-declared functions.
 
 use llvmkit_ir::{
-    AttrIndex, AttrKind, Attribute, Dyn, InstructionView, IrBuilder, IrError, Linkage,
-    MetadataAttachmentKind, NoFolder, Ptr, VerifierRule, module_new,
+    AttrIndex, AttrKind, Attribute, Dyn, IrBuilder, IrError, Linkage, MetadataAttachmentKind,
+    NoFolder, Ptr, VerifierRule, module_new,
 };
 
 fn assert_line(text: &str, expected: &str) {
@@ -257,9 +257,9 @@ fn range_metadata_on_load_verifies_and_prints() -> Result<(), IrError> {
     let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
     let hi = m.metadata_constant(i8_ty.const_int(0x20_u8))?;
     let range = m.metadata_tuple([lo, hi])?;
-    let inst = InstructionView::try_from(b.view(ld).as_erased())?;
-    inst.set_metadata(m, MetadataAttachmentKind::Range, range)?;
+    let instruction = b.view(ld).as_erased().id();
     b.ret(ld)?;
+    key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
     m.verify_borrowed()?;
     let text = format!("{m}");
@@ -286,9 +286,9 @@ fn range_metadata_rejects_odd_operand_count() -> Result<(), IrError> {
     let ld = b.int_load::<i8, _, _>(p, "v")?;
     let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
     let range = m.metadata_tuple([lo])?;
-    let inst = InstructionView::try_from(b.view(ld).as_erased())?;
-    inst.set_metadata(m, MetadataAttachmentKind::Range, range)?;
+    let instruction = b.view(ld).as_erased().id();
     b.ret(ld)?;
+    key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
     let err = m
         .verify_borrowed()
@@ -326,10 +326,13 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
         m.view(call_host).param(0)?.try_into()?;
     let call = b.view(b.call_dyn(callee, [p.as_erased()], "v")?);
-    call.as_view()
-        .set_metadata(m, MetadataAttachmentKind::Range, range)?;
     let ret = call.return_int_value();
     b.ret(ret)?;
+    key.set_instruction_metadata(
+        call.as_view().to_erased().id(),
+        MetadataAttachmentKind::Range,
+        range,
+    )?;
 
     let invoke_host_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
     let invoke_host = m.add_function_dyn("invoke_host", invoke_host_ty, Linkage::External)?;
@@ -355,9 +358,11 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
             unwind_label,
             "v",
         )?;
-    invoke
-        .as_view()
-        .set_metadata(m, MetadataAttachmentKind::Range, range)?;
+    key.set_instruction_metadata(
+        invoke.as_view().to_erased().id(),
+        MetadataAttachmentKind::Range,
+        range,
+    )?;
     let invoke_value: llvmkit_ir::IntValue<'_, i8, _> = invoke.to_erased().try_into()?;
     IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(normal)
@@ -385,9 +390,9 @@ fn range_metadata_rejects_non_load_call_invoke_user() -> Result<(), IrError> {
     let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
     let hi = m.metadata_constant(i8_ty.const_int(0x20_u8))?;
     let range = m.metadata_tuple([lo, hi])?;
-    let inst = InstructionView::try_from(b.view(add).as_erased())?;
-    inst.set_metadata(m, MetadataAttachmentKind::Range, range)?;
+    let instruction = b.view(add).as_erased().id();
     b.ret(add)?;
+    key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
     let err = m
         .verify_borrowed()

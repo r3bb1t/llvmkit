@@ -824,21 +824,43 @@ fn preserved_analyses_explicit_keys_intersect_and_abandon() {
 #[test]
 fn function_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let runs = Rc::new(Cell::new(0));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CountFunctionAnalysis { runs: runs.clone() });
 
-        assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_none());
-        assert_eq!(fam.result::<CountFunctionAnalysis, _>(f)?.instructions, 3);
-        assert_eq!(fam.result::<CountFunctionAnalysis, _>(f)?.instructions, 3);
+        assert!(
+            fam.cached_result::<CountFunctionAnalysis, _>(m.analysis_read(), f)
+                .is_none()
+        );
+        assert_eq!(
+            fam.result::<CountFunctionAnalysis, _>(m.analysis_read(), f)?
+                .instructions,
+            3
+        );
+        assert_eq!(
+            fam.result::<CountFunctionAnalysis, _>(m.analysis_read(), f)?
+                .instructions,
+            3
+        );
         assert_eq!(runs.get(), 1);
 
         fam.invalidate(f, &PreservedAnalyses::all())?;
-        assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_some());
+        assert!(
+            fam.cached_result::<CountFunctionAnalysis, _>(m.analysis_read(), f)
+                .is_some()
+        );
         fam.invalidate(f, &PreservedAnalyses::none())?;
-        assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_none());
-        assert_eq!(fam.result::<CountFunctionAnalysis, _>(f)?.instructions, 3);
+        assert!(
+            fam.cached_result::<CountFunctionAnalysis, _>(m.analysis_read(), f)
+                .is_none()
+        );
+        assert_eq!(
+            fam.result::<CountFunctionAnalysis, _>(m.analysis_read(), f)?
+                .instructions,
+            3
+        );
         assert_eq!(runs.get(), 2);
         Ok(())
     })
@@ -855,39 +877,40 @@ fn function_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
 #[test]
 fn invalidation_returns_early_when_the_whole_set_is_preserved() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(AlwaysStaleFunctionAnalysis);
-        fam.result::<AlwaysStaleFunctionAnalysis, _>(f)?;
+        fam.result::<AlwaysStaleFunctionAnalysis, _>(m.analysis_read(), f)?;
         let mut whole_function_set = PreservedAnalyses::none();
         whole_function_set.preserve_set::<AllAnalysesOnFunction>();
         fam.invalidate(f, &PreservedAnalyses::all())?;
         fam.invalidate(f, &whole_function_set)?;
         assert!(
-            fam.cached_result::<AlwaysStaleFunctionAnalysis, _>(f)
+            fam.cached_result::<AlwaysStaleFunctionAnalysis, _>(m.analysis_read(), f)
                 .is_some()
         );
         fam.invalidate(f, &PreservedAnalyses::none())?;
         assert!(
-            fam.cached_result::<AlwaysStaleFunctionAnalysis, _>(f)
+            fam.cached_result::<AlwaysStaleFunctionAnalysis, _>(m.analysis_read(), f)
                 .is_none()
         );
 
         let mut mam = ModuleAnalysisManager::new();
         mam.register_pass(AlwaysStaleModuleAnalysis);
-        let verified = m.verify()?;
+        let verified = m;
         mam.result::<AlwaysStaleModuleAnalysis>(&verified)?;
         let mut whole_module_set = PreservedAnalyses::none();
         whole_module_set.preserve_set::<AllAnalysesOnModule>();
         mam.invalidate(verified.as_view(), &PreservedAnalyses::all())?;
         mam.invalidate(verified.as_view(), &whole_module_set)?;
         assert!(
-            mam.cached_result::<AlwaysStaleModuleAnalysis, _>(verified.as_view())
+            mam.cached_result::<AlwaysStaleModuleAnalysis>(verified.analysis_read())
                 .is_some()
         );
         mam.invalidate(verified.as_view(), &PreservedAnalyses::none())?;
         assert!(
-            mam.cached_result::<AlwaysStaleModuleAnalysis, _>(verified.as_view())
+            mam.cached_result::<AlwaysStaleModuleAnalysis>(verified.analysis_read())
                 .is_none()
         );
         Ok(())
@@ -907,10 +930,11 @@ fn invalidation_returns_early_when_the_whole_set_is_preserved() -> Result<(), Ir
 #[test]
 fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DefaultHookFunctionAnalysis);
-        fam.result::<DefaultHookFunctionAnalysis, _>(f)?;
+        fam.result::<DefaultHookFunctionAnalysis, _>(m.analysis_read(), f)?;
         let mut by_name = PreservedAnalyses::none();
         by_name.preserve::<DefaultHookFunctionAnalysis>();
         fam.invalidate(f, &by_name)?;
@@ -919,7 +943,7 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
         by_set.abandon::<CountFunctionAnalysis>();
         fam.invalidate(f, &by_set)?;
         assert!(
-            fam.cached_result::<DefaultHookFunctionAnalysis, _>(f)
+            fam.cached_result::<DefaultHookFunctionAnalysis, _>(m.analysis_read(), f)
                 .is_some()
         );
         // Abandoning the analysis itself overrides the preserved set.
@@ -928,19 +952,19 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
         abandoned.abandon::<DefaultHookFunctionAnalysis>();
         fam.invalidate(f, &abandoned)?;
         assert!(
-            fam.cached_result::<DefaultHookFunctionAnalysis, _>(f)
+            fam.cached_result::<DefaultHookFunctionAnalysis, _>(m.analysis_read(), f)
                 .is_none()
         );
-        fam.result::<DefaultHookFunctionAnalysis, _>(f)?;
+        fam.result::<DefaultHookFunctionAnalysis, _>(m.analysis_read(), f)?;
         let mut other = PreservedAnalyses::none();
         other.preserve::<CountFunctionAnalysis>();
         fam.invalidate(f, &other)?;
         assert!(
-            fam.cached_result::<DefaultHookFunctionAnalysis, _>(f)
+            fam.cached_result::<DefaultHookFunctionAnalysis, _>(m.analysis_read(), f)
                 .is_none()
         );
 
-        let verified = m.verify()?;
+        let verified = m;
         let mut mam = ModuleAnalysisManager::new();
         mam.register_pass(DefaultHookModuleAnalysis);
         mam.result::<DefaultHookModuleAnalysis>(&verified)?;
@@ -952,7 +976,7 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
         by_set.abandon::<CountModuleAnalysis>();
         mam.invalidate(verified.as_view(), &by_set)?;
         assert!(
-            mam.cached_result::<DefaultHookModuleAnalysis, _>(verified.as_view())
+            mam.cached_result::<DefaultHookModuleAnalysis>(verified.analysis_read())
                 .is_some()
         );
         let mut abandoned = PreservedAnalyses::none();
@@ -960,7 +984,7 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
         abandoned.abandon::<DefaultHookModuleAnalysis>();
         mam.invalidate(verified.as_view(), &abandoned)?;
         assert!(
-            mam.cached_result::<DefaultHookModuleAnalysis, _>(verified.as_view())
+            mam.cached_result::<DefaultHookModuleAnalysis>(verified.analysis_read())
                 .is_none()
         );
         mam.result::<DefaultHookModuleAnalysis>(&verified)?;
@@ -968,7 +992,7 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
         other.preserve::<CountModuleAnalysis>();
         mam.invalidate(verified.as_view(), &other)?;
         assert!(
-            mam.cached_result::<DefaultHookModuleAnalysis, _>(verified.as_view())
+            mam.cached_result::<DefaultHookModuleAnalysis>(verified.analysis_read())
                 .is_none()
         );
         Ok(())
@@ -987,27 +1011,29 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
 #[test]
 fn a_dependency_is_asked_through_its_own_hook() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DominatorTreeAnalysis);
         fam.register_pass(DependsOn::<DominatorTreeAnalysis>::new());
-        fam.result::<DominatorTreeAnalysis, _>(f)?;
-        fam.result::<DependsOn<DominatorTreeAnalysis>, _>(f)?;
+        fam.result::<DominatorTreeAnalysis, _>(m.analysis_read(), f)?;
+        fam.result::<DependsOn<DominatorTreeAnalysis>, _>(m.analysis_read(), f)?;
         let mut cfg_only = PreservedAnalyses::none();
         cfg_only.preserve_set::<CfgAnalyses>();
         fam.invalidate(f, &cfg_only)?;
         assert!(
-            fam.cached_result::<DominatorTreeAnalysis, _>(f).is_some(),
+            fam.cached_result::<DominatorTreeAnalysis, _>(m.analysis_read(), f)
+                .is_some(),
             "the tree's hook keeps it under CfgAnalyses"
         );
         assert!(
-            fam.cached_result::<DependsOn<DominatorTreeAnalysis>, _>(f)
+            fam.cached_result::<DependsOn<DominatorTreeAnalysis>, _>(m.analysis_read(), f)
                 .is_some(),
             "a result depending on a kept tree is kept"
         );
         fam.invalidate(f, &PreservedAnalyses::none())?;
         assert!(
-            fam.cached_result::<DependsOn<DominatorTreeAnalysis>, _>(f)
+            fam.cached_result::<DependsOn<DominatorTreeAnalysis>, _>(m.analysis_read(), f)
                 .is_none()
         );
         Ok(())
@@ -1024,6 +1050,7 @@ fn a_dependency_is_asked_through_its_own_hook() -> Result<(), IrError> {
 #[test]
 fn each_hook_is_asked_once_per_invalidation() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let hooks = Rc::new(Cell::new(0));
         let mut fam = FunctionAnalysisManager::new();
@@ -1031,13 +1058,16 @@ fn each_hook_is_asked_once_per_invalidation() -> Result<(), IrError> {
             hooks: Rc::clone(&hooks),
         });
         fam.register_pass(DependsOn::<CountedHookAnalysis>::new());
-        fam.result::<CountedHookAnalysis, _>(f)?;
-        fam.result::<DependsOn<CountedHookAnalysis>, _>(f)?;
+        fam.result::<CountedHookAnalysis, _>(m.analysis_read(), f)?;
+        fam.result::<DependsOn<CountedHookAnalysis>, _>(m.analysis_read(), f)?;
         fam.invalidate(f, &PreservedAnalyses::none())?;
         assert_eq!(hooks.get(), 1);
-        assert!(fam.cached_result::<CountedHookAnalysis, _>(f).is_none());
         assert!(
-            fam.cached_result::<DependsOn<CountedHookAnalysis>, _>(f)
+            fam.cached_result::<CountedHookAnalysis, _>(m.analysis_read(), f)
+                .is_none()
+        );
+        assert!(
+            fam.cached_result::<DependsOn<CountedHookAnalysis>, _>(m.analysis_read(), f)
                 .is_none()
         );
         Ok(())
@@ -1054,12 +1084,13 @@ fn each_hook_is_asked_once_per_invalidation() -> Result<(), IrError> {
 #[test]
 fn hooks_that_ask_for_each_other_are_a_cycle() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CycleA);
         fam.register_pass(CycleB);
-        fam.result::<CycleA, _>(f)?;
-        fam.result::<CycleB, _>(f)?;
+        fam.result::<CycleA, _>(m.analysis_read(), f)?;
+        fam.result::<CycleB, _>(m.analysis_read(), f)?;
         match fam.invalidate(f, &PreservedAnalyses::none()) {
             Err(IrError::AnalysisInvalidationCycle { name }) => {
                 assert!(
@@ -1084,7 +1115,7 @@ fn module_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
         mam.register_pass(CountModuleAnalysis { runs: runs.clone() });
 
         assert!(
-            mam.cached_result::<CountModuleAnalysis, _>(m.as_view())
+            mam.cached_result::<CountModuleAnalysis>(m.analysis_read())
                 .is_none()
         );
         assert_eq!(mam.result::<CountModuleAnalysis>(&m)?.functions, 3);
@@ -1093,12 +1124,12 @@ fn module_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
 
         mam.invalidate(m.as_view(), &PreservedAnalyses::all())?;
         assert!(
-            mam.cached_result::<CountModuleAnalysis, _>(m.as_view())
+            mam.cached_result::<CountModuleAnalysis>(m.analysis_read())
                 .is_some()
         );
         mam.invalidate(m.as_view(), &PreservedAnalyses::none())?;
         assert!(
-            mam.cached_result::<CountModuleAnalysis, _>(m.as_view())
+            mam.cached_result::<CountModuleAnalysis>(m.analysis_read())
                 .is_none()
         );
         assert_eq!(mam.result::<CountModuleAnalysis>(&m)?.functions, 3);
@@ -1112,10 +1143,11 @@ fn module_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
 #[test]
 fn invalidator_reports_missing_cached_dependency() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DependsOnMissingFunctionAnalysis);
-        let _ = fam.result::<DependsOnMissingFunctionAnalysis, _>(f)?;
+        let _ = fam.result::<DependsOnMissingFunctionAnalysis, _>(m.analysis_read(), f)?;
 
         let error = fam
             .invalidate(f, &PreservedAnalyses::none())
@@ -1136,22 +1168,32 @@ fn invalidator_reports_missing_cached_dependency() -> Result<(), IrError> {
 #[test]
 fn module_level_invalidation_honors_fam_proxy_and_function_set() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let runs = Rc::new(Cell::new(0));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CountFunctionAnalysis { runs: runs.clone() });
-        let _ = fam.result::<CountFunctionAnalysis, _>(f)?;
-        assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_some());
+        let _ = fam.result::<CountFunctionAnalysis, _>(m.analysis_read(), f)?;
+        assert!(
+            fam.cached_result::<CountFunctionAnalysis, _>(m.analysis_read(), f)
+                .is_some()
+        );
 
         fam.invalidate_module(f.module(), &PreservedAnalyses::none())?;
-        assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_none());
+        assert!(
+            fam.cached_result::<CountFunctionAnalysis, _>(m.analysis_read(), f)
+                .is_none()
+        );
 
-        let _ = fam.result::<CountFunctionAnalysis, _>(f)?;
+        let _ = fam.result::<CountFunctionAnalysis, _>(m.analysis_read(), f)?;
         let mut pa = PreservedAnalyses::none();
         pa.preserve::<FunctionAnalysisManagerModuleProxy>();
         pa.preserve_set::<AllAnalysesOnFunction>();
         fam.invalidate_module(f.module(), &pa)?;
-        assert!(fam.cached_result::<CountFunctionAnalysis, _>(f).is_some());
+        assert!(
+            fam.cached_result::<CountFunctionAnalysis, _>(m.analysis_read(), f)
+                .is_some()
+        );
         assert_eq!(runs.get(), 2);
         Ok(())
     })
@@ -1162,20 +1204,27 @@ fn module_level_invalidation_honors_fam_proxy_and_function_set() -> Result<(), I
 #[test]
 fn dominator_tree_analysis_caches_and_cfg_preserves() -> Result<(), IrError> {
     with_sample_module(|m| {
+        let m = m.verify()?;
         let f = m.view(m.function_dyn("f").expect("sample has f"));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DominatorTreeAnalysis);
 
-        let dt = fam.result::<DominatorTreeAnalysis, _>(f)?;
+        let dt = fam.result::<DominatorTreeAnalysis, _>(m.analysis_read(), f)?;
         assert!(dt.is_reachable_from_entry(f.entry_block().expect("body")));
 
         let mut pa = PreservedAnalyses::none();
         pa.preserve_set::<CfgAnalyses>();
         fam.invalidate(f, &pa)?;
-        assert!(fam.cached_result::<DominatorTreeAnalysis, _>(f).is_some());
+        assert!(
+            fam.cached_result::<DominatorTreeAnalysis, _>(m.analysis_read(), f)
+                .is_some()
+        );
 
         fam.invalidate(f, &PreservedAnalyses::none())?;
-        assert!(fam.cached_result::<DominatorTreeAnalysis, _>(f).is_none());
+        assert!(
+            fam.cached_result::<DominatorTreeAnalysis, _>(m.analysis_read(), f)
+                .is_none()
+        );
         Ok(())
     })
 }

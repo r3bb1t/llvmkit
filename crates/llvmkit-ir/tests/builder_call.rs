@@ -798,7 +798,9 @@ fn call_erased_refuses_fast_math_flags_on_a_call_that_is_not_floating_point() ->
 /// newest first.
 #[test]
 fn alter_call_bundles() -> Result<(), IrError> {
-    let m = module_new!("C")?;
+    let mut module = module_new!("C")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let int32_ty = m.i32_type();
     let fn_ty = m.function_type(int32_ty.as_type(), [int32_ty.as_type()])?;
     let callee = m.ptr_type_in::<0>().const_null();
@@ -808,33 +810,34 @@ fn alter_call_bundles() -> Result<(), IrError> {
         [int32_ty.as_type().undef()],
     );
     let (call_instruction, call) = CallInst::<Dyn, _>::create_detached(
-        &m,
+        m,
         fn_ty,
         callee.as_erased(),
         args,
         CallSiteConfig::new("result").operand_bundles([old_bundle]),
     )?;
-    call.set_tail_call_kind(&m, TailCallKind::NoTail);
+    call.set_tail_call_kind(m, TailCallKind::NoTail);
     let mut ab = AttributeStorage::new();
     ab.add(
         AttrIndex::Function,
         Attribute::<DynBrand>::enum_attr(AttrKind::Cold).expect("cold is an enum attribute"),
     );
     call.set_attributes(
-        &m,
+        m,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), ab),
     );
-    call.as_view().set_metadata(
-        &m,
+    let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    key.set_instruction_metadata(
+        call.as_view().to_erased().id(),
         MetadataAttachmentKind::Dbg,
-        m.metadata_tuple(Vec::<MetadataId<_>>::new())?,
+        dbg,
     )?;
 
     let new_bundle = OperandBundleDef::new(
         OperandBundleTag::Custom("after".to_owned()),
         [int32_ty.const_int(7_i32)],
     );
-    let (clone_instruction, clone) = call.with_operand_bundles(&m, [new_bundle])?;
+    let (clone_instruction, clone) = call.with_operand_bundles(m, [new_bundle])?;
     assert_eq!(call.args().len(), clone.args().len());
     assert_eq!(call.args().next(), clone.args().next());
     assert_eq!(call.calling_conv(), clone.calling_conv());
@@ -851,8 +854,8 @@ fn alter_call_bundles() -> Result<(), IrError> {
             .is_some()
     );
 
-    clone_instruction.drop_detached(&m);
-    call_instruction.drop_detached(&m);
+    clone_instruction.drop_detached(m);
+    call_instruction.drop_detached(m);
     Ok(())
 }
 
@@ -870,19 +873,21 @@ fn alter_call_bundles() -> Result<(), IrError> {
 /// stays in its module's arena, as a dropped detached instruction does.
 #[test]
 fn alter_invoke_bundles() -> Result<(), IrError> {
-    let m = module_new!("C")?;
+    let mut module = module_new!("C")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let int32_ty = m.i32_type();
     let fn_ty = m.function_type(int32_ty.as_type(), [int32_ty.as_type()])?;
     let callee = m.ptr_type_in::<0>().const_null();
     let args = [int32_ty.const_int(42_i32)];
-    let normal_dest = BasicBlock::create_orphan(&m, "");
-    let unwind_dest = BasicBlock::create_orphan(&m, "");
+    let normal_dest = BasicBlock::create_orphan(m, "");
+    let unwind_dest = BasicBlock::create_orphan(m, "");
     let old_bundle = OperandBundleDef::new(
         OperandBundleTag::Custom("before".to_owned()),
         [int32_ty.as_type().undef()],
     );
     let (invoke_instruction, invoke) = InvokeInst::<Dyn, _>::create_detached(
-        &m,
+        m,
         fn_ty,
         callee.as_erased(),
         &normal_dest,
@@ -896,20 +901,21 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
         Attribute::<DynBrand>::enum_attr(AttrKind::Cold).expect("cold is an enum attribute"),
     );
     invoke.set_attributes(
-        &m,
+        m,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), ab),
     );
-    invoke.as_view().set_metadata(
-        &m,
+    let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    key.set_instruction_metadata(
+        invoke.as_view().to_erased().id(),
         MetadataAttachmentKind::Dbg,
-        m.metadata_tuple(Vec::<MetadataId<_>>::new())?,
+        dbg,
     )?;
 
     let new_bundle = OperandBundleDef::new(
         OperandBundleTag::Custom("after".to_owned()),
         [int32_ty.const_int(7_i32)],
     );
-    let (clone_instruction, clone) = invoke.with_operand_bundles(&m, [new_bundle])?;
+    let (clone_instruction, clone) = invoke.with_operand_bundles(m, [new_bundle])?;
     assert_eq!(invoke.normal_destination(), clone.normal_destination());
     assert_eq!(invoke.unwind_destination(), clone.unwind_destination());
     assert_eq!(invoke.args().len(), clone.args().len());
@@ -930,8 +936,8 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
             .is_some()
     );
 
-    clone_instruction.drop_detached(&m);
-    invoke_instruction.drop_detached(&m);
+    clone_instruction.drop_detached(m);
+    invoke_instruction.drop_detached(m);
     Ok(())
 }
 
@@ -1086,9 +1092,12 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
             .name("c")
             .build()?,
     );
-    call.as_view()
-        .set_metadata(m, MetadataAttachmentKind::Dbg, dbg)?;
     b.br(&invoking)?;
+    key.set_instruction_metadata(
+        call.as_view().to_erased().id(),
+        MetadataAttachmentKind::Dbg,
+        dbg,
+    )?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(invoking);
     let (_, invoke) = b.invoke_dyn_with_config::<Dyn, _, _, _, _, _>(
         m.view(h),
@@ -1099,15 +1108,19 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
             .calling_conv(CallingConv::FAST)
             .operand_bundles([deopt(1)]),
     )?;
-    invoke
-        .as_view()
-        .set_metadata(m, MetadataAttachmentKind::Dbg, dbg)?;
+    key.set_instruction_metadata(
+        invoke.as_view().to_erased().id(),
+        MetadataAttachmentKind::Dbg,
+        dbg,
+    )?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(jumping);
     let (_, call_br) =
         b.callbr::<Dyn, _, _, _, _, _, _, _>(m.view(h), [x], &normal, [&indirect], "cb")?;
-    call_br
-        .as_view()
-        .set_metadata(m, MetadataAttachmentKind::Dbg, dbg)?;
+    key.set_instruction_metadata(
+        call_br.as_view().to_erased().id(),
+        MetadataAttachmentKind::Dbg,
+        dbg,
+    )?;
     assert!(!call.has_fn_attr(AttrKind::Cold));
     assert!(!invoke.has_fn_attr(AttrKind::Cold));
     assert!(!call_br.has_fn_attr(AttrKind::Cold));

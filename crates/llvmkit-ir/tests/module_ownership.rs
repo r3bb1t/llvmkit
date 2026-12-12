@@ -514,7 +514,7 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     let inst = InstructionView::try_from(b.view(sum).as_erased())?;
 
     assert!(matches!(
-        inst.set_metadata(b, MetadataAttachmentKind::Prof, a_node),
+        b_key.set_instruction_metadata(inst.to_erased().id(), MetadataAttachmentKind::Prof, a_node),
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(

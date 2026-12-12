@@ -94,7 +94,7 @@ fn replacement_expires_dependents_in_the_configured_bundle() -> IrResult<()> {
     let function = module.view(function);
     let function_setting = |bundle: &mut Analyses<'_, DynBrand>| {
         bundle
-            .function_result::<Dependent, _>(function)
+            .function_result::<Dependent, _>(module.analysis_read(), function)
             .map(|result| result.0)
     };
     let module_setting = |bundle: &mut Analyses<'_, DynBrand>| {
@@ -129,27 +129,36 @@ fn replacement_expires_dependents_in_the_configured_bundle() -> IrResult<()> {
 
     first.register_function_analysis(Setting(3));
     let modules = first.module_manager();
-    assert_eq!(modules.cached_result::<Dependent, _>(&module), None);
+    assert_eq!(
+        modules.cached_result::<Dependent>(module.analysis_read()),
+        None
+    );
     assert_eq!(function_setting(&mut first)?, 3);
     assert_eq!(module_setting(&mut first)?, 1);
     first.register_module_analysis(Setting(4));
     let functions = first.function_manager();
-    assert_eq!(functions.cached_result::<Dependent, _>(function), None);
+    assert_eq!(
+        functions.cached_result::<Dependent, _>(module.analysis_read(), function),
+        None
+    );
     assert_eq!(module_setting(&mut first)?, 4);
     assert_eq!(queries.get(), 5);
     first.register_cfg_analysis(DominatorTreeAnalysis);
     let modules = first.module_manager();
-    assert_eq!(modules.cached_result::<Dependent, _>(&module), None);
+    assert_eq!(
+        modules.cached_result::<Dependent>(module.analysis_read()),
+        None
+    );
     assert_eq!(
         second
             .function_manager()
-            .cached_result::<Dependent, _>(function),
+            .cached_result::<Dependent, _>(module.analysis_read(), function),
         Some(&Setting(2))
     );
     assert_eq!(
         second
             .module_manager()
-            .cached_result::<Dependent, _>(&module),
+            .cached_result::<Dependent>(module.analysis_read()),
         Some(&Setting(2))
     );
     Ok(())
@@ -211,7 +220,7 @@ fn recursive_dependency_does_not_publish_a_result() -> IrResult<()> {
     bundle.register_function_analysis(RequestSelfOnce(Cell::new(true)));
     bundle.register_module_analysis(RequestSelfOnce(Cell::new(true)));
     assert!(matches!(
-        bundle.function_result::<RequestSelfOnce, _>(function),
+        bundle.function_result::<RequestSelfOnce, _>(module.analysis_read(), function),
         Err(IrError::AnalysisDependencyCycle { .. })
     ));
     assert!(matches!(
@@ -221,11 +230,19 @@ fn recursive_dependency_does_not_publish_a_result() -> IrResult<()> {
     let functions = bundle.function_manager();
     let modules = bundle.module_manager();
     assert_eq!(
-        functions.cached_result::<RequestSelfOnce, _>(function),
+        functions.cached_result::<RequestSelfOnce, _>(module.analysis_read(), function),
         None
     );
-    assert_eq!(modules.cached_result::<RequestSelfOnce, _>(&module), None);
-    assert_eq!(bundle.function_result::<RequestSelfOnce, _>(function)?.0, 1);
+    assert_eq!(
+        modules.cached_result::<RequestSelfOnce>(module.analysis_read()),
+        None
+    );
+    assert_eq!(
+        bundle
+            .function_result::<RequestSelfOnce, _>(module.analysis_read(), function)?
+            .0,
+        1
+    );
     assert_eq!(bundle.module_result::<RequestSelfOnce>(&module)?.0, 2);
     Ok(())
 }

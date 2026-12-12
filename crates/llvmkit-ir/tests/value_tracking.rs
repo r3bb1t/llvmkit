@@ -293,12 +293,12 @@ fn load_range_metadata_matches_known_bits_fixture() -> Result<(), IrError> {
     let lo0 = m.metadata_constant(i8_ty.const_int(-50_i8))?;
     let hi0 = m.metadata_constant(i8_ty.const_int(0_i8))?;
     let range0 = m.metadata_tuple([lo0, hi0])?;
-    let val0_inst = InstructionView::try_from(b0.view(val0).as_erased())?;
-    val0_inst.set_metadata(m, MetadataAttachmentKind::Range, range0)?;
+    let val0_id = b0.view(val0).as_erased().id();
     let mask128 = i8_ty.const_ap_int(&ApInt::from_words(8, &[128]))?;
     let and0 = b0.int_and::<i8, _, _, _>(val0, mask128, "and")?;
     let cmp0 = b0.icmp_eq::<i8, _, _, _>(and0, mask128, "is.eq")?;
     b0.ret(cmp0)?;
+    key.set_instruction_metadata(val0_id, MetadataAttachmentKind::Range, range0)?;
 
     let f1 = m.add_function_dyn("test1", fn_ty, Linkage::External)?;
     let entry1 = m.view(f1).append_basic_block(m, "entry");
@@ -308,12 +308,12 @@ fn load_range_metadata_matches_known_bits_fixture() -> Result<(), IrError> {
     let lo1 = m.metadata_constant(i8_ty.const_int(64_i8))?;
     let hi1 = m.metadata_constant(i8_ty.const_ap_int(&ApInt::from_words(8, &[128]))?)?;
     let range1 = m.metadata_tuple([lo1, hi1])?;
-    let val1_inst = InstructionView::try_from(b1.view(val1).as_erased())?;
-    val1_inst.set_metadata(m, MetadataAttachmentKind::Range, range1)?;
+    let val1_id = b1.view(val1).as_erased().id();
     let mask64 = i8_ty.const_int(64_i8);
     let and1 = b1.int_and::<i8, _, _, _>(val1, mask64, "and")?;
     let cmp1 = b1.icmp_eq::<i8, _, _, _>(and1, mask64, "is.eq")?;
     b1.ret(cmp1)?;
+    key.set_instruction_metadata(val1_id, MetadataAttachmentKind::Range, range1)?;
 
     let f2 = m.add_function_dyn("test2", fn_ty, Linkage::External)?;
     let entry2 = m.view(f2).append_basic_block(m, "entry");
@@ -323,11 +323,11 @@ fn load_range_metadata_matches_known_bits_fixture() -> Result<(), IrError> {
     let lo2 = m.metadata_constant(i8_ty.const_int(64_i8))?;
     let hi2 = m.metadata_constant(i8_ty.const_ap_int(&ApInt::from_words(8, &[129]))?)?;
     let range2 = m.metadata_tuple([lo2, hi2])?;
-    let val2_inst = InstructionView::try_from(b2.view(val2).as_erased())?;
-    val2_inst.set_metadata(m, MetadataAttachmentKind::Range, range2)?;
+    let val2_id = b2.view(val2).as_erased().id();
     let and2 = b2.int_and::<i8, _, _, _>(val2, mask64, "and")?;
     let cmp2 = b2.icmp_eq::<i8, _, _, _>(and2, mask64, "is.eq")?;
     b2.ret(cmp2)?;
+    key.set_instruction_metadata(val2_id, MetadataAttachmentKind::Range, range2)?;
 
     m.verify_borrowed()?;
     let dl = m.data_layout();
@@ -685,20 +685,16 @@ fn function_analysis_caches_known_bits_queries() -> Result<(), IrError> {
         i8_ty.const_int(0b1010_1010_u8),
         "known",
     )?;
+    let value = b.view(value).as_erased();
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(KnownBitsAnalysis);
 
-    let result = fam.result::<KnownBitsAnalysis, _>(m.view(f))?;
-    assert_eq!(
-        result
-            .compute_known_bits(b.view(value).as_erased())?
-            .to_string(),
-        "10100000"
-    );
-    assert!(result.is_known_non_zero(b.view(value).as_erased())?);
+    let result = fam.result::<KnownBitsAnalysis, _>(key.analysis_read(), f)?;
+    assert_eq!(result.compute_known_bits(value)?.to_string(), "10100000");
+    assert!(result.is_known_non_zero(value)?);
     assert!(
-        fam.cached_result::<KnownBitsAnalysis, _>(m.view(f))
+        fam.cached_result::<KnownBitsAnalysis, _>(key.analysis_read(), f)
             .is_some()
     );
     Ok(())
@@ -728,9 +724,9 @@ fn known_bits_analysis_invalidates_with_dominator_tree_dependency() -> Result<()
     fam.register_pass(DominatorTreeAnalysis);
     fam.register_pass(KnownBitsAnalysis);
 
-    let _ = fam.result::<DominatorTreeAnalysis, _>(m.view(f))?;
+    let _ = fam.result::<DominatorTreeAnalysis, _>(key.analysis_read(), f)?;
     {
-        let result = fam.result::<KnownBitsAnalysis, _>(m.view(f))?;
+        let result = fam.result::<KnownBitsAnalysis, _>(key.analysis_read(), f)?;
         let query: ValueTrackingQuery<'_, '_, DynBrand> = result.query();
         assert!(query.dominator_tree().is_some());
     }
@@ -740,7 +736,7 @@ fn known_bits_analysis_invalidates_with_dominator_tree_dependency() -> Result<()
     preserves_known_bits_and_cfg.preserve_set::<CfgAnalyses>();
     fam.invalidate(m.view(f), &preserves_known_bits_and_cfg)?;
     assert!(
-        fam.cached_result::<KnownBitsAnalysis, _>(m.view(f))
+        fam.cached_result::<KnownBitsAnalysis, _>(key.analysis_read(), f)
             .is_some()
     );
 
@@ -748,7 +744,7 @@ fn known_bits_analysis_invalidates_with_dominator_tree_dependency() -> Result<()
     preserves_known_bits_only.preserve::<KnownBitsAnalysis>();
     fam.invalidate(m.view(f), &preserves_known_bits_only)?;
     assert!(
-        fam.cached_result::<KnownBitsAnalysis, _>(m.view(f))
+        fam.cached_result::<KnownBitsAnalysis, _>(key.analysis_read(), f)
             .is_none()
     );
     Ok(())

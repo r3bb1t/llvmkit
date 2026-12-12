@@ -1,0 +1,22 @@
+error[E0502]: cannot borrow `*layout` as mutable because it is also borrowed as immutable
+  --> tests/compile_fail/instruction_metadata_requires_releasing_analysis.rs:16:5
+   |
+15 |     let result = manager.result::<DominatorTreeAnalysis, _>(layout.analysis_read(), function).unwrap();
+   |                                                             ------ immutable borrow occurs here
+16 |     layout.set_instruction_metadata(instruction, MetadataAttachmentKind::Dbg, node).unwrap();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+17 |     std::hint::black_box(result);
+   |                          ------ immutable borrow later used here
+
+error[E0505]: cannot move out of `module` because it is borrowed
+  --> tests/compile_fail/instruction_metadata_requires_releasing_analysis.rs:27:5
+   |
+21 |     module: Module<DynBrand, Verified>,
+   |     ------ binding `module` declared here
+...
+26 |     let result = manager.result::<CallGraphAnalysis>(&module).unwrap();
+   |                                                      ------- borrow of `module` occurs here
+27 |     module.unverify().set_instruction_metadata(instruction, MetadataAttachmentKind::Dbg, node).unwrap();
+   |     ^^^^^^ move out of `module` occurs here
+28 |     std::hint::black_box(result);
+   |                          ------ borrow later used here

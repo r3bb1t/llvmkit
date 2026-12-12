@@ -35,7 +35,7 @@ fn demanded_bits_basic_trunc_zext_chain() -> Result<(), IrError> {
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert_eq!(
         bits(demanded.demanded_bits(m.view(add).as_erased())?),
@@ -104,7 +104,7 @@ fn demanded_bits_add_and_or_carry_propagation() -> Result<(), IrError> {
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert_eq!(
         bits(demanded.demanded_bits(m.view(and_a).as_erased())?),
@@ -376,19 +376,19 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
 
-    let rev_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(rev_host))?;
+    let rev_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), rev_host)?;
     assert_eq!(
         bits(rev_demanded.operand_demanded_bits(rev.as_erased(), 1)?),
         "11110000"
     );
 
-    let swap_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(swap_host))?;
+    let swap_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), swap_host)?;
     assert_eq!(
         bits(swap_demanded.operand_demanded_bits(swap.as_erased(), 1)?),
         "1111111100000000"
     );
 
-    let fshl_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(fshl_host))?;
+    let fshl_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), fshl_host)?;
     assert_eq!(
         bits(fshl_demanded.operand_demanded_bits(fshl.as_erased(), 1)?),
         "00000000"
@@ -402,7 +402,7 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         "00000111"
     );
 
-    let fshr_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(fshr_host))?;
+    let fshr_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), fshr_host)?;
     assert_eq!(
         bits(fshr_demanded.operand_demanded_bits(fshr.as_erased(), 1)?),
         "00000000"
@@ -416,7 +416,8 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         "00000111"
     );
 
-    let fshr_zero_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(fshr_zero_host))?;
+    let fshr_zero_demanded =
+        fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), fshr_zero_host)?;
     assert_eq!(
         bits(fshr_zero_demanded.operand_demanded_bits(fshr_zero.as_erased(), 1)?),
         "00001111"
@@ -430,7 +431,8 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         "00000111"
     );
 
-    let wide_fshl_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(wide_fshl_host))?;
+    let wide_fshl_demanded =
+        fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), wide_fshl_host)?;
     assert_eq!(
         wide_fshl_demanded.operand_demanded_bits(wide_fshl.as_erased(), 1)?,
         ApInt::from_words(128, &[0x7f])
@@ -444,7 +446,7 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         ApInt::from_words(128, &[127])
     );
 
-    let umax_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(umax_host))?;
+    let umax_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), umax_host)?;
     assert_eq!(
         bits(umax_demanded.operand_demanded_bits(umax.as_erased(), 1)?),
         "11110000"
@@ -454,7 +456,7 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         "11110000"
     );
 
-    let umin_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(umin_host))?;
+    let umin_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), umin_host)?;
     assert_eq!(
         bits(umin_demanded.operand_demanded_bits(umin.as_erased(), 1)?),
         "11110000"
@@ -464,7 +466,7 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         "11110000"
     );
 
-    let smax_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(smax_host))?;
+    let smax_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), smax_host)?;
     assert_eq!(
         bits(smax_demanded.operand_demanded_bits(smax.as_erased(), 1)?),
         "11110000"
@@ -474,7 +476,7 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         "11110000"
     );
 
-    let smin_demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(smin_host))?;
+    let smin_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), smin_host)?;
     assert_eq!(
         bits(smin_demanded.operand_demanded_bits(smin.as_erased(), 1)?),
         "11110000"
@@ -518,7 +520,7 @@ fn demanded_bits_ignore_mismatched_intrinsic_declarations() -> Result<(), IrErro
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(host))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), host)?;
     assert_eq!(
         bits(demanded.operand_demanded_bits(call.as_erased(), 1)?),
         "1111111111111111"
@@ -544,7 +546,7 @@ fn operands_of_dead_integer_instruction_are_dead() -> Result<(), IrError> {
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert!(demanded.is_instruction_dead(m.view(dead).as_erased()));
     assert!(demanded.is_use_dead(m.view(dead).as_erased(), 0)?);
@@ -576,7 +578,7 @@ fn simplify_demanded_bits_replaces_known_demanded_low_bits() -> Result<(), IrErr
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     let dl = m.data_layout();
     let query = ValueTrackingQuery::new(&dl);
     let simplified = simplify_demanded_bits(m.view(high).as_erased(), demanded, &query)?;
@@ -626,13 +628,14 @@ fn simplify_demanded_bits_pass_folds_known_demanded_low_bits() -> Result<(), IrE
     let verified = module.verify()?;
     let mut analyses = Analyses::new();
     analyses.register_function_analysis(DemandedBitsAnalysis);
-    analyses.function_result::<DemandedBitsAnalysis, _>(verified.view(f))?;
+    analyses.function_result::<DemandedBitsAnalysis, _>(verified.analysis_read(), f)?;
 
-    let unverified = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
+    let mut unverified =
+        run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DemandedBitsAnalysis, _>(unverified.view(f))
+            .cached_result::<DemandedBitsAnalysis, _>(unverified.layout_token().analysis_read(), f)
             .is_none(),
         "rewriting a value must evict the earlier demanded bits"
     );
@@ -839,7 +842,7 @@ fn variable_lshr_demands_source_bits_that_can_reach_low_result() -> Result<(), I
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     assert_eq!(
         bits(demanded.demanded_bits(m.view(masked).as_erased())?),
         "11111111111111111111111111111111"
@@ -880,7 +883,7 @@ fn variable_lshr_with_known_amount_range_demands_reachable_source_bits() -> Resu
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     assert_eq!(
         bits(demanded.operand_demanded_bits(m.view(shifted).as_erased(), 0)?),
         "00000000000000000000000000001111"
@@ -911,7 +914,7 @@ fn a_vector_of_floats_is_demanded_at_its_scalar_width() -> Result<(), IrError> {
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     for index in 0..3 {
         let value = m.view(f).param(index)?.as_erased();
@@ -960,7 +963,7 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
 
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DemandedBitsAnalysis);
-    let demanded = fam.result::<DemandedBitsAnalysis, _>(m.view(f))?;
+    let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert_eq!(
         bits(demanded.demanded_bits(m.view(sum).as_erased())?),

@@ -7,7 +7,7 @@ fn stale(
     function: FunctionId<Dyn, DynBrand>,
     fam: &mut FunctionAnalysisManager<'_, DynBrand>,
 ) {
-    let result = fam.result::<DominatorTreeAnalysis, _>(module.view(function)).unwrap();
+    let result = fam.result::<DominatorTreeAnalysis, _>(module.analysis_read(), function).unwrap();
     let _edit = module.unverify();
     let _ = result.clone();
 }

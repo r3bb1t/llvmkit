@@ -506,11 +506,11 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
 
     // Register and compute the dominator tree, then confirm it is cached.
     analyses.register_function_analysis(DominatorTreeAnalysis);
-    let _dt = analyses.function_result::<DominatorTreeAnalysis, _>(verified.view(f))?;
+    let _dt = analyses.function_result::<DominatorTreeAnalysis, _>(verified.analysis_read(), f)?;
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DominatorTreeAnalysis, _>(verified.view(f))
+            .cached_result::<DominatorTreeAnalysis, _>(verified.analysis_read(), f)
             .is_some(),
         "dominator tree must be cached after computing it"
     );
@@ -519,11 +519,11 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
     // flag saw no mutation, so `done()` reports all-preserved and the
     // cached dominator tree survives — no needless invalidation.
     let mut noop = function_pipeline((NoOpReshape,));
-    let after_noop: Module<_, Unverified> = noop.run(verified, f, &mut analyses)?;
+    let mut after_noop: Module<_, Unverified> = noop.run(verified, f, &mut analyses)?;
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DominatorTreeAnalysis, _>(after_noop.view(f))
+            .cached_result::<DominatorTreeAnalysis, _>(after_noop.layout_token().analysis_read(), f)
             .is_some(),
         "a witnessed no-op ReshapeCfg run must preserve the cached dominator tree"
     );
@@ -533,20 +533,22 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
     // pipeline invalidates the (non-preserved) dominator tree.
     let reverified = after_noop.verify()?;
     let mut pipe = function_pipeline((MutatingReshape,));
-    let unverified: Module<_, Unverified> = pipe.run(reverified, f, &mut analyses)?;
+    let mut unverified: Module<_, Unverified> = pipe.run(reverified, f, &mut analyses)?;
+    let layout = unverified.layout_token();
 
     // The cached tree is gone after the mutating member's invalidation.
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DominatorTreeAnalysis, _>(unverified.view(f))
+            .cached_result::<DominatorTreeAnalysis, _>(layout.analysis_read(), f)
             .is_none(),
         "a mutating ReshapeCfg run's none() floor must invalidate the cached dominator tree"
     );
 
     // The still-registered analysis recomputes on demand.
-    let dt = analyses.function_result::<DominatorTreeAnalysis, _>(unverified.view(f))?;
-    let entry = unverified
+    let dt = analyses.function_result::<DominatorTreeAnalysis, _>(layout.analysis_read(), f)?;
+    let entry = layout
+        .module()
         .view(f)
         .entry_block()
         .expect("definition has an entry block");
@@ -554,7 +556,7 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
     assert!(
         analyses
             .function_manager()
-            .cached_result::<DominatorTreeAnalysis, _>(unverified.view(f))
+            .cached_result::<DominatorTreeAnalysis, _>(layout.analysis_read(), f)
             .is_some(),
         "dominator tree must be re-cached after recomputation"
     );

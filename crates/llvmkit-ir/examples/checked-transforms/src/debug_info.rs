@@ -6,7 +6,7 @@ use llvmkit_ir::metadata::{
     SpecializedMetadataKind, SpecializedMetadataNode,
 };
 use llvmkit_ir::{
-    DynBrand, FunctionValue, InstructionView, IrResult, Module, ModuleFlagBehavior,
+    DynBrand, FunctionValue, InstructionView, IrResult, LayoutToken, Module, ModuleFlagBehavior,
     NamedMetadataName, ValueId,
 };
 
@@ -101,12 +101,16 @@ impl LoopDebugInfo {
         })
     }
 
-    pub(super) fn attach_location<'module>(
+    pub(super) fn attach_location(
         &self,
-        ir: &'module Module<DynBrand>,
-        instruction: &InstructionView<'module, DynBrand>,
+        layout: &mut LayoutToken<'_, DynBrand>,
+        instruction: &InstructionView<'_, DynBrand>,
     ) -> IrResult<()> {
-        instruction.set_metadata(ir, MetadataAttachmentKind::Dbg, self.location)
+        layout.set_instruction_metadata(
+            instruction.to_erased().id(),
+            MetadataAttachmentKind::Dbg,
+            self.location,
+        )
     }
 
     pub(super) fn record_next<'module>(

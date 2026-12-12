@@ -1116,7 +1116,7 @@ fn range_metadata_known_bits<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     inst: &InstructionData,
     bit_width: u32,
 ) -> KnownBits {
-    let Some(range_id) = inst.metadata.borrow().get(&MetadataAttachmentKind::Range) else {
+    let Some(range_id) = inst.metadata().get(&MetadataAttachmentKind::Range) else {
         return KnownBits::unknown(bit_width);
     };
     let module_view = value.module();
@@ -5646,7 +5646,7 @@ fn instruction_has_poison_generating_return_attributes<
 /// hasMetadata(ID); })`, whose kinds are `MD_range`, `MD_nonnull` and
 /// `MD_align`, in that order (`Metadata.h`).
 fn instruction_has_poison_generating_metadata(instruction: &InstructionData) -> bool {
-    let metadata = instruction.metadata.borrow();
+    let metadata = instruction.metadata();
     [
         MetadataAttachmentKind::Range,
         MetadataAttachmentKind::NonNull,
@@ -7031,7 +7031,7 @@ fn load_metadata_asserts_well_defined<'ctx, B: ModuleBrand + 'ctx, C: Capability
     let ValueKindData::Instruction(instruction) = &value.data().kind else {
         return false;
     };
-    let metadata = instruction.metadata.borrow();
+    let metadata = instruction.metadata();
     [
         MetadataAttachmentKind::NoUndef,
         MetadataAttachmentKind::Dereferenceable,

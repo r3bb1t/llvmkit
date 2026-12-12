@@ -67,5 +67,5 @@ fn main() {
 
     // The `Verified` module cannot stand in for the `Unverified` token — so
     // this call cannot be written with it.
-    inst.set_metadata(&verified, MetadataAttachmentKind::Dbg, node);
+    verified.set_instruction_metadata(inst.to_erased().id(), MetadataAttachmentKind::Dbg, node);
 }

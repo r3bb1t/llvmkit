@@ -10,8 +10,8 @@
 
 use llvmkit_ir::{
     Analyses, BlockId, DominatorTree, DominatorTreeAnalysis, Dyn, FnCx, FnReport, FunctionPass,
-    FunctionView, IntPredicate, IntValue, IntValueId, IrBuilder, IrError, IrResult, LayoutToken,
-    Linkage, ModuleBrand, ReshapeCfg, UniqueBrand, ValueId, module_new, run_function_pass,
+    IntPredicate, IntValue, IntValueId, IrBuilder, IrError, IrResult, LayoutToken, Linkage,
+    ModuleBrand, ReshapeCfg, UniqueBrand, ValueId, module_new, run_function_pass,
 };
 
 /// A `ReshapeCfg` pass that requires the dominator tree and splits the entry
@@ -74,15 +74,16 @@ fn reshape_pass_preserves_and_repairs_dominator_tree() -> Result<(), IrError> {
     // Run the reshape pass. It prefetches the dominator tree (while `next` is
     // reachable), splits the entry, and reports the ReshapeCfg floor + its
     // edit log.
-    let unverified = run_function_pass(SplitEntryPass, verified, f, &mut analyses)?;
+    let mut unverified = run_function_pass(SplitEntryPass, verified, f, &mut analyses)?;
 
     // The dominator tree survived the reshape — witnessed-preserved, not
     // evicted by the `none()` floor. The view is re-minted against the
     // module the run produced; the pre-run token has been moved away.
-    let f_view = unverified.view(f);
+    let layout = unverified.layout_token();
+    let f_view = layout.module().view(f);
     let cached: Option<&DominatorTree> = analyses
         .function_manager()
-        .cached_result::<DominatorTreeAnalysis, _>(FunctionView::from(f_view));
+        .cached_result::<DominatorTreeAnalysis, _>(layout.analysis_read(), f_view);
     let dt = cached.expect("dominator tree was witnessed-preserved across the reshape");
 
     // And the kept tree is the REPAIRED one: it reflects the edited CFG, in

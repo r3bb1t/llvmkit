@@ -61,6 +61,7 @@ use super::metadata::{
     DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, StoredBrand,
 };
 use super::module::{Module, ModuleBrand, ModuleCore, ModuleRef, ModuleView, Unverified};
+use super::pass_context::ModuleEditor;
 use super::term_open_state::Closed as TermClosed;
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::r#use::Use;
@@ -69,7 +70,7 @@ use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, UseList, Value, ValueData, ValueKindData,
     ValueSlot, ValueSlotAccess, ValueUse, sealed,
 };
-use super::value_id::BlockId;
+use super::value_id::{BlockId, ValueId};
 use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind};
 
 // --------------------------------------------------------------------------
@@ -86,11 +87,23 @@ pub(super) struct InstructionData {
     /// block (`Instruction::removeFromParent` sets `Parent = nullptr`).
     pub(super) parent: core::cell::Cell<Option<ValueSlot>>,
     pub(super) kind: InstructionKindData,
-    pub(super) metadata: core::cell::RefCell<MetadataAttachmentSet<StoredBrand>>,
+    metadata: core::cell::RefCell<MetadataAttachmentSet<StoredBrand>>,
     pub(super) debug_records: core::cell::RefCell<Vec<DebugRecord<StoredBrand>>>,
 }
 
 impl InstructionData {
+    pub(super) fn metadata(&self) -> core::cell::Ref<'_, MetadataAttachmentSet<StoredBrand>> {
+        self.metadata.borrow()
+    }
+
+    // The CFG splitter initializes a newly constructed branch while holding
+    // its layout token. Its compound write still uses legacy accounting.
+    pub(super) fn initialize_split_branch_location(&self, location: MetadataId<StoredBrand>) {
+        self.metadata
+            .borrow_mut()
+            .insert(MetadataAttachmentKind::Dbg, location);
+    }
+
     pub(super) fn new(parent: Option<ValueSlot>, kind: InstructionKindData) -> Self {
         Self {
             parent: core::cell::Cell::new(parent),
@@ -99,6 +112,61 @@ impl InstructionData {
             debug_records: core::cell::RefCell::new(Vec::new()),
         }
     }
+}
+
+impl<B: ModuleBrand> Module<B, Unverified> {
+    /// Set an instruction attachment through the owning module.
+    pub fn set_instruction_metadata(
+        &mut self,
+        instruction: ValueId<B>,
+        kind: MetadataAttachmentKind,
+        node: MetadataId<B>,
+    ) -> IrResult<()> {
+        set_instruction_metadata(self, instruction, kind, node)
+    }
+}
+
+impl<B: ModuleBrand> LayoutToken<'_, B> {
+    /// Set an instruction attachment during exclusive construction.
+    pub fn set_instruction_metadata(
+        &mut self,
+        instruction: ValueId<B>,
+        kind: MetadataAttachmentKind,
+        node: MetadataId<B>,
+    ) -> IrResult<()> {
+        set_instruction_metadata(self.module(), instruction, kind, node)
+    }
+}
+
+impl<B: ModuleBrand> ModuleEditor<'_, B> {
+    /// Set an instruction attachment in the module being edited.
+    pub fn set_instruction_metadata(
+        &mut self,
+        instruction: ValueId<B>,
+        kind: MetadataAttachmentKind,
+        node: MetadataId<B>,
+    ) -> IrResult<()> {
+        set_instruction_metadata(self.module_mut(), instruction, kind, node)
+    }
+}
+
+fn set_instruction_metadata<B: ModuleBrand>(
+    module: &Module<B, Unverified>,
+    instruction: ValueId<B>,
+    kind: MetadataAttachmentKind,
+    node: MetadataId<B>,
+) -> IrResult<()> {
+    let instruction = InstructionView::try_from(
+        module
+            .try_view(instruction)
+            .ok_or(IrError::ForeignValueId)?,
+    )?;
+    let core = module.core_ref();
+    let node = MetadataId::from_raw(module.id(), core.metadata_slot_of(node)?);
+    let edit = core.begin_semantic_edit()?;
+    instruction.data().metadata.borrow_mut().insert(kind, node);
+    edit.complete();
+    Ok(())
 }
 
 /// Lifetime-free per-opcode payload variant. Mirrors the opcode set
@@ -769,17 +837,6 @@ impl<'ctx, S: state::InstructionState, B: ModuleBrand + 'ctx> Instruction<'ctx, 
         self.as_view().metadata()
     }
 
-    /// Set or replace one metadata attachment. Takes the `Unverified` module
-    /// token — see [`InstructionView::set_metadata`].
-    pub fn set_metadata(
-        &self,
-        module_token: &'ctx Module<B, Unverified>,
-        kind: MetadataAttachmentKind,
-        id: MetadataId<B>,
-    ) -> IrResult<()> {
-        self.as_view().set_metadata(module_token, kind, id)
-    }
-
     /// Debug records attached ahead of this instruction, in attachment order.
     /// See [`InstructionView::debug_records`].
     pub fn debug_records(
@@ -916,47 +973,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         &self,
     ) -> core::cell::Ref<'ctx, MetadataAttachmentSet<StoredBrand>> {
         self.data().metadata.borrow()
-    }
-
-    /// Set or replace one metadata attachment.
-    ///
-    /// Takes the `Unverified` module token, like every other mutator on this
-    /// type and like the metadata setters on
-    /// [`FunctionValue`] and
-    /// [`GlobalVariable`](crate::GlobalVariable), so `verify(self)` really does
-    /// consume mutation capability: an attachment cannot be rewritten through a
-    /// [`Module<B, Verified>`](crate::Module), and an `Inspect`-rung pass —
-    /// which only ever holds read-only views — cannot reach it at all.
-    ///
-    /// The token also supplies the module identity the attachment must belong
-    /// to: [`MetadataId`] carries a `ModuleId` tag, and this is where it is
-    /// compared. A node minted by a *different* module is
-    /// `Err(IrError::ForeignMetadataId)` — never an in-range slot silently
-    /// resolved against this module's arena.
-    ///
-    /// The token alone is not the guard: two modules that share a brand
-    /// type-check against each other's tokens. The view's own capability is —
-    /// a view a verified module mints is [`ReadOnly`](crate::ReadOnly), and
-    /// this method's `C: CanMutate` bound refuses it before the token is
-    /// looked at (`compile_fail/verified_instruction_metadata_is_read_only`).
-    pub fn set_metadata(
-        &self,
-        module_token: &'ctx Module<B, Unverified>,
-        kind: MetadataAttachmentKind,
-        id: MetadataId<B>,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        let owner = self.module.id();
-        if owner != module_token.id() {
-            return Err(IrError::ForeignValueId);
-        }
-        let id = id.into_stored(owner)?;
-        let edit = module_token.core_ref().begin_semantic_edit()?;
-        self.data().metadata.borrow_mut().insert(kind, id);
-        edit.complete();
-        Ok(())
     }
 
     /// Debug records attached ahead of this instruction, in attachment order.

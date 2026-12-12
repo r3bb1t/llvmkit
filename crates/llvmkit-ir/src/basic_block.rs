@@ -1776,9 +1776,7 @@ fn set_debug_location<B: ModuleBrand>(
         return;
     };
     if let ValueKindData::Instruction(data) = &module.value_data(instruction).kind {
-        data.metadata
-            .borrow_mut()
-            .insert(MetadataAttachmentKind::Dbg, location);
+        data.initialize_split_branch_location(location);
     }
 }
 

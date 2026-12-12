@@ -65,25 +65,25 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
     let builder = entry.builder(&mut layout)?;
     let condition = builder.trunc(argc, ir.bool_type(), "choose_clone")?;
     let (_, branch) = builder.br_call(header.call((argc,)))?;
-    debug.attach_location(ir, &branch.as_view())?;
+    debug.attach_location(&mut layout, &branch.as_view())?;
 
     let (_, branch) = header.builder(&mut layout)?.br(body.id())?;
-    debug.attach_location(ir, &branch.as_view())?;
+    debug.attach_location(&mut layout, &branch.as_view())?;
 
     let builder = body.builder(&mut layout)?;
     let next = builder.int_add(counter, 1_i32, "next")?;
     let again = builder.int_cmp(IntPredicate::Ult, next, 4_i32, "again")?;
     let next_view = InstructionView::try_from(ir.view(next).as_erased())?;
     let comparison = InstructionView::try_from(ir.view(again).as_erased())?;
-    debug.attach_location(ir, &next_view)?;
-    debug.attach_location(ir, &comparison)?;
-    debug.record_next(ir, &comparison, ir.view(next).as_erased().id())?;
     let (_, branch) =
         builder.cond_br_call(again, header_label.call((next,)), exit.call((next,)))?;
-    debug.attach_location(ir, &branch.as_view())?;
+    debug.attach_location(&mut layout, &next_view)?;
+    debug.attach_location(&mut layout, &comparison)?;
+    debug.record_next(ir, &comparison, ir.view(next).as_erased().id())?;
+    debug.attach_location(&mut layout, &branch.as_view())?;
 
     let (_, return_instruction) = exit.builder(&mut layout)?.ret(result)?;
-    debug.attach_location(ir, &return_instruction.as_view())?;
+    debug.attach_location(&mut layout, &return_instruction.as_view())?;
 
     let pass = CloneLoop {
         entry: entry_id,

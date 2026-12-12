@@ -113,7 +113,8 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
     // Register the direct query. The handler declares its own requirement
     // in the `Dominators` parameter and can reuse the cached result.
     analyses.register_function_analysis(DominatorTreeAnalysis);
-    let dt = analyses.function_result::<DominatorTreeAnalysis, _>(module.view(function))?;
+    let dt =
+        analyses.function_result::<DominatorTreeAnalysis, _>(module.analysis_read(), function)?;
 
     let lines = Rc::new(RefCell::new(vec![format!(
         "analysis entry_dominates_merge={}",

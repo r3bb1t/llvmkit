@@ -171,7 +171,7 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
         fam.ensure_registered::<AAManager>();
-        fam.result::<AAManager, _>(function)?;
+        fam.result_view::<AAManager>(function)?;
         Ok(())
     }
 
@@ -185,7 +185,7 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
         'ctx: 'read,
     {
         let configuration =
-            fam.cached_result::<AAManager, _>(function)
+            fam.cached_result_view::<AAManager>(function)
                 .ok_or(IrError::AnalysisNotCached {
                     name: type_name::<AAManager>(),
                 })?;
@@ -206,7 +206,7 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
         manager.ensure_registered::<MemorySsaAnalysis>();
-        manager.result::<MemorySsaAnalysis, _>(function)?;
+        manager.result_view::<MemorySsaAnalysis>(function)?;
         Ok(())
     }
 
@@ -220,13 +220,13 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
         'ctx: 'read,
     {
         let graph = manager
-            .cached_result::<MemorySsaAnalysis, _>(function)
+            .cached_result_view::<MemorySsaAnalysis>(function)
             .ok_or(IrError::AnalysisNotCached {
                 name: type_name::<MemorySsaAnalysis>(),
             })?;
         let alias = AAResults::extract(token, manager, function, scope)?;
         let dominators = manager
-            .cached_result::<DominatorTreeAnalysis, _>(function)
+            .cached_result_view::<DominatorTreeAnalysis>(function)
             .ok_or(IrError::AnalysisNotCached {
                 name: type_name::<DominatorTreeAnalysis>(),
             })?;
@@ -280,9 +280,9 @@ where
         fam: &mut FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
-        if fam.cached_result::<A, _>(function).is_none() {
+        if fam.cached_result_view::<A>(function).is_none() {
             fam.ensure_registered::<A>();
-            fam.result::<A, _>(function)?;
+            fam.result_view::<A>(function)?;
         }
         Ok(())
     }
@@ -297,7 +297,7 @@ where
         'ctx: 'read,
     {
         let result = fam
-            .cached_result::<A, _>(function)
+            .cached_result_view::<A>(function)
             .ok_or(IrError::AnalysisNotCached {
                 name: type_name::<A>(),
             })?;
@@ -1024,7 +1024,7 @@ where
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         module: ModuleView<'_, B>,
     ) -> IrResult<()> {
-        if mam.cached_result::<A, _>(module).is_none() {
+        if mam.cached_result_view::<A, _>(module).is_none() {
             mam.result_view::<A>(module)?;
         }
         Ok(())
@@ -1039,7 +1039,7 @@ where
         'ctx: 'read,
     {
         let result = mam
-            .cached_result::<A, _>(module)
+            .cached_result_view::<A, _>(module)
             .ok_or(IrError::AnalysisNotCached {
                 name: type_name::<A>(),
             })?;

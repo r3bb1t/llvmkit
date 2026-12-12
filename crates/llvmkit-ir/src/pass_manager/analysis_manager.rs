@@ -11,12 +11,39 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
+use crate::layout_token::LayoutToken;
 use crate::module::{AnalysisRevision, Module, ModuleBrand, ModuleId, ModuleView, Verified};
-use crate::pass_context::FunctionView;
+use crate::pass_context::{FunctionView, IntoFunctionId};
 use crate::pass_instrumentation::PassInstrumentationCallbacks;
 use crate::support::cfg_update::CfgUpdate;
 use crate::value::{ValueSlot, ValueSlotAccess};
-use crate::{IrError, IrResult};
+use crate::{CrateOnly, IrError, IrResult};
+
+/// A borrow of the IR that authorizes acquiring live analysis results.
+///
+/// Results borrow both this read and their manager. Copy or clone the
+/// facts needed after an edit into owned data and treat that data as historical.
+pub struct AnalysisRead<'read, B: ModuleBrand> {
+    module: ModuleView<'read, B>,
+}
+
+impl<B: ModuleBrand> Module<B, Verified> {
+    /// Borrow this verified owner for standalone analysis acquisition.
+    pub fn analysis_read(&self) -> AnalysisRead<'_, B> {
+        AnalysisRead {
+            module: self.as_view(),
+        }
+    }
+}
+
+impl<B: ModuleBrand> LayoutToken<'_, B> {
+    /// Lend a read that prevents an exclusive edit through this token.
+    pub fn analysis_read(&self) -> AnalysisRead<'_, B> {
+        AnalysisRead {
+            module: self.module().as_view(),
+        }
+    }
+}
 
 /// Explicit analysis identity used when no Rust type exists for a ported
 /// upstream `AnalysisKey`.
@@ -360,7 +387,7 @@ impl<'ctx, B: ModuleBrand> ModuleAnalysisQueries<'_, 'ctx, B> {
 
     /// Borrow an existing dependency without running its provider.
     pub fn cached_result<A: ModuleAnalysis<'ctx, B>>(&self) -> Option<&A::Result> {
-        self.manager.cached_result::<A, _>(self.module)
+        self.manager.cached_result_view::<A, _>(self.module)
     }
 
     /// Built-in dependencies may supply a default when the owner supplied none.
@@ -391,7 +418,7 @@ impl<'ctx, B: ModuleBrand> FunctionAnalysisQueries<'_, 'ctx, B> {
 
     /// Borrow an existing dependency without running its provider.
     pub fn cached_result<A: FunctionAnalysis<'ctx, B>>(&self) -> Option<&A::Result> {
-        self.manager.cached_result::<A, _>(self.function)
+        self.manager.cached_result_view::<A>(self.function)
     }
 
     /// Preserve built-in prefetch policies, including incremental CFG repair.
@@ -1099,14 +1126,33 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     /// Fetch `function`'s result for analysis `A`, running the pass and caching
     /// the result on the first request. Errors with
     /// [`IrError::AnalysisNotRegistered`] if `A` was never registered.
-    pub fn result<'r, 'v, A, F>(&'r mut self, function: F) -> IrResult<&'r A::Result>
+    pub fn result<'read, A, F>(
+        &'read mut self,
+        read: AnalysisRead<'read, B>,
+        function: F,
+    ) -> IrResult<&'read A::Result>
     where
         A: FunctionAnalysis<'ctx, B>,
-        F: Into<FunctionView<'v, B>>,
+        F: IntoFunctionId<B>,
+        'ctx: 'read,
+    {
+        let function = read
+            .module
+            .try_view(function.into_function_id())
+            .ok_or(IrError::ForeignValueId)?;
+        self.result_view::<A>(FunctionView::from(function))
+    }
+
+    pub(crate) fn result_view<'r, 'v, A>(
+        &'r mut self,
+        function: FunctionView<'v, B>,
+    ) -> IrResult<&'r A::Result>
+    where
+        A: FunctionAnalysis<'ctx, B>,
         'ctx: 'v,
         'v: 'r,
     {
-        self.query::<A>(function.into(), None)
+        self.query::<A>(function, None)
     }
 
     fn query<'read, 'view, A>(
@@ -1154,7 +1200,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
                 callbacks.run_after_analysis(type_name::<A>());
             }
         }
-        self.cached_result::<A, _>(function)
+        self.cached_result_view::<A>(function)
             .ok_or(IrError::AnalysisResultMissingAfterCaching {
                 name: type_name::<A>(),
             })
@@ -1162,24 +1208,43 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
 
     /// Return `function`'s already-cached result for `A`, or `None` if it has
     /// not been computed. Never runs the pass.
-    pub fn cached_result<'r, 'v, A, F>(&'r self, function: F) -> Option<&'r A::Result>
+    pub fn cached_result<'read, A, F>(
+        &'read self,
+        read: AnalysisRead<'read, B>,
+        function: F,
+    ) -> Option<&'read A::Result>
     where
         A: FunctionAnalysis<'ctx, B>,
-        F: Into<FunctionView<'v, B>>,
+        F: IntoFunctionId<B>,
+        'ctx: 'read,
+    {
+        self.cached_result_view::<A>(FunctionView::from(
+            read.module.try_view(function.into_function_id())?,
+        ))
+    }
+
+    pub(crate) fn cached_result_view<'r, 'v, A>(
+        &'r self,
+        function: FunctionView<'v, B>,
+    ) -> Option<&'r A::Result>
+    where
+        A: FunctionAnalysis<'ctx, B>,
         'ctx: 'v,
         'v: 'r,
     {
-        self.cached_result_by_type::<A, A::Result, _>(function)
+        self.cached_result_by_type::<A, A::Result>(function)
     }
 
-    pub(crate) fn cached_result_by_type<'v, A, R, F>(&self, function: F) -> Option<&R>
+    pub(crate) fn cached_result_by_type<'r, 'v, A, R>(
+        &'r self,
+        function: FunctionView<'v, B>,
+    ) -> Option<&'r R>
     where
         A: 'static,
         R: 'static,
-        F: Into<FunctionView<'v, B>>,
         'ctx: 'v,
+        'v: 'r,
     {
-        let function = function.into();
         function.module().core_ref().require_coherent().ok()?;
         self.results
             .get(&function_key::<A, B>(function))
@@ -1390,22 +1455,27 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     /// [`Self::result`] variant for callers that already hold a [`ModuleView`]
     /// rather than a `&Module<Verified>`. The typed pipeline driver uses
     /// this path to prefetch its declared dependencies.
-    pub(crate) fn result_view<'v, A>(&mut self, module: ModuleView<'v, B>) -> IrResult<&A::Result>
+    pub(crate) fn result_view<'r, 'v, A>(
+        &'r mut self,
+        module: ModuleView<'v, B>,
+    ) -> IrResult<&'r A::Result>
     where
         A: ModuleAnalysis<'ctx, B>,
         'ctx: 'v,
+        'v: 'r,
     {
         self.query::<A>(module, None)
     }
 
-    fn query<'view, A>(
-        &mut self,
+    fn query<'read, 'view, A>(
+        &'read mut self,
         module: ModuleView<'view, B>,
         caller: Option<&ProviderCall<'_>>,
-    ) -> IrResult<&A::Result>
+    ) -> IrResult<&'read A::Result>
     where
         A: ModuleAnalysis<'ctx, B>,
         'ctx: 'view,
+        'view: 'read,
     {
         module.core_ref().require_coherent()?;
         let key = module_key::<A, B>(module);
@@ -1450,21 +1520,23 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
 
     /// Return the module's already-cached result for `A`, or `None` if it has
     /// not been computed. Never runs the pass.
-    pub fn cached_result<'r, 'v, A, M>(&'r self, module: M) -> Option<&'r A::Result>
+    pub fn cached_result<'read, A>(
+        &'read self,
+        read: AnalysisRead<'read, B>,
+    ) -> Option<&'read A::Result>
+    where
+        A: ModuleAnalysis<'ctx, B>,
+        'ctx: 'read,
+    {
+        self.cached_result_view::<A, _>(read.module)
+    }
+
+    pub(crate) fn cached_result_view<'r, 'v, A, M>(&'r self, module: M) -> Option<&'r A::Result>
     where
         A: ModuleAnalysis<'ctx, B>,
         M: Into<ModuleView<'v, B>>,
         'ctx: 'v,
         'v: 'r,
-    {
-        self.cached_result_view::<A, _>(module)
-    }
-
-    pub(crate) fn cached_result_view<'v, A, M>(&self, module: M) -> Option<&A::Result>
-    where
-        A: ModuleAnalysis<'ctx, B>,
-        M: Into<ModuleView<'v, B>>,
-        'ctx: 'v,
     {
         let module = module.into();
         module.core_ref().require_coherent().ok()?;
@@ -1608,17 +1680,17 @@ impl<'ctx, B: ModuleBrand + 'ctx> Analyses<'ctx, B> {
     }
 
     /// Fetch or compute a registered function analysis in this bundle.
-    pub fn function_result<'read, 'view, A, F>(
+    pub fn function_result<'read, A, F>(
         &'read mut self,
+        read: AnalysisRead<'read, B>,
         function: F,
     ) -> IrResult<&'read A::Result>
     where
         A: FunctionAnalysis<'ctx, B>,
-        F: Into<FunctionView<'view, B>>,
-        'ctx: 'view,
-        'view: 'read,
+        F: IntoFunctionId<B>,
+        'ctx: 'read,
     {
-        self.function.result::<A, _>(function)
+        self.function.result::<A, _>(read, function)
     }
 
     /// Fetch or compute a registered module analysis in this bundle.
@@ -1880,6 +1952,7 @@ pub trait FunctionAnalysisList<'ctx, B: ModuleBrand + 'ctx>: analysis_list_seale
     /// The view region `'v` is the driver's, not the manager's: a driver that
     /// owns its module can only mint a view at its own borrow.
     fn prefetch<'v>(
+        _: CrateOnly,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'v, B>,
     ) -> IrResult<()>
@@ -1890,11 +1963,13 @@ pub trait FunctionAnalysisList<'ctx, B: ModuleBrand + 'ctx>: analysis_list_seale
     /// is unreachable after a successful prefetch but reports
     /// [`IrError::AnalysisNotCached`] instead of panicking.
     fn collect<'v, 'r>(
+        _: CrateOnly,
         fam: &'r FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'v, B>,
     ) -> IrResult<Self::ResultRefs<'r>>
     where
-        'ctx: 'v;
+        'ctx: 'v,
+        'v: 'r;
 }
 
 impl analysis_list_sealed::Sealed for () {}
@@ -1907,6 +1982,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisList<'ctx, B> for () {
         'ctx: 'r;
 
     fn prefetch<'v>(
+        _: CrateOnly,
         _fam: &mut FunctionAnalysisManager<'ctx, B>,
         _function: FunctionView<'v, B>,
     ) -> IrResult<()>
@@ -1917,11 +1993,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisList<'ctx, B> for () {
     }
 
     fn collect<'v, 'r>(
+        _: CrateOnly,
         _fam: &'r FunctionAnalysisManager<'ctx, B>,
         _function: FunctionView<'v, B>,
     ) -> IrResult<Self::ResultRefs<'r>>
     where
         'ctx: 'v,
+        'v: 'r,
     {
         Ok(())
     }
@@ -1991,6 +2069,7 @@ macro_rules! impl_function_analysis_list {
                 'ctx: 'r;
 
             fn prefetch<'v>(
+                _: CrateOnly,
                 fam: &mut FunctionAnalysisManager<'ctx, B>,
                 function: FunctionView<'v, B>,
             ) -> IrResult<()>
@@ -1999,20 +2078,22 @@ macro_rules! impl_function_analysis_list {
             {
                 $(
                     fam.ensure_registered::<$member>();
-                    fam.result::<$member, _>(function)?;
+                    fam.result_view::<$member>(function)?;
                 )+
                 Ok(())
             }
 
             fn collect<'v, 'r>(
+                _: CrateOnly,
                 fam: &'r FunctionAnalysisManager<'ctx, B>,
                 function: FunctionView<'v, B>,
             ) -> IrResult<Self::ResultRefs<'r>>
             where
                 'ctx: 'v,
+        'v: 'r,
             {
                 Ok(($(
-                    fam.cached_result_by_type::<$member, <$member as FunctionAnalysis<'ctx, B>>::Result, _>(function)
+                    fam.cached_result_by_type::<$member, <$member as FunctionAnalysis<'ctx, B>>::Result>(function)
                         .ok_or(IrError::AnalysisNotCached {
                             name: type_name::<$member>(),
                         })?,
@@ -2078,6 +2159,7 @@ pub trait ModuleAnalysisList<'ctx, B: ModuleBrand + 'ctx>: analysis_list_sealed:
     /// [`FunctionAnalysisList::prefetch`] for why the view region `'v` is the
     /// driver's rather than the manager's.
     fn prefetch<'v>(
+        _: CrateOnly,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         module: ModuleView<'v, B>,
     ) -> IrResult<()>
@@ -2088,11 +2170,13 @@ pub trait ModuleAnalysisList<'ctx, B: ModuleBrand + 'ctx>: analysis_list_sealed:
     /// is unreachable after a successful prefetch but reports
     /// [`IrError::AnalysisNotCached`] instead of panicking.
     fn collect<'v, 'r>(
+        _: CrateOnly,
         mam: &'r ModuleAnalysisManager<'ctx, B>,
         module: ModuleView<'v, B>,
     ) -> IrResult<Self::ResultRefs<'r>>
     where
-        'ctx: 'v;
+        'ctx: 'v,
+        'v: 'r;
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisList<'ctx, B> for () {
@@ -2103,6 +2187,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisList<'ctx, B> for () {
         'ctx: 'r;
 
     fn prefetch<'v>(
+        _: CrateOnly,
         _mam: &mut ModuleAnalysisManager<'ctx, B>,
         _module: ModuleView<'v, B>,
     ) -> IrResult<()>
@@ -2113,11 +2198,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisList<'ctx, B> for () {
     }
 
     fn collect<'v, 'r>(
+        _: CrateOnly,
         _mam: &'r ModuleAnalysisManager<'ctx, B>,
         _module: ModuleView<'v, B>,
     ) -> IrResult<Self::ResultRefs<'r>>
     where
         'ctx: 'v,
+        'v: 'r,
     {
         Ok(())
     }
@@ -2160,6 +2247,7 @@ macro_rules! impl_module_analysis_list {
                 'ctx: 'r;
 
             fn prefetch<'v>(
+                _: CrateOnly,
                 mam: &mut ModuleAnalysisManager<'ctx, B>,
                 module: ModuleView<'v, B>,
             ) -> IrResult<()>
@@ -2174,11 +2262,13 @@ macro_rules! impl_module_analysis_list {
             }
 
             fn collect<'v, 'r>(
+                _: CrateOnly,
                 mam: &'r ModuleAnalysisManager<'ctx, B>,
                 module: ModuleView<'v, B>,
             ) -> IrResult<Self::ResultRefs<'r>>
             where
                 'ctx: 'v,
+        'v: 'r,
             {
                 Ok(($(
                     mam.cached_result_view::<$member, _>(module)
@@ -2248,8 +2338,8 @@ mod tests {
         let function: FunctionView<'_, _> = m.view(f).into();
         let mut fam = FunctionAnalysisManager::new();
         type Reqs = (DominatorTreeAnalysis,);
-        <Reqs as FunctionAnalysisList<'_, _>>::prefetch(&mut fam, function)?;
-        let refs = <Reqs as FunctionAnalysisList<'_, _>>::collect(&fam, function)?;
+        <Reqs as FunctionAnalysisList<'_, _>>::prefetch(CrateOnly(()), &mut fam, function)?;
+        let refs = <Reqs as FunctionAnalysisList<'_, _>>::collect(CrateOnly(()), &fam, function)?;
         // `B` is pinned explicitly here: unlike `prefetch`/`collect`, `select`'s
         // only argument is `Self::ResultRefs<'r>`, whose concrete type
         // (`&DominatorTree`) doesn't mention `B`, so `_` has nothing to infer from.
@@ -2381,7 +2471,7 @@ mod tests {
         // `ensure_registered` does not auto-construct a non-`Default` analysis.
         let mut empty = FunctionAnalysisManager::new();
         assert!(matches!(
-            <Reqs as FunctionAnalysisList<'_, _>>::prefetch(&mut empty, function),
+            <Reqs as FunctionAnalysisList<'_, _>>::prefetch(CrateOnly(()), &mut empty, function),
             Err(IrError::AnalysisNotRegistered { .. })
         ));
 
@@ -2389,8 +2479,8 @@ mod tests {
         // prefetches/collects/selects it and the result carries the config.
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(ThresholdAnalysis { threshold: 42 });
-        <Reqs as FunctionAnalysisList<'_, _>>::prefetch(&mut fam, function)?;
-        let refs = <Reqs as FunctionAnalysisList<'_, _>>::collect(&fam, function)?;
+        <Reqs as FunctionAnalysisList<'_, _>>::prefetch(CrateOnly(()), &mut fam, function)?;
+        let refs = <Reqs as FunctionAnalysisList<'_, _>>::collect(CrateOnly(()), &fam, function)?;
         let result: &ThresholdResult =
             <Reqs as AnalysisSelector<'_, DynBrand, ThresholdAnalysis, Idx0>>::select(&refs);
         assert_eq!(result.threshold, 42);

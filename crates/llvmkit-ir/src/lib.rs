@@ -337,13 +337,14 @@ pub use pass_handler::{
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::analysis_manager::{
-    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, AnalysisKeyId, AnalysisSelector,
-    AnalysisSetKeyId, CfgAnalyses, CfgIncremental, FunctionAnalysis, FunctionAnalysisInvalidator,
-    FunctionAnalysisList, FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy,
-    FunctionAnalysisQueries, FunctionAnalysisResult, FunctionAnalysisVacancy, Idx0, Idx1, Idx2,
-    Idx3, Idx4, Idx5, Idx6, Idx7, ModuleAnalysis, ModuleAnalysisInvalidator, ModuleAnalysisList,
-    ModuleAnalysisManager, ModuleAnalysisQueries, ModuleAnalysisResult, ModuleAnalysisSelector,
-    PrefetchableAnalysis, PreservedAnalyses, PreservedAnalysisChecker, RepairOutcome,
+    AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, AnalysisKeyId, AnalysisRead,
+    AnalysisSelector, AnalysisSetKeyId, CfgAnalyses, CfgIncremental, FunctionAnalysis,
+    FunctionAnalysisInvalidator, FunctionAnalysisList, FunctionAnalysisManager,
+    FunctionAnalysisManagerModuleProxy, FunctionAnalysisQueries, FunctionAnalysisResult,
+    FunctionAnalysisVacancy, Idx0, Idx1, Idx2, Idx3, Idx4, Idx5, Idx6, Idx7, ModuleAnalysis,
+    ModuleAnalysisInvalidator, ModuleAnalysisList, ModuleAnalysisManager, ModuleAnalysisQueries,
+    ModuleAnalysisResult, ModuleAnalysisSelector, PrefetchableAnalysis, PreservedAnalyses,
+    PreservedAnalysisChecker, RepairOutcome,
 };
 pub use pass_manager::{
     DynFunctionPipeline, DynModulePipeline, DynReadOnlyFunctionPipeline, DynReadOnlyModulePipeline,

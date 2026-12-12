@@ -3648,7 +3648,7 @@ impl<'ctx> ModuleCore {
     /// checked door `MetadataId::slot_in` (or `into_stored`) — the unchecked
     /// `slot_trusting_same_module` exists only on the storage brand — so the
     /// tag check cannot be skipped one level up.
-    fn metadata_slot_of<B>(&self, id: MetadataId<B>) -> IrResult<MetadataSlot>
+    pub(super) fn metadata_slot_of<B>(&self, id: MetadataId<B>) -> IrResult<MetadataSlot>
     where
         B: ModuleBrand,
     {

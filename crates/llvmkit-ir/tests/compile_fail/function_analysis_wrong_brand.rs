@@ -32,6 +32,7 @@ fn main() {
         .as_function();
 
     let right = Module::branded::<Right, _>("right").unwrap();
+    let right = right.verify().unwrap();
     let mut fam = manager_for(right.as_view());
-    let _ = fam.result::<DominatorTreeAnalysis, _>(left_function.as_view());
+    let _ = fam.result::<DominatorTreeAnalysis, _>(right.analysis_read(), left_function);
 }

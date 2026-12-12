@@ -53,6 +53,20 @@ their own configuration and cached results. Use `function_result` or
 `module_result` to request results outside a pass. The shared manager
 accessors support cache inspection.
 
+For a standalone function query, pass an IR read and a saved function ID.
+Use `module.analysis_read()` on a verified owner or
+`layout.analysis_read()` during unverified construction. The layout read
+borrows the token for as long as the result is in use, so an attachment
+edit takes place after the read ends. Copy out the facts needed after an
+edit and treat them as historical. Acquire a new result to observe the edit.
+
+```rust,ignore
+let tree = analyses.function_result::<DominatorTreeAnalysis, _>(
+    module.analysis_read(),
+    function,
+)?;
+```
+
 A provider receives `FunctionAnalysisQueries` or `ModuleAnalysisQueries`
 for the subject being analyzed. Use `queries.result::<Dependency>()?` to
 compute a dependency on demand, or `queries.cached_result::<Dependency>()`

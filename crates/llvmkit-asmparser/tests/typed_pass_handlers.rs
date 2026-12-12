@@ -422,18 +422,18 @@ fn direct_manager_cache_expires_when_module_is_reverified() -> IrResult<()> {
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DominatorTreeAnalysis);
     let view = FunctionView::from(module.view(function));
-    fam.result::<DominatorTreeAnalysis, _>(view)?;
+    fam.result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)?;
     assert!(
-        fam.cached_result::<DominatorTreeAnalysis, _>(view)
+        fam.cached_result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)
             .is_some()
     );
     let module = module.unverify().verify()?;
     let view = FunctionView::from(module.view(function));
     assert!(
-        fam.cached_result::<DominatorTreeAnalysis, _>(view)
+        fam.cached_result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)
             .is_none()
     );
-    fam.result::<DominatorTreeAnalysis, _>(view)?;
+    fam.result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)?;
     Ok(())
 }
 
@@ -542,7 +542,7 @@ fn module_handlers_infer_requirements_and_apply_owned_plans() -> IrResult<()> {
 
     let (module, _) = fixture();
     analyses.register_module_analysis(InstructionCount);
-    let output = module_pipeline((
+    let mut output = module_pipeline((
         inspect_module(inspect_count),
         inspect_then_rewrite(plan, erase_in_module),
     ))
@@ -550,7 +550,7 @@ fn module_handlers_infer_requirements_and_apply_owned_plans() -> IrResult<()> {
     assert!(
         analyses
             .module_manager()
-            .cached_result::<InstructionCount, _>(output.as_view())
+            .cached_result::<InstructionCount>(output.layout_token().analysis_read())
             .is_none()
     );
     assert!(!format!("{output}").contains("%dead"));
@@ -638,11 +638,11 @@ fn function_pipeline_edit_expires_module_summary() -> IrResult<()> {
     assert!(
         analyses
             .module_manager()
-            .cached_result::<InstructionCount, _>(module.as_view())
+            .cached_result::<InstructionCount>(module.analysis_read())
             .is_some()
     );
 
-    let module = function_pipeline((inspect_then_patch(find_dead, erase_dead),)).run(
+    let mut module = function_pipeline((inspect_then_patch(find_dead, erase_dead),)).run(
         module,
         function,
         &mut analyses,
@@ -650,7 +650,7 @@ fn function_pipeline_edit_expires_module_summary() -> IrResult<()> {
     assert!(
         analyses
             .module_manager()
-            .cached_result::<InstructionCount, _>(module.as_view())
+            .cached_result::<InstructionCount>(module.layout_token().analysis_read())
             .is_none()
     );
 

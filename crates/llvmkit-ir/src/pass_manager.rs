@@ -197,8 +197,8 @@ pub trait FunctionPass<B: ModuleBrand> {
         Self: 'ctx,
         Self::Requires: FunctionAnalysisList<'ctx, B>,
     {
-        Self::Requires::prefetch(fam, function)?;
-        let results = Self::Requires::collect(fam, function)?;
+        Self::Requires::prefetch(CrateOnly(()), fam, function)?;
+        let results = Self::Requires::collect(CrateOnly(()), fam, function)?;
         self.run(FnCx::new(token.0, function, results))
     }
 }
@@ -247,8 +247,8 @@ pub trait ModulePass<B: ModuleBrand> {
         Self: 'ctx,
         Self::Requires: ModuleAnalysisList<'ctx, B>,
     {
-        Self::Requires::prefetch(mam, module)?;
-        let results = Self::Requires::collect(mam, module)?;
+        Self::Requires::prefetch(CrateOnly(()), mam, module)?;
+        let results = Self::Requires::collect(CrateOnly(()), mam, module)?;
         self.run(ModCx::new(module, token.0, results, mam, fam))
     }
 }

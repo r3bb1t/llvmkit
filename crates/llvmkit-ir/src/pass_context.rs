@@ -4107,7 +4107,10 @@ where
     where
         A2: FunctionAnalysis<'ctx, B>,
     {
-        self.fam.result::<A2, _>(function)
+        if function.module().id() != self.module.id() {
+            return Err(IrError::ForeignValueId);
+        }
+        self.fam.result_view::<A2>(function)
     }
 
     /// Read a cached module analysis without computing it.
@@ -4116,7 +4119,7 @@ where
     where
         A2: ModuleAnalysis<'ctx, B>,
     {
-        self.mam.cached_result::<A2, _>(self.module)
+        self.mam.cached_result_view::<A2, _>(self.module)
     }
 
     /// Finish without mutating: report everything preserved. Available at every
@@ -4340,6 +4343,7 @@ impl MutatingModule for RewriteModule {
 #[cfg(test)]
 mod tests {
     use super::{FnCx, FunctionView, ModCx};
+    use crate::CrateOnly;
     use crate::dominators::DominatorTreeAnalysis;
     use crate::instruction::InstructionView;
     use crate::pass_access::{Inspect, PatchBody, ReshapeCfg, RewriteModule};
@@ -4373,8 +4377,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, Inspect, Reqs> = FnCx::new((), function, results);
 
@@ -4417,8 +4421,8 @@ mod tests {
         let dead_view = InstructionView::try_from(m.view(dead).as_erased())?;
 
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         // Before mutation: entry holds `%dead` and `ret`.
         assert_eq!(
@@ -4478,8 +4482,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
         let patch = cx.mutate();
@@ -4533,8 +4537,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
         let mut patch = cx.mutate();
@@ -4573,8 +4577,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
         let mut patch = cx.mutate();
@@ -4646,8 +4650,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
         let dt = cx.analysis::<DominatorTreeAnalysis, _>();
@@ -4724,8 +4728,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
         let reshape = cx.mutate();
@@ -4762,8 +4766,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
         let report = cx.mutate().done();
@@ -4810,8 +4814,8 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
-        let results = Reqs::collect(&fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
         let reshape = cx.mutate();
@@ -4872,16 +4876,16 @@ mod tests {
 
         let function = FunctionView::from(m.view(f));
         let mut fam = FunctionAnalysisManager::new();
-        Reqs::prefetch(&mut fam, function)?;
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
 
         // Pre-edit cached tree: `next` is reachable (entry → next).
         assert!(
-            fam.cached_result::<DominatorTreeAnalysis, _>(function)
+            fam.cached_result_view::<DominatorTreeAnalysis>(function)
                 .expect("dom tree was prefetched")
                 .is_reachable_from_entry(next_label)
         );
 
-        let results = Reqs::collect(&fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
         let mut reshape = cx.mutate();
 
