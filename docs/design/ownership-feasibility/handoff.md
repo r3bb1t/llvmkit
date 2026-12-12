@@ -6,7 +6,22 @@ and samples for `645c2111`. Commit `85a6cfd2` supplied the implementation
 corrections and measured candidate. The first M4 submission ended at
 `2ae4db22`. The independent review found gaps in the live analysis borrow
 and ordinary custom folding. The follow-up below records those corrections.
-M5–M7 require explicit M4 approval.
+
+## M4 approval
+
+On December 12, 2026, the project owner approved M4 within the explicitly
+limited Revision 3.3 feasibility scope, including the corrections through
+`3b771f9def51d685e989b8c7b2cc226586eb6f6b`. The
+[review boundary](#review-boundary) continues to govern the scope. The
+[workspace failures](#workspace-quality-gates) and
+[strict optimizer failures](#strict-upstream-optimizer-gate) remain
+baseline issues for separate repair. Both [follow-up performance runs](#follow-up-verification)
+remain part of the approval evidence.
+
+M5–M7 are paused. The subsequent milestone plan will incorporate the
+separate architecture investigation into stronger semantic instruction
+types, sealed operand capabilities, mathematical shapes, and automatic
+propagation of established type guarantees.
 
 ## Independent review follow-up
 
@@ -101,8 +116,8 @@ cross-block substitution on a closed CFG remains an unmeasured cost.
 [raw repeat](pairs-review-follow-up-repeat.csv) retain both results.
 
 The follow-up resolves the two independent review findings within the
-feasibility scope. M4 is ready for an explicit approval decision. The
-baseline Rust and optimizer failures still prevent a green workspace gate.
+approved feasibility scope. The baseline Rust and optimizer failures
+still prevent a green workspace gate.
 
 | Milestone | Handoff status |
 |---|---|
@@ -110,7 +125,7 @@ baseline Rust and optimizer failures still prevent a green workspace gate.
 | M1 | Covered typed writes reserve an edit stamp and mark interruption at the shared publication leaf. Explicit global and function DSO-local writes use the owner. Instruction attachment checks the receiving owner and the metadata ID before writing. Legacy interior mutability remains outside these bounds. |
 | M2 | Protected views are read-only. Only the checked typed addition and comparison family has protected emission. `available_value` retains integer widths, float kinds and pointer spaces. The verified callbr and musttail regressions cover placement. Custom folds used by the checked integer path reject invalid local substitutes on ordinary and protected builders. |
 | M3 | Covered writes expire previous acquisitions in both manager kinds. Provider callbacks get subject-bound queries, and typed prefetch gets its own vacant registration. Test coverage includes replacement, dependency cycles and failed-pass recovery. A clean prefetch refusal returns the original verified module. A pass that could have exercised a legacy writer receives conservative recovery. |
-| M4 | The generated schema methods compile at ordinary positions. Protected calls fail at their position bounds. See the follow-up verification and the outstanding workspace failures below. |
+| M4 | Approved within the Revision 3.3 feasibility scope. The generated schema methods compile at ordinary positions. Protected calls fail at their position bounds. See the follow-up verification and the outstanding workspace failures below. |
 
 ## Workspace quality gates
 
