@@ -38,7 +38,9 @@ fn unconditional_branch_cfg_edges() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
     let entry_label = entry.id();
@@ -68,7 +70,9 @@ fn conditional_branch_preserves_duplicate_edges() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let target = m.resolve(f)?.append_basic_block(&mut key, "target")?;
     let entry_label = entry.id();
@@ -98,7 +102,9 @@ fn switch_cfg_edges_include_default_then_cases() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i8_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
     let case0 = m.resolve(f)?.append_basic_block(&mut key, "case0")?;
@@ -144,7 +150,9 @@ fn indirectbr_cfg_edges_are_listed_destinations() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let bb1 = m.resolve(f)?.append_basic_block(&mut key, "bb1")?;
     let bb2 = m.resolve(f)?.append_basic_block(&mut key, "bb2")?;
@@ -182,9 +190,13 @@ fn invoke_cfg_edges_are_normal_then_unwind() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let normal = m.resolve(caller)?.append_basic_block(&mut key, "normal")?;
     let unwind = m.resolve(caller)?.append_basic_block(&mut key, "unwind")?;
@@ -223,9 +235,13 @@ fn callbr_cfg_edges_are_default_then_indirect_dests() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let dflt = m.resolve(caller)?.append_basic_block(&mut key, "default")?;
     let indirect = m
@@ -266,7 +282,9 @@ fn catchret_cfg_edge_is_target_block() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let cs_block = m.resolve(f)?.append_basic_block(&mut key, "cs")?;
     let cp_block = m.resolve(f)?.append_basic_block(&mut key, "cp")?;
     let ret_block = m.resolve(f)?.append_basic_block(&mut key, "ret")?;
@@ -305,7 +323,9 @@ fn cleanupret_cfg_edge_is_optional_unwind_dest() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
     let entry_label = entry.id();
@@ -333,7 +353,9 @@ fn catchswitch_cfg_edges_are_handlers_then_unwind_dest() -> Result<(), IrError> 
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let handler0 = m.resolve(f)?.append_basic_block(&mut key, "handler0")?;
     let handler1 = m.resolve(f)?.append_basic_block(&mut key, "handler1")?;
@@ -393,7 +415,9 @@ fn predecessors_are_in_use_list_order_not_block_order() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let b = m.resolve(f)?.append_basic_block(&mut key, "b")?;

@@ -28,7 +28,7 @@ fn int_type_n_constructor_matches_upstream_int3() {
 
 /// Type-level: `Width<N>` participates in the same trait surface as
 /// the Rust-scalar markers. This test just witnesses that
-/// [`crate::Module::add_typed_function`] accepts `Width<N>` in both the
+/// [`llvmkit_ir::Globals::add_typed_function`] accepts `Width<N>` in both the
 /// return and parameter position — and that the resulting handle is a
 /// `FunctionValue<Width<17>>` — mirroring the upstream pattern of using
 /// arbitrary-width types in function signatures (used pervasively in
@@ -36,11 +36,11 @@ fn int_type_n_constructor_matches_upstream_int3() {
 /// `srem-seteq-illegal-types.ll`).
 #[test]
 fn width_marker_works_as_return_marker() -> Result<(), llvmkit_ir::IrError> {
-    let m = module_new!("c")?;
-    let _f: FunctionValue<'_, Width<17>, _> = m
-        .resolve(
-            m.add_typed_function::<Width<17>, (Width<17>,), _>("identity17", Linkage::External)?,
-        )?
-        .as_function();
+    let mut m = module_new!("c")?;
+    let id = m
+        .layout_token()
+        .globals()
+        .add_typed_function::<Width<17>, (Width<17>,), _>("identity17", Linkage::External)?;
+    let _f: FunctionValue<'_, Width<17>, _> = m.resolve(id)?.as_function();
     Ok(())
 }

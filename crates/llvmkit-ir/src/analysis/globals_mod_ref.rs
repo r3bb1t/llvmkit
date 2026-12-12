@@ -337,8 +337,8 @@ impl<B: ModuleBrand> FunctionInfo<B> {
         let data = function.data();
         let effects = merged_function_memory_effects(
             module.module(),
-            &data.attributes.borrow(),
-            &data.function_attr_groups.borrow(),
+            &data.attributes(),
+            &data.function_attr_groups(),
         )
         .unwrap_or_else(MemoryEffects::unknown);
         let arg_memory_only = effects

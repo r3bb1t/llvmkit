@@ -382,7 +382,7 @@ fn a_global_widened_to_a_constant_is_a_global_value() -> IrResult<()> {
     let as_constant = m.resolve(g)?.as_constant();
     assert!(matches!(as_constant.kind(), ConstantKind::GlobalValue));
     assert!(!as_constant.is_constant_data());
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,
@@ -506,7 +506,7 @@ fn a_compact_form_is_classified_as_upstream_folds_it() -> IrResult<()> {
     let mut module = Module::dynamic("constants");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,

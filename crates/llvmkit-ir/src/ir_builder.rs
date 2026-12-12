@@ -122,10 +122,10 @@ use super::phi_check::valid_phi_result_type;
 use super::struct_body_state::StructBodyDyn;
 use super::struct_schema::{
     FieldArg, FieldLayout, FieldOf, IntoIrField, IrField, SchemaValue, StructFieldAt, StructOf,
-    StructSchema, StructSchemaValue,
+    StructSchema,
 };
 use super::sync_scope::SyncScope;
-use super::term_open_state::{Closed, Open};
+use super::term_open_state::Closed;
 use super::r#type::TypeSlotAccess;
 use super::r#type::{ElementCount, IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeData, TypeSlot};
 use super::typed_pointer_value::TypedPointerValue;
@@ -173,13 +173,18 @@ pub type TypedBlockWithParams<'ctx, R, Params, B> = (
     <Params as FunctionParamList>::Values<'ctx, B, Mutable>,
 );
 
+/// A variable-arity instruction retains its builder's layout loan until
+/// the caller finishes it. Only this module can issue a fresh open proof.
+#[derive(Debug)]
+pub struct Open<'loan>(core::marker::PhantomData<&'loan mut ()>);
+
 /// Pair returned by the width-erased [`IrBuilder::switch_dyn`] before
 /// the case list is closed. Erased sibling of
 /// [`TerminatedBlockSwitchTyped`], the way [`TerminatedBlockInvoke`] is of
 /// [`TerminatedBlockTypedInvoke`].
-pub type TerminatedBlockSwitch<'ctx, R, B> = (
+pub type TerminatedBlockSwitch<'m, 'ctx, R, B> = (
     BasicBlock<'ctx, R, Terminated, B>,
-    SwitchInst<'ctx, Open, B>,
+    SwitchInst<'ctx, Open<'m>, B>,
 );
 
 /// Pair returned by the TYPED [`IrBuilder::switch`] before the
@@ -187,9 +192,9 @@ pub type TerminatedBlockSwitch<'ctx, R, B> = (
 /// width-`W` [`SwitchInst`]. Every case added through the returned handle
 /// must share the condition's width `W` — a wrong-width case is a compile
 /// error. Typed sibling of [`TerminatedBlockSwitch`].
-pub type TerminatedBlockSwitchTyped<'ctx, R, W, B> = (
+pub type TerminatedBlockSwitchTyped<'m, 'ctx, R, W, B> = (
     BasicBlock<'ctx, R, Terminated, B>,
-    SwitchInst<'ctx, Open, B, W>,
+    SwitchInst<'ctx, Open<'m>, B, W>,
 );
 
 /// Pair returned by the width-erased block-argument switch builder
@@ -223,10 +228,22 @@ type LoweredSwitchCase<'ctx, 'args, R, B> = (
     &'args [Value<'ctx, B>],
 );
 
+/// An invoke edge whose target was admitted against this builder. A
+/// plain edge already passed its no-parameter check. An argument edge
+/// must seed its inputs only after admitting the complete call.
+type InvokeEdge<'ctx, 'args, R, B> = (BasicBlockLabel<'ctx, R, B>, Option<&'args [Value<'ctx, B>]>);
+
+/// The leading PHIs and their admitted operands stay together until this
+/// terminator publishes. No user callback runs between admission and seeding.
+struct AdmittedEdge<'ctx, 'args, B: ModuleBrand> {
+    parameters: Vec<crate::basic_block::ParameterPhi<'ctx>>,
+    arguments: &'args [Value<'ctx, B>],
+}
+
 /// Pair returned by `indirectbr` builders before destination insertion closes.
-pub type TerminatedBlockIndirectBr<'ctx, R, B> = (
+pub type TerminatedBlockIndirectBr<'m, 'ctx, R, B> = (
     BasicBlock<'ctx, R, Terminated, B>,
-    IndirectBrInst<'ctx, Open, B>,
+    IndirectBrInst<'ctx, Open<'m>, B>,
 );
 
 /// Pair returned by `invoke` builders.
@@ -245,9 +262,9 @@ pub type TerminatedBlockTypedInvoke<'ctx, R, Ret, B> = (
 );
 
 /// Pair returned by `catchswitch` builders before handler insertion closes.
-pub type TerminatedBlockCatchSwitch<'ctx, R, B> = (
+pub type TerminatedBlockCatchSwitch<'m, 'ctx, R, B> = (
     BasicBlock<'ctx, R, Terminated, B>,
-    CatchSwitchInst<'ctx, Open, B>,
+    CatchSwitchInst<'ctx, Open<'m>, B>,
 );
 
 /// Pair returned by `ret void` when the builder's return marker is statically
@@ -575,6 +592,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> CallSiteConfig<'ctx, B> {
         self
     }
 
+    /// Set the inline call attributes. The consuming builder checks their
+    /// type identities before interning the list, returning
+    /// [`IrError::ForeignType`] for a type from another module.
     #[must_use]
     pub fn attrs(mut self, attrs: CallAttributeData) -> Self {
         self.attrs = attrs;
@@ -589,7 +609,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> CallSiteConfig<'ctx, B> {
     /// against the call's own type, not the declaration). Left unset, the
     /// call site keeps deriving its type from the callee. A type from another
     /// module is refused by the builder that consumes this config, with
-    /// [`IrError::ForeignType`].
+    /// [`IrError::ForeignType`]. A typed call or invoke retains its declared
+    /// signature and refuses a different override. A dynamic invoke retains
+    /// its callee's return marker. Use [`FunctionValue::as_dyn`] to permit
+    /// another return type.
     pub fn call_site_type(mut self, fn_ty: FunctionType<'ctx, B, impl Capability>) -> Self {
         self.call_site_fn_ty = Some(fn_ty.read_only());
         self
@@ -638,15 +661,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> CallSiteConfig<'ctx, B> {
     /// calls it before the call site is created, so a refused input leaves the
     /// module unchanged: the bundles are admitted before the attribute list is
     /// interned.
-    pub(super) fn into_parts(self, module: &ModuleCore) -> IrResult<(String, CallSiteParts)> {
+    pub(super) fn into_parts(self, module: &ModuleCore) -> IrResult<(String, CallSiteParts<'_>)> {
+        self.attrs.require_owner(module.id())?;
         let operand_bundles = store_operand_bundles(self.operand_bundles, module.id())?;
         Ok((
             self.name,
-            CallSiteParts {
-                calling_conv: self.calling_conv,
-                attrs: module.context().intern_call_attributes(self.attrs),
-                operand_bundles,
-            },
+            CallSiteParts::new(module, self.calling_conv, self.attrs, operand_bundles),
         ))
     }
 }
@@ -663,11 +683,9 @@ pub(crate) fn validate_call_site_args<'ctx, B: ModuleBrand + 'ctx, C: Capability
     fn_ty: FunctionType<'ctx, B, C>,
     args: &[ValueSlot],
 ) -> IrResult<()> {
-    let params: Vec<Type<'ctx, B, C>> = fn_ty.params().collect();
-    let expected = u32::try_from(params.len())
-        .unwrap_or_else(|_| unreachable!("parameter count bounded by u32"));
-    let got =
-        u32::try_from(args.len()).unwrap_or_else(|_| unreachable!("argument count bounded by u32"));
+    let params = fn_ty.params();
+    let expected = params.len();
+    let got = args.len();
     let count_ok = if fn_ty.is_var_arg() {
         got >= expected
     } else {
@@ -676,14 +694,13 @@ pub(crate) fn validate_call_site_args<'ctx, B: ModuleBrand + 'ctx, C: Capability
     if !count_ok {
         return Err(IrError::CallArgumentCountMismatch { expected, got });
     }
-    for (i, (&arg, param_ty)) in args.iter().zip(params.iter()).enumerate() {
+    for (i, (&arg, param_ty)) in args.iter().zip(params).enumerate() {
         let arg_ty_id = module.context().value_data(arg).ty;
         // Internal: every caller admits `fn_ty` before validating.
         if arg_ty_id != param_ty.slot_trusting_same_module() {
             let arg_ty = Type::new(arg_ty_id, ModuleRef::<B, ReadOnly>::new(module));
             return Err(IrError::CallArgumentTypeMismatch {
-                index: u32::try_from(i)
-                    .unwrap_or_else(|_| unreachable!("argument index bounded by u32")),
+                index: i,
                 expected: param_ty.to_string(),
                 got: arg_ty.to_string(),
             });
@@ -734,14 +751,7 @@ where
     let fn_ty = fn_ty.admitted_at(module_ref)?;
     let callee = callee.slot_in(module.id())?;
     let (fn_ty, return_ty) = resolve_erased_call_site_type(module_ref, fn_ty, config)?;
-    let ret_data = module.context().type_data(return_ty);
-    if !crate::function::signature_matches_marker::<R>(ret_data) {
-        return Err(IrError::ReturnTypeMismatch {
-            expected: crate::marker::marker_kind_label::<R>()
-                .unwrap_or_else(|| unreachable!("Dyn marker matches every signature")),
-            got: fn_ty.return_type().kind_label(),
-        });
-    }
+    crate::function::require_return_marker::<R, _>(fn_ty.return_type())?;
     let mut arg_ids: Vec<ValueSlot> = Vec::new();
     for arg in args {
         let v = arg.into_erased_value(module_ref)?;
@@ -1005,9 +1015,10 @@ impl crate::module::PendingSemanticEdit<'_> {
         incoming: ValueSlot,
         predecessor: ValueSlot,
     ) {
-        phi.incoming
-            .borrow_mut()
-            .push((core::cell::Cell::new(incoming), predecessor));
+        phi.incoming.write(self).push((
+            crate::publication_cell::PublicationCell::new(incoming),
+            predecessor,
+        ));
         self.core()
             .context()
             .add_use(incoming, ValueUse::Instruction(result));
@@ -1531,7 +1542,10 @@ where
                 got: Type::new(val_ty, self.mutable_ref()).rendered(),
             });
         }
+        crate::instr_types::HungOffOperands::Phi
+            .require_room(phi_payload.incoming.borrow().len(), 1)?;
         self.add_admitted_phi_input(
+            None,
             phi_payload,
             phi_id,
             val_id,
@@ -1544,6 +1558,7 @@ where
     // successful incoming edges retain their documented publication.
     fn add_admitted_phi_input(
         &self,
+        revision: Option<&core::cell::Cell<u64>>,
         phi_payload: &PhiData,
         phi_id: ValueSlot,
         val_id: ValueSlot,
@@ -1563,7 +1578,7 @@ where
                 block: crate::asm_writer::block_slot_label(self.mutable_ref(), block_id),
             });
         }
-        let edit = self.module.begin_semantic_edit()?;
+        let edit = self.module.begin_publication(revision)?;
         edit.append_checked_phi_incoming(phi_payload, phi_id, val_id, block_id);
         edit.complete();
         Ok(())
@@ -1819,8 +1834,8 @@ where
         // per-position `values_from_phi_values` wraps cannot mistype; the
         // capability token is minted here exactly as `TypedFunctionValue`
         // does before reading a function's typed parameters.
-        let validated = ValidatedFunctionParams::new();
-        let values = Params::values_from_phi_values(&phi_values, &validated);
+        let validated = ValidatedFunctionParams::new(phi_values.as_slice());
+        let values = Params::values_from_phi_values(&validated);
         Ok((bb.retag_params::<Params>(), values))
     }
 }
@@ -2657,17 +2672,20 @@ where
                 let flags =
                     OverflowFlags::from_parts(payload.no_unsigned_wrap, payload.no_signed_wrap);
                 self.folder
-                    .fold_int_bin_op_no_wrap(opcode, lhs, rhs, flags)?
+                    .fold_int_bin_op_no_wrap(self.fold_writer(), opcode, lhs, rhs, flags)?
             }
             BinaryOpcode::Udiv | BinaryOpcode::Sdiv | BinaryOpcode::Lshr | BinaryOpcode::Ashr => {
                 self.folder.fold_int_bin_op_exact(
+                    self.fold_writer(),
                     opcode,
                     lhs,
                     rhs,
                     ExactFlags::from_parts(payload.is_exact),
                 )?
             }
-            _ => self.folder.fold_int_bin_op(opcode, lhs, rhs)?,
+            _ => self
+                .folder
+                .fold_int_bin_op(self.fold_writer(), opcode, lhs, rhs)?,
         };
         if let Some(folded) = folded {
             let folded = self.accept_folded_int(folded, lhs)?;
@@ -2790,18 +2808,26 @@ where
             BinaryOpcode::Add | BinaryOpcode::Sub | BinaryOpcode::Mul | BinaryOpcode::Shl => {
                 let overflow =
                     OverflowFlags::from_parts(accepted.no_unsigned_wrap, accepted.no_signed_wrap);
-                self.folder
-                    .fold_no_wrap_bin_op_dyn(opcode, lhs, rhs, overflow)?
+                self.folder.fold_no_wrap_bin_op_dyn(
+                    self.fold_writer(),
+                    opcode,
+                    lhs,
+                    rhs,
+                    overflow,
+                )?
             }
             BinaryOpcode::Udiv | BinaryOpcode::Sdiv | BinaryOpcode::Lshr | BinaryOpcode::Ashr => {
                 self.folder.fold_exact_bin_op_dyn(
+                    self.fold_writer(),
                     opcode,
                     lhs,
                     rhs,
                     ExactFlags::from_parts(accepted.is_exact),
                 )?
             }
-            _ => self.folder.fold_bin_op_dyn(opcode, lhs, rhs)?,
+            _ => self
+                .folder
+                .fold_bin_op_dyn(self.fold_writer(), opcode, lhs, rhs)?,
         };
         if let Some(folded) = folded {
             let folded = self.checked_folded_value(folded, lhs.ty().slot_trusting_same_module())?;
@@ -3102,7 +3128,9 @@ where
 
         let result_ty = true_v.ty().slot_trusting_same_module();
         if self.fold_operands_resolved([cond, true_v, false_v])
-            && let Some(folded) = self.folder.fold_select_dyn(cond, true_v, false_v)?
+            && let Some(folded) =
+                self.folder
+                    .fold_select_dyn(self.fold_writer(), cond, true_v, false_v)?
         {
             return Ok(self.checked_folded_value(folded, result_ty)?.id());
         }
@@ -3169,7 +3197,9 @@ where
             .into());
         }
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self.folder.fold_bin_op_fmf_dyn(opcode, lhs, rhs, fmf)?
+            && let Some(folded) =
+                self.folder
+                    .fold_bin_op_fmf_dyn(self.fold_writer(), opcode, lhs, rhs, fmf)?
         {
             return Ok(self
                 .checked_folded_value(folded, lhs.ty().slot_trusting_same_module())?
@@ -3259,9 +3289,9 @@ where
             return Err(BuilderError::FnegOperandType.into());
         }
         if self.fold_operands_resolved([value])
-            && let Some(folded) = self
-                .folder
-                .fold_un_op_fmf_dyn(UnaryOpcode::Fneg, value, fmf)?
+            && let Some(folded) =
+                self.folder
+                    .fold_un_op_fmf_dyn(self.fold_writer(), UnaryOpcode::Fneg, value, fmf)?
         {
             return Ok(self
                 .checked_folded_value(folded, value.ty().slot_trusting_same_module())?
@@ -3710,7 +3740,9 @@ where
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self.folder.fold_fp_bin_op(opcode, lhs, rhs, self.fmf)?
+            && let Some(folded) =
+                self.folder
+                    .fold_fp_bin_op(self.fold_writer(), opcode, lhs, rhs, self.fmf)?
         {
             return self.accept_folded_fp(folded, lhs);
         }
@@ -3747,7 +3779,9 @@ where
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self.folder.fold_fp_bin_op(opcode, lhs, rhs, fmf)?
+            && let Some(folded) =
+                self.folder
+                    .fold_fp_bin_op(self.fold_writer(), opcode, lhs, rhs, fmf)?
         {
             return self.accept_folded_fp(folded, lhs);
         }
@@ -3905,7 +3939,9 @@ where
         let rhs = rhs.into_float_value(self.mutable_ref())?;
         let i1 = self.mutable_ref().bool_type();
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self.folder.fold_fp_cmp(pred, lhs, rhs)?
+            && let Some(folded) = self
+                .folder
+                .fold_fp_cmp(self.fold_writer(), pred, lhs, rhs)?
         {
             return self.accept_folded_compare(folded).map(|folded| folded.id());
         }
@@ -3939,7 +3975,9 @@ where
         let rhs = rhs.into_float_value(self.mutable_ref())?;
         let i1 = self.mutable_ref().bool_type();
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self.folder.fold_fp_cmp(pred, lhs, rhs)?
+            && let Some(folded) = self
+                .folder
+                .fold_fp_cmp(self.fold_writer(), pred, lhs, rhs)?
         {
             return self.accept_folded_compare(folded).map(|folded| folded.id());
         }
@@ -4215,7 +4253,9 @@ where
     {
         let v = value.into_float_value(self.mutable_ref())?;
         if self.fold_operands_resolved([v])
-            && let Some(folded) = self.folder.fold_fp_un_op(UnaryOpcode::Fneg, v, fmf)?
+            && let Some(folded) =
+                self.folder
+                    .fold_fp_un_op(self.fold_writer(), UnaryOpcode::Fneg, v, fmf)?
         {
             return self.accept_folded_fp(folded, v).map(|v| v.id());
         }
@@ -4330,15 +4370,26 @@ where
         // Internal: the aggregate was admitted by its lift.
         let leaf_ty =
             walk_aggregate_for_builder(self.module, agg.ty().slot_trusting_same_module(), indices)?;
+        self.extract_admitted_value(agg, leaf_ty, indices, name)
+            .map(|value| value.id())
+    }
+
+    fn extract_admitted_value(
+        &self,
+        agg: Value<'ctx, B>,
+        leaf_ty: TypeSlot,
+        indices: &[u32],
+        name: impl AsRef<str>,
+    ) -> IrResult<Value<'ctx, B>> {
         if self.fold_operands_resolved([agg])
             && let Some(folded) = self.folder.fold_extract_value_dyn(agg, indices)?
         {
-            return self.checked_folded_value(folded, leaf_ty).map(|v| v.id());
+            return self.checked_folded_value(folded, leaf_ty);
         }
         let payload = ExtractValueInstData::new(agg.slot_trusting_same_module(), indices.to_vec());
         let inst =
             self.publish_instruction(leaf_ty, InstructionKindData::ExtractValue(payload), name)?;
-        Ok(inst.to_erased().id())
+        Ok(inst.to_erased())
     }
 
     /// Produce `insertvalue <agg-ty> <agg>, <elt-ty> <elt>, idx0, ...`.
@@ -4400,6 +4451,17 @@ where
             .into());
         }
         // Internal: the aggregate and the value were admitted by their lifts.
+        self.insert_admitted_value(agg, val, indices, name)
+            .map(|value| value.id())
+    }
+
+    fn insert_admitted_value(
+        &self,
+        agg: Value<'ctx, B>,
+        val: Value<'ctx, B>,
+        indices: &[u32],
+        name: impl AsRef<str>,
+    ) -> IrResult<Value<'ctx, B>> {
         let agg_ty = agg.ty().slot_trusting_same_module();
         let leaf_ty = walk_aggregate_for_builder(self.module, agg_ty, indices)?;
         if val.ty().slot_trusting_same_module() != leaf_ty {
@@ -4409,9 +4471,11 @@ where
             });
         }
         if self.fold_operands_resolved([agg, val])
-            && let Some(folded) = self.folder.fold_insert_value_dyn(agg, val, indices)?
+            && let Some(folded) =
+                self.folder
+                    .fold_insert_value_dyn(self.fold_writer(), agg, val, indices)?
         {
-            return self.checked_folded_value(folded, agg_ty).map(|v| v.id());
+            return self.checked_folded_value(folded, agg_ty);
         }
         let payload = InsertValueInstData::new(
             agg.slot_trusting_same_module(),
@@ -4420,10 +4484,27 @@ where
         );
         let inst =
             self.publish_instruction(agg_ty, InstructionKindData::InsertValue(payload), name)?;
-        Ok(inst.to_erased().id())
+        Ok(inst.to_erased())
     }
 
     /// Extract a named-struct schema field and return the field's typed wrapper.
+    /// An open conversion can supply a value unrelated to this module
+    /// or layout. Establish both facts before using its type slot.
+    fn admit_field_operand<L: FieldLayout>(
+        &self,
+        value: Value<'ctx, B>,
+    ) -> IrResult<Value<'ctx, B>> {
+        let value = value.admitted_at(self.mutable_ref())?;
+        if !L::matches_type(value.ty(), CrateOnly(())) {
+            return Err(IrError::TypeIdentityMismatch {
+                expected: L::rendered(self.mutable_ref(), CrateOnly(())),
+                got: value.ty().rendered(),
+            });
+        }
+        Ok(value)
+    }
+
+    /// Check the supplied aggregate and requested field against the schema.
     pub fn extract_field<Schema, Field, Aggregate, Name>(
         &self,
         aggregate: Aggregate,
@@ -4437,7 +4518,7 @@ where
         Name: AsRef<str>,
     {
         let module = self.mutable_ref();
-        let aggregate = aggregate.into_ir_field(module)?;
+        let aggregate = self.admit_field_operand::<Schema>(aggregate.into_ir_field(module)?)?;
         // Internal: the aggregate was admitted by its lift.
         let leaf_ty = walk_aggregate_for_builder(
             self.module,
@@ -4459,7 +4540,7 @@ where
         }
         // The value this answers with proves the leaf is the layout's type.
         <Field::Layout as FieldLayout>::hold_type(leaf, CrateOnly(()));
-        let raw = self.resolve(self.extract_value(aggregate, [index], name)?)?;
+        let raw = self.extract_admitted_value(aggregate, leaf_ty, &[index], name)?;
         // The read has the leaf's type — `extract_value` refuses a fold of
         // any other — and the leaf is the layout's type.
         Ok(Field::wrap(<Field::Layout as FieldLayout>::value_of(
@@ -4660,16 +4741,14 @@ where
         let module = self.mutable_ref();
         let aggregate = aggregate.into_ir_field(module)?;
         let value = value.into_ir_field(module)?;
-        let raw = self.resolve(self.insert_value(aggregate, value, [index], name)?)?;
-        // `IntoLayoutValue` is open — the derive implements it in the user's
-        // crate — so an aggregate lift may hand back a struct of another type;
-        // the result is checked against `Schema` before it is wrapped.
-        Ok(<Schema::Value<'ctx, B, Mutable> as StructSchemaValue<
-            'ctx,
-            Schema,
-            B,
-            Mutable,
-        >>::from_schema_value(SchemaValue::try_new(raw)?))
+        // Both external conversions have finished. Neither can change
+        // the other operand after admission.
+        let aggregate = self.admit_field_operand::<Schema>(aggregate)?;
+        let value = self.admit_field_operand::<Field::Layout>(value)?;
+        let raw = self.insert_admitted_value(aggregate, value, &[index], name)?;
+        // Both publication and a checked fold retain the aggregate type.
+        <Schema as FieldLayout>::hold_type(raw.ty(), CrateOnly(()));
+        Ok(<Schema as FieldLayout>::value_of(raw, CrateOnly(())))
     }
 
     // ---- Vector ops: extractelement / insertelement / shufflevector ----
@@ -4702,7 +4781,9 @@ where
             }
         };
         if self.fold_operands_resolved([vec, idx])
-            && let Some(folded) = self.folder.fold_extract_element_dyn(vec, idx)?
+            && let Some(folded) =
+                self.folder
+                    .fold_extract_element_dyn(self.fold_writer(), vec, idx)?
         {
             return self.checked_folded_value(folded, elem_ty).map(|v| v.id());
         }
@@ -4738,7 +4819,9 @@ where
         // Internal: the vector, element and index were admitted by their lifts.
         let vec_ty = vec.ty().slot_trusting_same_module();
         if self.fold_operands_resolved([vec, val, idx])
-            && let Some(folded) = self.folder.fold_insert_element_dyn(vec, val, idx)?
+            && let Some(folded) =
+                self.folder
+                    .fold_insert_element_dyn(self.fold_writer(), vec, val, idx)?
         {
             return self.checked_folded_value(folded, vec_ty).map(|v| v.id());
         }
@@ -4813,7 +4896,9 @@ where
             return Err(BuilderError::InvalidShuffleVectorOperands.into());
         }
         if self.fold_operands_resolved([l, r])
-            && let Some(folded) = self.folder.fold_shuffle_vector_dyn(l, r, mask)?
+            && let Some(folded) =
+                self.folder
+                    .fold_shuffle_vector_dyn(self.fold_writer(), l, r, mask)?
         {
             return self
                 .checked_folded_value(folded, result_ty_id)
@@ -5821,7 +5906,7 @@ where
     /// let m = key.module();
     /// let i32_ty = m.i32_type();
     /// let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
-    /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    /// let f = key.globals().add_function_dyn("f", fn_ty, Linkage::External)?;
     /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     /// let n: llvmkit_ir::IntValue<'_, llvmkit_ir::IntDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -6211,7 +6296,7 @@ where
     /// let m = key.module();
     /// let ptr_ty = m.ptr_type_in::<0>();
     /// let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    /// let f = key.globals().add_function_dyn("f", fn_ty, Linkage::External)?;
     /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     /// let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -6308,8 +6393,7 @@ where
         A: crate::AddrSpace,
         V: IntoIrField<'ctx, T, B>,
     {
-        let v = value.into_ir_field(self.mutable_ref())?;
-        self.store(v, ptr.as_pointer_value())
+        self.store_field(value, ptr, MaybeAlign::NONE)
     }
 
     /// Same as [`Self::typed_store`] plus an explicit alignment slot.
@@ -6324,8 +6408,27 @@ where
         A: crate::AddrSpace,
         V: IntoIrField<'ctx, T, B>,
     {
-        let v = value.into_ir_field(self.mutable_ref())?;
-        self.store_with_align(v, ptr.as_pointer_value(), align)
+        self.store_field(value, ptr, MaybeAlign::new(align))
+    }
+
+    fn store_field<T: IrField, A: crate::AddrSpace>(
+        &self,
+        value: impl IntoIrField<'ctx, T, B>,
+        ptr: TypedPointerValue<'ctx, T, A, B>,
+        align: MaybeAlign,
+    ) -> IrResult<StoreInst<'ctx, B>> {
+        let value = value.into_ir_field(self.mutable_ref())?;
+        let ptr = ptr.as_pointer_value().slot_in(self.module.id())?;
+        let value = self.admit_field_operand::<T::Layout>(value)?;
+        let payload = self.store_payload_lifted(
+            value,
+            ptr,
+            align,
+            false,
+            AtomicOrdering::NotAtomic,
+            SyncScope::System,
+        )?;
+        self.store_inner(payload)
     }
 
     /// Builder-pattern `store` construction: `volatile`, alignment,
@@ -6350,7 +6453,7 @@ where
     /// let i32_ty = m.i32_type();
     /// let ptr_ty = m.ptr_type_in::<0>();
     /// let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    /// let f = key.globals().add_function_dyn("f", fn_ty, Linkage::External)?;
     /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     /// let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -6488,13 +6591,9 @@ where
     /// never caller-asserted. Mirrors `IRBuilder::CreateCall(FunctionCallee,
     /// ArrayRef<Value*>, ...)` with the callee schema statically pinned.
     ///
-    /// No runtime argument-count/type check is needed here (unlike the
-    /// dyn paths): [`TypedFunctionValue::try_from_function`] already
-    /// proved the callee's real declared parameter types match
-    /// `Params` exactly, and the `A: CallArgs<'ctx, Params, B>` bound
-    /// already proves `args` lowers to the same schema — the two facts
-    /// compose transitively, so the argument list is correct by
-    /// construction.
+    /// The callee facade has already checked the concrete schema. Ordinary
+    /// typed arguments require no further type check. A custom projection
+    /// returning [`crate::CheckedCallArg`] requests dynamic type checking.
     ///
     /// Returns the storable [`TypedCallInstId<Ret, B>`](crate::TypedCallInstId);
     /// view it to reach [`TypedCallInst::result`](crate::TypedCallInst::result).
@@ -6512,14 +6611,15 @@ where
         Name: AsRef<str>,
     {
         let f = callee.into_typed_callee(self.mutable_ref())?.as_function();
-        let arg_ids = args.lower(self.mutable_ref(), CrateOnly(()))?.0;
-        let payload = CallInstData::new(
+        let arg_ids = args
+            .lower(self.mutable_ref(), CrateOnly(()))?
+            .for_call(self.module, || f.signature())?;
+        let payload = CallInstData::plain_typed(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids,
-            TailCallKind::None,
-            FastMathFlags::empty(),
-            CallSiteParts::plain(self.module, f.calling_conv()),
+            self.module,
+            f.calling_conv(),
         );
         let inst = self.publish_instruction(
             f.return_type().slot_trusting_same_module(),
@@ -6548,16 +6648,24 @@ where
         Callee: IntoTypedCallee<'ctx, Ret, Params, B>,
     {
         let f = callee.into_typed_callee(self.mutable_ref())?.as_function();
-        let arg_ids = args.lower(self.mutable_ref(), CrateOnly(()))?.0;
+        if let Some(spelled) = config.call_site_fn_ty() {
+            f.signature()
+                .as_type()
+                .read_only()
+                .require_match(spelled.as_type())?;
+        }
+        let arg_ids = args
+            .lower(self.mutable_ref(), CrateOnly(()))?
+            .for_call(self.module, || f.signature())?;
         let (name, parts) = config.into_parts(self.module)?;
         let payload = CallInstData::new(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
-            arg_ids,
+            arg_ids.into_slots(),
             TailCallKind::None,
             FastMathFlags::empty(),
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
@@ -6623,7 +6731,8 @@ where
             .as_function();
         let mut arg_ids: Vec<ValueSlot> = fixed_args
             .lower(self.mutable_ref(), CrateOnly(()))?
-            .0
+            .for_call(self.module, || f.signature())?
+            .into_slots()
             .into_vec();
         for v in varargs {
             arg_ids.push(
@@ -6638,7 +6747,7 @@ where
             TailCallKind::None,
             FastMathFlags::empty(),
             CallSiteParts::plain(self.module, f.calling_conv()),
-        );
+        )?;
         let inst = self.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
@@ -6679,14 +6788,35 @@ where
         builder.build()
     }
 
+    /// Resolve a descriptor during emission, using `address_space` for a fresh
+    /// declaration. A matching existing declaration keeps its address space.
+    /// A conflicting declaration of a different type is renamed according
+    /// to [`Globals::get_or_insert_intrinsic_declaration`].
+    pub fn declare_intrinsic_in<C: Capability>(
+        &mut self,
+        descriptor: &IntrinsicDescriptor<'ctx, B, C>,
+        address_space: crate::AddressSpace,
+    ) -> IrResult<crate::FunctionId<Dyn, B>>
+    where
+        S: InsertionPlace,
+    {
+        Globals::from_builder(self)
+            .intrinsic_declaration_in(descriptor, address_space)
+            .map(|function| function.id())
+    }
+
     /// Flat descriptor-backed intrinsic-call form.
+    ///
+    /// As in `IRBuilderBase::CreateIntrinsic`, resolving the declaration
+    /// precedes building the call. A later call error leaves the declaration.
     pub fn intrinsic_call<Name, C: Capability>(
-        &self,
+        &mut self,
         descriptor: &IntrinsicDescriptor<'ctx, B, C>,
         args: &[Value<'ctx, B>],
         name: Name,
     ) -> IrResult<IntrinsicInstId<Dyn, B>>
     where
+        S: InsertionPlace,
         Name: AsRef<str>,
     {
         let mut builder = self.intrinsic_call_builder(descriptor)?.name(name.as_ref());
@@ -6698,12 +6828,18 @@ where
 
     /// Builder-pattern descriptor-backed intrinsic-call construction.
     pub fn intrinsic_call_builder<C: Capability>(
-        &self,
+        &mut self,
         descriptor: &IntrinsicDescriptor<'ctx, B, C>,
-    ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, S, R>> {
-        let callee = self
+    ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, S, R>>
+    where
+        S: InsertionPlace,
+    {
+        let space = self
             .mutable_ref()
-            .get_or_insert_intrinsic_declaration(descriptor)?;
+            .module()
+            .data_layout()
+            .program_addr_space();
+        let callee = Globals::from_builder(self).intrinsic_declaration_in(descriptor, space)?;
         let mut inner = self.call_builder(callee);
         inner.intrinsic_descriptor = Some(descriptor.read_only());
         Ok(IntrinsicCallBuilder { inner })
@@ -6711,13 +6847,14 @@ where
 
     /// Flat ID/name intrinsic-call form for typed convenience wrappers.
     pub fn intrinsic_call_by_id<I, V, IntrinsicName, ResultName>(
-        &self,
+        &mut self,
         id: IntrinsicId,
         intrinsic_name: IntrinsicName,
         args: I,
         result_name: ResultName,
     ) -> IrResult<IntrinsicInstId<Dyn, B>>
     where
+        S: InsertionPlace,
         IntrinsicName: AsRef<str>,
         ResultName: AsRef<str>,
         I: IntoIterator<Item = V>,
@@ -6735,11 +6872,12 @@ where
     /// Builder-pattern ID/name intrinsic-call construction for typed
     /// convenience wrappers.
     pub fn intrinsic_call_builder_by_id<Name>(
-        &self,
+        &mut self,
         id: IntrinsicId,
         intrinsic_name: Name,
     ) -> IrResult<IntrinsicCallBuilder<'_, 'm, 'ctx, B, F, S, R>>
     where
+        S: InsertionPlace,
         Name: AsRef<str>,
     {
         let callee = self.intrinsic_callee_by_id(id, intrinsic_name)?;
@@ -6805,16 +6943,17 @@ where
     ///
     /// # Errors
     ///
-    /// As [`Module::get_or_insert_intrinsic_declaration_by_signature`], then as
+    /// As [`Globals::get_or_insert_intrinsic_declaration_by_signature`], then as
     /// the call builder's `build`.
     pub fn intrinsic_call_by_signature<T, I, V, Name>(
-        &self,
+        &mut self,
         return_type: T,
         id: IntrinsicId,
         args: I,
         name: Name,
     ) -> IrResult<IntrinsicInstId<Dyn, B>>
     where
+        S: InsertionPlace,
         T: IrType<'ctx, B>,
         I: IntoIterator<Item = V>,
         V: IntoErasedValue<'ctx, B>,
@@ -6825,7 +6964,7 @@ where
             .into_iter()
             .map(|arg| arg.into_erased_value(module))
             .collect::<IrResult<Vec<_>>>()?;
-        let callee = module.get_or_insert_intrinsic_declaration_by_signature(
+        let callee = Globals::from_builder(self).intrinsic_by_signature(
             id,
             return_type,
             args.iter().map(|arg| arg.ty()),
@@ -6840,11 +6979,12 @@ where
     }
 
     fn intrinsic_callee_by_id<Name>(
-        &self,
+        &mut self,
         id: IntrinsicId,
         intrinsic_name: Name,
     ) -> IrResult<FunctionValue<'ctx, Dyn, B>>
     where
+        S: InsertionPlace,
         Name: AsRef<str>,
     {
         let name = intrinsic_name.as_ref();
@@ -6853,8 +6993,10 @@ where
                 name: name.to_owned(),
             });
         }
-        self.mutable_ref()
-            .get_or_insert_intrinsic_declaration_by_name(name)
+        let module = self.mutable_ref();
+        let descriptor = crate::intrinsics::descriptor_for_name(module, id, name)?;
+        let space = module.module().data_layout().program_addr_space();
+        Globals::from_builder(self).intrinsic_declaration_in(&descriptor, space)
     }
 
     /// Builder-pattern call construction. Returns a
@@ -6974,7 +7116,7 @@ where
             tail_call_kind,
             fmf,
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(return_ty, InstructionKindData::Call(payload), name)?;
         Ok(CallInstId::from_raw(
             self.module.id(),
@@ -6982,23 +7124,12 @@ where
         ))
     }
 
-    /// TYPED indirect call through a function-pointer value: the
-    /// callee's function type is constructed from the `Sig` schema, so
-    /// it is never spelled by hand and can never drift from
-    /// `Sig::Params` / `Sig::Ret`. Mirrors `IRBuilder::CreateCall(FunctionType*,
-    /// Value* callee, args)` — the opaque-pointer form where the pointee
-    /// type is supplied separately — with the pointee type derived
-    /// instead of caller-asserted.
+    /// Indirect call through an opaque pointer. Build the function type from
+    /// `Sig` and check its arity, return schema and concrete return marker before
+    /// emitting the instruction. As in `IRBuilder::CreateCall(FunctionType*,
+    /// Value* callee, args)`, the actual pointee type is the caller's contract.
     ///
-    /// Spell as: `b.indirect_call::<fn(i32) -> i32, _, _, _>(fp, (x,), "r")?`.
-    ///
-    /// No runtime argument-count/type check is needed: `fn_ty` is
-    /// constructed from `Sig::Params` in this same call, and
-    /// `A: CallArgs<'ctx, Sig::Params, B>` already proves `args` lowers
-    /// to that identical schema — the underlying function pointer's
-    /// *actual* pointee type is an indirect-call trust boundary LLVM
-    /// itself does not statically check either (mirrors
-    /// `IRBuilder::CreateCall`'s own opaque-pointer contract).
+    /// Spell as `b.indirect_call::<fn(i32) -> i32, _, _, _>(fp, (x,), "r")?`.
     pub fn indirect_call<Sig, A, Callee, Name>(
         &self,
         callee: Callee,
@@ -7015,18 +7146,22 @@ where
         let module = self.mutable_ref();
         plan_signature_mint::<Sig::Ret, Sig::Params, B>(module)?;
         // Lowered before the mint: a refused argument mints no part of `Sig`.
-        let arg_ids = args.lower(self.mutable_ref(), CrateOnly(()))?.0;
+        let args = args.lower(module, CrateOnly(()))?;
         let ret = <Sig::Ret as FunctionReturn>::ir_type(module)?;
         let params = <Sig::Params as FunctionParamList>::ir_types(module)?;
         let fn_ty = self.schema_view().function_type(ret, params)?;
+        let arg_ids = args.for_call(self.module, || fn_ty)?;
+        crate::function_signature::check_schema::<Sig::Ret, Sig::Params, _>(fn_ty)?;
+        crate::function::require_return_marker::<<Sig::Ret as FunctionReturn>::Marker, _>(
+            fn_ty.return_type(),
+        )?;
         let callee_v = IsValue::as_erased(callee);
-        let payload = CallInstData::new(
+        let payload = CallInstData::plain_typed(
             callee_v.slot_trusting_same_module(),
             fn_ty.slot_trusting_same_module(),
             arg_ids,
-            TailCallKind::None,
-            FastMathFlags::empty(),
-            CallSiteParts::plain(self.module, crate::CallingConv::C),
+            self.module,
+            crate::CallingConv::C,
         );
         let inst = self.publish_instruction(
             fn_ty.return_type().slot_trusting_same_module(),
@@ -7402,9 +7537,13 @@ where
             self.gep_return_type(ptr_value.ty(), index_values.iter().map(|index| index.ty()));
         if self
             .fold_operands_resolved(core::iter::once(ptr_value).chain(index_values.iter().copied()))
-            && let Some(folded) =
-                self.folder
-                    .fold_gep_dyn(source_ty, ptr_value, &index_values, flags)?
+            && let Some(folded) = self.folder.fold_gep_dyn(
+                self.fold_writer(),
+                source_ty,
+                ptr_value,
+                &index_values,
+                flags,
+            )?
         {
             return Ok(self
                 .checked_folded_value(folded, result_ty.slot_trusting_same_module())?
@@ -7468,9 +7607,13 @@ where
         let result_ty = result_ptr_ty.as_type().slot_trusting_same_module();
         if self
             .fold_operands_resolved(core::iter::once(ptr_value).chain(idx_values.iter().copied()))
-            && let Some(folded) =
-                self.folder
-                    .fold_gep_dyn(source_ty, ptr_value, &idx_values, flags)?
+            && let Some(folded) = self.folder.fold_gep_dyn(
+                self.fold_writer(),
+                source_ty,
+                ptr_value,
+                &idx_values,
+                flags,
+            )?
         {
             let folded = self.checked_folded_value(folded, result_ty)?;
             return Ok(PointerValue::from_value_unchecked(folded).id());
@@ -8212,14 +8355,19 @@ where
         };
         if self.fold_operands_resolved([v]) {
             if let Ok(constant) = Constant::try_from(v)
-                && let Some(folded) = self
-                    .folder
-                    .create_pointer_bitcast_or_addrspace_cast(constant, dst_ty.as_type())?
+                && let Some(folded) = self.folder.create_pointer_bitcast_or_addrspace_cast(
+                    self.fold_writer(),
+                    constant,
+                    dst_ty.as_type(),
+                )?
             {
                 let folded = self.checked_folded_value(folded, dst_slot)?;
                 return Ok(PointerValue::from_value_unchecked(folded).id());
             }
-            if let Some(folded) = self.folder.fold_cast_dyn(opcode, v, dst_ty.as_type())? {
+            if let Some(folded) =
+                self.folder
+                    .fold_cast_dyn(self.fold_writer(), opcode, v, dst_ty.as_type())?
+            {
                 let folded = self.checked_folded_value(folded, dst_slot)?;
                 return Ok(PointerValue::from_value_unchecked(folded).id());
             }
@@ -8298,13 +8446,18 @@ where
             });
         }
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = folder::narrow_folded_bool(self.folder.fold_cmp_dyn(
-                pred.into(),
-                IsValue::as_erased(lhs),
-                IsValue::as_erased(rhs),
-            )?)?
+            && let Some(folded) = folder::narrow_folded_bool(
+                self.folder.fold_cmp_dyn(
+                    self.fold_writer(),
+                    pred.into(),
+                    IsValue::as_erased(lhs),
+                    IsValue::as_erased(rhs),
+                )?,
+                self.module.id(),
+            )?
         {
-            return self.accept_folded_compare(folded).map(|folded| folded.id());
+            self.admit_fold_availability(folded.as_erased())?;
+            return Ok(folded.id());
         }
         let payload = super::instr_types::CmpInstData::new(
             pred,
@@ -8493,7 +8646,9 @@ where
             .into());
         }
         if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self.folder.fold_int_cmp(predicate, lhs, rhs)?
+            && let Some(folded) =
+                self.folder
+                    .fold_int_cmp(self.fold_writer(), predicate, lhs, rhs)?
         {
             let folded = self.accept_folded_compare(folded)?;
             return Ok(S::output(folded.id(), CrateOnly(())));
@@ -8837,12 +8992,21 @@ where
     where
         Name: AsRef<str>,
     {
-        let payload = super::instr_types::PhiData::new();
-        let inst = self.publish_instruction(
-            ty.slot_in(self.module.id())?,
-            InstructionKindData::Phi(payload),
-            name,
-        )?;
+        self.fp_phi_dyn_with_fast_math_flags(ty, name, crate::FastMathFlags::empty())
+    }
+
+    /// The parser supplies the flags before the PHI is linked.
+    #[doc(hidden)]
+    pub fn fp_phi_dyn_with_fast_math_flags<Name: AsRef<str>>(
+        &self,
+        ty: FloatType<'ctx, FloatDyn, B, impl Capability>,
+        name: Name,
+        flags: crate::FastMathFlags,
+    ) -> IrResult<FpPhiInstId<FloatDyn, B>> {
+        let slot = ty.slot_in(self.module.id())?;
+        let mut payload = PhiData::new();
+        *payload.fmf.get_mut() = flags;
+        let inst = self.publish_instruction(slot, InstructionKindData::Phi(payload), name)?;
         Ok(FpPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -8947,13 +9111,23 @@ where
     where
         Name: AsRef<str>,
     {
-        let payload = PhiData::new();
+        self.phi_dyn_with_fast_math_flags(ty, name, crate::FastMathFlags::empty())
+    }
+
+    /// The parser supplies the flags before the PHI is linked.
+    #[doc(hidden)]
+    pub fn phi_dyn_with_fast_math_flags<Name: AsRef<str>>(
+        &self,
+        ty: Type<'ctx, B, impl Capability>,
+        name: Name,
+        flags: crate::FastMathFlags,
+    ) -> IrResult<OtherPhiInstId<B>> {
+        let slot = ty.slot_in(self.module.id())?;
+        crate::operator::require_phi_fast_math(ty, flags)?;
+        let mut payload = PhiData::new();
+        *payload.fmf.get_mut() = flags;
         // Boundary: the caller's phi type, admitted before the append.
-        let inst = self.publish_instruction(
-            ty.slot_in(self.module.id())?,
-            InstructionKindData::Phi(payload),
-            name,
-        )?;
+        let inst = self.publish_instruction(slot, InstructionKindData::Phi(payload), name)?;
         Ok(OtherPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -9031,7 +9205,7 @@ where
         T: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let target = self.plain_edge_target(target)?;
-        self.br_seeded(target)
+        self.br_seeded(target, None)
     }
 
     /// Emit `br label %target` with the parameterised-target guard already
@@ -9043,8 +9217,9 @@ where
     fn br_seeded(
         self,
         target: BasicBlockLabel<'ctx, R, B>,
+        arguments: Option<AdmittedEdge<'ctx, '_, B>>,
     ) -> IrResult<TerminatedBlockInst<'ctx, R, B>> {
-        let edit = self.module.begin_semantic_edit()?;
+        let edit = self.begin_seeded_terminator(arguments)?;
         let result = self.br_to_slot_in(target.slot_trusting_same_module(), &edit);
         edit.complete();
         Ok(result)
@@ -9066,7 +9241,9 @@ where
         edit: &crate::module::PendingSemanticEdit<'_>,
     ) -> TerminatedBlockInst<'ctx, R, B> {
         let payload = BranchInstData {
-            kind: core::cell::RefCell::new(BranchKind::Unconditional(target)),
+            kind: crate::publication_cell::PublicationStorage::new(BranchKind::Unconditional(
+                target,
+            )),
         };
         let void_ty = self
             .module
@@ -9104,25 +9281,31 @@ where
     {
         let then_bb = self.plain_edge_target(then_bb)?;
         let else_bb = self.plain_edge_target(else_bb)?;
-        self.cond_br_seeded(cond, then_bb, else_bb)
+        let cond = cond.into_int_value(self.mutable_ref())?;
+        self.cond_br_seeded(cond, then_bb, else_bb, None)
     }
 
     /// Emit `br i1 <cond>, label %then, label %else` with the
     /// parameterised-target guard already discharged on both arms — the
     /// conditional twin of [`br_seeded`](Self::br_seeded).
-    fn cond_br_seeded<C>(
+    fn cond_br_seeded(
         self,
-        cond: C,
+        cond: IntValue<'ctx, bool, B>,
         then_bb: BasicBlockLabel<'ctx, R, B>,
         else_bb: BasicBlockLabel<'ctx, R, B>,
-    ) -> IrResult<TerminatedBlockInst<'ctx, R, B>>
-    where
-        C: IntoIntValue<'ctx, bool, B>,
-    {
-        let cond = cond.into_int_value(self.mutable_ref())?;
+        arguments: Option<[&[Value<'ctx, B>]; 2]>,
+    ) -> IrResult<TerminatedBlockInst<'ctx, R, B>> {
+        let edges = match arguments {
+            Some([left, right]) => {
+                self.admit_edge_pair([(then_bb, Some(left)), (else_bb, Some(right))])?
+            }
+            None => [None, None],
+        };
         let payload = BranchInstData {
-            kind: core::cell::RefCell::new(BranchKind::Conditional {
-                cond: core::cell::Cell::new(cond.slot_trusting_same_module()),
+            kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
+                cond: crate::publication_cell::PublicationCell::new(
+                    cond.slot_trusting_same_module(),
+                ),
                 then_bb: then_bb.slot_trusting_same_module(),
                 else_bb: else_bb.slot_trusting_same_module(),
             }),
@@ -9132,7 +9315,9 @@ where
             .void_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let inst = self.publish_instruction(void_ty, InstructionKindData::Br(payload), "")?;
+        let edit = self.begin_seeded_terminator(edges.into_iter().flatten())?;
+        let inst = self.link_instruction(&edit, void_ty, InstructionKindData::Br(payload), None);
+        edit.complete();
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
@@ -9149,7 +9334,7 @@ where
     /// not at a distant [`Module::verify`](crate::Module::verify): `args.len()`
     /// must equal `target`'s parameter count ([`IrError::PhiArgArityMismatch`]
     /// otherwise), and each argument's type must match its parameter
-    /// ([`IrError::TypeMismatch`] otherwise). Both the arity and every argument
+    /// ([`IrError::TypeIdentityMismatch`] otherwise). Both the arity and every argument
     /// type are checked up front — all-or-nothing for those two — before the
     /// `br` is emitted, so a mis-sized or mistyped argument leaves no
     /// half-formed terminator.
@@ -9167,9 +9352,11 @@ where
         let target = target.into_basic_block_label(self.mutable_ref())?;
         // Capture the predecessor id before the terminator builder consumes
         // `self` — the incoming edges name *this* block as their predecessor.
-        let pred = self.insert_block().id();
-        self.add_block_args(target, pred, args)?;
-        self.br_seeded(target)
+        for argument in args {
+            argument.slot_in(self.module.id())?;
+        }
+        let edge = self.admit_edge(target, args, 1)?;
+        self.br_seeded(target, Some(edge))
     }
 
     /// Produce `br i1 <cond>, label %then, label %else` while carrying block
@@ -9181,8 +9368,8 @@ where
     /// *this* block as the predecessor.
     ///
     /// Each edge's arity ([`IrError::PhiArgArityMismatch`]) and argument types
-    /// ([`IrError::TypeMismatch`]) are checked up front — all-or-nothing for
-    /// those two — before that edge's parameter-phis are seeded, so a mis-sized
+    /// ([`IrError::TypeIdentityMismatch`]) are checked up front — all-or-nothing for
+    /// those two — before either edge's parameter-phis are seeded, so a mis-sized
     /// or mistyped argument fails here rather than at
     /// [`Module::verify`](crate::Module::verify). The edges are processed in
     /// order and this is *not* one atomic transaction across both: if
@@ -9208,37 +9395,40 @@ where
     {
         let then_bb = then_bb.into_basic_block_label(self.mutable_ref())?;
         let else_bb = else_bb.into_basic_block_label(self.mutable_ref())?;
-        let pred = self.insert_block().id();
-        self.add_block_args(then_bb, pred, then_args)?;
-        self.add_block_args(else_bb, pred, else_args)?;
-        self.cond_br_seeded(cond, then_bb, else_bb)
-    }
-
-    /// Admit a borrowed argument list. The caller has already resolved
-    /// the target. Saved BlockCalls perform this admission when consumed.
-    fn add_block_args(
-        &self,
-        target: BasicBlockLabel<'ctx, R, B>,
-        pred: BlockId<R, B>,
-        args: &[Value<'ctx, B>],
-    ) -> IrResult<()> {
-        for arg in args {
-            arg.slot_in(self.module.id())?;
+        let cond = cond.into_int_value(self.mutable_ref())?;
+        for argument in then_args.iter().chain(else_args) {
+            argument.slot_in(self.module.id())?;
         }
-        self.seed_admitted_edge(target, pred, args)
+        self.cond_br_seeded(cond, then_bb, else_bb, Some([then_args, else_args]))
     }
 
-    /// Admit the current PHI list before writing any of its inputs. The
-    /// list can change between a saved call and its use. A conflict with
-    /// an existing incoming is still a per-occurrence refusal.
-    fn seed_admitted_edge(
+    /// The second occurrence of a destination needs room for both inputs.
+    /// A plain edge has already passed its no-parameter check.
+    fn admit_edge_pair<'args>(
+        &self,
+        [(left, first), (right, second)]: [InvokeEdge<'ctx, 'args, R, B>; 2],
+    ) -> IrResult<[Option<AdmittedEdge<'ctx, 'args, B>>; 2]> {
+        let repeated = first.is_some()
+            && left.slot_trusting_same_module() == right.slot_trusting_same_module();
+        Ok([
+            first
+                .map(|args| self.admit_edge(left, args, 1))
+                .transpose()?,
+            second
+                .map(|args| self.admit_edge(right, args, 1 + usize::from(repeated)))
+                .transpose()?,
+        ])
+    }
+
+    /// Targets and arguments have passed owner and liveness admission.
+    /// The leading PHIs may have changed since a stored BlockCall was made.
+    fn admit_edge<'args>(
         &self,
         target: BasicBlockLabel<'ctx, R, B>,
-        pred: BlockId<R, B>,
-        args: &[Value<'ctx, B>],
-    ) -> IrResult<()> {
+        args: &'args [Value<'ctx, B>],
+        occurrences: usize,
+    ) -> IrResult<AdmittedEdge<'ctx, 'args, B>> {
         let module = self.mutable_ref();
-        let pred = pred.slot_in(module)?;
         let params = block_parameter_phis(module, target.slot_trusting_same_module());
         if params.len() != args.len() {
             return Err(IrError::PhiArgArityMismatch {
@@ -9254,17 +9444,41 @@ where
                     got: arg.ty().rendered(),
                 });
             }
+            crate::instr_types::HungOffOperands::Phi
+                .require_room(phi.payload.incoming.borrow().len(), occurrences)?;
         }
+        Ok(AdmittedEdge {
+            parameters: params,
+            arguments: args,
+        })
+    }
 
-        for (phi, arg) in params.into_iter().zip(args) {
-            self.add_admitted_phi_input(
-                phi.payload,
-                phi.id,
-                arg.slot_trusting_same_module(),
-                pred,
-            )?;
+    /// Preflight has established every shape and projected count. Each
+    /// incoming and the terminator gets its own interruption guard, sharing
+    /// only the analysis revision. Conflicting predecessor inputs can still
+    /// refuse after earlier coherent writes.
+    fn begin_seeded_terminator<'args>(
+        &self,
+        edges: impl IntoIterator<Item = AdmittedEdge<'ctx, 'args, B>>,
+    ) -> IrResult<crate::module::PendingSemanticEdit<'ctx>>
+    where
+        'ctx: 'args,
+    {
+        let local = core::cell::Cell::new(0);
+        let revision = Some(S::writer_revision(&self.publication).unwrap_or(&local));
+        let predecessor = self.insert_block().slot_trusting_same_module();
+        for edge in edges {
+            for (phi, arg) in edge.parameters.into_iter().zip(edge.arguments) {
+                self.add_admitted_phi_input(
+                    revision,
+                    phi.payload,
+                    phi.id,
+                    arg.slot_trusting_same_module(),
+                    predecessor,
+                )?;
+            }
         }
-        Ok(())
+        Ok(self.module.begin_publication(revision)?)
     }
 
     /// Produce `br label %target` for a **typed** [`BlockCall`] edge, seeding
@@ -9297,9 +9511,8 @@ where
         Params: BlockParams + FunctionParamList,
     {
         let edge = target.admit(self.mutable_ref())?;
-        let pred = self.insert_block().id();
-        self.seed_admitted_edge(edge.target, pred, &edge.args)?;
-        self.br_seeded(edge.target)
+        let admitted = self.admit_edge(edge.target, &edge.args, 1)?;
+        self.br_seeded(edge.target, Some(admitted))
     }
 
     /// Produce `br i1 <cond>, label %then, label %else` for two **typed**
@@ -9328,12 +9541,15 @@ where
         ThenP: BlockParams + FunctionParamList,
         ElseP: BlockParams + FunctionParamList,
     {
+        let cond = cond.into_int_value(self.mutable_ref())?;
         let then_edge = then_call.admit(self.mutable_ref())?;
         let else_edge = else_call.admit(self.mutable_ref())?;
-        let pred = self.insert_block().id();
-        self.seed_admitted_edge(then_edge.target, pred, &then_edge.args)?;
-        self.seed_admitted_edge(else_edge.target, pred, &else_edge.args)?;
-        self.cond_br_seeded(cond, then_edge.target, else_edge.target)
+        self.cond_br_seeded(
+            cond,
+            then_edge.target,
+            else_edge.target,
+            Some([&then_edge.args, &else_edge.args]),
+        )
     }
 
     /// Produce a TYPED `switch <cond>, label <default> [...]` whose
@@ -9370,7 +9586,7 @@ where
         cond: C,
         default_target: DefaultTarget,
         name: Name,
-    ) -> IrResult<TerminatedBlockSwitchTyped<'ctx, R, W, B>>
+    ) -> IrResult<TerminatedBlockSwitchTyped<'m, 'ctx, R, W, B>>
     where
         W: IntWidth,
         C: IntoIntValue<'ctx, W, B>,
@@ -9399,7 +9615,7 @@ where
         cond_id: ValueSlot,
         default_target: DefaultTarget,
         name: Name,
-    ) -> IrResult<TerminatedBlockSwitchTyped<'ctx, R, W, B>>
+    ) -> IrResult<TerminatedBlockSwitchTyped<'m, 'ctx, R, W, B>>
     where
         W: IntWidth,
         Name: AsRef<str>,
@@ -9421,6 +9637,7 @@ where
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 void_ty,
+                Open(PhantomData),
             ),
         ))
     }
@@ -9449,7 +9666,7 @@ where
     /// parameters nothing seeds.
     ///
     /// Each edge's arity ([`IrError::PhiArgArityMismatch`]) and argument types
-    /// ([`IrError::TypeMismatch`]) are checked before that edge's
+    /// ([`IrError::TypeIdentityMismatch`]) are checked for every edge before any
     /// parameter-phis are seeded, and every case value and target is lowered
     /// up front — so a malformed case fails before any incoming is recorded and
     /// before the terminator is emitted. As with
@@ -9547,9 +9764,8 @@ where
     /// which differ only in how they lower the condition and the case values.
     /// The default edge is seeded first, then each case in order; the
     /// terminator is emitted only once every edge's arguments have been
-    /// accepted, and the cases go on through the pre-seeded
-    /// [`SwitchInst::push_case_seeded`] so the plain-branch guard does not
-    /// reject the very targets this call just supplied arguments for.
+    /// accepted. Validate all case widths and independent operand identities
+    /// up front and link the complete switch in a single publication.
     fn switch_over_seeded_edges<'args, W, DefaultTarget, Name>(
         self,
         cond_id: ValueSlot,
@@ -9566,19 +9782,67 @@ where
         let module_ref = self.mutable_ref();
         let (default_target, default_args) = default;
         let default_target = default_target.into_basic_block_label(module_ref)?;
-        // Capture the predecessor id before the terminator builder consumes
-        // `self` — every incoming this call records names *this* block.
-        let pred = self.insert_block().id();
-        self.add_block_args(default_target, pred, default_args)?;
-        for (_, target, args) in &cases {
-            self.add_block_args(*target, pred, args)?;
+        // Preserve the name conversion before any publication. Switch is void.
+        let _ = name.as_ref();
+        let cond_ty = module_ref.live_value_data(cond_id)?.ty;
+        let mut payload = SwitchInstData::new(cond_id, default_target.slot_trusting_same_module());
+        for argument in default_args {
+            argument.slot_in(self.module.id())?;
         }
-        let (bb, open) = self.switch_seeded::<W, _, _>(cond_id, default_target, name)?;
-        let mut open = open;
-        for (value, target, _) in cases {
-            open = open.push_case_seeded(value, target)?;
+        crate::instr_types::HungOffOperands::Switch.require_room(0, cases.len())?;
+        payload.cases.get_mut().reserve(cases.len());
+        for (value, target, args) in &cases {
+            for argument in *args {
+                argument.slot_in(self.module.id())?;
+            }
+            if value.ty().slot_trusting_same_module() != cond_ty {
+                return Err(IrError::TypeMismatch {
+                    expected: Type::new(cond_ty, module_ref).kind_label(),
+                    got: value.ty().kind_label(),
+                });
+            }
+            payload.cases.get_mut().push((
+                crate::publication_cell::PublicationCell::new(value.slot_trusting_same_module()),
+                target.slot_trusting_same_module(),
+            ));
         }
-        Ok((bb, open.finish()))
+
+        let mut edges = Vec::new();
+        let mut occurrences = std::collections::HashMap::new();
+        for (target, args) in std::iter::once((default_target, default_args))
+            .chain(cases.into_iter().map(|(_, target, args)| (target, args)))
+        {
+            // Empty argument lists need arity admission but no PHI storage.
+            let count = if args.is_empty() {
+                1
+            } else {
+                let count = occurrences
+                    .entry(target.slot_trusting_same_module())
+                    .or_insert(0);
+                // Bounded by the admitted switch operand count.
+                *count += 1;
+                *count
+            };
+            let edge = self.admit_edge(target, args, count)?;
+            if !args.is_empty() {
+                edges.push(edge);
+            }
+        }
+        let void = self.module.context().void();
+        let edit = self.begin_seeded_terminator(edges)?;
+        let instruction =
+            self.link_instruction(&edit, void, InstructionKindData::Switch(payload), None);
+        edit.complete();
+        let block = self.into_block_to_terminate();
+        Ok((
+            block.retag_termination::<Terminated>(),
+            SwitchInst::<Closed, B, W>::from_raw(
+                instruction.to_erased().slot_trusting_same_module(),
+                module_ref,
+                void,
+                Closed(()),
+            ),
+        ))
     }
 
     /// Produce a width-ERASED `switch <cond>, label <default> [...]`.
@@ -9607,7 +9871,7 @@ where
         cond: C,
         default_target: DefaultTarget,
         name: Name,
-    ) -> IrResult<TerminatedBlockSwitch<'ctx, R, B>>
+    ) -> IrResult<TerminatedBlockSwitch<'m, 'ctx, R, B>>
     where
         Name: AsRef<str>,
         C: IntoErasedValue<'ctx, B>,
@@ -9637,7 +9901,7 @@ where
         self,
         address: A,
         name: Name,
-    ) -> IrResult<TerminatedBlockIndirectBr<'ctx, R, B>>
+    ) -> IrResult<TerminatedBlockIndirectBr<'m, 'ctx, R, B>>
     where
         Name: AsRef<str>,
         A: IntoPointerValue<'ctx, B>,
@@ -9659,6 +9923,7 @@ where
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 void_ty,
+                Open(PhantomData),
             ),
         ))
     }
@@ -9721,7 +9986,13 @@ where
         callee.as_function().slot_in(self.module.id())?;
         let normal_dest = self.plain_edge_target(normal_dest)?;
         let unwind_dest = self.plain_edge_target(unwind_dest)?;
-        self.invoke_seeded(callee, args, normal_dest, unwind_dest, config)
+        self.invoke_seeded(
+            callee,
+            args,
+            (normal_dest, None),
+            (unwind_dest, None),
+            config,
+        )
     }
 
     /// Produce a TYPED `invoke` whose normal and unwind edges each carry block
@@ -9740,7 +10011,7 @@ where
     /// callee schema `Params`, as in [`invoke`](Self::invoke));
     /// the slice inside each edge pair holds that edge's *block* arguments,
     /// checked for arity ([`IrError::PhiArgArityMismatch`]) and type
-    /// ([`IrError::TypeMismatch`]) against the destination's leading head-phis
+    /// ([`IrError::TypeIdentityMismatch`]) against the destination's leading head-phis
     /// before either edge is seeded and before the terminator is emitted.
     ///
     /// The normal edge is seeded first; as with
@@ -9775,55 +10046,88 @@ where
         // Boundary: the caller's callee handle, admitted before any edge is
         // seeded.
         callee.as_function().slot_in(self.module.id())?;
-        // Capture the predecessor id before the terminator builder consumes
-        // `self` — the incoming edges name *this* block as their predecessor.
-        let pred = self.insert_block().id();
-        self.add_block_args(normal_dest, pred, normal_args)?;
-        self.add_block_args(unwind_dest, pred, unwind_args)?;
         self.invoke_seeded(
             callee,
             args,
-            normal_dest,
-            unwind_dest,
+            (normal_dest, Some(normal_args)),
+            (unwind_dest, Some(unwind_args)),
             CallSiteConfig::new(name.as_ref()),
         )
     }
 
-    /// Emit a TYPED `invoke` with the parameterised-destination guard already
-    /// discharged on both edges: either the caller has just seeded them
-    /// ([`invoke_with_args`](Self::invoke_with_args)) or it ran
-    /// [`plain_edge_target`](Self::plain_edge_target) on each
-    /// ([`invoke_with_config`](Self::invoke_with_config)).
-    fn invoke_seeded<Ret, Params, A, Normal, Unwind, C: Capability>(
+    /// Admit both edge argument lists and the result name before seeding
+    /// either list. PHI conflicts remain per-occurrence refusals.
+    fn publish_invoke_edges(
+        &self,
+        result_type: TypeSlot,
+        payload: InvokeInstData,
+        name: &str,
+        edges: [InvokeEdge<'ctx, '_, R, B>; 2],
+    ) -> IrResult<Instruction<'ctx, Attached, B>> {
+        let kind = InstructionKindData::Invoke(payload);
+        if edges.iter().all(|(_, arguments)| arguments.is_none()) {
+            return self.publish_instruction(result_type, kind, name);
+        }
+        for (_, arguments) in &edges {
+            for argument in arguments.unwrap_or_default() {
+                argument.slot_in(self.module.id())?;
+            }
+        }
+        let name = if !name.is_empty()
+            && result_type != self.module.context().void()
+            && let Some(parent) = self.positioned_block().parent_id()
+        {
+            let function =
+                FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
+            Some(function.data().symbol_table.prepare_local_name(name)?)
+        } else {
+            None
+        };
+        let edges = self.admit_edge_pair(edges)?;
+        let edit = self.begin_seeded_terminator(edges.into_iter().flatten())?;
+        let instruction = self.link_instruction(&edit, result_type, kind, None);
+        if let Some(name) = name {
+            name.publish(&edit, instruction.slot_trusting_same_module());
+        }
+        edit.complete();
+        Ok(instruction)
+    }
+
+    /// Build a typed invoke after both edge targets have been admitted.
+    fn invoke_seeded<Ret, Params, A, C: Capability>(
         self,
         callee: TypedFunctionValue<'ctx, Ret, Params, B, C>,
         args: A,
-        normal_dest: Normal,
-        unwind_dest: Unwind,
+        normal: InvokeEdge<'ctx, '_, R, B>,
+        unwind: InvokeEdge<'ctx, '_, R, B>,
         config: CallSiteConfig<'ctx, B>,
     ) -> IrResult<TerminatedBlockTypedInvoke<'ctx, R, Ret, B>>
     where
         Ret: FunctionReturn,
         Params: FunctionParamList,
         A: CallArgs<'ctx, Params, B>,
-        Normal: IntoBasicBlockLabel<'ctx, R, B>,
-        Unwind: IntoBasicBlockLabel<'ctx, R, B>,
     {
-        let normal_dest = normal_dest.into_basic_block_label(self.mutable_ref())?;
-        let unwind_dest = unwind_dest.into_basic_block_label(self.mutable_ref())?;
         let f = callee.as_function();
-        let arg_ids = args.lower(self.mutable_ref(), CrateOnly(()))?.0;
+        if let Some(spelled) = config.call_site_fn_ty() {
+            f.signature()
+                .as_type()
+                .read_only()
+                .require_match(spelled.as_type())?;
+        }
+        let arg_ids = args
+            .lower(self.mutable_ref(), CrateOnly(()))?
+            .for_call(self.module, || f.signature())?;
         let (name, parts) = config.into_parts(self.module)?;
         let payload = InvokeInstData::new(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
-            arg_ids,
-            normal_dest.slot_trusting_same_module(),
-            unwind_dest.slot_trusting_same_module(),
+            arg_ids.into_slots(),
+            normal.0.slot_trusting_same_module(),
+            unwind.0.slot_trusting_same_module(),
             parts,
-        );
+        )?;
         let ret_ty = f.return_type().slot_trusting_same_module();
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
+        let inst = self.publish_invoke_edges(ret_ty, payload, &name, [normal, unwind])?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -9915,7 +10219,13 @@ where
         callee.slot_in(self.module.id())?;
         let normal_dest = self.plain_edge_target(normal_dest)?;
         let unwind_dest = self.plain_edge_target(unwind_dest)?;
-        self.invoke_dyn_seeded(callee, args, normal_dest, unwind_dest, config)
+        self.invoke_dyn_seeded(
+            callee,
+            args,
+            (normal_dest, None),
+            (unwind_dest, None),
+            config,
+        )
     }
 
     /// Produce an `invoke` whose normal and unwind edges each carry block
@@ -9949,40 +10259,36 @@ where
         // Boundary: the caller's callee handle, admitted before any edge is
         // seeded.
         callee.slot_in(self.module.id())?;
-        let pred = self.insert_block().id();
-        self.add_block_args(normal_dest, pred, normal_args)?;
-        self.add_block_args(unwind_dest, pred, unwind_args)?;
         self.invoke_dyn_seeded(
             callee,
             args,
-            normal_dest,
-            unwind_dest,
+            (normal_dest, Some(normal_args)),
+            (unwind_dest, Some(unwind_args)),
             CallSiteConfig::new(name.as_ref()),
         )
     }
 
-    /// Emit an erased `invoke` with the parameterised-destination guard
-    /// already discharged on both edges — the erased twin of
-    /// [`invoke_seeded`](Self::invoke_seeded).
-    fn invoke_dyn_seeded<R2, I, V, Normal, Unwind, C: Capability>(
+    /// Build an erased invoke after both edge targets have been admitted.
+    fn invoke_dyn_seeded<R2, I, V, C: Capability>(
         self,
         callee: FunctionValue<'ctx, R2, B, C>,
         args: I,
-        normal_dest: Normal,
-        unwind_dest: Unwind,
+        normal: InvokeEdge<'ctx, '_, R, B>,
+        unwind: InvokeEdge<'ctx, '_, R, B>,
         config: CallSiteConfig<'ctx, B>,
     ) -> IrResult<TerminatedBlockInvoke<'ctx, R, R2, B>>
     where
         R2: ReturnMarker,
         I: IntoIterator<Item = V>,
         V: IntoErasedValue<'ctx, B>,
-        Normal: IntoBasicBlockLabel<'ctx, R, B>,
-        Unwind: IntoBasicBlockLabel<'ctx, R, B>,
     {
-        let normal_dest = normal_dest.into_basic_block_label(self.mutable_ref())?;
-        let unwind_dest = unwind_dest.into_basic_block_label(self.mutable_ref())?;
         let callee_v = callee.as_erased();
         let (fn_ty, ret_ty) = self.resolve_call_site_type(&callee, &config)?;
+        if config.call_site_fn_ty().is_some() {
+            // The invoke handle retains R2. Erasing the callee to Dyn
+            // explicitly permits a different result at this call site.
+            crate::function::require_return_marker::<R2, _>(fn_ty.return_type())?;
+        }
         let (name, parts) = config.into_parts(self.module)?;
         let arg_ids: Vec<ValueSlot> = args
             .into_iter()
@@ -9996,11 +10302,11 @@ where
             callee_v.slot_trusting_same_module(),
             fn_ty.slot_trusting_same_module(),
             arg_ids,
-            normal_dest.slot_trusting_same_module(),
-            unwind_dest.slot_trusting_same_module(),
+            normal.0.slot_trusting_same_module(),
+            unwind.0.slot_trusting_same_module(),
             parts,
-        );
-        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
+        )?;
+        let inst = self.publish_invoke_edges(ret_ty, payload, &name, [normal, unwind])?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10071,7 +10377,7 @@ where
             normal_dest.slot_trusting_same_module(),
             unwind_dest.slot_trusting_same_module(),
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
@@ -10162,7 +10468,7 @@ where
             normal_dest.slot_trusting_same_module(),
             unwind_dest.slot_trusting_same_module(),
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
@@ -10260,7 +10566,7 @@ where
             default_dest.slot_trusting_same_module(),
             indirect_ids,
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
@@ -10341,7 +10647,7 @@ where
             default_dest.slot_trusting_same_module(),
             indirect_ids,
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
@@ -10438,7 +10744,7 @@ where
             default_dest.slot_trusting_same_module(),
             indirect_ids,
             parts,
-        );
+        )?;
         let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
@@ -10471,7 +10777,7 @@ where
         result_ty: Type<'ctx, B, impl Capability>,
         cleanup: bool,
         name: Name,
-    ) -> IrResult<LandingPadInst<'ctx, Open, B>>
+    ) -> IrResult<LandingPadInst<'ctx, Open<'_>, B>>
     where
         Name: AsRef<str>,
     {
@@ -10484,6 +10790,7 @@ where
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
             result_slot,
+            Open(PhantomData),
         ))
     }
 }
@@ -10729,7 +11036,7 @@ where
         parent_pad: Pad,
         unwind_dest: Unwind,
         name: Name,
-    ) -> IrResult<TerminatedBlockCatchSwitch<'ctx, R, B>>
+    ) -> IrResult<TerminatedBlockCatchSwitch<'m, 'ctx, R, B>>
     where
         Unwind: IntoBasicBlockLabel<'ctx, R, B>,
         Name: AsRef<str>,
@@ -10750,7 +11057,7 @@ where
         self,
         parent_pad: Pad,
         name: Name,
-    ) -> IrResult<TerminatedBlockCatchSwitch<'ctx, R, B>>
+    ) -> IrResult<TerminatedBlockCatchSwitch<'m, 'ctx, R, B>>
     where
         Name: AsRef<str>,
         Pad: IntoErasedValue<'ctx, B>,
@@ -10765,7 +11072,7 @@ where
         self,
         unwind_dest: Unwind,
         name: Name,
-    ) -> IrResult<TerminatedBlockCatchSwitch<'ctx, R, B>>
+    ) -> IrResult<TerminatedBlockCatchSwitch<'m, 'ctx, R, B>>
     where
         Unwind: IntoBasicBlockLabel<'ctx, R, B>,
         Name: AsRef<str>,
@@ -10780,7 +11087,7 @@ where
     pub fn catch_switch_within_none_to_caller<Name>(
         self,
         name: Name,
-    ) -> Result<TerminatedBlockCatchSwitch<'ctx, R, B>, crate::NamedPublicationError>
+    ) -> Result<TerminatedBlockCatchSwitch<'m, 'ctx, R, B>, crate::NamedPublicationError>
     where
         Name: AsRef<str>,
     {
@@ -10792,7 +11099,7 @@ where
         parent_id: Option<ValueSlot>,
         unwind_id: Option<ValueSlot>,
         name: Name,
-    ) -> Result<TerminatedBlockCatchSwitch<'ctx, R, B>, crate::NamedPublicationError>
+    ) -> Result<TerminatedBlockCatchSwitch<'m, 'ctx, R, B>, crate::NamedPublicationError>
     where
         Name: AsRef<str>,
     {
@@ -10815,6 +11122,7 @@ where
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 token_ty,
+                Open(PhantomData),
             ),
         ))
     }
@@ -11158,7 +11466,8 @@ where
         if !self.fold_operands_resolved([value]) {
             return Ok(None);
         }
-        self.folder.fold_cast_dyn(opcode, value, dest)
+        self.folder
+            .fold_cast_dyn(self.fold_writer(), opcode, value, dest)
     }
 
     fn fold_cast_to_int<W: IntWidth>(
@@ -11170,7 +11479,8 @@ where
         if !self.fold_operands_resolved([value]) {
             return Ok(None);
         }
-        self.folder.fold_cast_to_int(opcode, value, dest)
+        self.folder
+            .fold_cast_to_int(self.fold_writer(), opcode, value, dest)
     }
 
     fn fold_cast_to_fp<K: FloatKind>(
@@ -11182,7 +11492,8 @@ where
         if !self.fold_operands_resolved([value]) {
             return Ok(None);
         }
-        self.folder.fold_cast_to_fp(opcode, value, dest)
+        self.folder
+            .fold_cast_to_fp(self.fold_writer(), opcode, value, dest)
     }
 
     /// Validate a custom folder's returned value before the builder narrows it
@@ -11780,6 +12091,7 @@ where
         let module_id = self.parent.module.id();
         let callee = self.callee.slot_in(module_id)?;
         let fn_ty = self.fn_ty.slot_in(module_id)?;
+        self.attrs.require_owner(module_id)?;
         // Boundary: every operand-bundle input, admitted before anything is
         // read or created.
         let operand_bundles =
@@ -11793,16 +12105,13 @@ where
             self.args.into_boxed_slice(),
             self.tail_kind,
             FastMathFlags::empty(),
-            CallSiteParts {
-                calling_conv: self.calling_conv,
-                attrs: self
-                    .parent
-                    .module
-                    .context()
-                    .intern_call_attributes(self.attrs),
+            CallSiteParts::new(
+                self.parent.module,
+                self.calling_conv,
+                self.attrs,
                 operand_bundles,
-            },
-        );
+            ),
+        )?;
         self.parent.publish_instruction(
             // Internal: read from the callee or the override, both admitted above.
             self.return_ty.slot_trusting_same_module(),
@@ -11978,7 +12287,11 @@ where
     /// [`TypedCallInstId<Ret, B>`](crate::TypedCallInstId).
     pub fn build(self) -> IrResult<TypedCallInstId<Ret, B>> {
         let f = self.callee?.as_function();
-        let arg_ids = self.args.lower(self.parent.mutable_ref(), CrateOnly(()))?.0;
+        self.attrs.require_owner(self.parent.module.id())?;
+        let arg_ids = self
+            .args
+            .lower(self.parent.mutable_ref(), CrateOnly(()))?
+            .for_call(self.parent.module, || f.signature())?;
         // Boundary: every operand-bundle input, admitted before the call is
         // created.
         let operand_bundles = store_operand_bundles(self.operand_bundles, self.parent.module.id())?;
@@ -11986,19 +12299,16 @@ where
         let payload = CallInstData::new(
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
-            arg_ids,
+            arg_ids.into_slots(),
             self.tail_kind,
             FastMathFlags::empty(),
-            CallSiteParts {
+            CallSiteParts::new(
+                self.parent.module,
                 calling_conv,
-                attrs: self
-                    .parent
-                    .module
-                    .context()
-                    .intern_call_attributes(self.attrs),
+                self.attrs,
                 operand_bundles,
-            },
-        );
+            ),
+        )?;
         let inst = self.parent.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
@@ -12777,9 +13087,9 @@ where
             });
         }
         if self.fold_operands_resolved([c.as_erased(), true_v, false_v])
-            && let Some(folded) = self
-                .folder
-                .fold_select_dyn(c.as_erased(), true_v, false_v)?
+            && let Some(folded) =
+                self.folder
+                    .fold_select_dyn(self.fold_writer(), c.as_erased(), true_v, false_v)?
         {
             let folded = self.checked_folded_value(folded, true_ty)?;
             return Ok(A::from_select_value(folded, &SelectNarrow::new()));
@@ -12954,6 +13264,7 @@ mod tests {
     impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for HostileTypedFolder<'ctx, B> {
         fn fold_int_bin_op<W: IntWidth>(
             &self,
+            _: crate::FoldWriter<'_, B>,
             _opcode: BinaryOpcode,
             _lhs: IntValue<'ctx, W, B>,
             _rhs: IntValue<'ctx, W, B>,
@@ -12981,26 +13292,29 @@ mod tests {
         // and "the fold was rejected" both end in `expect_err` otherwise.
         fn fold_int_bin_op_no_wrap<W: IntWidth>(
             &self,
+            writer: crate::FoldWriter<'_, B>,
             opcode: BinaryOpcode,
             lhs: IntValue<'ctx, W, B>,
             rhs: IntValue<'ctx, W, B>,
             _flags: OverflowFlags,
         ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-            self.fold_int_bin_op(opcode, lhs, rhs)
+            self.fold_int_bin_op(writer, opcode, lhs, rhs)
         }
 
         fn fold_int_bin_op_exact<W: IntWidth>(
             &self,
+            writer: crate::FoldWriter<'_, B>,
             opcode: BinaryOpcode,
             lhs: IntValue<'ctx, W, B>,
             rhs: IntValue<'ctx, W, B>,
             _exact: ExactFlags,
         ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-            self.fold_int_bin_op(opcode, lhs, rhs)
+            self.fold_int_bin_op(writer, opcode, lhs, rhs)
         }
 
         fn fold_cast_to_int<W: IntWidth>(
             &self,
+            _: crate::FoldWriter<'_, B>,
             _opcode: CastOpcode,
             _value: Value<'ctx, B>,
             _dest_ty: IntType<'ctx, W, B>,
@@ -13034,6 +13348,7 @@ mod tests {
     impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for HostileTypedFpFolder<'ctx, B> {
         fn fold_fp_bin_op<K: FloatKind>(
             &self,
+            _: crate::FoldWriter<'_, B>,
             _opcode: BinaryOpcode,
             _lhs: FloatValue<'ctx, K, B>,
             _rhs: FloatValue<'ctx, K, B>,
@@ -13046,6 +13361,7 @@ mod tests {
 
         fn fold_cast_to_fp<K: FloatKind>(
             &self,
+            _: crate::FoldWriter<'_, B>,
             _opcode: CastOpcode,
             _value: Value<'ctx, B>,
             _dest_ty: FloatType<'ctx, K, B>,
@@ -13067,7 +13383,7 @@ mod tests {
     /// Trace confirming *this* line rejects, not `narrow_folded_int`:
     /// `int_add::<IntDyn, _, _, _>` (this file, `int_add`) routes through
     /// `int_binop_flagged`, whose `Add` arm calls
-    /// `self.folder.fold_int_bin_op_no_wrap(BinaryOpcode::Add, lhs, rhs,
+    /// `self.folder.fold_int_bin_op_no_wrap(self.fold_writer(), BinaryOpcode::Add, lhs, rhs,
     /// OverflowFlags::new())` -- the hook `IRBuilder::CreateAdd` reaches.
     /// `HostileTypedFolder`'s override above is a *native* override of
     /// that hook, so it runs directly -- it never calls
@@ -13098,7 +13414,9 @@ mod tests {
         let i32_dyn_ty = m.custom_width_int_type(32)?;
         let i64_dyn_ty = m.custom_width_int_type(64)?;
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: IntValue<'_, i64, _> =
@@ -13143,7 +13461,9 @@ mod tests {
         let i32_ty = m.i32_type();
         let i64_ty = m.i64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         // `stored`'s REAL IR type is i64; the folder hands it back as
@@ -13192,7 +13512,9 @@ mod tests {
         let i32_ty = m.i32_type();
         let i64_ty = m.i64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_zero().as_erased())?;
@@ -13227,7 +13549,9 @@ mod tests {
         let f32_ty = m.f32_type();
         let f64_ty = m.f64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(0.0).as_erased())?;
@@ -13273,7 +13597,9 @@ mod tests {
         let f32_ty = m.f32_type();
         let f64_ty = m.f64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(0.0).as_erased())?;

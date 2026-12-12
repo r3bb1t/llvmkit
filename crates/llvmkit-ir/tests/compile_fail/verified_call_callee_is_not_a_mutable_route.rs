@@ -36,7 +36,8 @@ fn main() {
     let mut key = module.layout_token();
     let m = key.module();
     let f32_ty = m.f32_type();
-    let g = m
+    let g = key
+        .globals()
         .add_function_dyn(
             "g",
             m.function_type_no_parameters(f32_ty)
@@ -54,7 +55,8 @@ fn main() {
         .expect("position")
         .ret(f32_ty.const_float(1.0_f32))
         .expect("ret");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(f32_ty)
@@ -79,11 +81,13 @@ fn main() {
         .return_value()
         .expect("g returns a value");
     b.ret(result).expect("ret");
+    let mut other = Module::dynamic("other");
     let m = module.verify().expect("verifies");
     if let Callee::Direct(callee) = m.resolve(call).expect("live ID").classify_callee() {
         for instruction in callee.entry_block().expect("a definition").instructions() {
             if let Some(InstructionKind::Phi(PhiKind::Fp(phi))) = instruction.kind() {
-                phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+                phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
+                    .expect("set");
             }
         }
     }

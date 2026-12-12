@@ -19,9 +19,11 @@ use llvmkit_ir::{IrError, Linkage, Ptr, TypeKindLabel, module_new};
 
 #[test]
 fn return_marker_mismatch_reports_distinct_expected_and_got() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     // A function that genuinely returns `i32`.
-    m.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    m.layout_token()
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
 
     // Look it up demanding a *pointer* return marker: a real kind mismatch,
     // so the two diagnostic fields must differ.
@@ -55,10 +57,13 @@ fn return_marker_mismatch_reports_distinct_expected_and_got() -> Result<(), IrEr
 /// (`ModuleCore::add_function_checked`).
 #[test]
 fn function_builder_rejects_mismatched_return_marker() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let err = m
+    let err = m_layout
+        .globals()
         .function_builder::<i32, _>("bad", fn_ty)
         .build()
         .expect_err("i32 marker over a void signature must mismatch");

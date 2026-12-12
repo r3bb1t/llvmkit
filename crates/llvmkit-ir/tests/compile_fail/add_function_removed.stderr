@@ -4,7 +4,10 @@ error[E0599]: no method named `add_function` found for struct `Module<B, S>` in 
 19 |     let _ = m.add_function::<i32, _>("bad", fn_ty, Linkage::External);
    |               ^^^^^^^^^^^^
    |
-help: there is a method `add_function_dyn` with a similar name
+help: there is a method `function` with a similar name, but with different arguments
+  --> src/module.rs
    |
-19 |     let _ = m.add_function_dyn::<i32, _>("bad", fn_ty, Linkage::External);
-   |                           ++++
+   | /     pub fn function<R>(&self, name: &str) -> IrResult<Option<FunctionId<R, B>>>
+   | |     where
+   | |         R: ReturnMarker,
+   | |________________________^

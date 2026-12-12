@@ -203,7 +203,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for KnownBitsAnalysi
     {
         let dominator_tree = queries.cached_result::<DominatorTreeAnalysis>().cloned();
         Ok(KnownBitsAnalysisResult {
-            data_layout: function.module().data_layout_shared(),
+            data_layout: function.module().data_layout(),
             max_depth: MAX_ANALYSIS_RECURSION_DEPTH,
             dominator_tree,
             cache: RefCell::new(HashMap::new()),
@@ -1282,7 +1282,7 @@ pub(crate) fn returned_arg_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         let ValueKindData::Function(data) = &callee.data().kind else {
             return None;
         };
-        let attributes = data.attributes.borrow();
+        let attributes = data.attributes();
         returned_parameter_index(args.len(), |index| {
             u32::try_from(index).ok().is_some_and(|slot| {
                 attributes
@@ -1514,7 +1514,7 @@ fn function_vscale_range<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::Function(data) = &function.data().kind else {
         return None;
     };
-    data.attributes.borrow().vscale_range(AttrIndex::Function)
+    data.attributes().vscale_range(AttrIndex::Function)
 }
 
 /// `match(V, m_VScale())`: a call to `@llvm.vscale`.
@@ -6046,7 +6046,7 @@ fn argument_range<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::Function(function) = &value_from_slot(value, *parent_fn).data().kind else {
         return None;
     };
-    function.attributes.borrow().range(AttrIndex::Param(*slot))
+    function.attributes().range(AttrIndex::Param(*slot))
 }
 
 /// The range of `value`, refined by its known bits. Ports
@@ -7331,7 +7331,7 @@ fn argument_is_well_defined<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::Function(data) = &function.data().kind else {
         return false;
     };
-    let attributes = data.attributes.borrow();
+    let attributes = data.attributes();
     attributes
         .get(AttrIndex::Param(slot))
         .is_some_and(|stored| stored.iter().any(is_well_defined_attribute))
@@ -7559,6 +7559,9 @@ mod tests {
             }
             _ => Vec::new(),
         };
+        let edit = core
+            .begin_semantic_edit()
+            .expect("test fixture publication");
         let id = core.context().push_value(value);
         for op in operand_ids {
             core.context()
@@ -7567,7 +7570,8 @@ mod tests {
         let ValueKindData::BasicBlock(bb_data) = &core.context().value_data(bb_id).kind else {
             panic!("fabricate_instruction: bb_id is not a basic block");
         };
-        bb_data.instructions.borrow_mut().push_back(id);
+        bb_data.instructions.write(&edit).push_back(id);
+        edit.complete();
         id
     }
 
@@ -7588,13 +7592,15 @@ mod tests {
         let mut m_owner = crate::module_new!("vt-vector-gep-as")?;
         let mut m_layout = m_owner.layout_token();
         let m = m_layout.module();
-        m.set_data_layout(DataLayout::parse("p1:64:64:64:32")?);
+        m_layout.set_data_layout(DataLayout::parse("p1:64:64:64:32")?)?;
         let i8_ty = m.i8_type();
         let i32_ty = m.i32_type();
         let ptr1_ty = m.ptr_type_in::<1>();
         let ptr_vec_ty = VectorType::of(ptr1_ty, lanes::<2>());
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, crate::Linkage::External)?;
+        let f = m_layout
+            .globals()
+            .add_function_dyn("f", fn_ty, crate::Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
 
         let base = ptr_vec_ty.const_vector([ptr1_ty.const_null(); 2])?;

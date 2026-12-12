@@ -55,7 +55,9 @@ fn build<'ctx, B: UniqueBrand + 'ctx>(key: &mut LayoutToken<'ctx, B>) -> IrResul
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let function = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let function = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
 
     let entry = m.resolve(function)?.append_basic_block(key, "entry")?;
     let left = m.resolve(function)?.append_basic_block(key, "left")?;

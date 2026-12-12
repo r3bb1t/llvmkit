@@ -17,7 +17,7 @@ note: erroneous constant encountered
   | |_________^
 
 note: the above error was encountered while instantiating `fn IrBuilder::<'_, '_, DynBrand, ConstantFolder, PositionedAtEnd, ()>::extract_value::<llvmkit_ir::Argument<'_, DynBrand>, 0, &str>`
-  --> tests/compile_fail/extract_value_empty_indices.rs:25:16
+  --> tests/compile_fail/extract_value_empty_indices.rs:26:16
    |
-25 |     let _bad = b.extract_value(up, [], "x")?;
+26 |     let _bad = b.extract_value(up, [], "x")?;
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

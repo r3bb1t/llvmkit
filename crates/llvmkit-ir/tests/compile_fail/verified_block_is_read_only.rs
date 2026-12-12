@@ -36,7 +36,8 @@ fn main() {
     let mut other_module = Module::dynamic("other");
     let mut other_key = other_module.layout_token();
     let other = other_key.module();
-    let g = other
+    let g = other_key
+        .globals()
         .add_function_dyn(
             "g",
             other
@@ -55,7 +56,8 @@ fn main() {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(i32_ty)
@@ -91,5 +93,5 @@ fn main() {
     block()
         .parent_function()
         .expect("attached")
-        .set_calling_conv(&other, llvmkit_ir::CallingConv::default());
+        .set_name(&mut other_key, "renamed");
 }

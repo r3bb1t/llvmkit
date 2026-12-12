@@ -1,7 +1,7 @@
 //! Module-level indirect function. Mirrors `llvm/include/llvm/IR/GlobalIFunc.h`.
 
+use super::publication_cell::{PublicationCell, PublicationStorage};
 use crate::Branded;
-use core::cell::{Cell, RefCell};
 
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
@@ -29,8 +29,8 @@ use super::value_id::{GlobalIfuncId, ViewIn};
 pub(super) struct GlobalIfuncData {
     pub(super) value_type: TypeSlot,
     pub(super) address_space: AddressSpace,
-    resolver: Cell<ValueSlot>,
-    properties: RefCell<GlobalProperties>,
+    resolver: PublicationCell<ValueSlot>,
+    properties: PublicationStorage<GlobalProperties>,
 }
 
 impl GlobalIfuncData {
@@ -39,8 +39,8 @@ impl GlobalIfuncData {
     }
 
     // Both the setter and RAUW must already be publishing a checked edit.
-    pub(super) fn set_resolver(&self, _: &PendingSemanticEdit<'_>, value: ValueSlot) {
-        self.resolver.set(value);
+    pub(super) fn set_resolver(&self, edit: &PendingSemanticEdit<'_>, value: ValueSlot) {
+        self.resolver.set(edit, value);
     }
 
     pub(super) fn properties(&self) -> core::cell::Ref<'_, GlobalProperties> {
@@ -73,7 +73,7 @@ impl<'ctx, B: ModuleBrand> GlobalEditor<'_, 'ctx, B, GlobalIfunc<'ctx, B>> {
         }
         let old = target.data().resolver();
         self.publish(|target, edit| {
-            edit.core().context().retarget_global_field_use(
+            edit.retarget_global_field_use(
                 target.id,
                 GlobalFieldKind::IfuncResolver,
                 Some(old),
@@ -512,8 +512,8 @@ impl<'edit, 'ctx, B: ModuleBrand> GlobalIfuncBuilder<'edit, 'ctx, B> {
         let data = GlobalIfuncData {
             value_type,
             address_space,
-            resolver: Cell::new(resolver),
-            properties: RefCell::new(GlobalProperties {
+            resolver: PublicationCell::new(resolver),
+            properties: PublicationStorage::new(GlobalProperties {
                 linkage,
                 dso_local: dso_local || is_implicit_dso_local(linkage, visibility),
                 visibility,

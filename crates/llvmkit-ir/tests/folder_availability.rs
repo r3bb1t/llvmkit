@@ -8,6 +8,7 @@ struct Reuse<'context>(Value<'context, DynBrand>);
 impl<'context> IrBuilderFolder<'context, DynBrand> for Reuse<'context> {
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'context, DynBrand>,
         _: Value<'context, DynBrand>,
@@ -27,7 +28,11 @@ fn check_substitute(cfg: Cfg) -> IrResult<()> {
     let mut module = Module::dynamic("custom-fold");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.resolve(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?)?;
+    let function = ir.resolve(
+        layout
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?,
+    )?;
     let (argument,) = function.params();
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let definition = function.append_basic_block(&mut layout, "definition")?;
@@ -109,8 +114,11 @@ fn ordinary_folds_use_closed_cfg_evidence_for_callbr_results() -> IrResult<()> {
         let mut module = Module::dynamic("custom-callbr-fold");
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let function =
-            ir.resolve(ir.add_typed_function::<i32, (bool,), _>("f", Linkage::External)?)?;
+        let function = ir.resolve(
+            layout
+                .globals()
+                .add_typed_function::<i32, (bool,), _>("f", Linkage::External)?,
+        )?;
         let (cond,) = function.params();
         let entry = function.append_basic_block(&mut layout, "entry")?;
         let definition = function.append_basic_block(&mut layout, "definition")?;

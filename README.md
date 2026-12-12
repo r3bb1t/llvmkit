@@ -52,7 +52,7 @@ fn main() -> IrResult<()> {
     let mut module = module_new!("demo")?;
     let mut layout = module.layout_token();
     let context = layout.module();
-    let function = context.add_typed_function::<i32, (), _>("answer", Linkage::External)?;
+    let function = layout.globals().add_typed_function::<i32, (), _>("answer", Linkage::External)?;
     let entry = context.resolve(function)?.append_basic_block(&mut layout, "entry")?;
     IrBuilder::at_end(&mut layout, entry)?.ret(42i32)?;
     print!("{}", module.verify()?);

@@ -21,7 +21,9 @@ fn switch_three_cases_print_form() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i8_ty.as_type()])?;
-    let f = m.add_function_dyn("instructions.terminators", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("instructions.terminators", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let default_bb = m.resolve(f)?.append_basic_block(&mut key, "defaultdest")?;
     let case0 = m
@@ -82,7 +84,9 @@ fn switch_cases_reader_round_trips() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i8_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
@@ -128,7 +132,9 @@ fn switch_no_cases_only_default() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
@@ -162,7 +168,9 @@ fn switch_typed_i32_matching_cases() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
@@ -213,7 +221,9 @@ fn switch_erased_dyn_wrong_width_case_is_runtime_type_mismatch() -> Result<(), I
     let i8_ty = m.i8_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
@@ -260,7 +270,9 @@ fn indirectbr_single_destination() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
@@ -293,7 +305,9 @@ fn indirectbr_multiple_destinations() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let bb1 = m.resolve(f)?.append_basic_block(&mut key, "bb1")?;
     let bb2 = m.resolve(f)?.append_basic_block(&mut key, "bb2")?;
@@ -329,7 +343,9 @@ fn indirectbr_typed_pointer_address_builds_and_verifies() -> Result<(), IrError>
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
@@ -364,7 +380,9 @@ fn indirectbr_erased_value_pointer_address_builds_and_verifies() -> Result<(), I
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();

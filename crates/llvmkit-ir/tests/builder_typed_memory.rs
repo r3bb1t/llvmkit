@@ -27,7 +27,9 @@ fn typed_alloca_load_store_round_trip_prints_identically_to_erased() -> IrResult
         let mut module = module_new!("m")?;
         let mut key = module.layout_token();
         let m = key.module();
-        let f = m.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+        let f = key
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = m.resolve(f)?.builder(&mut key).position_at_end(entry)?;
         let (x,) = m.resolve(f)?.params();
@@ -45,7 +47,9 @@ fn typed_alloca_load_store_round_trip_prints_identically_to_erased() -> IrResult
         let mut module = module_new!("m")?;
         let mut key = module.layout_token();
         let m = key.module();
-        let f = m.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+        let f = key
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = m.resolve(f)?.builder(&mut key).position_at_end(entry)?;
         let (x,) = m.resolve(f)?.params();
@@ -82,7 +86,9 @@ fn field_gep_projects_field_type_at_compile_time() -> IrResult<()> {
     let mut module = module_new!("m")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i64, (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i64, (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = m.resolve(f)?.builder(&mut key).position_at_end(entry)?;
     let cpu = b.typed_alloca::<CpuState, _>("cpu")?;

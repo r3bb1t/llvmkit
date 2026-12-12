@@ -56,7 +56,7 @@
 use crate::Branded;
 use crate::capability::Capability;
 use core::marker::PhantomData;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::addr_space::AddrSpace;
@@ -425,7 +425,7 @@ struct VarData {
 /// let mut module = Module::dynamic("session");
 /// let mut key = module.layout_token();
 /// let m = key.module();
-/// let f = m
+/// let f = key.globals()
 ///     .add_typed_function::<(), (), _>("f", Linkage::External)?
 ///     .as_function();
 ///
@@ -1320,7 +1320,9 @@ where
     /// Produce `br label %dest`. Mirrors `IRBuilder::CreateBr`.
     pub fn br(&mut self, dest: SsaBlock<R, B>) -> IrResult<()> {
         self.terminate(InstructionKindData::Br(BranchInstData {
-            kind: RefCell::new(BranchKind::Unconditional(self.admit_target(&dest)?)),
+            kind: crate::publication_cell::PublicationStorage::new(BranchKind::Unconditional(
+                self.admit_target(&dest)?,
+            )),
         }))
     }
 
@@ -1346,8 +1348,8 @@ where
             .slot_in(self.module.id())?;
         self.admit_definition(cond)?;
         self.terminate(InstructionKindData::Br(BranchInstData {
-            kind: RefCell::new(BranchKind::Conditional {
-                cond: Cell::new(cond),
+            kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
+                cond: crate::publication_cell::PublicationCell::new(cond),
                 then_bb,
                 else_bb,
             }),
@@ -1386,8 +1388,8 @@ where
         let cond = cond.into_int_value(self.module_ref())?;
         let slot = cond.slot_in(self.module.id())?;
         self.admit_definition(slot)?;
-        let payload = SwitchInstData::new(slot, default);
-        *payload.cases.borrow_mut() = cases
+        let mut payload = SwitchInstData::new(slot, default);
+        *payload.cases.get_mut() = cases
             .into_iter()
             .map(|(case_value, target)| {
                 let target = self.admit_target(&target)?;
@@ -1396,9 +1398,11 @@ where
                 cond.as_erased()
                     .ty()
                     .require_match(lifted.as_erased().ty())?;
-                Ok((Cell::new(value), target))
+                Ok((crate::publication_cell::PublicationCell::new(value), target))
             })
             .collect::<IrResult<Vec<_>>>()?;
+        crate::instr_types::HungOffOperands::Switch
+            .require_room(0, payload.cases.get_mut().len())?;
         self.terminate(InstructionKindData::Switch(payload))
     }
 
@@ -1700,6 +1704,7 @@ where
         }
         if distinct {
             if fresh {
+                crate::instr_types::HungOffOperands::Phi.require_room(0, incoming.len())?;
                 let edit = self
                     .module
                     .core_ref()
@@ -1843,7 +1848,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -1866,7 +1873,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let _entry = b.create_block("entry")?;
@@ -1892,7 +1901,9 @@ mod tests {
         let mut m_layout = m_owner.layout_token();
         let m = m_layout.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = m_layout
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
         match SsaState::for_function(m, m.resolve(f)?) {
             Err(IrError::SsaFunctionHasBlocks) => {}
@@ -1910,8 +1921,12 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f1 = m.add_function_dyn("f1", fn_ty, Linkage::External)?;
-        let f2 = m.add_function_dyn("f2", fn_ty, Linkage::External)?;
+        let f1 = key
+            .globals()
+            .add_function_dyn("f1", fn_ty, Linkage::External)?;
+        let f2 = key
+            .globals()
+            .add_function_dyn("f2", fn_ty, Linkage::External)?;
         let mut st_b1 = SsaState::for_function(m, m.resolve(f1)?)?;
         let mut b1 = SsaBuilder::for_function(&mut key, m.resolve(f1)?, &mut st_b1)?;
         let _entry1 = b1.create_block("entry")?;
@@ -1939,7 +1954,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let int_var = b.declare_int_var::<i32, _>("x");
@@ -1965,7 +1982,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -1995,7 +2014,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let _entry = b.create_block("entry")?;
@@ -2049,7 +2070,8 @@ mod tests {
         let mut module = Module::dynamic("interruption");
         let mut key = module.layout_token();
         let ir = key.module();
-        let f = ir
+        let f = key
+            .globals()
             .add_typed_function::<(), (), _>("f", Linkage::External)?
             .as_function();
         let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
@@ -2100,7 +2122,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let _entry = b.create_block("entry")?;
@@ -2155,7 +2179,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -2182,7 +2208,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -2217,7 +2245,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -2300,7 +2330,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -2340,7 +2372,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;
@@ -2390,7 +2424,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
         let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let entry = b.create_block("entry")?;

@@ -27,7 +27,9 @@ fn fmf_propagates_from_builder_to_fadd() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(entry)?
@@ -61,7 +63,9 @@ fn clear_fast_math_flags_drops_flags_from_subsequent_ops() -> Result<(), IrError
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(entry)?
@@ -87,7 +91,9 @@ fn fmf_allow_reciprocal_propagates_to_fdiv() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let fmf = FastMathFlags::ALLOW_RECIPROCAL;
     let b = IrBuilder::new_for::<Dyn>(&mut key)
@@ -117,7 +123,9 @@ fn fmf_propagates_to_fcmp_oeq() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let i1_ty = m.bool_type();
     let fn_ty = m.function_type(i1_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     assert!(b.fast_math_flags().is_empty());
@@ -153,7 +161,9 @@ fn fmf_save_and_restore_round_trip() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     // Original: empty FMF.
@@ -190,7 +200,9 @@ fn fneg_emits_default_then_fmf_form() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -233,7 +245,9 @@ fn fmf_accumulates_contract_approx_reassoc_on_fmul() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     assert!(b.fast_math_flags().is_empty());
@@ -294,7 +308,9 @@ macro_rules! fcmp_predicate_emits {
         let f32_ty = m.f32_type();
         let i1_ty = m.bool_type();
         let fn_ty = m.function_type(i1_ty, [f32_ty.as_type(), f32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m
             .resolve(f)
             .expect("live ID")
@@ -409,7 +425,9 @@ fn build_fp_phi_emits_phi_with_double_kind() -> Result<(), IrError> {
     let m = key.module();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f64_ty, [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // join(%p: double): a block whose single f64 parameter is the head-phi.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
@@ -444,7 +462,9 @@ fn build_pointer_phi_emits_phi_with_ptr() -> Result<(), IrError> {
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // join(%p: ptr): a block whose single pointer parameter is the head-phi.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);

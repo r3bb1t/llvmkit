@@ -30,7 +30,9 @@ fn handles_round_trip_through_to_id_and_view() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
 
     // Int value (a function argument narrowed to its static width).
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -88,10 +90,14 @@ fn handles_round_trip_through_to_id_and_view() -> Result<(), IrError> {
 /// [`try_view_returns_none_for_a_foreign_tag`].
 #[test]
 fn try_view_returns_some_for_owned_ids() -> Result<(), IrError> {
-    let m = module_new!("id-try-view")?;
+    let mut m_owner = module_new!("id-try-view")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     assert_eq!(m.try_view(a.id()), Some(a));
@@ -116,7 +122,10 @@ fn view_works_on_verified_module() -> Result<(), IrError> {
         m.resolve(key.globals().add_global("g", i32_ty.const_int(7_u32))?)?;
     let g_id = g.id();
 
-    let f = m.function_builder::<i32, _>("f", fn_ty).build()?;
+    let f = key
+        .globals()
+        .function_builder::<i32, _>("f", fn_ty)
+        .build()?;
     let f_id: FunctionId<i32, _> = m.resolve(f)?.id();
 
     let verified = module.verify()?;
@@ -157,10 +166,14 @@ fn ids_are_copy_and_send() {
 /// `Debug` prints the tag and slot, never the phantom markers.
 #[test]
 fn id_debug_prints_tag_and_slot() -> Result<(), IrError> {
-    let m = module_new!("id-debug")?;
+    let mut m_owner = module_new!("id-debug")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let rendered = format!("{:?}", a.id());
     assert!(rendered.contains("IntValueId"), "{rendered}");
@@ -181,13 +194,17 @@ fn id_debug_prints_tag_and_slot() -> Result<(), IrError> {
 /// where that line gets tested.
 #[test]
 fn try_view_returns_none_for_a_foreign_tag() -> Result<(), IrError> {
-    let a = Module::dynamic("tag-a");
+    let mut a_owner = Module::dynamic("tag-a");
+    let mut a_layout = a_owner.layout_token();
+    let a = a_layout.module();
     let b = Module::dynamic("tag-b");
     assert_ne!(a.id(), b.id());
 
     let i32_ty = a.i32_type();
     let fn_ty = a.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = a.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = a_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let x: IntValue<'_, i32, _> = a.resolve(f)?.param(0)?.try_into()?;
     let x_id: IntValueId<i32, _> = x.id();
 
@@ -205,11 +222,15 @@ fn try_view_returns_none_for_a_foreign_tag() -> Result<(), IrError> {
 /// module, a pass-style read view and an unpositioned builder.
 #[test]
 fn foreign_id_refusal_keeps_its_reason() -> Result<(), IrError> {
-    let source = Module::dynamic("source");
+    let mut source_owner = Module::dynamic("source");
+    let mut source_layout = source_owner.layout_token();
+    let source = source_layout.module();
     let mut other = Module::dynamic("other");
     let integer = source.i32_type();
     let signature = source.function_type(integer, [integer.as_type()])?;
-    let function = source.add_function_dyn("f", signature, Linkage::External)?;
+    let function = source_layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
     let argument: IntValue<'_, i32, _> = source.resolve(function)?.param(0)?.try_into()?;
     let id = argument.id();
     assert!(matches!(other.resolve(id), Err(IrError::ForeignValueId)));
@@ -237,7 +258,9 @@ fn builder_view_agrees_with_module_view() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
 
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
@@ -282,7 +305,9 @@ fn builder_view_agrees_with_module_view() -> Result<(), IrError> {
 /// the builders do not accept ids until cycle B.
 #[test]
 fn typed_ids_lift_at_operand_positions() -> Result<(), IrError> {
-    let m = module_new!("id-operand")?;
+    let mut m_owner = module_new!("id-operand")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let ptr_ty = m.ptr_type_in::<0>();
@@ -290,7 +315,9 @@ fn typed_ids_lift_at_operand_positions() -> Result<(), IrError> {
         i32_ty,
         [i32_ty.as_type(), f32_ty.as_type(), ptr_ty.as_type()],
     )?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
 
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(1)?.try_into()?;
@@ -347,7 +374,9 @@ fn typed_ids_are_call_args() -> Result<(), IrError> {
     {
     }
 
-    let m = module_new!("id-call-arg")?;
+    let mut m_owner = module_new!("id-call-arg")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let ptr_ty = m.ptr_type_in::<0>();
@@ -357,7 +386,9 @@ fn typed_ids_are_call_args() -> Result<(), IrError> {
             [i32_ty.as_type(), f32_ty.as_type(), ptr_ty.as_type()],
         )
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let p: PointerValue<'_, llvmkit_ir::Space<0>, _> = m.resolve(f)?.param(2)?.try_into()?;
@@ -376,7 +407,9 @@ fn typed_ids_are_call_args() -> Result<(), IrError> {
 /// compile error and the runtime check is unreachable.
 #[test]
 fn operand_lifts_reject_a_foreign_tag() -> Result<(), IrError> {
-    let a = Module::dynamic("operand-a");
+    let mut a_owner = Module::dynamic("operand-a");
+    let mut a_layout = a_owner.layout_token();
+    let a = a_layout.module();
     let mut b_module = Module::dynamic("operand-b");
     let mut b_key = b_module.layout_token();
     let b = b_key.module();
@@ -384,14 +417,18 @@ fn operand_lifts_reject_a_foreign_tag() -> Result<(), IrError> {
     // An `i32` value that belongs to module A.
     let a_i32 = a.i32_type();
     let a_fn_ty = a.function_type(a_i32, [a_i32.as_type()])?;
-    let a_f = a.add_function_dyn("f", a_fn_ty, Linkage::External)?;
+    let a_f = a_layout
+        .globals()
+        .add_function_dyn("f", a_fn_ty, Linkage::External)?;
     let a_param: IntValue<'_, i32, _> = a.resolve(a_f)?.param(0)?.try_into()?;
     let foreign: IntValueId<i32, _> = a_param.id();
 
     // A build site inside module B.
     let b_i32 = b.i32_type();
     let b_fn_ty = b.function_type(b_i32, [b_i32.as_type()])?;
-    let b_f = b.add_function_dyn("f", b_fn_ty, Linkage::External)?;
+    let b_f = b_key
+        .globals()
+        .add_function_dyn("f", b_fn_ty, Linkage::External)?;
     let b_entry = b.resolve(b_f)?.append_basic_block(&mut b_key, "entry")?;
     let builder = IrBuilder::new_for::<Dyn>(&mut b_key).try_position_at_end(b_entry)?;
 
@@ -441,7 +478,10 @@ fn every_id_is_an_erased_operand() {
             [i32_ty.as_type(), f32_ty.as_type(), ptr_ty.as_type()],
         )
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)
+        .unwrap();
     let g: GlobalVariable<'_, _> = m
         .resolve(
             key.globals()
@@ -507,7 +547,9 @@ fn ids_drive_erased_operand_slots_without_a_view() -> Result<(), IrError> {
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("inc", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -550,13 +592,18 @@ fn declaration_ids_round_trip_through_view_and_id() -> Result<(), IrError> {
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
 
     // Erased function declaration, and the chainable builder's tail.
-    let raw: FunctionId<Dyn, _> = m.add_function_dyn("raw", fn_ty, Linkage::External)?;
+    let raw: FunctionId<Dyn, _> =
+        key.globals()
+            .add_function_dyn("raw", fn_ty, Linkage::External)?;
     assert_eq!(
         m.resolve(raw)?.id(),
         raw,
         "FunctionId did not survive view/id"
     );
-    let built: FunctionId<i32, _> = m.function_builder::<i32, _>("built", fn_ty).build()?;
+    let built: FunctionId<i32, _> = key
+        .globals()
+        .function_builder::<i32, _>("built", fn_ty)
+        .build()?;
     assert_eq!(
         m.resolve(built)?.id(),
         built,
@@ -564,8 +611,9 @@ fn declaration_ids_round_trip_through_view_and_id() -> Result<(), IrError> {
     );
 
     // Typed facade: the full `(Ret, Params)` schema rides on the id.
-    let add: TypedFunctionId<i32, (i32, i32), _> =
-        m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
+    let add: TypedFunctionId<i32, (i32, i32), _> = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
     assert_eq!(
         m.resolve(add)?.id(),
         add,
@@ -578,8 +626,9 @@ fn declaration_ids_round_trip_through_view_and_id() -> Result<(), IrError> {
     );
 
     // Variadic twin.
-    let va: TypedVarArgsFunctionId<i32, (i32,), _> =
-        m.add_typed_varargs_function::<i32, (i32,), _>("va", Linkage::External)?;
+    let va: TypedVarArgsFunctionId<i32, (i32,), _> = key
+        .globals()
+        .add_typed_varargs_function::<i32, (i32,), _>("va", Linkage::External)?;
     assert_eq!(
         m.resolve(va)?.id(),
         va,

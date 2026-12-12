@@ -177,14 +177,17 @@ define i32 @f(i32 %x) {
         "declare i32 @llvm.bswap.i32(i32) #0\n{body}\nattributes #0 = {{ memory(readwrite) }}"
     ));
 
-    let generated = Module::dynamic("generated");
-    let declaration = generated
+    let mut generated_owner = Module::dynamic("generated");
+    let mut generated_layout = generated_owner.layout_token();
+    let generated = generated_layout.module();
+    let declaration = generated_layout
+        .globals()
         .get_or_insert_intrinsic_declaration_by_id(
             IntrinsicId::BSWAP,
             [generated.i32_type().as_type()],
         )
         .unwrap();
-    let generated = llvmkit_asmparser::parse_into(generated, body)
+    let generated = llvmkit_asmparser::parse_into(generated_owner, body)
         .unwrap()
         .verify()
         .unwrap();
@@ -199,7 +202,7 @@ define i32 @f(i32 %x) {
     );
     assert_eq!(effects(&generated), Some(MemoryEffects::none()));
 
-    let generated = generated.unverify();
+    let mut generated = generated.unverify();
     let callee = generated.resolve(declaration).expect("live ID");
     let mut attrs = callee
         .intrinsic_descriptor()
@@ -207,7 +210,13 @@ define i32 @f(i32 %x) {
         .declaration_attributes(callee.signature())
         .unwrap();
     attrs.remove(AttrIndex::Function, AttrKind::Memory);
-    callee.set_attributes(&generated, attrs);
+    generated
+        .layout_token()
+        .globals()
+        .edit_function(declaration)
+        .expect("live function")
+        .set_attributes(attrs)
+        .expect("function attributes");
     let stripped = generated.verify().expect("memory attribute is optional");
     assert_eq!(effects(&stripped), Some(MemoryEffects::unknown()));
 }

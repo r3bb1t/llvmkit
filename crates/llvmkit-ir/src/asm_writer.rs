@@ -179,7 +179,7 @@ impl AttributeGroupSlots {
         let mut by_set = HashMap::new();
         for function in module.iter_functions::<DynBrand>() {
             let site = function.as_erased().slot_trusting_same_module();
-            let mut attributes = function.data().attributes.borrow().clone();
+            let mut attributes = function.data().attributes().clone();
             module.merge_attribute_groups(&mut attributes, &function.function_attr_groups());
             // LLParser::validateEndOfModule moves a function's alignment
             // out of its merged attributes. The stored group remains
@@ -423,8 +423,17 @@ pub(super) fn fmt_operand_ref<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         ValueKindData::MetadataAsValue(id) => {
             let module_view = v.module();
             let module = module_view.core_ref();
-            let md = module_view.metadata_store();
-            fmt_metadata_operand(f, *id, module, &md, &metadata_slot_map(md.nodes()), slots)
+            write_fragment(f, |text| {
+                let store = module_view.metadata_store();
+                fmt_metadata_operand(
+                    text,
+                    *id,
+                    module,
+                    &store,
+                    &metadata_slot_map(store.nodes()),
+                    slots,
+                )
+            })
         }
         // An inline-asm value only ever appears as a `call` callee, where
         // `fmt_call` short-circuits to the `asm "...", "..."` form before
@@ -1248,7 +1257,7 @@ fn callee_pointer_address_space<B: ModuleBrand>(
 ) -> Option<crate::AddressSpace> {
     let data = module.context().value_data(callee);
     match &data.kind {
-        ValueKindData::Function(function) => Some(*function.address_space.borrow()),
+        ValueKindData::Function(function) => Some(function.address_space()),
         ValueKindData::GlobalAlias(alias) => Some(alias.address_space),
         ValueKindData::GlobalIfunc(ifunc) => Some(ifunc.address_space),
         ValueKindData::GlobalVariable(global) => Some(global.address_space),
@@ -1759,6 +1768,16 @@ pub(super) fn fmt_instruction(
     inst: &InstructionView<'_, impl ModuleBrand, impl Capability>,
     slots: &SlotTracker,
 ) -> fmt::Result {
+    inst.module()
+        .core_ref()
+        .with_assembly_observation(|| write_instruction(f, inst, slots))
+}
+
+fn write_instruction(
+    f: &mut fmt::Formatter<'_>,
+    inst: &InstructionView<'_, impl ModuleBrand, impl Capability>,
+    slots: &SlotTracker,
+) -> fmt::Result {
     f.write_str("  ")?;
     let kind = inst_kind_data(inst);
     if produces_named_result(inst) {
@@ -1834,15 +1853,10 @@ pub(super) fn fmt_instruction(
         InstructionKindData::Unreachable(_) => f.write_str("unreachable"),
         InstructionKindData::Ret(r) => fmt_ret(f, inst, r, slots),
     }?;
-    let module_view = inst.module();
-    let md = module_view.metadata_store();
-    let md_slots = metadata_slot_map(md.nodes());
     fmt_metadata_attachments(
         f,
         &inst.metadata_stored(),
-        module_view.core_ref(),
-        &md,
-        &md_slots,
+        inst.module().core_ref(),
         Some(slots),
         ", ",
     )
@@ -3285,13 +3299,13 @@ fn fmt_attribute_stored_in<'ctx, B: ModuleBrand + 'ctx>(
             v,
         ) if in_group => write!(f, "{}={v}", k.name()),
         AttributeStored::Int(k, v) => write!(f, "{}({v})", k.name()),
-        AttributeStored::Type(k, ty_id) => write!(f, "{}({})", k.name(), Type::new(*ty_id, module)),
-        AttributeStored::Range { ty, lower, upper } => write!(
+        AttributeStored::Type(k, ty) => write!(f, "{}({})", k.name(), Type::new(ty.slot, module)),
+        AttributeStored::Range { ty, bounds } => write!(
             f,
             "range({} {}, {})",
-            Type::new(*ty, module),
-            lower.to_string_radix(10, Signedness::Signed),
-            upper.to_string_radix(10, Signedness::Signed)
+            Type::new(ty.slot, module),
+            bounds.0.to_string_radix(10, Signedness::Signed),
+            bounds.1.to_string_radix(10, Signedness::Signed)
         ),
         AttributeStored::Memory(effects) => write!(f, "{effects}"),
         AttributeStored::NoFpClass(_)
@@ -3465,7 +3479,9 @@ pub(super) fn fmt_basic_block<S: BlockTerminationState>(
     slots: &SlotTracker,
     is_entry_block: bool,
 ) -> fmt::Result {
-    fmt_basic_block_annotated(f, bb, slots, is_entry_block, &())
+    bb.module()
+        .core_ref()
+        .with_assembly_observation(|| fmt_basic_block_annotated(f, bb, slots, is_entry_block, &()))
 }
 
 /// The assembly annotation hooks used by the MemorySSA printer.
@@ -3562,15 +3578,22 @@ fn fmt_basic_block_annotated<S: BlockTerminationState, B: ModuleBrand>(
     f.write_str("\n")?;
     annotations.block(f, bb.id(), slots)?;
     let module_view = bb.module();
-    let md = module_view.metadata_store();
-    let md_slots = metadata_slot_map(md.nodes());
+    let metadata_slots = std::cell::OnceCell::new();
     for inst in bb.instructions() {
-        for record in inst.debug_records_stored().iter() {
-            fmt_debug_record(f, record, module_view.core_ref(), &md, &md_slots, slots)?;
-            f.write_str("\n")?;
+        let records = inst.debug_records_stored();
+        if !records.is_empty() {
+            write_fragment(f, |text| {
+                let store = module_view.metadata_store();
+                let numbers = metadata_slots.get_or_init(|| metadata_slot_map(store.nodes()));
+                for record in records.iter() {
+                    fmt_debug_record(text, record, module_view.core_ref(), &store, numbers, slots)?;
+                    text.write_str("\n")?;
+                }
+                Ok(())
+            })?;
         }
         annotations.instruction(f, inst.to_erased().id())?;
-        fmt_instruction(f, &inst, slots)?;
+        write_instruction(f, &inst, slots)?;
         f.write_str("\n")?;
     }
     Ok(())
@@ -3592,7 +3615,9 @@ pub(super) fn fmt_annotated_function<B: ModuleBrand>(
         function.module().core_ref(),
         AttributeGroupScope::Function(function.as_erased().slot_trusting_same_module()),
     );
-    fmt_function_with_use_lists(output, function, None, Rc::new(groups), annotations)
+    function.module().core_ref().with_assembly_observation(|| {
+        fmt_function_with_use_lists(output, function, None, Rc::new(groups), annotations)
+    })
 }
 
 /// `AssemblyWriter::printFunction`. `use_lists` carries the directives
@@ -3626,7 +3651,7 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     }
     let sig = func.signature();
     let linkage = func.linkage();
-    let attrs = func.data().attributes.borrow();
+    let attrs = func.data().attributes();
     let header = if func.basic_blocks().count() == 0 {
         "declare"
     } else {
@@ -3637,15 +3662,10 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     // after the `declare` keyword — `declare !dbg !0 void @f()` — which is
     // also the position `LLParser::parseDeclare` reads them from.
     if header == "declare" {
-        let module_view = func.module();
-        let md = module_view.metadata_store();
-        let md_slots = metadata_slot_map(md.nodes());
         fmt_metadata_attachments(
             f,
             &func.metadata_stored(),
-            module_view.core_ref(),
-            &md,
-            &md_slots,
+            func.module().core_ref(),
             // `printFunction` runs `Machine.incorporateFunction(F)` *before*
             // it prints either attachment position, so a function-local value
             // reached through an attachment is numbered here too.
@@ -3783,15 +3803,10 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     // comma-separated attachments on globals and instructions
     // (`AssemblyWriter::printFunction`).
     if header != "declare" {
-        let module_view = func.module();
-        let md = module_view.metadata_store();
-        let md_slots = metadata_slot_map(md.nodes());
         fmt_metadata_attachments(
             f,
             &func.metadata_stored(),
-            module_view.core_ref(),
-            &md,
-            &md_slots,
+            func.module().core_ref(),
             // `printFunction` runs `Machine.incorporateFunction(F)` *before*
             // it prints either attachment position, so a function-local value
             // reached through an attachment is numbered here too.
@@ -3852,6 +3867,14 @@ pub(super) fn fmt_module_with_options(
     m: &ModuleCore,
     preserve_use_list_order: bool,
 ) -> fmt::Result {
+    m.with_assembly_observation(|| write_module_with_options(f, m, preserve_use_list_order))
+}
+
+fn write_module_with_options(
+    f: &mut fmt::Formatter<'_>,
+    m: &ModuleCore,
+    preserve_use_list_order: bool,
+) -> fmt::Result {
     let use_lists = preserve_use_list_order.then(|| predict_use_list_order(m));
     let attribute_groups = Rc::new(AttributeGroupSlots::new(m, AttributeGroupScope::Module));
     // `if (!M->getModuleIdentifier().empty() &&
@@ -3872,9 +3895,9 @@ pub(super) fn fmt_module_with_options(
     // emitted when the directive is non-empty (matches upstream's
     // `if (!DL.empty())` guard).
     {
-        let dl = m.data_layout();
-        if !dl.is_default() {
-            writeln!(f, "target datalayout = \"{}\"", dl)?;
+        let layout = m.data_layout_shared();
+        if !layout.is_default() {
+            writeln!(f, "target datalayout = \"{layout}\"")?;
         }
     }
 
@@ -3984,12 +4007,10 @@ pub(super) fn fmt_module_with_options(
                 },
             }
             f.write_str(" = type ")?;
-            match s.body.borrow().as_ref() {
-                Some(body) => fmt_struct_body(f, body, m)?,
-                // KirpiIR never creates opaque structs, but be faithful
-                // to LLVM, which prints those as `%Name = type opaque`.
-                None => f.write_str("opaque")?,
-            }
+            write_fragment(f, |text| match s.body.borrow().as_ref() {
+                Some(body) => fmt_struct_body(text, body, m),
+                None => text.write_str("opaque"),
+            })?;
             f.write_str("\n")?;
         }
     }
@@ -3999,7 +4020,7 @@ pub(super) fn fmt_module_with_options(
     if !m.global_empty() {
         f.write_str("\n")?;
         for g in m.iter_globals::<DynBrand>() {
-            fmt_global(f, g)?;
+            write_global(f, g)?;
             f.write_str("\n")?;
         }
     }
@@ -4007,14 +4028,14 @@ pub(super) fn fmt_module_with_options(
     if !m.alias_empty() {
         f.write_str("\n")?;
         for a in m.iter_aliases::<DynBrand>() {
-            fmt_alias(f, a)?;
+            write_alias(f, a)?;
         }
     }
 
     if !m.ifunc_empty() {
         f.write_str("\n")?;
         for i in m.iter_ifuncs::<DynBrand>() {
-            fmt_ifunc(f, i)?;
+            write_ifunc(f, i)?;
         }
     }
 
@@ -4058,6 +4079,25 @@ pub(super) fn fmt_module_with_options(
         }
     }
 
+    write_fragment(f, |text| write_module_metadata(text, m))
+}
+
+// Until identified-struct writes and primitive metadata interning use the
+// publication fence, finish these fragments before calling an external sink.
+// An empty fragment allocates nothing. Ordinary instructions stream directly.
+fn write_fragment(
+    output: &mut fmt::Formatter<'_>,
+    render: impl Fn(&mut fmt::Formatter<'_>) -> fmt::Result,
+) -> fmt::Result {
+    let mut buffer = String::new();
+    write!(buffer, "{}", fmt::from_fn(render))?;
+    if !buffer.is_empty() {
+        output.write_str(&buffer)?;
+    }
+    Ok(())
+}
+
+fn write_module_metadata(f: &mut fmt::Formatter<'_>, m: &ModuleCore) -> fmt::Result {
     // Named metadata, then numbered metadata. Mirrors the tail of
     // `AssemblyWriter::printModule`, which runs
     // `for (const NamedMDNode &Node : M->named_metadata()) printNamedMDNode(...)`
@@ -4371,23 +4411,28 @@ fn fmt_metadata_attachments(
     f: &mut fmt::Formatter<'_>,
     attachments: &MetadataAttachmentSet<StoredBrand>,
     module: &ModuleCore,
-    store: &MetadataStore,
-    slots: &[Option<usize>],
     value_slots: Option<&SlotTracker>,
     separator: &str,
 ) -> fmt::Result {
-    for (kind, id) in attachments.iter() {
-        write!(f, "{separator}!{} ", kind.name())?;
-        fmt_metadata_operand(
-            f,
-            id.slot_trusting_same_module(),
-            module,
-            store,
-            slots,
-            value_slots,
-        )?;
+    if attachments.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    write_fragment(f, |text| {
+        let store = module.metadata_store();
+        let numbers = metadata_slot_map(store.nodes());
+        for (kind, id) in attachments.iter() {
+            write!(text, "{separator}!{} ", kind.name())?;
+            fmt_metadata_operand(
+                text,
+                id.slot_trusting_same_module(),
+                module,
+                &store,
+                &numbers,
+                value_slots,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// Print a single metadata operand. `MDString`, `DIExpression`, and other
@@ -4454,6 +4499,15 @@ fn fmt_comdat(f: &mut fmt::Formatter<'_>, c: ComdatRef<'_, DynBrand, ReadOnly>) 
 }
 
 pub(super) fn fmt_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    f: &mut fmt::Formatter<'_>,
+    g: GlobalVariable<'ctx, B, C>,
+) -> fmt::Result {
+    g.module()
+        .core_ref()
+        .with_assembly_observation(|| write_global(f, g))
+}
+
+fn write_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     f: &mut fmt::Formatter<'_>,
     g: GlobalVariable<'ctx, B, C>,
 ) -> fmt::Result {
@@ -4569,15 +4623,10 @@ pub(super) fn fmt_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if let Some(a) = g.align().align() {
         write!(f, ", align {}", a.value())?;
     }
-    let module_view = g.module();
-    let md = module_view.metadata_store();
-    let md_slots = metadata_slot_map(md.nodes());
     fmt_metadata_attachments(
         f,
         &g.metadata_stored(),
         g.module().core_ref(),
-        &md,
-        &md_slots,
         // Module scope: upstream's `printGlobal` / `printAlias` / `printIFunc`
         // run under `printModule`'s `Machine`, which has no function
         // incorporated, so there is no local numbering to hand down either.
@@ -4624,6 +4673,15 @@ pub(super) fn fmt_alias<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     f: &mut fmt::Formatter<'_>,
     a: GlobalAlias<'ctx, B, C>,
 ) -> fmt::Result {
+    a.module()
+        .core_ref()
+        .with_assembly_observation(|| write_alias(f, a))
+}
+
+fn write_alias<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    f: &mut fmt::Formatter<'_>,
+    a: GlobalAlias<'ctx, B, C>,
+) -> fmt::Result {
     fmt_global_value_ref(f, a.as_erased())?;
     f.write_str(" = ")?;
     let linkage_kw = a.linkage().keyword();
@@ -4659,15 +4717,10 @@ pub(super) fn fmt_alias<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         print_escaped_string(f, partition.as_bytes())?;
         f.write_str("\"")?;
     }
-    let module_view = a.module();
-    let md = module_view.metadata_store();
-    let md_slots = metadata_slot_map(md.nodes());
     fmt_metadata_attachments(
         f,
         &a.metadata_stored(),
         a.module().core_ref(),
-        &md,
-        &md_slots,
         // Module scope: upstream's `printGlobal` / `printAlias` / `printIFunc`
         // run under `printModule`'s `Machine`, which has no function
         // incorporated, so there is no local numbering to hand down either.
@@ -4678,6 +4731,15 @@ pub(super) fn fmt_alias<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 pub(super) fn fmt_ifunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    f: &mut fmt::Formatter<'_>,
+    i: GlobalIfunc<'ctx, B, C>,
+) -> fmt::Result {
+    i.module()
+        .core_ref()
+        .with_assembly_observation(|| write_ifunc(f, i))
+}
+
+fn write_ifunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     f: &mut fmt::Formatter<'_>,
     i: GlobalIfunc<'ctx, B, C>,
 ) -> fmt::Result {
@@ -4704,15 +4766,10 @@ pub(super) fn fmt_ifunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         print_escaped_string(f, partition.as_bytes())?;
         f.write_str("\"")?;
     }
-    let module_view = i.module();
-    let md = module_view.metadata_store();
-    let md_slots = metadata_slot_map(md.nodes());
     fmt_metadata_attachments(
         f,
         &i.metadata_stored(),
         i.module().core_ref(),
-        &md,
-        &md_slots,
         // Module scope: upstream's `printGlobal` / `printAlias` / `printIFunc`
         // run under `printModule`'s `Machine`, which has no function
         // incorporated, so there is no local numbering to hand down either.

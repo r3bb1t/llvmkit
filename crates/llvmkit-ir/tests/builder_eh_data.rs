@@ -19,7 +19,9 @@ fn landingpad_cleanup_only() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f.no_personality", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f.no_personality", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let exception = m.resolve(f)?.append_basic_block(&mut key, "exception")?;
     {
@@ -56,7 +58,9 @@ fn landingpad_cleanup_plus_catch() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("instructions.landingpad", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("instructions.landingpad", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let catch2 = m.resolve(f)?.append_basic_block(&mut key, "catch2")?;
     {
@@ -92,7 +96,9 @@ fn resume_i32_undef() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let exc = m.resolve(f)?.append_basic_block(&mut key, "exc")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exc)?;
     let undef = i32_ty.as_type().undef();
@@ -115,7 +121,9 @@ fn landingpad_followed_by_resume() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let exc = m.resolve(f)?.append_basic_block(&mut key, "exc")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exc)?;
     let lp = b.landingpad(i32_ty.as_type(), true, "cleanup")?;

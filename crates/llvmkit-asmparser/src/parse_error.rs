@@ -259,6 +259,13 @@ pub enum ParseError {
     #[error("module edit requires an available layout writer")]
     LayoutUnavailable { loc: Span },
 
+    /// A parsed module directive could not be published.
+    #[error("{source}")]
+    DirectivePublication {
+        source: llvmkit_ir::PublicationError,
+        loc: Span,
+    },
+
     /// Resolving, declaring or positioning a basic block failed.
     #[error("{source}")]
     BlockConstruction { source: Box<IrError>, loc: Span },
@@ -440,6 +447,7 @@ impl ParseError {
             | ParseError::Message { loc, .. }
             | ParseError::Constant { loc, .. }
             | ParseError::LayoutUnavailable { loc }
+            | ParseError::DirectivePublication { loc, .. }
             | ParseError::BlockConstruction { loc, .. }
             | ParseError::InstructionMetadataAttachment { loc, .. }
             | ParseError::Redefinition { loc, .. }

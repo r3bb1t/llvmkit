@@ -24,7 +24,10 @@ fn main() {
     let fn_ty = m
         .function_type(i32_ty, Vec::<Type<_>>::new())
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)
+        .unwrap();
 
     let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key);
     // `head` carries a TWO-i32 typed parameter schema (arity 2).

@@ -19,7 +19,9 @@ fn module_for(op: &str) -> Result<String, IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn(op, fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn(op, fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let x: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -77,7 +79,9 @@ fn udiv_exact() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("udiv_exact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("udiv_exact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -97,7 +101,9 @@ fn sdiv_exact() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("sdiv_exact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("sdiv_exact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;

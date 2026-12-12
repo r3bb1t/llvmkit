@@ -45,7 +45,9 @@ fn two_block_function<B: UniqueBrand>(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
 
     let scaffold = IrBuilder::new_for::<Dyn>(key);

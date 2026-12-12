@@ -55,7 +55,8 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
             i64_ty.as_type(),
         ],
     )?;
-    let add_fn = m
+    let add_fn = key
+        .globals()
         .function_builder::<i32, _>("add", add_sig)
         .linkage(Linkage::External)
         .unnamed_addr(UnnamedAddr::Local)
@@ -85,7 +86,8 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
 
     // ---- `main`: no params, returns i32, ret-attr `noundef`. ----
     let main_sig = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let main_fn = m
+    let main_fn = key
+        .globals()
         .function_builder::<i32, _>("main", main_sig)
         .linkage(Linkage::External)
         .unnamed_addr(UnnamedAddr::Local)

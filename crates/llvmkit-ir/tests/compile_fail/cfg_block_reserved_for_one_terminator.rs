@@ -3,7 +3,7 @@
 use llvmkit_ir::{CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgTerminator, DynBrand};
 
 fn main() {
-    let mut plan = CfgEditPlan::<DynBrand>::new();
+    let mut plan = CfgEditPlan::<DynBrand>::new().expect("plan identity");
     let block = plan.reserve_block(CfgBlockPlacement::End, "loop");
     let target = block.id();
     let _ = plan.terminate_block(block, CfgTerminator::Branch(CfgEdgeTarget::Planned(target)));

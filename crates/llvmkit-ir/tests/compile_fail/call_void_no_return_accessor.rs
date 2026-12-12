@@ -14,14 +14,16 @@ fn main() {
     let mut key = module.layout_token();
     let m = key.module();
     let void_ty = m.void_type();
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_function::<(), (), _>("sink", Linkage::External)
         .unwrap()
         .as_function();
     let caller_ty = m
         .function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<_>>::new())
         .expect("valid function type");
-    let caller = m
+    let caller = key
+        .globals()
         .add_function_dyn("c", caller_ty, Linkage::External)
         .unwrap();
     let entry = m

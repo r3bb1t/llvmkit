@@ -40,7 +40,9 @@ fn remove_incoming_backfills_from_the_end_like_upstream() -> Result<(), IrError>
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let b_bb = m.resolve(f)?.append_basic_block(&mut key, "b")?;
     let c = m.resolve(f)?.append_basic_block(&mut key, "c")?;
@@ -62,7 +64,7 @@ fn remove_incoming_backfills_from_the_end_like_upstream() -> Result<(), IrError>
     bld.ret(phi.as_int_value())?;
 
     // Drop `[ 1, %a ]`, the entry at index 0.
-    let removed = phi.remove_incoming(m, 0)?;
+    let removed = phi.remove_incoming(&mut key, 0)?;
     assert_eq!(removed, i32_ty.const_int(1_i32).as_erased());
     assert_eq!(phi.incoming_count(), 2);
 
@@ -86,7 +88,9 @@ fn remove_incoming_deregisters_one_use_of_the_removed_value() -> Result<(), IrEr
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
@@ -104,7 +108,7 @@ fn remove_incoming_deregisters_one_use_of_the_removed_value() -> Result<(), IrEr
     let seven = i32_ty.const_int(7_i32).as_erased();
     assert_eq!(seven.num_uses(), 2);
 
-    phi.remove_incoming(m, 0)?;
+    phi.remove_incoming(&mut key, 0)?;
     assert_eq!(
         seven.num_uses(),
         1,
@@ -123,7 +127,9 @@ fn remove_incoming_rejects_an_out_of_range_index() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
@@ -136,15 +142,31 @@ fn remove_incoming_rejects_an_out_of_range_index() -> Result<(), IrError> {
         .resolve(bld.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, a_lbl)?;
 
-    let err = phi.remove_incoming(m, 1).expect_err("index 1 of 1 is oob");
+    assert!(matches!(
+        phi.incoming(usize::MAX),
+        Err(IrError::ArgumentIndexOutOfRange {
+            index: usize::MAX,
+            count: 1
+        })
+    ));
+    assert!(matches!(
+        phi.remove_incoming(&mut key, usize::MAX),
+        Err(IrError::ArgumentIndexOutOfRange {
+            index: usize::MAX,
+            count: 1
+        })
+    ));
+    let err = phi
+        .remove_incoming(&mut key, 1)
+        .expect_err("index 1 of 1 is oob");
     assert!(
         matches!(err, IrError::ArgumentIndexOutOfRange { index: 1, count: 1 }),
         "got {err:?}"
     );
     // An empty phi rejects index 0 the same way.
-    phi.remove_incoming(m, 0)?;
+    phi.remove_incoming(&mut key, 0)?;
     assert!(matches!(
-        phi.remove_incoming(m, 0),
+        phi.remove_incoming(&mut key, 0),
         Err(IrError::ArgumentIndexOutOfRange { index: 0, count: 0 })
     ));
     Ok(())
@@ -162,7 +184,9 @@ fn remove_incoming_leaves_the_verifier_to_flag_the_missing_edge() -> Result<(), 
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let b_bb = m.resolve(f)?.append_basic_block(&mut key, "b")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
@@ -181,7 +205,7 @@ fn remove_incoming_leaves_the_verifier_to_flag_the_missing_edge() -> Result<(), 
     bld.ret(phi.as_int_value())?;
     m.verify_borrowed()?;
 
-    phi.remove_incoming(m, 1)?;
+    phi.remove_incoming(&mut key, 1)?;
     let err = m
         .verify_borrowed()
         .expect_err("one incoming for two predecessors must not verify");
@@ -205,7 +229,9 @@ fn remove_incoming_never_deletes_an_emptied_phi() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
@@ -219,7 +245,7 @@ fn remove_incoming_never_deletes_an_emptied_phi() -> Result<(), IrError> {
         .add_incoming(1_i32, a_lbl)?;
     bld.ret(phi.as_int_value())?;
 
-    phi.remove_incoming(m, 0)?;
+    phi.remove_incoming(&mut key, 0)?;
     assert_eq!(phi.incoming_count(), 0);
     // Still attached: the phi is rediscoverable in its block, unlike
     // upstream's `DeletePHIIfEmpty` path which would have erased it.
@@ -248,7 +274,9 @@ fn remove_incoming_through_phi_kind_covers_every_flavour() -> Result<(), IrError
     let ptr_ty = m.ptr_type_in::<0>();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
@@ -278,7 +306,7 @@ fn remove_incoming_through_phi_kind_covers_every_flavour() -> Result<(), IrError
             panic!("expected the phi to rediscover as InstructionKind::Phi");
         };
         assert_eq!(kind.incoming_count(), 1);
-        kind.remove_incoming(m, 0)?;
+        kind.remove_incoming(&mut key, 0)?;
         assert_eq!(kind.incoming_count(), 0);
     }
     Ok(())

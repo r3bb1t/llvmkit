@@ -141,7 +141,7 @@ define <2 x i31> @vector_element_constant_expr() {
     );
     let mut key = owner.layout_token();
     let module = key.module();
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     let freeze_of_written = |key: &mut llvmkit_ir::LayoutToken<'_, DynBrand>, function: &str| {
         let operand = written_operand(key.module(), function, "r");
         fold(key, &layout, function, "r", &[operand]).map(|folded| folded.to_string())
@@ -214,7 +214,7 @@ define i64 @maybe_poison() {
     );
     let mut key = owner.layout_token();
     let module = key.module();
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     let operand = written_operand(module, "maybe_poison", "fr");
     assert_eq!(
         operand.to_string(),

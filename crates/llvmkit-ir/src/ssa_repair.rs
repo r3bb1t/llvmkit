@@ -184,7 +184,7 @@ impl<'edit, B: ModuleBrand> Solver<'edit, B> {
         // an existing PHI via this particular fast path.
         let expected: HashMap<_, _> = incoming.iter().copied().collect();
         for (result, phi) in self.phis(block)? {
-            if phi.incoming_count() as usize == expected.len()
+            if phi.incoming_count() == expected.len()
                 && phi.incomings().all(|(value, predecessor)| {
                     expected.get(&predecessor) == Some(&ReachingValue::Existing(value.id()))
                 })

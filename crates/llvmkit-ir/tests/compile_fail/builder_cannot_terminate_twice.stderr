@@ -1,13 +1,13 @@
 error[E0382]: use of moved value: `b`
-  --> tests/compile_fail/builder_cannot_terminate_twice.rs:39:28
+  --> tests/compile_fail/builder_cannot_terminate_twice.rs:40:28
    |
-33 |     let b = IrBuilder::new_for::<()>(&mut key)
+34 |     let b = IrBuilder::new_for::<()>(&mut key)
    |         - move occurs because `b` has type `IrBuilder<'_, '_, DynBrand, ConstantFolder, PositionedAtEnd, ()>`, which does not implement the `Copy` trait
 ...
-36 |     let (_terminated_bb, _term) = b.ret_void().unwrap();
+37 |     let (_terminated_bb, _term) = b.ret_void().unwrap();
    |                                     ---------- `b` moved due to this method call
 ...
-39 |     let (_again, _term2) = b.ret_void().unwrap();
+40 |     let (_again, _term2) = b.ret_void().unwrap();
    |                            ^ value used here after move
    |
 note: `IrBuilder::<'m, 'ctx, B, F, S, ()>::ret_void` takes ownership of the receiver `self`, which moves `b`

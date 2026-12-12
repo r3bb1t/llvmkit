@@ -123,10 +123,7 @@ impl ParameterNames {
         for (index, requested) in requests {
             let slot = usize::try_from(index).unwrap_or(usize::MAX);
             if slot >= count {
-                return Err(IrError::ArgumentIndexOutOfRange {
-                    index,
-                    count: u32::try_from(count).unwrap_or(u32::MAX),
-                });
+                return Err(IrError::ArgumentIndexOutOfRange { index: slot, count });
             }
             if names.get(&slot).is_some_and(|name| name == &requested) {
                 continue;

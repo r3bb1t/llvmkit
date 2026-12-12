@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `(): IntoPositionedIntValue<'_, i32, DynBrand, PositionedAtEnd>` is not satisfied
-  --> tests/compile_fail/typed_call_void_result_use.rs:35:30
+  --> tests/compile_fail/typed_call_void_result_use.rs:37:30
    |
-35 |     let _ = b.int_add::<i32, _, _, _>(b.resolve(void_call).expect("live ID").result(), n, "x");
+37 |     let _ = b.int_add::<i32, _, _, _>(b.resolve(void_call).expect("live ID").result(), n, "x");
    |               -------        ^ the trait `IntoIntValue<'_, i32, DynBrand>` is not implemented for `()`
    |               |
    |               required by a bound introduced by this call

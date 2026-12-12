@@ -24,10 +24,16 @@ fn invoke_void_to_unwind() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("f.fastcc", callee_ty, Linkage::External)?;
-    m.resolve(callee)?.set_calling_conv(m, CallingConv::FAST);
+    let callee = key
+        .globals()
+        .add_function_dyn("f.fastcc", callee_ty, Linkage::External)?;
+    key.globals()
+        .edit_function(callee)?
+        .set_calling_conv(CallingConv::FAST)?;
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("instructions.terminators", caller_ty, Linkage::External)?;
+    let caller =
+        key.globals()
+            .add_function_dyn("instructions.terminators", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let normal = m
         .resolve(caller)?
@@ -73,8 +79,12 @@ fn typed_invoke_derives_return_marker_from_callee() -> Result<(), IrError> {
     let mut module = module_new!("a")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (), _>("callee", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (), _>("callee", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let normal = m.resolve(caller)?.append_basic_block(&mut key, "normal")?;
     let unwind = m.resolve(caller)?.append_basic_block(&mut key, "unwind")?;
@@ -116,9 +126,13 @@ fn callbr_void_with_one_indirect_dest() -> Result<(), IrError> {
     let m = key.module();
     let bool_ty = m.bool_type();
     let void_ty = m.void_type();
-    let callee = m.get_or_insert_intrinsic_declaration_by_name("llvm.amdgcn.kill")?;
+    let callee = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.amdgcn.kill")?;
     let caller_ty = m.function_type(void_ty.as_type(), [bool_ty.as_type()])?;
-    let caller = m.add_function_dyn("test_kill", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("test_kill", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let kill = m.resolve(caller)?.append_basic_block(&mut key, "kill")?;
     let cont = m.resolve(caller)?.append_basic_block(&mut key, "cont")?;
@@ -170,7 +184,9 @@ fn callbr_two_indirect_dests_print_form() -> Result<(), IrError> {
         InlineAsmOptions::new().side_effects(),
     );
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("foo", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("foo", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let bb1 = m.resolve(caller)?.append_basic_block(&mut key, "1")?;
     let bb2 = m.resolve(caller)?.append_basic_block(&mut key, "2")?;
@@ -220,7 +236,9 @@ fn an_indirect_invoke_refuses_a_return_marker_its_type_does_not_have() -> Result
     let ptr_ty = m.ptr_type_in::<0>();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let first = m.resolve(caller)?.append_basic_block(&mut key, "first")?;
     let second = m.resolve(caller)?.append_basic_block(&mut key, "second")?;
     let normal = m.resolve(caller)?.append_basic_block(&mut key, "normal")?;
@@ -286,7 +304,9 @@ fn the_indirect_and_inline_asm_call_sites_honour_a_call_site_type_override() -> 
     let override_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let asm = m.inline_asm(fallback, "nop", "", InlineAsmOptions::new());
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let fp = PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(m.resolve(caller)?.param(0)?)?;
     let v = m.resolve(caller)?.param(1)?;
     let function = m.resolve(caller)?;

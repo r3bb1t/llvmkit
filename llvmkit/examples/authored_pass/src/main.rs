@@ -91,7 +91,9 @@ fn main() -> IrResult<()> {
     let mut module = module_new!("authored-pass-demo")?;
     let mut layout = module.layout_token();
     let context = layout.module();
-    let function = context.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
     let entry = context
         .resolve(function)?
         .append_basic_block(&mut layout, "entry")?;

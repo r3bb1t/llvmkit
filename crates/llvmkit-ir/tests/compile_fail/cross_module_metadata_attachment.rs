@@ -34,8 +34,13 @@ fn main() {
     let left = Module::branded::<Left, _>("left").unwrap();
     let left_node = left.metadata_string("from-left");
 
-    let right = Module::branded::<Right, _>("right").unwrap();
-    let named = right.get_or_insert_named_metadata("right.named");
+    let mut right = Module::branded::<Right, _>("right").unwrap();
+    let named = right
+        .layout_token()
+        .get_or_insert_named_metadata("right.named")
+        .unwrap();
     // `left_node` is a `MetadataId<Left>`; `right` accepts only `MetadataId<Right>`.
-    let _ = right.named_metadata_add_operand(named, left_node);
+    let _ = right
+        .layout_token()
+        .named_metadata_add_operand(named, left_node);
 }

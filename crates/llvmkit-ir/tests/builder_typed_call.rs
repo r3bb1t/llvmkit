@@ -43,8 +43,12 @@ fn typed_call_result_feeds_int_add_and_ret_with_no_try_into() -> Result<(), IrEr
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let (x,) = m.resolve(caller)?.params();
@@ -80,8 +84,12 @@ fn typed_call_void_result_is_unit() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<(), (), _>("sink", Linkage::External)?;
-    let caller = m.add_typed_function::<(), (), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<(), (), _>("sink", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<(), (), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let call = b.call(callee, (), "")?;
@@ -106,8 +114,12 @@ fn typed_call_pointer_result_feeds_ret() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<Ptr, (), _>("alloc_ptr", Linkage::External)?;
-    let caller = m.add_typed_function::<Ptr, (), _>("g", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<Ptr, (), _>("alloc_ptr", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<Ptr, (), _>("g", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Ptr>(&mut key).position_at_end(entry)?;
     let call = b.call(callee, (), "p")?;
@@ -130,8 +142,12 @@ fn typed_call_float_result_feeds_fadd_and_ret() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<f64, (f64,), _>("dsquare", Linkage::External)?;
-    let caller = m.add_typed_function::<f64, (f64,), _>("g", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<f64, (f64,), _>("dsquare", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<f64, (f64,), _>("g", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<f64>(&mut key).position_at_end(entry)?;
     let (x,) = m.resolve(caller)?.params();
@@ -168,8 +184,12 @@ fn typed_invoke_wires_multiple_argument_operands_in_order() -> Result<(), IrErro
     let mut module = module_new!("a")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (i32, i32, Ptr), _>("callee", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32, i32, Ptr), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32, Ptr), _>("callee", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32, Ptr), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let normal = m.resolve(caller)?.append_basic_block(&mut key, "normal")?;
     let unwind = m.resolve(caller)?.append_basic_block(&mut key, "unwind")?;
@@ -230,8 +250,12 @@ fn build_varargs_call_printf_shape_two_fixed_args_and_int_tail() -> Result<(), I
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let callee = m.add_typed_varargs_function::<i32, (i32, i32), _>("logf", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_varargs_function::<i32, (i32, i32), _>("logf", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let (fmt, level) = m.resolve(caller)?.params();
@@ -268,8 +292,12 @@ fn typed_call_full_module_print_equals_dyn_call_full_module_print() -> Result<()
         key: &mut LayoutToken<'ctx, B>,
     ) -> Result<(), IrError> {
         let m = key.module();
-        let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
-        let caller = m.add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
+        let callee = key
+            .globals()
+            .add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
+        let caller = key
+            .globals()
+            .add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
         let entry = m.resolve(caller)?.append_basic_block(key, "entry")?;
         let b = IrBuilder::new_for::<i32>(key).position_at_end(entry)?;
         let (x, y) = m.resolve(caller)?.params();
@@ -286,9 +314,13 @@ fn typed_call_full_module_print_equals_dyn_call_full_module_print() -> Result<()
         // The callee stays typed: `call_dyn` propagates the
         // callee's return marker into the `CallInst`, and the dyn arm's
         // `return_int_value()` accessor is gated on that marker.
-        let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
+        let callee = key
+            .globals()
+            .add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
         let caller_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-        let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+        let caller = key
+            .globals()
+            .add_function_dyn("caller", caller_ty, Linkage::External)?;
         let entry = m.resolve(caller)?.append_basic_block(key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -339,7 +371,9 @@ fn typed_indirect_call_full_module_print_equals_dyn_indirect_call_full_module_pr
         let i32_ty = m.i32_type();
         let ptr_ty = m.ptr_type_in::<0>();
         let host_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-        let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
+        let host = key
+            .globals()
+            .add_function_dyn("host", host_ty, Linkage::External)?;
         let entry = m.resolve(host)?.append_basic_block(key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
         let callee_ptr =
@@ -357,7 +391,9 @@ fn typed_indirect_call_full_module_print_equals_dyn_indirect_call_full_module_pr
         let i32_ty = m.i32_type();
         let ptr_ty = m.ptr_type_in::<0>();
         let host_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-        let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
+        let host = key
+            .globals()
+            .add_function_dyn("host", host_ty, Linkage::External)?;
         let entry = m.resolve(host)?.append_basic_block(key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
         let callee_ptr =
@@ -413,9 +449,13 @@ fn build_call_dyn_rejects_wrong_argument_count() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -447,9 +487,13 @@ fn build_call_dyn_rejects_wrong_argument_type() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f64_ty = m.f64_type();
     let callee_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [f64_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -494,7 +538,9 @@ fn build_indirect_call_dyn_int_marker_against_void_fn_type_reports_asymmetric_mi
     let void_ty = m.void_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let host_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
+    let host = key
+        .globals()
+        .add_function_dyn("host", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let callee_ptr =
@@ -532,11 +578,15 @@ fn typed_call_with_config_void_result_is_unit() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<(), (), _>("g", Linkage::External)?;
-    m.resolve(callee)?
-        .as_function()
-        .set_calling_conv(m, llvmkit_ir::CallingConv::FAST);
-    let caller = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<(), (), _>("g", Linkage::External)?;
+    key.globals()
+        .edit_function(callee.as_function())?
+        .set_calling_conv(llvmkit_ir::CallingConv::FAST)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let call = b.call_with_config(

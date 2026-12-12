@@ -19,7 +19,11 @@ fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let f = ir.resolve(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?)?;
+    let f = ir.resolve(
+        layout
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?,
+    )?;
     let (param,) = f.params();
     let entry = f.append_basic_block(&mut layout, "entry")?;
     let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
@@ -49,7 +53,11 @@ fn unused_arms_and_fields_cannot_hide_a_forward_reference() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let f = ir.add_function_dyn("f", ir.function_type_no_parameters(ty)?, Linkage::External)?;
+    let f = layout.globals().add_function_dyn(
+        "f",
+        ir.function_type_no_parameters(ty)?,
+        Linkage::External,
+    )?;
     let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
     let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
     let seven = ty.const_int(7).as_constant();
@@ -143,6 +151,7 @@ fn direct_folders_decline_incomplete_constants() -> IrResult<()> {
     assert!(
         ConstantFolder
             .fold_select_dyn(
+                layout.fold_writer(),
                 ir.bool_type().const_int(true).as_erased(),
                 zero.as_erased(),
                 pending.as_value()
@@ -158,6 +167,7 @@ struct Substitute<'ctx>(Value<'ctx, DynBrand>);
 impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for Substitute<'ctx> {
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'ctx, DynBrand>,
         _: Value<'ctx, DynBrand>,
@@ -168,6 +178,7 @@ impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for Substitute<'ctx> {
 
     fn fold_bin_op_fmf_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'ctx, DynBrand>,
         _: Value<'ctx, DynBrand>,
@@ -178,6 +189,7 @@ impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for Substitute<'ctx> {
 
     fn fold_cast_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: CastOpcode,
         _: Value<'ctx, DynBrand>,
         _: Type<'ctx, DynBrand>,
@@ -194,7 +206,11 @@ fn custom_folder_cannot_consume_a_forward_operand() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let f = ir.resolve(ir.add_typed_function::<i32, (), _>("f", Linkage::External)?)?;
+    let f = ir.resolve(
+        layout
+            .globals()
+            .add_typed_function::<i32, (), _>("f", Linkage::External)?,
+    )?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
     let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
     let operand = IntValue::<i32, _>::try_from(pending.as_value())?;
@@ -222,7 +238,11 @@ fn ordinary_integer_and_cast_folds_reject_nested_substitutions() -> IrResult<()>
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
-    let f = ir.resolve(ir.add_typed_function::<i32, (), _>("f", Linkage::External)?)?;
+    let f = ir.resolve(
+        layout
+            .globals()
+            .add_typed_function::<i32, (), _>("f", Linkage::External)?,
+    )?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
     let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
     let expr = ir.constant_expr(
@@ -256,7 +276,11 @@ fn ordinary_floating_point_folds_reject_pending_substitutions() -> IrResult<()> 
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.f32_type();
-    let f = ir.resolve(ir.add_typed_function::<f32, (), _>("f", Linkage::External)?)?;
+    let f = ir.resolve(
+        layout
+            .globals()
+            .add_typed_function::<f32, (), _>("f", Linkage::External)?,
+    )?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
     let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
     let builder = IrBuilder::with_folder(&mut layout, Substitute(pending.as_value()))
@@ -374,4 +398,73 @@ fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResul
         assert_eq!(ones.as_erased().num_uses(), 1);
     }
     Ok(())
+}
+
+/// llvmkit-specific writer check on llvm/include/llvm/IR/ConstantFolder.h
+/// ConstantFolder::FoldInsertValue. Checking the operands against each other
+/// cannot establish that their module owns the writer.
+#[test]
+fn a_direct_hook_rejects_another_modules_writer_before_adding_uses() -> IrResult<()> {
+    let mut foreign = Module::dynamic("foreign");
+    let mut wrong = foreign.layout_token();
+    let mut owner = Module::dynamic("owner");
+    let mut key = owner.layout_token();
+    let ir = key.module();
+    let array = ir.array_type_n::<i32, 2>().const_array([1_i32, 2_i32])?;
+    let scalar = ir.i32_type().const_int(3_i32).as_erased();
+    let insert =
+        |writer| ConstantFolder.fold_insert_value_dyn(writer, array.as_erased(), scalar, &[0]);
+    assert!(matches!(
+        insert(wrong.fold_writer()),
+        Err(IrError::ForeignValueId)
+    ));
+    assert_eq!(scalar.num_uses(), 0);
+    assert!(insert(key.fold_writer())?.is_some());
+    assert_eq!(scalar.num_uses(), 1);
+    Ok(())
+}
+
+struct CompareSubstitute<'ctx>(Value<'ctx, DynBrand>);
+
+impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for CompareSubstitute<'ctx> {
+    fn fold_cmp_dyn(
+        &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
+        _: llvmkit_ir::CmpPredicate,
+        _: Value<'ctx, DynBrand>,
+        _: Value<'ctx, DynBrand>,
+    ) -> IrResult<Option<Value<'ctx, DynBrand>>> {
+        Ok(Some(self.0))
+    }
+}
+
+/// llvmkit-specific extension of llvm/include/llvm/IR/IRBuilderFolder.h
+/// IRBuilderFolder::FoldCmp. A foreign i32 must fail owner admission before
+/// the builder asks whether the result has type i1.
+#[test]
+fn comparison_substitutions_check_the_owner_before_the_width() -> IrResult<()> {
+    let foreign = Module::dynamic("foreign");
+    let answer = foreign.i32_type().const_int(1_i32).as_erased();
+    let mut owner = Module::dynamic("owner");
+    let mut key = owner.layout_token();
+    let ir = key.module();
+    let function = ir.resolve(
+        key.globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?,
+    )?;
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let builder =
+        IrBuilder::with_folder(&mut key, CompareSubstitute(answer)).try_position_at_end(entry)?;
+    assert!(matches!(
+        builder.icmp_eq(1_i32, 2_i32, "cmp"),
+        Err(IrError::ForeignValueId)
+    ));
+    let null = ir.ptr_type_in::<0>().const_null();
+    assert!(matches!(
+        builder.pointer_cmp(llvmkit_ir::IntPredicate::Eq, null, null, "ptr"),
+        Err(IrError::ForeignValueId)
+    ));
+    assert_eq!(builder.insert_block().instructions().len(), 0);
+    builder.ret_void()?;
+    owner.verify().map(|_| ())
 }

@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `IntValue<'_, i32, DynBrand>: IntoPointerValue<'_, DynBrand>` is not satisfied
-  --> tests/compile_fail/indirectbr_non_pointer_address.rs:53:26
+  --> tests/compile_fail/indirectbr_non_pointer_address.rs:56:26
    |
-53 |     let _ = b.indirectbr(addr, "");
+56 |     let _ = b.indirectbr(addr, "");
    |               ---------- ^^^^ the trait `IntoPointerValue<'_, DynBrand>` is not implemented for `IntValue<'_, i32, DynBrand>`
    |               |
    |               required by a bound introduced by this call

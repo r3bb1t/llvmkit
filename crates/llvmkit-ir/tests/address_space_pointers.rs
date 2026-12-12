@@ -101,7 +101,8 @@ fn a_missing_global_is_declared_in_the_default_globals_address_space() {
     let mut module = Module::dynamic("spaces");
     let mut key = module.layout_token();
     let m = key.module();
-    m.set_data_layout(DataLayout::parse("G5").expect("a valid layout"));
+    key.set_data_layout(DataLayout::parse("G5").expect("a valid layout"))
+        .expect("publish directive");
     let int32_ty = m.i32_type();
 
     let declared = key
@@ -125,7 +126,8 @@ fn a_missing_global_is_declared_in_the_default_globals_address_space() {
     let signature = m
         .function_type_no_parameters(m.void_type())
         .expect("a valid signature");
-    m.add_function_dyn("function", signature, Linkage::External)
+    key.globals()
+        .add_function_dyn("function", signature, Linkage::External)
         .expect("a fresh name");
     assert!(matches!(
         key.globals().get_or_insert_global("function", int32_ty),
@@ -144,7 +146,8 @@ fn upstream_ir_builder_create_global_string() {
     let signature = m
         .function_type_no_parameters(m.void_type())
         .expect("a valid signature");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("", signature, Linkage::External)
         .expect("an unnamed function");
     let bb = m
@@ -193,7 +196,8 @@ fn a_global_string_is_a_private_constant_byte_array() {
     let signature = m
         .function_type_no_parameters(m.void_type())
         .expect("a valid signature");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("f", signature, Linkage::External)
         .expect("a fresh name");
     let bb = m
@@ -229,31 +233,39 @@ fn a_global_string_is_a_private_constant_byte_array() {
 /// the default.
 #[test]
 fn a_function_defaults_to_the_program_address_space() {
-    let m = Module::dynamic("spaces");
-    m.set_data_layout(DataLayout::parse("P7").expect("a valid layout"));
+    let mut m_owner = Module::dynamic("spaces");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    m_layout
+        .set_data_layout(DataLayout::parse("P7").expect("a valid layout"))
+        .expect("publish directive");
     let signature = m
         .function_type_no_parameters(m.void_type())
         .expect("a valid signature");
 
-    let added = m
+    let added = m_layout
+        .globals()
         .add_function_dyn("added", signature, Linkage::External)
         .expect("a fresh name");
     assert_eq!(m.resolve(added).expect("live ID").address_space(), 7);
 
-    let built = m
+    let built = m_layout
+        .globals()
         .function_builder::<Dyn, _>("built", signature)
         .build()
         .expect("a fresh name");
     assert_eq!(m.resolve(built).expect("live ID").address_space(), 7);
 
-    let explicit = m
+    let explicit = m_layout
+        .globals()
         .function_builder::<Dyn, _>("explicit", signature)
         .address_space(AddressSpace::DEFAULT)
         .build()
         .expect("a fresh name");
     assert_eq!(m.resolve(explicit).expect("live ID").address_space(), 0);
 
-    let declared = m
+    let declared = m_layout
+        .globals()
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, [])
         .expect("`llvm.trap` is not overloaded");
     assert_eq!(m.resolve(declared).expect("live ID").address_space(), 7);
@@ -303,9 +315,13 @@ fn an_address_space_holds_24_bits() {
 /// its id. llvmkit-specific (D3): the two doors between the tiers.
 #[test]
 fn narrowing_a_dyn_pointer_checks_its_address_space() -> Result<(), IrError> {
-    let m = Module::dynamic("spaces");
+    let mut m_owner = Module::dynamic("spaces");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let fn_ty = m.function_type(m.void_type(), [m.ptr_type_in::<1>().as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let arg: PointerValue<'_, SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let one: Result<PointerValue<'_, Space<1>, _>, IrError> = PointerValue::try_from(arg);
     assert!(one.is_ok(), "{one:?}");
@@ -334,8 +350,9 @@ fn gep_select_phi_and_casts_keep_their_address_space() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f =
-        m.add_typed_function_of::<fn(Ptr<3>, Ptr<3>, bool) -> Ptr<5>, _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(Ptr<3>, Ptr<3>, bool) -> Ptr<5>, _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (p, q, c): (
@@ -371,7 +388,9 @@ fn a_typed_alloca_is_in_its_space_and_the_default_is_dyn() -> Result<(), IrError
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function_of::<fn(), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let d: PointerValueId<SpaceDyn, _> = b.alloca(m.i32_type(), "d")?;
@@ -388,7 +407,9 @@ fn pointer_load_names_the_space_it_loads() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function_of::<fn(), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = b.alloca_in::<0, _, _>(m.ptr_type_in::<0>(), "slot")?;
@@ -417,9 +438,11 @@ fn a_function_operand_prints_its_address_space() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    m.set_data_layout(DataLayout::parse("P1").expect("a valid layout"));
+    key.set_data_layout(DataLayout::parse("P1").expect("a valid layout"))?;
     let fn_ty = m.function_type_no_parameters(m.void_type().as_type())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let pointer = key
         .globals()
         .as_aggregate_ptr(f, m.resolve(f)?.address_space())?;
@@ -443,7 +466,9 @@ fn a_pointer_compare_refuses_two_address_spaces() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let near = m
@@ -473,9 +498,15 @@ fn a_pointer_compare_refuses_two_address_spaces() -> Result<(), IrError> {
 /// before). llvmkit-specific (D4).
 #[test]
 fn ptr_means_address_space_zero() -> Result<(), IrError> {
-    let m = module_new!("spaces")?;
-    m.add_typed_function_of::<fn(Ptr) -> Ptr, _>("zero", Linkage::External)?;
-    m.add_typed_function_of::<fn(Ptr<1>), _>("one", Linkage::External)?;
+    let mut m_owner = module_new!("spaces")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    m_layout
+        .globals()
+        .add_typed_function_of::<fn(Ptr) -> Ptr, _>("zero", Linkage::External)?;
+    m_layout
+        .globals()
+        .add_typed_function_of::<fn(Ptr<1>), _>("one", Linkage::External)?;
     let text = format!("{m}");
     assert!(text.contains("declare ptr @zero(ptr %0)"), "{text}");
     assert!(
@@ -484,12 +515,16 @@ fn ptr_means_address_space_zero() -> Result<(), IrError> {
     );
 
     let fn_ty = m.function_type_no_parameters(m.ptr_type_in::<1>().as_type())?;
-    m.add_function_dyn("ret_one", fn_ty, Linkage::External)?;
+    m_layout
+        .globals()
+        .add_function_dyn("ret_one", fn_ty, Linkage::External)?;
     assert!(m.function::<Ptr>("ret_one").is_err());
     assert!(m.function::<Ptr<1>>("ret_one")?.is_some());
 
     let fn_ty = m.function_type(m.void_type(), [m.ptr_type_in::<1>().as_type()])?;
-    m.add_function_dyn("take_one", fn_ty, Linkage::External)?;
+    m_layout
+        .globals()
+        .add_function_dyn("take_one", fn_ty, Linkage::External)?;
     let take_one = m.function::<()>("take_one")?.expect("declared above");
     assert_eq!(
         m.resolve(take_one)?
@@ -516,7 +551,9 @@ fn casts_take_the_destination_types_address_space() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function_of::<fn(i64), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(i64), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();
@@ -543,8 +580,12 @@ fn a_ptr_call_result_is_in_the_callees_address_space() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function_of::<fn(Ptr<1>) -> Ptr<1>, _>("id1", Linkage::External)?;
-    let f = m.add_typed_function_of::<fn(Ptr<1>), _>("f", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function_of::<fn(Ptr<1>) -> Ptr<1>, _>("id1", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(Ptr<1>), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (p,): (PointerValue<'_, Space<1>, _>,) = m.resolve(f)?.params();
@@ -584,7 +625,9 @@ fn an_instruction_accessor_reads_a_dyn_pointer() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function_of::<fn(Ptr<3>), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(Ptr<3>), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (p,): (PointerValue<'_, Space<3>, _>,) = m.resolve(f)?.params();
@@ -608,7 +651,9 @@ fn a_pointer_variable_keeps_its_address_space() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let typed = m.add_typed_function::<(), (Ptr<2>,), _>("f", Linkage::External)?;
+    let typed = key
+        .globals()
+        .add_typed_function::<(), (Ptr<2>,), _>("f", Linkage::External)?;
     let f = typed.as_function();
     let mut state = SsaState::for_function(m, m.resolve(f)?)?;
     let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut state)?;
@@ -634,7 +679,9 @@ fn a_typed_pointer_keeps_its_address_space() -> Result<(), IrError> {
     let mut module = module_new!("spaces")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function_of::<fn(Ptr<3>), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<fn(Ptr<3>), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (p,): (PointerValue<'_, Space<3>, _>,) = m.resolve(f)?.params();

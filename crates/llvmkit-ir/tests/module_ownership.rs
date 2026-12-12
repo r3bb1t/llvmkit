@@ -112,14 +112,19 @@ fn a_module_under_a_not_send_brand_still_crosses_a_thread() -> Result<(), IrErro
 fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError> {
     brand!(Handoff);
 
-    let mut module = Module::branded::<Handoff, _>("handoff")?;
+    let mut module_owner = Module::branded::<Handoff, _>("handoff")?;
+    let mut module_layout = module_owner.layout_token();
+    let module = module_layout.module();
 
     // --- thread A: declare, open a block, emit part of the body ---
     let i32_ty = module.i32_type();
     let fn_ty = module.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f: FunctionId<Dyn, Handoff> = module.add_function_dyn("half", fn_ty, Linkage::External)?;
+    let f: FunctionId<Dyn, Handoff> =
+        module_layout
+            .globals()
+            .add_function_dyn("half", fn_ty, Linkage::External)?;
     let entry: BlockId<Dyn, Handoff> = {
-        let mut layout = module.layout_token();
+        let mut layout = module_owner.layout_token();
         layout
             .module()
             .resolve(f)?
@@ -128,7 +133,7 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
     };
 
     {
-        let mut key = module.layout_token();
+        let mut key = module_owner.layout_token();
         let m = key.module();
         let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry)?;
         let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -140,7 +145,7 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
     // --- the move ---
     let printed = thread::spawn(move || -> Result<String, IrError> {
         // thread B: reopen the same block through the id and finish the body.
-        let mut key = module.layout_token();
+        let mut key = module_owner.layout_token();
         let m = key.module();
         let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry)?;
         let sum: IntValue<'_, i32, _> = m
@@ -157,7 +162,7 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
 
         // Verification also happens on the far thread — `verify` consumes the
         // token, which is only possible because the token is owned here.
-        let verified = module.verify()?;
+        let verified = module_owner.verify()?;
         Ok(format!("{verified}"))
     })
     .join()
@@ -180,7 +185,9 @@ fn splitting_authoring_across_threads_emits_identical_ir() -> Result<(), IrError
         let module = key.module();
         let i32_ty = module.i32_type();
         let fn_ty = module.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = module.add_function_dyn("split", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("split", fn_ty, Linkage::External)?;
         let entry = module.resolve(f)?.append_basic_block(key, "entry")?.id();
         let builder = IrBuilder::new_for::<Dyn>(key).position_at_end_dyn(entry)?;
         let n: IntValue<'_, i32, _> = module.resolve(f)?.param(0)?.try_into()?;
@@ -340,7 +347,9 @@ fn a_stale_id_from_a_dead_generation_is_refused_by_its_successor() -> Result<(),
         let gen1 = gen1_layout.module();
         let void_ty = gen1.void_type();
         let fn_ty = gen1.function_type_no_parameters(void_ty)?;
-        let f = gen1.add_function_dyn("predecessor", fn_ty, Linkage::External)?;
+        let f = gen1_layout
+            .globals()
+            .add_function_dyn("predecessor", fn_ty, Linkage::External)?;
         let bb = gen1
             .resolve(f)?
             .append_basic_block(&mut gen1_layout, "entry")?
@@ -357,7 +366,9 @@ fn a_stale_id_from_a_dead_generation_is_refused_by_its_successor() -> Result<(),
     // *something* plausible rather than an empty slot.
     let void_ty = gen2.void_type();
     let fn_ty = gen2.function_type_no_parameters(void_ty)?;
-    let fresh = gen2.add_function_dyn("successor", fn_ty, Linkage::External)?;
+    let fresh = gen2_layout
+        .globals()
+        .add_function_dyn("successor", fn_ty, Linkage::External)?;
     let _fresh_block = gen2
         .resolve(fresh)?
         .append_basic_block(&mut gen2_layout, "entry")?;
@@ -386,9 +397,13 @@ fn a_stale_id_from_a_dead_generation_is_refused_by_its_successor() -> Result<(),
 fn stale_id_reports_a_foreign_owner() -> Result<(), IrError> {
     brand!(GenerationChecked);
     let stale: FunctionId<Dyn, GenerationChecked> = {
-        let first = Module::branded::<GenerationChecked, _>("first")?;
+        let mut first_owner = Module::branded::<GenerationChecked, _>("first")?;
+        let mut first_layout = first_owner.layout_token();
+        let first = first_layout.module();
         let signature = first.function_type_no_parameters(first.void_type())?;
-        first.add_function_dyn("predecessor", signature, Linkage::External)?
+        first_layout
+            .globals()
+            .add_function_dyn("predecessor", signature, Linkage::External)?
     };
     let successor = Module::branded::<GenerationChecked, _>("successor")?;
     assert!(matches!(
@@ -405,10 +420,14 @@ fn branded_once_retires_the_brand_so_no_successor_can_exist() -> Result<(), IrEr
     brand!(OnceOnly);
 
     let stale: FunctionId<Dyn, OnceOnly> = {
-        let only = Module::branded_once::<OnceOnly, _>("only")?;
+        let mut only_owner = Module::branded_once::<OnceOnly, _>("only")?;
+        let mut only_layout = only_owner.layout_token();
+        let only = only_layout.module();
         let void_ty = only.void_type();
         let fn_ty = only.function_type_no_parameters(void_ty)?;
-        only.add_function_dyn("gone", fn_ty, Linkage::External)?
+        only_layout
+            .globals()
+            .add_function_dyn("gone", fn_ty, Linkage::External)?
     };
 
     // The id outlives its module, and there is provably nothing to replay it
@@ -490,9 +509,9 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
         b.metadata_set(a_node, MetadataKind::Null),
         Err(IrError::ForeignMetadataId)
     ));
-    let named = b.get_or_insert_named_metadata("b.named");
+    let named = b_key.get_or_insert_named_metadata("b.named")?;
     assert!(matches!(
-        b.named_metadata_add_operand(named, a_node),
+        b_key.named_metadata_add_operand(named, a_node),
         Err(IrError::ForeignMetadataId)
     ));
 
@@ -520,7 +539,9 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     // ---- attachment + debug-record setters on an instruction ----
     let void_ty = b.void_type();
     let fn_ty = b.function_type_no_parameters(void_ty)?;
-    let f = b.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = b_key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = b.resolve(f)?.append_basic_block(&mut b_key, "entry")?;
     let builder = IrBuilder::with_folder(&mut b_key, NoFolder).try_position_at_end(entry)?;
     let sum =
@@ -548,7 +569,9 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     // ...including when only the *value* operand is foreign.
     let a_void_ty = a.void_type();
     let a_fn_ty = a.function_type_no_parameters(a_void_ty)?;
-    let a_fn = a.add_function_dyn("a_fn", a_fn_ty, Linkage::External)?;
+    let a_fn = a_key
+        .globals()
+        .add_function_dyn("a_fn", a_fn_ty, Linkage::External)?;
     let a_entry = a.resolve(a_fn)?.append_basic_block(&mut a_key, "entry")?;
     let a_builder = IrBuilder::with_folder(&mut a_key, NoFolder).try_position_at_end(a_entry)?;
     let a_i8 = a.i8_type();
@@ -590,18 +613,22 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
 /// `tests/compile_fail/cross_module_named_metadata_id.rs`.)
 #[test]
 fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
-    let a = Module::dynamic("a");
-    let b = Module::dynamic("b");
+    let mut a = Module::dynamic("a");
+    let mut b = Module::dynamic("b");
 
     // Same shape in both, so the foreign slot is in range in the target.
-    let a_named = a.get_or_insert_named_metadata("shared.name");
-    let b_named = b.get_or_insert_named_metadata("shared.name");
+    let a_named = a
+        .layout_token()
+        .get_or_insert_named_metadata("shared.name")?;
+    let b_named = b
+        .layout_token()
+        .get_or_insert_named_metadata("shared.name")?;
     let b_node = b.metadata_tuple([b.metadata_string("from-b")])?;
 
     // The appender refuses the foreign id even though its slot is in range —
     // and reports the *named-metadata* currency, not the operand's.
     assert!(matches!(
-        b.named_metadata_add_operand(a_named, b_node),
+        b.layout_token().named_metadata_add_operand(a_named, b_node),
         Err(IrError::ForeignNamedMetadataId)
     ));
 
@@ -612,7 +639,8 @@ fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
         "a foreign id must not resolve to whatever sits at that slot here"
     );
     // ...and the check is discriminating, not a blanket refusal.
-    b.named_metadata_add_operand(b_named, b_node)?;
+    b.layout_token()
+        .named_metadata_add_operand(b_named, b_node)?;
     let node = b.named_metadata_get(b_named).expect("native id resolves");
     assert_eq!(node.name(), &NamedMetadataName::from("shared.name"));
     assert_eq!(node.operand_count(), 1);
@@ -637,10 +665,10 @@ fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
 /// own ids succeed and print.
 #[test]
 fn a_native_metadata_id_still_resolves_and_prints() -> Result<(), IrError> {
-    let m = Module::dynamic("native");
+    let mut m = Module::dynamic("native");
     let node = m.metadata_tuple([m.metadata_string("x")])?;
-    let named = m.get_or_insert_named_metadata("my.named");
-    m.named_metadata_add_operand(named, node)?;
+    let named = m.layout_token().get_or_insert_named_metadata("my.named")?;
+    m.layout_token().named_metadata_add_operand(named, node)?;
     assert!(matches!(
         m.metadata_get(node),
         Some(MetadataKind::Tuple { .. })

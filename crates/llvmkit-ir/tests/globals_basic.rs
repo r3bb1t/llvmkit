@@ -500,7 +500,10 @@ fn comdat_any_emission() {
     let mut module = module_new!("m").expect("fresh module");
     let mut key = module.layout_token();
     let m = key.module();
-    let c = m.get_or_insert_comdat("comdat.any");
+    let c = key
+        .globals()
+        .get_or_insert_comdat("comdat.any")
+        .expect("comdat");
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
     key.globals()
@@ -532,9 +535,9 @@ fn an_unnamed_object_in_an_empty_named_comdat_prints_a_bare_comdat() {
     let mut module = module_new!("m").expect("fresh module");
     let mut key = module.layout_token();
     let m = key.module();
-    let empty = m.get_or_insert_comdat("");
-    let own = m.get_or_insert_comdat("own");
-    let other = m.get_or_insert_comdat("other");
+    let empty = key.globals().get_or_insert_comdat("").expect("comdat");
+    let own = key.globals().get_or_insert_comdat("own").expect("comdat");
+    let other = key.globals().get_or_insert_comdat("other").expect("comdat");
     let i32_ty = m.i32_type();
     for (name, comdat) in [("", empty), ("own", own), ("elsewhere", other)] {
         key.globals()
@@ -544,7 +547,8 @@ fn an_unnamed_object_in_an_empty_named_comdat_prints_a_bare_comdat() {
             .build()
             .expect("build");
     }
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "",
             m.function_type_no_parameters(m.void_type())
@@ -552,9 +556,10 @@ fn an_unnamed_object_in_an_empty_named_comdat_prints_a_bare_comdat() {
             Linkage::External,
         )
         .expect("unnamed function");
-    m.resolve(f)
-        .expect("live ID")
-        .set_comdat(m, empty)
+    key.globals()
+        .edit_function(f)
+        .expect("live function")
+        .set_comdat(empty)
         .expect("attach the comdat");
 
     let text = module_text(m);
@@ -579,24 +584,15 @@ fn comdat_all_selection_kinds() {
     let mut module = module_new!("m").expect("fresh module");
     let mut key = module.layout_token();
     let m = key.module();
-    m.get_or_insert_comdat("comdat.any");
-    m.get_or_insert_comdat("comdat.exactmatch")
-        .set_selection_kind(m, SelectionKind::ExactMatch);
-    m.get_or_insert_comdat("comdat.largest")
-        .set_selection_kind(m, SelectionKind::Largest);
-    m.get_or_insert_comdat("comdat.noduplicates")
-        .set_selection_kind(m, SelectionKind::NoDeduplicate);
-    m.get_or_insert_comdat("comdat.samesize")
-        .set_selection_kind(m, SelectionKind::SameSize);
     let i32_ty = m.i32_type();
-    for name in [
-        "comdat.any",
-        "comdat.exactmatch",
-        "comdat.largest",
-        "comdat.noduplicates",
-        "comdat.samesize",
+    for (name, kind) in [
+        ("comdat.any", SelectionKind::Any),
+        ("comdat.exactmatch", SelectionKind::ExactMatch),
+        ("comdat.largest", SelectionKind::Largest),
+        ("comdat.noduplicates", SelectionKind::NoDeduplicate),
+        ("comdat.samesize", SelectionKind::SameSize),
     ] {
-        let c = m.comdat(name).expect("just inserted");
+        let c = key.globals().define_comdat(name, kind).expect("comdat");
         let zero = i32_ty.const_int(0i32);
         key.globals()
             .global_builder(name, i32_ty.as_type())
@@ -635,7 +631,10 @@ fn comdat_attached_implicit_name() {
     let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let c = m.get_or_insert_comdat("comdat.any");
+    let c = key
+        .globals()
+        .get_or_insert_comdat("comdat.any")
+        .expect("comdat");
     key.globals()
         .global_builder("comdat.any", i32_ty.as_type())
         .initializer(zero)
@@ -659,7 +658,10 @@ fn comdat_attached_explicit_name_with_section() {
     let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let c = m.get_or_insert_comdat("comdat1");
+    let c = key
+        .globals()
+        .get_or_insert_comdat("comdat1")
+        .expect("comdat");
     key.globals()
         .global_builder("g.comdat1", i32_ty.as_type())
         .initializer(zero)
@@ -829,7 +831,9 @@ fn function_pointer_global_initializer_verifies() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let init = m.resolve(callee)?.as_global_constant_ptr();
     key.globals().add_global_constant("slot", init)?;
     m.verify_borrowed()?;
@@ -852,7 +856,9 @@ fn function_pointer_aggregate_initializer_prints_ptr_base() -> Result<(), IrErro
     let void_ty = m.void_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let arr_ty = ArrayType::of(ptr_ty, 1);
     let elem = key
         .globals()
@@ -1206,15 +1212,16 @@ fn module_iter_globals_preserves_order() {
 /// observing duplicates).
 #[test]
 fn comdat_get_or_insert_is_idempotent() {
-    let m = module_new!("m").expect("fresh module");
-    let a = m.get_or_insert_comdat("c1");
-    let b = m.get_or_insert_comdat("c1");
+    let mut m = module_new!("m").expect("fresh module");
+    let mut key = m.layout_token();
+    let a = key.globals().get_or_insert_comdat("c1").expect("comdat");
+    let b = key.globals().get_or_insert_comdat("c1").expect("comdat");
     // Identity is `(module, ComdatId)` and is compared through the handle's
     // own `PartialEq`. The raw index has no public accessor: it carries no
     // module tag and no brand, so publishing it would hand out a token weaker
     // than the handle and no public API accepts one.
     assert_eq!(a, b);
-    let c = m.get_or_insert_comdat("c2");
+    let c = key.globals().get_or_insert_comdat("c2").expect("comdat");
     assert_ne!(a, c);
 }
 
@@ -1366,7 +1373,7 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
-    let resolver = m.add_function_dyn(
+    let resolver = key.globals().add_function_dyn(
         "resolver",
         m.function_type_no_parameters(ptr_ty)?,
         Linkage::Internal,
@@ -1674,8 +1681,12 @@ fn global_redirects_transfer_one_use_after_refusal() -> Result<(), IrError> {
     let ir = key.module();
     let ptr = ir.ptr_type_in::<0>();
     let signature = ir.function_type_no_parameters(ptr)?;
-    let old = ir.add_function_dyn("old", signature, Linkage::Internal)?;
-    let new = ir.add_function_dyn("new", signature, Linkage::Internal)?;
+    let old = key
+        .globals()
+        .add_function_dyn("old", signature, Linkage::Internal)?;
+    let new = key
+        .globals()
+        .add_function_dyn("new", signature, Linkage::Internal)?;
     for id in [old, new] {
         let block = ir.resolve(id)?.append_basic_block(&mut key, "entry")?;
         IrBuilder::with_folder(&mut key, NoFolder)

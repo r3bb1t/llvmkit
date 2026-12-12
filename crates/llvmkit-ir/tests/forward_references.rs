@@ -26,7 +26,9 @@ fn rauw_repoints_instruction_operands() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
@@ -67,7 +69,9 @@ fn rauw_reinterns_constant_users() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(array_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
@@ -106,7 +110,9 @@ fn rauw_survives_a_self_reference() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
@@ -268,7 +274,9 @@ fn rauw_inside_a_constant_rejects_a_non_constant_replacement() -> Result<(), IrE
     let i32_ty = m.i32_type();
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
@@ -320,7 +328,9 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let fn_ty = m.function_type(vector_ty.as_type(), no_params)?;
     for name in ["first", "second", "third"] {
-        let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn(name, fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         IrBuilder::with_folder(&mut key, NoFolder)
             .position_at_end(entry)?

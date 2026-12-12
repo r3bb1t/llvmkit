@@ -1324,11 +1324,7 @@ fn function_returns_noundef<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::Function(data) = &function.data().kind else {
         return false;
     };
-    storage_has_enum_attr(
-        &data.attributes.borrow(),
-        AttrIndex::Return,
-        AttrKind::NoUndef,
-    )
+    storage_has_enum_attr(&data.attributes(), AttrIndex::Return, AttrKind::NoUndef)
 }
 
 /// The function `instruction` belongs to. Ports `Instruction::getFunction`.

@@ -45,8 +45,8 @@ impl<'ctx, S: StructSchema, B: ModuleBrand + 'ctx, C: Capability> IntoLayoutValu
 struct Forged<'ctx, B: ModuleBrand>(Value<'ctx, B>);
 
 impl<'ctx, B: ModuleBrand + 'ctx> IntoLayoutValue<'ctx, Point, B> for Forged<'ctx, B> {
-    fn into_layout_value(self, module: ModuleRef<'ctx, B>) -> Result<Value<'ctx, B>, IrError> {
-        self.0.into_erased_value(module)
+    fn into_layout_value(self, _module: ModuleRef<'ctx, B>) -> Result<Value<'ctx, B>, IrError> {
+        Ok(self.0)
     }
 }
 
@@ -372,7 +372,9 @@ fn a_refused_mint_through_the_builder_leaves_nothing() -> Result<(), IrError> {
     let m = key.module();
     let existing = m.get_or_insert_named_struct("Existing");
     m.set_struct_body_dyn(existing, [m.i64_type()], false)?;
-    let f = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let slot = b.typed_alloca::<i32, _>("slot")?;
@@ -408,25 +410,31 @@ fn a_refused_signature_mints_no_part_of_it() -> Result<(), IrError> {
     let m = key.module();
     let existing = m.get_or_insert_named_struct("Existing");
     m.set_struct_body_dyn(existing, [m.i64_type()], false)?;
-    let f = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let slot = m.resolve(b.alloca_in::<0, _, _>(m.i32_type(), "slot")?)?;
+    let entry = b.into_insert_block();
     let before = format!("{m}");
 
     let refused = mismatch("Existing");
     assert_eq!(
-        m.add_typed_function::<(), (Fresh, Existing), _>("g", Linkage::External)
+        key.globals()
+            .add_typed_function::<(), (Fresh, Existing), _>("g", Linkage::External)
             .map(|_| ()),
         refused
     );
     assert_eq!(
-        m.add_typed_function::<Fresh, (Existing,), _>("g", Linkage::External)
+        key.globals()
+            .add_typed_function::<Fresh, (Existing,), _>("g", Linkage::External)
             .map(|_| ()),
         refused
     );
     assert_eq!(
-        m.add_typed_varargs_function::<(), (Fresh, Existing), _>("g", Linkage::External)
+        key.globals()
+            .add_typed_varargs_function::<(), (Fresh, Existing), _>("g", Linkage::External)
             .map(|_| ()),
         refused
     );
@@ -434,6 +442,7 @@ fn a_refused_signature_mints_no_part_of_it() -> Result<(), IrError> {
         m.typed_function_type::<Fresh, (Existing,)>().map(|_| ()),
         refused
     );
+    let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     assert_eq!(
         b.append_block_typed::<(Fresh, Existing), _, _>(m.resolve(f)?.as_function(), "h")
             .map(|_| ()),
@@ -457,8 +466,10 @@ fn a_refused_signature_mints_no_part_of_it() -> Result<(), IrError> {
 /// holds, a known intrinsic's name, and a `llvm.` name that is neither.
 #[test]
 fn a_refused_name_mints_no_part_of_a_signature() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    m.add_typed_function::<(), (), _>("taken", Linkage::External)?;
+    let mut m = module_new!("schema")?;
+    m.layout_token()
+        .globals()
+        .add_typed_function::<(), (), _>("taken", Linkage::External)?;
     let before = format!("{m}");
 
     for (name, refused) in [
@@ -483,22 +494,30 @@ fn a_refused_name_mints_no_part_of_a_signature() -> Result<(), IrError> {
     ] {
         let refused = Err(refused);
         assert_eq!(
-            m.add_typed_function::<Fresh, (), _>(name, Linkage::External)
+            m.layout_token()
+                .globals()
+                .add_typed_function::<Fresh, (), _>(name, Linkage::External)
                 .map(|_| ()),
             refused
         );
         assert_eq!(
-            m.add_typed_function_of::<fn() -> Fresh, _>(name, Linkage::External)
+            m.layout_token()
+                .globals()
+                .add_typed_function_of::<fn() -> Fresh, _>(name, Linkage::External)
                 .map(|_| ()),
             refused
         );
         assert_eq!(
-            m.add_typed_varargs_function::<Fresh, (), _>(name, Linkage::External)
+            m.layout_token()
+                .globals()
+                .add_typed_varargs_function::<Fresh, (), _>(name, Linkage::External)
                 .map(|_| ()),
             refused
         );
         assert_eq!(
-            m.add_typed_varargs_function_of::<fn() -> Fresh, _>(name, Linkage::External)
+            m.layout_token()
+                .globals()
+                .add_typed_varargs_function_of::<fn() -> Fresh, _>(name, Linkage::External)
                 .map(|_| ()),
             refused
         );
@@ -518,7 +537,9 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
     let mut other_module = Module::dynamic("other");
     let mut other_key = other_module.layout_token();
     let other = other_key.module();
-    let g = other.add_typed_function::<(), (), _>("g", Linkage::External)?;
+    let g = other_key
+        .globals()
+        .add_typed_function::<(), (), _>("g", Linkage::External)?;
     let other_entry = other
         .resolve(g)?
         .append_basic_block(&mut other_key, "entry")?;
@@ -530,12 +551,27 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
     let mut module = Module::dynamic("schema");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).try_position_at_end(entry)?;
     let slot = b.typed_alloca::<i32, _>("slot")?;
     let before = format!("{m}");
 
+    // No receiver-side admission in this downstream lift. Never interpret
+    // the other module's slot as a type in this module.
+    assert!(matches!(
+        b.extract_field::<Point, i32, _, _>(Forged(foreign_int.as_erased()), 0, "x"),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        b.typed_store(
+            Forged(m.i32_type().const_zero().as_erased()),
+            slot.as_pointer_value().with_pointee::<Point>()
+        ),
+        Err(IrError::TypeIdentityMismatch { .. })
+    ));
     let foreign_pointer = || foreign.as_pointer_value().with_pointee::<Fresh>();
     let local_pointer = || slot.as_pointer_value().with_pointee::<Fresh>();
     let refused = |result: Result<(), IrError>| {
@@ -591,14 +627,18 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
 /// the match, on every struct a failed check passed through.
 #[test]
 fn a_refused_check_holds_no_struct() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let inner = m.get_or_insert_named_struct("HoldInner");
     m.set_struct_body_dyn(inner, [i32_ty], false)?;
     let outer = m.get_or_insert_named_struct("HoldOuter");
     m.set_struct_body_dyn(outer, [inner.as_type(), i32_ty.as_type()], false)?;
     let fn_ty = m.function_type(m.void_type(), [outer.as_type()])?;
-    let f = m.add_function_dyn("take", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("take", fn_ty, Linkage::External)?;
 
     assert!(SchemaValue::<HoldOuter, _>::try_new(m.resolve(f)?.param(0)?).is_err());
     m.set_struct_name(inner, "RenamedInner")?;
@@ -620,7 +660,9 @@ fn a_checked_field_read_holds_the_field_alone() -> Result<(), IrError> {
     let outer = m.get_or_insert_named_struct("HoldOuter");
     m.set_struct_body_dyn(outer, [inner.as_type(), m.i64_type().as_type()], false)?;
     let fn_ty = m.function_type(m.void_type(), [outer.as_type()])?;
-    let f = m.add_function_dyn("read", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("read", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
@@ -641,12 +683,16 @@ fn a_checked_field_read_holds_the_field_alone() -> Result<(), IrError> {
 /// whose parameter does not holds neither.
 #[test]
 fn a_refused_signature_holds_no_struct() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let inner = m.get_or_insert_named_struct("HoldInner");
     m.set_struct_body_dyn(inner, [i32_ty], false)?;
     let fn_ty = m.function_type(inner.as_type(), [inner.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("mixed", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("mixed", fn_ty, Linkage::External)?;
 
     assert!(
         m.resolve(f)?
@@ -663,14 +709,18 @@ fn a_refused_signature_holds_no_struct() -> Result<(), IrError> {
 /// schema it names, the return and each parameter, and a schema's own fields.
 #[test]
 fn a_passing_signature_holds_every_struct_it_names() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let inner = m.get_or_insert_named_struct("HoldInner");
     m.set_struct_body_dyn(inner, [i32_ty], false)?;
     let outer = m.get_or_insert_named_struct("HoldOuter");
     m.set_struct_body_dyn(outer, [inner.as_type(), m.i64_type().as_type()], false)?;
     let fn_ty = m.function_type(inner.as_type(), [outer.as_type()])?;
-    let f = m.add_function_dyn("whole", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("whole", fn_ty, Linkage::External)?;
 
     let _ = m
         .resolve(f)?
@@ -790,8 +840,11 @@ fn an_existing_body_over_an_opaque_field_is_refused_until_the_field_has_a_body()
 /// coverage is `unittests/IR/FunctionTest.cpp::TEST(FunctionTest, hasLazyArguments)`.
 #[test]
 fn struct_schema_params_are_branded_wrappers() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
-    let f = m.add_typed_function::<(), (Point,), _>("takes_point", Linkage::External)?;
+    let mut m = module_new!("schema")?;
+    let f = m
+        .layout_token()
+        .globals()
+        .add_typed_function::<(), (Point,), _>("takes_point", Linkage::External)?;
     let (point,) = m.resolve(f)?.params();
     let _: Hand<'_, Point, _> = point;
     assert_eq!(
@@ -805,10 +858,14 @@ fn struct_schema_params_are_branded_wrappers() -> Result<(), IrError> {
 /// closest upstream coverage is `unittests/IR/FunctionTest.cpp::TEST(FunctionTest, hasLazyArguments)`.
 #[test]
 fn struct_schema_try_new_wraps_raw_struct() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let point_ty = m.get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [point_ty.as_type()])?;
-    let f = m.add_function_dyn("raw_take_point", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("raw_take_point", fn_ty, Linkage::External)?;
     let point = Hand::from_schema_value(SchemaValue::<Point, _>::try_new(m.resolve(f)?.param(0)?)?);
     assert_eq!(
         point.as_struct_value().ty().as_type(),
@@ -835,10 +892,14 @@ impl StructSchema for Quoted {
 /// opaque struct's body through a read-only handle.
 #[test]
 fn a_refused_schema_check_mints_nothing() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
-    let f = m.add_function_dyn("raw_take_rect", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("raw_take_rect", fn_ty, Linkage::External)?;
     let before = format!("{m}");
 
     let Err(IrError::TypeIdentityMismatch { expected, got }) =
@@ -873,10 +934,14 @@ fn a_refused_schema_check_mints_nothing() -> Result<(), IrError> {
 /// wrote `%needs quotes`, which no parser reads.
 #[test]
 fn a_refused_schema_check_spells_the_type_the_schema_mints() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
-    let f = m.add_function_dyn("raw_take_rect", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("raw_take_rect", fn_ty, Linkage::External)?;
     let Err(IrError::TypeIdentityMismatch { expected, .. }) =
         SchemaValue::<Quoted, _>::try_new(m.resolve(f)?.param(0)?)
     else {
@@ -897,7 +962,9 @@ fn a_refused_field_read_mints_nothing() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (Point,), _>("takes_point", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (Point,), _>("takes_point", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let (point,) = m.resolve(f)?.params();
@@ -915,10 +982,14 @@ fn a_refused_field_read_mints_nothing() -> Result<(), IrError> {
 /// closest upstream coverage is `unittests/IR/TypeBuilderTest.cpp::TEST(TypeBuilder, NamedStruct)`.
 #[test]
 fn struct_schema_try_new_rejects_wrong_schema() -> Result<(), IrError> {
-    let m = module_new!("schema")?;
+    let mut m_owner = module_new!("schema")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
-    let f = m.add_function_dyn("raw_take_rect", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("raw_take_rect", fn_ty, Linkage::External)?;
     // Two identified structs both label `struct`, so reporting only the kinds
     // rendered "type mismatch: expected struct, got struct" — an assertion
     // that would have passed just as well had the schemas been swapped, or
@@ -948,8 +1019,9 @@ fn struct_fields_unpacks_manual_schema_into_params() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f =
-        m.add_typed_function::<(), StructFields<Point>, _>("take_point_fields", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), StructFields<Point>, _>("take_point_fields", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let (x, y) = m.resolve(f)?.params();
@@ -975,7 +1047,9 @@ fn struct_schema_extracts_and_inserts_typed_fields() -> Result<(), IrError> {
     let m = key.module();
     let point_ty = m.get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [point_ty.as_type()])?;
-    let f = m.add_function_dyn("edit", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("edit", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let point = Hand::from_schema_value(SchemaValue::<Point, _>::try_new(m.resolve(f)?.param(0)?)?);
@@ -1001,7 +1075,9 @@ fn struct_schema_extract_field_mismatch_does_not_append_instruction() -> Result<
     let m = key.module();
     let point_ty = m.get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [point_ty.as_type()])?;
-    let f = m.add_function_dyn("bad_extract", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("bad_extract", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let point = Hand::from_schema_value(SchemaValue::<Point, _>::try_new(m.resolve(f)?.param(0)?)?);
@@ -1026,12 +1102,9 @@ fn struct_schema_extract_field_mismatch_does_not_append_instruction() -> Result<
 
 /// llvmkit-specific regression, no upstream counterpart —
 /// `IRBuilder::CreateInsertValue` returns a `Value *` and knows no schema:
-/// `insert_field` checks its result against `S` before wrapping it, because
-/// the aggregate's lift is user-implementable. A lift that hands back a
-/// literal `{ i32, i32 }` for a `Point` aggregate takes the insert — the
-/// element types agree — and is then refused, never wrapped as a `Point`
-/// value. `struct_schema_extracts_and_inserts_typed_fields` is the positive
-/// control.
+/// llvmkit-specific. An open aggregate lift must prove its declared type
+/// before publishing any insert, even if its raw elements match. See
+/// llvm/lib/IR/Instructions.cpp InsertValueInst.
 #[test]
 fn insert_field_refuses_a_lift_of_another_struct_type() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
@@ -1040,10 +1113,13 @@ fn insert_field_refuses_a_lift_of_another_struct_type() -> Result<(), IrError> {
     let literal = m.struct_type([m.i32_type(), m.i32_type()])?;
     let point_ty = m.get_or_insert_struct_of::<Point>()?;
     let fn_ty = m.function_type(m.void_type(), [literal.as_type()])?;
-    let f = m.add_function_dyn("forged", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("forged", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let forged = Forged(m.resolve(f)?.param(0)?.as_erased());
+    let before = m.to_string();
     assert_eq!(
         b.insert_field::<Point, i32, _, _, _>(forged, 7_i32, 0, "forged")
             .map(|_| ()),
@@ -1052,6 +1128,7 @@ fn insert_field_refuses_a_lift_of_another_struct_type() -> Result<(), IrError> {
             got: literal.as_type().rendered(),
         })
     );
+    assert_eq!(before, m.to_string());
     b.ret_void()?;
     Ok(())
 }
@@ -1064,7 +1141,9 @@ fn struct_schema_can_be_function_return() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<Point, (), _>("origin", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Point, (), _>("origin", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new(&mut key).position_at_end(entry)?;
     let poison = m
@@ -1096,7 +1175,9 @@ fn nested_struct_schema_accessors_return_nested_wrapper() -> Result<(), IrError>
     let m = key.module();
     let rect_ty = m.get_or_insert_struct_of::<Rect>()?;
     let fn_ty = m.function_type(m.void_type(), [rect_ty.as_type()])?;
-    let f = m.add_function_dyn("read", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("read", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let rect = Hand::from_schema_value(SchemaValue::<Rect, _>::try_new(m.resolve(f)?.param(0)?)?);

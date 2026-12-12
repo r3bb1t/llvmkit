@@ -20,7 +20,8 @@ fn vector_binops_emit_elementwise_ir() {
     let fn_ty = m
         .function_type(void_ty.as_type(), [vec_ty.as_type(), vec_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m
@@ -83,7 +84,8 @@ fn scalar_binop_dyn_still_works() {
     let fn_ty = m
         .function_type(i64_ty.as_type(), [i64_ty.as_type(), i64_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("h", fn_ty, Linkage::External)
         .expect("h");
     let entry = m

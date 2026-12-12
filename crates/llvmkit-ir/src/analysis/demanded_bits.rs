@@ -822,7 +822,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DemandedBitsAnal
     where
         'ctx: 'v,
     {
-        let mut result = DemandedBits::new(function.module().data_layout_shared());
+        let mut result = DemandedBits::new(function.module().data_layout());
         result.perform_analysis(function)?;
         Ok(result)
     }
@@ -1015,7 +1015,7 @@ fn operand_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -> IrResult<bool> {
-    let data_layout = patch.function().module().data_layout_shared();
+    let data_layout = patch.function().module().data_layout();
     let mut demanded = DemandedBits::new(std::sync::Arc::clone(&data_layout));
     demanded.perform_analysis(patch.function())?;
     let query = ValueTrackingQuery::new(&data_layout);

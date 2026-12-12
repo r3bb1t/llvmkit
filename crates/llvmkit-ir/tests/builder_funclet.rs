@@ -21,7 +21,9 @@ fn catchswitch_within_none_unwind_to_caller() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("instructions.funclets", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("instructions.funclets", fn_ty, Linkage::External)?;
     let cs1_block = m.resolve(f)?.append_basic_block(&mut key, "catchswitch1")?;
     let cp1_block = m.resolve(f)?.append_basic_block(&mut key, "catchpad1")?;
     let cp1_label = cp1_block.id();
@@ -51,7 +53,9 @@ fn catchpad_within_catchswitch_empty_args() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let cs_block = m.resolve(f)?.append_basic_block(&mut key, "cs")?;
     let cp_block = m.resolve(f)?.append_basic_block(&mut key, "cp")?;
     let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
@@ -86,7 +90,9 @@ fn cleanuppad_within_none_empty_args() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let _ = b.cleanup_pad_within_none(Vec::<llvmkit_ir::value::Value<'_, _>>::new(), "clean.1")?;
@@ -110,7 +116,9 @@ fn cleanupret_unwind_to_caller() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cp = b.cleanup_pad_within_none(Vec::<llvmkit_ir::value::Value<'_, _>>::new(), "clean")?;
@@ -139,7 +147,9 @@ fn catchret_to_label() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let cs_block = m.resolve(f)?.append_basic_block(&mut key, "cs_block")?;
     let cp_block = m.resolve(f)?.append_basic_block(&mut key, "cp_block")?;
     let return_block = m.resolve(f)?.append_basic_block(&mut key, "return")?;

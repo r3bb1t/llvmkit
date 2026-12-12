@@ -84,13 +84,15 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for Dependent {
 /// `getCachedResult` in `llvm/include/llvm/IR/PassManager.h`.
 #[test]
 fn replacement_expires_dependents_in_the_configured_bundle() -> IrResult<()> {
-    let module = Module::dynamic("dependencies");
-    let function = module.add_function_dyn(
+    let mut module_owner = Module::dynamic("dependencies");
+    let mut module_layout = module_owner.layout_token();
+    let module = module_layout.module();
+    let function = module_layout.globals().add_function_dyn(
         "declaration",
         module.function_type_no_parameters(module.i32_type())?,
         Linkage::External,
     )?;
-    let module = module.verify()?;
+    let module = module_owner.verify()?;
     let function = module.resolve(function)?;
     let function_setting = |bundle: &mut Analyses<'_, DynBrand>| {
         bundle
@@ -208,13 +210,15 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for RequestSelfOnce {
 /// API is `AnalysisManager::getResult` in `llvm/include/llvm/IR/PassManager.h`.
 #[test]
 fn recursive_dependency_does_not_publish_a_result() -> IrResult<()> {
-    let module = Module::dynamic("recursive");
-    let function = module.add_function_dyn(
+    let mut module_owner = Module::dynamic("recursive");
+    let mut module_layout = module_owner.layout_token();
+    let module = module_layout.module();
+    let function = module_layout.globals().add_function_dyn(
         "declaration",
         module.function_type_no_parameters(module.i32_type())?,
         Linkage::External,
     )?;
-    let module = module.verify()?;
+    let module = module_owner.verify()?;
     let function = module.resolve(function)?;
     let mut bundle = Analyses::new();
     bundle.register_function_analysis(RequestSelfOnce(Cell::new(true)));

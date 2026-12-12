@@ -60,7 +60,8 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m
         .resolve(
-            m.function_builder::<i32, _>("factorial", fn_ty)
+            key.globals()
+                .function_builder::<i32, _>("factorial", fn_ty)
                 .linkage(Linkage::External)
                 .param_name(0, "n")
                 .build()?,

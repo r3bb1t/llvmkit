@@ -66,13 +66,17 @@ impl Fixture {
     /// `M = std::make_unique<Module>("Test", Context)` and the `void @test()`
     /// its `BB` lives in.
     fn set_up() -> Self {
-        let m = Module::dynamic("Test");
+        let mut m_owner = Module::dynamic("Test");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let signature = m
             .function_type_no_parameters(m.void_type())
             .expect("a valid signature");
-        m.add_function_dyn("test", signature, Linkage::External)
+        m_layout
+            .globals()
+            .add_function_dyn("test", signature, Linkage::External)
             .expect("a fresh name");
-        Self { m }
+        Self { m: m_owner }
     }
 
     /// `IRBuilder<> Builder(BB)`, over the layout token of the fixture's
@@ -110,13 +114,15 @@ impl Fixture {
 /// Port of `TEST_F(IntrinsicsTest, NonOverloadedIntrinsic)`.
 #[test]
 fn upstream_non_overloaded_intrinsic() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let ret_ty = m.void_type().as_type();
     let arg_tys = [m.i1_type().as_type()];
 
     let id = intrinsic("llvm.assume");
-    let declared = m
+    let declared = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
@@ -133,13 +139,15 @@ fn upstream_non_overloaded_intrinsic() {
 /// Port of `TEST_F(IntrinsicsTest, OverloadedIntrinsicScalar)`.
 #[test]
 fn upstream_overloaded_intrinsic_scalar() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let ret_ty = m.i32_type().as_type();
     let arg_tys = [m.i32_type().as_type(), m.i32_type().as_type()];
 
     let id = intrinsic("llvm.umax");
-    let declared = m
+    let declared = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
@@ -156,8 +164,9 @@ fn upstream_overloaded_intrinsic_scalar() {
 /// Port of `TEST_F(IntrinsicsTest, OverloadedIntrinsicVector)`.
 #[test]
 fn upstream_overloaded_intrinsic_vector() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let ret_ty = m
         .vector_type(m.i32_type(), lanes::<4>())
         .expect("a valid element")
@@ -165,7 +174,8 @@ fn upstream_overloaded_intrinsic_vector() {
     let arg_tys = [ret_ty, ret_ty];
 
     let id = intrinsic("llvm.umax");
-    let declared = m
+    let declared = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
@@ -182,8 +192,9 @@ fn upstream_overloaded_intrinsic_vector() {
 /// Port of `TEST_F(IntrinsicsTest, OverloadedIntrinsicAddressSpace)`.
 #[test]
 fn upstream_overloaded_intrinsic_address_space() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let ret_ty = m.void_type().as_type();
     let arg_tys = [
         m.ptr_type_in::<1>().as_type(), // ptr addrspace(1)
@@ -193,7 +204,8 @@ fn upstream_overloaded_intrinsic_address_space() {
     ];
 
     let id = intrinsic("llvm.prefetch");
-    let declared = m
+    let declared = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
@@ -210,8 +222,9 @@ fn upstream_overloaded_intrinsic_address_space() {
 /// Port of `TEST_F(IntrinsicsTest, VarArgIntrinsicStatepoint)`.
 #[test]
 fn upstream_var_arg_intrinsic_statepoint() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let ret_ty = m.token_type().as_type();
     let arg_tys = [
         m.i64_type().as_type(),         // ID
@@ -222,7 +235,8 @@ fn upstream_var_arg_intrinsic_statepoint() {
     ];
 
     let id = intrinsic("llvm.experimental.gc.statepoint");
-    let declared = m
+    let declared = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
@@ -239,19 +253,22 @@ fn upstream_var_arg_intrinsic_statepoint() {
 /// Port of `TEST_F(IntrinsicsTest, DifferentOverloads)`.
 #[test]
 fn upstream_different_overloads() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let id = intrinsic("llvm.umax");
 
     // i32 version
     let ret_ty32 = m.i32_type().as_type();
-    let func32 = m
+    let func32 = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty32, [ret_ty32, ret_ty32])
         .expect("the signature fits");
 
     // i64 version
     let ret_ty64 = m.i64_type().as_type();
-    let func64 = m
+    let func64 = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty64, [ret_ty64, ret_ty64])
         .expect("the signature fits");
 
@@ -275,7 +292,7 @@ fn upstream_ir_builder_create_intrinsic_scalar() {
     let mut f = Fixture::set_up();
     let mut key = f.m.layout_token();
     let m = key.module();
-    let builder = Fixture::builder(&mut key);
+    let mut builder = Fixture::builder(&mut key);
 
     let ret_ty = m.i32_type().as_type();
     let args = [
@@ -297,7 +314,7 @@ fn upstream_ir_builder_create_intrinsic_vector() {
     let mut f = Fixture::set_up();
     let mut key = f.m.layout_token();
     let m = key.module();
-    let builder = Fixture::builder(&mut key);
+    let mut builder = Fixture::builder(&mut key);
 
     let ret_ty = m
         .vector_type(m.i32_type(), lanes::<4>())
@@ -326,7 +343,7 @@ fn upstream_ir_builder_create_intrinsic_address_space() {
     let mut f = Fixture::set_up();
     let mut key = f.m.layout_token();
     let m = key.module();
-    let builder = Fixture::builder(&mut key);
+    let mut builder = Fixture::builder(&mut key);
 
     let ret_ty = m.void_type().as_type();
     let args = [
@@ -351,17 +368,18 @@ fn upstream_ir_builder_create_intrinsic_var_arg() {
     let mut f = Fixture::set_up();
     let mut key = f.m.layout_token();
     let m = key.module();
-    let builder = Fixture::builder(&mut key);
 
     // Create a dummy function to call through statepoint
     let dummy_fn_ty = m
         .function_type_no_parameters(m.void_type())
         .expect("a valid signature");
-    let dummy_fn = m
+    let dummy_fn = key
+        .globals()
         .add_function_dyn("dummy", dummy_fn_ty, Linkage::External)
         .expect("a fresh name");
 
     let ret_ty = m.token_type().as_type();
+    let mut builder = Fixture::builder(&mut key);
     let args = [
         m.i64_type().const_int(0_i64).as_erased(), // ID
         m.i32_type().const_int(0_i32).as_erased(), // NumPatchBytes
@@ -387,13 +405,16 @@ fn upstream_ir_builder_create_intrinsic_var_arg() {
 /// pass only fitting signatures.
 #[test]
 fn a_signature_no_overload_fits_is_refused() {
-    let f = Fixture::set_up();
-    let m = &f.m;
+    let mut f = Fixture::set_up();
+    let mut key = f.m.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type().as_type();
     let i64_ty = m.i64_type().as_type();
 
     let id = intrinsic("llvm.umax");
-    let refused = m.get_or_insert_intrinsic_declaration_by_signature(id, i32_ty, [i32_ty, i64_ty]);
+    let refused = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_signature(id, i32_ty, [i32_ty, i64_ty]);
     assert!(refused.is_err(), "{refused:?}");
     assert!(m.function_dyn("llvm.umax.i32").is_none());
 }

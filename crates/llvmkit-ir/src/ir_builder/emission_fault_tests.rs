@@ -27,7 +27,9 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
     let mut module = Module::dynamic("interrupted-pass");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(function)?;
     let (param,) = view.params();
     let input = param.id();
@@ -75,7 +77,9 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let id = module.id();
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(function)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut layout, "entry")?;

@@ -23,7 +23,8 @@ fn main() {
     let mut left_owner = Module::branded::<Left, _>("left").unwrap();
     let mut left_layout = left_owner.layout_token();
     let left = left_layout.module();
-    let f = left
+    let f = left_layout
+        .globals()
         .add_typed_function::<(), (), _>("left_f", Linkage::External)
         .unwrap()
         .as_function();
@@ -36,7 +37,8 @@ fn main() {
     let mut right_module = Module::branded::<Right, _>("right").unwrap();
     let mut right_key = right_module.layout_token();
     let right = right_key.module();
-    let f = right
+    let f = right_key
+        .globals()
         .add_typed_function::<(), (), _>("right_f", Linkage::External)
         .unwrap()
         .as_function();

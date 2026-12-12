@@ -77,7 +77,7 @@ use super::ir_builder::{
     CallSiteConfig, ErasedCallOperands, admit_erased_call_operands, store_operand_bundles,
 };
 use super::marker::{Dyn, Ptr, ReturnMarker};
-use super::module::{Module, ModuleBrand, ModuleRef, Unverified};
+use super::module::{ModuleBrand, ModuleRef};
 use super::sync_scope::SyncScope;
 use super::term_open_state::{Closed as TermClosed, Open as TermOpen, TermOpenState};
 use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
@@ -1066,7 +1066,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> CallInst<'ctx, R, B> {
     /// marker `R` that does not describe the return type with
     /// [`IrError::ReturnTypeMismatch`]. A refusal creates nothing.
     pub fn create_detached<I, V>(
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         fn_ty: FunctionType<'ctx, B, impl Capability>,
         callee: Value<'ctx, B>,
         args: I,
@@ -1076,6 +1076,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> CallInst<'ctx, R, B> {
         I: IntoIterator<Item = V>,
         V: IntoErasedValue<'ctx, B>,
     {
+        let module_token = layout.module();
         let module = module_token.core_ref();
         let module_ref = module_token.capability_ref();
         let ErasedCallOperands {
@@ -1092,9 +1093,9 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> CallInst<'ctx, R, B> {
             TailCallKind::None,
             FastMathFlags::empty(),
             parts,
-        );
+        )?;
         let instruction = create_detached_instruction(
-            module_ref,
+            layout,
             return_ty,
             InstructionKindData::Call(payload),
             &name,
@@ -1115,14 +1116,19 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
     /// nothing; whether a `musttail` call is well formed is the verifier's
     /// question (`Verifier::verifyMustTailCall`), as it is upstream.
     ///
-    /// Takes the `Unverified` module token, like every other mutator on a
-    /// view, so a [`Module<B, Verified>`](crate::Module) cannot be changed
-    /// through one.
-    pub fn set_tail_call_kind(self, _module: &'ctx Module<B, Unverified>, kind: TailCallKind)
+    /// The layout loan excludes competing edits. A retained handle can
+    /// still name an erased call or a different dynamic module.
+    pub fn set_tail_call_kind(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        kind: TailCallKind,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.payload().tail_kind.set(kind);
+        self.as_view().publish_call_property(layout, |edit| {
+            self.payload().tail_kind.set(edit, kind);
+        })
     }
 
     /// Replace the call's attribute list. Port of `CallBase::setAttributes`
@@ -1132,14 +1138,21 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
     /// and so are this call's operand bundles and fast-math flags, which are
     /// not part of the list.
     ///
-    /// Takes the `Unverified` module token, as
+    /// Takes the layout loan, as
     /// [`set_tail_call_kind`](Self::set_tail_call_kind) does.
-    pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attrs: CallAttributeData)
+    pub fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let slot = self.module.module().context().intern_call_attributes(attrs);
-        self.payload().attrs.set(slot);
+        attrs.require_owner(layout.module().id())?;
+        self.as_view().publish_call_property(layout, |edit| {
+            let slot = edit.core().context().intern_call_attributes(attrs);
+            self.payload().attrs.set(edit, slot);
+        })
     }
 
     /// A copy of this call in no block, carrying `bundles` in place of its
@@ -1158,13 +1171,14 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
     /// [`CallBase::with_operand_bundles`] dispatches here.
     pub fn with_operand_bundles<Bundles>(
         self,
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
         C: CanMutate,
     {
+        let module = layout.module();
         let operand_bundles = store_operand_bundles(bundles, module.id())?;
         self.as_view().slot_in(module.id())?;
         let original = self.payload();
@@ -1183,15 +1197,15 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
             original.args.iter().map(core::cell::Cell::get),
             original.tail_kind.get(),
             original.fmf,
-            CallSiteParts {
-                calling_conv: original.calling_conv,
-                attrs: original.attrs.get(),
+            CallSiteParts::replacing_bundles(
+                original.calling_conv,
+                original.attrs.get(),
                 operand_bundles,
-            },
-        );
+            ),
+        )?;
         let name = self.as_view().name().unwrap_or_default();
         let instruction = create_detached_instruction(
-            self.module.proven_mutable(),
+            layout,
             self.ty,
             InstructionKindData::Call(payload),
             &name,
@@ -1318,9 +1332,8 @@ impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx, C: Capability>
     /// void callee.
     #[inline]
     pub fn result(self) -> Ret::CallResult<'ctx, B, C> {
-        let validated = ValidatedCallResult::new();
         let value = Value::from_parts(self.inner.id, self.inner.module, self.inner.ty);
-        Ret::call_result_from_value(value, &validated)
+        Ret::call_result_from_value(&ValidatedCallResult::new(value))
     }
 }
 
@@ -1777,26 +1790,23 @@ fn phi_remove_incoming<'ctx, B: ModuleBrand + 'ctx, C: CanMutate>(
     phi_id: ValueSlot,
     module: ModuleRef<'ctx, B, C>,
     payload: &PhiData,
-    index: u32,
+    index: usize,
 ) -> IrResult<Value<'ctx, B, C>> {
-    let slot = usize::try_from(index).unwrap_or_else(|_| unreachable!("u32 fits in usize"));
-    let removed = {
-        let mut incoming = payload.incoming.borrow_mut();
-        let count = u32::try_from(incoming.len())
-            .unwrap_or_else(|_| unreachable!("phi has more than u32::MAX incoming"));
-        if slot >= incoming.len() {
-            return Err(crate::IrError::ArgumentIndexOutOfRange { index, count });
-        }
-        // `swap_remove` is exactly upstream's "swap with the end, nuke the
-        // last" — the vacated slot is backfilled from the tail.
-        incoming.swap_remove(slot).0.get()
-    };
-    // Deregister one phi-use of the removed value.
-    module
-        .module()
+    let incoming = payload.incoming.borrow();
+    let removed = incoming.get(index).map(|(value, _)| value.get()).ok_or(
+        IrError::ArgumentIndexOutOfRange {
+            index,
+            count: incoming.len(),
+        },
+    )?;
+    drop(incoming);
+    let ty = module.live_value_data(removed)?.ty;
+    let edit = module.module().begin_semantic_edit()?;
+    payload.incoming.write(&edit).swap_remove(index);
+    edit.core()
         .context()
         .remove_use(removed, ValueUse::Instruction(phi_id));
-    let ty = module.module().context().value_data(removed).ty;
+    edit.complete();
     Ok(Value::from_parts(removed, module, ty))
 }
 
@@ -1811,7 +1821,7 @@ fn phi_remove_incoming<'ctx, B: ModuleBrand + 'ctx, C: CanMutate>(
 /// ([`IrBuilder::append_block_with_params`](crate::IrBuilder::append_block_with_params))
 /// are the public phi-authoring surface — while
 /// [`remove_incoming`](Self::remove_incoming) is public for CFG rewriters and
-/// takes an `Unverified` module token as its mutation-capability witness.
+/// requires the owning module's exclusive layout token.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct PhiInst<'ctx, W: IntWidth, B: ModuleBrand, C: Capability = Mutable> {
@@ -1860,18 +1870,23 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
     /// refused — upstream reports that as
     /// `fast-math-flags specified for phi without floating-point scalar or
     /// vector return type`.
-    pub fn set_fast_math_flags(&self, fmf: FastMathFlags) -> IrResult<()>
+    pub fn set_fast_math_flags(
+        &self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        fmf: FastMathFlags,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        if !fmf.is_empty()
-            && !crate::operator::is_supported_floating_point_type(self.as_view().ty())
-        {
-            return Err(IrError::InvalidOperation {
-                message: "fast-math flags require a floating-point phi result",
-            });
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
+        crate::operator::require_phi_fast_math(self.as_view().ty(), fmf)?;
+        let payload = self.payload();
+        if payload.fmf.get() != fmf {
+            let edit = layout.module().core_ref().begin_semantic_edit()?;
+            payload.fmf.set(&edit, fmf);
+            edit.complete();
         }
-        self.payload().fmf.set(fmf);
         Ok(())
     }
 
@@ -1903,20 +1918,18 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
         IntValue::<W, B, C>::from_value_unchecked(v)
     }
 
-    pub fn incoming_count(&self) -> u32 {
-        let len = self.payload().incoming.borrow().len();
-        u32::try_from(len).unwrap_or_else(|_| unreachable!("phi has more than u32::MAX incoming"))
+    pub fn incoming_count(&self) -> usize {
+        self.payload().incoming.borrow().len()
     }
 
     /// Read the `(value, block label)` pair at `index`.
-    pub fn incoming(&self, index: u32) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
-        let slot = usize::try_from(index).unwrap_or_else(|_| unreachable!("u32 fits in usize"));
+    pub fn incoming(&self, index: usize) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
         let module = self.module.module();
         let pair = self
             .payload()
             .incoming
             .borrow()
-            .get(slot)
+            .get(index)
             .map(|(v, b)| (v.get(), *b))
             .ok_or(crate::IrError::ArgumentIndexOutOfRange {
                 index,
@@ -1965,7 +1978,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
     /// incoming list, so **incoming order is not preserved**. Errors with
     /// [`IrError::ArgumentIndexOutOfRange`] when `index` is past the end.
     ///
-    /// Requires an `Unverified` module token: like
+    /// Requires the owning layout token. Like
     /// [`AtomicRmwInst::set_value_operand`], this mutates the IR and must not be
     /// reachable without proof of mutation capability.
     ///
@@ -1976,13 +1989,14 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
     /// edge edits when the whole predecessor edge is going away.
     pub fn remove_incoming(
         &self,
-        module_token: &'ctx Module<B, Unverified>,
-        index: u32,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        index: usize,
     ) -> IrResult<Value<'ctx, B, C>>
     where
         C: CanMutate,
     {
-        let _ = module_token;
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
         phi_remove_incoming(self.id, self.module, self.payload(), index)
     }
 }
@@ -2010,6 +2024,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> PhiInst<'ctx, W, B> {
         Block: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let module = self.module.module();
+        self.module.require_live(self.id)?;
         let value = value.into_int_value(self.module)?;
         if value.as_erased().ty().slot_trusting_same_module() == self.ty {
             let value_id = value.slot_trusting_same_module();
@@ -2027,14 +2042,10 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> PhiInst<'ctx, W, B> {
                     block: crate::asm_writer::block_slot_label(self.module, block_id),
                 });
             }
-            self.payload()
-                .incoming
-                .borrow_mut()
-                .push((core::cell::Cell::new(value_id), block_id));
-            // Register the phi as a user of the incoming value.
-            module
-                .context()
-                .add_use(value_id, ValueUse::Instruction(self.id));
+            crate::instr_types::HungOffOperands::Phi.require_room(self.incoming_count(), 1)?;
+            let edit = module.begin_semantic_edit()?;
+            edit.append_checked_phi_incoming(self.payload(), self.id, value_id, block_id);
+            edit.complete();
             Ok(self)
         } else {
             Err(crate::IrError::TypeMismatch {
@@ -2122,18 +2133,23 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
     /// result type are refused; upstream reports that as `fast-math-flags
     /// specified for phi without floating-point scalar or vector return
     /// type`.
-    pub fn set_fast_math_flags(&self, fmf: FastMathFlags) -> IrResult<()>
+    pub fn set_fast_math_flags(
+        &self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        fmf: FastMathFlags,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        if !fmf.is_empty()
-            && !crate::operator::is_supported_floating_point_type(self.as_view().ty())
-        {
-            return Err(IrError::InvalidOperation {
-                message: "fast-math flags require a floating-point phi result",
-            });
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
+        crate::operator::require_phi_fast_math(self.as_view().ty(), fmf)?;
+        let payload = self.payload();
+        if payload.fmf.get() != fmf {
+            let edit = layout.module().core_ref().begin_semantic_edit()?;
+            payload.fmf.set(&edit, fmf);
+            edit.complete();
         }
-        self.payload().fmf.set(fmf);
         Ok(())
     }
 
@@ -2163,20 +2179,18 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
         FloatValue::<K, B, C>::from_value_unchecked(v)
     }
 
-    pub fn incoming_count(&self) -> u32 {
-        let len = self.payload().incoming.borrow().len();
-        u32::try_from(len).unwrap_or_else(|_| unreachable!("phi has more than u32::MAX incoming"))
+    pub fn incoming_count(&self) -> usize {
+        self.payload().incoming.borrow().len()
     }
 
     /// Read the `(value, block label)` pair at `index`.
-    pub fn incoming(&self, index: u32) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
-        let slot = usize::try_from(index).unwrap_or_else(|_| unreachable!("u32 fits in usize"));
+    pub fn incoming(&self, index: usize) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
         let module = self.module.module();
         let pair = self
             .payload()
             .incoming
             .borrow()
-            .get(slot)
+            .get(index)
             .map(|(v, b)| (v.get(), *b))
             .ok_or(crate::IrError::ArgumentIndexOutOfRange {
                 index,
@@ -2223,13 +2237,14 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
     /// swap-with-last semantics and the same non-deleting empty-phi contract.
     pub fn remove_incoming(
         &self,
-        module_token: &'ctx Module<B, Unverified>,
-        index: u32,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        index: usize,
     ) -> IrResult<Value<'ctx, B, C>>
     where
         C: CanMutate,
     {
-        let _ = module_token;
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
         phi_remove_incoming(self.id, self.module, self.payload(), index)
     }
 }
@@ -2252,6 +2267,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> FpPhiInst<'ctx, K, B> {
         Block: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let module = self.module.module();
+        self.module.require_live(self.id)?;
         let value = value.into_float_value(self.module)?;
         if value.as_erased().ty().slot_trusting_same_module() == self.ty {
             let value_id = value.slot_trusting_same_module();
@@ -2269,13 +2285,10 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> FpPhiInst<'ctx, K, B> {
                     block: crate::asm_writer::block_slot_label(self.module, block_id),
                 });
             }
-            self.payload()
-                .incoming
-                .borrow_mut()
-                .push((core::cell::Cell::new(value_id), block_id));
-            module
-                .context()
-                .add_use(value_id, ValueUse::Instruction(self.id));
+            crate::instr_types::HungOffOperands::Phi.require_room(self.incoming_count(), 1)?;
+            let edit = module.begin_semantic_edit()?;
+            edit.append_checked_phi_incoming(self.payload(), self.id, value_id, block_id);
+            edit.complete();
             Ok(self)
         } else {
             Err(crate::IrError::TypeMismatch {
@@ -2377,20 +2390,18 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerPhiInst<'c
         PointerValue::from_value_unchecked(v)
     }
 
-    pub fn incoming_count(&self) -> u32 {
-        let len = self.payload().incoming.borrow().len();
-        u32::try_from(len).unwrap_or_else(|_| unreachable!("phi has more than u32::MAX incoming"))
+    pub fn incoming_count(&self) -> usize {
+        self.payload().incoming.borrow().len()
     }
 
     /// Read the `(value, block label)` pair at `index`.
-    pub fn incoming(&self, index: u32) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
-        let slot = usize::try_from(index).unwrap_or_else(|_| unreachable!("u32 fits in usize"));
+    pub fn incoming(&self, index: usize) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
         let module = self.module.module();
         let pair = self
             .payload()
             .incoming
             .borrow()
-            .get(slot)
+            .get(index)
             .map(|(v, b)| (v.get(), *b))
             .ok_or(crate::IrError::ArgumentIndexOutOfRange {
                 index,
@@ -2437,13 +2448,14 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerPhiInst<'c
     /// swap-with-last semantics and the same non-deleting empty-phi contract.
     pub fn remove_incoming(
         &self,
-        module_token: &'ctx Module<B, Unverified>,
-        index: u32,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        index: usize,
     ) -> IrResult<Value<'ctx, B, C>>
     where
         C: CanMutate,
     {
-        let _ = module_token;
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
         phi_remove_incoming(self.id, self.module, self.payload(), index)
     }
 }
@@ -2461,6 +2473,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> PointerPhiInst<'ctx, A, B> {
         Block: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let module = self.module.module();
+        self.module.require_live(self.id)?;
         let value = value.into_pointer_value(self.module)?;
         if value.as_erased().ty().slot_trusting_same_module() == self.ty {
             let value_id = value.slot_trusting_same_module();
@@ -2478,13 +2491,10 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> PointerPhiInst<'ctx, A, B> {
                     block: crate::asm_writer::block_slot_label(self.module, block_id),
                 });
             }
-            self.payload()
-                .incoming
-                .borrow_mut()
-                .push((core::cell::Cell::new(value_id), block_id));
-            module
-                .context()
-                .add_use(value_id, ValueUse::Instruction(self.id));
+            crate::instr_types::HungOffOperands::Phi.require_room(self.incoming_count(), 1)?;
+            let edit = module.begin_semantic_edit()?;
+            edit.append_checked_phi_incoming(self.payload(), self.id, value_id, block_id);
+            edit.complete();
             Ok(self)
         } else {
             Err(crate::IrError::TypeMismatch {
@@ -2557,18 +2567,23 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> OtherPhiInst<'ctx, B, C> {
     /// result type are refused; upstream reports that as `fast-math-flags
     /// specified for phi without floating-point scalar or vector return
     /// type`.
-    pub fn set_fast_math_flags(&self, fmf: FastMathFlags) -> IrResult<()>
+    pub fn set_fast_math_flags(
+        &self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        fmf: FastMathFlags,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        if !fmf.is_empty()
-            && !crate::operator::is_supported_floating_point_type(self.as_view().ty())
-        {
-            return Err(IrError::InvalidOperation {
-                message: "fast-math flags require a floating-point phi result",
-            });
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
+        crate::operator::require_phi_fast_math(self.as_view().ty(), fmf)?;
+        let payload = self.payload();
+        if payload.fmf.get() != fmf {
+            let edit = layout.module().core_ref().begin_semantic_edit()?;
+            payload.fmf.set(&edit, fmf);
+            edit.complete();
         }
-        self.payload().fmf.set(fmf);
         Ok(())
     }
 
@@ -2584,31 +2599,30 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> OtherPhiInst<'ctx, B, C> {
     /// non-deleting empty-phi contract.
     pub fn remove_incoming(
         &self,
-        module_token: &'ctx Module<B, Unverified>,
-        index: u32,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        index: usize,
     ) -> IrResult<Value<'ctx, B, C>>
     where
         C: CanMutate,
     {
-        let _ = module_token;
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
         phi_remove_incoming(self.id, self.module, self.payload(), index)
     }
 
     /// Number of incoming `(value, block)` edges.
-    pub fn incoming_count(&self) -> u32 {
-        let len = self.payload().incoming.borrow().len();
-        u32::try_from(len).unwrap_or_else(|_| unreachable!("phi has more than u32::MAX incoming"))
+    pub fn incoming_count(&self) -> usize {
+        self.payload().incoming.borrow().len()
     }
 
     /// Read the `(value, block label)` pair at `index`.
-    pub fn incoming(&self, index: u32) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
-        let slot = usize::try_from(index).unwrap_or_else(|_| unreachable!("u32 fits in usize"));
+    pub fn incoming(&self, index: usize) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
         let module = self.module.module();
         let pair = self
             .payload()
             .incoming
             .borrow()
-            .get(slot)
+            .get(index)
             .map(|(v, b)| (v.get(), *b))
             .ok_or(crate::IrError::ArgumentIndexOutOfRange {
                 index,
@@ -3370,7 +3384,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
     SwitchInst<'ctx, P, B, W, C>
 {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -3383,7 +3397,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
         }
     }
     #[inline]
-    pub(super) fn retag<P2: TermOpenState>(self) -> SwitchInst<'ctx, P2, B, W, C> {
+    fn into_closed(self) -> SwitchInst<'ctx, TermClosed, B, W, C> {
         SwitchInst {
             id: self.id,
             module: self.module,
@@ -3423,9 +3437,8 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
     pub fn default_destination(&self) -> BlockId<Dyn, B> {
         BlockId::<Dyn, B>::from_raw(self.module.id(), self.payload().default_bb.get())
     }
-    pub fn case_count(&self) -> u32 {
-        let len = self.payload().cases.borrow().len();
-        u32::try_from(len).unwrap_or_else(|_| unreachable!("switch has more than u32::MAX cases"))
+    pub fn case_count(&self) -> usize {
+        self.payload().cases.borrow().len()
     }
     /// Iterate the `(case_value, target_block)` entries in declaration
     /// order. Mirrors walking `SwitchInst::cases()`.
@@ -3456,14 +3469,14 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
 // The open-switch surface exists only on a `Mutable` handle (the `C`
 // default): an open switch is minted by the builder alone, and every method
 // here edits the case list.
-impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen, B, W> {
+impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen<'_>, B, W> {
     /// Consume the open switch and return its [`TermClosed`] view, preserving
     /// the condition width `W`. Mirrors the implicit "switch is finalised"
     /// convention upstream where the verifier subsequently runs
     /// `Verifier::visitSwitchInst`.
     #[inline]
     pub fn finish(self) -> SwitchInst<'ctx, TermClosed, B, W> {
-        self.retag()
+        self.into_closed()
     }
 
     /// Shared case-append body for the *public* `add_case` flavours: validate,
@@ -3488,26 +3501,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen, B, W> 
         let target = self.validate_case(v, target)?;
         // Internal: `validate_case` admitted the target against this module.
         require_no_block_parameters(self.module, target.slot_trusting_same_module())?;
-        Ok(self.record_case(v, target))
-    }
-
-    /// Append a case whose target's block parameters this call's caller has
-    /// **already seeded**, skipping the parameterised-target rejection
-    /// `push_case_checked` applies. Crate-internal: only
-    /// [`IrBuilder::switch_with_args`](crate::IrBuilder::switch_with_args)
-    /// and its erased twin reach for it, after `add_block_args` has recorded
-    /// each edge's incomings.
-    pub(crate) fn push_case_seeded<R, Target>(
-        self,
-        v: Value<'ctx, B>,
-        target: Target,
-    ) -> IrResult<Self>
-    where
-        R: ReturnMarker,
-        Target: IntoBasicBlockLabel<'ctx, R, B>,
-    {
-        let target = self.validate_case(v, target)?;
-        Ok(self.record_case(v, target))
+        self.record_case(v, target)
     }
 
     /// Check a case value against the switch condition and resolve its target
@@ -3528,10 +3522,10 @@ impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen, B, W> 
         Target: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let module = self.module.module();
+        self.module.require_live(self.id)?;
         let cond_ty = self.payload().cond.get();
         let cond_ty = module.context().value_data(cond_ty).ty;
-        // Internal: every caller admitted `v` against this module — the typed
-        // and erased `add_case`, and the builder's lowered seeded cases.
+        // Both the typed and erased `add_case` admitted `v` against this module.
         if v.ty().slot_trusting_same_module() != cond_ty {
             return Err(crate::IrError::TypeMismatch {
                 expected: Type::new(cond_ty, self.module).kind_label(),
@@ -3542,31 +3536,32 @@ impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen, B, W> 
     }
 
     /// Push `(case_value_id, target)` onto the case list and register the
-    /// switch as a user of the case value. Infallible: every check the case
-    /// has to pass ran in `validate_case` / the caller's guard.
+    /// switch as a user of both operands under one pending edit.
     fn record_case<R: ReturnMarker>(
         self,
         v: Value<'ctx, B>,
         target: BasicBlockLabel<'ctx, R, B>,
-    ) -> Self {
-        // Internal: `v` and `target` were admitted before `validate_case` ran.
+    ) -> IrResult<Self> {
+        // Both independently supplied operands have already been admitted.
         let v_id = v.slot_trusting_same_module();
         let target_id = target.slot_trusting_same_module();
-        self.payload()
-            .cases
-            .borrow_mut()
-            .push((core::cell::Cell::new(v_id), target_id));
-        let context = self.module.module().context();
+        crate::instr_types::HungOffOperands::Switch.require_room(self.case_count(), 1)?;
+        let edit = self.module.module().begin_semantic_edit()?;
+        self.payload().cases.write(&edit).push((
+            crate::publication_cell::PublicationCell::new(v_id),
+            target_id,
+        ));
+        let context = edit.core().context();
         context.add_use(v_id, ValueUse::Instruction(self.id));
-        // `SwitchInst::addCase` grows the operand list by *two* — the case
-        // value and its destination — so the block gets an edge as well.
-        // Registered after the value, matching `[…, CaseVal, CaseDest]`.
+        // LLVM 22 stores the case constant in its extra-values array and
+        // the destination as an operand. llvmkit registers both references.
         context.add_use(target_id, ValueUse::Instruction(self.id));
-        self
+        edit.complete();
+        Ok(self)
     }
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> SwitchInst<'ctx, TermOpen, B, IntDyn> {
+impl<'ctx, B: ModuleBrand + 'ctx> SwitchInst<'ctx, TermOpen<'_>, B, IntDyn> {
     /// Append a `(case_value, target)` entry to a width-erased switch.
     /// Mirrors `SwitchInst::addCase`. Returns `Self` so calls chain.
     ///
@@ -3574,7 +3569,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> SwitchInst<'ctx, TermOpen, B, IntDyn> {
     /// case value is accepted as any [`IsValue`] and its width is checked
     /// against the condition at RUNTIME (the same
     /// [`crate::IrError::TypeMismatch`] LLVM's verifier would raise). The typed
-    /// flavour on a `SwitchInst<'ctx, TermOpen, B, W>` for a static `W`
+    /// flavour on a `SwitchInst<'ctx, TermOpen<'_>, B, W>` for a static `W`
     /// makes a wrong-width case a compile error instead.
     ///
     /// Errors with [`crate::IrError::ForeignValueId`] if `case_value` belongs
@@ -3592,7 +3587,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> SwitchInst<'ctx, TermOpen, B, IntDyn> {
     }
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx, W: StaticIntWidth> SwitchInst<'ctx, TermOpen, B, W> {
+impl<'ctx, B: ModuleBrand + 'ctx, W: StaticIntWidth> SwitchInst<'ctx, TermOpen<'_>, B, W> {
     /// Append a `(case_value, target)` entry to a statically-typed switch.
     /// Mirrors `SwitchInst::addCase`. Returns `Self` so calls chain.
     ///
@@ -3646,7 +3641,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> core::hash::Hash
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrInst<'ctx, P, B, C> {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -3658,7 +3653,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrIns
         }
     }
     #[inline]
-    pub(super) fn retag<P2: TermOpenState>(self) -> IndirectBrInst<'ctx, P2, B, C> {
+    fn into_closed(self) -> IndirectBrInst<'ctx, TermClosed, B, C> {
         IndirectBrInst {
             id: self.id,
             module: self.module,
@@ -3694,10 +3689,8 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrIns
         let data = module.context().value_data(id);
         Value::from_parts(id, self.module, data.ty)
     }
-    pub fn destination_count(&self) -> u32 {
-        let len = self.payload().destinations.borrow().len();
-        u32::try_from(len)
-            .unwrap_or_else(|_| unreachable!("indirectbr has more than u32::MAX destinations"))
+    pub fn destination_count(&self) -> usize {
+        self.payload().destinations.borrow().len()
     }
     /// Iterate the destination blocks in declaration order. Mirrors
     /// walking `IndirectBrInst::successors()`.
@@ -3716,7 +3709,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrIns
 
 // The open surface exists only on a `Mutable` handle (the `C` default): an
 // open `indirectbr` is minted by the builder alone.
-impl<'ctx, B: ModuleBrand + 'ctx> IndirectBrInst<'ctx, TermOpen, B> {
+impl<'ctx, B: ModuleBrand + 'ctx> IndirectBrInst<'ctx, TermOpen<'_>, B> {
     /// Append a destination block. Mirrors `IndirectBrInst::addDestination`.
     ///
     /// An `indirectbr` edge carries no block arguments and has no
@@ -3738,18 +3731,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> IndirectBrInst<'ctx, TermOpen, B> {
         // Internal: admitted by `into_basic_block_label` just above.
         let target_id = target.slot_trusting_same_module();
         require_no_block_parameters(self.module, target_id)?;
-        self.payload().destinations.borrow_mut().push(target_id);
+        self.module.require_live(self.id)?;
+        crate::instr_types::HungOffOperands::IndirectBr
+            .require_room(self.destination_count(), 1)?;
+        let edit = self.module.module().begin_semantic_edit()?;
+        self.payload().destinations.write(&edit).push(target_id);
         // `IndirectBrInst::addDestination` appends a real operand.
-        self.module
-            .module()
+        edit.core()
             .context()
             .add_use(target_id, ValueUse::Instruction(self.id));
+        edit.complete();
         Ok(self)
     }
     /// Consume the open `indirectbr` and return its [`TermClosed`] view.
     #[inline]
     pub fn finish(self) -> IndirectBrInst<'ctx, TermClosed, B> {
-        self.retag()
+        self.into_closed()
     }
 }
 
@@ -3925,7 +3922,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
     /// [`IrBuilder::invoke_with_config`](crate::IrBuilder::invoke_with_config)
     /// applies.
     pub fn create_detached<I, V, Normal, Unwind, RN, RU>(
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         fn_ty: FunctionType<'ctx, B, impl Capability>,
         callee: Value<'ctx, B>,
         normal_dest: Normal,
@@ -3941,6 +3938,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
         Normal: IntoBasicBlockLabel<'ctx, RN, B>,
         Unwind: IntoBasicBlockLabel<'ctx, RU, B>,
     {
+        let module_token = layout.module();
         let module = module_token.core_ref();
         let module_ref = module_token.capability_ref();
         let ErasedCallOperands {
@@ -3965,9 +3963,9 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
             normal_dest,
             unwind_dest,
             parts,
-        );
+        )?;
         let instruction = create_detached_instruction(
-            module_ref,
+            layout,
             return_ty,
             InstructionKindData::Invoke(payload),
             &name,
@@ -3985,12 +3983,19 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ctx, R, B, C> {
     /// Replace the invoke's attribute list. Port of `CallBase::setAttributes`,
     /// as [`CallInst::set_attributes`] is.
-    pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attrs: CallAttributeData)
+    pub fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let slot = self.module.module().context().intern_call_attributes(attrs);
-        self.payload().attrs.set(slot);
+        attrs.require_owner(layout.module().id())?;
+        self.as_view().publish_call_property(layout, |edit| {
+            let slot = edit.core().context().intern_call_attributes(attrs);
+            self.payload().attrs.set(edit, slot);
+        })
     }
 
     /// A copy of this invoke in no block, carrying `bundles` in place of its
@@ -4007,13 +4012,14 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
     /// [`CallInst::with_operand_bundles`] does.
     pub fn with_operand_bundles<Bundles>(
         self,
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
         C: CanMutate,
     {
+        let module = layout.module();
         let operand_bundles = store_operand_bundles(bundles, module.id())?;
         self.as_view().slot_in(module.id())?;
         let original = self.payload();
@@ -4030,15 +4036,15 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
             original.args.iter().map(core::cell::Cell::get),
             original.normal_dest.get(),
             original.unwind_dest.get(),
-            CallSiteParts {
-                calling_conv: original.calling_conv,
-                attrs: original.attrs.get(),
+            CallSiteParts::replacing_bundles(
+                original.calling_conv,
+                original.attrs.get(),
                 operand_bundles,
-            },
-        );
+            ),
+        )?;
         let name = self.as_view().name().unwrap_or_default();
         let instruction = create_detached_instruction(
-            self.module.proven_mutable(),
+            layout,
             self.ty,
             InstructionKindData::Invoke(payload),
             &name,
@@ -4147,12 +4153,19 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
 
     /// Replace the callbr's attribute list. Port of `CallBase::setAttributes`,
     /// as [`CallInst::set_attributes`] is.
-    pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attrs: CallAttributeData)
+    pub fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let slot = self.module.module().context().intern_call_attributes(attrs);
-        self.payload().attrs.set(slot);
+        attrs.require_owner(layout.module().id())?;
+        self.as_view().publish_call_property(layout, |edit| {
+            let slot = edit.core().context().intern_call_attributes(attrs);
+            self.payload().attrs.set(edit, slot);
+        })
     }
 
     /// A copy of this callbr in no block, carrying `bundles` in place of its
@@ -4172,13 +4185,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
     /// [`CallInst::with_operand_bundles`] does.
     pub fn with_operand_bundles<Bundles>(
         self,
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
         C: CanMutate,
     {
+        let module = layout.module();
         let operand_bundles = store_operand_bundles(bundles, module.id())?;
         self.as_view().slot_in(module.id())?;
         let original = self.payload();
@@ -4194,16 +4208,19 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
             original.fn_ty,
             original.args.iter().map(core::cell::Cell::get),
             original.default_dest.get(),
-            original.indirect_dests.iter().map(core::cell::Cell::get),
-            CallSiteParts {
-                calling_conv: original.calling_conv,
-                attrs: original.attrs.get(),
+            original
+                .indirect_dests
+                .iter()
+                .map(crate::publication_cell::PublicationCell::get),
+            CallSiteParts::replacing_bundles(
+                original.calling_conv,
+                original.attrs.get(),
                 operand_bundles,
-            },
-        );
+            ),
+        )?;
         let name = self.as_view().name().unwrap_or_default();
         let instruction = create_detached_instruction(
-            self.module.proven_mutable(),
+            layout,
             self.ty,
             InstructionKindData::CallBr(payload),
             &name,
@@ -4257,7 +4274,7 @@ pub trait CallBase<'ctx, B: ModuleBrand + 'ctx>: Copy + call_base_sealed::Sealed
     /// [`CallBrInst::with_operand_bundles`]; the trait is that switch.
     fn with_operand_bundles<Bundles>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
@@ -4265,7 +4282,11 @@ pub trait CallBase<'ctx, B: ModuleBrand + 'ctx>: Copy + call_base_sealed::Sealed
 
     /// Replace the call site's attribute list. Port of
     /// `CallBase::setAttributes`.
-    fn set_attributes(self, module_token: &'ctx Module<B, Unverified>, attrs: CallAttributeData);
+    fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()>;
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand, C: Capability> call_base_sealed::Sealed
@@ -4284,18 +4305,22 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: CanMutate> CallBase<'ctx, 
     #[inline]
     fn with_operand_bundles<Bundles>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
     {
-        CallInst::with_operand_bundles(self, module_token, bundles)
+        CallInst::with_operand_bundles(self, layout, bundles)
     }
 
     #[inline]
-    fn set_attributes(self, module_token: &'ctx Module<B, Unverified>, attrs: CallAttributeData) {
-        CallInst::set_attributes(self, module_token, attrs);
+    fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()> {
+        CallInst::set_attributes(self, layout, attrs)
     }
 }
 
@@ -4305,18 +4330,22 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: CanMutate> CallBase<'ctx, 
     #[inline]
     fn with_operand_bundles<Bundles>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
     {
-        InvokeInst::with_operand_bundles(self, module_token, bundles)
+        InvokeInst::with_operand_bundles(self, layout, bundles)
     }
 
     #[inline]
-    fn set_attributes(self, module_token: &'ctx Module<B, Unverified>, attrs: CallAttributeData) {
-        InvokeInst::set_attributes(self, module_token, attrs);
+    fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()> {
+        InvokeInst::set_attributes(self, layout, attrs)
     }
 }
 
@@ -4324,18 +4353,22 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> CallBase<'ctx, B> for CallBrInst
     #[inline]
     fn with_operand_bundles<Bundles>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut crate::LayoutToken<'ctx, B>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
     {
-        CallBrInst::with_operand_bundles(self, module_token, bundles)
+        CallBrInst::with_operand_bundles(self, layout, bundles)
     }
 
     #[inline]
-    fn set_attributes(self, module_token: &'ctx Module<B, Unverified>, attrs: CallAttributeData) {
-        CallBrInst::set_attributes(self, module_token, attrs);
+    fn set_attributes(
+        self,
+        layout: &mut crate::LayoutToken<'ctx, B>,
+        attrs: CallAttributeData,
+    ) -> IrResult<()> {
+        CallBrInst::set_attributes(self, layout, attrs)
     }
 }
 
@@ -4377,7 +4410,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> core::hash::Hash
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadInst<'ctx, P, B, C> {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -4389,7 +4422,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadIns
         }
     }
     #[inline]
-    pub(super) fn retag<P2: TermOpenState>(self) -> LandingPadInst<'ctx, P2, B, C> {
+    fn into_closed(self) -> LandingPadInst<'ctx, TermClosed, B, C> {
         LandingPadInst {
             id: self.id,
             module: self.module,
@@ -4422,10 +4455,8 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadIns
     pub fn is_cleanup(&self) -> bool {
         self.payload().cleanup.get()
     }
-    pub fn clause_count(&self) -> u32 {
-        let len = self.payload().clauses.borrow().len();
-        u32::try_from(len)
-            .unwrap_or_else(|_| unreachable!("landingpad has more than u32::MAX clauses"))
+    pub fn clause_count(&self) -> usize {
+        self.payload().clauses.borrow().len()
     }
     /// Iterate the `(kind, type_info)` clauses in declaration order, where
     /// `kind` distinguishes `catch` from `filter`. Mirrors walking
@@ -4454,12 +4485,18 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadIns
 
 // The open surface exists only on a `Mutable` handle (the `C` default): an
 // open `landingpad` is minted by the builder alone.
-impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen, B> {
+impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen<'_>, B> {
     /// Mark this landingpad as a cleanup. Mirrors `LandingPadInst::setCleanup(true)`.
-    #[must_use]
-    pub fn set_cleanup(self) -> Self {
-        self.payload().cleanup.set(true);
-        self
+    pub fn set_cleanup(self) -> Result<Self, crate::PublicationError> {
+        let module = self.module.module();
+        module.require_publishable()?;
+        // The open handle retains the layout loan, excluding erasure.
+        if !self.payload().cleanup.get() {
+            let edit = module.begin_publication(None)?;
+            self.payload().cleanup.set(&edit, true);
+            edit.complete();
+        }
+        Ok(self)
     }
     /// Append a `catch <ty> <val>` clause. Mirrors `LandingPadInst::addClause`
     /// for `Catch`.
@@ -4470,13 +4507,17 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen, B> {
         let module = self.module.module();
         // Boundary: the caller's type-info value, admitted before it is stored.
         let v_id = type_info.slot_in(self.module.id())?;
-        self.payload()
-            .clauses
-            .borrow_mut()
-            .push((LandingPadClauseKind::Catch, core::cell::Cell::new(v_id)));
-        module
+        self.module.require_live(self.id)?;
+        crate::instr_types::HungOffOperands::LandingPad.require_room(self.clause_count(), 1)?;
+        let edit = module.begin_semantic_edit()?;
+        self.payload().clauses.write(&edit).push((
+            LandingPadClauseKind::Catch,
+            crate::publication_cell::PublicationCell::new(v_id),
+        ));
+        edit.core()
             .context()
             .add_use(v_id, ValueUse::Instruction(self.id));
+        edit.complete();
         Ok(self)
     }
     /// Append a `filter <ty> <val>` clause.
@@ -4487,19 +4528,23 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen, B> {
         let module = self.module.module();
         // Boundary: the caller's filter array, admitted before it is stored.
         let v_id = filter_array.slot_in(self.module.id())?;
-        self.payload()
-            .clauses
-            .borrow_mut()
-            .push((LandingPadClauseKind::Filter, core::cell::Cell::new(v_id)));
-        module
+        self.module.require_live(self.id)?;
+        crate::instr_types::HungOffOperands::LandingPad.require_room(self.clause_count(), 1)?;
+        let edit = module.begin_semantic_edit()?;
+        self.payload().clauses.write(&edit).push((
+            LandingPadClauseKind::Filter,
+            crate::publication_cell::PublicationCell::new(v_id),
+        ));
+        edit.core()
             .context()
             .add_use(v_id, ValueUse::Instruction(self.id));
+        edit.complete();
         Ok(self)
     }
     /// Consume the open landingpad and return its [`TermClosed`] view.
     #[inline]
     pub fn finish(self) -> LandingPadInst<'ctx, TermClosed, B> {
-        self.retag()
+        self.into_closed()
     }
 }
 
@@ -4719,7 +4764,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> core::hash::Hash
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchInst<'ctx, P, B, C> {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -4731,7 +4776,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchIn
         }
     }
     #[inline]
-    pub(super) fn retag<P2: TermOpenState>(self) -> CatchSwitchInst<'ctx, P2, B, C> {
+    fn into_closed(self) -> CatchSwitchInst<'ctx, TermClosed, B, C> {
         CatchSwitchInst {
             id: self.id,
             module: self.module,
@@ -4772,10 +4817,8 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchIn
         let id = self.payload().unwind_dest.get()?;
         Some(BlockId::<Dyn, B>::from_raw(self.module.id(), id))
     }
-    pub fn handler_count(&self) -> u32 {
-        let len = self.payload().handlers.borrow().len();
-        u32::try_from(len)
-            .unwrap_or_else(|_| unreachable!("catchswitch has more than u32::MAX handlers"))
+    pub fn handler_count(&self) -> usize {
+        self.payload().handlers.borrow().len()
     }
     /// Iterate the handler blocks in declaration order. Mirrors walking
     /// `CatchSwitchInst::handlers()`.
@@ -4794,7 +4837,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchIn
 
 // The open surface exists only on a `Mutable` handle (the `C` default): an
 // open `catchswitch` is minted by the builder alone.
-impl<'ctx, B: ModuleBrand + 'ctx> CatchSwitchInst<'ctx, TermOpen, B> {
+impl<'ctx, B: ModuleBrand + 'ctx> CatchSwitchInst<'ctx, TermOpen<'_>, B> {
     pub fn add_handler<R, Handler>(self, handler: Handler) -> IrResult<Self>
     where
         R: ReturnMarker,
@@ -4803,17 +4846,24 @@ impl<'ctx, B: ModuleBrand + 'ctx> CatchSwitchInst<'ctx, TermOpen, B> {
         let handler = handler.into_basic_block_label(self.module)?;
         // Internal: admitted by `into_basic_block_label` just above.
         let handler_id = handler.slot_trusting_same_module();
-        self.payload().handlers.borrow_mut().push(handler_id);
+        self.module.require_live(self.id)?;
+        require_no_block_parameters(self.module, handler_id)?;
+        crate::instr_types::HungOffOperands::CatchSwitch {
+            unwind: self.payload().unwind_dest.get().is_some(),
+        }
+        .require_room(self.handler_count(), 1)?;
+        let edit = self.module.module().begin_semantic_edit()?;
+        self.payload().handlers.write(&edit).push(handler_id);
         // `CatchSwitchInst::addHandler` appends a real operand.
-        self.module
-            .module()
+        edit.core()
             .context()
             .add_use(handler_id, ValueUse::Instruction(self.id));
+        edit.complete();
         Ok(self)
     }
     #[inline]
     pub fn finish(self) -> CatchSwitchInst<'ctx, TermClosed, B> {
-        self.retag()
+        self.into_closed()
     }
 }
 
@@ -5246,11 +5296,14 @@ mod tests {
         let mut module = crate::module_new!("typed-call-inst-result")?;
         let mut key = module.layout_token();
         let m = key.module();
-        let callee = m
+        let callee = key
+            .globals()
             .add_typed_function::<i32, (), _>("callee", Linkage::External)?
             .as_function();
         let caller_ty = m.function_type_no_parameters(m.i32_type())?;
-        let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+        let caller = key
+            .globals()
+            .add_function_dyn("caller", caller_ty, Linkage::External)?;
         let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
         let b = crate::IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 

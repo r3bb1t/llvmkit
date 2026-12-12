@@ -22,7 +22,9 @@ fn fpext_f32_to_f64() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f64_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ext", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -46,7 +48,9 @@ fn fptrunc_f64_to_f32() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f32_ty, [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("tr", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("tr", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -84,7 +88,9 @@ fn fpext_f64_to_x86_fp80() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let x86_ty = m.x86_fp80_type();
     let fn_ty = m.function_type(x86_ty, [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ext", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -108,7 +114,9 @@ fn fptosi_f32_to_i32() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("toi", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("toi", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -129,7 +137,9 @@ fn fptoui_f32_to_i32() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("tou", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("tou", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -150,7 +160,9 @@ fn sitofp_i32_to_f32() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(f32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("sif", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("sif", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -171,7 +183,9 @@ fn uitofp_i32_to_f32() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(f32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("uif", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("uif", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -193,7 +207,9 @@ fn default_constant_folder_folds_fptosi_to_constant() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("toi", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("toi", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let value: llvmkit_ir::FloatValue<'_, f32, _> =

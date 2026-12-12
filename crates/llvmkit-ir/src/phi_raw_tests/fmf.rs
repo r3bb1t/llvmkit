@@ -21,7 +21,9 @@ fn phi_add_incoming_from_value_rejects_type_mismatch() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
@@ -59,7 +61,9 @@ fn phi_add_incoming_from_value_rejects_differing_duplicate() -> Result<(), IrErr
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let _a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -97,7 +101,9 @@ fn typed_add_incoming_rejects_differing_duplicate() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
@@ -125,7 +131,9 @@ fn fp_phi_add_incoming_rejects_differing_duplicate() -> Result<(), IrError> {
     let m = key.module();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f64_ty, [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
@@ -157,7 +165,9 @@ fn pointer_phi_add_incoming_rejects_differing_duplicate() -> Result<(), IrError>
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty, [ptr_ty.as_type(), ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
@@ -188,7 +198,9 @@ fn same_value_duplicate_incoming_is_legal() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
@@ -224,7 +236,9 @@ fn ambiguous_phi_names_the_block_asm_writer_prints() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     m.resolve(f)?.param(0)?.set_name(&mut key, "i")?;
     // An UNNAMED entry block: `SlotTracker::for_function` numbers it, and
     // with the one parameter named it takes slot 0 — the same `%0` the
@@ -264,7 +278,9 @@ fn ambiguous_phi_names_a_named_block_by_its_name() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();

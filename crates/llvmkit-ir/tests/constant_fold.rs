@@ -973,7 +973,9 @@ fn analysis_instruction_fold_uses_apint_binary_folder() -> Result<(), IrError> {
     let m = key.module();
     let ty = m.int_type_n::<257>();
     let fn_ty = m.function_type_no_parameters(ty)?;
-    let f = m.add_function_dyn("wide", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("wide", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let high = ty.const_ap_int(&ApInt::one_bit_set(257, 256))?;
@@ -998,7 +1000,9 @@ fn analysis_instruction_fold_exact_udiv_inexact_matches_plain_udiv() -> Result<(
     let m = key.module();
     let ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(ty)?;
-    let f = m.add_function_dyn("exact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("exact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let value = b.int_udiv_with_flags::<i32, _, _, _>(
@@ -1027,7 +1031,9 @@ fn analysis_instruction_fold_exact_udiv_undef_identity() -> Result<(), IrError> 
     let m = key.module();
     let ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(ty)?;
-    let f = m.add_function_dyn("exact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("exact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let undef = IntValue::try_from(ty.as_type().undef().as_erased())?;
@@ -1356,7 +1362,7 @@ fn constant_expr_ptrtoaddr_uses_distinct_opcode() -> Result<(), IrError> {
     let mut module = module_new!("fold-ptrtoaddr-expr")?;
     let mut key = module.layout_token();
     let m = key.module();
-    m.set_data_layout(DataLayout::parse("p1:64:64:64:32")?);
+    key.set_data_layout(DataLayout::parse("p1:64:64:64:32")?)?;
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let i_as0 = key.globals().add_global("i_as0", i32_ty.const_zero())?;
@@ -2102,10 +2108,14 @@ fn compare_global_pointer_relations_fold() -> Result<(), IrError> {
 
     let void_ty = m.void_type();
     let fn_ty = m.function_type_no_parameters(void_ty.as_type())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::Internal)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::Internal)?;
     let f_entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let f_addr = m.block_address(m.resolve(f)?, &f_entry)?;
-    let other = m.add_function_dyn("other", fn_ty, Linkage::Internal)?;
+    let other = key
+        .globals()
+        .add_function_dyn("other", fn_ty, Linkage::Internal)?;
     let other_entry = m.resolve(other)?.append_basic_block(&mut key, "entry")?;
     let other_addr = m.block_address(m.resolve(other)?, &other_entry)?;
 
@@ -3335,11 +3345,12 @@ fn function_ptr_and_mask_folds_to_zero(
     let mut key = module.layout_token();
     let m = key.module();
     if let Some(layout) = layout {
-        m.set_data_layout(DataLayout::parse(layout)?);
+        key.set_data_layout(DataLayout::parse(layout)?)?;
     }
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
-    let f = m
+    let f = key
+        .globals()
         .function_builder::<(), _>("f", fn_ty)
         .align(function_align)
         .build()?;

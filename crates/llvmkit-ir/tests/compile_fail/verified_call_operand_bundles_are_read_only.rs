@@ -8,9 +8,8 @@
 //! message. The token is a second unverified module of the same brand, which
 //! type-checks, so nothing but the call site's capability refuses the calls.
 //!
-//! Each body creates the new call site through `proven_mutable()`, which the
-//! bound licenses, so dropping the bound alone breaks the crate's build. This
-//! fixture is what fails if the bound goes and the body is routed around it.
+//! The receiving layout token authorizes edits of that owner. It does not
+//! grant a read-only source handle permission to duplicate a call.
 //!
 //! The program is never run: the module is empty, and only the calls have to
 //! type-check for the law to be tested.
@@ -22,27 +21,27 @@ use llvmkit_ir::{DynBrand, InstructionKind, Module, OperandBundleDef, Terminator
 
 fn main() {
     // A second unverified module of the same brand: its token type-checks.
-    let other = Module::dynamic("other");
+    let mut other = Module::dynamic("other");
     let m = Module::dynamic("m").verify().expect("verifies");
     for function in m.as_view().functions() {
         for block in function.basic_blocks() {
             for instruction in block.instructions() {
                 if let Some(InstructionKind::Call(call)) = instruction.kind() {
                     let _ = call.with_operand_bundles(
-                        &other,
+                        &mut other.layout_token(),
                         Vec::<OperandBundleDef<'_, DynBrand>>::new(),
                     );
                 }
                 match instruction.terminator_kind() {
                     Some(TerminatorKind::Invoke(invoke)) => {
                         let _ = invoke.with_operand_bundles(
-                            &other,
+                            &mut other.layout_token(),
                             Vec::<OperandBundleDef<'_, DynBrand>>::new(),
                         );
                     }
                     Some(TerminatorKind::CallBr(callbr)) => {
                         let _ = callbr.with_operand_bundles(
-                            &other,
+                            &mut other.layout_token(),
                             Vec::<OperandBundleDef<'_, DynBrand>>::new(),
                         );
                     }

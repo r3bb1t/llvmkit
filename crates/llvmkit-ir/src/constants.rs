@@ -1399,10 +1399,9 @@ impl<'ctx, B: ModuleBrand> ConstantExprOptions<'ctx, B> {
     }
 }
 
-// The constant constructors run on a module reference and mint at its
-// capability (R12), as the type constructors do: interning a constant is
-// preservation-neutral, so `Module<B, Unverified>` calls them on its `Mutable`
-// reference and a folder on the reference of the operand it starts from.
+// The constant constructors retain the module reference's capability (R12).
+// A fresh constant user adds reverse edges. Materializing folds therefore
+// require a writer even when the operand's reference is read-only.
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     /// Construct a parser-needed LLVM `ConstantExpr`.
     pub(crate) fn constant_expr<Operands, Indices, Mask>(
@@ -2279,7 +2278,7 @@ fn replace_value_uses_with(
             ValueUse::Instruction(user_id) => {
                 if let ValueKindData::Instruction(inst) = &module.context().value_data(user_id).kind
                 {
-                    rewrite_operand_cells(inst, from_id, replacement_id);
+                    rewrite_operand_cells(edit, inst, from_id, replacement_id);
                     direct_users.push(edge);
                 }
             }
@@ -2534,7 +2533,7 @@ fn move_users_in_place(
         match edge {
             ValueUse::Instruction(user_id) => {
                 if let ValueKindData::Instruction(inst) = &context.value_data(user_id).kind {
-                    rewrite_operand_cells(inst, old_id, new_id);
+                    rewrite_operand_cells(edit, inst, old_id, new_id);
                 }
             }
             ValueUse::Constant(user_id) => {
@@ -3491,10 +3490,9 @@ pub(crate) fn global_value_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Value<'ctx, B, C>,
 ) -> Type<'ctx, B, C> {
     match &value.data().kind {
-        ValueKindData::Function(function) => value
-            .module
-            .ptr_type(*function.address_space.borrow())
-            .as_type(),
+        ValueKindData::Function(function) => {
+            value.module.ptr_type(function.address_space()).as_type()
+        }
         _ => value.ty(),
     }
 }
@@ -3538,7 +3536,9 @@ mod tests {
             )?;
         }
         let id = crate::IntValue::<i64, _>::try_from(expr.as_erased())?.id();
-        let f = ir.add_typed_function::<i64, (), _>("f", crate::Linkage::External)?;
+        let f = key
+            .globals()
+            .add_typed_function::<i64, (), _>("f", crate::Linkage::External)?;
         let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let mut builder = crate::IrBuilder::at_end(&mut key, entry)?;
         assert!(matches!(

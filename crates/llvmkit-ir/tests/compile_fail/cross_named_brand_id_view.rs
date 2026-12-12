@@ -29,12 +29,15 @@ struct Right;
 impl ModuleBrand for Right {}
 
 fn main() {
-    let left = Module::branded::<Left, _>("left").unwrap();
+    let mut left_owner = Module::branded::<Left, _>("left").unwrap();
+    let mut left_layout = left_owner.layout_token();
+    let left = left_layout.module();
     let void_ty = left.void_type();
     let fn_ty = left
         .function_type_no_parameters(void_ty)
         .expect("valid function type");
-    let left_fn = left
+    let left_fn = left_layout
+        .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)
         .unwrap();
 

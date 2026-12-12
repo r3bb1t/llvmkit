@@ -29,9 +29,13 @@ where
 
 /// `ConstantExpr::getPointerCast`, which `ConstantFolder::CreatePointerCast`
 /// forwards to.
-fn pointer_cast<'m>(value: Constant<'m, DynBrand>, ty: Type<'m, DynBrand>) -> Value<'m, DynBrand> {
+fn pointer_cast<'m>(
+    writer: llvmkit_ir::FoldWriter<'_, DynBrand>,
+    value: Constant<'m, DynBrand>,
+    ty: Type<'m, DynBrand>,
+) -> Value<'m, DynBrand> {
     ConstantFolder
-        .create_pointer_cast(value, ty)
+        .create_pointer_cast(writer, value, ty)
         .expect("a valid pointer cast")
         .expect("a constant folds")
 }
@@ -39,12 +43,13 @@ fn pointer_cast<'m>(value: Constant<'m, DynBrand>, ty: Type<'m, DynBrand>) -> Va
 /// `ConstantExpr::getIntToPtr` and `getAddrSpaceCast`, through
 /// `ConstantFolder::FoldCast`.
 fn cast<'m>(
+    writer: llvmkit_ir::FoldWriter<'_, DynBrand>,
     opcode: CastOpcode,
     value: Value<'m, DynBrand>,
     ty: Type<'m, DynBrand>,
 ) -> Value<'m, DynBrand> {
     ConstantFolder
-        .fold_cast_dyn(opcode, value, ty)
+        .fold_cast_dyn(writer, opcode, value, ty)
         .expect("a valid cast")
         .expect("a constant folds")
 }
@@ -52,7 +57,9 @@ fn cast<'m>(
 /// Port of `unittests/IR/ConstantsTest.cpp::TEST(ConstantsTest, PointerCast)`.
 #[test]
 fn upstream_pointer_cast() {
-    let m = Module::dynamic("C");
+    let mut module = Module::dynamic("C");
+    let mut key = module.layout_token();
+    let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let int64_ty = m.i64_type();
     let ptr_vec_ty = m.vector_type(ptr_ty, lanes::<4>()).expect("a pointer");
@@ -70,25 +77,30 @@ fn upstream_pointer_cast() {
     // ptrtoint ptr to i64
     assert_eq!(
         null_int64.as_erased(),
-        pointer_cast(null_ptr, int64_ty.as_type())
+        pointer_cast(key.fold_writer(), null_ptr, int64_ty.as_type())
     );
 
     // bitcast ptr to ptr
     assert_eq!(
         null_ptr.as_erased(),
-        pointer_cast(null_ptr, ptr_ty.as_type())
+        pointer_cast(key.fold_writer(), null_ptr, ptr_ty.as_type())
     );
 
     // ptrtoint <4 x ptr> to <4 x i64>
     assert_eq!(
         null_vector(int64_vec_ty, null_int64).as_erased(),
-        pointer_cast(null_vector(ptr_vec_ty, null_ptr), int64_vec_ty.as_type())
+        pointer_cast(
+            key.fold_writer(),
+            null_vector(ptr_vec_ty, null_ptr),
+            int64_vec_ty.as_type()
+        )
     );
 
     // ptrtoint <vscale x 4 x ptr> to <vscale x 4 x i64>
     assert_eq!(
         null_vector(int64_scalable_vec_ty, null_int64).as_erased(),
         pointer_cast(
+            key.fold_writer(),
             null_vector(ptr_scalable_vec_ty, null_ptr),
             int64_scalable_vec_ty.as_type()
         )
@@ -97,13 +109,18 @@ fn upstream_pointer_cast() {
     // bitcast <4 x ptr> to <4 x ptr>
     assert_eq!(
         null_vector(ptr_vec_ty, null_ptr).as_erased(),
-        pointer_cast(null_vector(ptr_vec_ty, null_ptr), ptr_vec_ty.as_type())
+        pointer_cast(
+            key.fold_writer(),
+            null_vector(ptr_vec_ty, null_ptr),
+            ptr_vec_ty.as_type()
+        )
     );
 
     // bitcast <vscale x 4 x ptr> to <vscale x 4 x ptr>
     assert_eq!(
         null_vector(ptr_scalable_vec_ty, null_ptr).as_erased(),
         pointer_cast(
+            key.fold_writer(),
             null_vector(ptr_scalable_vec_ty, null_ptr),
             ptr_scalable_vec_ty.as_type()
         )
@@ -112,20 +129,29 @@ fn upstream_pointer_cast() {
     let ptr1_ty = m.ptr_type_in::<1>();
     let k = int64_ty.const_int(1234_i64).as_erased();
 
+    let ptr_from_k = cast(key.fold_writer(), CastOpcode::IntToPtr, k, ptr_ty.as_type());
+    let ptr1_from_k = cast(
+        key.fold_writer(),
+        CastOpcode::IntToPtr,
+        k,
+        ptr1_ty.as_type(),
+    );
     // Make sure that addrspacecast of inttoptr is not folded away.
     assert_ne!(
         k,
         cast(
+            key.fold_writer(),
             CastOpcode::AddrSpaceCast,
-            cast(CastOpcode::IntToPtr, k, ptr_ty.as_type()),
+            ptr_from_k,
             ptr1_ty.as_type()
         )
     );
     assert_ne!(
         k,
         cast(
+            key.fold_writer(),
             CastOpcode::AddrSpaceCast,
-            cast(CastOpcode::IntToPtr, k, ptr1_ty.as_type()),
+            ptr1_from_k,
             ptr_ty.as_type()
         )
     );
@@ -136,12 +162,22 @@ fn upstream_pointer_cast() {
     // Make sure that addrspacecast of null is not folded away.
     assert_ne!(
         null_ptr0,
-        cast(CastOpcode::AddrSpaceCast, null_ptr0, ptr1_ty.as_type())
+        cast(
+            key.fold_writer(),
+            CastOpcode::AddrSpaceCast,
+            null_ptr0,
+            ptr1_ty.as_type()
+        )
     );
 
     assert_ne!(
         null_ptr1,
-        cast(CastOpcode::AddrSpaceCast, null_ptr1, ptr_ty.as_type())
+        cast(
+            key.fold_writer(),
+            CastOpcode::AddrSpaceCast,
+            null_ptr1,
+            ptr_ty.as_type()
+        )
     );
 }
 
@@ -266,7 +302,9 @@ fn blockaddress_constant_round_trips() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let addr = m.block_address(m.resolve(f)?, &entry)?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -289,7 +327,8 @@ fn blockaddress_constant_uses_function_address_space() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m
+    let f = key
+        .globals()
         .function_builder::<(), _>("f", fn_ty)
         .linkage(Linkage::External)
         .address_space(llvmkit_ir::address_space::<2>())

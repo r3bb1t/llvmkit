@@ -21,7 +21,8 @@ fn build_br_call_seeds_typed_head_phi_and_verifies() -> Result<(), IrError> {
     let mut module = module_new!("block_call_br")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
@@ -64,7 +65,8 @@ fn block_call_convenience_two_params_verifies() -> Result<(), IrError> {
     let mut module = module_new!("block_call_two")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32, Ptr), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
@@ -105,7 +107,8 @@ fn build_cond_br_call_two_targets_verify() -> Result<(), IrError> {
     let mut module = module_new!("block_call_condbr")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
@@ -152,7 +155,8 @@ fn build_cond_br_call_distinct_schemas_per_edge() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
@@ -193,7 +197,8 @@ fn erased_build_br_with_args_still_works() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;

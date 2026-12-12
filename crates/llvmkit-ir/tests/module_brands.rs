@@ -47,7 +47,8 @@ fn bare_brand_builds_a_module() {
     let mut module = Module::branded::<Bare, _>("bare").expect("brand is free");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)
         .expect("declare");
     let entry = m
@@ -369,7 +370,9 @@ fn a_named_brand_emits_byte_identical_ir() -> Result<(), IrError> {
         let module = key.module();
         let i32_ty = module.i32_type();
         let fn_ty = module.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = module.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = module.resolve(f)?.append_basic_block(key, "entry")?;
         let builder = IrBuilder::new_for::<Dyn>(key).try_position_at_end(entry)?;
         let n: IntValue<'_, i32, _> = module.resolve(f)?.param(0)?.try_into()?;

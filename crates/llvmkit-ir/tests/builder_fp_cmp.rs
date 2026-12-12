@@ -22,7 +22,9 @@ fn module_with_pred(pred: FloatPredicate, name: &str) -> Result<String, IrError>
     let f64_ty = m.f64_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(bool_ty, [f64_ty.as_type(), f64_ty.as_type()])?;
-    let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn(name, fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let lhs: FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -100,7 +102,9 @@ fn default_constant_folder_folds_float_compare() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(bool_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("cmp", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("cmp", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let result = b.fp_cmp::<f64, _, _, _>(

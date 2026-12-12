@@ -20,7 +20,9 @@ fn gep_array_offset() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -47,7 +49,9 @@ fn gep_inbounds() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("gi", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gi", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -84,7 +88,9 @@ fn struct_gep() -> Result<(), IrError> {
     m.set_struct_body_dyn(s_ty, [i32_ty.as_type(), i64_ty.as_type()], false)?;
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("sg", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("sg", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -109,7 +115,9 @@ fn gep_zero_index() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("gz", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gz", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -149,7 +157,9 @@ fn gep_erased_ports_gep_return_type() -> Result<(), IrError> {
         void_ty.as_type(),
         [ptr_ty.as_type(), vec_ptr_ty.as_type(), vec_i32_ty.as_type()],
     )?;
-    let f = m.add_function_dyn("gv", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gv", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
@@ -210,7 +220,9 @@ fn gep_erased_rejects_invalid_indices() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let s_ty = m.struct_type([i32_ty.as_type(), i32_ty.as_type()])?;
     let fn_ty = m.function_type(void_ty.as_type(), [vec_ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("gvbad", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gvbad", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 

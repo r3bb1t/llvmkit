@@ -24,7 +24,10 @@ fn main() {
     let fn_ty = m
         .function_type(void_ty, Vec::<llvmkit_ir::Type<_>>::new())
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)
+        .unwrap();
     let mut state = SsaState::for_function(&m, m.resolve(f).expect("live ID")).unwrap();
     let mut b =
         llvmkit_ir::SsaBuilder::for_function(&mut key, m.resolve(f).expect("live ID"), &mut state)

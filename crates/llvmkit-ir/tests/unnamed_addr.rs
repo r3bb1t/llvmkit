@@ -8,12 +8,15 @@
 use llvmkit_ir::{Linkage, Module, UnnamedAddr};
 
 fn declare(name: &str, value: UnnamedAddr) -> String {
-    let m = Module::dynamic("u");
+    let mut m_owner = Module::dynamic("u");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m
         .function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())
         .expect("valid function type");
-    let f = m
+    let f = m_layout
+        .globals()
         .function_builder::<(), _>(name, fn_ty)
         .linkage(Linkage::External)
         .unnamed_addr(value)

@@ -49,6 +49,7 @@ struct WriteFolder<'a, 'ctx, B: ModuleBrand> {
 impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for WriteFolder<'_, 'ctx, B> {
     fn fold_insert_value_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, B>,
         aggregate: Value<'ctx, B>,
         value: Value<'ctx, B>,
         indices: &[u32],
@@ -83,7 +84,9 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
     let m = key.module();
     let point = m.get_or_insert_struct_of::<Point>()?;
 
-    let f = m.add_typed_function::<(), (i32,), _>("build", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (i32,), _>("build", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let writes = Cell::new(0);
     let b = IrBuilder::with_folder(
@@ -99,7 +102,9 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
     assert_eq!(writes.get(), 2, "the folder sees each field");
     b.ret_void()?;
 
-    let g = m.add_typed_function::<(), (i32,), _>("build_wrong", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<(), (i32,), _>("build_wrong", Linkage::External)?;
     let entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let wrong_writes = Cell::new(0);
     let wrong = IrBuilder::with_folder(
@@ -137,7 +142,9 @@ fn a_wrong_fold_of_a_float_field_is_refused_with_both_types() -> Result<(), IrEr
     let mut module = module_new!("custom_folder_float_read")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (Ratio,), _>("read", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (Ratio,), _>("read", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let reads = Cell::new(0);
     let wrong = IrBuilder::with_folder(
@@ -175,7 +182,9 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
     let mut module = module_new!("custom_folder_reads")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (Point,), _>("read", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (Point,), _>("read", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let reads = Cell::new(0);
     let b = IrBuilder::with_folder(
@@ -192,7 +201,9 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
     assert_eq!(reads.get(), 2, "the folder sees each read");
     b.ret_void()?;
 
-    let g = m.add_typed_function::<(), (Point,), _>("read_wrong", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<(), (Point,), _>("read_wrong", Linkage::External)?;
     let entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let wrong_reads = Cell::new(0);
     let wrong = IrBuilder::with_folder(

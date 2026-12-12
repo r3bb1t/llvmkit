@@ -15,7 +15,7 @@ help: there is a method `debug_records` with a similar name, but with different 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
   --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:43:30
    |
-43 |                         call.set_tail_call_kind(&other, TailCallKind::Tail);
+43 |                         call.set_tail_call_kind(&mut other.layout_token(), TailCallKind::Tail);
    |                              ^^^^^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -28,16 +28,16 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `CallInst::<'ctx, R, B, C>::set_tail_call_kind`
   --> src/instructions.rs
    |
-   |     pub fn set_tail_call_kind(self, _module: &'ctx Module<B, Unverified>, kind: TailCallKind)
+   |     pub fn set_tail_call_kind(
    |            ------------------ required by a bound in this associated function
-   |     where
+...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `CallInst::<'ctx, R, B, C>::set_tail_call_kind`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
   --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:44:30
    |
-44 |                         call.set_attributes(&other, CallAttributeData::default());
+44 |                         call.set_attributes(
    |                              ^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -50,16 +50,16 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `CallInst::<'ctx, R, B, C>::set_attributes`
   --> src/instructions.rs
    |
-   |     pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attrs: CallAttributeData)
+   |     pub fn set_attributes(
    |            -------------- required by a bound in this associated function
-   |     where
+...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `CallInst::<'ctx, R, B, C>::set_attributes`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:47:29
+  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:50:29
    |
-47 |                         rmw.set_value_operand(&mut other.layout_token(), rmw.value_operand())
+50 |                         rmw.set_value_operand(&mut other.layout_token(), rmw.value_operand())
    |                             ^^^^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -79,9 +79,9 @@ note: required by a bound in `AtomicRmwInst::<'ctx, B, C>::set_value_operand`
    |            ^^^^^^^^^ required by this bound in `AtomicRmwInst::<'ctx, B, C>::set_value_operand`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:51:29
+  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:54:29
    |
-51 |                         phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+54 |                         phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
    |                             ^^^^^^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -94,16 +94,16 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `PhiInst::<'ctx, W, B, C>::set_fast_math_flags`
   --> src/instructions.rs
    |
-   |     pub fn set_fast_math_flags(&self, fmf: FastMathFlags) -> IrResult<()>
+   |     pub fn set_fast_math_flags(
    |            ------------------- required by a bound in this associated function
-   |     where
+...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `PhiInst::<'ctx, W, B, C>::set_fast_math_flags`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:54:29
+  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:58:29
    |
-54 |                         phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+58 |                         phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
    |                             ^^^^^^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -116,16 +116,16 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `OtherPhiInst::<'ctx, B, C>::set_fast_math_flags`
   --> src/instructions.rs
    |
-   |     pub fn set_fast_math_flags(&self, fmf: FastMathFlags) -> IrResult<()>
+   |     pub fn set_fast_math_flags(
    |            ------------------- required by a bound in this associated function
-   |     where
+...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `OtherPhiInst::<'ctx, B, C>::set_fast_math_flags`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:60:32
+  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:65:32
    |
-60 |                         invoke.set_attributes(&other, CallAttributeData::default());
+65 |                         invoke.set_attributes(
    |                                ^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -138,16 +138,16 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `InvokeInst::<'ctx, R, B, C>::set_attributes`
   --> src/instructions.rs
    |
-   |     pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attrs: CallAttributeData)
+   |     pub fn set_attributes(
    |            -------------- required by a bound in this associated function
-   |     where
+...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `InvokeInst::<'ctx, R, B, C>::set_attributes`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:63:32
+  --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:71:32
    |
-63 |                         callbr.set_attributes(&other, CallAttributeData::default());
+71 |                         callbr.set_attributes(
    |                                ^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -160,8 +160,8 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `CallBrInst::<'ctx, B, C>::set_attributes`
   --> src/instructions.rs
    |
-   |     pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attrs: CallAttributeData)
+   |     pub fn set_attributes(
    |            -------------- required by a bound in this associated function
-   |     where
+...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `CallBrInst::<'ctx, B, C>::set_attributes`

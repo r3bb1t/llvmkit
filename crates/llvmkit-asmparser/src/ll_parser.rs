@@ -45,8 +45,8 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 use llvmkit_ir::{
-    AddressSpace, ArrayType, BlockEmission, DataLayout, ForwardBlocks, FunctionValue, IsValue,
-    LayoutToken,
+    AddressSpace, ArrayType, BlockEmission, ComdatRef, DataLayout, ForwardBlocks, FunctionValue,
+    IsValue, LayoutToken,
 };
 use llvmkit_ir::{
     Align, AnyTypeEnum, ApFloat, ApFloatSemantics, ApFloatSign, ApInt, AtomicOrdering,
@@ -1523,7 +1523,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // earlier than this routine: the deferred intrinsic-attribute checks
         // consult the parsed group definitions at the start of validation.
         self.validate_deferred_intrinsic_attribute_checks()?;
-        self.module
+        self.layout_mut()?
             .resolve_attribute_groups()
             .map_err(|error| self.builder_err("function align", error))?;
 
@@ -1579,8 +1579,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // temporary-node forwarding to resolve — a forward `!N` is a reserved
         // slot that `metadata_set` fills in place — so there is no step here.
         self.upgrade_tbaa_tags()?;
-        llvmkit_ir::auto_upgrade::upgrade_module_flags(self.module);
-        llvmkit_ir::auto_upgrade::upgrade_nvvm_annotations(self.module);
+        llvmkit_ir::auto_upgrade::upgrade_module_flags(self.layout_mut()?)
+            .map_err(|error| self.builder_err("module flags", error))?;
+        llvmkit_ir::auto_upgrade::upgrade_nvvm_annotations(self.layout_mut()?)
+            .map_err(|error| self.builder_err("NVVM annotations", error))?;
         llvmkit_ir::auto_upgrade::upgrade_section_attributes(self.layout_mut()?)
             .map_err(|error| self.builder_err("global section", error))?;
 
@@ -1853,8 +1855,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     },
                     other => other,
                 })?;
-            item.function
-                .set_personality_fn(self.module, personality)
+            self.layout_mut()?
+                .globals()
+                .edit_function(item.function.id())
+                .and_then(|mut edit| edit.set_personality_fn(personality))
                 .map_err(|e| self.builder_err("function personality", e))?;
         }
         Ok(())
@@ -2172,7 +2176,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             //    GV = Function::Create(FTy, ExternalLinkage, Name, M);`
             Some(signature) => {
                 let id = self
-                    .module
+                    .layout_mut()?
+                    .globals()
                     .add_function_dyn(name, signature, Linkage::External)
                     .map_err(|e| ParseError::Message {
                         message: format!("cannot declare incomplete forward reference: {e}").into(),
@@ -3179,7 +3184,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 self.bump()?;
                 self.expect_punct(PunctKind::Equal, "'=' after target triple")?;
                 let s = self.parse_string_constant("target-triple string constant")?;
-                self.module.set_target_triple(s);
+                let loc = self.loc();
+                self.layout_mut()?
+                    .set_target_triple(s)
+                    .map_err(|source| ParseError::DirectivePublication { source, loc })?;
                 Ok(())
             }
             Token::Kw(Keyword::Datalayout) => {
@@ -3221,7 +3229,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             expected: format!("valid datalayout: {}", e.reason).into(),
             loc,
         })?;
-        self.module.set_data_layout(parsed);
+        self.layout_mut()?
+            .set_data_layout(parsed)
+            .map_err(|source| ParseError::DirectivePublication { source, loc })?;
         Ok(())
     }
 
@@ -3233,7 +3243,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         self.expect_keyword(Keyword::SourceFilename, "'source_filename'")?;
         self.expect_punct(PunctKind::Equal, "'=' after source_filename")?;
         let source_filename = self.parse_string_constant("source-filename string constant")?;
-        self.module.set_source_filename(source_filename);
+        let loc = self.loc();
+        self.layout_mut()?
+            .set_source_filename(source_filename)
+            .map_err(|source| ParseError::DirectivePublication { source, loc })?;
         Ok(())
     }
 
@@ -5329,14 +5342,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `$name = comdat ...` has been seen yet. Mirrors `LLParser::getComdat`,
     /// which likewise creates the `Comdat` eagerly and remembers that its
     /// selection kind is still owed.
-    fn comdat_ref(&mut self, name: &str, loc: Span) -> llvmkit_ir::comdat::ComdatRef<'ctx, B> {
+    fn comdat_ref(&mut self, name: &str, loc: Span) -> ParseResult<ComdatRef<'ctx, B>> {
         if let Some(comdat) = self.module.comdat(name) {
-            return comdat;
+            return Ok(comdat);
         }
+        let comdat = self
+            .layout_mut()?
+            .globals()
+            .get_or_insert_comdat(name)
+            .map_err(|error| self.builder_err_at(loc, "comdat", error))?;
         self.forward_ref_comdats
             .entry(name.to_owned())
             .or_insert(loc);
-        self.module.get_or_insert_comdat(name)
+        Ok(comdat)
     }
 
     /// A `%name` / `%N` that was referenced but never defined.
@@ -5431,7 +5449,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // there through a forward reference, which this definition satisfies.
         // Mirrors the `!ForwardRefComdats.erase(Name)` guard in
         // `LLParser::parseComdat`.
-        let was_forward_referenced = self.forward_ref_comdats.remove(&name).is_some();
+        let was_forward_referenced = self.forward_ref_comdats.contains_key(&name);
         if self.module.comdat(&name).is_some() && !was_forward_referenced {
             return Err(ParseError::Redefinition {
                 kind: SymbolKind::Comdat,
@@ -5439,8 +5457,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 loc: name_loc,
             });
         }
-        let comdat = self.module.get_or_insert_comdat(&name);
-        comdat.set_selection_kind(self.module, kind);
+        self.layout_mut()?
+            .globals()
+            .define_comdat(&name, kind)
+            .map_err(|error| self.builder_err_at(name_loc, "comdat", error))?;
+        self.forward_ref_comdats.remove(&name);
         Ok(())
     }
 
@@ -5609,7 +5630,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         self.expect_keyword(Keyword::Module, "'module'")?;
         self.expect_keyword(Keyword::Asm, "'asm' after 'module'")?;
         let asm = self.parse_string_constant("module-asm string constant")?;
-        self.module.append_module_asm(asm);
+        let loc = self.loc();
+        self.layout_mut()?
+            .append_module_asm(asm)
+            .map_err(|source| ParseError::DirectivePublication { source, loc })?;
         Ok(())
     }
 
@@ -5682,7 +5706,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Err(self.message("Expected '{' here"));
         }
         self.bump()?;
-        let named_metadata_id = self.module.get_or_insert_named_metadata(name);
+        let named_metadata_id = self
+            .layout_mut()?
+            .get_or_insert_named_metadata(name)
+            .map_err(|error| self.builder_err("named metadata", error))?;
 
         // Parse comma-separated operands. Almost all are `!N` slot
         // references, but `parseNamedMetadata` special-cases two spellings
@@ -5716,11 +5743,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         self.resolve_md_slot(slot, loc)
                     }
                 };
-                // `named_metadata_id` came from `get_or_insert_named_metadata`
-                // on this same module, so neither handle can be foreign.
-                self.module
+                self.layout_mut()?
                     .named_metadata_add_operand(named_metadata_id, id)
-                    .expect("named metadata id and operand minted by this module");
+                    .map_err(|error| self.builder_err("named metadata operand", error))?;
                 if !self.eat_punct(PunctKind::Comma)? {
                     break;
                 }
@@ -8015,7 +8040,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             NameOrId::Name(n) => n.clone(),
             NameOrId::Id(_) => String::new(),
         };
-        let comdat = comdat_name.map(|name| self.comdat_ref(&name, decl_loc));
+        let comdat = comdat_name
+            .map(|name| self.comdat_ref(&name, decl_loc))
+            .transpose()?;
         let mut builder = self
             .layout_mut()?
             .globals()
@@ -10209,6 +10236,72 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         Ok(())
     }
 
+    /// Apply the common tail of `LLParser::parseFunctionHeader` to a
+    /// declaration or definition. Each operand adds its use at the head of
+    /// a list that `uselistorder` later addresses by position.
+    fn apply_function_suffix(
+        &mut self,
+        function: FunctionValue<'ctx, Dyn, B>,
+        suffix: FunctionSuffix<'ctx, B>,
+        loc: Span,
+    ) -> ParseResult<()> {
+        let comdat = if let Some(name) = suffix.comdat {
+            // Bare `comdat` borrows the function's own name, as in
+            // `LLParser::parseOptionalComdat` (test/Assembler/unnamed-comdat.ll).
+            let name = name
+                .or_else(|| function.name())
+                .ok_or_else(|| self.message("comdat cannot be unnamed"))?;
+            Some(self.comdat_ref(&name, loc)?)
+        } else {
+            None
+        };
+        let personality = match suffix.personality_fn {
+            Some(ParsedPersonalityFn::Resolved(value)) => Some(value),
+            Some(ParsedPersonalityFn::ForwardName { name, ty, loc }) => {
+                self.deferred_personality_fns.push(DeferredPersonalityFn {
+                    function,
+                    name,
+                    ty,
+                    loc,
+                });
+                None
+            }
+            None => None,
+        };
+        self.layout_mut()?
+            .globals()
+            .edit_function(function.id())
+            .and_then(|mut edit| {
+                for group in suffix.attr_groups {
+                    edit.add_function_attr_group(group)?;
+                }
+                if let Some(section) = suffix.section {
+                    edit.set_section(section)?;
+                }
+                if let Some(partition) = suffix.partition {
+                    edit.set_partition(partition)?;
+                }
+                if let Some(comdat) = comdat {
+                    edit.set_comdat(comdat)?;
+                }
+                edit.set_align(suffix.align)?;
+                if let Some(value) = personality {
+                    edit.set_personality_fn(value)?;
+                }
+                if let Some(gc) = suffix.gc {
+                    edit.set_gc(gc)?;
+                }
+                if let Some(prefix) = suffix.prefix_data {
+                    edit.set_prefix_data(prefix)?;
+                }
+                if let Some(prologue) = suffix.prologue_data {
+                    edit.set_prologue_data(prologue)?;
+                }
+                Ok(())
+            })
+            .map_err(|error| self.builder_err_at(loc, "function header", error))
+    }
+
     /// The two rules `parseFunctionHeader` applies once the whole clause
     /// chain has parsed and the `AttributeList` is assembled.
     ///
@@ -10567,7 +10660,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         self.numbered_attr_groups
             .add(id, storage.clone())
             .map_err(|source| ParseError::InvalidSlotId { source, loc })?;
-        self.module.set_attribute_group(id, storage);
+        self.layout_mut()?
+            .set_attribute_group(id, storage)
+            .map_err(|error| self.builder_err("attribute group", error))?;
         Ok(())
     }
 
@@ -11868,7 +11963,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     NameOrId::Id(id) => self.forward_ref_global_ids.remove(id),
                 };
                 let f = self
-                    .module
+                    .layout_mut()?
+                    .globals()
                     .get_or_insert_intrinsic_declaration(&descriptor)
                     .map_err(|e| self.intrinsic_parse_error(decl_loc, e))?;
                 let f = self
@@ -11904,7 +12000,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // the only thing a pending forward reference contributes is the
         // placeholder RAUW'd below.
         let f = self
-            .module
+            .layout_mut()?
+            .globals()
             .function_builder::<Dyn, _>(name.as_str(), fn_ty)
             .linkage(linkage)
             .dso_local(dso_local)
@@ -11937,63 +12034,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .map_err(|e| self.builder_err_at(decl_loc, "parameter name", e))?;
             }
         }
-        for group in suffix.attr_groups {
-            f.add_function_attr_group(self.module, group);
-        }
-        if let Some(section) = suffix.section {
-            f.set_section(self.module, section);
-        }
-        if let Some(partition) = suffix.partition {
-            f.set_partition(self.module, partition);
-        }
-        if let Some(comdat_name) = suffix.comdat {
-            // Bare `comdat` borrows the function's own name
-            // (`LLParser::parseOptionalComdat`); an unnamed function has none
-            // to borrow. `test/Assembler/unnamed-comdat.ll` pins this on
-            // `define void @0() comdat`.
-            let name = match comdat_name {
-                Some(name) => name,
-                None => match f.name() {
-                    Some(name) => name,
-                    None => return Err(self.message("comdat cannot be unnamed")),
-                },
-            };
-            let comdat = self.comdat_ref(&name, decl_loc);
-            f.set_comdat(self.module, comdat)
-                .map_err(|e| self.builder_err("function comdat", e))?;
-        }
-        f.set_align(self.module, suffix.align);
-        // `Fn->setPersonalityFn(PersonalityFn); if (!GC.empty()) Fn->setGC(GC);
-        // Fn->setPrefixData(Prefix); Fn->setPrologueData(Prologue);` — in that
-        // order, because each setter that names a value adds a use at the head
-        // of its list, and a `uselistorder` names those uses by position.
-        if let Some(personality_fn) = suffix.personality_fn {
-            match personality_fn {
-                ParsedPersonalityFn::Resolved(personality_fn) => {
-                    f.set_personality_fn(self.module, personality_fn)
-                        .map_err(|e| self.builder_err("function personality", e))?;
-                }
-                ParsedPersonalityFn::ForwardName { name, ty, loc } => {
-                    self.deferred_personality_fns.push(DeferredPersonalityFn {
-                        function: f,
-                        name,
-                        ty,
-                        loc,
-                    });
-                }
-            }
-        }
-        if let Some(gc) = suffix.gc {
-            f.set_gc(self.module, gc);
-        }
-        if let Some(prefix_data) = suffix.prefix_data {
-            f.set_prefix_data(self.module, prefix_data)
-                .map_err(|e| self.builder_err("function prefix", e))?;
-        }
-        if let Some(prologue_data) = suffix.prologue_data {
-            f.set_prologue_data(self.module, prologue_data)
-                .map_err(|e| self.builder_err("function prologue", e))?;
-        }
+        self.apply_function_suffix(f, suffix, decl_loc)?;
         // `if (FwdFn) { FwdFn->replaceAllUsesWith(Fn); FwdFn->eraseFromParent(); }`
         // — the last statement of `parseFunctionHeader`'s common tail, after
         // every setter and the argument-name loop, and before `parseDeclare`
@@ -12007,7 +12048,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // `declare void @f() !dbg !0` is invalid — which llvmkit used to
         // accept, because its clause loop had a `MetadataVar` arm.
         for (kind, id) in leading_metadata {
-            own_metadata(f.set_metadata(self.module, kind, id));
+            self.layout_mut()?
+                .globals()
+                .edit_function(f.id())
+                .and_then(|mut edit| edit.set_metadata(kind, id))
+                .map_err(|error| self.builder_err("function metadata", error))?;
         }
         if let NameOrId::Id(id) = &name_id
             && self.numbered_globals.get(*id).is_none()
@@ -12123,7 +12168,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // M);` — unconditional, exactly as in `parse_declare`; `IsDefine` does
         // not reach this far into `parseFunctionHeader`.
         let f = self
-            .module
+            .layout_mut()?
+            .globals()
             .function_builder::<Dyn, _>(name.as_str(), fn_ty)
             .linkage(linkage)
             .dso_local(dso_local)
@@ -12156,62 +12202,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .map_err(|e| self.builder_err_at(decl_loc, "parameter name", e))?;
             }
         }
-        for group in suffix.attr_groups {
-            f.add_function_attr_group(self.module, group);
-        }
-        if let Some(section) = suffix.section {
-            f.set_section(self.module, section);
-        }
-        if let Some(partition) = suffix.partition {
-            f.set_partition(self.module, partition);
-        }
-        if let Some(comdat_name) = suffix.comdat {
-            // Bare `comdat` borrows the function's own name
-            // (`LLParser::parseOptionalComdat`); an unnamed function has none
-            // to borrow. `test/Assembler/unnamed-comdat.ll` pins this on
-            // `define void @0() comdat`.
-            let name = match comdat_name {
-                Some(name) => name,
-                None => match f.name() {
-                    Some(name) => name,
-                    None => return Err(self.message("comdat cannot be unnamed")),
-                },
-            };
-            let comdat = self.comdat_ref(&name, decl_loc);
-            f.set_comdat(self.module, comdat)
-                .map_err(|e| self.builder_err("function comdat", e))?;
-        }
-        f.set_align(self.module, suffix.align);
-        // Upstream's setter order, as in the `declare` tail: personality,
-        // `gc`, prefix, prologue. Each value-naming setter adds a use at the
-        // head of its list, and a `uselistorder` names those uses by position.
-        if let Some(personality_fn) = suffix.personality_fn {
-            match personality_fn {
-                ParsedPersonalityFn::Resolved(personality_fn) => {
-                    f.set_personality_fn(self.module, personality_fn)
-                        .map_err(|e| self.builder_err("function personality", e))?;
-                }
-                ParsedPersonalityFn::ForwardName { name, ty, loc } => {
-                    self.deferred_personality_fns.push(DeferredPersonalityFn {
-                        function: f,
-                        name,
-                        ty,
-                        loc,
-                    });
-                }
-            }
-        }
-        if let Some(gc) = suffix.gc {
-            f.set_gc(self.module, gc);
-        }
-        if let Some(prefix_data) = suffix.prefix_data {
-            f.set_prefix_data(self.module, prefix_data)
-                .map_err(|e| self.builder_err("function prefix", e))?;
-        }
-        if let Some(prologue_data) = suffix.prologue_data {
-            f.set_prologue_data(self.module, prologue_data)
-                .map_err(|e| self.builder_err("function prologue", e))?;
-        }
+        self.apply_function_suffix(f, suffix, decl_loc)?;
         // `if (FwdFn) { FwdFn->replaceAllUsesWith(Fn); FwdFn->eraseFromParent(); }`
         // — the last statement of `parseFunctionHeader`'s common tail, so a
         // recursive call in the body below sees the real `Function`, not the
@@ -12222,7 +12213,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // `parseDefine` reads the attachments *after* the header, through
         // `parseOptionalFunctionMetadata`, and before the body's `{`.
         for (kind, id) in function_metadata {
-            own_metadata(f.set_metadata(self.module, kind, id));
+            self.layout_mut()?
+                .globals()
+                .edit_function(f.id())
+                .and_then(|mut edit| edit.set_metadata(kind, id))
+                .map_err(|error| self.builder_err("function metadata", error))?;
         }
         if let NameOrId::Id(id) = name_id
             && self.numbered_globals.get(id).is_none()
@@ -12578,7 +12573,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     return Ok(None);
                 }
                 Token::Instruction(Opcode::Store) => {
-                    let b_ref = borrow_live_builder(&builder, self.loc())?;
+                    let b_ref = borrow_live_builder(&mut builder, self.loc())?;
                     self.bump()?;
                     self.parse_store(state, b_ref)?;
                     self.finish_trailing_metadata(
@@ -12593,7 +12588,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     continue;
                 }
                 Token::Instruction(Opcode::Fence) => {
-                    let b_ref = borrow_live_builder(&builder, self.loc())?;
+                    let b_ref = borrow_live_builder(&mut builder, self.loc())?;
                     self.bump()?;
                     self.parse_fence(b_ref)?;
                     self.finish_trailing_metadata(
@@ -12750,7 +12745,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 self.peek(),
                 Token::Kw(Keyword::Tail | Keyword::Musttail | Keyword::Notail)
             ) {
-                let b_ref = borrow_live_builder(&builder, self.loc())?;
+                let b_ref = borrow_live_builder(&mut builder, self.loc())?;
                 let value = self.parse_call(state, b_ref, &result_name)?;
                 self.finish_trailing_metadata(
                     state,
@@ -12784,7 +12779,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             // fast-math guards anchor their diagnostics on it.
             let opcode_loc = self.loc();
             self.bump()?;
-            let b_ref = borrow_live_builder(&builder, self.loc())?;
+            let b_ref = borrow_live_builder(&mut builder, self.loc())?;
             let value = match opcode {
                 Opcode::Add => self.parse_int_binop(state, b_ref, IntBinOp::Add, &result_name)?,
                 Opcode::Sub => self.parse_int_binop(state, b_ref, IntBinOp::Sub, &result_name)?,
@@ -14228,13 +14223,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             }
             AnyTypeEnum::Float(fp_ty) => {
                 let phi = b
-                    .fp_phi_dyn(fp_ty, name)
+                    .fp_phi_dyn_with_fast_math_flags(fp_ty, name, fmf)
                     .map_err(|e| self.builder_err("phi", e))?;
                 let phi = b
                     .resolve(phi)
                     .map_err(|error| self.builder_err("value identity", error))?;
-                phi.set_fast_math_flags(fmf)
-                    .map_err(|e| self.builder_err("phi", e))?;
                 phi.to_erased()
             }
             AnyTypeEnum::Pointer(ptr_ty) => {
@@ -14256,15 +14249,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 if ty.is_first_class() =>
             {
                 let phi = b
-                    .phi_dyn(ty, name)
+                    .phi_dyn_with_fast_math_flags(ty, name, fmf)
                     .map_err(|e| self.builder_err("phi", e))?;
                 let phi = b
                     .resolve(phi)
                     .map_err(|error| self.builder_err("value identity", error))?;
                 // A `<N x float>` phi is an `FPMathOperator` too; the guard
                 // above already rejected flags on any non-FP result.
-                phi.set_fast_math_flags(fmf)
-                    .map_err(|e| self.builder_err("phi", e))?;
                 phi.to_erased()
             }
             // Everything else is rejected here. `label`, `metadata`, and
@@ -14491,7 +14482,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_call(
         &mut self,
         state: &PerFunctionState<'_, 'ctx, B>,
-        b: &ParsedBlockBuilder<'_, 'ctx, B>,
+        b: &mut ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let tail_kind = if self.eat_keyword(Keyword::Tail)? {
@@ -14596,7 +14587,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // Upstream resolves the callee here — `convertValIDToValue` runs
         // immediately after `CalleeID.FTy = Ty` and *before* the argument loop
         // — so a bad callee is reported ahead of a bad argument.
-        let callee = self.resolve_direct_callee(parsed_callee, parsed_fn_ty, call_addr_space)?;
+        let callee = self.resolve_direct_callee(b, parsed_callee, parsed_fn_ty, call_addr_space)?;
         let (args, arg_attrs) = self.gather_call_arguments(parsed_fn_ty, arg_list, call_loc)?;
         // `AttributeList PAL = AttributeList::get(Context,
         // AttributeSet::get(Context, FnAttrs), AttributeSet::get(Context,
@@ -14887,6 +14878,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `parseInvoke`, `PointerType::getUnqual(Context)` in `parseCallBr`.
     fn resolve_direct_callee(
         &mut self,
+        builder: &mut ParsedBlockBuilder<'_, 'ctx, B>,
         parsed: ParsedDirectCallee<'ctx, B>,
         parsed_fn_ty: llvmkit_ir::FunctionType<'ctx, B>,
         callee_addr_space: AddressSpace,
@@ -14968,18 +14960,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                             .module
                             .intrinsic_descriptor_from_signature(&name, parsed_fn_ty)
                             .map_err(|e| self.intrinsic_parse_error(loc, e))?;
-                        let f = self
-                            .module
-                            .get_or_insert_intrinsic_declaration(&descriptor)
+                        // createGlobalFwdRef demands the callee pointer's address
+                        // space. Publish it in the same edit as the declaration.
+                        let f = builder
+                            .declare_intrinsic_in(&descriptor, callee_addr_space)
                             .map_err(|e| self.intrinsic_parse_error(loc, e))?;
                         let f = self
                             .module
                             .resolve(f)
                             .map_err(|error| self.builder_err("value identity", error))?;
-                        // See the non-intrinsic miss arm below:
-                        // `createGlobalFwdRef(M, PTy)` mints the placeholder at
-                        // the *demanded* pointer type's address space.
-                        f.set_address_space(self.module, callee_addr_space);
                         Ok(ParsedCallee::Function(f))
                     }
                     IntrinsicNameResolution::UnknownIntrinsic => Err(ParseError::Expected {
@@ -15723,7 +15712,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_invoke(
         &mut self,
         state: &mut PerFunctionState<'_, 'ctx, B>,
-        b: ParsedBlockBuilder<'_, 'ctx, B>,
+        mut b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
         // The dispatch has already eaten the `invoke` keyword, as
@@ -15773,7 +15762,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         };
         // `parseInvoke` resolves the callee before the argument loop, exactly
         // as `parseCall` does.
-        let callee = self.resolve_direct_callee(parsed_callee, parsed_fn_ty, invoke_addr_space)?;
+        let callee =
+            self.resolve_direct_callee(&mut b, parsed_callee, parsed_fn_ty, invoke_addr_space)?;
         let (args, arg_attrs) = self.gather_call_arguments(parsed_fn_ty, arg_list, call_loc)?;
         // `AttributeList PAL = AttributeList::get(Context,
         // AttributeSet::get(Context, FnAttrs), AttributeSet::get(Context,
@@ -15847,7 +15837,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_callbr(
         &mut self,
         state: &mut PerFunctionState<'_, 'ctx, B>,
-        b: ParsedBlockBuilder<'_, 'ctx, B>,
+        mut b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
         self.bump()?; // eat `callbr`
@@ -15916,7 +15906,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         };
         // `parseCallBr` resolves the callee before the argument loop, exactly
         // as `parseCall` does.
-        let callee = self.resolve_direct_callee(parsed_callee, parsed_fn_ty, callbr_addr_space)?;
+        let callee =
+            self.resolve_direct_callee(&mut b, parsed_callee, parsed_fn_ty, callbr_addr_space)?;
         let (args, arg_attrs) = self.gather_call_arguments(parsed_fn_ty, arg_list, call_loc)?;
         // `AttributeList PAL = AttributeList::get(Context,
         // AttributeSet::get(Context, FnAttrs), AttributeSet::get(Context,
@@ -17132,10 +17123,10 @@ fn take_live_builder<'m, 'ctx, B: ModuleBrand + 'ctx>(
 }
 
 fn borrow_live_builder<'b, 'm, 'ctx, B: ModuleBrand + 'ctx>(
-    builder: &'b Option<ParsedBlockBuilder<'m, 'ctx, B>>,
+    builder: &'b mut Option<ParsedBlockBuilder<'m, 'ctx, B>>,
     loc: Span,
-) -> ParseResult<&'b ParsedBlockBuilder<'m, 'ctx, B>> {
-    builder.as_ref().ok_or_else(|| live_builder_error(loc))
+) -> ParseResult<&'b mut ParsedBlockBuilder<'m, 'ctx, B>> {
+    builder.as_mut().ok_or_else(|| live_builder_error(loc))
 }
 
 /// Local symbol kind label used in [`crate::parse_error::ParseError::UndefinedSymbol`].

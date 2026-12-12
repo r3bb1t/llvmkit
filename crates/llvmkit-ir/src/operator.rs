@@ -75,6 +75,18 @@ pub fn is_supported_floating_point_type<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     ty.is_float_or_float_vector() || is_composed_of_homogeneous_floating_point_types(ty)
 }
 
+/// A PHI qualifies as FPMathOperator only for supported result types.
+/// Keep construction and later updates on the same LLVM rule.
+pub(crate) fn require_phi_fast_math<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    ty: Type<'ctx, B, C>,
+    flags: FastMathFlags,
+) -> crate::IrResult<()> {
+    if !flags.is_empty() && !is_supported_floating_point_type(ty) {
+        return Err(crate::BuilderError::PhiFastMathNotFloatingPoint.into());
+    }
+    Ok(())
+}
+
 /// The fast-math flags of a value that is an `FPMathOperator`, or `None` for
 /// one that is not: `dyn_cast<FPMathOperator>(V)` followed by
 /// `getFastMathFlags()`.

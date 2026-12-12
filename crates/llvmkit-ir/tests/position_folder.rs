@@ -10,6 +10,7 @@ struct TypedFolder<'count>(&'count Cell<usize>);
 impl<'context> IrBuilderFolder<'context, DynBrand> for TypedFolder<'_> {
     fn fold_int_bin_op_no_wrap<W: IntWidth>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         opcode: BinaryOpcode,
         lhs: IntValue<'context, W, DynBrand>,
         _: IntValue<'context, W, DynBrand>,
@@ -23,6 +24,7 @@ impl<'context> IrBuilderFolder<'context, DynBrand> for TypedFolder<'_> {
 
     fn fold_int_cmp<W: IntWidth>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         predicate: IntPredicate,
         _: IntValue<'context, W, DynBrand>,
         _: IntValue<'context, W, DynBrand>,
@@ -41,7 +43,11 @@ fn ordinary_and_protected_emission_use_the_original_typed_hooks() -> IrResult<()
     let mut module = Module::dynamic("typed-folder");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.resolve(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?)?;
+    let function = ir.resolve(
+        layout
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?,
+    )?;
     let (param,) = function.params();
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let calls = Cell::new(0);

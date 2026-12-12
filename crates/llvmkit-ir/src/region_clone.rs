@@ -1,6 +1,6 @@
 //! Checked same-function cloning of a single-entry computation region.
 
-use core::cell::{Cell, RefCell};
+use crate::publication_cell::PublicationCell;
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::{FunctionCfg, kind_successor_ids, replace_successor_with, successor_ids};
@@ -257,6 +257,23 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
                 }
             }
         }
+        // Every external successor gains a second copy of each incoming
+        // from the region. Check the combined growth once per exit PHI.
+        let exits: HashSet<_> = selected
+            .iter()
+            .flat_map(|&source| graph.successor_slots(source).iter().copied())
+            .filter(|target| !selected.contains(target))
+            .collect();
+        for exit in exits {
+            for phi in crate::basic_block::block_parameter_phis(module_ref, exit) {
+                let incoming = phi.payload.incoming.borrow();
+                let extra = incoming
+                    .iter()
+                    .filter(|(_, source)| selected.contains(source))
+                    .count();
+                crate::instr_types::HungOffOperands::Phi.require_room(incoming.len(), extra)?;
+            }
+        }
         Ok(Self {
             blocks,
             entry,
@@ -340,17 +357,17 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         let operands: HashSet<_> = payload.kind.operand_ids().into_iter().collect();
         for old in operands {
             if let Some(&mapped) = value_map.get(&old) {
-                rewrite_operand_cells(payload, old, mapped);
+                rewrite_operand_cells(&edit, payload, old, mapped);
             }
         }
         let successors: HashSet<_> = kind_successor_ids(&payload.kind).into_iter().collect();
         for old in successors {
             if let Some(&mapped) = block_map.get(&old) {
-                replace_successor_with(&payload.kind, old, mapped);
+                replace_successor_with(&edit, &payload.kind, old, mapped);
             }
         }
         if let InstructionKindData::Phi(phi) = &payload.kind {
-            for (_, predecessor) in phi.incoming.borrow_mut().iter_mut() {
+            for (_, predecessor) in phi.incoming.write(&edit).iter_mut() {
                 if let Some(&mapped) = block_map.get(predecessor) {
                     *predecessor = mapped;
                 }
@@ -396,7 +413,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                 else {
                     break;
                 };
-                let mut incoming = phi.incoming.borrow_mut();
+                let mut incoming = phi.incoming.write(&edit);
                 let cloned_values: Vec<_> = incoming
                     .iter()
                     .filter(|(_, source)| *source == origin)
@@ -408,7 +425,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                     })
                     .collect();
                 for value in cloned_values {
-                    incoming.push((Cell::new(value), cloned));
+                    incoming.push((PublicationCell::new(value), cloned));
                     context.add_use(value, ValueUse::Instruction(result));
                 }
             }
@@ -421,8 +438,8 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         module.void_type().as_type().slot_trusting_same_module(),
         Some(dispatch),
         InstructionKindData::Br(BranchInstData {
-            kind: RefCell::new(BranchKind::Conditional {
-                cond: Cell::new(region.condition),
+            kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
+                cond: crate::publication_cell::PublicationCell::new(region.condition),
                 then_bb: cloned_entry,
                 else_bb: region.entry,
             }),

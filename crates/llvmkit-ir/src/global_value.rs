@@ -14,9 +14,10 @@ use crate::marker::Dyn;
 use crate::metadata::{MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, StoredBrand};
 use crate::module::{ModuleBrand, ModuleView, PendingSemanticEdit};
 use crate::pass_context::Globals;
+use crate::publication_cell::PublicationStorage;
 use crate::unnamed_addr::UnnamedAddr;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
-use core::cell::{Cell, RefCell};
+use core::cell::Cell;
 use core::fmt;
 use core::str::FromStr;
 
@@ -44,7 +45,7 @@ pub(super) struct GlobalProperties {
 pub struct GlobalEditor<'edit, 'ctx, B: ModuleBrand, G> {
     globals: Globals<'edit, 'ctx, B>,
     target: G,
-    properties: &'ctx RefCell<GlobalProperties>,
+    properties: &'ctx PublicationStorage<GlobalProperties>,
     revision: Cell<u64>,
 }
 
@@ -60,7 +61,7 @@ impl<'edit, 'ctx, B: ModuleBrand, G: Copy> GlobalEditor<'edit, 'ctx, B, G> {
     pub(super) fn new(
         globals: Globals<'edit, 'ctx, B>,
         target: G,
-        properties: &'ctx RefCell<GlobalProperties>,
+        properties: &'ctx PublicationStorage<GlobalProperties>,
     ) -> Self {
         Self {
             globals,
@@ -87,7 +88,7 @@ impl<'edit, 'ctx, B: ModuleBrand, G: Copy> GlobalEditor<'edit, 'ctx, B, G> {
 
     fn update(&mut self, write: impl FnOnce(&mut GlobalProperties)) -> IrResult<()> {
         let properties = self.properties;
-        self.publish(|_, _| write(&mut properties.borrow_mut()))
+        self.publish(|_, edit| write(&mut properties.write(edit)))
     }
 
     /// Set the DSO-local bit explicitly, as in `GlobalValue::setDSOLocal`.

@@ -14,7 +14,8 @@ fn foreign_variable_types_and_bad_block_names_preserve_the_session() -> IrResult
     let mut module = Module::dynamic("local");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
     let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
@@ -69,7 +70,8 @@ fn restored_state_rejects_abandoned_declarations_and_blocks() -> IrResult<()> {
     let mut module = Module::dynamic("snapshot");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
     let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
@@ -104,7 +106,8 @@ fn restored_state_rejects_a_retired_incomplete_phi() -> IrResult<()> {
     let mut module = Module::dynamic("retired");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
     let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
@@ -136,10 +139,13 @@ fn ssa_definitions_require_a_local_or_global_definition() -> IrResult<()> {
     let mut module = Module::dynamic("definitions");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
-    let g = ir.add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
     let (foreign,) = ir.resolve(g)?.params();
     let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
     let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
@@ -164,7 +170,8 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
     let mut module = Module::dynamic("plan");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
     let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
@@ -181,7 +188,7 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
         phases.edit(|editor| {
             let function = editor.function();
             let exit = function.basic_blocks().last().unwrap().id();
-            let mut plan = CfgEditPlan::new();
+            let mut plan = CfgEditPlan::new()?;
             for name in ["entry", "bad\0name"] {
                 let pending = plan.reserve_block(CfgBlockPlacement::End, name);
                 plan.terminate_block(

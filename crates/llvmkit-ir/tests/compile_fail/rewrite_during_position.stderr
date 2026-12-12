@@ -1,12 +1,12 @@
 error[E0499]: cannot borrow `key` as mutable more than once at a time
-  --> tests/compile_fail/rewrite_during_position.rs:19:26
+  --> tests/compile_fail/rewrite_during_position.rs:21:26
    |
-18 |     let mut writer = IrBuilder::at_end(&mut key, cursor.into_block())?;
+20 |     let mut writer = IrBuilder::at_end(&mut key, cursor.into_block())?;
    |                                        -------- first mutable borrow occurs here
-19 |     writer.with_position(|position| {
+21 |     writer.with_position(|position| {
    |            ------------- ^^^^^^^^^^ second mutable borrow occurs here
    |            |
    |            first borrow later used by call
-20 |         let local = position.available_value(id)?;
-21 |         inst.replace_all_uses_with(&mut key, param)?;
+22 |         let local = position.available_value(id)?;
+23 |         inst.replace_all_uses_with(&mut key, param)?;
    |                                         --- second borrow occurs due to use of `key` in closure

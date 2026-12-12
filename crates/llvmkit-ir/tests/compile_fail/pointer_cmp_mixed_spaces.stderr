@@ -1,7 +1,7 @@
 error[E0271]: type mismatch resolving `<PointerValue<'_, Space<1>, __LlvmkitGeneratedBrand> as IntoPointerValue<'_, __LlvmkitGeneratedBrand>>::Space == Space<0>`
-  --> tests/compile_fail/pointer_cmp_mixed_spaces.rs:16:48
+  --> tests/compile_fail/pointer_cmp_mixed_spaces.rs:18:48
    |
-16 |     let _ = b.pointer_cmp(IntPredicate::Eq, p, q, "eq");
+18 |     let _ = b.pointer_cmp(IntPredicate::Eq, p, q, "eq");
    |               -----------                      ^ expected `0`, found `1`
    |               |
    |               required by a bound introduced by this call

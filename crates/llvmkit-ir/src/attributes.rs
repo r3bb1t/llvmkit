@@ -28,7 +28,8 @@ use super::ApInt;
 use super::capability::{Capability, ReadOnly};
 use super::constant_range::ConstantRange;
 use super::constant_range_list::ConstantRangeList;
-use super::module::ModuleBrand;
+use super::error::{IrError, IrResult};
+use super::module::{ModuleBrand, ModuleId};
 use super::r#type::{Type, TypeKind, TypeSlot, TypeSlotAccess};
 use crate::support::known_fp_class::FpClassTest;
 
@@ -1232,6 +1233,14 @@ impl fmt::Display for AllocFnKind {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> Attribute<'ctx, B> {
+    /// Admission for a single attribute attached directly to a function.
+    pub(crate) fn require_owner(&self, owner: ModuleId) -> IrResult<()> {
+        if let Self::Type(_, ty) | Self::Range { ty, .. } = self {
+            ty.slot_in(owner)?;
+        }
+        Ok(())
+    }
+
     /// Construct an enum-flavored attribute.
     /// Returns `None` if `kind` expects a payload.
     pub fn enum_attr(kind: AttrKind) -> Option<Self> {
@@ -1643,21 +1652,36 @@ impl<'a, 'ctx, B: ModuleBrand + 'ctx> IntoIterator for &'a AttributeList<'ctx, B
 // Lifetime-free storage shape
 // --------------------------------------------------------------------------
 
-/// Storage form of [`Attribute`] used inside the value arena. Each
-/// `Type<'ctx>` payload is collapsed to a [`TypeSlot`] so the enum is
-/// lifetime-free and can be embedded in [`crate::value::ValueData`].
-///
-/// Conversions are total in both directions when paired with a module view:
-/// `Attribute<'ctx, B> <-> AttributeStored`.
+/// Type identity in an attribute list before it has a destination. As in
+/// `Attribute::get(Context, Kind, Type *)`, equality includes the type's
+/// identity. Keep its owner through cloning, merging and replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct StoredAttributeType {
+    owner: ModuleId,
+    pub(super) slot: TypeSlot,
+}
+
+impl StoredAttributeType {
+    fn new<B: ModuleBrand>(ty: Type<'_, B, ReadOnly>) -> Self {
+        Self {
+            owner: ty.module().id(),
+            // This slot remains paired with its own module until attachment.
+            slot: ty.slot_trusting_same_module(),
+        }
+    }
+}
+
+/// Lifetime-free storage for [`Attribute`]. Only type-bearing attributes
+/// refer to an arena. The attachment site admits them before publication.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum AttributeStored {
     Enum(AttrKind),
     Int(AttrKind, u64),
-    Type(AttrKind, TypeSlot),
+    Type(AttrKind, StoredAttributeType),
     Range {
-        ty: TypeSlot,
-        lower: ApInt,
-        upper: ApInt,
+        ty: StoredAttributeType,
+        // Keep the large pair off the common attribute path.
+        bounds: Box<(ApInt, ApInt)>,
     },
     Memory(MemoryEffects),
     NoFpClass(FpClassTest),
@@ -1684,15 +1708,10 @@ impl AttributeStored {
         match attr {
             Attribute::Enum(k) => Self::Enum(k),
             Attribute::Int(k, v) => Self::Int(k, v),
-            // `AttributeStorage::add` is infallible and module-less, so it
-            // cannot refuse a type of another module.
-            // boundary (F1): refused by Task 26
-            Attribute::Type(k, t) => Self::Type(k, t.slot_trusting_same_module()),
+            Attribute::Type(k, ty) => Self::Type(k, StoredAttributeType::new(ty)),
             Attribute::Range { ty, lower, upper } => Self::Range {
-                // boundary (F1): refused by Task 26
-                ty: ty.slot_trusting_same_module(),
-                lower,
-                upper,
+                ty: StoredAttributeType::new(ty),
+                bounds: Box::new((lower, upper)),
             },
             Attribute::Memory(effects) => Self::Memory(effects),
             Attribute::NoFpClass(mask) => Self::NoFpClass(mask),
@@ -1806,8 +1825,10 @@ impl fmt::Display for AttributeStored {
     }
 }
 
-/// Lifetime-free counterpart of [`AttributeList`] used inside the
-/// value arena for function payloads.
+/// Lifetime-free counterpart of [`AttributeList`] for functions, calls and
+/// numbered groups. Type and range attributes retain their module identity.
+/// A list can be assembled without a destination. Attaching it to a module
+/// that does not own one of its types returns [`IrError::ForeignType`].
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct AttributeStorage {
     entries: Vec<(AttrIndex, Vec<AttributeStored>)>,
@@ -1816,6 +1837,22 @@ pub struct AttributeStorage {
 impl AttributeStorage {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Like `AttributeList::hasParentContext`, checked once at attachment.
+    /// An unattached list may mix origins. Only the entries still present
+    /// after replacement and removal need to belong to the destination.
+    pub(crate) fn require_owner(&self, owner: ModuleId) -> IrResult<()> {
+        for (_, attrs) in &self.entries {
+            for attr in attrs {
+                if let AttributeStored::Type(_, ty) | AttributeStored::Range { ty, .. } = attr
+                    && ty.owner != owner
+                {
+                    return Err(IrError::ForeignType);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn has_passing_attributes(&self) -> bool {
@@ -1947,8 +1984,8 @@ impl AttributeStorage {
         self.get(index)?
             .iter()
             .find_map(|attribute| match attribute {
-                AttributeStored::Range { lower, upper, .. } => {
-                    ConstantRange::new(lower.clone(), upper.clone()).ok()
+                AttributeStored::Range { bounds, .. } => {
+                    ConstantRange::new(bounds.0.clone(), bounds.1.clone()).ok()
                 }
                 _ => None,
             })
@@ -2077,7 +2114,7 @@ impl AttributeStorage {
     /// `paramHasAttr(ArgNo, Attribute::ElementType)` ([`Self::has_kind`]).
     pub(crate) fn type_value(&self, index: AttrIndex, kind: AttrKind) -> Option<TypeSlot> {
         self.get(index)?.iter().find_map(|attr| match attr {
-            AttributeStored::Type(k, t) if *k == kind => Some(*t),
+            AttributeStored::Type(k, ty) if *k == kind => Some(ty.slot),
             _ => None,
         })
     }

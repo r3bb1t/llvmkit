@@ -20,7 +20,9 @@ fn build_eq_module() -> Result<String, IrError> {
     let bool_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(bool_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("is_zero", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("is_zero", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -48,7 +50,9 @@ fn build_int_cmp_slt_emits_icmp_slt() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(bool_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("lt", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("lt", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -75,7 +79,9 @@ fn build_int_cmp_returns_i1_for_chaining() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(bool_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("ne", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ne", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -94,7 +100,9 @@ fn build_int_cmp_ule_emits_icmp_ule() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(bool_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("ule", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ule", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -116,7 +124,9 @@ fn default_constant_folder_folds_integer_compare() -> Result<(), IrError> {
     let m = key.module();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type_no_parameters(bool_ty)?;
-    let f = m.add_function_dyn("cmp", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("cmp", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let result = b.int_cmp::<i32, _, _, _>(IntPredicate::Ugt, 9_i32, 3_i32, "is_gt")?;
@@ -143,7 +153,9 @@ fn typed_icmp_samesign_prints_flag() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(bool_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("test_icmp_samesign", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test_icmp_samesign", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;

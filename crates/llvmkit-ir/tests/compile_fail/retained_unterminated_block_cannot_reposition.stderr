@@ -1,23 +1,23 @@
 error[E0382]: use of moved value: `entry`
-  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:30:64
+  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:31:64
    |
-20 |     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+21 |     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
    |         ----- move occurs because `entry` has type `llvmkit_ir::BasicBlock<'_, (), Unterminated, __LlvmkitGeneratedBrand>`, which does not implement the `Copy` trait
 ...
-24 |         .position_at_end(entry)?
+25 |         .position_at_end(entry)?
    |                          ----- value moved here
 ...
-30 |     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
+31 |     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
    |                                                                ^^^^^ value used here after move
 
 error[E0382]: use of moved value: `other`
-  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:31:68
+  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:32:68
    |
-21 |     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+22 |     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
    |         ----- move occurs because `other` has type `llvmkit_ir::BasicBlock<'_, (), Unterminated, __LlvmkitGeneratedBrand>`, which does not implement the `Copy` trait
 ...
-27 |         .try_position_at_end(other)?
+28 |         .try_position_at_end(other)?
    |                              ----- value moved here
 ...
-31 |     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(other);
+32 |     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(other);
    |                                                                    ^^^^^ value used here after move

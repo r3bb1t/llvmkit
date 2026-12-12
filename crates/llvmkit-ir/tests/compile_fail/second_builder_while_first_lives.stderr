@@ -1,10 +1,10 @@
 error[E0499]: cannot borrow `key` as mutable more than once at a time
-  --> tests/compile_fail/second_builder_while_first_lives.rs:31:43
+  --> tests/compile_fail/second_builder_while_first_lives.rs:32:43
    |
-27 |     let first = IrBuilder::new_for::<()>(&mut key)
+28 |     let first = IrBuilder::new_for::<()>(&mut key)
    |                                          -------- first mutable borrow occurs here
 ...
-31 |     let second = IrBuilder::new_for::<()>(&mut key);
+32 |     let second = IrBuilder::new_for::<()>(&mut key);
    |                                           ^^^^^^^^ second mutable borrow occurs here
-32 |     let _ = first.ret_void();
+33 |     let _ = first.ret_void();
    |             ----- first borrow later used here

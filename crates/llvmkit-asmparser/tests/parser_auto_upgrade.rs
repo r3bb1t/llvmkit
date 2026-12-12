@@ -253,8 +253,8 @@ define void @f() {
 /// upstream's.
 #[test]
 fn a_module_without_flags_is_untouched() {
-    let module = Module::dynamic("empty");
-    assert!(!llvmkit_ir::auto_upgrade::upgrade_module_flags(&module));
+    let mut module = Module::dynamic("empty");
+    assert!(!llvmkit_ir::auto_upgrade::upgrade_module_flags(&mut module.layout_token()).unwrap());
 }
 
 /// Ports `llvm/test/CodeGen/NVPTX/upgrade-nvvm-annotations.ll` whole — all

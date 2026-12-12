@@ -45,7 +45,9 @@ fn build() -> Result<(), IrError> {
     let v4i32 = m.vector_type_n::<i32, 4>();
 
     let fn_ty = m.function_type(i32_ty.as_type(), [v4i32.as_type(), v4i32.as_type()])?;
-    let vadd = m.add_function_dyn("vadd", fn_ty, Linkage::External)?;
+    let vadd = key
+        .globals()
+        .add_function_dyn("vadd", fn_ty, Linkage::External)?;
     let entry = m.resolve(vadd)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::at_end(&mut key, entry)?;
 
@@ -86,7 +88,9 @@ fn build() -> Result<(), IrError> {
     let a4i32 = m.array_type_n::<i32, 4>();
 
     let fn_ty = m.function_type(i32_ty.as_type(), [a4i32.as_type()])?;
-    let apack = m.add_function_dyn("apack", fn_ty, Linkage::External)?;
+    let apack = key
+        .globals()
+        .add_function_dyn("apack", fn_ty, Linkage::External)?;
     let entry = m.resolve(apack)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::at_end(&mut key, entry)?;
 

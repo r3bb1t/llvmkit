@@ -24,7 +24,8 @@ fn main() {
     let mut left_key = left_module.layout_token();
     let left = left_key.module();
     let i32_ty = left.i32_type();
-    let f = left
+    let f = left_key
+        .globals()
         .add_typed_function::<i32, (), _>("left_f", Linkage::External)
         .unwrap()
         .as_function();
@@ -50,7 +51,8 @@ fn main() {
     let i1_ty = right.bool_type();
     let i32_ty = right.i32_type();
     let cond = i1_ty.const_int(true);
-    let f = right
+    let f = right_key
+        .globals()
         .add_typed_function::<i32, (), _>("f", Linkage::External)
         .unwrap()
         .as_function();

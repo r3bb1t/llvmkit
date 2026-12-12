@@ -693,7 +693,7 @@ fn function_no_fp_class<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::Function(data) = &function.data().kind else {
         return None;
     };
-    data.attributes.borrow().no_fp_class(index)
+    data.attributes().no_fp_class(index)
 }
 
 /// Whether `value` is provably not `undef`.

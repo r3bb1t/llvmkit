@@ -80,7 +80,9 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
     // `add_typed_function::<i32, (Ptr,)>` is the typed primary: the turbofish
     // is the whole schema (returns `i32`, takes one pointer), so there is no
     // separately built `FunctionType`.
-    let f = m.add_typed_function::<i32, (Ptr,), _>("atomic_inc", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (Ptr,), _>("atomic_inc", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::at_end(key, entry)?;
 
@@ -119,7 +121,9 @@ pub fn build_dispatch<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<()
     let i32_ty = m.i32_type();
     // `add_typed_function::<i32, (i32, i32, i32)>` is the typed primary: the
     // turbofish *is* the signature, so no separate `FunctionType` is built.
-    let f = m.add_typed_function::<i32, (i32, i32, i32), _>("dispatch", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32, i32), _>("dispatch", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let do_add = m.resolve(f)?.append_basic_block(key, "do_add")?;
     let do_sub = m.resolve(f)?.append_basic_block(key, "do_sub")?;

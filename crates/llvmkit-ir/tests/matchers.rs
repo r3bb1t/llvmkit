@@ -23,7 +23,9 @@ fn add_sub_allones_binds_operands() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -50,7 +52,9 @@ fn one_use_gate_rejects_multi_use_subexpr() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -85,7 +89,9 @@ fn commutative_add_matches_swapped_operands() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -116,7 +122,9 @@ fn not_and_neg_sugar() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let v: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -145,7 +153,9 @@ fn load_of_gep_binds_base() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let base: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -163,10 +173,14 @@ fn load_of_gep_binds_base() -> Result<(), IrError> {
 /// Constant predicates over materialised constants.
 #[test]
 fn constant_predicates() -> Result<(), IrError> {
-    let m = module_new!("m_const")?;
+    let mut m_owner = module_new!("m_const")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     // Materialised constants; matched directly as Values.
@@ -205,7 +219,9 @@ fn two_step_specific_reuse() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -235,7 +251,9 @@ fn m_phi_binds_phi_kind() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
 
@@ -267,7 +285,9 @@ fn m_phi_rejects_non_phi() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -288,7 +308,9 @@ fn m_phi_composes_with_m_one_use() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
 

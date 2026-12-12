@@ -38,7 +38,8 @@ fn main() {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
@@ -59,7 +60,8 @@ fn main() {
     let mut n_module = Module::dynamic("n");
     let mut n_key = n_module.layout_token();
     let n = n_key.module();
-    let g = n
+    let g = n_key
+        .globals()
         .add_typed_function::<(), (), _>("g", Linkage::External)
         .unwrap()
         .as_function();

@@ -40,7 +40,9 @@ fn plain_br_into_param_block_errors() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
@@ -78,7 +80,9 @@ fn plain_cond_br_into_param_block_errors_on_either_arm() -> Result<(), IrError> 
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let then_entry = m.resolve(f)?.append_basic_block(&mut key, "then_entry")?;
     let else_entry = m.resolve(f)?.append_basic_block(&mut key, "else_entry")?;
     let plain = m.resolve(f)?.append_basic_block(&mut key, "plain")?;
@@ -121,7 +125,9 @@ fn plain_switch_into_param_block_errors_on_default_and_case() -> Result<(), IrEr
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let default_entry = m
         .resolve(f)?
         .append_basic_block(&mut key, "default_entry")?;
@@ -177,9 +183,13 @@ fn plain_invoke_into_param_block_errors_on_either_edge() -> Result<(), IrError> 
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let normal_entry = m.resolve(f)?.append_basic_block(&mut key, "normal_entry")?;
     let unwind_entry = m.resolve(f)?.append_basic_block(&mut key, "unwind_entry")?;
     let plain = m.resolve(f)?.append_basic_block(&mut key, "plain")?;
@@ -245,7 +255,9 @@ fn indirectbr_destination_into_param_block_errors() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
@@ -281,9 +293,13 @@ fn plain_callbr_into_param_block_errors() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let default_entry = m
         .resolve(f)?
         .append_basic_block(&mut key, "default_entry")?;
@@ -350,7 +366,9 @@ fn plain_branch_into_auto_ssa_phi_block_still_builds() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let mut state = SsaState::for_function(m, m.resolve(f)?)?;
     let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut state)?;
     let entry = b.create_block("entry")?;
@@ -407,7 +425,9 @@ fn switch_with_args_authors_a_sil_style_loop() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
@@ -483,7 +503,9 @@ fn switch_with_args_arity_mismatch_errors() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let default_entry = m
         .resolve(f)?
         .append_basic_block(&mut key, "default_entry")?;
@@ -539,7 +561,9 @@ fn switch_with_args_type_mismatch_errors() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), f64_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let plain = m.resolve(f)?.append_basic_block(&mut key, "plain")?;
     let plain_label = plain.id();
@@ -580,7 +604,9 @@ fn switch_dyn_with_args_seeds_default_and_case() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
@@ -643,11 +669,16 @@ fn invoke_with_args_seeds_both_edges() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let callee = m.add_typed_function::<(), (), _>("callee", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<(), (), _>("callee", Linkage::External)?;
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    m.resolve(f)?
-        .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
+    key.globals()
+        .edit_function(f)?
+        .set_personality_fn(m.ptr_type_in::<0>().const_null())?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
@@ -701,9 +732,13 @@ fn invoke_dyn_with_args_seeds_edges_and_checks_arity() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let bad_entry = m.resolve(f)?.append_basic_block(&mut key, "bad_entry")?;
     let plain = m.resolve(f)?.append_basic_block(&mut key, "plain")?;

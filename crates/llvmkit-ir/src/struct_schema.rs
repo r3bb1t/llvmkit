@@ -24,7 +24,8 @@ use crate::error::{IrError, IrResult, RenderedType, TypeKindLabel};
 use crate::float_kind::{Bfloat, Fp128, Half, IntoFloatValue, PpcFp128, X86Fp80};
 use crate::function::FunctionValue;
 use crate::function_signature::{
-    CallArgs, FunctionParam, FunctionParamList, FunctionReturn, IntoCallArg, LoweredCallArguments,
+    CallArgLift, CallArgs, FunctionParam, FunctionParamList, FunctionReturn, IntoCallArg,
+    LoweredCallArguments,
     token::{ValidatedCallResult, ValidatedFunctionParams},
 };
 use crate::instruction::{Instruction, state::Attached};
@@ -1410,7 +1411,36 @@ macro_rules! impl_struct_operand {
 }
 
 impl_struct_operand!(IntoLayoutValue::into_layout_value);
-impl_struct_operand!(IntoCallArg::into_call_arg);
+impl_struct_operand!(CallArgLift::into_call_arg);
+
+// Keep the existing concrete sources so the boundary diagnostic names
+// IntoCallArg. Each raw source goes through struct_operand above.
+macro_rules! project_struct_operand {
+    ($source:ty $(, $cap:ident)?) => {
+        impl<'ctx, S: StructSchema, B: ModuleBrand + 'ctx $(, $cap: Capability)?>
+            IntoCallArg<'ctx, S, B> for $source
+        {
+            type Operand = Self;
+
+            #[inline]
+            fn into_call_operand(self) -> Self { self }
+        }
+    };
+}
+project_struct_operand!(Value<'ctx, B, C>, C);
+project_struct_operand!(Argument<'ctx, B, C>, C);
+project_struct_operand!(Constant<'ctx, B, C>, C);
+project_struct_operand!(Instruction<'ctx, Attached, B>);
+
+// A derived value already carries the schema. Only its owner and liveness
+// still depend on this call site.
+impl<'ctx, S: StructSchema, B: ModuleBrand + 'ctx, C: Capability> CallArgLift<'ctx, S, B>
+    for SchemaValue<'ctx, S, B, C>
+{
+    fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
+        self.as_erased().admitted_at(module)
+    }
+}
 
 /// A schema's field tuple: the field kinds in source-layout order, from none
 /// to sixteen. Sealed; its hidden methods take llvmkit's call token, so only
@@ -1692,25 +1722,25 @@ where
 
     #[inline]
     fn values<'ctx, R, B, C: Capability>(
-        function: FunctionValue<'ctx, R, B, C>,
-        validated: &ValidatedFunctionParams<'_>,
+        function: &ValidatedFunctionParams<Self, FunctionValue<'ctx, R, B, C>>,
     ) -> Self::Values<'ctx, B, C>
     where
         R: ReturnMarker,
         B: ModuleBrand + 'ctx,
     {
-        <S::Fields as FunctionParamList>::values(function, validated)
+        <S::Fields as FunctionParamList>::values(&ValidatedFunctionParams::new(function.input()))
     }
 
     #[inline]
     fn values_from_phi_values<'ctx, B, C: Capability>(
-        phi_values: &[Value<'ctx, B, C>],
-        validated: &ValidatedFunctionParams<'_>,
+        phi_values: &ValidatedFunctionParams<Self, &[Value<'ctx, B, C>]>,
     ) -> Self::Values<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        <S::Fields as FunctionParamList>::values_from_phi_values(phi_values, validated)
+        <S::Fields as FunctionParamList>::values_from_phi_values(&ValidatedFunctionParams::new(
+            phi_values.input(),
+        ))
     }
 }
 
@@ -1776,13 +1806,12 @@ where
     type CallResult<'ctx, B: ModuleBrand + 'ctx, C: Capability> = S::Value<'ctx, B, C>;
 
     fn call_result_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        _validated: &ValidatedCallResult<'_>,
+        value: &ValidatedCallResult<Self, Value<'ctx, B, C>>,
     ) -> Self::CallResult<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        <S as FieldLayout>::value_of(value, CrateOnly(()))
+        <S as FieldLayout>::value_of(value.input(), CrateOnly(()))
     }
 }
 
@@ -1837,23 +1866,21 @@ where
     }
 
     fn value_from_argument<'ctx, B, C: Capability>(
-        arg: Argument<'ctx, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        arg: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        <S as FieldLayout>::value_of(arg.as_erased(), CrateOnly(()))
+        <S as FieldLayout>::value_of(arg.input().as_erased(), CrateOnly(()))
     }
 
     fn value_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        value: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        <S as FieldLayout>::value_of(value, CrateOnly(()))
+        <S as FieldLayout>::value_of(value.input(), CrateOnly(()))
     }
 }
 
@@ -1885,7 +1912,9 @@ mod tests {
         let mut module = crate::module_new!("derived_call_arg")?;
         let mut key = module.layout_token();
         let m = key.module();
-        let f = m.add_typed_function::<i32, (Point,), _>("consume_point", Linkage::External)?;
+        let f = key
+            .globals()
+            .add_typed_function::<i32, (Point,), _>("consume_point", Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let point = m

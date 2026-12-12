@@ -56,6 +56,7 @@ struct RecordingFolder {
 impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for RecordingFolder {
     fn fold_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         _lhs: Value<'ctx, B>,
         _rhs: Value<'ctx, B>,
@@ -66,6 +67,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for RecordingFolder {
 
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         _lhs: Value<'ctx, B>,
         _rhs: Value<'ctx, B>,
@@ -83,6 +85,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for RecordingFolder {
 
     fn fold_exact_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         _lhs: Value<'ctx, B>,
         _rhs: Value<'ctx, B>,
@@ -107,7 +110,9 @@ fn flagless_typed_emitters_reach_the_opcode_s_hook() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
@@ -169,7 +174,9 @@ fn exact_flag_reaches_the_exact_hook() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
@@ -208,7 +215,9 @@ fn erased_emitter_dispatches_on_opcode_and_forwards_flags() -> Result<(), IrErro
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
@@ -280,7 +289,9 @@ fn erased_emitter_drops_flags_the_opcode_does_not_accept() -> Result<(), IrError
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(

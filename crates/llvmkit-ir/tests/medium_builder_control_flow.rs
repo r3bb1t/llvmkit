@@ -19,7 +19,9 @@ fn build_br_emits_unconditional() -> Result<(), IrError> {
     let m = key.module();
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -42,7 +44,9 @@ fn build_cond_br_branches_on_i1() -> Result<(), IrError> {
     let void = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("cb", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("cb", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -73,7 +77,9 @@ fn build_unreachable_terminator() -> Result<(), IrError> {
     let m = key.module();
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("dead", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("dead", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, inst) = b.unreachable()?;

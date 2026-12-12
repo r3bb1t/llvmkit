@@ -61,7 +61,8 @@ fn a_verified_modules_values_are_read_only() {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(i32_ty)
@@ -102,7 +103,8 @@ fn a_builder_admits_a_read_only_operand_and_refuses_a_foreign_one() {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(i32_ty)
@@ -152,7 +154,7 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let comdat = m.get_or_insert_comdat("c");
+    let comdat = key.globals().get_or_insert_comdat("c").expect("comdat");
     let g = key
         .globals()
         .global_builder("g", i32_ty)
@@ -169,7 +171,8 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
         )
         .build()
         .expect("a");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type(i32_ty, [i32_ty.as_type()])
@@ -179,7 +182,8 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
         .expect("f");
     // A resolver `Verifier::visitGlobalIFunc` accepts: a definition that
     // returns `ptr`, held through a `ptr` of the ifunc's address space.
-    let resolver = m
+    let resolver = key
+        .globals()
         .add_function_dyn(
             "resolver",
             m.function_type_no_parameters(m.ptr_type_in::<0>())
@@ -209,13 +213,16 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
         )
         .build()
         .expect("i");
-    let typed = m
+    let typed = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("t", Linkage::External)
         .expect("t");
-    let varargs = m
+    let varargs = key
+        .globals()
         .add_typed_varargs_function::<i32, (i32,), _>("v", Linkage::External)
         .expect("v");
-    let abs = m
+    let abs = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_name("llvm.abs.i32")
         .expect("llvm.abs.i32");
 
@@ -403,7 +410,8 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let callee = m
+    let callee = key
+        .globals()
         .add_function_dyn(
             "callee",
             m.function_type_no_parameters(i32_ty)
@@ -411,7 +419,8 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
             Linkage::External,
         )
         .expect("callee");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(i32_ty)
@@ -429,8 +438,11 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
         .expect("the block is the builder's module's");
     let read_only = m.resolve(callee).expect("live ID").read_only();
     assert_eq!(capability(read_only), TypeId::of::<ReadOnly>());
-    let other = Module::dynamic("other");
-    let other_callee = other
+    let mut other_owner = Module::dynamic("other");
+    let mut other_layout = other_owner.layout_token();
+    let other = other_layout.module();
+    let other_callee = other_layout
+        .globals()
         .add_function_dyn(
             "callee",
             other
@@ -643,8 +655,10 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
     let f32_ty = m.f32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
-    let callee = m.add_typed_function::<i32, (), _>("callee", Linkage::External)?;
-    let f = m.add_function_dyn(
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (), _>("callee", Linkage::External)?;
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?,
         Linkage::External,
@@ -661,7 +675,7 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
         "join",
     )?;
     let block = join.id();
-    let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
+    let mut b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
     let pointer: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let call = b.call_dyn(callee.as_function(), Vec::<Value<'_, _>>::new(), "c")?;
     let typed_call = b.call(callee, (), "t")?;
@@ -831,7 +845,7 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
     ));
 
     // `add nuw` and `udiv exact`, then read back through the verified module.
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?,
         Linkage::External,
@@ -877,7 +891,7 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(i32_ty, [i32_ty.as_type()])?,
         Linkage::External,
@@ -1017,7 +1031,8 @@ fn an_inspect_pass_sees_only_read_only_instruction_views() {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(i32_ty)
@@ -1089,7 +1104,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
         {
             let function = cx.function();
             let assumptions = AssumptionCache::new(function);
-            let data_layout = function.module().data_layout().clone();
+            let data_layout = function.module().data_layout();
             let query = ValueTrackingQuery::new(&data_layout).with_assumptions(&assumptions);
             for block in function.basic_blocks() {
                 for instruction in block.instructions() {
@@ -1107,7 +1122,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?,
         Linkage::External,
@@ -1183,8 +1198,12 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).try_position_at_end(entry)?;
     let (x,) = m.resolve(caller)?.params();
@@ -1196,7 +1215,9 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
 
     // `@g`, `@k` and `@h` are each named only through a `ReadOnly` handle of
     // this same module.
-    let g = m.add_typed_function::<(), (), _>("g", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<(), (), _>("g", Linkage::External)?;
     let g_read_only = m.resolve(g)?.as_function().read_only();
     // An empty slice names no capability, so it spells one.
     let no_parameters: &[llvmkit_ir::Type<'_, DynBrand, ReadOnly>] = &[];
@@ -1221,13 +1242,17 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
         equivalent.to_string().contains("dso_local_equivalent @g"),
         "{equivalent}"
     );
-    let k = m.add_typed_function::<(), (), _>("k", Linkage::External)?;
+    let k = key
+        .globals()
+        .add_typed_function::<(), (), _>("k", Linkage::External)?;
     let (k_body, ()) = IrBuilder::new_for::<()>(&mut key)
         .append_block_typed::<(), _, _>(m.resolve(k)?.as_function().read_only(), "body")?;
     IrBuilder::new_for::<()>(&mut key)
         .try_position_at_end(k_body)?
         .ret_void()?;
-    let h = m.add_typed_function::<(), (), _>("h", Linkage::External)?;
+    let h = key
+        .globals()
+        .add_typed_function::<(), (), _>("h", Linkage::External)?;
     SsaState::for_function(m, m.resolve(h)?.as_function().read_only())?;
 
     // Block parameter types of either capability: a view mints `ReadOnly`
@@ -1237,7 +1262,9 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     let mut scratch_module = Module::dynamic("scratch");
     let mut scratch_key = scratch_module.layout_token();
     let scratch = scratch_key.module();
-    let p = scratch.add_typed_function::<(), (), _>("p", Linkage::External)?;
+    let p = scratch_key
+        .globals()
+        .add_typed_function::<(), (), _>("p", Linkage::External)?;
     let read_only_i32 = scratch.as_view().i32_type();
     assert_eq!(capability(read_only_i32), TypeId::of::<ReadOnly>());
     let (_, parameters) = IrBuilder::new_for::<()>(&mut scratch_key).append_block_with_params(
@@ -1257,8 +1284,11 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
 
     // Admitting is still checking: a function of another module is refused,
     // whatever its capability.
-    let other = Module::dynamic("other");
-    let foreign = other.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let mut other = Module::dynamic("other");
+    let foreign = other
+        .layout_token()
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let refused = IrBuilder::new_for::<()>(&mut key)
         .append_block_typed::<(), _, _>(other.resolve(foreign)?.as_function().read_only(), "x");
     assert!(
@@ -1332,7 +1362,7 @@ fn a_patch_body_pass_builds_with_a_type_read_through_its_view() -> Result<(), Ir
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(i32_ty, [i32_ty.as_type()])?,
         Linkage::External,

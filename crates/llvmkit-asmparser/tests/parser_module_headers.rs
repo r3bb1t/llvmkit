@@ -271,3 +271,18 @@ entry:\n\
         "output: {printed}"
     );
 }
+
+/// llvmkit eagerly creates known intrinsics where `LLParser::createGlobalFwdRef`
+/// creates a placeholder. Both must honor the demanded pointer address space.
+#[test]
+fn forward_intrinsic_uses_the_callee_address_space() {
+    let source = b"define void @caller() { call addrspace(7) void @llvm.donothing() ret void }\n";
+    let mut module = Module::dynamic("forward");
+    Parser::new(source, module.layout_token())
+        .expect("parser constructs")
+        .parse_module()
+        .expect("forward intrinsic parses");
+    let id = module.function_dyn("llvm.donothing").expect("callee");
+    let callee = module.resolve(id).expect("live function");
+    assert_eq!(callee.address_space(), llvmkit_ir::address_space::<7>());
+}

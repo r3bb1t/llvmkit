@@ -26,6 +26,7 @@ fn typestate_compile_fail() {
     // public surface; this lock pins its absence (E0599).
     t.compile_fail("tests/compile_fail/add_function_removed.rs");
     t.compile_fail("tests/compile_fail/downstream_return_conversion.rs");
+    t.compile_fail("tests/compile_fail/call_edit_during_position.rs");
     t.compile_fail("tests/compile_fail/position_at_end_terminated_block.rs");
     // Cycle E: the *linearity* half of "one terminator per block", which the
     // fixture above does not cover. `position_at_end_terminated_block` proves a
@@ -43,7 +44,10 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/erase_anchor_while_builder_lives.rs");
     t.compile_fail("tests/compile_fail/rewrite_during_position.rs");
     t.compile_fail("tests/compile_fail/global_edit_during_position.rs");
+    t.compile_fail("tests/compile_fail/fold_during_position.rs");
     t.compile_fail("tests/compile_fail/pass_builder_cannot_declare_global_string.rs");
+    t.compile_fail("tests/compile_fail/pass_builder_cannot_declare_intrinsic.rs");
+    t.compile_fail("tests/compile_fail/function_declaration_during_position.rs");
     t.compile_fail("tests/compile_fail/pass_global_edit_during_patch.rs");
     t.compile_fail("tests/compile_fail/rename_during_position.rs");
     t.compile_fail("tests/compile_fail/readonly_constant_users.rs");
@@ -102,6 +106,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/cfg_split_requires_the_right_terminator_and_constant.rs");
     t.compile_fail("tests/compile_fail/clone_requires_a_computation_witness.rs");
     t.compile_fail("tests/compile_fail/retained_open_switch_cannot_add_after_finish.rs");
+    t.compile_fail("tests/compile_fail/open_switch_borrows_layout.rs");
     t.compile_fail("tests/compile_fail/retained_open_indirectbr_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_landingpad_cannot_add_after_finish.rs");
     t.compile_fail("tests/compile_fail/retained_open_catchswitch_cannot_add_after_finish.rs");
@@ -119,6 +124,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/typed_function_params_reject_wrong_binding.rs");
     t.compile_fail("tests/compile_fail/typed_function_params_require_facade.rs");
     t.compile_fail("tests/compile_fail/typed_function_params_token_cannot_escape.rs");
+    t.compile_fail("tests/compile_fail/typed_witness_cannot_change_schema.rs");
     t.compile_fail("tests/compile_fail/set_struct_body_twice.rs");
     t.compile_fail("tests/compile_fail/ir_struct_tuple_shape.rs");
     t.compile_fail("tests/compile_fail/ir_struct_generics.rs");
@@ -356,9 +362,7 @@ fn typestate_compile_fail() {
     // verified module mints is `ReadOnly`, so `set_metadata` is refused by the
     // view's own capability, not by which module's token is offered.
     t.compile_fail("tests/compile_fail/verified_instruction_metadata_is_read_only.rs");
-    // `set_fast_math_flags` on a phi takes no token at all, so the capability
-    // bound is its only guard: without it a verified module's phi flags could
-    // be rewritten after `verify()`.
+    // A layout token cannot upgrade the capability of a verified PHI.
     t.compile_fail("tests/compile_fail/verified_phi_fast_math_flags_are_immutable.rs");
     // A `ReadOnly` route never reaches a mutator, not even through a function:
     // a verified call's callee, its entry block and an instruction there must

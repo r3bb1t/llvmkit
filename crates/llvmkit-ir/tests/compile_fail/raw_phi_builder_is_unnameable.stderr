@@ -1,7 +1,7 @@
 error[E0599]: no method named `int_phi` found for struct `IrBuilder<'m, 'ctx, B, F, S, R>` in the current scope
-  --> tests/compile_fail/raw_phi_builder_is_unnameable.rs:44:18
+  --> tests/compile_fail/raw_phi_builder_is_unnameable.rs:47:18
    |
-44 |     let _int = b.int_phi::<i32, _>("p");
+47 |     let _int = b.int_phi::<i32, _>("p");
    |                  ^^^^^^^
    |
 help: there is a method `int_phi_dyn` with a similar name, but with different arguments
@@ -17,9 +17,9 @@ help: there is a method `int_phi_dyn` with a similar name, but with different ar
    | |_________________________^
 
 error[E0599]: no method named `fp_phi` found for struct `IrBuilder<'m, 'ctx, B, F, S, R>` in the current scope
-  --> tests/compile_fail/raw_phi_builder_is_unnameable.rs:45:17
+  --> tests/compile_fail/raw_phi_builder_is_unnameable.rs:48:17
    |
-45 |     let _fp = b.fp_phi::<f64, _>("q");
+48 |     let _fp = b.fp_phi::<f64, _>("q");
    |                 ^^^^^^
    |
 help: there is a method `fp_phi_dyn` with a similar name, but with different arguments
@@ -35,9 +35,9 @@ help: there is a method `fp_phi_dyn` with a similar name, but with different arg
    | |_________________________^
 
 error[E0599]: no method named `pointer_phi` found for struct `IrBuilder<'m, 'ctx, B, F, S, R>` in the current scope
-  --> tests/compile_fail/raw_phi_builder_is_unnameable.rs:46:18
+  --> tests/compile_fail/raw_phi_builder_is_unnameable.rs:49:18
    |
-46 |     let _ptr = b.pointer_phi("r");
+49 |     let _ptr = b.pointer_phi("r");
    |                  ^^^^^^^^^^^
    |
 help: there is a method `pointer_cmp` with a similar name, but with different arguments

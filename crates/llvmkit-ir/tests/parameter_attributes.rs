@@ -22,9 +22,13 @@ use llvmkit_ir::{
 /// unittest drives `getValueAsBool` directly.
 #[test]
 fn str_bool_attribute_reads_true_false_and_absent() -> Result<(), IrError> {
-    let m = module_new!("p")?;
+    let mut m_owner = module_new!("p")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
 
     assert_eq!(
         m.resolve(f)?
@@ -33,14 +37,12 @@ fn str_bool_attribute_reads_true_false_and_absent() -> Result<(), IrError> {
         "absent attribute must read None, not false"
     );
 
-    m.resolve(f)?
-        .set_string_attribute(&m, AttrIndex::Function, "no-nans-fp-math", "true");
-    m.resolve(f)?
-        .set_string_attribute(&m, AttrIndex::Function, "no-jump-tables", "false");
+    let mut edit = m_layout.globals().edit_function(f)?;
+    edit.set_string_attribute(AttrIndex::Function, "no-nans-fp-math", "true")?;
+    edit.set_string_attribute(AttrIndex::Function, "no-jump-tables", "false")?;
     // Empty text is one of the three states upstream's assert admits; it is
     // not `"true"`, so it reads `false`.
-    m.resolve(f)?
-        .set_string_attribute(&m, AttrIndex::Function, "use-sample-profile", "");
+    edit.set_string_attribute(AttrIndex::Function, "use-sample-profile", "")?;
 
     assert_eq!(
         m.resolve(f)?
@@ -70,7 +72,8 @@ fn function_with_noundef_param_and_return() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m
+    let f = key
+        .globals()
         .function_builder::<i32, _>("identity", fn_ty)
         .linkage(Linkage::External)
         .return_attribute(AttrKind::NoUndef)
@@ -103,7 +106,8 @@ fn attribute_added_via_attribute_method_path() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m
+    let f = key
+        .globals()
         .function_builder::<i32, _>("zext_arg", fn_ty)
         .attribute(
             AttrIndex::Param(0),

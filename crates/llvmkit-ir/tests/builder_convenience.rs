@@ -20,7 +20,9 @@ fn build_vector_splat_expands_to_insertelement_plus_shuffle() -> Result<(), IrEr
     let i8_ty = m.i8_type();
     let v_ty = VectorType::of(i8_ty, lanes::<5>());
     let fn_ty = m.function_type(v_ty, [i8_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key).position_at_end(entry)?;
     let scalar: IntValue<'_, i8, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -53,7 +55,9 @@ fn build_ptr_add_emits_gep_i8() -> Result<(), IrError> {
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key).position_at_end(entry)?;
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -81,7 +85,9 @@ fn build_inbounds_ptr_add_emits_gep_inbounds_i8() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(ptr_ty, [ptr_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("gep_inbounds", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gep_inbounds", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key).position_at_end(entry)?;
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;

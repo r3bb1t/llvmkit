@@ -805,16 +805,17 @@ define void @compact() {
         text.contains("getelementptr inrange(0, 1) (i8, ptr @__gxx_personality_v0, i64 0)"),
         "the zero-index GEP must survive to the classifier, got:\n{text}"
     );
-    function("compact")
-        .set_personality_fn(
-            module,
-            key.globals()
-                .as_aggregate_ptr(
-                    function("__gxx_personality_v0").id(),
-                    llvmkit_ir::AddressSpace::DEFAULT,
-                )
-                .expect("a function pointer"),
+    let personality = key
+        .globals()
+        .as_aggregate_ptr(
+            function("__gxx_personality_v0").id(),
+            llvmkit_ir::AddressSpace::DEFAULT,
         )
+        .expect("a function pointer");
+    key.globals()
+        .edit_function(function("compact").id())
+        .expect("compact")
+        .set_personality_fn(personality)
         .expect("a constant personality");
 
     for (name, expected) in [

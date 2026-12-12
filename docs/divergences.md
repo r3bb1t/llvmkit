@@ -1736,7 +1736,7 @@ Found 2026-08-16 while auditing `LexError`'s call sites for W14a; not previously
 **Severity:** rejects-valid (derived by reading; no test exhibits it — a
 hypothesis until one does)
 **Where:** `crates/llvmkit-ir/src/module.rs` —
-`ModuleCore::get_or_insert_intrinsic_declaration`, inside its
+`Globals::intrinsic_declaration_in`, inside its
 `F->getFunctionType() == FT` arm.
 
 - **LLVM:** `getOrInsertIntrinsicDeclarationImpl` (`IR/Intrinsics.cpp`)

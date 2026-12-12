@@ -6,7 +6,9 @@ fn main() -> IrResult<()> {
     let mut module = Module::dynamic("body");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let handle = ir.resolve(function)?;
     let entry = handle.append_basic_block(&mut layout, "entry")?;
     let writer = IrBuilder::at_end(&mut layout, entry)?;

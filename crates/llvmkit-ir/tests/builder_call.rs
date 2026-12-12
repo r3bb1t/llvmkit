@@ -10,8 +10,8 @@ use llvmkit_ir::{
     AttrIndex, AttrKind, Attribute, AttributeStorage, BasicBlock, CallAttributeData, CallBase,
     CallInst, CallSiteConfig, CallingConv, DetachedCallSite, Dyn, DynBrand, FastMathFlags,
     FloatValue, InlineAsmOptions, IntValue, IntrinsicDescriptor, IntrinsicId, InvokeInst,
-    IrBuilder, IrError, IrResult, Linkage, MetadataAttachmentKind, MetadataId, Module, ModuleBrand,
-    OperandBundleDef, OperandBundleTag, OperandBundleUse, Ptr, Unverified,
+    IrBuilder, IrError, IrResult, LayoutToken, Linkage, MetadataAttachmentKind, MetadataId,
+    ModuleBrand, OperandBundleDef, OperandBundleTag, OperandBundleUse, Ptr,
     instr_types::TailCallKind, module_new,
 };
 
@@ -25,12 +25,15 @@ fn call_int_returning_function() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     // declare i32 @callee(i32, i32)
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?
         .as_function();
     // define i32 @caller(i32 %x, i32 %y) { %r = call i32 @callee(i32 %x, i32 %y); ret i32 %r }
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -62,10 +65,14 @@ fn call_void_returning_function() -> Result<(), IrError> {
     let void_ty = m.void_type();
     // declare void @sink()
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("sink", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("sink", callee_ty, Linkage::External)?;
     // define void @caller() { call void @sink(); ret void }
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let inst = b.call_dyn(callee, Vec::<llvmkit_ir::Value<'_, _>>::new(), "")?;
@@ -90,9 +97,13 @@ fn call_builder_mixed_arg_types() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type(), ptr_ty.as_type()])?;
-    let callee = m.add_function_dyn("with_ptr", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("with_ptr", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -124,11 +135,14 @@ fn call_tail() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_function::<i32, (), _>("g", Linkage::External)?
         .as_function();
     let caller_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let inst = b
@@ -153,9 +167,11 @@ fn intrinsic_call_inserts_declaration_and_emits_direct_call() -> Result<(), IrEr
     let m = key.module();
     let f32_ty = m.f32_type();
     let caller_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let mut b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: FloatValue<'_, f32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let descriptor = IntrinsicDescriptor::new(
         IntrinsicId::lookup("llvm.acos.f32").expect("acos intrinsic"),
@@ -192,9 +208,11 @@ fn intrinsic_call_rejects_wrong_argument_type() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let caller_ty = m.function_type(m.void_type().as_type(), [i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let mut b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let descriptor = IntrinsicDescriptor::new(
         IntrinsicId::lookup("llvm.acos.f32").expect("acos intrinsic"),
@@ -219,11 +237,14 @@ fn call_to_pointer_returning_function() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_function::<Ptr, (), _>("alloc_ptr", Linkage::External)?
         .as_function();
     let caller_ty = m.function_type(ptr_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let caller = m.add_function_dyn("g", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("g", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let inst = b.call_dyn(callee, Vec::<llvmkit_ir::Value<'_, _>>::new(), "p")?;
@@ -249,8 +270,12 @@ fn typed_build_call_prints_like_dyn_form() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let (x, y) = m.resolve(caller)?.params();
@@ -273,11 +298,15 @@ fn typed_build_call_with_config_threads_calling_convention() -> Result<(), IrErr
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (), _>("g", Linkage::External)?;
-    m.resolve(callee)?
-        .as_function()
-        .set_calling_conv(m, CallingConv::FAST);
-    let caller = m.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (), _>("g", Linkage::External)?;
+    key.globals()
+        .edit_function(callee.as_function())?
+        .set_calling_conv(CallingConv::FAST)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let call = b.call_with_config(
@@ -299,8 +328,12 @@ fn typed_call_builder_chains_tail() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let callee = m.add_typed_function::<i32, (), _>("g", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_function::<i32, (), _>("g", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let call = b
@@ -328,7 +361,9 @@ fn typed_build_indirect_call_derives_function_type_from_schema() -> Result<(), I
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let host_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type()])?;
-    let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
+    let host = key
+        .globals()
+        .add_function_dyn("host", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let callee_ptr = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
@@ -364,9 +399,13 @@ fn call_builder_rejects_too_few_arguments() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -401,9 +440,13 @@ fn call_builder_rejects_wrong_argument_type() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let callee_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [f32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: FloatValue<'_, f32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -435,11 +478,14 @@ fn call_builder_accepts_extra_arguments_for_vararg_callee() -> Result<(), IrErro
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_varargs_function::<i32, (i32,), _>("callee", Linkage::External)?
         .as_function();
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -473,7 +519,9 @@ fn indirect_call_rejects_too_many_arguments() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let host_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
+    let host = key
+        .globals()
+        .add_function_dyn("host", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let callee_ptr = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
@@ -505,8 +553,10 @@ fn indirect_call_rejects_too_many_arguments() -> Result<(), IrError> {
 /// as mutually exclusive.
 #[test]
 fn fixed_arity_facade_rejects_variadic_function() -> Result<(), IrError> {
-    let m = module_new!("c")?;
+    let mut m = module_new!("c")?;
     let raw = m
+        .layout_token()
+        .globals()
         .add_typed_varargs_function::<i32, (i32,), _>("printf_like", Linkage::External)?
         .as_function();
     let err = llvmkit_ir::TypedFunctionValue::<i32, (i32,), _>::try_from_function(m.resolve(raw)?)
@@ -519,8 +569,10 @@ fn fixed_arity_facade_rejects_variadic_function() -> Result<(), IrError> {
 /// raw function -- the varargs facade requires an actual `...` tail.
 #[test]
 fn varargs_facade_rejects_non_variadic_function() -> Result<(), IrError> {
-    let m = module_new!("c")?;
+    let mut m = module_new!("c")?;
     let raw = m
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (i32,), _>("plain", Linkage::External)?
         .as_function();
     let err =
@@ -542,9 +594,12 @@ fn build_varargs_call_lowers_fixed_prefix_and_appends_erased_tail() -> Result<()
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let callee =
-        m.add_typed_varargs_function::<i32, (i32,), _>("sum_varargs", Linkage::External)?;
-    let caller = m.add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_typed_varargs_function::<i32, (i32,), _>("sum_varargs", Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let (count,) = m.resolve(caller)?.params();
@@ -591,13 +646,17 @@ fn call_erased_carries_the_call_site_configuration_for_every_callee_shape() -> R
     let callee_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
 
     // declare void @g(i32)
-    let g = m.add_function_dyn("g", callee_ty, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", callee_ty, Linkage::External)?;
     // The same signature, spelled as inline asm.
     let asm = m.inline_asm(callee_ty, "nop", "r", InlineAsmOptions::new());
 
     // define void @caller(ptr %fp, i32 %v)
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let fp = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
@@ -686,12 +745,16 @@ fn call_erased_prefers_the_call_site_type_override() -> Result<(), IrError> {
 
     // declare i32 @g(i32) -- the shape the call site is spelled through.
     let declared = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let g = m.add_function_dyn("g", declared, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", declared, Linkage::External)?;
     // The positional `fn_ty` disagrees with it in both arity and return type.
     let positional = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
 
     let caller_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let v = m.resolve(caller)?.param(0)?;
@@ -737,11 +800,17 @@ fn call_erased_refuses_fast_math_flags_on_a_call_that_is_not_floating_point() ->
     let f32_ty = m.f32_type();
     let int_fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let float_fn_ty = m.function_type(f32_ty.as_type(), [f32_ty.as_type()])?;
-    let g = m.add_function_dyn("g", int_fn_ty, Linkage::External)?;
-    let h = m.add_function_dyn("h", float_fn_ty, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", int_fn_ty, Linkage::External)?;
+    let h = key
+        .globals()
+        .add_function_dyn("h", float_fn_ty, Linkage::External)?;
 
     let caller_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type(), f32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let int_arg = m.resolve(caller)?.param(0)?;
@@ -818,22 +887,22 @@ fn alter_call_bundles() -> Result<(), IrError> {
         [int32_ty.as_type().undef()],
     );
     let (call_instruction, call) = CallInst::<Dyn, _>::create_detached(
-        m,
+        &mut key,
         fn_ty,
         callee.as_erased(),
         args,
         CallSiteConfig::new("result").operand_bundles([old_bundle]),
     )?;
-    call.set_tail_call_kind(m, TailCallKind::NoTail);
+    call.set_tail_call_kind(&mut key, TailCallKind::NoTail)?;
     let mut ab = AttributeStorage::new();
     ab.add(
         AttrIndex::Function,
         Attribute::<DynBrand>::enum_attr(AttrKind::Cold).expect("cold is an enum attribute"),
     );
     call.set_attributes(
-        m,
+        &mut key,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), ab),
-    );
+    )?;
     let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     key.set_instruction_metadata(
         call.as_view().to_erased().id(),
@@ -845,7 +914,7 @@ fn alter_call_bundles() -> Result<(), IrError> {
         OperandBundleTag::Custom("after".to_owned()),
         [int32_ty.const_int(7_i32)],
     );
-    let (clone_instruction, clone) = call.with_operand_bundles(m, [new_bundle])?;
+    let (clone_instruction, clone) = call.with_operand_bundles(&mut key, [new_bundle])?;
     assert_eq!(call.args().len(), clone.args().len());
     assert_eq!(call.args().next(), clone.args().next());
     assert_eq!(call.calling_conv(), clone.calling_conv());
@@ -888,14 +957,14 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
     let fn_ty = m.function_type(int32_ty.as_type(), [int32_ty.as_type()])?;
     let callee = m.ptr_type_in::<0>().const_null();
     let args = [int32_ty.const_int(42_i32)];
-    let normal_dest = BasicBlock::create_orphan(m, "");
-    let unwind_dest = BasicBlock::create_orphan(m, "");
+    let normal_dest = BasicBlock::create_orphan(&mut key, "")?;
+    let unwind_dest = BasicBlock::create_orphan(&mut key, "")?;
     let old_bundle = OperandBundleDef::new(
         OperandBundleTag::Custom("before".to_owned()),
         [int32_ty.as_type().undef()],
     );
     let (invoke_instruction, invoke) = InvokeInst::<Dyn, _>::create_detached(
-        m,
+        &mut key,
         fn_ty,
         callee.as_erased(),
         &normal_dest,
@@ -909,9 +978,9 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
         Attribute::<DynBrand>::enum_attr(AttrKind::Cold).expect("cold is an enum attribute"),
     );
     invoke.set_attributes(
-        m,
+        &mut key,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), ab),
-    );
+    )?;
     let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
     key.set_instruction_metadata(
         invoke.as_view().to_erased().id(),
@@ -923,7 +992,7 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
         OperandBundleTag::Custom("after".to_owned()),
         [int32_ty.const_int(7_i32)],
     );
-    let (clone_instruction, clone) = invoke.with_operand_bundles(m, [new_bundle])?;
+    let (clone_instruction, clone) = invoke.with_operand_bundles(&mut key, [new_bundle])?;
     assert_eq!(invoke.normal_destination(), clone.normal_destination());
     assert_eq!(invoke.unwind_destination(), clone.unwind_destination());
     assert_eq!(invoke.args().len(), clone.args().len());
@@ -969,9 +1038,13 @@ fn call_setters_replace_what_they_name_and_nothing_else() -> Result<(), IrError>
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let float_fn_ty = m.function_type(f32_ty.as_type(), [f32_ty.as_type()])?;
-    let h = m.add_function_dyn("h", float_fn_ty, Linkage::External)?;
+    let h = key
+        .globals()
+        .add_function_dyn("h", float_fn_ty, Linkage::External)?;
     let caller_ty = m.function_type(void_ty.as_type(), [f32_ty.as_type()])?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x = m.resolve(caller)?.param(0)?;
@@ -996,7 +1069,7 @@ fn call_setters_replace_what_they_name_and_nothing_else() -> Result<(), IrError>
     assert_eq!(call.tail_call_kind(), TailCallKind::None);
     assert!(!call.has_fn_attr(AttrKind::Cold));
 
-    call.set_tail_call_kind(m, TailCallKind::NoTail);
+    call.set_tail_call_kind(&mut key, TailCallKind::NoTail)?;
     assert_eq!(call.tail_call_kind(), TailCallKind::NoTail);
     let mut cold = AttributeStorage::new();
     cold.add(
@@ -1004,9 +1077,9 @@ fn call_setters_replace_what_they_name_and_nothing_else() -> Result<(), IrError>
         Attribute::<DynBrand>::enum_attr(AttrKind::Cold).expect("cold is an enum attribute"),
     );
     call.set_attributes(
-        m,
+        &mut key,
         CallAttributeData::new(AttributeStorage::new(), Box::new([]), cold),
-    );
+    )?;
     assert!(call.has_fn_attr(AttrKind::Cold));
 
     let text = format!("{m}");
@@ -1044,7 +1117,7 @@ fn call_setters_replace_what_they_name_and_nothing_else() -> Result<(), IrError>
 #[test]
 fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     fn with_bundle<'ctx, C, B>(
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut LayoutToken<'ctx, B>,
         site: C,
         bundle: OperandBundleDef<'ctx, B>,
     ) -> IrResult<DetachedCallSite<'ctx, C, B>>
@@ -1052,9 +1125,9 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
         C: CallBase<'ctx, B>,
         B: ModuleBrand + 'ctx,
     {
-        site.with_operand_bundles(module, [bundle])
+        site.with_operand_bundles(layout, [bundle])
     }
-    fn make_cold<'ctx, C, B>(module: &'ctx Module<B, Unverified>, site: C)
+    fn make_cold<'ctx, C, B>(layout: &mut LayoutToken<'ctx, B>, site: C) -> IrResult<()>
     where
         C: CallBase<'ctx, B>,
         B: ModuleBrand + 'ctx,
@@ -1065,9 +1138,9 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
             Attribute::<DynBrand>::enum_attr(AttrKind::Cold).expect("cold is an enum attribute"),
         );
         site.set_attributes(
-            module,
+            layout,
             CallAttributeData::new(AttributeStorage::new(), Box::new([]), cold),
-        );
+        )
     }
 
     let mut module = module_new!("c")?;
@@ -1077,13 +1150,17 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     let fn_ty = m
         .function_type(i32_ty.as_type(), [i32_ty.as_type()])
         .expect("valid function type");
-    let h = m.add_function_dyn("h", fn_ty, Linkage::External)?;
+    let h = key
+        .globals()
+        .add_function_dyn("h", fn_ty, Linkage::External)?;
     let deopt = |k: i32| OperandBundleDef::new(OperandBundleTag::Deopt, [i32_ty.const_int(k)]);
     let dbg = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
 
     // define i32 @caller(i32 %x): a call, then an invoke and a callbr in
     // blocks of their own.
-    let caller = m.add_function_dyn("caller", fn_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", fn_ty, Linkage::External)?;
     let x = m.resolve(caller)?.param(0)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let invoking = m
@@ -1136,9 +1213,9 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     assert!(!call.has_fn_attr(AttrKind::Cold));
     assert!(!invoke.has_fn_attr(AttrKind::Cold));
     assert!(!call_br.has_fn_attr(AttrKind::Cold));
-    make_cold(m, call);
-    make_cold(m, invoke);
-    make_cold(m, call_br);
+    make_cold(&mut key, call)?;
+    make_cold(&mut key, invoke)?;
+    make_cold(&mut key, call_br)?;
 
     fn only_bundle<'ctx, B: ModuleBrand + 'ctx>(
         bundles: Vec<OperandBundleUse<'ctx, B>>,
@@ -1147,7 +1224,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
         bundles[0].inputs().collect()
     }
 
-    let (call_copy_instruction, call_copy) = with_bundle(m, call, deopt(2))?;
+    let (call_copy_instruction, call_copy) = with_bundle(&mut key, call, deopt(2))?;
     assert_eq!(call_copy.callee(), call.callee());
     assert_eq!(call_copy.args().collect::<Vec<_>>(), vec![x.as_erased()]);
     assert_eq!(
@@ -1163,7 +1240,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     );
     assert!(call_copy.has_fn_attr(AttrKind::Cold));
 
-    let (invoke_copy_instruction, invoke_copy) = with_bundle(m, invoke, deopt(3))?;
+    let (invoke_copy_instruction, invoke_copy) = with_bundle(&mut key, invoke, deopt(3))?;
     assert_eq!(
         invoke_copy.normal_destination(),
         invoke.normal_destination()
@@ -1186,7 +1263,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     );
     assert!(invoke_copy.has_fn_attr(AttrKind::Cold));
 
-    let (call_br_copy_instruction, call_br_copy) = with_bundle(m, call_br, deopt(4))?;
+    let (call_br_copy_instruction, call_br_copy) = with_bundle(&mut key, call_br, deopt(4))?;
     assert_eq!(
         call_br_copy.default_destination(),
         call_br.default_destination()
@@ -1257,8 +1334,12 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let h = m.add_function_dyn("h", fn_ty, Linkage::External)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let h = key
+        .globals()
+        .add_function_dyn("h", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let callee = m.resolve(h)?.as_erased();
     let (with_params, _) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
         m.resolve(f)?,
@@ -1272,7 +1353,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
         (
             "normal",
             InvokeInst::<Dyn, _>::create_detached(
-                m,
+                &mut key,
                 fn_ty,
                 callee,
                 &with_params,
@@ -1285,7 +1366,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
         (
             "unwind",
             InvokeInst::<Dyn, _>::create_detached(
-                m,
+                &mut key,
                 fn_ty,
                 callee,
                 &plain,
@@ -1310,7 +1391,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
     assert_eq!(callee.num_uses(), uses, "a refusal creates nothing");
 
     let (created, _) = InvokeInst::<Dyn, _>::create_detached(
-        m,
+        &mut key,
         fn_ty,
         callee,
         &plain,
@@ -1334,17 +1415,19 @@ fn an_orphan_block_belongs_to_no_function() -> Result<(), IrError> {
     let mut m_owner = module_new!("c")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
-    let orphan = BasicBlock::create_orphan(m, "orphan");
+    let orphan = BasicBlock::create_orphan(&mut m_layout, "orphan")?;
     assert!(orphan.parent_function().is_none());
     assert_eq!(orphan.name().as_deref(), Some("orphan"));
-    let unnamed = BasicBlock::create_orphan(m, "");
+    let unnamed = BasicBlock::create_orphan(&mut m_layout, "")?;
     assert_eq!(unnamed.name(), None);
 
     let fn_ty = m.function_type(
         m.void_type().as_type(),
         Vec::<llvmkit_ir::Type<'_, _>>::new(),
     )?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
     assert_eq!(entry.parent_function(), Some(m.resolve(f)?.as_dyn()));
     Ok(())

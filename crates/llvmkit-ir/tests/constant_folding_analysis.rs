@@ -816,7 +816,9 @@ fn public_analysis_constant_folding_api_surface_is_usable() -> Result<(), IrErro
     assert_eq!(signed_flags, PreservedCastFlags::none());
 
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("api_fold_inst", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("api_fold_inst", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let add = b.int_add::<i32, _, _, _>(c2_i, c5_i, "sum")?;
@@ -867,7 +869,9 @@ fn freeze_folds_only_non_undef_non_poison_constants() -> Result<(), IrError> {
     let dl = DataLayout::default();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("freeze_fold", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("freeze_fold", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
@@ -916,7 +920,9 @@ fn freeze_folds_a_vector_constant_but_no_other_aggregate() -> Result<(), IrError
         .globals()
         .add_global_constant("g", i32_ty.const_int(0_i32))?;
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
-    let f = m.add_function_dyn("freeze_aggregates", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("freeze_aggregates", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let one = i32_ty.const_int(1_i32).as_constant();
     let two = i32_ty.const_int(2_i32).as_constant();
@@ -998,7 +1004,9 @@ fn freeze_reads_a_compact_constant_as_the_expression_it_prints_as() -> Result<()
         .globals()
         .add_global_constant("b", i32_ty.const_int(0_i32))?;
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
-    let f = m.add_function_dyn("freeze_compact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("freeze_compact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let query = ValueTrackingQuery::new(&dl);
 
@@ -1150,15 +1158,16 @@ fn function_denormal_f32_attribute_overrides_generic_mode() -> Result<(), IrErro
     let dl = DataLayout::default();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type_no_parameters(f32_ty)?;
-    let f = m.add_function_dyn("denormal_attr", fn_ty, Linkage::External)?;
-    m.resolve(f)?
-        .set_string_attribute(m, AttrIndex::Function, "denormal-fp-math", "ieee,ieee");
-    m.resolve(f)?.set_string_attribute(
-        m,
+    let f = key
+        .globals()
+        .add_function_dyn("denormal_attr", fn_ty, Linkage::External)?;
+    let mut edit = key.globals().edit_function(f)?;
+    edit.set_string_attribute(AttrIndex::Function, "denormal-fp-math", "ieee,ieee")?;
+    edit.set_string_attribute(
         AttrIndex::Function,
         "denormal-fp-math-f32",
         "positive-zero,positive-zero",
-    );
+    )?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let denormal = ApFloat::from_bits(ApFloatSemantics::IeeeSingle, &ApInt::from_words(32, &[1]))?;
@@ -1196,8 +1205,9 @@ fn function_denormal_attribute_group_overrides_generic_mode() -> Result<(), IrEr
         AttrIndex::Function,
         Attribute::<DynBrand>::string("denormal-fp-math-f32", "positive-zero,positive-zero"),
     );
-    m.set_attribute_group(0, group);
-    let f = m
+    key.set_attribute_group(0, group)?;
+    let f = key
+        .globals()
         .function_builder::<f32, _>("denormal_attr", fn_ty)
         .linkage(Linkage::External)
         .function_attr_group(0)
@@ -1290,7 +1300,9 @@ fn deny_declines_fp_binop_with_nsz_flag() -> Result<(), IrError> {
     let dl = DataLayout::default();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type_no_parameters(f32_ty)?;
-    let f = m.add_function_dyn("nsz_fadd", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("nsz_fadd", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let one = f32_ty.const_float(1.0);

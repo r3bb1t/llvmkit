@@ -555,15 +555,11 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
         impl<'ctx, #brand_param: #ir::ModuleBrand + 'ctx, #capability_param: #ir::Capability>
             #ir::IntoCallArg<'ctx, #ident, #brand_param> for #value_ident<'ctx, #brand_param, #capability_param>
         {
+            type Operand = #ir::SchemaValue<'ctx, #ident, #brand_param, #capability_param>;
+
             #[inline]
-            fn into_call_arg(
-                self,
-                module: #ir::ModuleRef<'ctx, #brand_param>,
-            ) -> #ir::IrResult<#ir::Value<'ctx, #brand_param>> {
-                #ir::IntoErasedValue::into_erased_value(
-                    self.#schema_value_field.as_struct_value(),
-                    module,
-                )
+            fn into_call_operand(self) -> Self::Operand {
+                self.#schema_value_field
             }
         }
 

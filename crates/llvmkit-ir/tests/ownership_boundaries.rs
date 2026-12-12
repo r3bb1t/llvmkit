@@ -14,8 +14,12 @@ fn cross_function_instruction() -> IrResult<()> {
         ir.void_type(),
         std::iter::empty::<llvmkit_ir::Type<'_, _>>(),
     )?;
-    let first = ir.add_function_dyn("foo1", signature, Linkage::External)?;
-    let second = ir.add_function_dyn("foo2", signature, Linkage::External)?;
+    let first = layout
+        .globals()
+        .add_function_dyn("foo1", signature, Linkage::External)?;
+    let second = layout
+        .globals()
+        .add_function_dyn("foo2", signature, Linkage::External)?;
     let entry = ir
         .resolve(first)?
         .append_basic_block(&mut layout, "entry")?;
@@ -46,8 +50,12 @@ fn cross_function_argument() -> IrResult<()> {
     let ir = layout.module();
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, [integer.as_type()])?;
-    let first = ir.add_function_dyn("foo1", signature, Linkage::External)?;
-    let second = ir.add_function_dyn("foo2", signature, Linkage::External)?;
+    let first = layout
+        .globals()
+        .add_function_dyn("foo1", signature, Linkage::External)?;
+    let second = layout
+        .globals()
+        .add_function_dyn("foo2", signature, Linkage::External)?;
     let input = ir.resolve(first)?.param(0)?.as_erased();
     // An expression must not disguise a function-local definition as
     // a universally available constant. LLVM ConstantExpr::get requires
@@ -93,7 +101,9 @@ fn placeholder_has_no_protected_availability() -> IrResult<()> {
     let ir = layout.module();
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, std::iter::empty::<llvmkit_ir::Type<'_, _>>())?;
-    let function = ir.add_function_dyn("f", signature, Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
     let entry = ir
         .resolve(function)?
         .append_basic_block(&mut layout, "entry")?;
@@ -126,7 +136,9 @@ fn unresolved_nested_instruction_constant() -> IrResult<()> {
         pair.as_type(),
         std::iter::empty::<llvmkit_ir::Type<'_, _>>(),
     )?;
-    let function = ir.add_function_dyn("f", signature, Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
     let entry = ir
         .resolve(function)?
         .append_basic_block(&mut layout, "entry")?;
@@ -153,7 +165,9 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
     let mut module = Module::dynamic("debug");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
     let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
@@ -193,7 +207,9 @@ fn erased_and_detached_identities() -> IrResult<()> {
     let mut module = Module::dynamic("identity");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(f)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut key, "entry")?;
@@ -268,8 +284,12 @@ fn foreign_argument_on_phi_edge() -> IrResult<()> {
     let ir = key.module();
     let ty = ir.i32_type();
     let signature = ir.function_type(ty, [ty.as_type()])?;
-    let first = ir.add_function_dyn("first", signature, Linkage::External)?;
-    let second = ir.add_function_dyn("second", signature, Linkage::External)?;
+    let first = key
+        .globals()
+        .add_function_dyn("first", signature, Linkage::External)?;
+    let second = key
+        .globals()
+        .add_function_dyn("second", signature, Linkage::External)?;
     let input = IntValue::<i32, _>::try_from(ir.resolve(first)?.param(0)?.as_erased())?;
     let entry = ir.resolve(second)?.append_basic_block(&mut key, "entry")?;
     let (join, params) = IrBuilder::new_for::<llvmkit_ir::Dyn>(&mut key).append_block_with_params(
@@ -301,7 +321,9 @@ fn erase_requires_retargeting_uses() -> IrResult<()> {
     let mut module = Module::dynamic("live");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(f)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut key, "entry")?;
@@ -352,8 +374,12 @@ fn debug_argument_membership_is_per_function() -> IrResult<()> {
     let mut module = Module::dynamic("debug-membership");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
-    let g = ir.add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
     let (local,) = ir.resolve(f)?.params();
     let args = ir.metadata_node(MetadataKind::ArgList {
         arguments: vec![local.as_erased().id()],
@@ -399,7 +425,9 @@ fn check_metadata_cycle(padding: usize) -> IrResult<()> {
     let mut module = Module::dynamic("debug-cycle");
     let mut key = module.layout_token();
     let ir = key.module();
-    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = ir
         .resolve(function)?
         .append_basic_block(&mut key, "entry")?;
@@ -441,7 +469,9 @@ fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
     let mut other = Module::dynamic("other");
     let mut foreign = other.layout_token();
     let source = foreign.module();
-    let f = source.add_typed_function::<i32, (), _>("other", Linkage::External)?;
+    let f = foreign
+        .globals()
+        .add_typed_function::<i32, (), _>("other", Linkage::External)?;
     let (remote, _) = IrBuilder::new_for::<i32>(&mut foreign)
         .append_block_typed::<(i32,), _, _>(source.resolve(f.as_function())?, "remote")?;
     for i in 1..=32 {
@@ -453,7 +483,9 @@ fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
     let mut module = Module::dynamic("local");
     let mut key = module.layout_token();
     let ir = key.module();
-    let g = ir.add_typed_function::<i32, (), _>("local", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<i32, (), _>("local", Linkage::External)?;
     let view = ir.resolve(g.as_function())?;
     let entry = view.append_basic_block(&mut key, "entry")?;
     let other_entry = view.append_basic_block(&mut key, "other_entry")?;
@@ -480,7 +512,9 @@ fn erased_edge_argument_is_rejected_before_seeding_either_arm() -> IrResult<()> 
     let mut module = Module::dynamic("retained");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(f)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut key, "entry")?;
@@ -512,7 +546,9 @@ fn retained_open_blocks_cannot_reopen_after_termination_by_id() -> IrResult<()> 
     let mut module = llvmkit_ir::module_new!("retained")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let handle = ir.resolve(function)?;
     let entry = handle.append_basic_block(&mut layout, "entry")?;
     let other = handle.append_basic_block(&mut layout, "other")?;
@@ -545,8 +581,12 @@ fn erased_return_categories_preserve_exact_signature() -> IrResult<()> {
     let ir = layout.module();
     let integer = ir.function_type(ir.i32_type(), [ir.i64_type().as_type()])?;
     let float = ir.function_type(ir.f32_type(), [ir.f64_type().as_type()])?;
-    let one = ir.add_function_dyn("integer", integer, Linkage::External)?;
-    let two = ir.add_function_dyn("float", float, Linkage::External)?;
+    let one = layout
+        .globals()
+        .add_function_dyn("integer", integer, Linkage::External)?;
+    let two = layout
+        .globals()
+        .add_function_dyn("float", float, Linkage::External)?;
     let one = ir.resolve(one)?.with_return_marker::<IntDyn>()?;
     let two = ir.resolve(two)?.with_return_marker::<FloatDyn>()?;
     let integer = IntValue::<IntDyn, _>::try_from(one.param(0)?.as_erased())?;

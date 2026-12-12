@@ -25,7 +25,8 @@ fn main() {
     let mut key = module.layout_token();
     let m = key.module();
     let f32_ty = m.f32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type(f32_ty, [f32_ty.as_type()])
@@ -44,6 +45,7 @@ fn main() {
         .expect("position")
         .ret(x.as_erased())
         .expect("ret");
+    let mut other = Module::dynamic("other");
     let m = module.verify().expect("verifies");
     for instruction in m
         .resolve(f)
@@ -61,7 +63,8 @@ fn main() {
         let parent = argument.parent_function();
         for inner in parent.entry_block().expect("a definition").instructions() {
             if let Some(InstructionKind::Phi(PhiKind::Fp(phi))) = inner.kind() {
-                phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+                phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
+                    .expect("set");
             }
         }
     }

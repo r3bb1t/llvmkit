@@ -88,7 +88,7 @@ define i64 @test6() {
 }
 "#,
     );
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     assert_eq!(
         with_layout(&mut module, &layout, "test6", "r").as_deref(),
         Some("i64 4607182418800017408")
@@ -118,7 +118,7 @@ define void @f() {
 }
 "#,
     );
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     let mut fold = |name| with_layout(&mut module, &layout, "f", name);
     assert_eq!(fold("plain").as_deref(), Some("i32 7"));
     assert_eq!(fold("volatile"), None);
@@ -183,7 +183,7 @@ define i1 @global_sgt_null() {
 }
 "#,
     );
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     for (function, expected) in [
         ("ule_null_constexpr", Some("i1 true")),
         ("ugt_null_constexpr", Some("i1 false")),
@@ -246,7 +246,7 @@ define void @addrspacecast_to_gep() {
 }
 "#,
     );
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     assert_eq!(
         with_layout(&mut module, &layout, "addrspacecast_to_gep", "p").as_deref(),
         Some("ptr addrspace(1) addrspacecast (ptr @G to ptr addrspace(1))")
@@ -282,7 +282,7 @@ define void @f() {
 }
 "#,
     );
-    let layout = module.data_layout().clone();
+    let layout = module.data_layout();
     for name in ["variable", "alias", "ifunc"] {
         let expected = format!("ptr @{name}");
         assert_eq!(

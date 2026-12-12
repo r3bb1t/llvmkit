@@ -31,7 +31,8 @@ fn typed_arr_extract_returns_typed_element() {
     let fn_ty = m
         .function_type(i32_ty.as_type(), [arr_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m
@@ -83,7 +84,8 @@ fn typed_arr_insert_round_trips() {
     let fn_ty = m
         .function_type(void_ty.as_type(), [arr_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m
@@ -146,7 +148,8 @@ fn typed_array_type_allocas() {
     let fn_ty = m
         .function_type_no_parameters(void_ty.as_type())
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m

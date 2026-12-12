@@ -14,7 +14,10 @@ fn main() {
     let fn_ty = m
         .function_type(void_ty, [ptr_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)
+        .unwrap();
     let entry = m
         .resolve(f)
         .expect("live ID")

@@ -23,7 +23,8 @@ fn body<'m>(layout: &mut LayoutToken<'m, DynBrand>, name: &str) -> IrResult<Body
     let ir = layout.module();
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, [integer.as_type()])?;
-    let function = ir
+    let function = layout
+        .globals()
         .function_builder::<Dyn, _>(name, signature)
         .attribute(
             AttrIndex::Function,
@@ -38,7 +39,7 @@ fn body<'m>(layout: &mut LayoutToken<'m, DynBrand>, name: &str) -> IrResult<Body
     let no = function.append_basic_block(layout, "no")?;
     let entry = start.id();
     let exit = yes.id();
-    let builder = IrBuilder::at_end(layout, start)?;
+    let mut builder = IrBuilder::at_end(layout, start)?;
     let cmp = builder.int_cmp(IntPredicate::Eq, input, 0i32, "cmp")?;
     let assume = builder.intrinsic_call_by_id(
         IntrinsicId::lookup("llvm.assume").unwrap(),
@@ -223,12 +224,15 @@ fn erased_assumptions_and_branches_are_not_reissued() -> IrResult<()> {
     let ir = layout.module();
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, [integer.as_type()])?;
-    let function =
-        ir.resolve(ir.add_function_dyn("f", signature, llvmkit_ir::Linkage::External)?)?;
+    let function = ir.resolve(layout.globals().add_function_dyn(
+        "f",
+        signature,
+        llvmkit_ir::Linkage::External,
+    )?)?;
     let arg = function.param(0)?.as_erased();
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let exit = function.append_basic_block(&mut layout, "exit")?;
-    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let cmp = builder.int_cmp(
         IntPredicate::Ne,
         IntValue::<i32, _>::try_from(arg)?,
@@ -276,8 +280,11 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
     let ir = layout.module();
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, [integer.as_type()])?;
-    let function =
-        ir.resolve(ir.add_function_dyn("f", signature, llvmkit_ir::Linkage::External)?)?;
+    let function = ir.resolve(layout.globals().add_function_dyn(
+        "f",
+        signature,
+        llvmkit_ir::Linkage::External,
+    )?)?;
     let arg = function.param(0)?.as_erased();
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let (join, params) = IrBuilder::new_for::<Dyn>(&mut layout).append_block_with_params(

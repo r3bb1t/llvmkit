@@ -1153,6 +1153,7 @@ where
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         super::instruction::rewrite_matching_operand_cells(
+            &edit,
             instruction,
             from,
             to,
@@ -1242,7 +1243,7 @@ where
             .begin_publication(Some(&self.writer_revision))?;
         for (value, _) in values() {
             // Mirrors PHINode::setIncomingValue and Use::set.
-            value.set(replacement_slot);
+            value.set(&edit, replacement_slot);
             context.remove_use(old, ValueUse::Instruction(result));
             context.add_use(replacement_slot, ValueUse::Instruction(result));
         }
@@ -1890,8 +1891,8 @@ where
         let edit;
         match (&instruction.kind, occurrence) {
             (InstructionKindData::Br(branch), occurrence) => {
-                let mut kind = branch.kind.borrow_mut();
-                let destination = match (&mut *kind, occurrence) {
+                let mut kind = branch.kind.borrow().clone();
+                let destination = match (&mut kind, occurrence) {
                     (BranchKind::Unconditional(destination), SplitSuccessor::Unconditional)
                     | (
                         BranchKind::Conditional {
@@ -1913,6 +1914,7 @@ where
                 (forwarding, edit) =
                     self.forwarding_block(source, terminator_slot, target, name)?;
                 *destination = forwarding.slot_trusting_same_module();
+                *branch.kind.write(&edit) = kind;
             }
             (InstructionKindData::Switch(switch), SplitSuccessor::SwitchDefault) => {
                 target = switch.default_bb.get();
@@ -1920,18 +1922,19 @@ where
                     self.forwarding_block(source, terminator_slot, target, name)?;
                 switch
                     .default_bb
-                    .set(forwarding.slot_trusting_same_module());
+                    .set(&edit, forwarding.slot_trusting_same_module());
             }
             (InstructionKindData::Switch(switch), SplitSuccessor::SwitchCase(case)) => {
-                let mut cases = switch.cases.borrow_mut();
-                let (_, destination) = cases
-                    .iter_mut()
-                    .find(|(value, _)| value.get() == case)
+                let cases = switch.cases.borrow();
+                let index = cases
+                    .iter()
+                    .position(|(value, _)| value.get() == case)
                     .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
-                target = *destination;
+                target = cases[index].1;
+                drop(cases);
                 (forwarding, edit) =
                     self.forwarding_block(source, terminator_slot, target, name)?;
-                *destination = forwarding.slot_trusting_same_module();
+                switch.cases.write(&edit)[index].1 = forwarding.slot_trusting_same_module();
             }
             (InstructionKindData::Invoke(invoke), SplitSuccessor::InvokeNormal) => {
                 target = invoke.normal_dest.get();
@@ -1939,7 +1942,7 @@ where
                     self.forwarding_block(source, terminator_slot, target, name)?;
                 invoke
                     .normal_dest
-                    .set(forwarding.slot_trusting_same_module());
+                    .set(&edit, forwarding.slot_trusting_same_module());
             }
             (
                 InstructionKindData::CallBr(call),
@@ -1975,7 +1978,7 @@ where
                 }
                 (forwarding, edit) =
                     self.forwarding_block(source, terminator_slot, target, name)?;
-                destination.set(forwarding.slot_trusting_same_module());
+                destination.set(&edit, forwarding.slot_trusting_same_module());
             }
             _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
         }
@@ -1995,7 +1998,7 @@ where
             };
             if let Some((_, predecessor)) = phi
                 .incoming
-                .borrow_mut()
+                .write(&edit)
                 .iter_mut()
                 .find(|(_, predecessor)| *predecessor == source)
             {
@@ -2057,7 +2060,9 @@ where
             module.void_type().as_type().slot_trusting_same_module(),
             Some(block.slot_trusting_same_module()),
             InstructionKindData::Br(BranchInstData {
-                kind: core::cell::RefCell::new(BranchKind::Unconditional(target)),
+                kind: crate::publication_cell::PublicationStorage::new(BranchKind::Unconditional(
+                    target,
+                )),
             }),
             None,
         );
@@ -2129,14 +2134,16 @@ where
                     }
                 }
                 BranchKind::Conditional {
-                    cond: core::cell::Cell::new(value.slot_trusting_same_module()),
+                    cond: crate::publication_cell::PublicationCell::new(
+                        value.slot_trusting_same_module(),
+                    ),
                     then_bb: resolve(then_target)?,
                     else_bb: resolve(else_target)?,
                 }
             }
         };
         let kind = InstructionKindData::Br(BranchInstData {
-            kind: core::cell::RefCell::new(branch),
+            kind: crate::publication_cell::PublicationStorage::new(branch),
         });
         let mut old_successors = crate::cfg::successor_ids(&block);
         let mut new_successors = crate::cfg::kind_successor_ids(&kind);
@@ -2514,7 +2521,7 @@ where
                 // Retain the first `keep` incomings from `pred_id` (one per
                 // surviving parallel edge); drop the rest.
                 let mut kept = 0_usize;
-                let mut incoming = p.incoming.borrow_mut();
+                let mut incoming = p.incoming.write(edit);
                 incoming.retain(|(value, pred)| {
                     if *pred == pred_id {
                         if kept < keep {
@@ -2619,7 +2626,7 @@ where
                 // operand of the switch).
                 let mut dropped_case_values: Vec<ValueSlot> = Vec::new();
                 edit = begin()?;
-                switch.cases.borrow_mut().retain(|(case_val, dest)| {
+                switch.cases.write(&edit).retain(|(case_val, dest)| {
                     if *dest == id {
                         dropped_case_values.push(case_val.get());
                         false
@@ -2659,7 +2666,7 @@ where
                     }
                 };
                 edit = begin()?;
-                *branch.kind.borrow_mut() = BranchKind::Unconditional(surviving);
+                *branch.kind.write(&edit) = BranchKind::Unconditional(surviving);
                 ctx.remove_use(cond_id, ValueUse::Instruction(term_id));
                 removed
             }
@@ -2822,6 +2829,27 @@ where
         let ValueKindData::Instruction(instruction) = &ctx.value_data(term_id).kind else {
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
         };
+        // A switch edit redirects every matching case. Count its actual
+        // multiplicity before the publication, while the old targets exist.
+        let redirected = match (&instruction.kind, slot) {
+            (InstructionKindData::Switch(switch), EditSlot::SwitchCase(old)) => {
+                let count = switch
+                    .cases
+                    .borrow()
+                    .iter()
+                    .filter(|(_, target)| *target == old)
+                    .count();
+                if count == 0 {
+                    return Err(CfgEditError::MissingSuccessorOccurrence.into());
+                }
+                count
+            }
+            _ => 1,
+        };
+        for phi in &param_phis {
+            crate::instr_types::HungOffOperands::Phi
+                .require_room(phi.payload.incoming.borrow().len(), redirected)?;
+        }
         let begin = || {
             self.patch
                 .module_mut()
@@ -2832,7 +2860,7 @@ where
         let old_id = match (&instruction.kind, slot) {
             (InstructionKindData::Switch(switch), EditSlot::SwitchCase(old)) => {
                 edit = begin()?;
-                for (_, target) in switch.cases.borrow_mut().iter_mut() {
+                for (_, target) in switch.cases.write(&edit).iter_mut() {
                     if *target == old {
                         *target = new_id;
                     }
@@ -2840,15 +2868,17 @@ where
                 old
             }
             (InstructionKindData::Br(branch), slot) => {
-                let mut kind = branch.kind.borrow_mut();
-                let destination = match (&mut *kind, slot) {
+                let mut kind = branch.kind.borrow().clone();
+                let destination = match (&mut kind, slot) {
                     (BranchKind::Unconditional(target), EditSlot::BrUncond) => target,
                     (BranchKind::Conditional { then_bb, .. }, EditSlot::BrThen) => then_bb,
                     (BranchKind::Conditional { else_bb, .. }, EditSlot::BrElse) => else_bb,
                     _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
                 edit = begin()?;
-                core::mem::replace(destination, new_id)
+                let old = core::mem::replace(destination, new_id);
+                *branch.kind.write(&edit) = kind;
+                old
             }
             (kind, slot) => {
                 let destination = match (kind, slot) {
@@ -2875,16 +2905,15 @@ where
                     _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
                 edit = begin()?;
-                destination.replace(new_id)
+                destination.replace(&edit, new_id)
             }
         };
 
-        // Count surviving and redirected parallel edges independently.
+        // Count the surviving parallel edges in the new CFG.
         let old_block =
             BasicBlock::<Dyn, Terminated, B>::from_parts(old_id, from_block.module, from.ty);
         let successors = crate::cfg::successor_ids(&from_block);
         let surviving = successors.iter().filter(|succ| **succ == old_id).count();
-        let redirected = successors.iter().filter(|succ| **succ == new_id).count();
         crate::cfg::sync_block_uses(&edit, term_id, old_id);
         crate::cfg::sync_block_uses(&edit, term_id, new_id);
         // Publish the new uses first. If removing an old incoming empties
@@ -3316,6 +3345,7 @@ where
 
         // (2) Completeness / type / differing-duplicate: the authoritative
         // per-phi coherence algorithm, mapped to an `IrError` on failure.
+        crate::instr_types::HungOffOperands::Phi.require_room(0, incomings.len())?;
         let incoming_ids: Vec<(ValueSlot, ValueSlot)> = incomings
             .iter()
             .map(|(value, pred)| {
@@ -4212,7 +4242,7 @@ where
 }
 
 /// Exclusive authority for a global declaration or an editor on a live
-/// variable, alias or ifunc. Obtain it from [`LayoutToken::globals`] while
+/// variable, alias, ifunc or function. Obtain it from [`LayoutToken::globals`] while
 /// constructing a module or [`ModuleEditor::globals`] in a module rewrite.
 ///
 /// The authority keeps the exclusive loan until the builder or editor is
@@ -4328,16 +4358,8 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
         self.token.as_view()
     }
 
-    /// Mutation-capable module token, exposing the module's existing
-    /// [`Module::add_function_dyn`] directly. For globals use [`Self::globals`].
-    ///
-    /// This is the [`RewriteModule`] rung's deliberate module-**declaration**
-    /// surface, and the only rung that has one. Handing out the full token here
-    /// costs nothing in honesty: this rung's `done()` floor is already `none()`
-    /// (nothing preserved), so a declaration cannot invalidate an analysis the
-    /// report still claims. The function rungs' `module_mut` is `pub(crate)`
-    /// precisely because their floors *do* claim something; they see the module
-    /// through [`FnPatch::module`] instead.
+    /// Borrow the unverified module for existing type and metadata operations.
+    /// Use [`Self::globals`] to declare or edit functions and other global values.
     #[inline]
     pub fn module_mut(&self) -> &'m Module<B, Unverified> {
         self.token
@@ -4507,7 +4529,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(1_u32))?;
@@ -4546,7 +4570,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -4612,7 +4638,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
@@ -4658,7 +4686,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         // A second, deliberately-open block so an end-of-block insert point
         // restores successfully (the terminated-block guard rejects only an
@@ -4705,7 +4735,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         IrBuilder::new_for::<Dyn>(&mut key)
@@ -4751,7 +4783,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -4779,7 +4813,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -4813,7 +4849,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -4856,7 +4894,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let dead =
@@ -4896,7 +4936,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
@@ -4932,7 +4974,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
         // Ids captured up front — the block handles are consumed by the
@@ -4998,7 +5042,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
         let next_label = next.id();
@@ -5056,7 +5102,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(1_u32))?;
@@ -5099,7 +5147,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
@@ -5142,7 +5192,9 @@ mod tests {
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
 
         // Definition `f1` with a dead `add` we can erase.
-        let f1 = m.add_function_dyn("f1", fn_ty, Linkage::External)?;
+        let f1 = key
+            .globals()
+            .add_function_dyn("f1", fn_ty, Linkage::External)?;
         let e1 = m.resolve(f1)?.append_basic_block(&mut key, "entry")?;
         let b1 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(e1)?;
         let x1: IntValue<'_, i32, _> = m.resolve(f1)?.param(0)?.try_into()?;
@@ -5150,7 +5202,9 @@ mod tests {
         b1.ret(x1)?;
 
         // Definition `f2`, likewise.
-        let f2 = m.add_function_dyn("f2", fn_ty, Linkage::External)?;
+        let f2 = key
+            .globals()
+            .add_function_dyn("f2", fn_ty, Linkage::External)?;
         let e2 = m.resolve(f2)?.append_basic_block(&mut key, "entry")?;
         let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(e2)?;
         let x2: IntValue<'_, i32, _> = m.resolve(f2)?.param(0)?.try_into()?;
@@ -5158,7 +5212,9 @@ mod tests {
         b2.ret(x2)?;
 
         // A declaration (no body) — must be skipped.
-        let decl = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
+        let decl = key
+            .globals()
+            .add_function_dyn("ext", fn_ty, Linkage::External)?;
 
         let fv1 = FunctionView::from(m.resolve(f1)?);
         let fv2 = FunctionView::from(m.resolve(f2)?);
@@ -5229,7 +5285,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -5273,7 +5331,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -5339,7 +5399,8 @@ mod tests {
         let fn_ty = m
             .function_type(i32_ty, [i32_ty.as_type()])
             .expect("valid function type");
-        let f = m
+        let f = key
+            .globals()
             .add_function_dyn("f", fn_ty, Linkage::External)
             .expect("function");
         let entry = m
@@ -5373,14 +5434,22 @@ mod tests {
     /// `IntoIterator` sugar added for idiomatic optimizer loops.
     #[test]
     fn module_view_into_iter_yields_functions_in_order() -> Result<(), IrError> {
-        let m = crate::module_new!("mv-into-iter")?;
+        let mut m_owner = crate::module_new!("mv-into-iter")?;
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        m.add_function_dyn("first", fn_ty, Linkage::External)?;
-        m.add_function_dyn("second", fn_ty, Linkage::External)?;
-        m.add_function_dyn("third", fn_ty, Linkage::External)?;
+        m_layout
+            .globals()
+            .add_function_dyn("first", fn_ty, Linkage::External)?;
+        m_layout
+            .globals()
+            .add_function_dyn("second", fn_ty, Linkage::External)?;
+        m_layout
+            .globals()
+            .add_function_dyn("third", fn_ty, Linkage::External)?;
 
-        let module = ModuleView::from(&m);
+        let module = ModuleView::from(m);
         let named: Vec<String> = module
             .functions()
             .map(|f| f.name().unwrap_or_default())
@@ -5404,7 +5473,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -5438,7 +5509,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;

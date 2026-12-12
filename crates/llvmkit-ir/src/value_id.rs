@@ -77,7 +77,7 @@ use crate::intrinsic_inst::IntrinsicInst;
 use crate::marker::{Dyn, ReturnMarker};
 use crate::metadata::StoredBrand;
 use crate::module::{Invariant, ModuleBrand, ModuleId, ModuleRef};
-use crate::r#type::{Type, TypeData, TypeSlot};
+use crate::r#type::{TypeData, TypeSlot};
 use crate::value::{
     FloatValue, IntValue, IntoErasedValue, IntoPointerValue, IsValue, PointerValue,
     SealedValueSlot, Value, ValueKindData, ValueSlot, into_erased_value_sealed,
@@ -1033,8 +1033,8 @@ impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for Typed
     ) -> IrResult<Self::View<C>> {
         let ty = call_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
-            Ret::matches_ir_type(Type::new(ty, module)),
-            "TypedCallInstId return schema does not match the arena result type at its slot",
+            signature_matches_marker::<Ret::Marker>(module.type_data(ty)),
+            "TypedCallInstId return marker does not match the arena result type at its slot",
         );
         Ok(TypedCallInst::from_call(CallInst::from_raw(
             self.slot, module, ty,
@@ -1383,7 +1383,9 @@ mod tests {
         let home = home_layout.module();
         let foreign = Module::dynamic("foreign");
         let fn_ty = home.function_type_no_parameters(home.void_type())?;
-        let f = home.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = home_layout
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = home
             .resolve(f)?
             .append_basic_block(&mut home_layout, "entry")?;

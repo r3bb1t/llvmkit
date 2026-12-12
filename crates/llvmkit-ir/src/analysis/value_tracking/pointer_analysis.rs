@@ -1652,7 +1652,7 @@ pub(crate) fn is_identified_function_local<'ctx, B: ModuleBrand + 'ctx, C: Capab
             let ValueKindData::Function(data) = &function.data().kind else {
                 return false;
             };
-            let attributes = data.attributes.borrow();
+            let attributes = data.attributes();
             let index = AttrIndex::Param(*slot);
             attributes.has_kind(index, AttrKind::NoAlias)
                 || attributes.has_kind(index, AttrKind::ByVal)

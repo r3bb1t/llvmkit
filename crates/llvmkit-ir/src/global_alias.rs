@@ -1,7 +1,7 @@
 //! Module-level global alias. Mirrors `llvm/include/llvm/IR/GlobalAlias.h`.
 
+use super::publication_cell::{PublicationCell, PublicationStorage};
 use crate::Branded;
-use core::cell::{Cell, RefCell};
 
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
@@ -29,8 +29,8 @@ use super::value_id::{GlobalAliasId, ViewIn};
 pub(super) struct GlobalAliasData {
     pub(super) value_type: TypeSlot,
     pub(super) address_space: AddressSpace,
-    aliasee: Cell<ValueSlot>,
-    properties: RefCell<GlobalProperties>,
+    aliasee: PublicationCell<ValueSlot>,
+    properties: PublicationStorage<GlobalProperties>,
 }
 
 impl GlobalAliasData {
@@ -39,8 +39,8 @@ impl GlobalAliasData {
     }
 
     // Both the setter and RAUW must already be publishing a checked edit.
-    pub(super) fn set_aliasee(&self, _: &PendingSemanticEdit<'_>, value: ValueSlot) {
-        self.aliasee.set(value);
+    pub(super) fn set_aliasee(&self, edit: &PendingSemanticEdit<'_>, value: ValueSlot) {
+        self.aliasee.set(edit, value);
     }
 
     pub(super) fn properties(&self) -> core::cell::Ref<'_, GlobalProperties> {
@@ -73,7 +73,7 @@ impl<'ctx, B: ModuleBrand> GlobalEditor<'_, 'ctx, B, GlobalAlias<'ctx, B>> {
         }
         let old = target.data().aliasee();
         self.publish(|target, edit| {
-            edit.core().context().retarget_global_field_use(
+            edit.retarget_global_field_use(
                 target.id,
                 GlobalFieldKind::Aliasee,
                 Some(old),
@@ -509,8 +509,8 @@ impl<'edit, 'ctx, B: ModuleBrand> GlobalAliasBuilder<'edit, 'ctx, B> {
         let data = GlobalAliasData {
             value_type,
             address_space,
-            aliasee: Cell::new(aliasee),
-            properties: RefCell::new(GlobalProperties {
+            aliasee: PublicationCell::new(aliasee),
+            properties: PublicationStorage::new(GlobalProperties {
                 linkage,
                 dso_local: dso_local || is_implicit_dso_local(linkage, visibility),
                 visibility,

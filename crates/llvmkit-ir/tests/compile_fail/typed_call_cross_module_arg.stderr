@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `ConstantIntValue<'_, i32, Left>: IntoIntValue<'_, i32, Right>` is not satisfied
-  --> tests/compile_fail/typed_call_cross_module_arg.rs:52:35
+  --> tests/compile_fail/typed_call_cross_module_arg.rs:54:35
    |
-52 |     let _ = builder.call(callee, (left_value,), "bad");
+54 |     let _ = builder.call(callee, (left_value,), "bad");
    |                     ----          ^^^^^^^^^^ the trait `IntoIntValue<'_, i32, Right>` is not implemented for `ConstantIntValue<'_, i32, Left>`
    |                     |
    |                     required by a bound introduced by this call

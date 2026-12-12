@@ -14,7 +14,9 @@ fn exercise_tables<'ctx, B: UniqueBrand + 'ctx>(mut module: Module<B, Unverified
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty.as_type(), [i64_ty.as_type()])?;
-    let function = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let function = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(function)?.append_basic_block(&mut key, "entry")?;
     let parameter: IntValue<'_, i64, _> = m.resolve(function)?.param(0)?.try_into()?;
 
@@ -55,7 +57,8 @@ fn generic_function_display_preserves_brand() -> IrResult<()> {
     let mut module = module_new!("function-display-brand")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let function = m
+    let function = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(function)?.append_basic_block(&mut key, "entry")?;

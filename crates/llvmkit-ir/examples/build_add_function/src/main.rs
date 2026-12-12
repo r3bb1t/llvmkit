@@ -25,7 +25,9 @@ fn build() -> Result<(), IrError> {
     // borrow it `&mut`, and `key.module()` reads the module meanwhile.
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::at_end(&mut key, entry)?;

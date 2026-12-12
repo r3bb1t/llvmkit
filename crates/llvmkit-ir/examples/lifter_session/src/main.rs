@@ -250,6 +250,8 @@ impl<B: ModuleBrand> LifterSession<B> {
         let i32_ty = module.i32_type();
         let _ = i32_ty;
         let function = module
+            .layout_token()
+            .globals()
             .add_typed_function::<i32, (), _>("lifted", Linkage::External)?
             .as_function();
 

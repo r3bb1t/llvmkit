@@ -21,7 +21,9 @@ fn module_prints_simple_add_function() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("add", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("add", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -58,7 +60,9 @@ fn module_prints_blank_line_between_type_identities_and_first_function() -> Resu
     m.set_struct_body_dyn(point_ty, [i32_ty.as_type(), i32_ty.as_type()], false)?;
 
     let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(entry)?
@@ -96,7 +100,9 @@ fn dollar_names_print_quoted() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("foo$bar", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("foo$bar", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry$bb")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -119,7 +125,8 @@ fn function_local_names_share_argument_block_and_instruction_namespace() -> Resu
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m
+    let f = key
+        .globals()
         .function_builder::<i32, _>("f", fn_ty)
         .param_name(0, "entry")
         .build()?;
@@ -156,7 +163,9 @@ fn set_name_reinserts_and_frees_old_binding() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -193,7 +202,9 @@ fn module_prints_const_folded_arithmetic() -> Result<(), IrError> {
     // pre-folded ConstantInt operand for `ret`.
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("answer", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("answer", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -227,7 +238,9 @@ fn function_print_standalone_matches_module_section() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("identity", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("identity", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -247,10 +260,14 @@ fn function_print_standalone_matches_module_section() -> Result<(), IrError> {
 /// branch.
 #[test]
 fn declare_form_for_empty_function() -> Result<(), IrError> {
-    let m = module_new!("declare_only")?;
+    let mut m_owner = module_new!("declare_only")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let _ = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
+    let _ = m_layout
+        .globals()
+        .add_function_dyn("ext", fn_ty, Linkage::External)?;
     let text = format!("{m}");
     assert!(text.contains("declare void @ext()\n"), "got:\n{text}");
     Ok(())
@@ -284,7 +301,9 @@ fn unnamed_basic_block_uses_slot_label() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("anon", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("anon", fn_ty, Linkage::External)?;
     // No name on either block.
     let entry = m.resolve(f)?.append_basic_block(&mut key, "")?;
     let tail = m.resolve(f)?.append_basic_block(&mut key, "")?;
@@ -309,22 +328,26 @@ fn unnamed_basic_block_uses_slot_label() -> Result<(), IrError> {
 
 /// Mirrors `llvm/lib/IR/Module.cpp::Module::setSourceFileName` and
 /// `llvm/lib/IR/AsmWriter.cpp::AssemblyWriter::printModule`: source filename
-/// is stored by the module, exposed as a borrowed string view, and omitted
+/// is stored by the module, exposed as an immutable snapshot, and omitted
 /// again after clearing.
 #[test]
 fn source_filename_api_borrows_and_clears() {
-    let m = module_new!("source_filename_api").expect("fresh module");
+    let mut m = module_new!("source_filename_api").expect("fresh module");
     assert!(m.source_filename().is_none());
-    m.set_source_filename("dir/file.c");
+    m.layout_token()
+        .set_source_filename("dir/file.c")
+        .expect("publish directive");
 
-    let borrowed: core::cell::Ref<'_, str> = m.source_filename().expect("source filename");
+    let borrowed = m.source_filename().expect("source filename");
     assert_eq!(&*borrowed, "dir/file.c");
     assert_eq!(
         format!("{m}"),
         "; ModuleID = 'source_filename_api'\nsource_filename = \"dir/file.c\"\n"
     );
-    drop(borrowed);
-    m.clear_source_filename();
+    m.layout_token()
+        .clear_source_filename()
+        .expect("publish directive");
+    assert_eq!(&*borrowed, "dir/file.c");
     assert!(m.source_filename().is_none());
     assert_eq!(format!("{m}"), "; ModuleID = 'source_filename_api'\n");
 }
@@ -344,10 +367,16 @@ fn source_filename_api_borrows_and_clears() {
 /// struct anywhere in that module.
 #[test]
 fn module_prints_a_blank_line_before_every_function_including_the_first() -> Result<(), IrError> {
-    let m = module_new!("blank_lines")?;
+    let mut m_owner = module_new!("blank_lines")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let fn_ty = m.function_type(m.void_type(), Vec::<Type<'_, _>>::new())?;
-    m.add_function_dyn("a", fn_ty, Linkage::External)?;
-    m.add_function_dyn("b", fn_ty, Linkage::External)?;
+    m_layout
+        .globals()
+        .add_function_dyn("a", fn_ty, Linkage::External)?;
+    m_layout
+        .globals()
+        .add_function_dyn("b", fn_ty, Linkage::External)?;
 
     let text = format!("{m}");
     let expected = "; ModuleID = 'blank_lines'\n\
@@ -385,7 +414,9 @@ fn an_argument_with_no_slot_prints_upstreams_badref() -> Result<(), IrError> {
     let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let arg = m.resolve(f)?.param(0)?;
     assert_eq!(format!("{arg}"), "i32 <badref>");
 
@@ -394,5 +425,127 @@ fn an_argument_with_no_slot_prints_upstreams_badref() -> Result<(), IrError> {
     let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "")?;
     let block = entry.to_erased();
     assert_eq!(format!("{block}"), "label <badref>");
+    Ok(())
+}
+
+/// Execute a user callback once its triggering text has reached the sink.
+/// `fmt::Write` makes no promises about the boundaries of individual writes.
+fn print_with_callback(
+    value: &impl std::fmt::Display,
+    trigger: &str,
+    callback: impl FnOnce() -> std::fmt::Result,
+) -> Result<String, std::fmt::Error> {
+    use std::fmt::{self, Write as _};
+
+    struct Sink<'trigger, Callback> {
+        trigger: &'trigger str,
+        text: String,
+        callback: Option<Callback>,
+    }
+
+    impl<Callback: FnOnce() -> fmt::Result> fmt::Write for Sink<'_, Callback> {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.text.push_str(text);
+            if self.text.contains(self.trigger)
+                && let Some(callback) = self.callback.take()
+            {
+                callback()?;
+            }
+            Ok(())
+        }
+    }
+
+    let mut sink = Sink {
+        trigger,
+        text: String::new(),
+        callback: Some(callback),
+    };
+    write!(sink, "{value}")?;
+    assert!(sink.callback.is_none(), "sink missed {trigger:?}");
+    Ok(sink.text)
+}
+
+/// llvmkit-specific. AssemblyWriter::printModule in llvm/lib/IR/AsmWriter.cpp
+/// streams a data layout and named metadata. LLVM has no Rust fmt::Write
+/// callback with an exclusive layout token for the module being printed.
+#[test]
+fn assembly_observation_refuses_reentrant_writes_to_its_owner() -> Result<(), IrError> {
+    use llvmkit_ir::{DataLayout, Module, PublicationError};
+
+    let mut module = Module::dynamic("sink");
+    let mut other = Module::dynamic("other");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    layout.set_data_layout(DataLayout::parse("e-p:32:32").unwrap())?;
+    let operand = ir.metadata_tuple([])?;
+    let named = layout.get_or_insert_named_metadata("probe")?;
+    layout.named_metadata_add_operand(named, operand)?;
+    let expected = ir.to_string();
+    let actual = print_with_callback(&ir.as_view(), "target datalayout", || {
+        assert_eq!(ir.to_string(), expected);
+        assert_eq!(
+            layout.set_data_layout(DataLayout::default()),
+            Err(PublicationError::PrintingAssembly)
+        );
+        other.layout_token().set_source_filename("other.c").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(other.source_filename().as_deref(), Some("other.c"));
+
+    let actual = print_with_callback(&ir.preserving_use_list_order(), "!probe", || {
+        assert_eq!(
+            layout.named_metadata_add_operand(named, operand),
+            Err(IrError::MutationWhilePrinting)
+        );
+        // Primitive string interning currently does not require the writer.
+        // Its store must be unborrowed when the sink receives this fragment.
+        let _ = ir.metadata_string("from sink");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(ir.to_string(), expected);
+    layout.set_data_layout(DataLayout::default())?;
+    layout.named_metadata_add_operand(named, operand)?;
+    assert_eq!(
+        ir.named_metadata_get(named).unwrap().operands(),
+        &[operand, operand]
+    );
+    Ok(())
+}
+
+/// llvmkit-specific extension of llvm/unittests/IR/AsmWriterTest.cpp.
+/// A Rust sink may fail or unwind. Neither event interrupts publication,
+/// nor may it leave the writer locked out of the module.
+#[test]
+fn assembly_observation_ends_after_sink_error_or_unwind() -> Result<(), IrError> {
+    use llvmkit_ir::{Module, PublicationError};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut module = Module::dynamic("sink");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let declaration = ir.resolve(function)?.as_function();
+    let result = print_with_callback(&declaration, "declare", || {
+        assert_eq!(
+            layout.set_target_triple("blocked"),
+            Err(PublicationError::PrintingAssembly)
+        );
+        Err(std::fmt::Error)
+    });
+    assert!(result.is_err());
+    layout.set_target_triple("after-error")?;
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        print_with_callback(ir, "after-error", || panic!("sink interrupted"))
+    }));
+    assert!(result.is_err());
+    layout.set_target_triple("after-unwind")?;
+    assert_eq!(ir.target_triple().as_deref(), Some("after-unwind"));
     Ok(())
 }

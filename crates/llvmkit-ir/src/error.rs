@@ -1590,13 +1590,30 @@ pub enum IrError {
         got: ValueCategoryLabel,
     },
 
-    /// A function operation referenced a parameter slot that does not exist.
-    #[error("function argument index {index} out of range (have {count})")]
+    /// The instruction exceeds LLVM's 27-bit operand count.
+    #[error("{} exceeds LLVM's 27-bit operand count", opcode.keyword())]
+    TooManyInstructionOperands {
+        /// Instruction whose operand list would overflow.
+        opcode: Opcode,
+    },
+
+    /// The parameter types plus the return type do not fit in LLVM's
+    /// unsigned count of contained types.
+    #[error("function parameters and return type exceed LLVM's contained type limit")]
+    TooManyFunctionParameters,
+
+    /// The call's operand bundle descriptors exceed LLVM's unsigned
+    /// descriptor byte count, even if the bundles have no inputs.
+    #[error("operand bundles exceed LLVM's descriptor byte limit")]
+    TooManyOperandBundles,
+
+    /// A function argument or PHI incoming index is out of range.
+    #[error("argument index {index} out of range (have {count})")]
     ArgumentIndexOutOfRange {
-        /// The out-of-range parameter slot that was requested.
-        index: u32,
-        /// The number of parameters the function actually has.
-        count: u32,
+        /// The requested slot.
+        index: usize,
+        /// The actual number of arguments or incoming values.
+        count: usize,
     },
 
     /// `extractvalue` / `insertvalue` indexed past the end of an array or
@@ -1626,7 +1643,7 @@ pub enum IrError {
         /// The arity the function signature declares.
         expected: u32,
         /// The arity of the parameter tuple that was supplied.
-        got: u32,
+        got: usize,
     },
 
     /// A call/invoke/callbr site passed a wrong number of arguments for its
@@ -1639,9 +1656,9 @@ pub enum IrError {
     #[error("call argument count mismatch: expected {expected}, got {got}")]
     CallArgumentCountMismatch {
         /// The parameter count the callee's signature declares.
-        expected: u32,
+        expected: usize,
         /// The number of arguments actually passed.
-        got: u32,
+        got: usize,
     },
 
     /// A call/invoke/callbr site passed an argument whose type does not
@@ -1655,7 +1672,7 @@ pub enum IrError {
     #[error("call argument #{index} type mismatch: expected {expected}, got {got}")]
     CallArgumentTypeMismatch {
         /// Zero-based position of the mismatched argument.
-        index: u32,
+        index: usize,
         /// IR-textual rendering of the callee's parameter type at `index`.
         expected: String,
         /// IR-textual rendering of the argument type actually passed.
@@ -1739,7 +1756,9 @@ pub enum IrError {
     },
 
     /// Ordinary function construction attempted to use a generated intrinsic name.
-    #[error("intrinsic name `{name}` is reserved; use Module::get_or_insert_intrinsic_declaration")]
+    #[error(
+        "intrinsic name `{name}` is reserved; use Globals::get_or_insert_intrinsic_declaration"
+    )]
     ReservedIntrinsicName {
         /// The reserved intrinsic name that ordinary construction attempted.
         name: String,
@@ -1920,6 +1939,9 @@ pub enum IrError {
     /// A structural change began but failed to complete.
     #[error("an interrupted IR mutation must be repaired before continuing")]
     MutationInterrupted,
+    /// A formatting callback attempted to change the module being printed.
+    #[error("cannot mutate a module while printing its assembly")]
+    MutationWhilePrinting,
     /// Synthetic debug information exhausted its LLVM-sized numbering.
     #[error("synthetic debug information numbering is exhausted")]
     DebugifyCounterExhausted,
@@ -2191,7 +2213,7 @@ pub enum IrError {
     /// ([`Module::metadata_tuple`](crate::Module::metadata_tuple),
     /// [`metadata_node`](crate::Module::metadata_node),
     /// [`metadata_set`](crate::Module::metadata_set),
-    /// [`named_metadata_add_operand`](crate::Module::named_metadata_add_operand),
+    /// [`named_metadata_add_operand`](crate::LayoutToken::named_metadata_add_operand),
     /// …) and by the attachment setters
     /// ([`Module::set_instruction_metadata`](crate::Module::set_instruction_metadata),
     /// [`push_instruction_debug_record`](crate::LayoutToken::push_instruction_debug_record), and
@@ -2206,7 +2228,7 @@ pub enum IrError {
     ///
     /// The named-metadata twin of
     /// [`ForeignMetadataId`](Self::ForeignMetadataId), raised by
-    /// [`Module::named_metadata_add_operand`](crate::Module::named_metadata_add_operand)
+    /// [`LayoutToken::named_metadata_add_operand`](crate::LayoutToken::named_metadata_add_operand)
     /// when the *id* (rather than the operand) is foreign. The lookup,
     /// [`Module::named_metadata_get`](crate::Module::named_metadata_get),
     /// returns `None` for a foreign id instead.
@@ -2225,7 +2247,7 @@ pub enum IrError {
     /// other's `ComdatRef` handles without a type error, and the module tag is
     /// what refuses them. Raised by
     /// [`GlobalEditor::set_comdat`](crate::GlobalEditor::set_comdat),
-    /// [`FunctionValue::set_comdat`](crate::FunctionValue::set_comdat) and the
+    /// [`FunctionEditor::set_comdat`](crate::FunctionEditor::set_comdat) and the
     /// `build` of the global and function builders.
     #[error("comdat belongs to a different Module")]
     ForeignComdat,
@@ -2450,7 +2472,10 @@ impl IrError {
             | Self::StructBodyMismatch { .. } => Blame::UsageError,
 
             // An index or an arity the caller supplied does not fit.
-            Self::ArgumentIndexOutOfRange { .. }
+            Self::TooManyInstructionOperands { .. }
+            | Self::TooManyFunctionParameters
+            | Self::TooManyOperandBundles
+            | Self::ArgumentIndexOutOfRange { .. }
             | Self::AggregateIndexOutOfRange { .. }
             | Self::GepInvalidIndices
             | Self::FunctionParameterCountMismatch { .. }
@@ -2507,6 +2532,7 @@ impl IrError {
             | Self::EditRevisionExhausted
             | Self::SsaIdentityExhausted
             | Self::MutationInterrupted
+            | Self::MutationWhilePrinting
             | Self::DebugifyCounterExhausted
             | Self::DebugifyOutput { .. }
             | Self::AliasEvaluationOutput { .. }
@@ -2873,7 +2899,7 @@ pub enum GepConstantError {
 }
 
 /// Failures of publishing an already admitted, unnamed instruction.
-/// Neither arm changes the IR. An interrupted owner remains restricted.
+/// Refusal leaves IR unchanged. An interrupted owner remains restricted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum PublicationError {
     /// An earlier write never reached a coherent publication boundary.
@@ -2882,12 +2908,16 @@ pub enum PublicationError {
     /// No new cache identity can be issued for this write.
     #[error("edit revision exhausted")]
     RevisionExhausted,
+    /// A formatting callback is still reading the assembly of this owner.
+    #[error("cannot mutate a module while printing its assembly")]
+    PrintingAssembly,
 }
 
 impl From<PublicationError> for IrError {
     fn from(error: PublicationError) -> Self {
         match error {
             PublicationError::Interrupted => Self::MutationInterrupted,
+            PublicationError::PrintingAssembly => Self::MutationWhilePrinting,
             PublicationError::RevisionExhausted => Self::EditRevisionExhausted,
         }
     }
@@ -3018,6 +3048,9 @@ pub enum BuilderError {
     /// Fast-math flags on a `select` whose result is not floating-point.
     #[error("fast-math flags require a floating-point select result")]
     SelectFastMathNotFloatingPoint,
+    /// LLVM FPMathOperator::classof tests the result type of a PHI.
+    #[error("fast-math flags require a floating-point phi result")]
+    PhiFastMathNotFloatingPoint,
     /// An `extractvalue` / `insertvalue` with no indices.
     #[error("{} indices must not be empty", instruction.keyword())]
     EmptyAggregateIndices {

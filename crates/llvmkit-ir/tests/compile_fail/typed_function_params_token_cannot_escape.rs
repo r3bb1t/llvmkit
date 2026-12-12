@@ -3,7 +3,9 @@
 //! llvmkit keeps the validated-params capability scoped to one facade call.
 
 use llvmkit_ir::function_signature::token::ValidatedFunctionParams;
-use llvmkit_ir::{Argument, Capability, FunctionParam, IrResult, ModuleBrand, ModuleRef, ReadOnly, Type, Value};
+use llvmkit_ir::{
+    Argument, Capability, FunctionParam, IrResult, ModuleBrand, ModuleRef, ReadOnly, Type, Value,
+};
 
 struct Leaker;
 
@@ -25,23 +27,21 @@ impl FunctionParam for Leaker {
     }
 
     fn value_from_argument<'ctx, B, C: Capability>(
-        _arg: Argument<'ctx, B, C>,
-        validated: &ValidatedFunctionParams<'_>,
+        validated: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        let _leaked: &'static ValidatedFunctionParams<'static> = validated;
+        let _leaked: &'static _ = validated;
     }
 
     fn value_from_value<'ctx, B, C: Capability>(
-        _value: Value<'ctx, B, C>,
-        validated: &ValidatedFunctionParams<'_>,
+        validated: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        let _leaked: &'static ValidatedFunctionParams<'static> = validated;
+        let _leaked: &'static _ = validated;
     }
 }
 

@@ -30,7 +30,9 @@ fn fp_and_pointer_phi_ids_view_back_to_typed_handles() -> Result<(), IrError> {
     let m = key.module();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type_no_parameters(f64_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "bb")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
 
@@ -56,7 +58,9 @@ fn phi_reads_back_all_incomings() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
@@ -101,7 +105,9 @@ fn rediscovered_phi_narrows_to_result_type() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "bb")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
 
@@ -139,7 +145,9 @@ fn build_phi_inserts_at_phi_head_not_cursor() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
@@ -193,7 +201,9 @@ fn two_phis_built_after_nonphi_keep_relative_order() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
@@ -255,7 +265,9 @@ fn phi_range_iterates_three_phis() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<crate::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("p", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("p", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "bb")?;
     let bb_label = bb.id();
 
@@ -297,7 +309,9 @@ fn phi_incomings_match_indexed_access() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
@@ -319,7 +333,6 @@ fn phi_incomings_match_indexed_access() -> Result<(), IrError> {
     // Typed handle: `incomings()` mirrors `incoming(i)` pair-for-pair.
     assert_eq!(phi.incomings().len(), 2);
     for (index, (value, block)) in phi.incomings().enumerate() {
-        let index = u32::try_from(index).expect("two incomings fit in u32");
         let (indexed_value, indexed_block) = phi.incoming(index)?;
         assert_eq!(value, indexed_value);
         assert_eq!(block, indexed_block);
@@ -331,10 +344,47 @@ fn phi_incomings_match_indexed_access() -> Result<(), IrError> {
     };
     assert_eq!(kind.incomings().len(), 2);
     for (index, (value, block)) in kind.incomings().enumerate() {
-        let index = u32::try_from(index).expect("two incomings fit in u32");
         let (indexed_value, indexed_block) = kind.incoming(index)?;
         assert_eq!(value, indexed_value);
         assert_eq!(block, indexed_block);
     }
     Ok(())
+}
+
+/// User::setNumHungOffUseOperands checks Value::NumUserOperandsBits.
+/// llvmkit-specific preflight at the real limit, without allocating giant
+/// lists. SwitchInst::addCase grows the count by one in LLVM 22.
+#[test]
+fn hung_off_operand_limits_include_the_fixed_operands() {
+    use crate::{
+        IrError,
+        instr_types::{HungOffOperands, Opcode},
+    };
+    const MAX: usize = (1 << 27) - 1;
+    for (family, opcode, fixed) in [
+        (HungOffOperands::Phi, Opcode::Phi, 0),
+        (HungOffOperands::LandingPad, Opcode::LandingPad, 0),
+        (HungOffOperands::Switch, Opcode::Switch, 2),
+        (HungOffOperands::IndirectBr, Opcode::IndirectBr, 1),
+        (
+            HungOffOperands::CatchSwitch { unwind: false },
+            Opcode::CatchSwitch,
+            1,
+        ),
+        (
+            HungOffOperands::CatchSwitch { unwind: true },
+            Opcode::CatchSwitch,
+            2,
+        ),
+    ] {
+        let last = MAX - fixed;
+        assert_eq!(family.require_room(last - 1, 1), Ok(()));
+        assert_eq!(family.require_room(0, last), Ok(()));
+        for (used, additional) in [(0, last + 1), (last, 1), (1, usize::MAX), (usize::MAX, 1)] {
+            assert_eq!(
+                family.require_room(used, additional),
+                Err(IrError::TooManyInstructionOperands { opcode })
+            );
+        }
+    }
 }

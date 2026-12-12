@@ -27,12 +27,17 @@ struct Right;
 impl ModuleBrand for Right {}
 
 fn main() {
-    let left = Module::branded::<Left, _>("left").unwrap();
-    let left_named = left.get_or_insert_named_metadata("left.named");
+    let mut left = Module::branded::<Left, _>("left").unwrap();
+    let left_named = left
+        .layout_token()
+        .get_or_insert_named_metadata("left.named")
+        .unwrap();
 
-    let right = Module::branded::<Right, _>("right").unwrap();
+    let mut right = Module::branded::<Right, _>("right").unwrap();
     let right_node = right.metadata_string("from-right");
     // `left_named` is a `NamedMetadataId<Left>`; `right` accepts only a
     // `NamedMetadataId<Right>`.
-    let _ = right.named_metadata_add_operand(left_named, right_node);
+    let _ = right
+        .layout_token()
+        .named_metadata_add_operand(left_named, right_node);
 }

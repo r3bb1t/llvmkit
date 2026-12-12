@@ -57,7 +57,9 @@ fn reshape_pass_preserves_and_repairs_dominator_tree() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
     let next_label = next.id();
@@ -123,7 +125,9 @@ fn split_block_rewrites_successor_phi_incoming() -> Result<(), IrError> {
     // `Dyn`-marked throughout so every block/label the pass-context API
     // hands back (always `Dyn`) matches the builder's return marker without
     // a widening conversion (there isn't one — see `IntoBasicBlockLabel`).
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // merge(%p: i32): the phi `[ %x, %entry ]` is authored as a block
     // parameter (head-phi), seeded by `entry` branching to `merge(%x)`.
@@ -241,7 +245,9 @@ fn split_block_refuses_an_instruction_of_another_block_without_mutating() -> Res
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
 
@@ -340,7 +346,9 @@ fn build_diamond<'ctx, B: UniqueBrand + 'ctx>(key: &mut LayoutToken<'ctx, B>) ->
     let fn_ty = m
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m
         .resolve(f)
         .expect("live ID")
@@ -679,7 +687,9 @@ fn build_switch_redirect<'ctx, B: UniqueBrand + 'ctx>(
     let fn_ty = m
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m
         .resolve(f)
         .expect("live ID")
@@ -988,7 +998,9 @@ fn redirect_edge_retargets_a_cond_br_arm() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let old = m.resolve(f)?.append_basic_block(&mut key, "old")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
@@ -1068,7 +1080,9 @@ fn remove_edge_collapses_cond_br_to_br() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let keep = m.resolve(f)?.append_basic_block(&mut key, "keep")?;
     // drop(%dp: i32): reached from BOTH entry and keep.
@@ -1141,7 +1155,9 @@ fn redirect_edge_retargets_an_unconditional_br() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let old = m.resolve(f)?.append_basic_block(&mut key, "old")?;
     let (new, new_params) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
@@ -1211,7 +1227,9 @@ fn build_cond_br_pair<'ctx, B: UniqueBrand + 'ctx>(
     let fn_ty = m
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m
         .resolve(f)
         .expect("live ID")
@@ -1369,7 +1387,9 @@ fn build_cond_br_both_arms_phi<'ctx, B: UniqueBrand + 'ctx>(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let src = m.resolve(f)?.append_basic_block(key, "src")?;
     let keep = m.resolve(f)?.append_basic_block(key, "keep")?;

@@ -48,38 +48,74 @@ where
     Params::plan_mints(module.read_only(), &mut plan, CrateOnly(()))
 }
 
+/// Preflight a typed declaration or call before its first semantic write.
+/// The concrete return marker is checked separately at the boundary that
+/// introduces it. The schema here can be implemented downstream.
+pub(super) fn check_schema<Ret: FunctionReturn, Params: FunctionParamList, B: ModuleBrand>(
+    signature: crate::FunctionType<'_, B, impl Capability>,
+) -> IrResult<()> {
+    let got = signature.params().len();
+    if u32::try_from(got) != Ok(Params::ARITY) {
+        return Err(IrError::FunctionParameterCountMismatch {
+            expected: Params::ARITY,
+            got,
+        });
+    }
+    let result = signature.return_type();
+    if !Ret::matches_ir_type(result) {
+        return Err(IrError::ReturnTypeMismatch {
+            expected: Ret::expected_kind_label(),
+            got: result.kind_label(),
+        });
+    }
+    Ok(())
+}
+
 #[doc(hidden)]
 pub mod token {
-    /// Capability proving that a raw function has already been validated against
-    /// a typed parameter schema. The field is private and the lifetime is tied
-    /// to one `TypedFunctionValue::params` call, so downstream crates can name
-    /// this type in trait impls but cannot manufacture or retain the
-    /// capability.
+    use core::marker::PhantomData;
+
+    /// A callback borrows the exact input validated for its schema.
+    /// The fields are private. A downstream implementation can read its
+    /// input but cannot replace it or use another schema's unchecked wrap.
     #[derive(Debug)]
-    pub struct ValidatedFunctionParams<'a> {
-        _private: core::marker::PhantomData<&'a ()>,
+    pub struct ValidatedFunctionParams<Schema, Input> {
+        input: Input,
+        schema: PhantomData<fn(Schema) -> Schema>,
     }
 
-    impl<'a> ValidatedFunctionParams<'a> {
-        pub(crate) fn new() -> Self {
+    impl<Schema, Input: Copy> ValidatedFunctionParams<Schema, Input> {
+        pub(crate) fn new(input: Input) -> Self {
             Self {
-                _private: core::marker::PhantomData,
+                input,
+                schema: PhantomData,
             }
+        }
+
+        pub fn input(&self) -> Input {
+            self.input
         }
     }
 
-    /// Capability proving that a call result's type was validated when the
-    /// typed callee facade was constructed. Only this crate mints it.
+    /// The result of an admitted call, bound to its return schema.
+    /// A block argument and a call result both carry a raw `Value`, so
+    /// these two witnesses must also distinguish their roles.
     #[derive(Debug)]
-    pub struct ValidatedCallResult<'a> {
-        _private: core::marker::PhantomData<&'a ()>,
+    pub struct ValidatedCallResult<Schema, Input> {
+        input: Input,
+        schema: PhantomData<fn(Schema) -> Schema>,
     }
 
-    impl<'a> ValidatedCallResult<'a> {
-        pub(crate) fn new() -> Self {
+    impl<Schema, Input: Copy> ValidatedCallResult<Schema, Input> {
+        pub(crate) fn new(input: Input) -> Self {
             Self {
-                _private: core::marker::PhantomData,
+                input,
+                schema: PhantomData,
             }
+        }
+
+        pub fn input(&self) -> Input {
+            self.input
         }
     }
 }
@@ -141,8 +177,7 @@ pub trait FunctionReturn: Sized + 'static {
     /// (`TypedFunctionValue::try_from_function`), so the unchecked
     /// wraps below cannot mistype.
     fn call_result_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        validated: &token::ValidatedCallResult<'_>,
+        validated: &token::ValidatedCallResult<Self, Value<'ctx, B, C>>,
     ) -> Self::CallResult<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx;
@@ -194,8 +229,7 @@ pub trait FunctionParam: Sized + 'static {
     /// [`TypedFunctionValue::try_from_function`] succeeds, so safe downstream
     /// code cannot bypass the facade's type checks.
     fn value_from_argument<'ctx, B, C: Capability>(
-        arg: Argument<'ctx, B, C>,
-        validated: &ValidatedFunctionParams<'_>,
+        validated: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx;
@@ -212,8 +246,7 @@ pub trait FunctionParam: Sized + 'static {
     /// from this schema, so the unchecked wrap cannot mistype and safe
     /// downstream code cannot reach it.
     fn value_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        validated: &ValidatedFunctionParams<'_>,
+        validated: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx;
@@ -271,8 +304,7 @@ pub trait FunctionParamList: Sized + 'static {
     /// The validation capability is only created by this crate after the raw
     /// function has passed arity and per-parameter checks.
     fn values<'ctx, R, B, C: Capability>(
-        function: FunctionValue<'ctx, R, B, C>,
-        validated: &ValidatedFunctionParams<'_>,
+        function: &ValidatedFunctionParams<Self, FunctionValue<'ctx, R, B, C>>,
     ) -> Self::Values<'ctx, B, C>
     where
         R: ReturnMarker,
@@ -287,8 +319,7 @@ pub trait FunctionParamList: Sized + 'static {
     /// order) before minting the capability token, so the per-position
     /// unchecked wraps cannot mistype.
     fn values_from_phi_values<'ctx, B, C: Capability>(
-        phi_values: &[Value<'ctx, B, C>],
-        validated: &ValidatedFunctionParams<'_>,
+        phi_values: &ValidatedFunctionParams<Self, &[Value<'ctx, B, C>]>,
     ) -> Self::Values<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx;
@@ -408,20 +439,16 @@ where
         if function.signature().is_var_arg() {
             return Err(IrError::UnexpectedVarArgsSignature);
         }
-        let arg_count = function.arg_count();
-        if arg_count != Params::ARITY {
-            return Err(IrError::FunctionParameterCountMismatch {
-                expected: Params::ARITY,
-                got: arg_count,
-            });
-        }
+        check_schema::<Ret, Params, _>(function.signature())?;
+        Self::from_checked_signature(function)
+    }
+
+    /// The caller checked the signature, including the variadic flag.
+    /// These hooks need an actual function and can still refuse a typed view.
+    pub(super) fn from_checked_signature(
+        function: FunctionValue<'ctx, Ret::Marker, B, C>,
+    ) -> IrResult<Self> {
         let return_type = function.return_type();
-        if !Ret::matches_ir_type(return_type) {
-            return Err(IrError::ReturnTypeMismatch {
-                expected: Ret::expected_kind_label(),
-                got: return_type.kind_label(),
-            });
-        }
         Params::validate(function.read_only())?;
         // The whole signature has passed, and the id this answers with carries
         // no capability, so a read-only check reaches a mutable view
@@ -495,8 +522,7 @@ where
     /// capability (D8): navigation from the function keeps what it holds.
     #[inline]
     pub fn params(self) -> Params::Values<'ctx, B, C> {
-        let validated = ValidatedFunctionParams::new();
-        Params::values(self.function, &validated)
+        Params::values(&ValidatedFunctionParams::new(self.function))
     }
 }
 
@@ -615,20 +641,16 @@ where
         if !function.signature().is_var_arg() {
             return Err(IrError::MissingVarArgsSignature);
         }
-        let arg_count = function.arg_count();
-        if arg_count != Params::ARITY {
-            return Err(IrError::FunctionParameterCountMismatch {
-                expected: Params::ARITY,
-                got: arg_count,
-            });
-        }
+        check_schema::<Ret, Params, _>(function.signature())?;
+        Self::from_checked_signature(function)
+    }
+
+    /// The caller checked the signature, including the variadic flag.
+    /// These hooks need an actual function and can still refuse a typed view.
+    pub(super) fn from_checked_signature(
+        function: FunctionValue<'ctx, Ret::Marker, B, C>,
+    ) -> IrResult<Self> {
         let return_type = function.return_type();
-        if !Ret::matches_ir_type(return_type) {
-            return Err(IrError::ReturnTypeMismatch {
-                expected: Ret::expected_kind_label(),
-                got: return_type.kind_label(),
-            });
-        }
         Params::validate(function.read_only())?;
         // As in `TypedFunctionValue::try_from_function`.
         Ret::hold_ir_type(return_type, CrateOnly(()));
@@ -699,8 +721,7 @@ where
     /// is supplied per-call through [`crate::IrBuilder::varargs_call`].
     #[inline]
     pub fn params(self) -> Params::Values<'ctx, B, C> {
-        let validated = ValidatedFunctionParams::new();
-        Params::values(self.function, &validated)
+        Params::values(&ValidatedFunctionParams::new(self.function))
     }
 }
 
@@ -726,7 +747,7 @@ mod typed_callee_sealed {
 /// chainable twins.
 ///
 /// The storable currency at these positions is [`TypedFunctionId`], which is
-/// what [`Module::add_typed_function`](crate::Module::add_typed_function) and
+/// what [`Globals::add_typed_function`](crate::Globals::add_typed_function) and
 /// [`FunctionValue::with_typed_signature`](crate::FunctionValue::with_typed_signature)
 /// hand back; the borrowing [`TypedFunctionValue`] is accepted directly too.
 /// Resolution is module-checked and fallible — a [`TypedFunctionId`] minted in
@@ -866,13 +887,12 @@ impl FunctionReturn for () {
 
     #[inline]
     fn call_result_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        validated: &token::ValidatedCallResult<'_>,
+        validated: &token::ValidatedCallResult<Self, Value<'ctx, B, C>>,
     ) -> Self::CallResult<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        let _ = (value, validated);
+        let _ = validated;
     }
 }
 
@@ -906,13 +926,12 @@ impl<const AS: u32> FunctionReturn for Ptr<AS> {
 
     #[inline]
     fn call_result_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        _validated: &token::ValidatedCallResult<'_>,
+        value: &token::ValidatedCallResult<Self, Value<'ctx, B, C>>,
     ) -> Self::CallResult<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        PointerValue::from_value_unchecked(value)
+        PointerValue::from_value_unchecked(value.input())
     }
 }
 
@@ -937,24 +956,22 @@ impl<const AS: u32> FunctionParam for Ptr<AS> {
 
     #[inline]
     fn value_from_argument<'ctx, B, C: Capability>(
-        arg: Argument<'ctx, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        arg: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        PointerValue::from_value_unchecked(arg.as_erased())
+        PointerValue::from_value_unchecked(arg.input().as_erased())
     }
 
     #[inline]
     fn value_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        value: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        PointerValue::from_value_unchecked(value)
+        PointerValue::from_value_unchecked(value.input())
     }
 }
 
@@ -988,13 +1005,12 @@ macro_rules! impl_int_signature_marker {
 
             #[inline]
             fn call_result_from_value<'ctx, B, C: Capability>(
-                value: Value<'ctx, B, C>,
-                _validated: &token::ValidatedCallResult<'_>,
+                value: &token::ValidatedCallResult<Self, Value<'ctx, B, C>>,
             ) -> Self::CallResult<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
             {
-                IntValue::<$marker, B, C>::from_value_unchecked(value)
+                IntValue::<$marker, B, C>::from_value_unchecked(value.input())
             }
         }
 
@@ -1019,24 +1035,22 @@ macro_rules! impl_int_signature_marker {
 
             #[inline]
             fn value_from_argument<'ctx, B, C: Capability>(
-                arg: Argument<'ctx, B, C>,
-                _validated: &ValidatedFunctionParams<'_>,
+                arg: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
             ) -> Self::Value<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
             {
-                IntValue::<$marker, B, C>::from_value_unchecked(arg.as_erased())
+                IntValue::<$marker, B, C>::from_value_unchecked(arg.input().as_erased())
             }
 
             #[inline]
             fn value_from_value<'ctx, B, C: Capability>(
-                value: Value<'ctx, B, C>,
-                _validated: &ValidatedFunctionParams<'_>,
+                value: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
             ) -> Self::Value<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
             {
-                IntValue::<$marker, B, C>::from_value_unchecked(value)
+                IntValue::<$marker, B, C>::from_value_unchecked(value.input())
             }
         }
     };
@@ -1077,13 +1091,12 @@ impl<const N: u32> FunctionReturn for Width<N> {
 
     #[inline]
     fn call_result_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        _validated: &token::ValidatedCallResult<'_>,
+        value: &token::ValidatedCallResult<Self, Value<'ctx, B, C>>,
     ) -> Self::CallResult<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        IntValue::<Width<N>, B, C>::from_value_unchecked(value)
+        IntValue::<Width<N>, B, C>::from_value_unchecked(value.input())
     }
 }
 
@@ -1108,24 +1121,22 @@ impl<const N: u32> FunctionParam for Width<N> {
 
     #[inline]
     fn value_from_argument<'ctx, B, C: Capability>(
-        arg: Argument<'ctx, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        arg: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        IntValue::<Width<N>, B, C>::from_value_unchecked(arg.as_erased())
+        IntValue::<Width<N>, B, C>::from_value_unchecked(arg.input().as_erased())
     }
 
     #[inline]
     fn value_from_value<'ctx, B, C: Capability>(
-        value: Value<'ctx, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        value: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
     ) -> Self::Value<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
     {
-        IntValue::<Width<N>, B, C>::from_value_unchecked(value)
+        IntValue::<Width<N>, B, C>::from_value_unchecked(value.input())
     }
 }
 
@@ -1160,13 +1171,12 @@ macro_rules! impl_float_signature_marker {
 
             #[inline]
             fn call_result_from_value<'ctx, B, C: Capability>(
-                value: Value<'ctx, B, C>,
-                _validated: &token::ValidatedCallResult<'_>,
+                value: &token::ValidatedCallResult<Self, Value<'ctx, B, C>>,
             ) -> Self::CallResult<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
             {
-                FloatValue::<$marker, B, C>::from_value_unchecked(value)
+                FloatValue::<$marker, B, C>::from_value_unchecked(value.input())
             }
         }
 
@@ -1192,24 +1202,22 @@ macro_rules! impl_float_signature_marker {
 
             #[inline]
             fn value_from_argument<'ctx, B, C: Capability>(
-                arg: Argument<'ctx, B, C>,
-                _validated: &ValidatedFunctionParams<'_>,
+                arg: &ValidatedFunctionParams<Self, Argument<'ctx, B, C>>,
             ) -> Self::Value<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
             {
-                FloatValue::<$marker, B, C>::from_value_unchecked(arg.as_erased())
+                FloatValue::<$marker, B, C>::from_value_unchecked(arg.input().as_erased())
             }
 
             #[inline]
             fn value_from_value<'ctx, B, C: Capability>(
-                value: Value<'ctx, B, C>,
-                _validated: &ValidatedFunctionParams<'_>,
+                value: &ValidatedFunctionParams<Self, Value<'ctx, B, C>>,
             ) -> Self::Value<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
             {
-                FloatValue::<$marker, B, C>::from_value_unchecked(value)
+                FloatValue::<$marker, B, C>::from_value_unchecked(value.input())
             }
         }
     };
@@ -1260,8 +1268,7 @@ impl FunctionParamList for () {
 
     #[inline]
     fn values<'ctx, R, B, C: Capability>(
-        _function: FunctionValue<'ctx, R, B, C>,
-        _validated: &ValidatedFunctionParams<'_>,
+        _validated: &ValidatedFunctionParams<Self, FunctionValue<'ctx, R, B, C>>,
     ) -> Self::Values<'ctx, B, C>
     where
         R: ReturnMarker,
@@ -1271,8 +1278,7 @@ impl FunctionParamList for () {
 
     #[inline]
     fn values_from_phi_values<'ctx, B, C: Capability>(
-        _phi_values: &[Value<'ctx, B, C>],
-        _validated: &ValidatedFunctionParams<'_>,
+        _validated: &ValidatedFunctionParams<Self, &[Value<'ctx, B, C>]>,
     ) -> Self::Values<'ctx, B, C>
     where
         B: ModuleBrand + 'ctx,
@@ -1337,21 +1343,19 @@ macro_rules! impl_param_list_tuple {
 
             #[inline]
             fn values<'ctx, R, B, C: Capability>(
-                function: FunctionValue<'ctx, R, B, C>,
-                validated: &ValidatedFunctionParams<'_>,
+                function: &ValidatedFunctionParams<Self, FunctionValue<'ctx, R, B, C>>,
             ) -> Self::Values<'ctx, B, C>
             where
                 R: ReturnMarker,
                 B: ModuleBrand + 'ctx,
             {
-                let mut params = function.params();
-                ($($param::value_from_argument(next_function_param(&mut params), validated),)+)
+                let mut params = function.input().params();
+                ($($param::value_from_argument(&ValidatedFunctionParams::new(next_function_param(&mut params))),)+)
             }
 
             #[inline]
             fn values_from_phi_values<'ctx, B, C: Capability>(
-                phi_values: &[Value<'ctx, B, C>],
-                validated: &ValidatedFunctionParams<'_>,
+                phi_values: &ValidatedFunctionParams<Self, &[Value<'ctx, B, C>]>,
             ) -> Self::Values<'ctx, B, C>
             where
                 B: ModuleBrand + 'ctx,
@@ -1359,7 +1363,7 @@ macro_rules! impl_param_list_tuple {
                 // `append_block_typed` builds exactly one head-phi per
                 // `ir_types` entry (arity `$arity`) in order, so `$slot` is
                 // always in bounds and names the phi for position `$slot`.
-                ($($param::value_from_value(phi_values[$slot], validated),)+)
+                ($($param::value_from_value(&ValidatedFunctionParams::new(phi_values.input()[$slot])),)+)
             }
         }
     };
@@ -1499,64 +1503,78 @@ impl_function_signature!(
     label = "wrong argument type for this parameter position"
 )]
 pub trait IntoCallArg<'ctx, P: FunctionParam, B: ModuleBrand>: Sized {
-    #[doc(hidden)]
-    fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>>;
+    /// An operand accepted by the sealed lift for `P`. An erased operand
+    /// can be supplied as [`CheckedCallArg`] for a runtime type check.
+    type Operand: call_arg::Lift<'ctx, P, B>;
+
+    fn into_call_operand(self) -> Self::Operand;
+}
+
+mod call_arg {
+    use super::{FunctionParam, IrResult, ModuleBrand, ModuleRef, Value};
+
+    pub trait Lift<'ctx, P: FunctionParam, B: ModuleBrand>: Sized {
+        const NEEDS_TYPE_CHECK: bool = false;
+
+        fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>>;
+    }
+}
+
+pub(crate) use call_arg::Lift as CallArgLift;
+
+/// Project an erased value from a custom [`IntoCallArg`] implementation.
+/// The call site admits its owner and liveness and checks its exact IR type
+/// against the callee. Typed operand projections skip this dynamic check.
+#[derive(Debug)]
+pub struct CheckedCallArg<'ctx, B: ModuleBrand, C: Capability = Mutable>(pub Value<'ctx, B, C>);
+
+impl<'ctx, P: FunctionParam, B: ModuleBrand + 'ctx, C: Capability> CallArgLift<'ctx, P, B>
+    for CheckedCallArg<'ctx, B, C>
+{
+    const NEEDS_TYPE_CHECK: bool = true;
+
+    fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
+        self.0.admitted_at(module)
+    }
+}
+
+macro_rules! impl_call_lift {
+    ($p:ty, $bound:path, $method:ident $(, const $n:ident: u32)?) => {
+        impl<'ctx, B: ModuleBrand + 'ctx, V: $bound $(, const $n: u32)?>
+            IntoCallArg<'ctx, $p, B> for V
+        {
+            type Operand = Self;
+
+            #[inline]
+            fn into_call_operand(self) -> Self { self }
+        }
+
+        impl<'ctx, B: ModuleBrand + 'ctx, V: $bound $(, const $n: u32)?>
+            CallArgLift<'ctx, $p, B> for V
+        {
+            #[inline]
+            fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
+                Ok(self.$method(module)?.as_erased())
+            }
+        }
+    };
 }
 
 macro_rules! impl_into_call_arg_int {
     ($($w:ty),+ $(,)?) => {$(
-        impl<'ctx, B, V> IntoCallArg<'ctx, $w, B> for V
-        where
-            B: ModuleBrand + 'ctx,
-            V: IntoIntValue<'ctx, $w, B>,
-        {
-            #[inline]
-            fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
-                Ok(self.into_int_value(module)?.as_erased())
-            }
-        }
+        impl_call_lift!($w, IntoIntValue<'ctx, $w, B>, into_int_value);
     )+};
 }
 impl_into_call_arg_int!(bool, i8, i16, i32, i64, i128);
-
-impl<'ctx, B, V, const N: u32> IntoCallArg<'ctx, Width<N>, B> for V
-where
-    B: ModuleBrand + 'ctx,
-    V: IntoIntValue<'ctx, Width<N>, B>,
-{
-    #[inline]
-    fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
-        Ok(self.into_int_value(module)?.as_erased())
-    }
-}
+impl_call_lift!(Width<N>, IntoIntValue<'ctx, Width<N>, B>, into_int_value, const N: u32);
 
 macro_rules! impl_into_call_arg_float {
     ($($k:ty),+ $(,)?) => {$(
-        impl<'ctx, B, V> IntoCallArg<'ctx, $k, B> for V
-        where
-            B: ModuleBrand + 'ctx,
-            V: IntoFloatValue<'ctx, $k, B>,
-        {
-            #[inline]
-            fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
-                Ok(self.into_float_value(module)?.as_erased())
-            }
-        }
+        impl_call_lift!($k, IntoFloatValue<'ctx, $k, B>, into_float_value);
     )+};
 }
 impl_into_call_arg_float!(f32, f64, Half, Bfloat, Fp128, X86Fp80, PpcFp128);
-
-// A `Ptr<AS>` argument takes a pointer in address space `AS`, by type.
-impl<'ctx, B, V, const AS: u32> IntoCallArg<'ctx, Ptr<AS>, B> for V
-where
-    B: ModuleBrand + 'ctx,
-    V: IntoPointerValue<'ctx, B, Space = Space<AS>>,
-{
-    #[inline]
-    fn into_call_arg(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>> {
-        Ok(self.into_pointer_value(module)?.as_erased())
-    }
-}
+impl_call_lift!(Ptr<AS>, IntoPointerValue<'ctx, B, Space = Space<AS>>, into_pointer_value, const AS: u32);
 
 mod call_args_sealed {
     pub trait Sealed {}
@@ -1567,22 +1585,53 @@ mod call_args_sealed {
     /// declaring module is private and the slots are crate-private all the
     /// same.
     #[derive(Debug)]
-    pub struct LoweredCallArguments(pub(crate) Box<[crate::value::ValueSlot]>);
+    pub struct LoweredCallArguments {
+        pub(crate) slots: Box<[crate::value::ValueSlot]>,
+        pub(crate) check_types: bool,
+    }
 
     impl LoweredCallArguments {
         /// The number of lowered arguments.
         pub fn len(&self) -> usize {
-            self.0.len()
+            self.slots.len()
         }
 
         /// Whether no argument was lowered.
         pub fn is_empty(&self) -> bool {
-            self.0.is_empty()
+            self.slots.is_empty()
         }
     }
 }
 
 pub(crate) use call_args_sealed::LoweredCallArguments;
+
+/// Only the sealed tuple lowerings construct this list. Each has far fewer
+/// than 2^27 - 1 arguments, independently of any downstream parameter
+/// schema's claimed arity. Varargs and bundles need separate admission.
+pub(crate) struct FixedCallArguments(Box<[crate::value::ValueSlot]>);
+
+impl FixedCallArguments {
+    pub(crate) fn into_slots(self) -> Box<[crate::value::ValueSlot]> {
+        self.0
+    }
+}
+
+impl LoweredCallArguments {
+    /// Sealed typed projections have already established the exact argument
+    /// types. Only a tuple containing a `CheckedCallArg` needs the callee's
+    /// actual signature, including for custom parameter schemas.
+    #[inline]
+    pub(crate) fn for_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        self,
+        module: &'ctx crate::module::ModuleCore,
+        signature: impl FnOnce() -> crate::FunctionType<'ctx, B, C>,
+    ) -> IrResult<FixedCallArguments> {
+        if self.check_types {
+            crate::ir_builder::validate_call_site_args(module, signature(), &self.slots)?;
+        }
+        Ok(FixedCallArguments(self.slots))
+    }
+}
 
 /// Argument tuple for a typed call site: arity must equal
 /// `Params::ARITY` and position `i` must satisfy `IntoCallArg<P_i>`.
@@ -1609,7 +1658,10 @@ impl call_args_sealed::Sealed for () {}
 impl<'ctx, B: ModuleBrand + 'ctx> CallArgs<'ctx, (), B> for () {
     #[inline]
     fn lower(self, _module: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<LoweredCallArguments> {
-        Ok(LoweredCallArguments(Box::new([])))
+        Ok(LoweredCallArguments {
+            slots: Box::new([]),
+            check_types: false,
+        })
     }
 }
 
@@ -1629,10 +1681,15 @@ macro_rules! impl_call_args_tuple {
                 _: CrateOnly,
             ) -> IrResult<LoweredCallArguments> {
                 let ($($x,)+) = self;
-                // Internal: each argument is admitted by its lift first.
-                Ok(LoweredCallArguments(Box::new([
-                    $( $x.into_call_arg(module)?.slot_trusting_same_module(), )+
-                ])))
+                // Resolve the projections through the crate's own lifts. Each
+                // checks the owner and liveness against this module.
+                let slots = Box::new([
+                    $( <$v::Operand as CallArgLift<'ctx, $p, B>>::into_call_arg(
+                        $x.into_call_operand(), module,
+                    )?.slot_trusting_same_module(), )+
+                ]);
+                let check_types = $( <$v::Operand as CallArgLift<'ctx, $p, B>>::NEEDS_TYPE_CHECK )||+;
+                Ok(LoweredCallArguments { slots, check_types })
             }
         }
     };
@@ -1808,7 +1865,9 @@ mod tests {
         let mut module = crate::module_new!("call_args")?;
         let mut key = module.layout_token();
         let m = key.module();
-        let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
+        let f = key
+            .globals()
+            .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
         let (x, _rhs) = m.resolve(f)?.params();
@@ -1816,6 +1875,10 @@ mod tests {
         let ids =
             <(_, _) as CallArgs<'_, (i32, i32), _>>::lower((5_i32, x), m.into(), CrateOnly(()))?;
 
+        assert!(
+            !ids.check_types,
+            "typed lifts have proven both parameter types"
+        );
         assert_eq!(ids.len(), 2, "expected two lowered call-argument ids");
         b.ret(0_i32)?;
         Ok(())

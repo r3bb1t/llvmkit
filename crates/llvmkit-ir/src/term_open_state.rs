@@ -19,14 +19,12 @@ mod sealed {
 /// Sealed marker trait for terminator-state markers.
 pub trait TermOpenState: sealed::Sealed {}
 
-/// This handle view can still edit the variable-arity list.
-#[derive(Debug, Clone, Copy)]
-pub struct Open(());
+pub use crate::ir_builder::Open;
 /// This handle view treats the variable-arity list as frozen.
 #[derive(Debug, Clone, Copy)]
-pub struct Closed(());
+pub struct Closed(pub(crate) ());
 
-impl sealed::Sealed for Open {}
+impl sealed::Sealed for Open<'_> {}
 impl sealed::Sealed for Closed {}
-impl TermOpenState for Open {}
+impl TermOpenState for Open<'_> {}
 impl TermOpenState for Closed {}

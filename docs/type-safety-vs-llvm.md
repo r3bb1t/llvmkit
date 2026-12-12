@@ -221,7 +221,7 @@ let escaped = {
     let mut owner = Module::dynamic("m");
     let mut key = owner.layout_token();
     let m = key.module();
-    let f = m
+    let f = key.globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
@@ -269,7 +269,7 @@ let left_value = left.i64_type().const_int(1_i64);
 let mut right_module = Module::branded::<Right, _>("right").unwrap();
 let mut right_key = right_module.layout_token();
 let right = right_key.module();
-let function = right
+let function = right_key.globals()
     .add_typed_function::<i64, (), _>("f", Linkage::External)
     .unwrap()
     .as_function();
@@ -353,7 +353,7 @@ Bad Rust program, from `tests/compile_fail/cross_module_branch_target.rs`:
 let mut left_module = Module::branded::<Left, _>("left").unwrap();
 let mut left_key = left_module.layout_token();
 let left = left_key.module();
-let f = left
+let f = left_key.globals()
     .add_typed_function::<(), (), _>("left_f", Linkage::External)
     .unwrap()
     .as_function();
@@ -362,7 +362,7 @@ let left_target = left.resolve(f)?.append_basic_block(&mut left_key, "target")?;
 let mut right_module = Module::branded::<Right, _>("right").unwrap();
 let mut right_key = right_module.layout_token();
 let right = right_key.module();
-let f = right
+let f = right_key.globals()
     .add_typed_function::<(), (), _>("right_f", Linkage::External)
     .unwrap()
     .as_function();
@@ -902,8 +902,8 @@ known.
 
 Edge *removal* is public: `remove_incoming` (on all four phi handles and on the
 variant-independent `PhiKind`) mirrors `PHINode::removeIncomingValue`, including
-its backfill-from-the-end ordering, and takes an `Unverified` module token as
-its mutation-capability witness. It deliberately does **not** mirror upstream's
+its backfill-from-the-end ordering. It checks the owning `&mut LayoutToken`
+and PHI liveness before changing the list or its reverse uses. It deliberately does **not** mirror upstream's
 `DeletePHIIfEmpty`: llvmkit erases through `Instruction::erase_from_parent`,
 which consumes the linear lifecycle handle so use-after-erase is a compile
 error, and a `Copy` opcode handle cannot express that consumption. Auto-erasing

@@ -22,7 +22,9 @@ fn reachable_and_unreachable_block_dominance() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -83,7 +85,9 @@ fn same_block_instruction_order_and_unreachable_use_semantics() -> Result<(), Ir
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let dead = m.resolve(f)?.append_basic_block(&mut key, "dead")?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -126,7 +130,9 @@ fn phi_operands_are_dominated_on_incoming_edges() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -182,9 +188,13 @@ fn invoke_result_dominates_normal_destination_but_not_unwind() -> Result<(), IrE
     let m = key.module();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let normal = m.resolve(f)?.append_basic_block(&mut key, "normal")?;
     let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
@@ -231,7 +241,9 @@ fn duplicate_edges_do_not_dominate_successor() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let cond: IntValue<'_, bool, _> = m.resolve(f)?.param(1)?.try_into()?;

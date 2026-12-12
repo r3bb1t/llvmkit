@@ -76,8 +76,8 @@ fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<
         )
         .distinct(),
     )?;
-    let units = module.get_or_insert_named_metadata(NamedMetadataName::DbgCu);
-    module.named_metadata_add_operand(units, unit)?;
+    let units = editor.get_or_insert_named_metadata(NamedMetadataName::DbgCu)?;
+    editor.named_metadata_add_operand(units, unit)?;
 
     let mut synthetic = SyntheticDebugInfo {
         module,
@@ -94,16 +94,16 @@ fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<
         }
     }
 
-    let counts = module.get_or_insert_named_metadata(NamedMetadataName::Debugify);
+    let counts = editor.get_or_insert_named_metadata(NamedMetadataName::Debugify)?;
     for count in [synthetic.next_line - 1, synthetic.next_variable - 1] {
         let constant = module.metadata_constant(module.i32_type().const_int(count))?;
         let tuple = module.metadata_tuple([constant])?;
-        module.named_metadata_add_operand(counts, tuple)?;
+        editor.named_metadata_add_operand(counts, tuple)?;
     }
     let version = ModuleFlagKey::from("Debug Info Version");
     if module.module_flag(&version).is_none() {
         let value = module.metadata_constant(module.i32_type().const_int(3_u32))?;
-        module.add_module_flag(ModuleFlagBehavior::Warning, version, value)?;
+        editor.add_module_flag(ModuleFlagBehavior::Warning, version, value)?;
     }
     Ok(())
 }
@@ -239,7 +239,10 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         )
         .distinct();
         module.metadata_set(scope, MetadataKind::Specialized(program))?;
-        function.set_metadata(module, MetadataAttachmentKind::Dbg, scope)
+        editor
+            .globals()
+            .edit_function(function.id())?
+            .set_metadata(MetadataAttachmentKind::Dbg, scope)
     }
 
     fn variable(

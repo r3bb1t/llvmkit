@@ -114,6 +114,7 @@ pub mod passes;
 pub mod pattern_match;
 pub(crate) mod phi_check;
 mod phi_insertion;
+mod publication_cell;
 mod region_clone;
 pub mod support;
 pub mod transforms;
@@ -197,8 +198,9 @@ pub use calling_conv::CallingConv;
 pub use capability::{CanMutate, Capability, CapabilityOf, ModuleState, Mutable, ReadOnly};
 pub use cfg::{BasicBlockEdge, FunctionCfg, ParallelPredecessors};
 pub use cfg_edit_plan::{
-    CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgEditResult, CfgPlanError, CfgSwitchCase,
-    CfgTerminator, ForeignBlockReservation, PlannedBlock, UnterminatedPlannedBlock,
+    CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgEditResult, CfgPlanError,
+    CfgPlanIdentityExhausted, CfgSwitchCase, CfgTerminator, ForeignBlockReservation, PlannedBlock,
+    UnterminatedPlannedBlock,
 };
 pub use cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate, PredicateWithSameSign};
 pub use comdat::{ComdatRef, SelectionKind};
@@ -245,10 +247,12 @@ pub use error::{
     TypePosition, ValueCategoryLabel, VerifierRule, VerifierSubject,
 };
 pub use fmf::FastMathFlags;
-pub use function::{FunctionBasicBlocks, FunctionBuilder, FunctionValue, IntoCallee};
+pub use function::{
+    FunctionBasicBlocks, FunctionBuilder, FunctionEditor, FunctionValue, IntoCallee,
+};
 pub use function_signature::{
-    CallArgs, FunctionParam, FunctionParamList, FunctionReturn, FunctionSignature, IntoCallArg,
-    IntoTypedCallee, IntoVarArgsCallee, TypedFunctionValue, TypedVarArgsFunctionValue,
+    CallArgs, CheckedCallArg, FunctionParam, FunctionParamList, FunctionReturn, FunctionSignature,
+    IntoCallArg, IntoTypedCallee, IntoVarArgsCallee, TypedFunctionValue, TypedVarArgsFunctionValue,
 };
 pub use gep_no_wrap_flags::GepNoWrapFlags;
 pub use global_alias::{GlobalAlias, GlobalAliasBuilder};
@@ -295,7 +299,7 @@ pub use intrinsics::{
     descriptor_for_callee, resolve_intrinsic_name,
 };
 pub use ir_builder::constant_folder::ConstantFolder;
-pub use ir_builder::folder::{IrBuilderFolder, TrustedFolder};
+pub use ir_builder::folder::{FoldWriter, IrBuilderFolder, TrustedFolder};
 pub use ir_builder::no_folder::NoFolder;
 pub use ir_builder::{
     AllocaBuilder, Available, BuilderPositionState, CallBuilder, CallSiteConfig, InPass,

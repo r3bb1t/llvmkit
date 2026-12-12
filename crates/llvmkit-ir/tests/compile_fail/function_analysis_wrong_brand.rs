@@ -23,10 +23,12 @@ fn manager_for<'ctx, B: ModuleBrand + 'ctx>(
 }
 
 fn main() {
-    let left = Module::branded::<Left, _>("left").unwrap();
+    let mut left = Module::branded::<Left, _>("left").unwrap();
     let left_function = left
         .resolve(
-            left.add_typed_function::<(), (), _>("left", Linkage::External)
+            left.layout_token()
+                .globals()
+                .add_typed_function::<(), (), _>("left", Linkage::External)
                 .unwrap(),
         )
         .expect("live ID")

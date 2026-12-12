@@ -35,19 +35,23 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
     let mut module = Module::dynamic("clone-loop");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    ir.set_source_filename(debug_info::SOURCE_FILE);
+    layout.set_source_filename(debug_info::SOURCE_FILE)?;
 
-    let main = ir.add_typed_function::<i32, (i32, Ptr), _>("main", Linkage::External)?;
+    let main = layout
+        .globals()
+        .add_typed_function::<i32, (i32, Ptr), _>("main", Linkage::External)?;
     let (argc, argv) = ir.resolve(main)?.params();
     argc.set_name(&mut layout, "argc")?;
     argv.set_name(&mut layout, "argv")?;
     let function = ir.resolve(main)?.as_function();
-    function.add_attribute(
-        ir,
-        AttrIndex::Param(0),
-        Attribute::enum_attr(AttrKind::NoUndef).expect("noundef is an enum attribute"),
-    );
-    let debug = debug_info::LoopDebugInfo::new(ir, function)?;
+    layout
+        .globals()
+        .edit_function(function.id())?
+        .add_attribute(
+            AttrIndex::Param(0),
+            Attribute::enum_attr(AttrKind::NoUndef).expect("noundef is an enum attribute"),
+        )?;
+    let debug = debug_info::LoopDebugInfo::new(&mut layout, function)?;
 
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let entry_id = entry.id().as_dyn();

@@ -82,10 +82,12 @@ fn derive_builds_nested_named_structs_and_accessors() -> Result<(), IrError> {
     let mut module = module_new!("derived")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<WindowPlacement, (WindowPlacement,), _>(
-        "normalize",
-        Linkage::External,
-    )?;
+    let f = key
+        .globals()
+        .add_typed_function::<WindowPlacement, (WindowPlacement,), _>(
+            "normalize",
+            Linkage::External,
+        )?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (placement,) = m.resolve(f)?.params();
@@ -156,7 +158,9 @@ fn derive_try_from_raw_ir_values() -> Result<(), IrError> {
     let mut module = module_new!("derived_try_from")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (WindowPlacement,), _>("read_raw", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (WindowPlacement,), _>("read_raw", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let arg = m.resolve(f)?.as_function().param(0)?;
@@ -175,10 +179,12 @@ fn derive_struct_fields_unpacks_top_level_fields() -> Result<(), IrError> {
     let mut module = module_new!("derived_fields")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<WindowPlacement, StructFields<WindowPlacement>, _>(
-        "normalize_fields",
-        Linkage::External,
-    )?;
+    let f = key
+        .globals()
+        .add_typed_function::<WindowPlacement, StructFields<WindowPlacement>, _>(
+            "normalize_fields",
+            Linkage::External,
+        )?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (show_cmd, normal_position) = m.resolve(f)?.params();
@@ -221,7 +227,9 @@ fn derive_build_accepts_fields_named_like_helper_parameters() -> Result<(), IrEr
     let mut module = module_new!("collision")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<CollisionNames, (), _>("collision", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<CollisionNames, (), _>("collision", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let value = m.get_or_insert_struct_of::<CollisionNames>()?.build(
@@ -303,7 +311,9 @@ fn a_derived_field_of_each_layout_reads_its_value() -> Result<(), IrError> {
     let mut module = module_new!("layout_reads")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (Sample,), _>("read", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (Sample,), _>("read", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (sample,) = m.resolve(f)?.params();
@@ -345,7 +355,9 @@ fn a_build_reports_only_field_emission_errors() -> Result<(), IrError> {
     let mut module = module_new!("token_build")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<Point, (i32,), _>("make", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Point, (i32,), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();
@@ -375,7 +387,9 @@ fn a_pointer_field_takes_a_space_zero_pointer() -> Result<(), IrError> {
     let mut module = module_new!("pointer_build")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<Node, (), _>("make", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Node, (), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = m.resolve(b.alloca_in::<0, _, _>(m.i32_type(), "slot")?)?;
@@ -450,7 +464,9 @@ fn a_field_type_is_not_shadowed_by_the_derive() -> Result<(), IrError> {
     let mut module = module_new!("shadowed")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (A, Person), _>("take", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (A, Person), _>("take", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (a, person) = m.resolve(f)?.params();
@@ -489,7 +505,9 @@ fn a_raw_identifier_names_nothing_in_the_ir() -> Result<(), IrError> {
     let mut module = module_new!("raw_names")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (Raw,), _>("take", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (Raw,), _>("take", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (value,) = m.resolve(f)?.params();
@@ -520,7 +538,9 @@ fn a_narrowed_space_dyn_pointer_goes_through_try_build() -> Result<(), IrError> 
     let mut module = module_new!("narrowed_pointer")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<Node, (), _>("make", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Node, (), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = m.resolve(b.alloca(m.i32_type(), "slot")?)?;
@@ -556,7 +576,9 @@ fn a_nested_field_takes_a_derived_value() -> Result<(), IrError> {
     let mut module = module_new!("nested_build")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<Rect, (i32,), _>("make", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Rect, (i32,), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();
@@ -589,8 +611,11 @@ fn a_stale_id_is_refused_by_try_build() -> Result<(), IrError> {
     impl ModuleBrand for Generation {}
 
     let stale = {
-        let first = Module::branded::<Generation, _>("first")?;
-        let f = first.add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
+        let mut first = Module::branded::<Generation, _>("first")?;
+        let f = first
+            .layout_token()
+            .globals()
+            .add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
         let (x,) = first.resolve(f)?.params();
         x.id()
         // `first` drops here, releasing the brand; the id survives it.
@@ -599,7 +624,9 @@ fn a_stale_id_is_refused_by_try_build() -> Result<(), IrError> {
     let mut second_module = Module::branded::<Generation, _>("second")?;
     let mut second_key = second_module.layout_token();
     let second = second_key.module();
-    let f = second.add_typed_function::<Point, (), _>("make", Linkage::External)?;
+    let f = second_key
+        .globals()
+        .add_typed_function::<Point, (), _>("make", Linkage::External)?;
     let entry = second
         .resolve(f)?
         .append_basic_block(&mut second_key, "entry")?;
@@ -622,7 +649,9 @@ fn a_field_read_reports_only_field_emission_errors() -> Result<(), IrError> {
     let mut module = module_new!("infallible_read")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (Point,), _>("first", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (Point,), _>("first", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (p,) = m.resolve(f)?.params();
@@ -653,7 +682,9 @@ fn a_constant_struct_field_read_folds() -> Result<(), IrError> {
         .struct_type()
         .const_struct([i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)])?;
     let p = PointValue::try_from(point.as_constant())?;
-    let f = m.add_typed_function::<i32, (), _>("one", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (), _>("one", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
     let x = p.x(&b)?;
@@ -680,7 +711,9 @@ fn a_constant_struct_build_folds() -> Result<(), IrError> {
     let expected = point
         .struct_type()
         .const_struct([i32_ty.const_int(1_i32), i32_ty.const_int(2_i32)])?;
-    let f = m.add_typed_function::<Point, (), _>("one_two", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Point, (), _>("one_two", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
     let p = point.build(&b, 1_i32, 2_i32, "p")?;
@@ -700,7 +733,9 @@ fn a_dynamic_module_reads_with_try() -> Result<(), IrError> {
     let mut module = Module::dynamic("dynamic_read");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (Point,), _>("first", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (Point,), _>("first", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
     let (p,) = m.resolve(f)?.params();
@@ -722,7 +757,9 @@ fn derived_fields_keep_their_types_before_a_terminator() -> Result<(), IrError> 
     let mut module = Module::dynamic("before");
     let mut layout = module.layout_token();
     let m = layout.module();
-    let function = m.add_typed_function::<Point, (Point,), _>("identity", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<Point, (Point,), _>("identity", Linkage::External)?;
     let function = m.resolve(function)?;
     let (point,) = function.params();
     let entry = function.append_basic_block(&mut layout, "entry")?;
@@ -760,7 +797,9 @@ fn a_custom_field_kind_names_its_layout() -> Result<(), IrError> {
     let mut module = module_new!("custom_kind")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (Run,), _>("pace", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (Run,), _>("pace", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (run,) = m.resolve(f)?.params();
@@ -806,7 +845,9 @@ fn renaming_a_schema_struct_is_refused_with_constant_folder() -> Result<(), IrEr
     let mut module = module_new!("rename_constant")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
     let point = m.get_or_insert_struct_of::<Point>()?;
@@ -836,7 +877,9 @@ fn renaming_a_schema_struct_is_refused_with_no_folder() -> Result<(), IrError> {
     let mut module = module_new!("rename_no_folder")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let point = m.get_or_insert_struct_of::<Point>()?;
@@ -911,7 +954,9 @@ fn a_struct_a_schema_value_checked_keeps_its_name() -> Result<(), IrError> {
     let hand = m.get_or_insert_named_struct("Point");
     m.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = m.function_type(m.void_type(), [hand.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let p = PointValue::try_from(m.resolve(f)?.param(0)?)?;
@@ -944,7 +989,9 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
     let hand = m.get_or_insert_named_struct("Point");
     m.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = m.function_type(m.void_type(), [hand.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
@@ -961,14 +1008,18 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
     b.ret_void()?;
     assert!(m.verify_borrowed().is_ok());
 
-    let second = module_new!("rename_verified")?;
+    let mut second_owner = module_new!("rename_verified")?;
+    let mut second_layout = second_owner.layout_token();
+    let second = second_layout.module();
     let i32_ty = second.i32_type();
     let hand = second.get_or_insert_named_struct("Point");
     second.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = second.function_type(second.void_type(), [hand.as_type()])?;
-    second.add_function_dyn("g", fn_ty, Linkage::External)?;
+    second_layout
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let g = second.function::<()>("g")?.expect("declared above");
-    let verified = second.verify()?;
+    let verified = second_owner.verify()?;
     let typed = verified.resolve(g)?.with_typed_signature::<fn(Point)>()?;
     let second = verified.unverify();
     let hand = second.named_struct("Point").expect("defined above");
@@ -989,12 +1040,16 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
 /// holds the struct too.
 #[test]
 fn a_struct_a_typed_signature_checked_keeps_its_name() -> Result<(), IrError> {
-    let m = module_new!("rename_signature")?;
+    let mut m_owner = module_new!("rename_signature")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let hand = m.get_or_insert_named_struct("Point");
     m.set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
     let fn_ty = m.function_type(hand.as_type(), [hand.as_type()])?;
-    let f = m.add_function_dyn("echo", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("echo", fn_ty, Linkage::External)?;
     let _ = m.resolve(f)?.with_typed_signature::<fn(Point) -> Point>()?;
     assert_eq!(
         m.set_struct_name(hand, "Old"),

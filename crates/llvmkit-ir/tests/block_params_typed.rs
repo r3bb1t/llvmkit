@@ -23,7 +23,8 @@ fn append_block_typed_yields_typed_params_from_head_phis() -> Result<(), IrError
     let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
 
@@ -73,7 +74,8 @@ fn append_block_with_params_stays_erased() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
 
@@ -100,7 +102,8 @@ fn append_block_typed_unit_params() -> Result<(), IrError> {
     let mut module = module_new!("block_params_unit")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
 

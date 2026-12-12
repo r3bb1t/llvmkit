@@ -19,7 +19,9 @@ fn shl_plain() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("shl_plain", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("shl_plain", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -39,7 +41,9 @@ fn lshr_plain() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("lshr_plain", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("lshr_plain", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -59,7 +63,9 @@ fn ashr_plain() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("ashr_plain", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ashr_plain", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -80,7 +86,9 @@ fn shl_nuw_nsw() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("shl_both", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("shl_both", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -100,7 +108,9 @@ fn lshr_exact() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("lshr_exact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("lshr_exact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -120,7 +130,9 @@ fn ashr_exact() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("ashr_exact", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ashr_exact", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;

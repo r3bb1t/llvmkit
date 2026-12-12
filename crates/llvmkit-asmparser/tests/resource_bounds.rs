@@ -193,7 +193,8 @@ fn erasing_every_user_of_one_value_is_linear() {
         let fn_ty = m
             .function_type(m.void_type(), [m.i32_type().as_type()])
             .expect("a valid function type");
-        let f = m
+        let f = key
+            .globals()
             .add_function_dyn("f", fn_ty, Linkage::External)
             .expect("a fresh name");
         let entry = m

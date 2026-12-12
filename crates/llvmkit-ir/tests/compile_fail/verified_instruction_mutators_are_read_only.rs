@@ -40,27 +40,38 @@ fn main() {
                 }
                 match instruction.kind() {
                     Some(InstructionKind::Call(call)) => {
-                        call.set_tail_call_kind(&other, TailCallKind::Tail);
-                        call.set_attributes(&other, CallAttributeData::default());
+                        call.set_tail_call_kind(&mut other.layout_token(), TailCallKind::Tail);
+                        call.set_attributes(
+                            &mut other.layout_token(),
+                            CallAttributeData::default(),
+                        );
                     }
                     Some(InstructionKind::AtomicRmw(rmw)) => {
                         rmw.set_value_operand(&mut other.layout_token(), rmw.value_operand())
                             .expect("set");
                     }
                     Some(InstructionKind::Phi(PhiKind::Int(phi))) => {
-                        phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+                        phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
+                            .expect("set");
                     }
                     Some(InstructionKind::Phi(PhiKind::Other(phi))) => {
-                        phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+                        phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
+                            .expect("set");
                     }
                     _ => {}
                 }
                 match instruction.terminator_kind() {
                     Some(TerminatorKind::Invoke(invoke)) => {
-                        invoke.set_attributes(&other, CallAttributeData::default());
+                        invoke.set_attributes(
+                            &mut other.layout_token(),
+                            CallAttributeData::default(),
+                        );
                     }
                     Some(TerminatorKind::CallBr(callbr)) => {
-                        callbr.set_attributes(&other, CallAttributeData::default());
+                        callbr.set_attributes(
+                            &mut other.layout_token(),
+                            CallAttributeData::default(),
+                        );
                     }
                     _ => {}
                 }

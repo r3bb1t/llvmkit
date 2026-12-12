@@ -56,7 +56,10 @@ fn run_lines(source: &str) -> Vec<RunLine<'_>> {
 fn instsimplify(source: &str, data_layout: Option<&str>) -> String {
     let mut module = Module::dynamic("instsimplify");
     if let Some(layout) = data_layout {
-        module.set_data_layout(DataLayout::parse(layout).expect("the RUN line's layout parses"));
+        module
+            .layout_token()
+            .set_data_layout(DataLayout::parse(layout).expect("the RUN line's layout parses"))
+            .expect("publish directive");
     }
     Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")

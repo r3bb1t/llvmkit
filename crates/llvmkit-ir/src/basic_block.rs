@@ -72,13 +72,13 @@ enum BlockPlacementState {
 pub(super) struct BasicBlockData {
     /// Owning function. `None` for an orphan block (no function yet
     /// attached). Mirrors LLVM's `BasicBlock::Parent`.
-    placement: Cell<BlockPlacementState>,
+    placement: crate::publication_cell::PublicationCell<BlockPlacementState>,
     // Cold until an edit target explicitly observes a neighbourhood.
     placement_observed: Cell<bool>,
     /// The instruction value ids in program order. A [`KeyedList`], as
     /// upstream's `InstList` is an intrusive list: inserting next to an
     /// instruction and erasing one are constant time.
-    pub(super) instructions: RefCell<KeyedList<ValueSlot>>,
+    pub(super) instructions: crate::publication_cell::PublicationStorage<KeyedList<ValueSlot>>,
     /// How many **block parameters** this block was created with, in the
     /// Swift-SIL / MLIR sense: the count declared by
     /// [`IrBuilder::append_block_with_params`](crate::IrBuilder::append_block_with_params),
@@ -94,7 +94,7 @@ pub(super) struct BasicBlockData {
     /// [`block_parameter_phis`]). It is the one-`Cell` fact that lets
     /// [`require_no_block_parameters`] leave the hot path — every branch to a
     /// param-less block — without touching the instruction list.
-    pub(super) parameter_count: Cell<usize>,
+    pub(super) parameter_count: crate::publication_cell::PublicationCell<usize>,
 }
 
 impl BasicBlockData {
@@ -109,8 +109,8 @@ impl BasicBlockData {
         }
     }
 
-    pub(super) fn retire(&self) {
-        self.placement.set(BlockPlacementState::Erased);
+    pub(super) fn retire(&self, edit: &PendingSemanticEdit<'_>) {
+        self.placement.set(edit, BlockPlacementState::Erased);
     }
 
     #[inline]
@@ -123,11 +123,11 @@ impl BasicBlockData {
     pub(super) fn new(parent: Option<ValueSlot>) -> Self {
         Self {
             placement_observed: Cell::new(false),
-            placement: Cell::new(
+            placement: crate::publication_cell::PublicationCell::new(
                 parent.map_or(BlockPlacementState::Orphan, BlockPlacementState::Attached),
             ),
-            instructions: RefCell::new(KeyedList::new()),
-            parameter_count: Cell::new(0),
+            instructions: crate::publication_cell::PublicationStorage::new(KeyedList::new()),
+            parameter_count: crate::publication_cell::PublicationCell::new(0),
         }
     }
 }
@@ -637,7 +637,7 @@ where
     {
         let lowered = args
             .lower(self.module.proven_mutable(), crate::CrateOnly(()))
-            .map(|lowered| lowered.0);
+            .map(|lowered| lowered.slots);
         BlockCall {
             target: self.id(),
             lowered,
@@ -727,24 +727,38 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlock<'ctx, Dyn, Unterminated, B> {
     /// as upstream's `InstructionsTest.AlterInvokeBundles` does; llvmkit does
     /// not yet port `BasicBlock::insertInto`, so an orphan cannot later join a
     /// function (`docs/future-work.md`).
-    pub fn create_orphan<Name>(module_token: &'ctx Module<B, Unverified>, name: Name) -> Self
+    ///
+    /// The layout token admits the owning module. Refuses an invalid
+    /// local name or an unavailable revision before allocating a slot.
+    pub fn create_orphan<Name>(
+        layout: &mut LayoutToken<'ctx, B>,
+        name: Name,
+    ) -> Result<Self, crate::NamedPublicationError>
     where
         Name: Into<String>,
     {
+        let module_token = layout.module();
         let module = module_token.core_ref();
+        let name = name.into();
+        crate::value_symbol_table::ValueSymbolTable::validate_name(&name)?;
         let label_ty = module
             .label_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let name = name.into();
-        let id = module.context().push_value(ValueData {
+        let edit = module.begin_publication(None)?;
+        let id = edit.core().context().push_value(ValueData {
             ty: label_ty,
             name: RefCell::new((!name.is_empty()).then_some(name)),
             debug_loc: None,
             kind: ValueKindData::BasicBlock(BasicBlockData::new(None)),
             use_list: RefCell::new(UseList::new()),
         });
-        Self::from_parts(id, module_token.capability_ref(), label_ty)
+        edit.complete();
+        Ok(Self::from_parts(
+            id,
+            module_token.capability_ref(),
+            label_ty,
+        ))
     }
 }
 
@@ -1147,7 +1161,7 @@ impl<
         C: CanMutate,
     {
         let data = edit.block(self.id);
-        let mut list = data.instructions.borrow_mut();
+        let mut list = data.instructions.write(edit);
         if data.placement_observed.get() {
             self.invalidate_adjacent(list.last());
         }
@@ -1170,7 +1184,7 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.write(edit);
         self.invalidate_neighbours(&list, instr);
         list.remove(instr)
     }
@@ -1191,7 +1205,7 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.write(edit);
         if list.insert_before(before, instr) {
             self.invalidate_neighbours(&list, instr);
             Ok(())
@@ -1212,7 +1226,7 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.write(edit);
         if list.insert_after(after, instr) {
             self.invalidate_neighbours(&list, instr);
             Ok(())
@@ -1235,7 +1249,7 @@ impl<
     ) where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.write(edit);
         // The first instruction that is not a phi; the walk costs the
         // leading phis, as `getFirstNonPHI` does.
         let first_non_phi = list.iter().find(|iid| {
@@ -1259,7 +1273,7 @@ impl<
     where
         C: CanMutate,
     {
-        let mut instructions = edit.block(self.id).instructions.borrow_mut();
+        let mut instructions = edit.block(self.id).instructions.write(edit);
         let first = instructions.iter().next();
         if let Some(first) = first {
             instructions.insert_before(first, id);
@@ -1284,7 +1298,7 @@ impl<
     where
         C: CanMutate,
     {
-        edit.block(self.id).parameter_count.set(count);
+        edit.block(self.id).parameter_count.set(edit, count);
     }
 }
 
@@ -1336,7 +1350,7 @@ pub(super) struct ParameterPhi<'ctx> {
 ///
 /// Single source of truth for "how many parameters does this block have":
 /// shared by the block-argument seeding path
-/// (`IrBuilder::add_block_args`) and by [`require_no_block_parameters`],
+/// (`IrBuilder::admit_edge`) and by [`require_no_block_parameters`],
 /// so the arity a `_with_args` builder checks against and the arity a plain
 /// branch is rejected for cannot drift apart.
 pub(crate) fn block_parameter_phis<'ctx, B: ModuleBrand>(
@@ -1465,7 +1479,7 @@ impl<
         };
         let edit = module.begin_semantic_edit()?;
         let drained: Vec<ValueSlot> = {
-            let mut src = edit.block(self.id).instructions.borrow_mut();
+            let mut src = edit.block(self.id).instructions.write(&edit);
             core::mem::take(&mut *src).to_vec()
         };
         if rehome_names && let Some(source_fn_id) = source_fn_id {
@@ -1475,7 +1489,7 @@ impl<
             }
         }
         {
-            let mut dst = edit.block(dest_id).instructions.borrow_mut();
+            let mut dst = edit.block(dest_id).instructions.write(&edit);
             dest.invalidate_adjacent(dst.last());
             dst.extend(drained.iter().copied());
         }
@@ -1551,7 +1565,7 @@ impl<
             let InstructionKindData::Phi(phi) = &data.kind else {
                 break;
             };
-            for incoming in phi.incoming.borrow_mut().iter_mut() {
+            for incoming in phi.incoming.write(edit).iter_mut() {
                 if incoming.1 == old {
                     incoming.1 = new;
                 }
@@ -1693,11 +1707,11 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         let suffix: Vec<ValueSlot> = edit
             .block(self.id)
             .instructions
-            .borrow_mut()
+            .write(&edit)
             .split_off_from(split_point);
         edit.block(new_id)
             .instructions
-            .borrow_mut()
+            .write(&edit)
             .extend(suffix.iter().copied());
         for id in &suffix {
             edit.attach_instruction(*id, new_id);
@@ -1818,14 +1832,14 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         let prefix: Vec<ValueSlot> = edit
             .block(self.id)
             .instructions
-            .borrow_mut()
+            .write(&edit)
             .take_before(split_point);
         if !prefix.is_empty() {
             self.invalidate_adjacent(Some(split_point));
         }
         edit.block(new_id)
             .instructions
-            .borrow_mut()
+            .write(&edit)
             .extend(prefix.iter().copied());
         for id in &prefix {
             edit.attach_instruction(*id, new_id);
@@ -1846,7 +1860,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             };
             // TI->replaceSuccessorWith(this, New);
             if let ValueKindData::Instruction(data) = &self.module.value_data(terminator).kind {
-                crate::cfg::replace_successor_with(&data.kind, self.id, new_id);
+                crate::cfg::replace_successor_with(&edit, &data.kind, self.id, new_id);
             }
             crate::cfg::sync_block_uses(&edit, terminator, self.id);
             crate::cfg::sync_block_uses(&edit, terminator, new_id);
@@ -2109,7 +2123,10 @@ mod tests {
         let fn_ty = m
             .function_type_no_parameters(void_ty)
             .expect("valid function type");
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+        let f = m_layout
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)
+            .unwrap();
         let bb = m
             .resolve(f)
             .expect("live ID")
@@ -2139,7 +2156,10 @@ mod tests {
         let fn_ty = m
             .function_type_no_parameters(void_ty)
             .expect("valid function type");
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+        let f = m_layout
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)
+            .unwrap();
         let bb = m
             .resolve(f)
             .expect("live ID")

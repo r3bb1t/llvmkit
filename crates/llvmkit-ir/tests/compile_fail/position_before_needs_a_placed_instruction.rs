@@ -15,7 +15,8 @@ fn main() {
     let fn_ty = m
         .function_type_no_parameters(i32_ty)
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)
         .expect("function");
     let entry = m

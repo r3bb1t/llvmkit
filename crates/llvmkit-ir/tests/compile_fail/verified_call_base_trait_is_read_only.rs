@@ -30,7 +30,8 @@ use llvmkit_ir::{
 
 fn main() {
     // A second unverified module of the same brand: its token type-checks.
-    let other = Module::dynamic("other");
+    let mut other = Module::dynamic("other");
+    let mut layout = other.layout_token();
     let m = Module::dynamic("m").verify().expect("verifies");
     for function in m.as_view().functions() {
         for block in function.basic_blocks() {
@@ -38,27 +39,27 @@ fn main() {
                 if let Some(InstructionKind::Call(call)) = instruction.kind() {
                     let _ = CallBase::with_operand_bundles(
                         call,
-                        &other,
+                        &mut layout,
                         Vec::<OperandBundleDef<'_, DynBrand>>::new(),
                     );
-                    CallBase::set_attributes(call, &other, CallAttributeData::default());
+                    CallBase::set_attributes(call, &mut layout, CallAttributeData::default());
                 }
                 match instruction.terminator_kind() {
                     Some(TerminatorKind::Invoke(invoke)) => {
                         let _ = CallBase::with_operand_bundles(
                             invoke,
-                            &other,
+                            &mut layout,
                             Vec::<OperandBundleDef<'_, DynBrand>>::new(),
                         );
-                        CallBase::set_attributes(invoke, &other, CallAttributeData::default());
+                        CallBase::set_attributes(invoke, &mut layout, CallAttributeData::default());
                     }
                     Some(TerminatorKind::CallBr(callbr)) => {
                         let _ = CallBase::with_operand_bundles(
                             callbr,
-                            &other,
+                            &mut layout,
                             Vec::<OperandBundleDef<'_, DynBrand>>::new(),
                         );
-                        CallBase::set_attributes(callbr, &other, CallAttributeData::default());
+                        CallBase::set_attributes(callbr, &mut layout, CallAttributeData::default());
                     }
                     _ => {}
                 }

@@ -16,10 +16,13 @@ use llvmkit_ir::{
 };
 
 /// Append one pre-built flag tuple to `!llvm.module.flags`.
-fn add_flag<B: ModuleBrand>(m: &Module<B>, operands: &[MetadataId<B>]) -> Result<(), IrError> {
-    let tuple = m.metadata_tuple(operands)?;
-    let flags = m.get_or_insert_named_metadata(NamedMetadataName::ModuleFlags);
-    m.named_metadata_add_operand(flags, tuple)
+fn add_flag<B: ModuleBrand>(
+    layout: &mut llvmkit_ir::LayoutToken<'_, B>,
+    operands: &[MetadataId<B>],
+) -> Result<(), IrError> {
+    let tuple = layout.module().metadata_tuple(operands)?;
+    let flags = layout.get_or_insert_named_metadata(NamedMetadataName::ModuleFlags)?;
+    layout.named_metadata_add_operand(flags, tuple)
 }
 
 /// `i32 <v>` as a metadata operand.
@@ -48,9 +51,9 @@ fn assert_flag_error(err: &IrError, rule: VerifierRule, fragment: &str) {
 /// `CHECK: incorrect number of operands in module flag`.
 #[test]
 fn incorrect_number_of_operands_in_module_flag() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
-    add_flag(&m, &[one])?;
+    add_flag(&mut m.layout_token(), &[one])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -65,10 +68,10 @@ fn incorrect_number_of_operands_in_module_flag() -> Result<(), IrError> {
 /// integer)`.
 #[test]
 fn behavior_operand_must_be_a_constant_integer() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let foo = m.metadata_string("foo");
     let forty_two = int32(&m, 42)?;
-    add_flag(&m, &[foo, foo, forty_two])?;
+    add_flag(&mut m.layout_token(), &[foo, foo, forty_two])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -82,11 +85,11 @@ fn behavior_operand_must_be_a_constant_integer() -> Result<(), IrError> {
 /// `CHECK: invalid behavior operand in module flag (unexpected constant)`.
 #[test]
 fn behavior_operand_constant_out_of_range() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let bad = int32(&m, 999)?;
     let foo = m.metadata_string("foo");
     let forty_three = int32(&m, 43)?;
-    add_flag(&m, &[bad, foo, forty_three])?;
+    add_flag(&mut m.layout_token(), &[bad, foo, forty_three])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -100,10 +103,10 @@ fn behavior_operand_constant_out_of_range() -> Result<(), IrError> {
 /// `CHECK: invalid ID operand in module flag (expected metadata string)`.
 #[test]
 fn id_operand_must_be_a_metadata_string() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let forty_four = int32(&m, 44)?;
-    add_flag(&m, &[one, one, forty_four])?;
+    add_flag(&mut m.layout_token(), &[one, one, forty_four])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -118,11 +121,11 @@ fn id_operand_must_be_a_metadata_string() -> Result<(), IrError> {
 /// pair)`.
 #[test]
 fn require_value_must_be_a_metadata_pair() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let three = int32(&m, 3)?;
     let bla = m.metadata_string("bla");
     let forty_five = int32(&m, 45)?;
-    add_flag(&m, &[three, bla, forty_five])?;
+    add_flag(&mut m.layout_token(), &[three, bla, forty_five])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -137,12 +140,12 @@ fn require_value_must_be_a_metadata_pair() -> Result<(), IrError> {
 /// pair)` (a node, but not a two-element pair).
 #[test]
 fn require_value_pair_must_have_two_operands() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let three = int32(&m, 3)?;
     let bla = m.metadata_string("bla");
     let forty_six = int32(&m, 46)?;
     let not_a_pair = m.metadata_tuple([forty_six])?;
-    add_flag(&m, &[three, bla, not_a_pair])?;
+    add_flag(&mut m.layout_token(), &[three, bla, not_a_pair])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -157,13 +160,13 @@ fn require_value_pair_must_have_two_operands() -> Result<(), IrError> {
 /// should be a string)`.
 #[test]
 fn require_pair_first_operand_must_be_a_string() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let three = int32(&m, 3)?;
     let bla = m.metadata_string("bla");
     let forty_seven = int32(&m, 47)?;
     let forty_eight = int32(&m, 48)?;
     let pair = m.metadata_tuple([forty_seven, forty_eight])?;
-    add_flag(&m, &[three, bla, pair])?;
+    add_flag(&mut m.layout_token(), &[three, bla, pair])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -178,14 +181,14 @@ fn require_pair_first_operand_must_be_a_string() -> Result<(), IrError> {
 /// be unique (or of 'require' type)`.
 #[test]
 fn flag_identifiers_must_be_unique() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let foo = m.metadata_string("foo");
     let one = int32(&m, 1)?;
     let two = int32(&m, 2)?;
     let forty_nine = int32(&m, 49)?;
     let fifty = int32(&m, 50)?;
-    add_flag(&m, &[one, foo, forty_nine])?;
-    add_flag(&m, &[two, foo, fifty])?;
+    add_flag(&mut m.layout_token(), &[one, foo, forty_nine])?;
+    add_flag(&mut m.layout_token(), &[two, foo, fifty])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -201,14 +204,14 @@ fn flag_identifiers_must_be_unique() -> Result<(), IrError> {
 /// requirement whose value matches verifies.
 #[test]
 fn distinct_ids_and_a_satisfied_requirement_verify() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let bar = m.metadata_string("bar");
     let two = int32(&m, 2)?;
     let three = int32(&m, 3)?;
     let fifty_one = int32(&m, 51)?;
-    add_flag(&m, &[two, bar, fifty_one])?;
+    add_flag(&mut m.layout_token(), &[two, bar, fifty_one])?;
     let requirement = m.metadata_tuple([bar, fifty_one])?;
-    add_flag(&m, &[three, bar, requirement])?;
+    add_flag(&mut m.layout_token(), &[three, bar, requirement])?;
     m.verify_borrowed()?;
     Ok(())
 }
@@ -218,11 +221,11 @@ fn distinct_ids_and_a_satisfied_requirement_verify() -> Result<(), IrError> {
 /// (expected a metadata node)`.
 #[test]
 fn append_value_must_be_a_metadata_node() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let five = int32(&m, 5)?;
     let name = m.metadata_string("flag-2");
     let fifty_six = int32(&m, 56)?;
-    add_flag(&m, &[five, name, fifty_six])?;
+    add_flag(&mut m.layout_token(), &[five, name, fifty_six])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -236,12 +239,12 @@ fn append_value_must_be_a_metadata_node() -> Result<(), IrError> {
 /// the `CHECK-NOT` half: an `append` flag with a node value verifies.
 #[test]
 fn append_with_a_node_value_verifies() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let five = int32(&m, 5)?;
     let name = m.metadata_string("flag-4");
     let fifty_seven = int32(&m, 57)?;
     let node = m.metadata_tuple([fifty_seven])?;
-    add_flag(&m, &[five, name, node])?;
+    add_flag(&mut m.layout_token(), &[five, name, node])?;
     m.verify_borrowed()?;
     Ok(())
 }
@@ -251,10 +254,10 @@ fn append_with_a_node_value_verifies() -> Result<(), IrError> {
 /// integer)`.
 #[test]
 fn max_value_must_be_a_constant_integer() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let seven = int32(&m, 7)?;
     let max = m.metadata_string("max");
-    add_flag(&m, &[seven, max, max])?;
+    add_flag(&mut m.layout_token(), &[seven, max, max])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -269,10 +272,10 @@ fn max_value_must_be_a_constant_integer() -> Result<(), IrError> {
 /// non-negative integer)`.
 #[test]
 fn min_value_must_be_a_constant_integer() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let eight = int32(&m, 8)?;
     let min = m.metadata_string("min");
-    add_flag(&m, &[eight, min, min])?;
+    add_flag(&mut m.layout_token(), &[eight, min, min])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -287,11 +290,11 @@ fn min_value_must_be_a_constant_integer() -> Result<(), IrError> {
 /// non-negative integer)`.
 #[test]
 fn min_value_must_be_non_negative() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let eight = int32(&m, 8)?;
     let min = m.metadata_string("min");
     let minus_one = int32(&m, -1)?;
-    add_flag(&m, &[eight, min, minus_one])?;
+    add_flag(&mut m.layout_token(), &[eight, min, minus_one])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -306,13 +309,13 @@ fn min_value_must_be_non_negative() -> Result<(), IrError> {
 /// module`.
 #[test]
 fn requirement_on_an_absent_flag_is_invalid() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let three = int32(&m, 3)?;
     let bar = m.metadata_string("bar");
     let missing = m.metadata_string("no-such-flag");
     let fifty_two = int32(&m, 52)?;
     let requirement = m.metadata_tuple([missing, fifty_two])?;
-    add_flag(&m, &[three, bar, requirement])?;
+    add_flag(&mut m.layout_token(), &[three, bar, requirement])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -327,16 +330,16 @@ fn requirement_on_an_absent_flag_is_invalid() -> Result<(), IrError> {
 /// requirement on flag, flag does not have the required value`.
 #[test]
 fn requirement_with_a_different_value_is_invalid() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let three = int32(&m, 3)?;
     let flag_zero = m.metadata_string("flag-0");
     let bar = m.metadata_string("bar");
     let fifty_three = int32(&m, 53)?;
     let fifty_four = int32(&m, 54)?;
-    add_flag(&m, &[one, flag_zero, fifty_three])?;
+    add_flag(&mut m.layout_token(), &[one, flag_zero, fifty_three])?;
     let requirement = m.metadata_tuple([flag_zero, fifty_four])?;
-    add_flag(&m, &[three, bar, requirement])?;
+    add_flag(&mut m.layout_token(), &[three, bar, requirement])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -354,16 +357,16 @@ fn requirement_with_a_different_value_is_invalid() -> Result<(), IrError> {
 /// structural comparison standing in for uniquing.
 #[test]
 fn requirement_with_the_required_value_verifies() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let three = int32(&m, 3)?;
     let flag_one = m.metadata_string("flag-1");
     let bar = m.metadata_string("bar");
     let flag_value = int32(&m, 55)?;
-    add_flag(&m, &[one, flag_one, flag_value])?;
+    add_flag(&mut m.layout_token(), &[one, flag_one, flag_value])?;
     let required_value = int32(&m, 55)?;
     let requirement = m.metadata_tuple([flag_one, required_value])?;
-    add_flag(&m, &[three, bar, requirement])?;
+    add_flag(&mut m.layout_token(), &[three, bar, requirement])?;
     m.verify_borrowed()?;
     Ok(())
 }
@@ -373,9 +376,9 @@ fn requirement_with_the_required_value_verifies() -> Result<(), IrError> {
 /// module flag (expected constant integer)`.
 #[test]
 fn null_behavior_operand_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let null = m.metadata_node(MetadataKind::Null)?;
-    add_flag(&m, &[null, null, null])?;
+    add_flag(&mut m.layout_token(), &[null, null, null])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -390,10 +393,10 @@ fn null_behavior_operand_is_rejected() -> Result<(), IrError> {
 /// flag (expected metadata string)`.
 #[test]
 fn null_id_operand_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let null = m.metadata_node(MetadataKind::Null)?;
-    add_flag(&m, &[one, null, null])?;
+    add_flag(&mut m.layout_token(), &[one, null, null])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -409,11 +412,11 @@ fn null_id_operand_is_rejected() -> Result<(), IrError> {
 /// argument`.
 #[test]
 fn semantic_interposition_requires_a_constant_integer() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let key = m.metadata_string("SemanticInterposition");
     let float_one = m.metadata_constant(m.f32_type().const_float(1.0))?;
-    add_flag(&m, &[one, key, float_one])?;
+    add_flag(&mut m.layout_token(), &[one, key, float_one])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -430,11 +433,11 @@ fn semantic_interposition_requires_a_constant_integer() -> Result<(), IrError> {
 /// the SemanticInterposition sibling fixture's `float 1.`.
 #[test]
 fn wchar_size_requires_a_constant_integer() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let key = m.metadata_string("wchar_size");
     let float_one = m.metadata_constant(m.f32_type().const_float(1.0))?;
-    add_flag(&m, &[one, key, float_one])?;
+    add_flag(&mut m.layout_token(), &[one, key, float_one])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -451,11 +454,11 @@ fn wchar_size_requires_a_constant_integer() -> Result<(), IrError> {
 /// metadata exists, per the upstream comment about the bitcode reader.
 #[test]
 fn linker_options_flag_requires_the_upgraded_named_metadata() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let six = int32(&m, 6)?;
     let key = m.metadata_string("Linker Options");
     let empty = m.metadata_tuple([])?;
-    add_flag(&m, &[six, key, empty])?;
+    add_flag(&mut m.layout_token(), &[six, key, empty])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -463,7 +466,8 @@ fn linker_options_flag_requires_the_upgraded_named_metadata() -> Result<(), IrEr
         "'Linker Options' named metadata no longer supported",
     );
     // The upgraded module — same flag plus the named metadata — verifies.
-    m.get_or_insert_named_metadata(NamedMetadataName::LinkerOptions);
+    m.layout_token()
+        .get_or_insert_named_metadata(NamedMetadataName::LinkerOptions)?;
     m.verify_borrowed()?;
     Ok(())
 }
@@ -474,11 +478,11 @@ fn linker_options_flag_requires_the_upgraded_named_metadata() -> Result<(), IrEr
 /// module flags must be present`.
 #[test]
 fn pauthabi_platform_without_version_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let key = m.metadata_string("aarch64-elf-pauthabi-platform");
     let two = int32(&m, 2)?;
-    add_flag(&m, &[one, key, two])?;
+    add_flag(&mut m.layout_token(), &[one, key, two])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -493,11 +497,11 @@ fn pauthabi_platform_without_version_is_rejected() -> Result<(), IrError> {
 /// `CHECK` line.
 #[test]
 fn pauthabi_version_without_platform_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let key = m.metadata_string("aarch64-elf-pauthabi-version");
     let thirty_one = int32(&m, 31)?;
-    add_flag(&m, &[one, key, thirty_one])?;
+    add_flag(&mut m.layout_token(), &[one, key, thirty_one])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -514,14 +518,14 @@ fn pauthabi_version_without_platform_is_rejected() -> Result<(), IrError> {
 /// cannot silently become "never".
 #[test]
 fn pauthabi_pair_verifies() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let one = int32(&m, 1)?;
     let platform_key = m.metadata_string("aarch64-elf-pauthabi-platform");
     let version_key = m.metadata_string("aarch64-elf-pauthabi-version");
     let two = int32(&m, 2)?;
     let thirty_one = int32(&m, 31)?;
-    add_flag(&m, &[one, platform_key, two])?;
-    add_flag(&m, &[one, version_key, thirty_one])?;
+    add_flag(&mut m.layout_token(), &[one, platform_key, two])?;
+    add_flag(&mut m.layout_token(), &[one, version_key, thirty_one])?;
     m.verify_borrowed()?;
     Ok(())
 }
@@ -534,18 +538,23 @@ fn pauthabi_pair_verifies() -> Result<(), IrError> {
 /// `ptr`-typed metadata constants, and a `!{i32 5, !"CG Profile", !1}` flag
 /// whose `!1` holds exactly `entries`.
 fn add_cg_profile_flag<B: ModuleBrand>(
-    m: &Module<B>,
+    layout: &mut llvmkit_ir::LayoutToken<'_, B>,
     entries: &[MetadataId<B>],
 ) -> Result<(MetadataId<B>, MetadataId<B>), IrError> {
+    let m = layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let a = layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
+    let b = layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let list = m.metadata_tuple(entries)?;
     let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(m, &[five, key, list])?;
+    add_flag(layout, &[five, key, list])?;
     Ok((a_ptr, b_ptr))
 }
 
@@ -554,18 +563,24 @@ fn add_cg_profile_flag<B: ModuleBrand>(
 /// `(function, function, count)` triple verifies.
 #[test]
 fn cg_profile_valid_entry_verifies() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let a = m_layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
+    let b = m_layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_ptr, b_ptr, count])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     m.verify_borrowed()?;
     Ok(())
 }
@@ -574,17 +589,23 @@ fn cg_profile_valid_entry_verifies() -> Result<(), IrError> {
 /// `CHECK: expected a MDNode triple`.
 #[test]
 fn cg_profile_entry_must_have_three_operands() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let a = m_layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
+    let b = m_layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let entry = m.metadata_tuple([a_ptr, b_ptr])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -598,9 +619,9 @@ fn cg_profile_entry_must_have_three_operands() -> Result<(), IrError> {
 /// `CHECK: expected a MDNode triple` (a string is not a node).
 #[test]
 fn cg_profile_string_entry_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m = module_new!("m")?;
     let empty_string = m.metadata_string("");
-    add_cg_profile_flag(&m, &[empty_string])?;
+    add_cg_profile_flag(&mut m.layout_token(), &[empty_string])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -615,18 +636,24 @@ fn cg_profile_string_entry_is_rejected() -> Result<(), IrError> {
 /// triple` (four operands).
 #[test]
 fn cg_profile_four_operand_entry_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let a = m_layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
+    let b = m_layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_ptr, b_ptr, count, count])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -640,17 +667,21 @@ fn cg_profile_four_operand_entry_is_rejected() -> Result<(), IrError> {
 /// `CHECK: expected a Function or null` (the caller operand).
 #[test]
 fn cg_profile_caller_must_be_a_function_or_null() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let b = m_layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let a_string = m.metadata_string("a");
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_string, b_ptr, count])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -664,17 +695,21 @@ fn cg_profile_caller_must_be_a_function_or_null() -> Result<(), IrError> {
 /// `CHECK: expected a Function or null` (the callee operand).
 #[test]
 fn cg_profile_callee_must_be_a_function_or_null() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
+    let a = m_layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_string = m.metadata_string("b");
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_ptr, b_string, count])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -688,18 +723,24 @@ fn cg_profile_callee_must_be_a_function_or_null() -> Result<(), IrError> {
 /// `CHECK: expected an integer constant`.
 #[test]
 fn cg_profile_count_must_be_an_integer_constant() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let a = m_layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
+    let b = m_layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let not_a_count = m.metadata_string("");
     let entry = m.metadata_tuple([a_ptr, b_ptr, not_a_count])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,
@@ -714,18 +755,24 @@ fn cg_profile_count_must_be_an_integer_constant() -> Result<(), IrError> {
 /// callees are fine, a null count is not).
 #[test]
 fn cg_profile_null_count_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("m")?;
+    let mut m_owner = module_new!("m")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void_fn = m.function_type_no_parameters(m.void_type())?;
-    let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
+    let a = m_layout
+        .globals()
+        .add_function_dyn("a", void_fn, Linkage::External)?;
+    let b = m_layout
+        .globals()
+        .add_function_dyn("b", void_fn, Linkage::External)?;
     let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let null = m.metadata_node(MetadataKind::Null)?;
     let entry = m.metadata_tuple([a_ptr, b_ptr, null])?;
     let list = m.metadata_tuple([entry])?;
-    let five = int32(&m, 5)?;
+    let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
-    add_flag(&m, &[five, key, list])?;
+    add_flag(&mut m_layout, &[five, key, list])?;
     let err = m.verify_borrowed().unwrap_err();
     assert_flag_error(
         &err,

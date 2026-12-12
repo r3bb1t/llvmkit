@@ -21,7 +21,8 @@ fn main() {
     let mut module = Module::dynamic("c");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();

@@ -10,18 +10,70 @@ use super::{
     BinaryIntrinsic, BinaryOpcode, CastOpcode, CmpPredicate, Constant, FastMathFlags,
     GepNoWrapFlags, InstructionView, IrResult, ModuleBrand, Type, UnaryOpcode, Value,
 };
-use crate::CrateOnly;
 use crate::cmp_predicate::{FloatPredicate, IntPredicate};
 use crate::derived_types::{FloatType, IntType};
 use crate::float_kind::FloatKind;
 use crate::instr_types::ShuffleMaskElem;
 use crate::instr_types::{ExactFlags, OverflowFlags};
 use crate::int_width::IntWidth;
+use crate::module::{ModuleId, ModuleRef};
 use crate::value::{FloatValue, IntValue, Typed, ValueSlotAccess};
+use crate::{Branded, CrateOnly, IsValue, LayoutToken, ReadOnly};
+
+/// Authority for a single folder hook that may intern a new constant user.
+///
+/// A general layout edit would invalidate a builder's insertion point. This
+/// loan can only be forwarded to another hook. It has no editing methods
+/// and cannot outlive the builder invocation or the layout token's loan.
+/// A direct caller obtains it from [`LayoutToken::fold_writer`].
+#[derive(Branded)]
+#[branded(Debug)]
+pub struct FoldWriter<'edit, B: ModuleBrand> {
+    owner: ModuleRef<'edit, B, ReadOnly>,
+}
+
+impl<B: ModuleBrand> FoldWriter<'_, B> {
+    /// A custom folder may forward a different leading operand. Admit the
+    /// operand before the built-in folder reads or publishes anything.
+    #[inline]
+    pub(super) fn admit<'ctx>(self, operand: impl IsValue<'ctx, B>) -> IrResult<()> {
+        operand.slot_in(self.owner.id())?;
+        Ok(())
+    }
+}
+
+impl<B: ModuleBrand> LayoutToken<'_, B> {
+    /// Lend the authority to materialize constant users to one folder hook.
+    #[inline]
+    pub fn fold_writer(&mut self) -> FoldWriter<'_, B> {
+        FoldWriter {
+            owner: self.module().module_ref(),
+        }
+    }
+}
+
+impl<'ctx, B, F, S, R> super::IrBuilder<'_, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: super::BuilderPositionState,
+    R: super::ReturnMarker,
+{
+    #[inline]
+    pub(super) fn fold_writer(&self) -> FoldWriter<'_, B> {
+        FoldWriter {
+            owner: ModuleRef::new(self.module),
+        }
+    }
+}
 
 /// Strategy for folding values during builder calls.
 ///
-/// Every hook has two flavors:
+/// Hooks that can create a constant user take a [`FoldWriter`]. Custom
+/// implementations may pass it to the built-in folder. A hook that only
+/// substitutes an existing value can ignore the loan.
+///
+/// Scalar operations have two kinds of hooks.
 ///
 /// - The erased `*_dyn` hooks (this section) take and return
 ///   type-erased [`Value`]. They mirror upstream's `Value *`-in,
@@ -30,8 +82,8 @@ use crate::value::{FloatValue, IntValue, Typed, ValueSlotAccess};
 ///   "decline to fold" body (`Ok(None)`), so a folder that overrides
 ///   only a handful of hooks (e.g. [`super::constant_folder::ConstantFolder`]'s
 ///   predecessors before this trait grew) still compiles.
-/// - The typed hooks (below) are called by the statically-typed
-///   the emitters paths and return typed handles. The builder does **not**
+/// - The typed hooks are called by statically typed emitters and return
+///   typed handles. The builder does **not**
 ///   take that static marker on trust: its `accept_folded_*` helpers
 ///   re-check the result's runtime type against the operand's (or the
 ///   cast's destination) for *every* marker, static ones included. A
@@ -49,6 +101,7 @@ use crate::value::{FloatValue, IntValue, Typed, ValueSlotAccess};
 pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
     fn fold_bin_op_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
@@ -65,6 +118,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
     /// `isExact` default of `false`.
     fn fold_exact_bin_op_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
@@ -76,6 +130,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
@@ -87,6 +142,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_bin_op_fmf_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
@@ -98,6 +154,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_un_op_fmf_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         opcode: UnaryOpcode,
         value: Value<'ctx, B>,
         fmf: FastMathFlags,
@@ -108,6 +165,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_cmp_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         predicate: CmpPredicate,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
@@ -118,6 +176,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_gep_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         source_ty: Type<'ctx, B>,
         ptr: Value<'ctx, B>,
         indices: &[Value<'ctx, B>],
@@ -129,6 +188,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_select_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         cond: Value<'ctx, B>,
         true_value: Value<'ctx, B>,
         false_value: Value<'ctx, B>,
@@ -148,6 +208,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_insert_value_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         aggregate: Value<'ctx, B>,
         value: Value<'ctx, B>,
         indices: &[u32],
@@ -158,6 +219,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_extract_element_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         vector: Value<'ctx, B>,
         index: Value<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
@@ -167,6 +229,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_insert_element_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         vector: Value<'ctx, B>,
         new_element: Value<'ctx, B>,
         index: Value<'ctx, B>,
@@ -177,6 +240,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_shuffle_vector_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
         mask: &[ShuffleMaskElem],
@@ -187,6 +251,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_cast_dyn(
         &self,
+        _: FoldWriter<'_, B>,
         opcode: CastOpcode,
         value: Value<'ctx, B>,
         dest_ty: Type<'ctx, B>,
@@ -220,6 +285,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn create_pointer_cast(
         &self,
+        _: FoldWriter<'_, B>,
         value: Constant<'ctx, B>,
         dest_ty: Type<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
@@ -229,6 +295,7 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn create_pointer_bitcast_or_addrspace_cast(
         &self,
+        _: FoldWriter<'_, B>,
         value: Constant<'ctx, B>,
         dest_ty: Type<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
@@ -253,95 +320,108 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
 
     fn fold_int_bin_op<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        let folded = self.fold_bin_op_dyn(opcode, lhs.as_erased(), rhs.as_erased())?;
+        let folded = self.fold_bin_op_dyn(writer, opcode, lhs.as_erased(), rhs.as_erased())?;
         narrow_folded_int(folded, lhs)
     }
 
     fn fold_int_bin_op_no_wrap<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
         flags: OverflowFlags,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
         let folded =
-            self.fold_no_wrap_bin_op_dyn(opcode, lhs.as_erased(), rhs.as_erased(), flags)?;
+            self.fold_no_wrap_bin_op_dyn(writer, opcode, lhs.as_erased(), rhs.as_erased(), flags)?;
         narrow_folded_int(folded, lhs)
     }
 
     fn fold_int_bin_op_exact<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
         exact: ExactFlags,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        let folded = self.fold_exact_bin_op_dyn(opcode, lhs.as_erased(), rhs.as_erased(), exact)?;
+        let folded =
+            self.fold_exact_bin_op_dyn(writer, opcode, lhs.as_erased(), rhs.as_erased(), exact)?;
         narrow_folded_int(folded, lhs)
     }
 
     fn fold_fp_bin_op<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: FloatValue<'ctx, K, B>,
         rhs: FloatValue<'ctx, K, B>,
         fmf: FastMathFlags,
     ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
-        let folded = self.fold_bin_op_fmf_dyn(opcode, lhs.as_erased(), rhs.as_erased(), fmf)?;
+        let folded =
+            self.fold_bin_op_fmf_dyn(writer, opcode, lhs.as_erased(), rhs.as_erased(), fmf)?;
         narrow_folded_fp(folded, lhs)
     }
 
     fn fold_fp_un_op<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: UnaryOpcode,
         value: FloatValue<'ctx, K, B>,
         fmf: FastMathFlags,
     ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
-        let folded = self.fold_un_op_fmf_dyn(opcode, value.as_erased(), fmf)?;
+        let folded = self.fold_un_op_fmf_dyn(writer, opcode, value.as_erased(), fmf)?;
         narrow_folded_fp(folded, value)
     }
 
     fn fold_int_cmp<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         predicate: IntPredicate,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
-        let folded = self.fold_cmp_dyn(predicate.into(), lhs.as_erased(), rhs.as_erased())?;
-        narrow_folded_bool(folded)
+        let folded =
+            self.fold_cmp_dyn(writer, predicate.into(), lhs.as_erased(), rhs.as_erased())?;
+        narrow_folded_bool(folded, lhs.as_erased().module.id())
     }
 
     fn fold_fp_cmp<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         predicate: FloatPredicate,
         lhs: FloatValue<'ctx, K, B>,
         rhs: FloatValue<'ctx, K, B>,
     ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
-        let folded = self.fold_cmp_dyn(predicate.into(), lhs.as_erased(), rhs.as_erased())?;
-        narrow_folded_bool(folded)
+        let folded =
+            self.fold_cmp_dyn(writer, predicate.into(), lhs.as_erased(), rhs.as_erased())?;
+        narrow_folded_bool(folded, lhs.as_erased().module.id())
     }
 
     fn fold_cast_to_int<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: CastOpcode,
         value: Value<'ctx, B>,
         dest_ty: IntType<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        let folded = self.fold_cast_dyn(opcode, value, dest_ty.as_type())?;
+        let folded = self.fold_cast_dyn(writer, opcode, value, dest_ty.as_type())?;
         narrow_folded_cast_int(folded, dest_ty)
     }
 
     fn fold_cast_to_fp<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: CastOpcode,
         value: Value<'ctx, B>,
         dest_ty: FloatType<'ctx, K, B>,
     ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
-        let folded = self.fold_cast_dyn(opcode, value, dest_ty.as_type())?;
+        let folded = self.fold_cast_dyn(writer, opcode, value, dest_ty.as_type())?;
         narrow_folded_cast_fp(folded, dest_ty)
     }
 }
@@ -356,21 +436,24 @@ impl<'ctx, B: ModuleBrand, F: IrBuilderFolder<'ctx, B>> IrBuilderFolder<'ctx, B>
 {
     fn fold_int_bin_op_no_wrap<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
         flags: OverflowFlags,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        self.0.fold_int_bin_op_no_wrap(opcode, lhs, rhs, flags)
+        self.0
+            .fold_int_bin_op_no_wrap(writer, opcode, lhs, rhs, flags)
     }
 
     fn fold_int_cmp<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         predicate: IntPredicate,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
-        self.0.fold_int_cmp(predicate, lhs, rhs)
+        self.0.fold_int_cmp(writer, predicate, lhs, rhs)
     }
 }
 
@@ -430,11 +513,13 @@ where
 /// not read "expected integer, got integer").
 pub(super) fn narrow_folded_bool<'ctx, B>(
     folded: Option<Value<'ctx, B>>,
+    owner: ModuleId,
 ) -> IrResult<Option<IntValue<'ctx, bool, B>>>
 where
     B: ModuleBrand + 'ctx,
 {
     let Some(v) = folded else { return Ok(None) };
+    v.slot_in(owner)?;
     <bool as IntWidth>::narrow(v).map(Some)
 }
 

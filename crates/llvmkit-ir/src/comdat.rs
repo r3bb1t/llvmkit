@@ -5,18 +5,19 @@
 //! more globals (variables or functions). Two globals may share a
 //! comdat name only if they share the selection kind; that invariant
 //! is enforced by the per-module storage in
-//! [`crate::module::Module::get_or_insert_comdat`] returning the
+//! [`crate::Globals::get_or_insert_comdat`] returning the
 //! existing entry on second lookup.
 //!
 //! ## Storage model
 //!
-//! Comdats are owned by the [`Module`] and addressed
+//! Comdats are owned by the [`crate::Module`] and addressed
 //! by name. A [`ComdatRef<'ctx>`] borrows the comdat for the lifetime
 //! of the module. Globals store the comdat by name (`Option<String>`)
 //! to avoid arena cross-references.
 
-use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
-use super::module::{Module, ModuleBrand, ModuleId, ModuleRef, Unverified};
+use super::capability::{Capability, CapabilityOf, Mutable, ReadOnly};
+use super::module::{ModuleBrand, ModuleId, ModuleRef};
+use super::publication_cell::PublicationCell;
 use crate::Branded;
 use crate::error::{IrError, IrResult};
 use core::fmt;
@@ -25,22 +26,7 @@ use core::str::FromStr;
 /// Comdat arena index. Stable for the lifetime of the owning
 /// module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ComdatId(pub(crate) u32);
-
-impl ComdatId {
-    #[inline]
-    pub(crate) fn from_index(index: usize) -> Self {
-        let v =
-            u32::try_from(index).unwrap_or_else(|_| unreachable!("comdat index exceeds u32::MAX"));
-        Self(v)
-    }
-
-    #[inline]
-    pub(crate) fn arena_index(self) -> usize {
-        usize::try_from(self.0)
-            .unwrap_or_else(|_| unreachable!("u32 always fits in usize on supported targets"))
-    }
-}
+pub struct ComdatId(pub(crate) usize);
 
 /// COMDAT selection kind. Mirrors `Comdat::SelectionKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -111,19 +97,19 @@ impl FromStr for SelectionKind {
 /// Per-module COMDAT entry. Mirrors `class Comdat` in `IR/Comdat.h`.
 ///
 /// Stored inside the module by name. Use
-/// [`Module::get_or_insert_comdat`](crate::Module::get_or_insert_comdat)
+/// [`crate::Globals::get_or_insert_comdat`]
 /// to materialise one and obtain a [`ComdatRef`].
 #[derive(Debug)]
 pub struct ComdatData {
     pub(crate) name: String,
-    pub(crate) selection_kind: core::cell::Cell<SelectionKind>,
+    pub(crate) selection_kind: PublicationCell<SelectionKind>,
 }
 
 impl ComdatData {
     pub(crate) fn new(name: String, kind: SelectionKind) -> Self {
         Self {
             name,
-            selection_kind: core::cell::Cell::new(kind),
+            selection_kind: PublicationCell::new(kind),
         }
     }
 }
@@ -182,7 +168,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> ComdatRef<'ctx, B, C> {
         }
     }
 
-    // No public `id()`. `ComdatId` is a bare `u32` index carrying neither a
+    // No public `id()`. `ComdatId` is an arena index carrying neither a
     // `ModuleId` tag nor a brand, so it is not a member of the 2.0 id family
     // and `Module::resolve` cannot resolve it — which is exactly why
     // `Module::comdat` returns this handle rather than an id. Handing the
@@ -193,20 +179,6 @@ impl<'ctx, B: ModuleBrand, C: Capability> ComdatRef<'ctx, B, C> {
     /// Selection kind currently stored under this comdat.
     pub fn selection_kind(self) -> SelectionKind {
         self.data().selection_kind.get()
-    }
-
-    /// Update the selection kind. Mirrors `Comdat::setSelectionKind`.
-    ///
-    /// Takes the `Unverified` module token, like every other mutator in the
-    /// crate, and needs a handle that [`CanMutate`]. The selection kind is
-    /// printed (`$name = comdat <kind>`), and `Module::comdat` is
-    /// state-generic, so a verified module does hand out a `ComdatRef` — a
-    /// [`ReadOnly`] one, which has no setter.
-    pub fn set_selection_kind(self, _module_token: &Module<B, Unverified>, kind: SelectionKind)
-    where
-        C: CanMutate,
-    {
-        self.data().selection_kind.set(kind);
     }
 }
 

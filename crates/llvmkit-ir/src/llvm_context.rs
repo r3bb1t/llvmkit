@@ -206,6 +206,36 @@ pub(crate) struct TargetExtKey {
     pub int_params: Box<[u32]>,
 }
 
+impl PendingSemanticEdit<'_> {
+    /// Move a global object's single-slot field edge from `old` to `new`.
+    ///
+    /// The counterpart of `Use::set` for the fields llvmkit stores as bare
+    /// `Cell`s rather than as operands: without this, an initializer or
+    /// aliasee would hold a value that neither `num_uses` counts nor RAUW can
+    /// find. Callers set the cell; this keeps the reverse edge honest.
+    pub(super) fn retarget_global_field_use(
+        &self,
+        owner: ValueSlot,
+        field: GlobalFieldKind,
+        old: Option<ValueSlot>,
+        new: Option<ValueSlot>,
+    ) {
+        let context = self.core().context();
+        let old = old.map(|slot| context.use_edge_target(slot));
+        let new = new.map(|slot| context.use_edge_target(slot));
+        if old == new {
+            return;
+        }
+        let edge = ValueUse::GlobalField { owner, field };
+        if let Some(old) = old {
+            context.remove_use(old, edge);
+        }
+        if let Some(new) = new {
+            context.add_use(new, edge);
+        }
+    }
+}
+
 impl Context {
     pub(crate) fn new() -> Self {
         Self {
@@ -414,14 +444,15 @@ impl Context {
         ret: TypeSlot,
         params: Box<[TypeSlot]>,
         is_var_arg: bool,
-    ) -> TypeSlot {
+    ) -> crate::IrResult<TypeSlot> {
+        require_function_parameter_count(params.len())?;
         let key = FunctionKey {
             ret,
             params: params.clone(),
             is_var_arg,
         };
         if let Some(&id) = self.function_types.borrow().get(&key) {
-            return id;
+            return Ok(id);
         }
         let id = self.push(TypeData::Function {
             ret,
@@ -429,7 +460,7 @@ impl Context {
             is_var_arg,
         });
         self.function_types.borrow_mut().insert(key, id);
-        id
+        Ok(id)
     }
 
     pub(crate) fn literal_struct_type(&self, elements: Box<[TypeSlot]>, packed: bool) -> TypeSlot {
@@ -892,33 +923,6 @@ impl Context {
         }
     }
 
-    /// Move a global object's single-slot field edge from `old` to `new`.
-    ///
-    /// The counterpart of `Use::set` for the fields llvmkit stores as bare
-    /// `Cell`s rather than as operands: without this, an initializer or
-    /// aliasee would hold a value that neither `num_uses` counts nor RAUW can
-    /// find. Callers set the cell; this keeps the reverse edge honest.
-    pub(crate) fn retarget_global_field_use(
-        &self,
-        owner: ValueSlot,
-        field: GlobalFieldKind,
-        old: Option<ValueSlot>,
-        new: Option<ValueSlot>,
-    ) {
-        let old = old.map(|slot| self.use_edge_target(slot));
-        let new = new.map(|slot| self.use_edge_target(slot));
-        if old == new {
-            return;
-        }
-        let edge = ValueUse::GlobalField { owner, field };
-        if let Some(old) = old {
-            self.remove_use(old, edge);
-        }
-        if let Some(new) = new {
-            self.add_use(new, edge);
-        }
-    }
-
     /// Point a global object's single-slot field at `replacement` when it
     /// currently holds `from`. The [`ValueUse::GlobalField`] counterpart of
     /// `instruction::rewrite_operand_cells`: this cell is what `Use::set`
@@ -953,13 +957,6 @@ impl Context {
                 _ => replacement,
             }
         };
-        let swap = |cell: &Cell<Option<ValueSlot>>| {
-            if let Some(held) = cell.get()
-                && self.use_edge_target(held) == from
-            {
-                cell.set(Some(rewritten(held)));
-            }
-        };
         let redirect = |held| (self.use_edge_target(held) == from).then(|| rewritten(held));
         match (&self.value_data(owner).kind, field) {
             (ValueKindData::GlobalVariable(g), GlobalFieldKind::Initializer) => {
@@ -977,11 +974,9 @@ impl Context {
                     i.set_resolver(edit, new);
                 }
             }
-            (ValueKindData::Function(f), GlobalFieldKind::PersonalityFn) => {
-                swap(&f.personality_fn);
+            (ValueKindData::Function(f), GlobalFieldKind::Function(field)) => {
+                f.rewrite_operand(edit, field, redirect)
             }
-            (ValueKindData::Function(f), GlobalFieldKind::PrefixData) => swap(&f.prefix_data),
-            (ValueKindData::Function(f), GlobalFieldKind::PrologueData) => swap(&f.prologue_data),
             // A `GlobalField` edge is only ever registered by
             // `retarget_global_field_use`, called from the one setter that
             // owns that exact cell, so a mismatched owner/field pair cannot
@@ -1511,4 +1506,27 @@ impl Context {
             map_key,
         )
     }
+}
+
+/// FunctionType::FunctionType (Type.cpp) stores the return type alongside
+/// the arguments in Type::NumContainedTys (unsigned, Type.h).
+fn require_function_parameter_count(parameters: usize) -> crate::IrResult<()> {
+    if u32::try_from(parameters).is_ok_and(|count| count < u32::MAX) {
+        Ok(())
+    } else {
+        Err(crate::IrError::TooManyFunctionParameters)
+    }
+}
+
+/// llvmkit-specific. FunctionType::FunctionType (Type.cpp) includes the
+/// return type in Type::NumContainedTys, even on a variadic function.
+#[test]
+fn function_parameter_limit_leaves_room_for_return_type() {
+    let max = usize::try_from(u32::MAX).unwrap();
+    assert!(require_function_parameter_count(max - 1).is_ok());
+    assert!(matches!(
+        require_function_parameter_count(max),
+        Err(crate::IrError::TooManyFunctionParameters)
+    ));
+    assert!(require_function_parameter_count(usize::MAX).is_err());
 }

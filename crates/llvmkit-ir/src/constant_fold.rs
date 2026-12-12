@@ -1444,7 +1444,7 @@ fn global_has_global_unnamed_addr<B: ModuleBrand>(
         ValueKindData::GlobalVariable(data) => {
             data.properties().unnamed_addr == UnnamedAddr::Global
         }
-        ValueKindData::Function(data) => *data.unnamed_addr.borrow() == UnnamedAddr::Global,
+        ValueKindData::Function(data) => data.unnamed_addr() == UnnamedAddr::Global,
         ValueKindData::GlobalAlias(data) => data.properties().unnamed_addr == UnnamedAddr::Global,
         _ => false,
     }
@@ -2483,7 +2483,7 @@ fn global_pointer_alignment<B: ModuleBrand>(
 ) -> Option<Align> {
     match &module.context().value_data(global_id).kind {
         ValueKindData::Function(data) => {
-            let explicit = data.align.borrow().align().unwrap_or(Align::ONE);
+            let explicit = data.align().align().unwrap_or(Align::ONE);
             let dl = module.data_layout();
             if let Some(function_ptr_align) = dl.function_ptr_align() {
                 return Some(match dl.function_ptr_align_type() {

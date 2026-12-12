@@ -17,7 +17,9 @@ fn main() -> Result<(), IrError> {
     let fp128_ty = m.fp128_type();
     let ppc_ty = m.ppc_fp128_type();
     let fn_ty = m.function_type(ppc_ty, [fp128_ty.as_type()])?;
-    let f = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("ext", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = llvmkit_ir::IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key)
         .try_position_at_end(entry)?;

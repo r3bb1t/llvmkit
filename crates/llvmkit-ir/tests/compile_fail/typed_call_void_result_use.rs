@@ -15,10 +15,12 @@ fn main() {
     let mut module = Module::dynamic("c");
     let mut key = module.layout_token();
     let m = key.module();
-    let void_callee = m
+    let void_callee = key
+        .globals()
         .add_typed_function::<(), (), _>("sink", Linkage::External)
         .unwrap();
-    let caller = m
+    let caller = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("caller", Linkage::External)
         .unwrap();
     let entry = m

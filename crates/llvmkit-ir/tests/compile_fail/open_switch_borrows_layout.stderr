@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `key` as mutable more than once at a time
+  --> tests/compile_fail/open_switch_borrows_layout.rs:14:39
+   |
+13 |     let (_, open) = IrBuilder::at_end(&mut key, entry)?.switch(0_i32, target.id(), "")?;
+   |                                       -------- first mutable borrow occurs here
+14 |     ir.resolve(f)?.append_basic_block(&mut key, "intervening")?;
+   |                                       ^^^^^^^^ second mutable borrow occurs here
+15 |     open.add_case(1_i32, target.id())?.finish();
+   |     ---- first borrow later used here

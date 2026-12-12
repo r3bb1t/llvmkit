@@ -56,8 +56,12 @@ fn global_wrapping_constants_name_their_rule() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type(m.void_type(), Vec::<Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let g = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let _f_entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let g_entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let err = refusal(
@@ -122,7 +126,9 @@ fn a_placeholder_inside_a_constant_refuses_a_non_constant_replacement() -> Resul
     let i32_ty = m.i32_type();
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let aggregate =
         array_ty.const_array([placeholder.as_constant(), i32_ty.const_int(7).into()])?;

@@ -41,7 +41,8 @@ struct Returning<'ctx> {
 /// `void @name() { entry: ret void }` in `key`'s module.
 fn returning<'ctx>(key: &mut LayoutToken<'ctx, DynBrand>, name: &str) -> Returning<'ctx> {
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<(), (), _>(name, Linkage::External)
         .expect("declare")
         .as_function();
@@ -88,7 +89,8 @@ fn every_keyed_edit_refuses_another_modules_token() {
         .ret
         .detach_from_parent(&mut edited_key)
         .expect("the module's own token");
-    let open_function = edited
+    let open_function = edited_key
+        .globals()
         .add_typed_function::<(), (), _>("open", Linkage::External)
         .expect("declare")
         .as_function();
@@ -188,7 +190,8 @@ fn a_foreign_token_is_named_before_a_foreign_second_handle() {
     // The second handles, all of the token's module.
     let foreign_anchor = returning(&mut owner_key, "foreign_anchor").ret.placed();
     let foreign_dest = returning(&mut owner_key, "foreign_dest").block;
-    let foreign_open_function = owner
+    let foreign_open_function = owner_key
+        .globals()
         .add_typed_function::<(), (), _>("foreign_open", Linkage::External)
         .expect("declare")
         .as_function();
@@ -299,7 +302,8 @@ fn builder_bindings_refuse_a_handle_of_another_module() {
     let mut edited_module = Module::dynamic("edited");
     let mut edited_key = edited_module.layout_token();
     let edited = edited_key.module();
-    let f = edited
+    let f = edited_key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .expect("declare")
         .as_function();
@@ -318,7 +322,8 @@ fn builder_bindings_refuse_a_handle_of_another_module() {
         .expect("live ID")
         .append_basic_block(&mut edited_key, "third")
         .expect("append block");
-    let declared = edited
+    let declared = edited_key
+        .globals()
         .add_typed_function::<(), (), _>("declared", Linkage::External)
         .expect("declare")
         .as_function();

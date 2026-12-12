@@ -45,7 +45,9 @@ fn report_function<B: ModuleBrand>(
 pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m.add_typed_function::<i32, (bool, i32, i32), _>("select_or_add", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (bool, i32, i32), _>("select_or_add", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(key, "else")?;

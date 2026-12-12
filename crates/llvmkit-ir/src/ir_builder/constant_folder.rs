@@ -17,7 +17,7 @@ use super::constant_fold::{
     constant_fold_shuffle_vector_instruction_trusting_same_module, fold_get_element_ptr,
     fold_resolved_unary, unresolved,
 };
-use super::folder::{IrBuilderFolder, TrustedFolder, trusted_folder_sealed};
+use super::folder::{FoldWriter, IrBuilderFolder, TrustedFolder, trusted_folder_sealed};
 use super::{
     BinaryIntrinsic, BinaryOpcode, CastOpcode, CmpPredicate, Constant, ConstantExprFlags,
     ConstantExprOpcode, ConstantExprOptions, FastMathFlags, FloatType, GepNoWrapFlags, IntType,
@@ -37,7 +37,8 @@ use crate::value::{FloatValue, IntValue, ValueSlotAccess};
 /// Default fold strategy: fold target-independent constant-on-constant
 /// operations and decline non-constant inputs.
 ///
-/// Every hook that takes more than one handle refuses one minted by a module
+/// A materializing hook checks the first operand against its writer before
+/// consulting the fold. A hook with several operands refuses one from a module
 /// other than its first handle's — [`IrError::ForeignValueId`] for a value,
 /// [`IrError::ForeignType`] for a type — before it reads either, exactly as
 /// the free [`crate::constant_fold`] entries do (D7). A hook that forwards to
@@ -49,10 +50,12 @@ pub struct ConstantFolder;
 impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
     fn fold_bin_op_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         fold_binary(opcode, lhs, rhs, ConstantExprFlags::none())
@@ -60,11 +63,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_exact_bin_op_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
         exact: ExactFlags,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         fold_exact_binary(opcode, lhs, rhs, exact)
@@ -72,11 +77,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
         flags: OverflowFlags,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         fold_no_wrap_binary(opcode, lhs, rhs, flags)
@@ -84,11 +91,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_bin_op_fmf_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
         _fmf: FastMathFlags,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         fold_binary(opcode, lhs, rhs, ConstantExprFlags::none())
@@ -96,10 +105,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_un_op_fmf_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: UnaryOpcode,
         value: Value<'ctx, B>,
         _fmf: FastMathFlags,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(value)?;
         let Some(value) = fold_operand(value) else {
             return Ok(None);
         };
@@ -108,10 +119,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_cmp_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         predicate: CmpPredicate,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         fold_compare(predicate, lhs, rhs)
@@ -119,11 +132,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_gep_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         source_ty: Type<'ctx, B>,
         ptr: Value<'ctx, B>,
         indices: &[Value<'ctx, B>],
         no_wrap: GepNoWrapFlags,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(ptr)?;
         // Boundary: the caller's source type and indices, admitted against
         // `ptr`'s module.
         let owner = ptr.module.id();
@@ -174,10 +189,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_select_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         cond: Value<'ctx, B>,
         true_value: Value<'ctx, B>,
         false_value: Value<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(cond)?;
         // Boundary: the caller's arms, admitted against `cond`'s module.
         let owner = cond.module.id();
         true_value.slot_in(owner)?;
@@ -203,10 +220,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_insert_value_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         aggregate: Value<'ctx, B>,
         value: Value<'ctx, B>,
         indices: &[u32],
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(aggregate)?;
         // Boundary: the caller's inserted value, admitted against
         // `aggregate`'s module.
         value.slot_in(aggregate.module.id())?;
@@ -220,9 +239,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_extract_element_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         vector: Value<'ctx, B>,
         index: Value<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(vector)?;
         // Boundary: the caller's index, admitted against `vector`'s module.
         index.slot_in(vector.module.id())?;
         let (vector, index) = match constants2(vector, index) {
@@ -252,10 +273,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_insert_element_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         vector: Value<'ctx, B>,
         new_element: Value<'ctx, B>,
         index: Value<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(vector)?;
         // Boundary: the caller's element and index, admitted against
         // `vector`'s module.
         let owner = vector.module.id();
@@ -296,10 +319,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_shuffle_vector_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         lhs: Value<'ctx, B>,
         rhs: Value<'ctx, B>,
         mask: &[ShuffleMaskElem],
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         let (lhs, rhs) = match constants2(lhs, rhs) {
@@ -337,10 +362,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_cast_dyn(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: CastOpcode,
         value: Value<'ctx, B>,
         dest_ty: Type<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(value)?;
         // Boundary: the caller's destination type, admitted against `value`'s
         // module.
         dest_ty.slot_in(value.module.id())?;
@@ -365,9 +392,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn create_pointer_cast(
         &self,
+        writer: FoldWriter<'_, B>,
         value: Constant<'ctx, B>,
         dest_ty: Type<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(value)?;
         // Boundary: the caller's destination type, admitted against `value`'s
         // module before either type is read.
         dest_ty.slot_in(value.module.id())?;
@@ -377,9 +406,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn create_pointer_bitcast_or_addrspace_cast(
         &self,
+        writer: FoldWriter<'_, B>,
         value: Constant<'ctx, B>,
         dest_ty: Type<'ctx, B>,
     ) -> IrResult<Option<Value<'ctx, B>>> {
+        writer.admit(value)?;
         // Boundary: the caller's destination type, admitted against `value`'s
         // module before either type is read.
         dest_ty.slot_in(value.module.id())?;
@@ -415,10 +446,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_int_bin_op<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         // Expected: constant_fold_binary_instruction pins its result to
@@ -443,11 +476,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_int_bin_op_no_wrap<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
         flags: OverflowFlags,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         // Expected: fold_no_wrap_binary funnels into the same
@@ -460,11 +495,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_int_bin_op_exact<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
         exact: ExactFlags,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         // Expected: fold_exact_binary -> fold_binary_constants, the same
@@ -476,11 +513,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_fp_bin_op<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: BinaryOpcode,
         lhs: FloatValue<'ctx, K, B>,
         rhs: FloatValue<'ctx, K, B>,
         _fmf: FastMathFlags,
     ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         // Expected: the flags are dropped, as fold_bin_op_fmf_dyn drops them
@@ -499,6 +538,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_fp_un_op<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: UnaryOpcode,
         value: FloatValue<'ctx, K, B>,
         fmf: FastMathFlags,
@@ -506,17 +546,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
         // Expected: constant_fold_unary_instruction's only opcode (Fneg)
         // builds at operand.ty() on every arm, so the result type equals the
         // input's. Checked, per the note on fold_int_bin_op.
-        self.fold_un_op_fmf_dyn(opcode, value.as_erased(), fmf)?
+        self.fold_un_op_fmf_dyn(writer, opcode, value.as_erased(), fmf)?
             .map(K::narrow)
             .transpose()
     }
 
     fn fold_int_cmp<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         predicate: IntPredicate,
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         // Expected: constant_fold_compare_instruction computes result_ty =
@@ -532,10 +574,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_fp_cmp<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         predicate: FloatPredicate,
         lhs: FloatValue<'ctx, K, B>,
         rhs: FloatValue<'ctx, K, B>,
     ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
+        writer.admit(lhs)?;
         // Boundary: the caller's operands, admitted against `lhs`'s module.
         rhs.slot_in(lhs.module.id())?;
         // Expected: same constant_fold_compare_instruction path as
@@ -549,10 +593,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_cast_to_int<W: IntWidth>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: CastOpcode,
         value: Value<'ctx, B>,
         dest_ty: IntType<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
+        writer.admit(value)?;
         // Boundary: the caller's destination type, admitted against `value`'s
         // module.
         dest_ty.slot_in(value.module.id())?;
@@ -567,10 +613,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 
     fn fold_cast_to_fp<K: FloatKind>(
         &self,
+        writer: FoldWriter<'_, B>,
         opcode: CastOpcode,
         value: Value<'ctx, B>,
         dest_ty: FloatType<'ctx, K, B>,
     ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
+        writer.admit(value)?;
         // Boundary: the caller's destination type, admitted against `value`'s
         // module.
         dest_ty.slot_in(value.module.id())?;

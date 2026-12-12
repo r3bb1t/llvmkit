@@ -1,16 +1,16 @@
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::ir_builder::IntoPositionedIntValue;
 use llvmkit_ir::{
-    Analyses, Available, BinaryOpcode, BuilderError, Dominators, Dyn, DynBrand, FloatValue,
-    FloatValueId, FnCx, FnReport, FunctionAnalysis, FunctionAnalysisManager,
-    FunctionAnalysisQueries, FunctionAnalysisResult, FunctionPass, FunctionView, InFunction,
-    InstructionView, IntValue, IntValueId, IrBuilder, IrBuilderFolder, IrError, IrResult, Linkage,
-    MemorySsaRead, MetadataAttachmentKind, ModCx, ModReport, Module, ModuleAnalysis,
-    ModuleAnalysisManager, ModuleAnalysisQueries, ModuleAnalysisResult, ModuleBrand, ModuleEditor,
-    ModulePass, ModuleView, OverflowFlags, PatchBody, PointerValue, PointerValueId, Positioning,
-    PrefetchableAnalysis, RecoveredModule, ReturnMarker, RewriteModule, Space, Value,
-    inspect_function, inspect_then_rewrite, run_function_pass, run_function_pass_recover,
-    run_module_pass_recover,
+    Analyses, AttrIndex, AttrKind, Attribute, AttributeStorage, Available, BinaryOpcode,
+    BuilderError, CallingConv, Dominators, Dyn, DynBrand, FloatValue, FloatValueId, FnCx, FnReport,
+    FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisQueries, FunctionAnalysisResult,
+    FunctionPass, FunctionView, InFunction, InstructionView, IntValue, IntValueId, IrBuilder,
+    IrBuilderFolder, IrError, IrResult, Linkage, MemorySsaRead, MetadataAttachmentKind, ModCx,
+    ModReport, Module, ModuleAnalysis, ModuleAnalysisManager, ModuleAnalysisQueries,
+    ModuleAnalysisResult, ModuleBrand, ModuleEditor, ModulePass, ModuleView, OverflowFlags,
+    PatchBody, PointerValue, PointerValueId, Positioning, PrefetchableAnalysis, RecoveredModule,
+    ReturnMarker, RewriteModule, Space, Value, inspect_function, inspect_then_rewrite,
+    run_function_pass, run_function_pass_recover, run_module_pass_recover,
 };
 use std::cell::Cell;
 
@@ -19,6 +19,7 @@ struct RejectSecond<'a>(&'a Cell<u32>);
 impl<'context> IrBuilderFolder<'context, DynBrand> for RejectSecond<'_> {
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'context, DynBrand>,
         _: Value<'context, DynBrand>,
@@ -40,9 +41,11 @@ struct ConfiguredValueResult(u32);
 /// llvmkit-specific receiver admission lock for `GlobalValue::setDSOLocal`.
 #[test]
 fn function_dso_local_is_edited_through_its_owner() -> IrResult<()> {
-    let mut module = Module::dynamic("function-owner");
+    let mut module_owner = Module::dynamic("function-owner");
+    let mut module_layout = module_owner.layout_token();
+    let module = module_layout.module();
     let mut other = Module::dynamic("other");
-    let id = module.add_function_dyn(
+    let id = module_layout.globals().add_function_dyn(
         "declaration",
         module.function_type_no_parameters(module.i32_type())?,
         Linkage::External,
@@ -52,8 +55,160 @@ fn function_dso_local_is_edited_through_its_owner() -> IrResult<()> {
         Err(IrError::ForeignValueId)
     ));
     assert!(!module.resolve(id)?.is_dso_local());
-    module.set_function_dso_local(id, true)?;
-    assert!(module.resolve(id)?.is_dso_local());
+    module_owner.set_function_dso_local(id, true)?;
+    assert!(module_owner.resolve(id)?.is_dso_local());
+    Ok(())
+}
+
+/// llvmkit-specific admission and invalidation for Function::setCallingConv
+/// and Value::setMetadata. A foreign function and a foreign attachment are
+/// both refused before publication, even when their arena slots coincide.
+#[test]
+fn function_properties_publish_only_after_admission() -> IrResult<()> {
+    let mut module = Module::dynamic("function-properties");
+    let mut other = Module::dynamic("other");
+    let mut key = module.layout_token();
+    let mut foreign = other.layout_token();
+    let ir = key.module();
+    let id = key.globals().add_function_dyn(
+        "declaration",
+        ir.function_type(ir.i32_type(), [ir.ptr_type_in::<0>().as_type()])?,
+        Linkage::External,
+    )?;
+    let other_ir = foreign.module();
+    let foreign_id = foreign.globals().add_function_dyn(
+        "declaration",
+        other_ir.function_type(other_ir.i32_type(), [other_ir.ptr_type_in::<0>().as_type()])?,
+        Linkage::External,
+    )?;
+    let kind = MetadataAttachmentKind::Custom("owner".into());
+    let local = ir.metadata_tuple([])?;
+    let node = foreign.module().metadata_tuple([])?;
+    let mut manager = FunctionAnalysisManager::new();
+    manager.register_pass(ConfiguredValue(0));
+    manager.result::<ConfiguredValue, _>(key.analysis_read(), id)?;
+    assert!(matches!(
+        foreign.globals().edit_function(id),
+        Err(IrError::ForeignValueId)
+    ));
+    let mut edit = key.globals().edit_function(id)?;
+    assert!(matches!(
+        edit.set_metadata(kind.clone(), node),
+        Err(IrError::ForeignMetadataId)
+    ));
+    assert!(matches!(
+        edit.add_attribute(
+            AttrIndex::Param(0),
+            Attribute::type_attr(AttrKind::ByVal, other_ir.i32_type().as_type()).expect("byval"),
+        ),
+        Err(IrError::ForeignType)
+    ));
+    assert_eq!(other_ir.resolve(foreign_id)?.metadata().get(&kind), None);
+    let function = ir.resolve(id)?;
+    assert_eq!(function.metadata().get(&kind), None);
+    edit.set_calling_conv(function.calling_conv())?;
+    assert!(
+        manager
+            .cached_result::<ConfiguredValue, _>(key.analysis_read(), id)
+            .is_some()
+    );
+    key.globals()
+        .edit_function(id)?
+        .set_calling_conv(CallingConv::FAST)?;
+    assert_eq!(function.calling_conv(), CallingConv::FAST);
+    assert!(
+        manager
+            .cached_result::<ConfiguredValue, _>(key.analysis_read(), id)
+            .is_none()
+    );
+    key.globals()
+        .edit_function(id)?
+        .set_metadata(kind.clone(), local)?;
+    assert_eq!(function.metadata().get(&kind), Some(local));
+    Ok(())
+}
+
+/// llvmkit-specific reverse-use accounting for Function::setHungoffOperand.
+/// Each function field contributes its own edge, even to a shared constant.
+#[test]
+fn function_operand_edits_keep_each_reverse_use() -> IrResult<()> {
+    let mut module = Module::dynamic("function-operands");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let id = key.globals().add_function_dyn(
+        "declaration",
+        ir.function_type_no_parameters(ir.i32_type())?,
+        Linkage::External,
+    )?;
+    let first = ir.i32_type().const_int(1i32);
+    let next = ir.i32_type().const_int(2i32);
+    let mut edit = key.globals().edit_function(id)?;
+    edit.set_prefix_data(first)?;
+    edit.set_prologue_data(first)?;
+    assert_eq!(first.as_erased().num_uses(), 2);
+    edit.set_prefix_data(next)?;
+    assert!(first.as_erased().has_one_use());
+    assert!(next.as_erased().has_one_use());
+    edit.clear_prefix_data()?;
+    edit.clear_prologue_data()?;
+    assert!(!first.as_erased().has_uses());
+    assert!(!next.as_erased().has_uses());
+    Ok(())
+}
+
+/// llvmkit-specific preflight for the group merge in
+/// LLParser::validateEndOfModule. A malformed later alignment leaves
+/// earlier function attributes and pending group references intact.
+#[test]
+fn resolving_attribute_groups_preflights_every_alignment() -> IrResult<()> {
+    let mut module = Module::dynamic("groups");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let ty = ir.function_type_no_parameters(ir.i32_type())?;
+    let alignment = |bytes| {
+        let mut group = AttributeStorage::new();
+        group.add(
+            AttrIndex::Function,
+            Attribute::<DynBrand>::Int(AttrKind::Alignment, bytes),
+        );
+        group
+    };
+    key.set_attribute_group(0, alignment(8))?;
+    key.set_attribute_group(1, alignment(3))?;
+    let first = key
+        .globals()
+        .add_function_dyn("first", ty, Linkage::External)?;
+    let second = key
+        .globals()
+        .add_function_dyn("second", ty, Linkage::External)?;
+    key.globals()
+        .edit_function(first)?
+        .add_function_attr_group(0)?;
+    key.globals()
+        .edit_function(second)?
+        .add_function_attr_group(1)?;
+    let before = ir.to_string();
+    assert!(matches!(
+        key.resolve_attribute_groups(),
+        Err(IrError::InvalidOperation { .. })
+    ));
+    assert_eq!(ir.to_string(), before);
+    key.set_attribute_group(1, alignment(16))?;
+    key.resolve_attribute_groups()?;
+    assert_eq!(
+        ir.resolve(first)?
+            .align()
+            .align()
+            .map(llvmkit_ir::Align::value),
+        Some(8)
+    );
+    assert_eq!(
+        ir.resolve(second)?
+            .align()
+            .align()
+            .map(llvmkit_ir::Align::value),
+        Some(16)
+    );
     Ok(())
 }
 
@@ -80,13 +235,15 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for ConfiguredValue {
 /// analysis lookup reference is `llvm/unittests/IR/PassManagerTest.cpp`.
 #[test]
 fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
-    let module = Module::dynamic("providers");
-    let function = module.add_function_dyn(
+    let mut module_owner = Module::dynamic("providers");
+    let mut module_layout = module_owner.layout_token();
+    let module = module_layout.module();
+    let function = module_layout.globals().add_function_dyn(
         "declaration",
         module.function_type_no_parameters(module.i32_type())?,
         Linkage::External,
     )?;
-    let module = module.verify()?;
+    let module = module_owner.verify()?;
     let mut first = Analyses::new();
     let mut second = Analyses::new();
     first.register_function_analysis(ConfiguredValue(1));
@@ -153,7 +310,9 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
     let ir = layout.module();
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, [integer.as_type()])?;
-    let function = ir.add_function_dyn("f", signature, Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
     let input = IntValue::<i32, _>::try_from(ir.resolve(function)?.param(0)?.as_erased())?.id();
     let entry = ir
         .resolve(function)?
@@ -237,6 +396,7 @@ struct Substitute<'context>(Value<'context, DynBrand>);
 impl<'context> IrBuilderFolder<'context, DynBrand> for Substitute<'context> {
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'context, DynBrand>,
         _: Value<'context, DynBrand>,
@@ -253,7 +413,9 @@ fn scoped_admission_checks_where_a_custom_fold_result_is_defined() -> IrResult<(
     let mut module = Module::dynamic("custom");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let function = ir.resolve(function)?;
     let (input,) = function.params();
     let entry = function
@@ -299,8 +461,12 @@ fn scoped_emission_preserves_a_musttail_suffix() -> IrResult<()> {
     let mut module = Module::dynamic("musttail");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let callee = ir.add_typed_function::<i32, (), _>("callee", Linkage::External)?;
-    let caller = ir.add_typed_function::<i32, (), _>("caller", Linkage::External)?;
+    let callee = layout
+        .globals()
+        .add_typed_function::<i32, (), _>("callee", Linkage::External)?;
+    let caller = layout
+        .globals()
+        .add_typed_function::<i32, (), _>("caller", Linkage::External)?;
     let entry = ir
         .resolve(caller)?
         .as_function()
@@ -368,7 +534,9 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     let mut module = Module::dynamic("recover");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let function_view = ir.resolve(function)?;
     let (input,) = function_view.params();
     let entry = function_view
@@ -383,8 +551,10 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     builder.ret(input)?;
     let id = input.id();
 
-    let foreign = Module::dynamic("foreign");
-    let wrong = foreign.add_function_dyn(
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
+    let wrong = foreign_layout.globals().add_function_dyn(
         "declaration",
         foreign.function_type_no_parameters(foreign.i32_type())?,
         Linkage::External,
@@ -496,7 +666,9 @@ fn each_checked_write_expires_independent_results() -> IrResult<()> {
     let mut module = Module::dynamic("revisions");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(function)?;
     let (param,) = view.params();
     let parameter = param.id();
@@ -613,8 +785,11 @@ fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<
         }
     }
 
-    let module = Module::dynamic("prefetch");
-    let function = module.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let mut module = Module::dynamic("prefetch");
+    let function = module
+        .layout_token()
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let original = module.id();
     let mut analyses = Analyses::new();
     let error = run_function_pass_recover(
@@ -658,7 +833,9 @@ fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
     };
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let function = ir.resolve(function)?;
     let (argument,) = function.params();
     let float = FloatValue::<f32, _>::try_from(ir.f32_type().const_float(1.0).as_erased())?.id();
@@ -705,7 +882,9 @@ fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
 
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let block = ir
         .resolve(function)?
         .as_function()
@@ -766,7 +945,9 @@ fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult
     let mut module = Module::dynamic("attachment-revision");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = ir
         .resolve(function)?
         .append_basic_block(&mut layout, "entry")?;

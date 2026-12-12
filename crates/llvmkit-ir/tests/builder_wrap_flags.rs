@@ -25,7 +25,9 @@ fn add_nuw_nsw_flags_round_trip() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("addf", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("addf", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -56,7 +58,9 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
 
-    let sub_fn = m.add_function_dyn("sub_f", fn_ty, Linkage::External)?;
+    let sub_fn = key
+        .globals()
+        .add_function_dyn("sub_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(sub_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(sub_fn)?.param(0)?.try_into()?;
@@ -70,7 +74,9 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     }
     b.ret(r)?;
 
-    let mul_fn = m.add_function_dyn("mul_f", fn_ty, Linkage::External)?;
+    let mul_fn = key
+        .globals()
+        .add_function_dyn("mul_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(mul_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(mul_fn)?.param(0)?.try_into()?;
@@ -84,7 +90,9 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     }
     b.ret(r)?;
 
-    let shl_fn = m.add_function_dyn("shl_f", fn_ty, Linkage::External)?;
+    let shl_fn = key
+        .globals()
+        .add_function_dyn("shl_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(shl_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(shl_fn)?.param(0)?.try_into()?;
@@ -114,7 +122,9 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
 
-    let udiv_fn = m.add_function_dyn("udiv_f", fn_ty, Linkage::External)?;
+    let udiv_fn = key
+        .globals()
+        .add_function_dyn("udiv_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(udiv_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(udiv_fn)?.param(0)?.try_into()?;
@@ -128,7 +138,9 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     }
     b.ret(r)?;
 
-    let sdiv_fn = m.add_function_dyn("sdiv_f", fn_ty, Linkage::External)?;
+    let sdiv_fn = key
+        .globals()
+        .add_function_dyn("sdiv_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(sdiv_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(sdiv_fn)?.param(0)?.try_into()?;
@@ -142,7 +154,9 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     }
     b.ret(r)?;
 
-    let lshr_fn = m.add_function_dyn("lshr_f", fn_ty, Linkage::External)?;
+    let lshr_fn = key
+        .globals()
+        .add_function_dyn("lshr_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(lshr_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(lshr_fn)?.param(0)?.try_into()?;
@@ -156,7 +170,9 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     }
     b.ret(r)?;
 
-    let ashr_fn = m.add_function_dyn("ashr_f", fn_ty, Linkage::External)?;
+    let ashr_fn = key
+        .globals()
+        .add_function_dyn("ashr_f", fn_ty, Linkage::External)?;
     let entry = m.resolve(ashr_fn)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let lhs: IntValue<'_, i32, _> = m.resolve(ashr_fn)?.param(0)?.try_into()?;

@@ -21,7 +21,9 @@ fn gep_result_preserves_base_pointer_address_space() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_as33 = m.ptr_type_in::<33>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_as33.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =

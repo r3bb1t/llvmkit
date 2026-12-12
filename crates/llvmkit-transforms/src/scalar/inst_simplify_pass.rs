@@ -48,7 +48,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
         // dirty flag witnesses it) and the CFG-preserved floor otherwise.
         let dominators = cx.analysis::<DominatorTreeAnalysis, _>().clone();
         let patch = cx.mutate();
-        let data_layout = patch.function().module().data_layout_shared();
+        let data_layout = patch.function().module().data_layout();
         let scope = patch.worklist();
         while let Some(inst) = scope.step() {
             let view = inst.as_view();

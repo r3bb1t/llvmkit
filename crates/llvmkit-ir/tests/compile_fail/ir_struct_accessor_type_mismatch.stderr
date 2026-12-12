@@ -1,7 +1,7 @@
 error[E0308]: `?` operator has incompatible types
-  --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:28:21
+  --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:30:21
    |
-28 |     expects_pointer(point.try_x(&b)?);
+30 |     expects_pointer(point.try_x(&b)?);
    |                     ^^^^^^^^^^^^^^^^ expected `PointerValue<'_, SpaceDyn, _>`, found `IntValue<'_, i32, DynBrand>`
    |
    = note: `?` operator cannot convert from `IntValue<'_, i32, DynBrand>` to `PointerValue<'_, SpaceDyn, _>`

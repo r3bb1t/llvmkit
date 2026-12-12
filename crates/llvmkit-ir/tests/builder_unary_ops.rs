@@ -21,7 +21,9 @@ fn build_fneg_round_trip() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("k", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -43,7 +45,9 @@ fn fneg_with_fmf_prints_canonical_form() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
-    let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("k", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -73,7 +77,9 @@ fn fneg_double_no_flags_unnamed_result() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("instructions.unops", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("instructions.unops", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -95,7 +101,9 @@ fn default_constant_folder_folds_fneg_to_constant() -> Result<(), IrError> {
     let m = key.module();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f64_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("neg", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("neg", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let result = b.fp_neg::<f64, _, _>(f64_ty.const_double(1.25), "neg")?;
@@ -125,7 +133,9 @@ fn freeze_i8_round_trip() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i8_ty.as_type()])?;
-    let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("foo", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: IntValue<'_, i8, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -151,7 +161,9 @@ fn freeze_int_and_pointer_print_forms() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type(), ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let iop: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -178,7 +190,9 @@ fn verifier_accepts_freeze_int() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("foo", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let zero = i32_ty.const_int(0_i32);
@@ -204,7 +218,9 @@ fn va_arg_int_round_trip() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("get_i32", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("get_i32", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let ap: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -229,7 +245,9 @@ fn va_arg_print_keyword_and_destination_type() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("h", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("h", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let ap: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -255,7 +273,9 @@ fn verifier_accepts_va_arg_pointer_source() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("foo", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let ap: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;

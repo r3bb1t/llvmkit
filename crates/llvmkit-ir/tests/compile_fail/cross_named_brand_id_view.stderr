@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `FunctionId<Dyn, Left>: ViewIn<'_, Right>` is not satisfied
-  --> tests/compile_fail/cross_named_brand_id_view.rs:43:27
+  --> tests/compile_fail/cross_named_brand_id_view.rs:46:27
    |
-43 |     let _ = right.resolve(left_fn).expect("live ID");
+46 |     let _ = right.resolve(left_fn).expect("live ID");
    |                   ------- ^^^^^^^ the trait `ViewIn<'_, Right>` is not implemented for `FunctionId<Dyn, Left>`
    |                   |
    |                   required by a bound introduced by this call

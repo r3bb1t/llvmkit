@@ -30,12 +30,14 @@ fn main() {
     let right = right_key.module();
     let callee = right
         .resolve(
-            right
+            right_key
+                .globals()
                 .add_typed_function::<i32, (i32,), _>("callee", Linkage::External)
                 .unwrap(),
         )
         .expect("live ID");
-    let caller = right
+    let caller = right_key
+        .globals()
         .add_typed_function::<i32, (), _>("caller", Linkage::External)
         .unwrap();
     let entry = right

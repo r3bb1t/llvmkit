@@ -32,7 +32,8 @@ use crate::error::IrResult;
 use crate::function::FunctionValue;
 use crate::layout_token::LayoutToken;
 use crate::marker::Dyn;
-use crate::metadata::MetadataId;
+use crate::metadata::{MetadataId, StoredBrand};
+use crate::module::named_metadata::{FlagChange, FlagOperand};
 use crate::module::{Module, ModuleBrand, Unverified};
 use crate::module_flags::ModuleFlagBehavior;
 use crate::named_md_node::NamedMetadataName;
@@ -46,34 +47,26 @@ use crate::support::ap_int::ApInt;
 /// not "the first flag with this key" — so a module that repeats a key (legal
 /// IR the verifier does not reject) upgrades every copy, exactly as upstream
 /// does.
-pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-) -> bool {
-    let Some(flags) = module.named_metadata(&NamedMetadataName::ModuleFlags) else {
-        return false;
-    };
+pub fn upgrade_module_flags<B: ModuleBrand>(layout: &mut LayoutToken<'_, B>) -> IrResult<bool> {
+    layout.upgrade_flags()
+}
 
+/// Plan the positional rewrites without interning constants or metadata.
+pub(crate) fn module_flag_changes(module: &crate::module::ModuleCore) -> Vec<FlagChange> {
+    use FlagChange::{Append, Replace};
+    use FlagOperand::{Byte, Existing, Integer, Text};
+
+    let mut changes = Vec::new();
     let mut has_objc_flag = false;
     let mut has_class_properties = false;
-    let mut changed = false;
     // `HasSwiftVersionFlag` plus the three values it guards, as one `Option`
     // rather than a `bool` and three uninitialised locals (D-ADT: an upstream
     // sentinel becomes the shape that cannot be read before it is set).
     let mut swift_version: Option<SwiftVersion> = None;
 
-    let operand_count = module
-        .named_metadata_get(flags)
-        .map_or(0, |node| node.operand_count());
-
-    for index in 0..operand_count {
-        // Re-read the node each iteration: a rebuild below replaces it.
-        // `ModFlags->getOperand(I)`.
-        let Some(node) = module.named_metadata_get(flags) else {
-            break;
-        };
-        let Some(&op) = node.operands().get(index) else {
-            break;
-        };
+    // Reading the original positions suffices. Each arm only changes the
+    // current operand, and new flags are appended after this loop.
+    for (index, op) in module.module_flag_operands().into_iter().enumerate() {
         // `if (Op->getNumOperands() != 3) continue;`
         let Some(operands) = module.metadata_tuple_operands(op) else {
             continue;
@@ -99,8 +92,14 @@ pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
             && (behavior == u64::from(ModuleFlagBehavior::Error.raw())
                 || behavior == u64::from(ModuleFlagBehavior::Max.raw()))
         {
-            set_behavior(module, index, ModuleFlagBehavior::Min, &id, value_op);
-            changed = true;
+            changes.push(Replace(
+                index,
+                [
+                    Integer(ModuleFlagBehavior::Min.raw()),
+                    Text(id.clone()),
+                    Existing(value_op),
+                ],
+            ));
         }
 
         // Upgrade "PIE Level" from Error to Max.
@@ -108,8 +107,14 @@ pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
             && let Some(behavior) = behavior_value(module, behavior_op)
             && behavior == u64::from(ModuleFlagBehavior::Error.raw())
         {
-            set_behavior(module, index, ModuleFlagBehavior::Max, &id, value_op);
-            changed = true;
+            changes.push(Replace(
+                index,
+                [
+                    Integer(ModuleFlagBehavior::Max.raw()),
+                    Text(id.clone()),
+                    Existing(value_op),
+                ],
+            ));
         }
 
         // Upgrade branch protection and return address signing module flags.
@@ -122,9 +127,14 @@ pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
             // Unlike `SetBehavior`, this arm reuses operand 1 verbatim rather
             // than re-interning the key string — the same node either way,
             // since `MDString` is uniqued.
-            let min = behavior_metadata(module, ModuleFlagBehavior::Min);
-            replace_flag(module, index, [min, key_op, value_op]);
-            changed = true;
+            changes.push(Replace(
+                index,
+                [
+                    Integer(ModuleFlagBehavior::Min.raw()),
+                    Existing(key_op),
+                    Existing(value_op),
+                ],
+            ));
         }
 
         // Upgrade Objective-C Image Info Section. Removed the whitespce in the
@@ -138,9 +148,10 @@ pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
             // one; `!= 1` is "the value contains a space".
             if value.split(' ').count() != 1 {
                 let new_value: String = value.split(' ').collect();
-                let new_value = module.metadata_string(new_value);
-                replace_flag(module, index, [behavior_op, key_op, new_value]);
-                changed = true;
+                changes.push(Replace(
+                    index,
+                    [Existing(behavior_op), Existing(key_op), Text(new_value)],
+                ));
             }
         }
 
@@ -170,19 +181,25 @@ pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
                     minor: val_field(val, 0x00ff_0000, 16),
                 });
             }
-            let error = behavior_metadata(module, ModuleFlagBehavior::Error);
-            let low_byte = module.i8_type().const_int(byte_of(val & 0xff));
-            let low_byte = module
-                .metadata_constant(low_byte)
-                .unwrap_or_else(|_| unreachable!("constant interned in this module"));
-            replace_flag(module, index, [error, key_op, low_byte]);
-            changed = true;
+            changes.push(Replace(
+                index,
+                [
+                    Integer(ModuleFlagBehavior::Error.raw()),
+                    Existing(key_op),
+                    Byte(byte_of(val & 0xff)),
+                ],
+            ));
         }
 
         if id == "amdgpu_code_object_version" {
-            let key = module.metadata_string("amdhsa_code_object_version");
-            replace_flag(module, index, [behavior_op, key, value_op]);
-            changed = true;
+            changes.push(Replace(
+                index,
+                [
+                    Existing(behavior_op),
+                    Text("amdhsa_code_object_version".into()),
+                    Existing(value_op),
+                ],
+            ));
         }
     }
 
@@ -192,38 +209,28 @@ pub fn upgrade_module_flags<'ctx, B: ModuleBrand + 'ctx>(
     // link an ObjC bitcode without this module flag with an ObjC bitcode with
     // this module flag.
     if has_objc_flag && !has_class_properties {
-        add_int_flag(
-            module,
-            ModuleFlagBehavior::Override,
-            "Objective-C Class Properties",
-            0,
-        );
-        changed = true;
+        changes.push(Append([
+            Integer(ModuleFlagBehavior::Override.raw()),
+            Text("Objective-C Class Properties".into()),
+            Integer(0),
+        ]));
     }
 
     if let Some(swift) = swift_version {
-        add_int_flag(
-            module,
-            ModuleFlagBehavior::Error,
-            "Swift ABI Version",
-            swift.abi,
-        );
-        add_byte_flag(
-            module,
-            ModuleFlagBehavior::Error,
-            "Swift Major Version",
-            swift.major,
-        );
-        add_byte_flag(
-            module,
-            ModuleFlagBehavior::Error,
-            "Swift Minor Version",
-            swift.minor,
-        );
-        changed = true;
+        for (key, value) in [
+            ("Swift ABI Version", Integer(swift.abi)),
+            ("Swift Major Version", Byte(swift.major)),
+            ("Swift Minor Version", Byte(swift.minor)),
+        ] {
+            changes.push(Append([
+                Integer(ModuleFlagBehavior::Error.raw()),
+                Text(key.into()),
+                value,
+            ]));
+        }
     }
 
-    changed
+    changes
 }
 
 /// The three Swift fields `UpgradeModuleFlags` decodes out of a wide
@@ -254,92 +261,13 @@ fn byte_of(val: u64) -> u8 {
 
 /// `mdconst::dyn_extract_or_null<ConstantInt>(Op->getOperand(0))` followed by
 /// `getLimitedValue()`.
-fn behavior_value<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    behavior_op: MetadataId<B>,
+fn behavior_value(
+    module: &crate::module::ModuleCore,
+    behavior_op: MetadataId<StoredBrand>,
 ) -> Option<u64> {
     module
         .metadata_constant_int_value(behavior_op)
         .map(|(_, value)| value.limited_value(u64::MAX))
-}
-
-/// `ConstantAsMetadata::get(ConstantInt::get(Int32Ty, B))`.
-fn behavior_metadata<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    behavior: ModuleFlagBehavior,
-) -> MetadataId<B> {
-    let constant = module.i32_type().const_int(behavior.raw());
-    module
-        .metadata_constant(constant)
-        .unwrap_or_else(|_| unreachable!("constant interned in this module"))
-}
-
-/// `UpgradeModuleFlags`'s `SetBehavior` lambda: rebuild the flag at `index`
-/// with a new behavior, re-interning the key and keeping the value operand.
-fn set_behavior<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    index: usize,
-    behavior: ModuleFlagBehavior,
-    key: &str,
-    value_op: MetadataId<B>,
-) {
-    let behavior = behavior_metadata(module, behavior);
-    let key = module.metadata_string(key);
-    replace_flag(module, index, [behavior, key, value_op]);
-}
-
-/// `ModFlags->setOperand(I, MDNode::get(Context, Ops))`.
-fn replace_flag<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    index: usize,
-    operands: [MetadataId<B>; 3],
-) {
-    let tuple = module
-        .metadata_tuple(operands)
-        .unwrap_or_else(|_| unreachable!("operands were read out of this module"));
-    let replaced = module
-        .set_module_flag_operand(index, tuple)
-        .unwrap_or_else(|_| unreachable!("tuple was interned in this module"));
-    if !replaced {
-        // The caller read `index` out of the very node it is writing back to,
-        // inside a loop that never shortens it, so the node exists and the
-        // index is in range. Stating it beats swallowing a `false`.
-        unreachable!("the flag index came from the node being rewritten");
-    }
-}
-
-/// `M.addModuleFlag(Behavior, Key, (uint32_t)Val)`.
-fn add_int_flag<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    behavior: ModuleFlagBehavior,
-    key: &str,
-    value: u32,
-) {
-    let constant = module.i32_type().const_int(value);
-    add_flag(module, behavior, key, module.metadata_constant(constant));
-}
-
-/// `M.addModuleFlag(Behavior, Key, ConstantInt::get(Int8Ty, Val))`.
-fn add_byte_flag<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    behavior: ModuleFlagBehavior,
-    key: &str,
-    value: u8,
-) {
-    let constant = module.i8_type().const_int(value);
-    add_flag(module, behavior, key, module.metadata_constant(constant));
-}
-
-fn add_flag<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-    behavior: ModuleFlagBehavior,
-    key: &str,
-    value: IrResult<MetadataId<B>>,
-) {
-    let value = value.unwrap_or_else(|_| unreachable!("constant interned in this module"));
-    module
-        .add_module_flag(behavior, key, value)
-        .unwrap_or_else(|_| unreachable!("value was interned in this module"));
 }
 
 /// Convert legacy `!nvvm.annotations` entries into function attributes,
@@ -355,15 +283,19 @@ fn add_flag<'ctx, B: ModuleBrand + 'ctx>(
 /// parseable input. Each is called out at its arm; in every case llvmkit
 /// leaves the offending entry untouched rather than panicking, so a module
 /// that would abort `llvm-as` round-trips here unchanged.
-pub fn upgrade_nvvm_annotations<'ctx, B: ModuleBrand + 'ctx>(module: &'ctx Module<B, Unverified>) {
+pub fn upgrade_nvvm_annotations<'ctx, B: ModuleBrand + 'ctx>(
+    layout: &mut LayoutToken<'ctx, B>,
+) -> IrResult<()> {
+    let module = layout.module();
+    module.core_ref().require_coherent()?;
     let name = NamedMetadataName::from_name("nvvm.annotations");
     // `NamedMDNode *NamedMD = M.getNamedMetadata("nvvm.annotations");
     //  if (!NamedMD) return;`
     let Some(named_md) = module.named_metadata(&name) else {
-        return;
+        return Ok(());
     };
 
-    let mut new_nodes: Vec<MetadataId<B>> = Vec::new();
+    let mut new_nodes = Vec::new();
     // `SmallPtrSet<const MDNode *, 8> SeenNodes` — a `Vec` scan rather than a
     // set, matching the eight-element inline capacity upstream expects and
     // avoiding a `Hash` bound on the brand.
@@ -419,11 +351,13 @@ pub fn upgrade_nvvm_annotations<'ctx, B: ModuleBrand + 'ctx>(module: &'ctx Modul
             // `MDString *K = cast<MDString>(MD->getOperand(j));` — a
             // non-string key asserts upstream; here it upgrades nothing, so
             // the pair survives into the rebuilt node.
-            let upgraded = function.is_some_and(|function| {
-                module.metadata_string_value(key_op).is_some_and(|key| {
-                    upgrade_single_nvvm_annotation(module, function, &key, value_op)
-                })
-            });
+            let upgraded = if let Some(function) = function
+                && let Some(key) = module.metadata_string_value(key_op)
+            {
+                upgrade_single_nvvm_annotation(layout, function, &key, value_op)?
+            } else {
+                false
+            };
             // `if (!Upgraded) NewOperands.append({K, V});`
             if !upgraded {
                 new_operands.push(key_op);
@@ -434,19 +368,12 @@ pub fn upgrade_nvvm_annotations<'ctx, B: ModuleBrand + 'ctx>(module: &'ctx Modul
 
         // `if (NewOperands.size() > 1) NewNodes.push_back(MDNode::get(...));`
         if new_operands.len() > 1 {
-            new_nodes.push(tuple(module, &new_operands));
+            new_nodes.push(new_operands);
         }
     }
 
     // `NamedMD->clearOperands(); for (MDNode *N : NewNodes) NamedMD->addOperand(N);`
-    module
-        .named_metadata_clear_operands(named_md)
-        .unwrap_or_else(|_| unreachable!("the id was looked up in this module"));
-    for node in new_nodes {
-        module
-            .named_metadata_add_operand(named_md, node)
-            .unwrap_or_else(|_| unreachable!("the node was interned in this module"));
-    }
+    layout.replace_named_metadata_tuples(named_md, new_nodes)
 }
 
 /// `true` when `s` is one of the three dimension suffixes. Mirrors `isXYZ`
@@ -461,11 +388,12 @@ fn is_xyz(s: &str) -> bool {
 ///
 /// `GV` is already narrowed to a function: see the caller.
 fn upgrade_single_nvvm_annotation<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut LayoutToken<'ctx, B>,
     function: FunctionValue<'ctx, Dyn, B>,
     key: &str,
     value: MetadataId<B>,
-) -> bool {
+) -> IrResult<bool> {
+    let module = layout.module();
     // `StringRef K` is `consume_front`ed in place by the three suffix arms
     // below, so a later arm sees whatever an earlier one left behind — that is
     // upstream's own behaviour, not an accident: `"maxntidw"` reaches the
@@ -475,12 +403,15 @@ fn upgrade_single_nvvm_annotation<'ctx, B: ModuleBrand + 'ctx>(
     if k == "kernel" {
         // `if (!mdconst::extract<ConstantInt>(V)->isZero())`.
         let Some(v) = constant_int(module, value) else {
-            return false;
+            return Ok(false);
         };
         if !v.is_zero() {
-            function.set_calling_conv(module, CallingConv::PTX_KERNEL);
+            layout
+                .globals()
+                .edit_function(function.id())?
+                .set_calling_conv(CallingConv::PTX_KERNEL)?;
         }
-        return true;
+        return Ok(true);
     }
     if k == "align" {
         // V is a bitfeild specifying two 16-bit values. The alignment value is
@@ -488,7 +419,7 @@ fn upgrade_single_nvvm_annotation<'ctx, B: ModuleBrand + 'ctx>(
         // the index, 0 indicates the return value while higher values correspond
         // to each parameter (idx = param + 1).
         let Some(align_idx_value_pair) = constant_u64(module, value) else {
-            return false;
+            return Ok(false);
         };
         // `const unsigned Idx = (AlignIdxValuePair >> 16);` — the C++ narrowing
         // to `unsigned` is spelled as the mask it performs.
@@ -498,67 +429,75 @@ fn upgrade_single_nvvm_annotation<'ctx, B: ModuleBrand + 'ctx>(
         // `AttrBuilder::addStackAlignmentAttr` asserts `*Align <= 0x100`. A
         // pair that violates any of the three is left unconverted.
         if stack_align == 0 || !stack_align.is_power_of_two() || stack_align > 0x100 {
-            return false;
+            return Ok(false);
         }
         let attr = Attribute::<B>::int(AttrKind::StackAlignment, stack_align)
             .unwrap_or_else(|| unreachable!("StackAlignment is an integer-flavoured kind"));
-        function.add_attribute(module, attribute_index(index), attr);
-        return true;
+        layout
+            .globals()
+            .edit_function(function.id())?
+            .add_attribute(attribute_index(index), attr)?;
+        return Ok(true);
     }
     if k == "maxclusterrank" || k == "cluster_max_blocks" {
         let Some(cv) = constant_u64(module, value) else {
-            return false;
+            return Ok(false);
         };
-        function.set_string_attribute(
-            module,
-            AttrIndex::Function,
-            "nvvm.maxclusterrank",
-            cv.to_string(),
-        );
-        return true;
+        layout
+            .globals()
+            .edit_function(function.id())?
+            .set_string_attribute(AttrIndex::Function, "nvvm.maxclusterrank", cv.to_string())?;
+        return Ok(true);
     }
     if k == "minctasm" {
         let Some(cv) = constant_u64(module, value) else {
-            return false;
+            return Ok(false);
         };
-        function.set_string_attribute(module, AttrIndex::Function, "nvvm.minctasm", cv.to_string());
-        return true;
+        layout
+            .globals()
+            .edit_function(function.id())?
+            .set_string_attribute(AttrIndex::Function, "nvvm.minctasm", cv.to_string())?;
+        return Ok(true);
     }
     if k == "maxnreg" {
         let Some(cv) = constant_u64(module, value) else {
-            return false;
+            return Ok(false);
         };
-        function.set_string_attribute(module, AttrIndex::Function, "nvvm.maxnreg", cv.to_string());
-        return true;
+        layout
+            .globals()
+            .edit_function(function.id())?
+            .set_string_attribute(AttrIndex::Function, "nvvm.maxnreg", cv.to_string())?;
+        return Ok(true);
     }
     if let Some(rest) = k.strip_prefix("maxntid") {
         k = rest;
         if is_xyz(k) {
-            return upgrade_nvvm_fn_vector_attr(module, "nvvm.maxntid", k, function, value);
+            return upgrade_nvvm_fn_vector_attr(layout, "nvvm.maxntid", k, function, value);
         }
     }
     if let Some(rest) = k.strip_prefix("reqntid") {
         k = rest;
         if is_xyz(k) {
-            return upgrade_nvvm_fn_vector_attr(module, "nvvm.reqntid", k, function, value);
+            return upgrade_nvvm_fn_vector_attr(layout, "nvvm.reqntid", k, function, value);
         }
     }
     if let Some(rest) = k.strip_prefix("cluster_dim_") {
         k = rest;
         if is_xyz(k) {
-            return upgrade_nvvm_fn_vector_attr(module, "nvvm.cluster_dim", k, function, value);
+            return upgrade_nvvm_fn_vector_attr(layout, "nvvm.cluster_dim", k, function, value);
         }
     }
     if k == "grid_constant" {
         // `cast<MDNode>(V)->operands()` — a non-node operand asserts upstream.
         let Some(indices) = module.metadata_tuple_operands(value) else {
-            return false;
+            return Ok(false);
         };
+        let mut edit = layout.globals().edit_function(function.id())?;
         for op in indices {
             // For some reason, the index is 1-based in the metadata. Good thing
             // we're able to auto-upgrade it!
             let Some(one_based) = constant_u64(module, op) else {
-                return false;
+                return Ok(false);
             };
             // `getZExtValue() - 1` wraps on a `0` index upstream and names a
             // parameter that cannot exist; the pair is skipped instead.
@@ -566,12 +505,12 @@ fn upgrade_single_nvvm_annotation<'ctx, B: ModuleBrand + 'ctx>(
                 continue;
             };
             let attr = Attribute::<B>::string("nvvm.grid_constant", "");
-            function.add_attribute(module, AttrIndex::Param(narrow(index)), attr);
+            edit.add_attribute(AttrIndex::Param(narrow(index)), attr)?;
         }
-        return true;
+        return Ok(true);
     }
 
-    false
+    Ok(false)
 }
 
 /// Merge one dimension into a comma-separated three-vector function attribute.
@@ -579,12 +518,13 @@ fn upgrade_single_nvvm_annotation<'ctx, B: ModuleBrand + 'ctx>(
 /// `bool` result standing in for the `mdconst::extract` assertion its `void`
 /// signature relies on.
 fn upgrade_nvvm_fn_vector_attr<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
+    layout: &mut LayoutToken<'ctx, B>,
     attr: &str,
     dim: &str,
     function: FunctionValue<'ctx, Dyn, B>,
     value: MetadataId<B>,
-) -> bool {
+) -> IrResult<bool> {
+    let module = layout.module();
     // `constexpr StringLiteral DefaultValue = "1";`
     const DEFAULT_VALUE: &str = "1";
     let mut vect3 = [
@@ -624,7 +564,7 @@ fn upgrade_nvvm_fn_vector_attr<'ctx, B: ModuleBrand + 'ctx>(
 
     // `const uint64_t VInt = mdconst::extract<ConstantInt>(V)->getZExtValue();`
     let Some(v_int) = constant_u64(module, value) else {
-        return false;
+        return Ok(false);
     };
 
     // `const std::string VStr = llvm::utostr(VInt); Vect3[Dim] = VStr;`
@@ -634,8 +574,11 @@ fn upgrade_nvvm_fn_vector_attr<'ctx, B: ModuleBrand + 'ctx>(
     // `const std::string NewAttr = llvm::join(ArrayRef(Vect3, Length), ",");
     //  F->addFnAttr(Attr, NewAttr);`
     let new_attr = vect3[..length].join(",");
-    function.set_string_attribute(module, AttrIndex::Function, attr, new_attr);
-    true
+    layout
+        .globals()
+        .edit_function(function.id())?
+        .set_string_attribute(AttrIndex::Function, attr, new_attr)?;
+    Ok(true)
 }
 
 /// `mdconst::extract<ConstantInt>(V)`, whose failure upstream is an assertion.

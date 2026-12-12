@@ -2531,7 +2531,7 @@ where
         ret.slot_trusting_same_module(),
         param_ids,
         is_var_arg,
-    );
+    )?;
     Ok(FunctionType::new(id, module))
 }
 
@@ -3287,7 +3287,9 @@ mod tests {
     /// `llvm.ucmp` are among the declared.
     #[test]
     fn generated_sample_overloads_declare_with_vector_samples() -> IrResult<()> {
-        let module = crate::module_new!("generated-vector-samples")?;
+        let mut module_owner = crate::module_new!("generated-vector-samples")?;
+        let mut module_layout = module_owner.layout_token();
+        let module = module_layout.module();
         let module_ref = module.capability_ref();
         let mut declared = Vec::new();
         for sample in generated::SAMPLE_OVERLOADS {
@@ -3314,7 +3316,8 @@ mod tests {
                     id.raw()
                 )
             });
-            module
+            module_layout
+                .globals()
                 .get_or_insert_intrinsic_declaration(&descriptor)
                 .unwrap_or_else(|err| {
                     panic!(
@@ -3344,7 +3347,9 @@ mod tests {
     /// can be declared, and every generated sample overload can be declared.
     #[test]
     fn generated_all_intrinsic_names_lookup_and_decode() -> IrResult<()> {
-        let module = crate::module_new!("generated-all-names")?;
+        let mut module_owner = crate::module_new!("generated-all-names")?;
+        let mut module_layout = module_owner.layout_token();
+        let module = module_layout.module();
         for id in IntrinsicId::all() {
             let resolved = resolve_intrinsic_name(id.base_name());
             assert_eq!(
@@ -3361,14 +3366,15 @@ mod tests {
                     .unwrap_or_else(|err| {
                         panic!("{}#{} descriptor failed: {err}", id.enum_name(), id.raw())
                     });
-                descriptor.function_type(&module).unwrap_or_else(|err| {
+                descriptor.function_type(module).unwrap_or_else(|err| {
                     panic!(
                         "{}#{} function type failed before declaration insertion: {err}",
                         id.enum_name(),
                         id.raw()
                     )
                 });
-                module
+                module_layout
+                    .globals()
                     .get_or_insert_intrinsic_declaration(&descriptor)
                     .unwrap_or_else(|err| {
                         panic!(
@@ -3397,14 +3403,15 @@ mod tests {
                     sample.overloads.len()
                 )
             });
-            descriptor.function_type(&module).unwrap_or_else(|err| {
+            descriptor.function_type(module).unwrap_or_else(|err| {
                 panic!(
                     "{}#{} sample function type failed before declaration insertion: {err}",
                     id.enum_name(),
                     id.raw()
                 )
             });
-            module
+            module_layout
+                .globals()
                 .get_or_insert_intrinsic_declaration(&descriptor)
                 .unwrap_or_else(|err| {
                     panic!(

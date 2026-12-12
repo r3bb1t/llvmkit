@@ -2352,7 +2352,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
@@ -2390,7 +2392,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
         let entry_id = entry.id().as_dyn();
@@ -2482,7 +2486,9 @@ mod tests {
         let m = key.module();
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
-        let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
         let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;

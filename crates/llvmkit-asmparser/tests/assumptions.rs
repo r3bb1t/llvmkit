@@ -979,7 +979,7 @@ attributes #0 = {{ {group} }}
 /// intrinsic's own `nofree`, from the stored list.
 #[test]
 fn will_not_free_between_reads_an_intrinsic_declarations_attribute_list() {
-    let module = parse(
+    let mut module = parse(
         r"
 declare void @llvm.assume(i1)
 
@@ -1000,10 +1000,14 @@ define i32 @test(i32 %x) nosync {
         .functions()
         .find(|function| function.name().as_deref() == Some("llvm.assume"))
         .expect("the fixture declares @llvm.assume");
+    let declaration = declaration.id();
     module
-        .resolve(declaration.id())
-        .expect("live ID")
-        .set_attributes(&module, llvmkit_ir::AttributeStorage::new());
+        .layout_token()
+        .globals()
+        .edit_function(declaration)
+        .expect("declaration")
+        .set_attributes(llvmkit_ir::AttributeStorage::new())
+        .expect("function attributes");
     assert!(!will_not_free_between(
         &assume(&module, 0),
         &instruction(&module, "use")

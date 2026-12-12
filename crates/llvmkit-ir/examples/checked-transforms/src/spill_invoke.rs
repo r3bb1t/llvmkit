@@ -67,15 +67,19 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
     let mut module = Module::dynamic("spill-invoke");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    ir.set_source_filename("spill-invoke");
+    layout.set_source_filename("spill-invoke")?;
 
-    let callee = ir.add_typed_function::<i32, (i32,), _>("callee", Linkage::Internal)?;
+    let callee = layout
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("callee", Linkage::Internal)?;
     let callee = ir.resolve(callee)?;
-    callee.as_function().add_attribute(
-        ir,
-        AttrIndex::Function,
-        Attribute::enum_attr(AttrKind::NoUnwind).expect("nounwind is an enum attribute"),
-    );
+    layout
+        .globals()
+        .edit_function(callee.as_function().id())?
+        .add_attribute(
+            AttrIndex::Function,
+            Attribute::enum_attr(AttrKind::NoUnwind).expect("nounwind is an enum attribute"),
+        )?;
     let (input,) = callee.params();
     input.set_name(&mut layout, "input")?;
     let builder = callee
@@ -85,20 +89,26 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
     let sum = builder.int_add(input, 2_i32, "sum")?;
     builder.ret(sum)?;
 
-    let personality =
-        ir.add_typed_varargs_function::<i32, (), _>("personality", Linkage::Internal)?;
+    let personality = layout
+        .globals()
+        .add_typed_varargs_function::<i32, (), _>("personality", Linkage::Internal)?;
     let personality = ir.resolve(personality)?.as_function();
     personality
         .append_basic_block(&mut layout, "entry")?
         .builder(&mut layout)?
         .ret(0_i32)?;
 
-    let main = ir.add_typed_function::<i32, (i32, Ptr), _>("main", Linkage::External)?;
+    let main = layout
+        .globals()
+        .add_typed_function::<i32, (i32, Ptr), _>("main", Linkage::External)?;
     let (argc, argv) = ir.resolve(main)?.params();
     argc.set_name(&mut layout, "argc")?;
     argv.set_name(&mut layout, "argv")?;
     let function = ir.resolve(main)?.as_function();
-    function.set_personality_fn(ir, personality.as_global_constant_ptr())?;
+    layout
+        .globals()
+        .edit_function(function.id())?
+        .set_personality_fn(personality.as_global_constant_ptr())?;
 
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let (call, ()) =

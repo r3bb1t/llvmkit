@@ -25,7 +25,9 @@ fn load_atomic_monotonic_align4() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -57,7 +59,9 @@ fn load_atomic_volatile_acquire_align8() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -90,7 +94,9 @@ fn load_atomic_volatile_singlethread_seq_cst_align16() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -128,7 +134,9 @@ fn store_atomic_monotonic_align4() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -161,7 +169,9 @@ fn store_atomic_volatile_monotonic_align4() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -195,7 +205,9 @@ fn store_atomic_volatile_singlethread_monotonic() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -231,7 +243,9 @@ fn verifier_rejects_atomic_load_release_ordering() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -263,7 +277,9 @@ fn verifier_rejects_atomic_store_acquire_ordering() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -298,7 +314,9 @@ fn verifier_rejects_atomic_load_non_power_of_two_size() -> Result<(), IrError> {
     // through `StaticIntWidth::ir_type`, no separate type binding is needed.
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -335,7 +353,9 @@ fn verifier_rejects_atomic_load_struct_operand() -> Result<(), IrError> {
     let struct_ty = m.struct_type([i32_ty.as_type()])?;
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let ptr: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -372,7 +392,9 @@ fn bitcast_int_to_fp_emits_text() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -398,7 +420,9 @@ fn default_constant_folder_folds_bitcast_int_to_fp() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let one_bits: IntValue<'_, i32, _> =
@@ -422,7 +446,9 @@ fn bitcast_fp_to_int_emits_text() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(i64_ty, [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let n: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;

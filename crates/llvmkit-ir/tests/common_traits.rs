@@ -59,7 +59,8 @@ fn module_debug_summarises_and_names_the_typestate() {
     let signature = ir
         .function_type_no_parameters(i32_type)
         .expect("valid function type");
-    ir.add_function_dyn("f", signature, Linkage::External)
+    key.globals()
+        .add_function_dyn("f", signature, Linkage::External)
         .expect("fresh name");
     key.globals()
         .add_global_uninitialized("g", i32_type.as_type())
@@ -146,7 +147,8 @@ fn value_and_block_ids_key_a_btree_map_deterministically() {
     let signature = module
         .function_type_no_parameters(i32_type)
         .expect("valid function type");
-    let function = module
+    let function = module_layout
+        .globals()
         .add_function_dyn("f", signature, Linkage::External)
         .expect("fresh name");
 

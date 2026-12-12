@@ -22,7 +22,9 @@ fn verify_phi_predecessors_through_switch_passes() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
@@ -56,7 +58,9 @@ fn verify_phi_predecessors_through_switch_rejects_missing_edge() -> Result<(), I
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
@@ -110,15 +114,20 @@ fn verify_phi_predecessors_through_invoke_passes() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<crate::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     // `personality ptr null`, the spelling
     // `test/Verifier/inline-asm-indirect-operand.ll` uses: the `Check` is
     // `F->hasPersonalityFn()`, which says nothing about what the personality
     // is.
-    m.resolve(f)?
-        .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
+    key.globals()
+        .edit_function(f)?
+        .set_personality_fn(m.ptr_type_in::<0>().const_null())?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
@@ -166,15 +175,20 @@ fn verify_phi_predecessors_through_invoke_rejects_wrong_block() -> Result<(), Ir
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<crate::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     // `personality ptr null`, the spelling
     // `test/Verifier/inline-asm-indirect-operand.ll` uses: the `Check` is
     // `F->hasPersonalityFn()`, which says nothing about what the personality
     // is.
-    m.resolve(f)?
-        .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
+    key.globals()
+        .edit_function(f)?
+        .set_personality_fn(m.ptr_type_in::<0>().const_null())?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
@@ -251,7 +265,9 @@ fn verify_phi_predecessors_through_callbr_passes() -> Result<(), IrError> {
         crate::InlineAsmOptions::new().side_effects(),
     );
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
@@ -302,7 +318,9 @@ fn verify_phi_predecessors_through_callbr_rejects_missing_edge() -> Result<(), I
         crate::InlineAsmOptions::new().side_effects(),
     );
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
@@ -352,7 +370,9 @@ fn verify_phi_incoming_edge_dominance_fails() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;

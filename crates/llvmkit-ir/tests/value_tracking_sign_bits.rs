@@ -44,7 +44,9 @@ where
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -265,7 +267,9 @@ fn sext_and_trunc_arms_never_over_report() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty.as_type())?;
-    let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
 

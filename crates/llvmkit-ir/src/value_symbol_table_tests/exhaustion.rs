@@ -61,7 +61,7 @@ fn rejected_head_phi_name_preserves_prior_block_and_suffix() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
-    let f = ir.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         ir.function_type_no_parameters(ir.void_type())?,
         crate::Linkage::External,
@@ -107,7 +107,7 @@ fn parameter_block_names_are_checked_before_insertion() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
-    let f = ir.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         ir.function_type_no_parameters(ir.void_type())?,
         crate::Linkage::External,
@@ -152,7 +152,7 @@ fn suffix_exhaustion_inside_a_parameter_batch_is_atomic() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
-    let f = ir.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         ir.function_type_no_parameters(ir.void_type())?,
         crate::Linkage::External,
@@ -203,7 +203,7 @@ fn interrupted_parameter_binding_restricts_the_owner() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
-    let id = ir.add_function_dyn(
+    let id = key.globals().add_function_dyn(
         "f",
         ir.function_type_no_parameters(ir.void_type())?,
         crate::Linkage::External,
@@ -245,7 +245,7 @@ fn rename_publishes_a_revision() -> IrResult<()> {
     let mut module = crate::Module::dynamic("rename");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         ir.function_type_no_parameters(ir.void_type())?,
         crate::Linkage::External,
@@ -275,30 +275,39 @@ fn rename_publishes_a_revision() -> IrResult<()> {
 /// `Function::Function` would install the function.
 #[test]
 fn argument_name_errors_leave_no_function_declaration() -> IrResult<()> {
-    let ir = crate::Module::dynamic("function-names");
+    let mut ir_owner = crate::Module::dynamic("function-names");
+    let mut ir_layout = ir_owner.layout_token();
+    let ir = ir_layout.module();
     let ty = ir.i32_type().as_type();
     let signature = ir.function_type(ir.void_type(), [ty, ty])?;
     let before = ir.as_view().analysis_revision();
     let count = ir.core_ref().context().value_count();
-    let build = || {
-        ir.function_builder::<crate::Dyn, _>("f", signature)
+    let mut build = |slot, name: &str| {
+        ir_layout
+            .globals()
+            .function_builder::<crate::Dyn, _>("f", signature)
             .param_name(0, "x")
+            .param_name(slot, name)
+            .build()
     };
     assert!(matches!(
-        build().param_name(1, "bad\0name").build(),
+        build(1, "bad\0name"),
         Err(IrError::InvalidValueName {
             reason: crate::InvalidValueNameReason::ContainsNul,
             ..
         })
     ));
     assert!(matches!(
-        build().param_name(2, "x").build(),
+        build(2, "x"),
         Err(IrError::ArgumentIndexOutOfRange { .. })
     ));
     assert!(ir.function_dyn("f").is_none());
     assert_eq!(ir.core_ref().context().value_count(), count);
     assert!(ir.as_view().analysis_revision() == before);
-    let id = build()
+    let id = ir_layout
+        .globals()
+        .function_builder::<crate::Dyn, _>("f", signature)
+        .param_name(0, "x")
         .param_name(1, "x")
         .param_name(0, "y")
         .param_name(1, "x")
@@ -319,7 +328,7 @@ fn invalid_head_phi_type_refuses_block_publication() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.void_type().as_type();
-    let f = ir.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         ir.function_type_no_parameters(ir.void_type())?,
         crate::Linkage::External,

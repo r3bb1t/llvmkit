@@ -29,6 +29,7 @@ use super::layout_token::LayoutToken;
 use super::metadata::{MetadataAttachmentSet, StoredBrand};
 use super::module::{ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
 use super::pass_context::Globals;
+use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
@@ -38,7 +39,6 @@ use super::value::{
 use super::value_id::{GlobalId, ViewIn};
 use crate::Branded;
 use crate::support::alignment::MaybeAlign;
-use core::cell::{Cell, RefCell};
 
 // --------------------------------------------------------------------------
 // Code model and sanitizer metadata
@@ -125,14 +125,14 @@ pub(super) struct GlobalVariableData {
     pub(super) value_type: TypeSlot,
     pub(super) address_space: AddressSpace,
     pub(super) is_constant: bool,
-    externally_initialized: Cell<bool>,
-    initializer: Cell<Option<ValueSlot>>,
-    properties: RefCell<GlobalProperties>,
-    align: Cell<MaybeAlign>,
-    section: RefCell<Option<String>>,
-    comdat: RefCell<Option<String>>,
-    code_model: Cell<Option<CodeModel>>,
-    sanitizer_metadata: Cell<Option<SanitizerMetadata>>,
+    externally_initialized: PublicationCell<bool>,
+    initializer: PublicationCell<Option<ValueSlot>>,
+    properties: PublicationStorage<GlobalProperties>,
+    align: PublicationCell<MaybeAlign>,
+    section: PublicationStorage<Option<String>>,
+    comdat: PublicationStorage<Option<String>>,
+    code_model: PublicationCell<Option<CodeModel>>,
+    sanitizer_metadata: PublicationCell<Option<SanitizerMetadata>>,
 }
 
 impl GlobalVariableData {
@@ -141,8 +141,8 @@ impl GlobalVariableData {
     }
 
     // Both the setter and RAUW must already be publishing a checked edit.
-    pub(super) fn set_initializer(&self, _: &PendingSemanticEdit<'_>, value: Option<ValueSlot>) {
-        self.initializer.set(value);
+    pub(super) fn set_initializer(&self, edit: &PendingSemanticEdit<'_>, value: Option<ValueSlot>) {
+        self.initializer.set(edit, value);
     }
 
     pub(super) fn properties(&self) -> core::cell::Ref<'_, GlobalProperties> {
@@ -299,71 +299,66 @@ impl<'ctx, B: ModuleBrand> GlobalEditor<'_, 'ctx, B, GlobalVariable<'ctx, B>> {
             return self.target().module.module().require_coherent();
         }
         self.publish(|global, edit| {
-            edit.core().context().retarget_global_field_use(
-                global.id,
-                GlobalFieldKind::Initializer,
-                old,
-                new,
-            );
+            edit.retarget_global_field_use(global.id, GlobalFieldKind::Initializer, old, new);
             global.data().set_initializer(edit, new);
         })
     }
 
     /// Set or clear alignment, as in `GlobalObject::setAlignment`.
     pub fn set_align(&mut self, align: MaybeAlign) -> IrResult<()> {
-        self.publish(|global, _| global.data().align.set(align))
+        self.publish(|global, edit| global.data().align.set(edit, align))
     }
 
     /// Mirrors `GlobalObject::setSection`.
     pub fn set_section<S: Into<String>>(&mut self, section: S) -> IrResult<()> {
         let section = section.into();
-        self.publish(|global, _| *global.data().section.borrow_mut() = Some(section))
+        self.publish(|global, edit| *global.data().section.write(edit) = Some(section))
     }
 
     /// Clear the section.
     pub fn clear_section(&mut self) -> IrResult<()> {
-        self.publish(|global, _| *global.data().section.borrow_mut() = None)
+        self.publish(|global, edit| *global.data().section.write(edit) = None)
     }
 
     /// Mirrors `GlobalVariable::setCodeModel`.
     pub fn set_code_model(&mut self, model: CodeModel) -> IrResult<()> {
-        self.publish(|global, _| global.data().code_model.set(Some(model)))
+        self.publish(|global, edit| global.data().code_model.set(edit, Some(model)))
     }
 
     /// Clear the code model.
     pub fn clear_code_model(&mut self) -> IrResult<()> {
-        self.publish(|global, _| global.data().code_model.set(None))
+        self.publish(|global, edit| global.data().code_model.set(edit, None))
     }
 
     /// Mirrors `GlobalValue::setSanitizerMetadata`.
     pub fn set_sanitizer_metadata(&mut self, metadata: SanitizerMetadata) -> IrResult<()> {
-        self.publish(|global, _| global.data().sanitizer_metadata.set(Some(metadata)))
+        self.publish(|global, edit| global.data().sanitizer_metadata.set(edit, Some(metadata)))
     }
 
     /// Mirrors `GlobalValue::removeSanitizerMetadata`.
     pub fn clear_sanitizer_metadata(&mut self) -> IrResult<()> {
-        self.publish(|global, _| global.data().sanitizer_metadata.set(None))
+        self.publish(|global, edit| global.data().sanitizer_metadata.set(edit, None))
     }
 
     /// Mirrors `GlobalVariable::setExternallyInitialized(true)`.
     pub fn set_externally_initialized(&mut self) -> IrResult<()> {
-        self.publish(|global, _| global.data().externally_initialized.set(true))
+        self.publish(|global, edit| global.data().externally_initialized.set(edit, true))
     }
 
     /// Mirrors `GlobalVariable::setExternallyInitialized(false)`.
     pub fn clear_externally_initialized(&mut self) -> IrResult<()> {
-        self.publish(|global, _| global.data().externally_initialized.set(false))
+        self.publish(|global, edit| global.data().externally_initialized.set(edit, false))
     }
 
     /// Attach an existing comdat from the target's module.
     pub fn set_comdat<C: Capability>(&mut self, comdat: ComdatRef<'ctx, B, C>) -> IrResult<()> {
         let name = comdat.name_in(self.target().module.id())?.to_owned();
-        self.publish(|global, _| *global.data().comdat.borrow_mut() = Some(name))
+        self.publish(|global, edit| *global.data().comdat.write(edit) = Some(name))
     }
 
     /// Clear the attached comdat.
     pub fn clear_comdat(&mut self) -> IrResult<()> {
-        self.publish(|global, _| *global.data().comdat.borrow_mut() = None)
+        self.publish(|global, edit| *global.data().comdat.write(edit) = None)
     }
 }
 
@@ -1030,9 +1025,9 @@ impl<'edit, 'ctx, B: ModuleBrand> GlobalBuilder<'edit, 'ctx, B> {
             value_type,
             address_space,
             is_constant,
-            externally_initialized: Cell::new(externally_initialized),
-            initializer: Cell::new(initializer),
-            properties: RefCell::new(GlobalProperties {
+            externally_initialized: PublicationCell::new(externally_initialized),
+            initializer: PublicationCell::new(initializer),
+            properties: PublicationStorage::new(GlobalProperties {
                 linkage,
                 dso_local: dso_local || is_implicit_dso_local(linkage, visibility),
                 visibility,
@@ -1042,11 +1037,11 @@ impl<'edit, 'ctx, B: ModuleBrand> GlobalBuilder<'edit, 'ctx, B> {
                 partition,
                 metadata: MetadataAttachmentSet::new(),
             }),
-            align: Cell::new(align),
-            section: RefCell::new(section),
-            comdat: RefCell::new(comdat),
-            code_model: Cell::new(None),
-            sanitizer_metadata: Cell::new(None),
+            align: PublicationCell::new(align),
+            section: PublicationStorage::new(section),
+            comdat: PublicationStorage::new(comdat),
+            code_model: PublicationCell::new(None),
+            sanitizer_metadata: PublicationCell::new(None),
         };
         (globals, name, data)
     }

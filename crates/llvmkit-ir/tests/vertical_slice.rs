@@ -22,7 +22,7 @@
 //!   equal handles.
 //! - Cross-value-category narrowing (`Argument -> IntValue<i32>`) errors
 //!   cleanly when the argument's type is not integral.
-//! - The typed `m.add_typed_function::<i32, (), _>(...)` path produces a
+//! - The typed `key.globals().add_typed_function::<i32, (), _>(...)` path produces a
 //!   `FunctionValue<i32>` whose IrBuilder accepts only matching
 //!   `IntValue<i32>` operands at `ret` (compile-time enforced).
 
@@ -40,7 +40,9 @@ fn vertical_slice_compiles_and_runs() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("add", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("add", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -93,7 +95,9 @@ fn mismatched_widths_error_at_runtime_when_dyn() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i64_ty.as_type()])?;
-    let f = m.add_function_dyn("mix", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("mix", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
@@ -136,12 +140,16 @@ fn const_int_interns() -> Result<(), IrError> {
 /// `IrError::TypeMismatch`. Upstream `dyn_cast` returns `nullptr`.
 #[test]
 fn argument_to_int_value_narrowing_validates_type() -> Result<(), IrError> {
-    let m = module_new!("demo")?;
+    let mut m_owner = module_new!("demo")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     // A `double` argument cannot narrow to `IntValue<i32>`.
     let f64_ty = m.f64_type();
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), [f64_ty.as_type()])?;
-    let f = m.add_function_dyn("takes_double", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("takes_double", fn_ty, Linkage::External)?;
     let arg = m.resolve(f)?.param(0)?;
     let err: Result<IntValue<'_, i32, _>, IrError> = IntValue::try_from(arg);
     assert!(matches!(err, Err(IrError::TypeMismatch { .. })));
@@ -153,11 +161,16 @@ fn argument_to_int_value_narrowing_validates_type() -> Result<(), IrError> {
 /// (see `Module::getOrInsertFunction` in `lib/IR/Module.cpp`).
 #[test]
 fn duplicate_function_name_errors() -> Result<(), IrError> {
-    let m = module_new!("demo")?;
+    let mut m_owner = module_new!("demo")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let _ = m.add_function_dyn("once", fn_ty, Linkage::External)?;
-    let err = m
+    let _ = m_layout
+        .globals()
+        .add_function_dyn("once", fn_ty, Linkage::External)?;
+    let err = m_layout
+        .globals()
         .add_function_dyn("once", fn_ty, Linkage::External)
         .expect_err("duplicate must error");
     assert!(matches!(err, IrError::DuplicateFunctionName { ref name } if name == "once"));
@@ -169,11 +182,14 @@ fn duplicate_function_name_errors() -> Result<(), IrError> {
 /// for the AttrKind plumbing.
 #[test]
 fn function_builder_chains_options() -> Result<(), IrError> {
-    let m = module_new!("demo")?;
+    let mut m_owner = module_new!("demo")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     use llvmkit_ir::{AttrIndex, AttrKind, Attribute, CallingConv};
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m
+    let f = m_layout
+        .globals()
         .function_builder::<(), _>("worker", fn_ty)
         .linkage(Linkage::Internal)
         .calling_conv(CallingConv::FAST)
@@ -213,7 +229,9 @@ fn dyn_path_keeps_runtime_return_check() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i64_ty.as_type()])?;
-    let f = m.add_function_dyn("mix", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("mix", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new(&mut key).position_at_end(entry)?;
     let arg = m.resolve(f)?.param(0)?; // i64
@@ -234,7 +252,9 @@ fn function_value_into_iter_yields_blocks_in_order() -> Result<(), IrError> {
     let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
     m.resolve(f)?.append_basic_block(&mut m_layout, "mid")?;
     m.resolve(f)?.append_basic_block(&mut m_layout, "exit")?;

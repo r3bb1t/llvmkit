@@ -71,8 +71,8 @@ impl Pattern {
 /// `=`, so that match prints over two lines, and a line-oriented `grep` does
 /// not see it at all).
 const CEILINGS: [(Pattern, usize); 5] = [
-    (Pattern::InvalidOperationSite, 41),
-    (Pattern::StringParseDiagnostic, 504),
+    (Pattern::InvalidOperationSite, 38),
+    (Pattern::StringParseDiagnostic, 503),
     (Pattern::PublicTupleReturn, 46),
     (Pattern::PublicBoolParameter, 43),
     (Pattern::PublicTupleAlias, 13),

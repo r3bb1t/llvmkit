@@ -227,19 +227,24 @@ fn a_spirv_type_layout_multiplies_as_upstream_does() {
 /// controls of that; `v4i32` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_vector() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
     for name in [
         "llvm.vector.reduce.add.v0i32",
         "llvm.vector.reduce.add.nxv0i32",
         "llvm.vector.reduce.add.v4isVoid",
     ] {
-        let refused = m.get_or_insert_intrinsic_declaration_by_name(name);
+        let refused = m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_name(name);
         assert!(
             matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
             "{name}: {refused:?}"
         );
     }
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.vector.reduce.add.v4i32")
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.vector.reduce.add.v4i32")
         .expect("`<4 x i32>` is a vector overload of `llvm.vector.reduce.add`");
 }
 
@@ -319,19 +324,24 @@ fn an_erased_array_refuses_an_invalid_element() {
 /// `llvm_any_ty`) over it. `a2i32` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_array() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
     for name in [
         "llvm.ssa.copy.a2x86amx",
         "llvm.ssa.copy.a2isVoid",
         "llvm.ssa.copy.a2Metadata",
     ] {
-        let refused = m.get_or_insert_intrinsic_declaration_by_name(name);
+        let refused = m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_name(name);
         assert!(
             matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
             "{name}: {refused:?}"
         );
     }
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.a2i32")
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.a2i32")
         .expect("`[2 x i32]` is an overload of `llvm.ssa.copy`");
 }
 
@@ -344,19 +354,24 @@ fn an_intrinsic_name_cannot_spell_an_invalid_array() {
 /// with no count check. `tamdgcn.named.barrier_0t` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_target_type() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
     for name in [
         "llvm.ssa.copy.taarch64.svcount_i32t",
         "llvm.ssa.copy.triscv.vector.tuple_2t",
         "llvm.ssa.copy.tamdgcn.named.barriert",
     ] {
-        let refused = m.get_or_insert_intrinsic_declaration_by_name(name);
+        let refused = m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_name(name);
         assert!(
             matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
             "{name}: {refused:?}"
         );
     }
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.tamdgcn.named.barrier_0t")
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.tamdgcn.named.barrier_0t")
         .expect("`target(\"amdgcn.named.barrier\", 0)` is an overload of `llvm.ssa.copy`");
 }
 
@@ -370,15 +385,20 @@ fn an_intrinsic_name_cannot_spell_an_invalid_target_type() {
 /// are `every_mangled_type_demangles_to_itself`'s.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_function_type() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
     for name in ["llvm.ssa.copy.f_i32isVoidf", "llvm.ssa.copy.f_Metadataf"] {
-        let refused = m.get_or_insert_intrinsic_declaration_by_name(name);
+        let refused = m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_name(name);
         assert!(
             matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
             "{name}: {refused:?}"
         );
     }
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.i32")
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.i32")
         .expect("`i32` is an overload of `llvm.ssa.copy`");
 }
 
@@ -390,7 +410,9 @@ fn an_intrinsic_name_cannot_spell_an_invalid_function_type() {
 /// printed a `declare` no parser reads back. `i32` is the positive control.
 #[test]
 fn an_overload_cannot_make_an_intrinsic_signature_invalid() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let ssa_copy = IntrinsicId::lookup("llvm.ssa.copy").expect("`llvm.ssa.copy` is an intrinsic");
     let function = m
         .function_type_no_parameters(m.i32_type())
@@ -403,15 +425,21 @@ fn an_overload_cannot_make_an_intrinsic_signature_invalid() {
         function,
         opaque,
     ] {
-        let refused = m.get_or_insert_intrinsic_declaration_by_id(ssa_copy, [overload]);
+        let refused = m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_id(ssa_copy, [overload]);
         assert!(refused.is_err(), "{overload}: {refused:?}");
     }
-    let refused = m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.Metadata");
+    let refused = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.Metadata");
     assert!(
         matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
         "{refused:?}"
     );
-    m.get_or_insert_intrinsic_declaration_by_id(ssa_copy, [m.i32_type().as_type()])
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(ssa_copy, [m.i32_type().as_type()])
         .expect("`i32 (i32)` is a valid signature");
 }
 
@@ -423,16 +451,21 @@ fn an_overload_cannot_make_an_intrinsic_signature_invalid() {
 /// back. `MAX_INT_BITS` itself is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_integer_llvm_has_no_width_for() {
-    let m = Module::dynamic("components");
-    let refused = m.get_or_insert_intrinsic_declaration_by_name(format!(
-        "llvm.ssa.copy.i{}",
-        MAX_INT_BITS + 1
-    ));
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
+    let refused = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name(format!(
+            "llvm.ssa.copy.i{}",
+            MAX_INT_BITS + 1
+        ));
     assert!(
         matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
         "{refused:?}"
     );
-    m.get_or_insert_intrinsic_declaration_by_name(format!("llvm.ssa.copy.i{MAX_INT_BITS}"))
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name(format!("llvm.ssa.copy.i{MAX_INT_BITS}"))
         .expect("`MAX_INT_BITS` is a legal width");
 }
 
@@ -444,13 +477,18 @@ fn an_intrinsic_name_cannot_spell_an_integer_llvm_has_no_width_for() {
 /// the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_address_space_past_24_bits() {
-    let m = Module::dynamic("components");
-    let refused = m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.p16777216");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
+    let refused = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.p16777216");
     assert!(
         matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
         "{refused:?}"
     );
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.p16777215")
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.p16777215")
         .expect("the largest address space is an overload of `llvm.ssa.copy`");
 }
 
@@ -462,16 +500,21 @@ fn an_intrinsic_name_cannot_spell_an_address_space_past_24_bits() {
 /// positive control.
 #[test]
 fn an_extended_integer_overload_stays_inside_the_width_limit() {
-    let m = Module::dynamic("components");
-    let refused = m.get_or_insert_intrinsic_declaration_by_name(format!(
-        "llvm.aarch64.neon.sqxtn.i{MAX_INT_BITS}"
-    ));
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
+    let refused = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name(format!(
+            "llvm.aarch64.neon.sqxtn.i{MAX_INT_BITS}"
+        ));
     assert!(refused.is_err(), "{refused:?}");
-    m.get_or_insert_intrinsic_declaration_by_name(format!(
-        "llvm.aarch64.neon.sqxtn.i{}",
-        MAX_INT_BITS / 2
-    ))
-    .expect("doubling half of `MAX_INT_BITS` lands on it");
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name(format!(
+            "llvm.aarch64.neon.sqxtn.i{}",
+            MAX_INT_BITS / 2
+        ))
+        .expect("doubling half of `MAX_INT_BITS` lands on it");
 }
 
 /// An intrinsic name whose overload suffix spells a zero-length array
@@ -486,15 +529,21 @@ fn an_extended_integer_overload_stays_inside_the_width_limit() {
 /// nonzero control.
 #[test]
 fn an_intrinsic_name_can_spell_a_zero_length_array() -> Result<(), IrError> {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let ssa_copy = IntrinsicId::lookup("llvm.ssa.copy").expect("`llvm.ssa.copy` is an intrinsic");
     let empty = ArrayType::of(m.i32_type(), 0).as_type();
-    let by_id = m.get_or_insert_intrinsic_declaration_by_id(ssa_copy, [empty])?;
+    let by_id = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(ssa_copy, [empty])?;
     assert_eq!(
         m.resolve(by_id)?.name().as_deref(),
         Some("llvm.ssa.copy.a0i32")
     );
-    let by_name = m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.a0i32")?;
+    let by_name = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.a0i32")?;
     assert_eq!(by_name, by_id);
     Ok(())
 }
@@ -508,15 +557,20 @@ fn an_intrinsic_name_can_spell_a_zero_length_array() -> Result<(), IrError> {
 /// declared `llvm.ssa.copy` over it. `sl_i32s` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_struct() {
-    let m = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
     for name in ["llvm.ssa.copy.sl_isVoids", "llvm.ssa.copy.sl_Metadatas"] {
-        let refused = m.get_or_insert_intrinsic_declaration_by_name(name);
+        let refused = m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_name(name);
         assert!(
             matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
             "{name}: {refused:?}"
         );
     }
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.sl_i32s")
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.sl_i32s")
         .expect("`{ i32 }` is an overload of `llvm.ssa.copy`");
 }
 
@@ -529,8 +583,12 @@ fn an_intrinsic_name_cannot_spell_an_invalid_struct() {
 /// `%Present` created first, `s_Presents` is the positive control.
 #[test]
 fn demangling_a_struct_name_creates_no_struct() -> Result<(), IrError> {
-    let m = Module::dynamic("components");
-    let refused = m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.s_Missings");
+    let mut m_owner = Module::dynamic("components");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    let refused = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.s_Missings");
     assert!(
         matches!(refused, Err(IrError::IntrinsicSignatureMismatch { .. })),
         "{refused:?}"
@@ -541,7 +599,9 @@ fn demangling_a_struct_name_creates_no_struct() -> Result<(), IrError> {
     );
     let present = m.opaque_struct("Present")?;
     m.set_struct_body(present, [m.i32_type()], false)?;
-    m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.s_Presents")?;
+    m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.s_Presents")?;
     Ok(())
 }
 
@@ -1001,7 +1061,9 @@ fn the_builder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
     let m = key.module();
     let vec_ty = VectorType::of(m.i32_type(), lanes::<2>());
     let fn_ty = m.function_type(m.void_type(), [vec_ty.as_type(), vec_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let refused = b.shuffle_vector(m.resolve(f)?.param(0)?, m.resolve(f)?.param(1)?, &[], "");
@@ -1027,19 +1089,26 @@ fn the_builder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
 /// is the positive control.
 #[test]
 fn the_constant_folder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
-    let m = Module::dynamic("components");
+    let mut module = Module::dynamic("components");
+    let mut key = module.layout_token();
+    let m = key.module();
     let poison = VectorType::of(m.i32_type(), lanes::<2>())
         .as_type()
         .poison()
         .as_erased();
-    let refused = ConstantFolder.fold_shuffle_vector_dyn(poison, poison, &[]);
+    let refused = ConstantFolder.fold_shuffle_vector_dyn(key.fold_writer(), poison, poison, &[]);
     assert!(
         matches!(refused, Err(IrError::InvalidShuffleMaskLength { len: 0 })),
         "{refused:?}"
     );
     assert!(
         ConstantFolder
-            .fold_shuffle_vector_dyn(poison, poison, &[ShuffleMaskElem::Lane(0)])?
+            .fold_shuffle_vector_dyn(
+                key.fold_writer(),
+                poison,
+                poison,
+                &[ShuffleMaskElem::Lane(0)]
+            )?
             .is_some()
     );
     Ok(())
@@ -1083,7 +1152,9 @@ fn a_splat_of_a_non_vector_element_is_refused() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let record = m.struct_type([m.i32_type().as_type()])?.as_type().poison();

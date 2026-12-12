@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `FunctionValue<'_, (), Left>: IntoFunctionId<Right>` is not satisfied
-  --> tests/compile_fail/function_analysis_wrong_brand.rs:38:49
+  --> tests/compile_fail/function_analysis_wrong_brand.rs:40:49
    |
-38 |     let _ = fam.result::<DominatorTreeAnalysis, _>(right.analysis_read(), left_function);
+40 |     let _ = fam.result::<DominatorTreeAnalysis, _>(right.analysis_read(), left_function);
    |                 ------                          ^ the trait `IntoFunctionId<Right>` is not implemented for `FunctionValue<'_, (), Left>`
    |                 |
    |                 required by a bound introduced by this call

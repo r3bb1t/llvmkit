@@ -57,7 +57,8 @@ fn open_block<'m>(key: &mut LayoutToken<'m, DynBrand>, name: &str) -> OpenBlock<
     let fn_ty = module
         .function_type_no_parameters(module.i32_type())
         .expect("valid function type");
-    let f = module
+    let f = key
+        .globals()
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
     module
@@ -101,7 +102,8 @@ fn builder_with_parameters<'k, 'm>(
             ],
         )
         .expect("valid function type");
-    let f = module
+    let f = key
+        .globals()
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
     let function = module.resolve(f).expect("live ID");
@@ -152,7 +154,8 @@ fn blocks_with_targets<'m>(
     let fn_ty = module
         .function_type_no_parameters(module.i32_type())
         .expect("valid function type");
-    let f = module
+    let f = key
+        .globals()
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
     let function = module.resolve(f).expect("live ID");
@@ -430,11 +433,14 @@ fn a_callee_rejects_a_function_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
     let foreign_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
-    let g = foreign
+    let g = foreign_layout
+        .globals()
         .add_function_dyn("g", foreign_ty, Linkage::External)
         .expect("g");
     let b = builder(&mut home_key, "f");
@@ -462,8 +468,10 @@ fn a_typed_callee_rejects_a_function_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign");
     let g = foreign
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (), _>("g", Linkage::External)
         .expect("g");
     let b = builder(&mut home_key, "f");
@@ -580,8 +588,10 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign");
     let g = foreign
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (Pair,), _>("g", Linkage::External)
         .expect("g");
     let foreign_pair = foreign
@@ -592,7 +602,8 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
         .expect("parameter")
         .as_erased();
     let (foreign_pair_value,) = foreign.resolve(g).expect("live ID").params();
-    let h = home
+    let h = home_key
+        .globals()
         .add_typed_function::<i32, (Pair,), _>("h", Linkage::External)
         .expect("h");
     // One builder holds the layout token at a time, so each block is made
@@ -600,7 +611,8 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
     let f_block = open_block(&mut home_key, "f");
     // `%Pair name(%Pair)`, with its entry block and its own parameter.
     let mut returning = |name: &str| {
-        let k = home
+        let k = home_key
+            .globals()
             .add_typed_function::<Pair, (Pair,), _>(name, Linkage::External)
             .expect("returning function");
         let entry = home
@@ -1097,10 +1109,16 @@ fn a_comdat_from_another_module_is_refused() {
     let mut home_owner = Module::dynamic("home");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
-    let foreign_comdat = foreign.get_or_insert_comdat("c");
-    foreign_comdat.set_selection_kind(&foreign, SelectionKind::Largest);
-    let own = home.get_or_insert_comdat("c");
+    let mut foreign = Module::dynamic("foreign");
+    let mut foreign_key = foreign.layout_token();
+    let foreign_comdat = foreign_key
+        .globals()
+        .define_comdat("c", SelectionKind::Largest)
+        .expect("foreign comdat");
+    let own = home_key
+        .globals()
+        .get_or_insert_comdat("c")
+        .expect("comdat");
     let i32_ty = home.i32_type();
     let void_fn = home
         .function_type_no_parameters(home.void_type())
@@ -1109,7 +1127,8 @@ fn a_comdat_from_another_module_is_refused() {
         .globals()
         .add_global("g", i32_ty.const_int(0i32))
         .expect("g");
-    let f = home
+    let f = home_key
+        .globals()
         .add_function_dyn("f", void_fn, Linkage::External)
         .expect("f");
     let before = format!("{home}");
@@ -1123,10 +1142,11 @@ fn a_comdat_from_another_module_is_refused() {
         matches!(refused, Err(IrError::ForeignComdat)),
         "{refused:?}"
     );
-    let refused = home
-        .resolve(f)
-        .expect("live ID")
-        .set_comdat(home, foreign_comdat);
+    let refused = home_key
+        .globals()
+        .edit_function(f)
+        .expect("live function")
+        .set_comdat(foreign_comdat);
     assert!(
         matches!(refused, Err(IrError::ForeignComdat)),
         "{refused:?}"
@@ -1140,7 +1160,8 @@ fn a_comdat_from_another_module_is_refused() {
         matches!(refused, Err(IrError::ForeignComdat)),
         "{refused:?}"
     );
-    let refused = home
+    let refused = home_key
+        .globals()
         .function_builder::<(), _>("built_fn", void_fn)
         .comdat(foreign_comdat)
         .build();
@@ -1172,9 +1193,11 @@ fn a_comdat_from_another_module_is_refused() {
         .expect("global")
         .set_comdat(own)
         .expect("own comdat");
-    home.resolve(f)
-        .expect("live ID")
-        .set_comdat(home, own)
+    home_key
+        .globals()
+        .edit_function(f)
+        .expect("live function")
+        .set_comdat(own)
         .expect("own comdat");
     let built = home_key
         .globals()
@@ -1183,7 +1206,8 @@ fn a_comdat_from_another_module_is_refused() {
         .comdat(own)
         .build()
         .expect("own comdat");
-    let built_fn = home
+    let built_fn = home_key
+        .globals()
         .function_builder::<(), _>("built_fn", void_fn)
         .comdat(own)
         .build()
@@ -1327,7 +1351,8 @@ fn block_address_rejects_a_block_from_another_module() {
     let foreign_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
-    let g = foreign
+    let g = foreign_layout
+        .globals()
         .add_function_dyn("g", foreign_ty, Linkage::External)
         .expect("g");
     let foreign_block = foreign
@@ -1378,11 +1403,14 @@ fn forward_ref_placeholder_rejects_a_type_or_replacement_from_another_module() {
 #[test]
 fn global_wrapping_constants_reject_a_global_from_another_module() {
     let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
     let foreign_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
-    let g = foreign
+    let g = foreign_layout
+        .globals()
         .add_function_dyn("g", foreign_ty, Linkage::External)
         .expect("g");
     let foreign_global = foreign
@@ -1902,17 +1930,21 @@ fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
     let home_fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
     let foreign_fn_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
-    let h = home
+    let h = home_key
+        .globals()
         .add_function_dyn("h", home_fn_ty, Linkage::External)
         .expect("h");
-    let g = foreign
+    let g = foreign_layout
+        .globals()
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
     let foreign_asm = foreign.inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new());
@@ -2016,20 +2048,25 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
     let home_fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
     let foreign_fn_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
-    let h = home
+    let h = home_key
+        .globals()
         .add_function_dyn("h", home_fn_ty, Linkage::External)
         .expect("h");
-    let g = foreign
+    let g = foreign_layout
+        .globals()
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
-    let typed_g = foreign
+    let typed_g = foreign_layout
+        .globals()
         .add_typed_function::<i32, (), _>("typed_g", Linkage::External)
         .expect("typed_g");
     let foreign_asm = foreign.inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new());
@@ -2241,10 +2278,12 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let home_fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
-    let h = home
+    let h = home_key
+        .globals()
         .add_function_dyn("h", home_fn_ty, Linkage::External)
         .expect("h");
-    let typed_h = home
+    let typed_h = home_key
+        .globals()
         .add_typed_function::<i32, (), _>("typed_h", Linkage::External)
         .expect("typed_h");
     let home_asm = home.inline_asm(home_fn_ty, "nop", "=r", InlineAsmOptions::new());
@@ -2284,7 +2323,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
         Vec::<Type<'_, DynBrand>>::new(),
     )
     .expect("llvm.donothing takes no overload");
-    let b9 = at_end(&mut home_key, e9);
+    let mut b9 = at_end(&mut home_key, e9);
     b9.intrinsic_call_builder(&donothing)
         .expect("llvm.donothing declares");
     let e9 = b9.into_insert_block();
@@ -2627,7 +2666,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let read = deopt_inputs(callbr.operand_bundle(&OperandBundleTag::Deopt));
     controls.push(("inline_asm_callbr_with_config", 111, input, read));
 
-    let (c12, _, _) = builder_with_targets(&mut home_key, "c12");
+    let (mut c12, _, _) = builder_with_targets(&mut home_key, "c12");
     let (input, bundle) = home_bundle(112);
     let id = c12
         .intrinsic_call_builder(&donothing)
@@ -2679,17 +2718,21 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_key = foreign_owner.layout_token();
+    let foreign = foreign_key.module();
     let home_fn_ty = home
         .function_type(home.i32_type().as_type(), [home.i32_type().as_type()])
         .expect("valid function type");
     let foreign_fn_ty = foreign
         .function_type(foreign.i32_type().as_type(), [foreign.i32_type().as_type()])
         .expect("valid function type");
-    let h = home
+    let h = home_key
+        .globals()
         .add_function_dyn("h", home_fn_ty, Linkage::External)
         .expect("h");
-    let g = foreign
+    let g = foreign_key
+        .globals()
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
     let callee = home.resolve(h).expect("live ID").as_erased();
@@ -2711,9 +2754,9 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             [home.i32_type().const_int(2i32).as_erased()],
         )
     };
-    let normal = BasicBlock::create_orphan(home, "normal");
-    let unwind = BasicBlock::create_orphan(home, "unwind");
-    let elsewhere = BasicBlock::create_orphan(&foreign, "elsewhere");
+    let normal = BasicBlock::create_orphan(&mut home_key, "normal").expect("orphan");
+    let unwind = BasicBlock::create_orphan(&mut home_key, "unwind").expect("orphan");
+    let elsewhere = BasicBlock::create_orphan(&mut foreign_key, "elsewhere").expect("orphan");
 
     // An attached call, invoke and callbr of home operands, to copy.
     let (b, _, _) = builder_with_targets(&mut home_key, "c");
@@ -2751,7 +2794,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "CallInst::create_detached function type",
             IrError::ForeignType,
             without_value(CallInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 foreign_fn_ty,
                 callee,
                 [home_arg],
@@ -2762,7 +2805,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "CallInst::create_detached callee",
             IrError::ForeignValueId,
             without_value(CallInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 home_fn_ty,
                 foreign_callee,
                 [home_arg],
@@ -2773,7 +2816,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "CallInst::create_detached argument",
             IrError::ForeignValueId,
             without_value(CallInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 home_fn_ty,
                 callee,
                 [foreign_arg],
@@ -2784,7 +2827,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "CallInst::create_detached bundle input",
             IrError::ForeignValueId,
             without_value(CallInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 home_fn_ty,
                 callee,
                 [home_arg],
@@ -2795,7 +2838,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "InvokeInst::create_detached normal destination",
             IrError::ForeignValueId,
             without_value(InvokeInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 home_fn_ty,
                 callee,
                 &elsewhere,
@@ -2808,7 +2851,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "InvokeInst::create_detached unwind destination",
             IrError::ForeignValueId,
             without_value(InvokeInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 home_fn_ty,
                 callee,
                 &normal,
@@ -2821,7 +2864,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "InvokeInst::create_detached bundle input",
             IrError::ForeignValueId,
             without_value(InvokeInst::<Dyn, _>::create_detached(
-                home,
+                &mut home_key,
                 home_fn_ty,
                 callee,
                 &normal,
@@ -2833,17 +2876,17 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
         (
             "CallInst::with_operand_bundles",
             IrError::ForeignValueId,
-            without_value(call.with_operand_bundles(home, [mixed()])),
+            without_value(call.with_operand_bundles(&mut home_key, [mixed()])),
         ),
         (
             "InvokeInst::with_operand_bundles",
             IrError::ForeignValueId,
-            without_value(invoke.with_operand_bundles(home, [mixed()])),
+            without_value(invoke.with_operand_bundles(&mut home_key, [mixed()])),
         ),
         (
             "CallBrInst::with_operand_bundles",
             IrError::ForeignValueId,
-            without_value(call_br.with_operand_bundles(home, [mixed()])),
+            without_value(call_br.with_operand_bundles(&mut home_key, [mixed()])),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);
@@ -2858,7 +2901,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     // Positive controls: each construction with home operands creates one
     // detached call site naming the callee, and dropping it releases the use.
     let (created, _) = CallInst::<Dyn, _>::create_detached(
-        home,
+        &mut home_key,
         home_fn_ty,
         callee,
         [home_arg],
@@ -2872,7 +2915,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     assert_eq!(callee.num_uses(), uses_before);
 
     let (created, _) = InvokeInst::<Dyn, _>::create_detached(
-        home,
+        &mut home_key,
         home_fn_ty,
         callee,
         &normal,
@@ -2891,7 +2934,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
         (
             "call",
             without_value(
-                call.with_operand_bundles(home, [home_bundle()])
+                call.with_operand_bundles(&mut home_key, [home_bundle()])
                     .and_then(|(copy, _)| copy.drop_detached(&mut home_key)),
             ),
         ),
@@ -2899,7 +2942,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "invoke",
             without_value(
                 invoke
-                    .with_operand_bundles(home, [home_bundle()])
+                    .with_operand_bundles(&mut home_key, [home_bundle()])
                     .and_then(|(copy, _)| copy.drop_detached(&mut home_key)),
             ),
         ),
@@ -2907,7 +2950,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "callbr",
             without_value(
                 call_br
-                    .with_operand_bundles(home, [home_bundle()])
+                    .with_operand_bundles(&mut home_key, [home_bundle()])
                     .and_then(|(copy, _)| copy.drop_detached(&mut home_key)),
             ),
         ),
@@ -3044,7 +3087,8 @@ fn a_block_argument_edge_rejects_a_value_or_predecessor_from_another_module() {
     let fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
-    let f = home
+    let f = home_key
+        .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)
         .expect("f");
     let entry = home
@@ -3110,17 +3154,21 @@ fn append_block_with_params_rejects_a_function_or_type_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
     let home_fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
     let foreign_fn_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
-    let h = home
+    let h = home_key
+        .globals()
         .add_function_dyn("h", home_fn_ty, Linkage::External)
         .expect("h");
-    let g = foreign
+    let g = foreign_layout
+        .globals()
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
     let home_i32 = home.i32_type().as_type();
@@ -3203,11 +3251,13 @@ fn ssa_construction_rejects_a_function_or_state_from_another_module() {
     let foreign = foreign_key.module();
     // Declared in the same order in both modules, so `f` and `g` share a slot:
     // only the module tag tells the two states apart.
-    let f = home
+    let f = home_key
+        .globals()
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .expect("f")
         .as_function();
-    let g = foreign
+    let g = foreign_key
+        .globals()
         .add_typed_function::<(), (), _>("g", Linkage::External)
         .expect("g")
         .as_function();
@@ -3281,19 +3331,21 @@ fn an_ssa_session_rejects_a_block_or_variable_from_another_module() {
     let mut foreign_module = Module::dynamic("foreign");
     let mut foreign_key = foreign_module.layout_token();
     let foreign = foreign_key.module();
-    let declare = |module: &Module<DynBrand>| {
+    let declare = |layout: &mut llvmkit_ir::LayoutToken<'_, DynBrand>| {
+        let module = layout.module();
         let fn_ty = module
             .function_type(
                 module.void_type(),
                 [module.bool_type().as_type(), module.i32_type().as_type()],
             )
             .expect("valid function type");
-        module
+        layout
+            .globals()
             .add_function_dyn("f", fn_ty, Linkage::External)
             .expect("function")
     };
-    let f = declare(home);
-    let g = declare(foreign);
+    let f = declare(&mut home_key);
+    let g = declare(&mut foreign_key);
     let mut home_state =
         SsaState::for_function(home, home.resolve(f).expect("live ID")).expect("home state");
     let mut foreign_state = SsaState::for_function(foreign, foreign.resolve(g).expect("live ID"))
@@ -3415,7 +3467,8 @@ fn function_with_an_add(
     let fn_ty = module
         .function_type(module.i32_type(), [module.i32_type().as_type()])
         .expect("valid function type");
-    let f = module
+    let f = key
+        .globals()
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
     let entry = module
@@ -3704,7 +3757,7 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
 /// from another module before anything is stored:
 /// `AtomicRmwInst::set_value_operand`, the width-erased `SwitchInst::add_case`,
 /// `LandingPadInst::add_catch_clause` / `add_filter_clause`, and
-/// `FunctionValue::set_prefix_data` / `set_prologue_data` /
+/// `FunctionEditor::set_prefix_data` / `set_prologue_data` /
 /// `set_personality_fn`.
 ///
 /// No upstream counterpart: `AtomicRMWInst::setOperand`,
@@ -3739,18 +3792,24 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
     let filter_pad = b
         .landingpad(home.ptr_type_in::<0>().as_type(), false, "filter")
         .expect("landingpad");
+    let before_clauses = format!("{home}");
+    let catch_result = catch_pad.add_catch_clause(foreign_null).map(|_| ());
+    let filter_result = filter_pad.add_filter_clause(foreign_null).map(|_| ());
+    assert_eq!(format!("{home}"), before_clauses);
+    let h_ty = home
+        .function_type_no_parameters(home.i32_type())
+        .expect("valid function type");
+    let h = home_key
+        .globals()
+        .add_function_dyn("h", h_ty, Linkage::External)
+        .expect("h");
     let (switcher, default, case_target) = builder_with_targets(&mut home_key, "s");
     let (_, switch) = switcher
         .switch_dyn(home.i32_type().const_int(0i32), default, "")
         .expect("switch");
-    let h_ty = home
-        .function_type_no_parameters(home.i32_type())
-        .expect("valid function type");
-    let h = home
-        .add_function_dyn("h", h_ty, Linkage::External)
-        .expect("h");
     let before = format!("{home}");
 
+    let case_result = switch.add_case(foreign_value, case_target).map(|_| ());
     let outcomes = vec![
         (
             "AtomicRmwInst::set_value_operand",
@@ -3759,41 +3818,43 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
                 .expect("live ID")
                 .set_value_operand(&mut home_key, foreign_value.as_erased()),
         ),
-        (
-            "SwitchInst::add_case",
-            IrError::ForeignValueId,
-            switch.add_case(foreign_value, case_target).map(|_| ()),
-        ),
+        ("SwitchInst::add_case", IrError::ForeignValueId, case_result),
         (
             "LandingPadInst::add_catch_clause",
             IrError::ForeignValueId,
-            catch_pad.add_catch_clause(foreign_null).map(|_| ()),
+            catch_result,
         ),
         (
             "LandingPadInst::add_filter_clause",
             IrError::ForeignValueId,
-            filter_pad.add_filter_clause(foreign_null).map(|_| ()),
+            filter_result,
         ),
         (
-            "FunctionValue::set_prefix_data",
+            "FunctionEditor::set_prefix_data",
             IrError::ForeignValueId,
-            home.resolve(h)
-                .expect("live ID")
-                .set_prefix_data(home, foreign_value),
+            home_key
+                .globals()
+                .edit_function(h)
+                .expect("live function")
+                .set_prefix_data(foreign_value),
         ),
         (
-            "FunctionValue::set_prologue_data",
+            "FunctionEditor::set_prologue_data",
             IrError::ForeignValueId,
-            home.resolve(h)
-                .expect("live ID")
-                .set_prologue_data(home, foreign_value),
+            home_key
+                .globals()
+                .edit_function(h)
+                .expect("live function")
+                .set_prologue_data(foreign_value),
         ),
         (
-            "FunctionValue::set_personality_fn",
+            "FunctionEditor::set_personality_fn",
             IrError::ForeignValueId,
-            home.resolve(h)
-                .expect("live ID")
-                .set_personality_fn(home, foreign_null),
+            home_key
+                .globals()
+                .edit_function(h)
+                .expect("live function")
+                .set_personality_fn(foreign_null),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);
@@ -4182,12 +4243,18 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
         (
             "fold_bin_op_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_bin_op_dyn(BinaryOpcode::Add, h_i32, f_i32)),
+            without_value(folder.fold_bin_op_dyn(
+                home_key.fold_writer(),
+                BinaryOpcode::Add,
+                h_i32,
+                f_i32,
+            )),
         ),
         (
             "fold_exact_bin_op_dyn",
             IrError::ForeignValueId,
             without_value(folder.fold_exact_bin_op_dyn(
+                home_key.fold_writer(),
                 BinaryOpcode::Udiv,
                 h_i32,
                 f_i32,
@@ -4198,6 +4265,7 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
             "fold_no_wrap_bin_op_dyn",
             IrError::ForeignValueId,
             without_value(folder.fold_no_wrap_bin_op_dyn(
+                home_key.fold_writer(),
                 BinaryOpcode::Add,
                 h_i32,
                 f_i32,
@@ -4208,6 +4276,7 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
             "fold_bin_op_fmf_dyn",
             IrError::ForeignValueId,
             without_value(folder.fold_bin_op_fmf_dyn(
+                home_key.fold_writer(),
                 BinaryOpcode::Fadd,
                 h_f32,
                 f_f32,
@@ -4217,12 +4286,13 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
         (
             "fold_cmp_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_cmp_dyn(equal, h_i32, f_i32)),
+            without_value(folder.fold_cmp_dyn(home_key.fold_writer(), equal, h_i32, f_i32)),
         ),
         (
             "fold_gep_dyn (source type)",
             IrError::ForeignType,
             without_value(folder.fold_gep_dyn(
+                home_key.fold_writer(),
                 foreign_i32,
                 h_ptr,
                 &[h_i64],
@@ -4233,6 +4303,7 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
             "fold_gep_dyn (index)",
             IrError::ForeignValueId,
             without_value(folder.fold_gep_dyn(
+                home_key.fold_writer(),
                 home_i32,
                 h_ptr,
                 &[f_i64],
@@ -4242,32 +4313,47 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
         (
             "fold_select_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_select_dyn(h_i32, f_i32, h_i32)),
+            without_value(folder.fold_select_dyn(home_key.fold_writer(), h_i32, f_i32, h_i32)),
         ),
         (
             "fold_insert_value_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_insert_value_dyn(h_i32, f_i32, &[0])),
+            without_value(folder.fold_insert_value_dyn(home_key.fold_writer(), h_i32, f_i32, &[0])),
         ),
         (
             "fold_extract_element_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_extract_element_dyn(h_i32, f_i32)),
+            without_value(folder.fold_extract_element_dyn(home_key.fold_writer(), h_i32, f_i32)),
         ),
         (
             "fold_insert_element_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_insert_element_dyn(h_i32, f_i32, h_i32)),
+            without_value(folder.fold_insert_element_dyn(
+                home_key.fold_writer(),
+                h_i32,
+                f_i32,
+                h_i32,
+            )),
         ),
         (
             "fold_shuffle_vector_dyn",
             IrError::ForeignValueId,
-            without_value(folder.fold_shuffle_vector_dyn(h_i32, f_i32, &[])),
+            without_value(folder.fold_shuffle_vector_dyn(
+                home_key.fold_writer(),
+                h_i32,
+                f_i32,
+                &[],
+            )),
         ),
         (
             "fold_cast_dyn",
             IrError::ForeignType,
-            without_value(folder.fold_cast_dyn(CastOpcode::Zext, h_i32, foreign_i64)),
+            without_value(folder.fold_cast_dyn(
+                home_key.fold_writer(),
+                CastOpcode::Zext,
+                h_i32,
+                foreign_i64,
+            )),
         ),
         (
             "fold_binary_intrinsic_dyn (operand)",
@@ -4294,22 +4380,32 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
         (
             "create_pointer_cast",
             IrError::ForeignType,
-            without_value(folder.create_pointer_cast(null, foreign_float)),
+            without_value(folder.create_pointer_cast(home_key.fold_writer(), null, foreign_float)),
         ),
         (
             "create_pointer_bitcast_or_addrspace_cast",
             IrError::ForeignType,
-            without_value(folder.create_pointer_bitcast_or_addrspace_cast(null, foreign_float)),
+            without_value(folder.create_pointer_bitcast_or_addrspace_cast(
+                home_key.fold_writer(),
+                null,
+                foreign_float,
+            )),
         ),
         (
             "fold_int_bin_op",
             IrError::ForeignValueId,
-            without_value(folder.fold_int_bin_op(BinaryOpcode::Add, h_int, f_int)),
+            without_value(folder.fold_int_bin_op(
+                home_key.fold_writer(),
+                BinaryOpcode::Add,
+                h_int,
+                f_int,
+            )),
         ),
         (
             "fold_int_bin_op_no_wrap",
             IrError::ForeignValueId,
             without_value(folder.fold_int_bin_op_no_wrap(
+                home_key.fold_writer(),
                 BinaryOpcode::Add,
                 h_int,
                 f_int,
@@ -4320,6 +4416,7 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
             "fold_int_bin_op_exact",
             IrError::ForeignValueId,
             without_value(folder.fold_int_bin_op_exact(
+                home_key.fold_writer(),
                 BinaryOpcode::Udiv,
                 h_int,
                 f_int,
@@ -4330,6 +4427,7 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
             "fold_fp_bin_op",
             IrError::ForeignValueId,
             without_value(folder.fold_fp_bin_op(
+                home_key.fold_writer(),
                 BinaryOpcode::Fadd,
                 h_float,
                 f_float,
@@ -4339,22 +4437,42 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
         (
             "fold_int_cmp",
             IrError::ForeignValueId,
-            without_value(folder.fold_int_cmp(IntPredicate::Eq, h_int, f_int)),
+            without_value(folder.fold_int_cmp(
+                home_key.fold_writer(),
+                IntPredicate::Eq,
+                h_int,
+                f_int,
+            )),
         ),
         (
             "fold_fp_cmp",
             IrError::ForeignValueId,
-            without_value(folder.fold_fp_cmp(FloatPredicate::Oeq, h_float, f_float)),
+            without_value(folder.fold_fp_cmp(
+                home_key.fold_writer(),
+                FloatPredicate::Oeq,
+                h_float,
+                f_float,
+            )),
         ),
         (
             "fold_cast_to_int",
             IrError::ForeignType,
-            without_value(folder.fold_cast_to_int(CastOpcode::Trunc, h_i64, foreign.i32_type())),
+            without_value(folder.fold_cast_to_int(
+                home_key.fold_writer(),
+                CastOpcode::Trunc,
+                h_i64,
+                foreign.i32_type(),
+            )),
         ),
         (
             "fold_cast_to_fp",
             IrError::ForeignType,
-            without_value(folder.fold_cast_to_fp(CastOpcode::FpExt, h_f32, foreign.f64_type())),
+            without_value(folder.fold_cast_to_fp(
+                home_key.fold_writer(),
+                CastOpcode::FpExt,
+                h_f32,
+                foreign.f64_type(),
+            )),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);
@@ -4484,7 +4602,9 @@ fn a_symbol_delta_rejects_a_global_from_another_module() {
 /// `Constant *`.
 #[test]
 fn a_function_builder_rejects_a_signature_or_constant_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_layout = home_owner.layout_token();
+    let home = home_layout.module();
     let foreign = Module::dynamic("foreign");
     let home_ty = home
         .function_type_no_parameters(home.i32_type())
@@ -4500,13 +4620,20 @@ fn a_function_builder_rejects_a_signature_or_constant_from_another_module() {
         (
             "signature",
             IrError::ForeignType,
-            without_value(home.function_builder::<Dyn, _>("a", foreign_ty).build()),
+            without_value(
+                home_layout
+                    .globals()
+                    .function_builder::<Dyn, _>("a", foreign_ty)
+                    .build(),
+            ),
         ),
         (
             "prefix_data",
             IrError::ForeignValueId,
             without_value(
-                home.function_builder::<Dyn, _>("b", home_ty)
+                home_layout
+                    .globals()
+                    .function_builder::<Dyn, _>("b", home_ty)
                     .prefix_data(foreign_constant)
                     .build(),
             ),
@@ -4515,7 +4642,9 @@ fn a_function_builder_rejects_a_signature_or_constant_from_another_module() {
             "prologue_data",
             IrError::ForeignValueId,
             without_value(
-                home.function_builder::<Dyn, _>("c", home_ty)
+                home_layout
+                    .globals()
+                    .function_builder::<Dyn, _>("c", home_ty)
                     .prologue_data(foreign_constant)
                     .build(),
             ),
@@ -4524,7 +4653,9 @@ fn a_function_builder_rejects_a_signature_or_constant_from_another_module() {
             "personality_fn",
             IrError::ForeignValueId,
             without_value(
-                home.function_builder::<Dyn, _>("d", home_ty)
+                home_layout
+                    .globals()
+                    .function_builder::<Dyn, _>("d", home_ty)
                     .personality_fn(foreign_null)
                     .build(),
             ),
@@ -4593,6 +4724,7 @@ struct ErasedAnswerFolder<'m> {
 impl<'m> IrBuilderFolder<'m, DynBrand> for ErasedAnswerFolder<'m> {
     fn fold_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'m, DynBrand>,
         _: Value<'m, DynBrand>,
@@ -4602,6 +4734,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for ErasedAnswerFolder<'m> {
 
     fn fold_no_wrap_bin_op_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'m, DynBrand>,
         _: Value<'m, DynBrand>,
@@ -4612,6 +4745,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for ErasedAnswerFolder<'m> {
 
     fn fold_bin_op_fmf_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: Value<'m, DynBrand>,
         _: Value<'m, DynBrand>,
@@ -4622,6 +4756,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for ErasedAnswerFolder<'m> {
 
     fn fold_cast_dyn(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: CastOpcode,
         _: Value<'m, DynBrand>,
         _: Type<'m, DynBrand>,
@@ -4644,6 +4779,7 @@ struct TypedAnswerFolder<'m> {
 impl<'m> IrBuilderFolder<'m, DynBrand> for TypedAnswerFolder<'m> {
     fn fold_int_bin_op<W: IntWidth>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: IntValue<'m, W, DynBrand>,
         _: IntValue<'m, W, DynBrand>,
@@ -4653,6 +4789,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for TypedAnswerFolder<'m> {
 
     fn fold_int_bin_op_no_wrap<W: IntWidth>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: IntValue<'m, W, DynBrand>,
         _: IntValue<'m, W, DynBrand>,
@@ -4663,6 +4800,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for TypedAnswerFolder<'m> {
 
     fn fold_fp_bin_op<K: FloatKind>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: BinaryOpcode,
         _: FloatValue<'m, K, DynBrand>,
         _: FloatValue<'m, K, DynBrand>,
@@ -4673,6 +4811,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for TypedAnswerFolder<'m> {
 
     fn fold_int_cmp<W: IntWidth>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: IntPredicate,
         _: IntValue<'m, W, DynBrand>,
         _: IntValue<'m, W, DynBrand>,
@@ -4682,6 +4821,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for TypedAnswerFolder<'m> {
 
     fn fold_cast_to_int<W: IntWidth>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: CastOpcode,
         _: Value<'m, DynBrand>,
         _: IntType<'m, W, DynBrand>,
@@ -4691,6 +4831,7 @@ impl<'m> IrBuilderFolder<'m, DynBrand> for TypedAnswerFolder<'m> {
 
     fn fold_cast_to_fp<K: FloatKind>(
         &self,
+        _: llvmkit_ir::FoldWriter<'_, DynBrand>,
         _: CastOpcode,
         _: Value<'m, DynBrand>,
         _: FloatType<'m, K, DynBrand>,
@@ -4846,7 +4987,9 @@ fn a_builder_rejects_a_fold_result_from_another_module() {
 /// `Type *`s uniqued per `LLVMContext`.
 #[test]
 fn a_type_entry_rejects_a_type_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_layout = home_owner.layout_token();
+    let home = home_layout.module();
     let foreign = Module::dynamic("foreign");
     let home_i32 = home.i32_type().as_type();
     let foreign_i32 = foreign.i32_type().as_type();
@@ -4878,15 +5021,15 @@ fn a_type_entry_rejects_a_type_from_another_module() {
     let home_abs =
         llvmkit_ir::IntrinsicDescriptor::new(abs, [home_i32]).expect("same-module descriptor");
     assert_eq!(
-        home_abs.function_type(&home).expect("descriptor signature"),
+        home_abs.function_type(home).expect("descriptor signature"),
         home_abs_ty
     );
     assert_eq!(
-        abs.function_type(&home, &[home_i32]).expect("id signature"),
+        abs.function_type(home, &[home_i32]).expect("id signature"),
         home_abs_ty
     );
     assert_eq!(
-        abs.match_signature((&home).into(), home_abs_ty)
+        abs.match_signature(home.into(), home_abs_ty)
             .expect("matched signature")
             .overloads(),
         &[home_i32]
@@ -4924,7 +5067,11 @@ fn a_type_entry_rejects_a_type_from_another_module() {
         (
             "add_function_dyn",
             IrError::ForeignType,
-            without_value(home.add_function_dyn("f", foreign_fn, Linkage::External)),
+            without_value(home_layout.globals().add_function_dyn(
+                "f",
+                foreign_fn,
+                Linkage::External,
+            )),
         ),
         (
             "intrinsic_descriptor_from_signature",
@@ -4934,25 +5081,29 @@ fn a_type_entry_rejects_a_type_from_another_module() {
         (
             "get_or_insert_intrinsic_declaration_by_id",
             IrError::ForeignType,
-            without_value(home.get_or_insert_intrinsic_declaration_by_id(
-                llvmkit_ir::IntrinsicId::ABS,
-                [foreign_i32],
-            )),
+            without_value(
+                home_layout
+                    .globals()
+                    .get_or_insert_intrinsic_declaration_by_id(
+                        llvmkit_ir::IntrinsicId::ABS,
+                        [foreign_i32],
+                    ),
+            ),
         ),
         (
             "IntrinsicDescriptor::function_type",
             IrError::ForeignType,
-            without_value(foreign_abs.function_type(&home)),
+            without_value(foreign_abs.function_type(home)),
         ),
         (
             "IntrinsicId::function_type",
             IrError::ForeignType,
-            without_value(abs.function_type(&home, &[foreign_i32])),
+            without_value(abs.function_type(home, &[foreign_i32])),
         ),
         (
             "IntrinsicId::match_signature",
             IrError::ForeignType,
-            without_value(abs.match_signature((&home).into(), foreign_abs_ty)),
+            without_value(abs.match_signature(home.into(), foreign_abs_ty)),
         ),
         (
             "IntrinsicDescriptor::new (overloads of two modules)",

@@ -1,7 +1,7 @@
 error[E0277]: `IntValueId<i32, __LlvmkitGeneratedBrand>` is not a build argument for a field laid out as `i32`
-  --> tests/compile_fail/build_with_id.rs:26:29
+  --> tests/compile_fail/build_with_id.rs:28:29
    |
-26 |     let _ = point.build(&b, x.id(), 7_i32, "p");
+28 |     let _ = point.build(&b, x.id(), 7_i32, "p");
    |                   -----     ^^^^^^ not a `FieldArg` for this field
    |                   |
    |                   required by a bound introduced by this call
@@ -26,6 +26,6 @@ note: required by a bound in `PointBuild::build`
    = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider removing this method call, as the receiver has type `IntValue<'_, i32, __LlvmkitGeneratedBrand>` and `IntValue<'_, i32, __LlvmkitGeneratedBrand>: FieldArg<'_, i32, __LlvmkitGeneratedBrand>` trivially holds
    |
-26 -     let _ = point.build(&b, x.id(), 7_i32, "p");
-26 +     let _ = point.build(&b, x, 7_i32, "p");
+28 -     let _ = point.build(&b, x.id(), 7_i32, "p");
+28 +     let _ = point.build(&b, x, 7_i32, "p");
    |

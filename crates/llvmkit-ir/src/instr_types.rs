@@ -13,7 +13,8 @@
 //! in the value arena. Public per-opcode handles live in
 //! [`crate::instructions`].
 
-use core::cell::{Cell, RefCell};
+use crate::publication_cell::{PublicationCell, PublicationStorage};
+use core::cell::Cell;
 
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::cmp_predicate::{FloatPredicate, IntPredicate};
@@ -1069,13 +1070,10 @@ impl core::hash::Hash for FcmpInstData {
 /// (cond, then, else) for the conditional case.
 #[derive(Debug, Clone)]
 pub(crate) struct BranchInstData {
-    /// Interior-mutable so the reshape mutator — which reaches instructions
-    /// only through the arena's shared `&ValueData` — can retarget a `br` /
-    /// `cond_br` successor or collapse a `cond_br` to a `br`. Mirrors how
-    /// `SwitchInstData`'s `default_bb` / `cases` are `Cell` / `RefCell`. The
-    /// `cond` SSA operand stays a `Cell` inside `BranchKind::Conditional` for
-    /// RAUW; the `RefCell` here is the separate CFG-edit mutation axis.
-    pub(crate) kind: RefCell<BranchKind>,
+    /// CFG edits retarget successors or collapse a conditional branch.
+    /// RAUW can change just the condition. Both edits require the module's
+    /// pending publication, including through a shared arena reference.
+    pub(crate) kind: PublicationStorage<BranchKind>,
 }
 
 impl PartialEq for BranchInstData {
@@ -1129,7 +1127,7 @@ pub(crate) enum BranchKind {
     /// SSA operand, so `User::operands()` returns just `cond` for
     /// this variant.
     Conditional {
-        cond: Cell<ValueSlot>,
+        cond: PublicationCell<ValueSlot>,
         then_bb: ValueSlot,
         else_bb: ValueSlot,
     },
@@ -1144,7 +1142,7 @@ impl Clone for BranchKind {
                 then_bb,
                 else_bb,
             } => BranchKind::Conditional {
-                cond: Cell::new(cond.get()),
+                cond: PublicationCell::new(cond.get()),
                 then_bb: *then_bb,
                 else_bb: *else_bb,
             },
@@ -1161,41 +1159,67 @@ pub(crate) struct UnreachableInstData;
 // PHI
 // --------------------------------------------------------------------------
 
+/// Value::NumUserOperandsBits and User::setNumHungOffUseOperands
+/// (Value.h and User.h). A list must fit together with its fixed operands.
+/// This bound also keeps SSA operands addressable by llvmkit's u32 Use.
+#[derive(Clone, Copy)]
+pub(super) enum HungOffOperands {
+    Phi,
+    LandingPad,
+    Switch,
+    IndirectBr,
+    CatchSwitch { unwind: bool },
+}
+
+impl HungOffOperands {
+    pub(super) fn require_room(self, used: usize, additional: usize) -> crate::IrResult<()> {
+        // Instructions.cpp: SwitchInst::init counts condition and default.
+        // SwitchInst::addCase adds one destination. Its case constant lives
+        // in the parallel extra-values array. A PHI's labels are parallel too.
+        let (opcode, fixed) = match self {
+            Self::Phi => (Opcode::Phi, 0),
+            Self::LandingPad => (Opcode::LandingPad, 0),
+            Self::Switch => (Opcode::Switch, 2),
+            Self::IndirectBr => (Opcode::IndirectBr, 1),
+            Self::CatchSwitch { unwind } => (Opcode::CatchSwitch, 1 + usize::from(unwind)),
+        };
+        if used
+            .checked_add(additional)
+            .is_none_or(|count| count > MAX_USER_OPERANDS - fixed)
+        {
+            return Err(crate::IrError::TooManyInstructionOperands { opcode });
+        }
+        Ok(())
+    }
+}
+
 /// Storage payload for `phi`. Mirrors `PHINode` (`Instructions.h`).
 ///
-/// `incoming` is the only mutable instruction payload in the crate
-/// because LLVM's `PHINode::addIncoming` lets callers extend the
-/// list after construction (the factorial example exercises this:
-/// the loop-edge incoming value is defined later in the same
-/// block). The `RefCell` is private; mutation flows through
-/// [`crate::instructions::PhiInst::add_incoming`].
+/// LLVM's `PHINode::addIncoming` lets callers extend the list after
+/// construction, for example to add a loop-edge value defined later in
+/// the same block. Each update publishes the list and its uses together.
 #[derive(Debug)]
 pub(crate) struct PhiData {
     /// First slot in each pair is the SSA value (operand); second is
     /// the predecessor block. RAUW rewrites the value slot only; block
     /// edges are CFG-level data, not SSA operands.
-    pub(crate) incoming: core::cell::RefCell<Vec<(Cell<ValueSlot>, ValueSlot)>>,
+    pub(crate) incoming: PublicationStorage<Vec<(PublicationCell<ValueSlot>, ValueSlot)>>,
     /// Fast-math flags. A `phi` of floating-point type is an
     /// `FPMathOperator`; `LLParser::parseInstruction` eats flags before
     /// `parsePHI` and rejects them on a non-FP result.
-    pub(crate) fmf: Cell<FastMathFlags>,
+    pub(crate) fmf: PublicationCell<FastMathFlags>,
 }
 
 impl PhiData {
     pub(crate) fn new() -> Self {
         Self {
-            incoming: core::cell::RefCell::new(Vec::new()),
-            fmf: Cell::new(FastMathFlags::empty()),
+            incoming: PublicationStorage::new(Vec::new()),
+            fmf: PublicationCell::new(FastMathFlags::empty()),
         }
     }
 }
 
-// `PhiData` carries a `RefCell` and is therefore neither `Clone` nor
-// `PartialEq`/`Eq`/`Hash` by default. The instruction kind enum has
-// to derive those traits via a manual impl that compares only the
-// invariant identity bits -- instruction storage is value-id keyed,
-// so structural equality on the payload alone is unused outside the
-// per-instruction fast paths.
+// Compare flags and incoming pairs in operand order.
 impl PartialEq for PhiData {
     fn eq(&self, other: &Self) -> bool {
         let a = self.incoming.borrow();
@@ -1220,14 +1244,14 @@ impl core::hash::Hash for PhiData {
 impl Clone for PhiData {
     fn clone(&self) -> Self {
         Self {
-            incoming: core::cell::RefCell::new(
+            incoming: PublicationStorage::new(
                 self.incoming
                     .borrow()
                     .iter()
-                    .map(|(v, b)| (Cell::new(v.get()), *b))
+                    .map(|(v, b)| (PublicationCell::new(v.get()), *b))
                     .collect(),
             ),
-            fmf: Cell::new(self.fmf.get()),
+            fmf: PublicationCell::new(self.fmf.get()),
         }
     }
 }
@@ -2485,6 +2509,16 @@ impl CallAttributeData {
         &self.function_attr_groups
     }
 
+    /// Group numbers refer to the destination's own definitions. The inline
+    /// lists may each have been assembled with types from different modules.
+    pub(crate) fn require_owner(&self, owner: ModuleId) -> IrResult<()> {
+        self.return_attrs.require_owner(owner)?;
+        for argument in &self.arg_attrs {
+            argument.require_owner(owner)?;
+        }
+        self.function_attrs.require_owner(owner)
+    }
+
     pub(super) fn resolving_groups(&self, module: &ModuleCore) -> Self {
         let mut attributes = self.clone();
         module.merge_attribute_groups(
@@ -2704,8 +2738,7 @@ impl<'a> CallBaseParts<'a> {
         self.called_function(module).is_some_and(|function| {
             function
                 .data()
-                .attributes
-                .borrow()
+                .attributes()
                 .has_kind(AttrIndex::Return, kind)
         })
     }
@@ -2777,8 +2810,7 @@ impl<'a> CallBaseParts<'a> {
         };
         if !function
             .data()
-            .attributes
-            .borrow()
+            .attributes()
             .has_kind(AttrIndex::Param(parameter), kind)
         {
             return false;
@@ -2842,7 +2874,7 @@ impl<'a> CallBaseParts<'a> {
         let call_attribute = self.attributes.return_attrs.range(AttrIndex::Return);
         let function_attribute = self
             .called_function(module)
-            .and_then(|function| function.data().attributes.borrow().range(AttrIndex::Return));
+            .and_then(|function| function.data().attributes().range(AttrIndex::Return));
         match (call_attribute, function_attribute) {
             (Some(call), Some(function)) => {
                 Some(call.intersect_with(&function, PreferredRangeType::Smallest))
@@ -2872,11 +2904,7 @@ impl<'a> CallBaseParts<'a> {
             .no_fp_class(AttrIndex::Return)
             .unwrap_or(FpClassTest::NONE);
         if let Some(function) = self.called_function(module)
-            && let Some(declared) = function
-                .data()
-                .attributes
-                .borrow()
-                .no_fp_class(AttrIndex::Return)
+            && let Some(declared) = function.data().attributes().no_fp_class(AttrIndex::Return)
         {
             mask |= declared;
         }
@@ -2921,8 +2949,8 @@ impl<'a> CallBaseParts<'a> {
             };
             merged_function_attribute(
                 module.module(),
-                &data.attributes.borrow(),
-                &data.function_attr_groups.borrow(),
+                &data.attributes(),
+                &data.function_attr_groups(),
                 AttributeStorage::allocation_kind,
             )
         })
@@ -2949,7 +2977,7 @@ impl<'a> CallBaseParts<'a> {
             .position(|set| set.has_kind(AttrIndex::Param(0), AttrKind::AllocatedPointer))
             .or_else(|| {
                 let function = self.called_function(module)?;
-                let attributes = function.data().attributes.borrow();
+                let attributes = function.data().attributes();
                 (0..self.args.len()).position(|index| {
                     u32::try_from(index).is_ok_and(|parameter| {
                         attributes.has_kind(AttrIndex::Param(parameter), AttrKind::AllocatedPointer)
@@ -2980,10 +3008,9 @@ impl<'a> CallBaseParts<'a> {
             });
         let callee = module.context().use_edge_target(self.callee);
         let declared = match (&module.value_data(callee).kind, u32::try_from(argument)) {
-            (ValueKindData::Function(data), Ok(parameter)) => data
-                .attributes
-                .borrow()
-                .capture_info(AttrIndex::Param(parameter)),
+            (ValueKindData::Function(data), Ok(parameter)) => {
+                data.attributes().capture_info(AttrIndex::Param(parameter))
+            }
             _ => CaptureInfo::all(),
         };
         ((site.other & declared.other) | (site.ret & declared.ret)).captures_nothing()
@@ -3031,8 +3058,8 @@ impl<'a> CallBaseParts<'a> {
             // `MemoryEffects FnME = Fn->getMemoryEffects();`
             let mut function_effects = merged_function_memory_effects(
                 module.module(),
-                &data.attributes.borrow(),
-                &data.function_attr_groups.borrow(),
+                &data.attributes(),
+                &data.function_attr_groups(),
             )
             .unwrap_or_else(MemoryEffects::unknown);
             // `if (hasOperandBundles()) { ... }`
@@ -3273,30 +3300,125 @@ impl CallAttributesSlot {
     }
 }
 
-/// Crate-internal: what every call site stores beside its callee, function
-/// type and arguments — `CallBase`'s calling convention, its interned
-/// attribute list and its operand bundles. One value so the three payload
-/// constructors take it whole, and so a builder that has admitted a
-/// [`CallSiteConfig`](crate::CallSiteConfig) hands all three on together.
-#[derive(Debug)]
-pub(crate) struct CallSiteParts {
-    pub(crate) calling_conv: crate::CallingConv,
-    pub(crate) attrs: CallAttributesSlot,
-    pub(crate) operand_bundles: Box<[OperandBundleData]>,
+/// Value::NumUserOperandsBits (Value.h) covers the *whole* User, including
+/// the callee and any successors, not just the registered SSA data uses.
+const MAX_USER_OPERANDS: usize = (1 << 27) - 1;
+
+/// CallBase::BundleOpInfo (InstrTypes.h) stores one pointer and two
+/// unsigned indices. User::allocateFixedOperandUser (User.cpp) also adds
+/// one intptr_t DescriptorInfo to nonempty descriptor storage, still in
+/// unsigned bytes. These are host sizes, independent of the IR data layout.
+fn require_bundle_descriptors(count: usize) -> IrResult<()> {
+    const HEADER: usize = size_of::<usize>();
+    const DESCRIPTOR: usize = HEADER + 2 * size_of::<u32>();
+    if count
+        .checked_mul(DESCRIPTOR)
+        .and_then(|bytes| bytes.checked_add(HEADER))
+        .is_some_and(|bytes| u32::try_from(bytes).is_ok())
+    {
+        Ok(())
+    } else {
+        Err(IrError::TooManyOperandBundles)
+    }
 }
 
-impl CallSiteParts {
-    /// The parts of a call site built with no configuration: `calling_conv`,
-    /// an empty attribute list and no bundles — what `CallInst::Create`
-    /// leaves before any `setCallingConv` / `setAttributes`.
-    pub(crate) fn plain(module: &ModuleCore, calling_conv: crate::CallingConv) -> Self {
+#[derive(Clone, Copy)]
+enum CallOperands {
+    Call,
+    Invoke,
+    CallBr { indirect: usize },
+}
+
+impl CallOperands {
+    /// CallInst/InvokeInst/CallBrInst::ComputeNumOperands (Instructions.h)
+    /// and CallBase::CountBundleInputs (InstrTypes.h). Only bundle inputs
+    /// count against the operand limit. Empty bundles still need descriptors.
+    fn require_room<Inputs>(self, arguments: usize, inputs: Inputs) -> IrResult<()>
+    where
+        Inputs: IntoIterator<Item = usize>,
+        Inputs::IntoIter: ExactSizeIterator,
+    {
+        let (opcode, fixed, indirect) = match self {
+            Self::Call => (Opcode::Call, 1, 0),
+            Self::Invoke => (Opcode::Invoke, 3, 0),
+            Self::CallBr { indirect } => (Opcode::CallBr, 2, indirect),
+        };
+        let mut inputs = inputs.into_iter();
+        require_bundle_descriptors(inputs.len())?;
+        let room = (MAX_USER_OPERANDS - fixed)
+            .checked_sub(indirect)
+            .and_then(|left| left.checked_sub(arguments))
+            .and_then(|left| inputs.try_fold(left, usize::checked_sub));
+        room.map(|_| ())
+            .ok_or(IrError::TooManyInstructionOperands { opcode })
+    }
+}
+
+/// Keep the admitted attribute list local until the whole operand layout
+/// fits. Rebuilding with different bundles can reuse the original slot.
+enum CallAttributes<'ctx> {
+    Pending(&'ctx Context, CallAttributeData),
+    Existing(CallAttributesSlot),
+}
+
+impl CallAttributes<'_> {
+    fn into_slot(self) -> CallAttributesSlot {
+        match self {
+            Self::Pending(context, attrs) => context.intern_call_attributes(attrs),
+            Self::Existing(slot) => slot,
+        }
+    }
+}
+
+/// One payload shared by call, invoke and callbr before publication.
+pub(crate) struct CallSiteParts<'ctx> {
+    calling_conv: crate::CallingConv,
+    attrs: CallAttributes<'ctx>,
+    operand_bundles: Box<[OperandBundleData]>,
+}
+
+impl<'ctx> CallSiteParts<'ctx> {
+    pub(crate) fn new(
+        module: &'ctx ModuleCore,
+        calling_conv: crate::CallingConv,
+        attrs: CallAttributeData,
+        operand_bundles: Box<[OperandBundleData]>,
+    ) -> Self {
         Self {
             calling_conv,
-            attrs: module
-                .context()
-                .intern_call_attributes(CallAttributeData::default()),
-            operand_bundles: Box::new([]),
+            attrs: CallAttributes::Pending(module.context(), attrs),
+            operand_bundles,
         }
+    }
+
+    pub(crate) fn replacing_bundles(
+        calling_conv: crate::CallingConv,
+        attrs: CallAttributesSlot,
+        operand_bundles: Box<[OperandBundleData]>,
+    ) -> Self {
+        Self {
+            calling_conv,
+            attrs: CallAttributes::Existing(attrs),
+            operand_bundles,
+        }
+    }
+
+    pub(crate) fn plain(module: &'ctx ModuleCore, calling_conv: crate::CallingConv) -> Self {
+        Self::new(
+            module,
+            calling_conv,
+            CallAttributeData::default(),
+            Box::new([]),
+        )
+    }
+
+    fn require_room(&self, site: CallOperands, arguments: usize) -> IrResult<()> {
+        site.require_room(
+            arguments,
+            self.operand_bundles
+                .iter()
+                .map(|bundle| bundle.inputs.len()),
+        )
     }
 }
 
@@ -3308,16 +3430,16 @@ pub(crate) struct CallInstData {
     pub(crate) fn_ty: crate::r#type::TypeSlot,
     pub(crate) args: Box<[Cell<ValueSlot>]>,
     pub(crate) calling_conv: crate::CallingConv,
-    /// `CallInst::setTailCallKind` replaces it after creation, through the
-    /// shared view, so it is a `Cell`.
-    pub(crate) tail_kind: Cell<TailCallKind>,
+    /// `CallInst::setTailCallKind` replaces it after creation, under the
+    /// layout loan and its publication guard.
+    pub(crate) tail_kind: crate::publication_cell::PublicationCell<TailCallKind>,
     /// The call's fast-math flags — upstream's `SubclassOptionalData` on a
     /// call that is an `FPMathOperator`, kept on the instruction rather than
     /// in its attribute list.
     pub(crate) fmf: FastMathFlags,
     /// `CallBase::setAttributes` swaps the interned list after creation,
-    /// through the shared view, so the slot is a `Cell`.
-    pub(crate) attrs: Cell<CallAttributesSlot>,
+    /// under the layout loan and its publication guard.
+    pub(crate) attrs: crate::publication_cell::PublicationCell<CallAttributesSlot>,
     pub(crate) operand_bundles: Box<[OperandBundleData]>,
 }
 
@@ -3333,11 +3455,46 @@ impl CallInstData {
         args: Args,
         tail_kind: TailCallKind,
         fmf: FastMathFlags,
-        parts: CallSiteParts,
-    ) -> Self
+        parts: CallSiteParts<'_>,
+    ) -> IrResult<Self>
     where
         Args: IntoIterator<Item = ValueSlot>,
+        Args::IntoIter: ExactSizeIterator,
     {
+        let args = args.into_iter();
+        parts.require_room(CallOperands::Call, args.len())?;
+        Ok(Self::from_admitted(
+            callee, fn_ty, args, tail_kind, fmf, parts,
+        ))
+    }
+
+    /// A sealed fixed tuple with no bundles always fits with its callee.
+    /// The count proof comes from the lowering, not a schema's ARITY.
+    pub(crate) fn plain_typed(
+        callee: ValueSlot,
+        fn_ty: crate::r#type::TypeSlot,
+        args: crate::function_signature::FixedCallArguments,
+        module: &ModuleCore,
+        calling_conv: crate::CallingConv,
+    ) -> Self {
+        Self::from_admitted(
+            callee,
+            fn_ty,
+            args.into_slots().into_iter(),
+            TailCallKind::None,
+            FastMathFlags::empty(),
+            CallSiteParts::plain(module, calling_conv),
+        )
+    }
+
+    fn from_admitted(
+        callee: ValueSlot,
+        fn_ty: crate::r#type::TypeSlot,
+        args: impl Iterator<Item = ValueSlot>,
+        tail_kind: TailCallKind,
+        fmf: FastMathFlags,
+        parts: CallSiteParts<'_>,
+    ) -> Self {
         let CallSiteParts {
             calling_conv,
             attrs,
@@ -3346,11 +3503,11 @@ impl CallInstData {
         Self {
             callee: Cell::new(callee),
             fn_ty,
-            args: args.into_iter().map(Cell::new).collect(),
+            args: args.map(Cell::new).collect(),
             calling_conv,
-            tail_kind: Cell::new(tail_kind),
+            tail_kind: crate::publication_cell::PublicationCell::new(tail_kind),
             fmf,
-            attrs: Cell::new(attrs),
+            attrs: crate::publication_cell::PublicationCell::new(attrs.into_slot()),
             operand_bundles,
         }
     }
@@ -3362,9 +3519,9 @@ impl Clone for CallInstData {
             fn_ty: self.fn_ty,
             args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
             calling_conv: self.calling_conv,
-            tail_kind: Cell::new(self.tail_kind.get()),
+            tail_kind: crate::publication_cell::PublicationCell::new(self.tail_kind.get()),
             fmf: self.fmf,
-            attrs: Cell::new(self.attrs.get()),
+            attrs: crate::publication_cell::PublicationCell::new(self.attrs.get()),
             operand_bundles: self.operand_bundles.clone(),
         }
     }
@@ -3951,36 +4108,36 @@ impl AtomicRmwFlags {
 /// Storage payload for `switch`. Mirrors `SwitchInst`
 /// (`Instructions.h`). The case list is mutable through the
 /// [`Open`](crate::term_open_state::Open)-typestate handle's
-/// `add_case` method (Doctrine D1); storage uses [`RefCell`] so the
-/// mutation goes through `&self`.
+/// `add_case` method (Doctrine D1). This method retains the layout loan
+/// and publishes each case together with both reverse uses.
 #[derive(Debug)]
 pub(crate) struct SwitchInstData {
-    pub(crate) cond: Cell<ValueSlot>,
-    pub(crate) default_bb: Cell<ValueSlot>,
+    pub(crate) cond: PublicationCell<ValueSlot>,
+    pub(crate) default_bb: PublicationCell<ValueSlot>,
     /// Each entry is `(case_value_id, dest_bb_id)`. Mirrors the
     /// `(Constant, BB)` pairs in `SwitchInst::Case`.
-    pub(crate) cases: core::cell::RefCell<Vec<(Cell<ValueSlot>, ValueSlot)>>,
+    pub(crate) cases: PublicationStorage<Vec<(PublicationCell<ValueSlot>, ValueSlot)>>,
 }
 
 impl SwitchInstData {
     pub(crate) fn new(cond: ValueSlot, default_bb: ValueSlot) -> Self {
         Self {
-            cond: Cell::new(cond),
-            default_bb: Cell::new(default_bb),
-            cases: core::cell::RefCell::new(Vec::new()),
+            cond: PublicationCell::new(cond),
+            default_bb: PublicationCell::new(default_bb),
+            cases: PublicationStorage::new(Vec::new()),
         }
     }
 }
 impl Clone for SwitchInstData {
     fn clone(&self) -> Self {
         Self {
-            cond: Cell::new(self.cond.get()),
-            default_bb: Cell::new(self.default_bb.get()),
-            cases: core::cell::RefCell::new(
+            cond: PublicationCell::new(self.cond.get()),
+            default_bb: PublicationCell::new(self.default_bb.get()),
+            cases: PublicationStorage::new(
                 self.cases
                     .borrow()
                     .iter()
-                    .map(|(v, b)| (Cell::new(v.get()), *b))
+                    .map(|(v, b)| (PublicationCell::new(v.get()), *b))
                     .collect(),
             ),
         }
@@ -4017,23 +4174,23 @@ impl core::hash::Hash for SwitchInstData {
 /// `add_destination` method.
 #[derive(Debug)]
 pub(crate) struct IndirectBrInstData {
-    pub(crate) addr: Cell<ValueSlot>,
-    pub(crate) destinations: core::cell::RefCell<Vec<ValueSlot>>,
+    pub(crate) addr: PublicationCell<ValueSlot>,
+    pub(crate) destinations: PublicationStorage<Vec<ValueSlot>>,
 }
 
 impl IndirectBrInstData {
     pub(crate) fn new(addr: ValueSlot) -> Self {
         Self {
-            addr: Cell::new(addr),
-            destinations: core::cell::RefCell::new(Vec::new()),
+            addr: PublicationCell::new(addr),
+            destinations: PublicationStorage::new(Vec::new()),
         }
     }
 }
 impl Clone for IndirectBrInstData {
     fn clone(&self) -> Self {
         Self {
-            addr: Cell::new(self.addr.get()),
-            destinations: core::cell::RefCell::new(self.destinations.borrow().clone()),
+            addr: PublicationCell::new(self.addr.get()),
+            destinations: PublicationStorage::new(self.destinations.borrow().clone()),
         }
     }
 }
@@ -4066,10 +4223,10 @@ pub(crate) struct InvokeInstData {
     pub(crate) fn_ty: crate::r#type::TypeSlot,
     pub(crate) args: Box<[Cell<ValueSlot>]>,
     pub(crate) calling_conv: crate::CallingConv,
-    pub(crate) normal_dest: Cell<ValueSlot>,
-    pub(crate) unwind_dest: Cell<ValueSlot>,
-    /// A `Cell` for `CallBase::setAttributes`, as on [`CallInstData`].
-    pub(crate) attrs: Cell<CallAttributesSlot>,
+    pub(crate) normal_dest: PublicationCell<ValueSlot>,
+    pub(crate) unwind_dest: PublicationCell<ValueSlot>,
+    /// A guarded slot for `CallBase::setAttributes`, as on [`CallInstData`].
+    pub(crate) attrs: crate::publication_cell::PublicationCell<CallAttributesSlot>,
     pub(crate) operand_bundles: Box<[OperandBundleData]>,
 }
 
@@ -4080,26 +4237,29 @@ impl InvokeInstData {
         args: Args,
         normal_dest: ValueSlot,
         unwind_dest: ValueSlot,
-        parts: CallSiteParts,
-    ) -> Self
+        parts: CallSiteParts<'_>,
+    ) -> IrResult<Self>
     where
         Args: IntoIterator<Item = ValueSlot>,
+        Args::IntoIter: ExactSizeIterator,
     {
+        let args = args.into_iter();
+        parts.require_room(CallOperands::Invoke, args.len())?;
         let CallSiteParts {
             calling_conv,
             attrs,
             operand_bundles,
         } = parts;
-        Self {
+        Ok(Self {
             callee: Cell::new(callee),
             fn_ty,
-            args: args.into_iter().map(Cell::new).collect(),
+            args: args.map(Cell::new).collect(),
             calling_conv,
-            normal_dest: Cell::new(normal_dest),
-            unwind_dest: Cell::new(unwind_dest),
-            attrs: Cell::new(attrs),
+            normal_dest: PublicationCell::new(normal_dest),
+            unwind_dest: PublicationCell::new(unwind_dest),
+            attrs: crate::publication_cell::PublicationCell::new(attrs.into_slot()),
             operand_bundles,
-        }
+        })
     }
 }
 impl Clone for InvokeInstData {
@@ -4109,9 +4269,9 @@ impl Clone for InvokeInstData {
             fn_ty: self.fn_ty,
             args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
             calling_conv: self.calling_conv,
-            normal_dest: Cell::new(self.normal_dest.get()),
-            unwind_dest: Cell::new(self.unwind_dest.get()),
-            attrs: Cell::new(self.attrs.get()),
+            normal_dest: PublicationCell::new(self.normal_dest.get()),
+            unwind_dest: PublicationCell::new(self.unwind_dest.get()),
+            attrs: crate::publication_cell::PublicationCell::new(self.attrs.get()),
             operand_bundles: self.operand_bundles.clone(),
         }
     }
@@ -4160,10 +4320,10 @@ pub(crate) struct CallBrInstData {
     pub(crate) fn_ty: crate::r#type::TypeSlot,
     pub(crate) args: Box<[Cell<ValueSlot>]>,
     pub(crate) calling_conv: crate::CallingConv,
-    pub(crate) default_dest: Cell<ValueSlot>,
-    pub(crate) indirect_dests: Box<[Cell<ValueSlot>]>,
-    /// A `Cell` for `CallBase::setAttributes`, as on [`CallInstData`].
-    pub(crate) attrs: Cell<CallAttributesSlot>,
+    pub(crate) default_dest: PublicationCell<ValueSlot>,
+    pub(crate) indirect_dests: Box<[PublicationCell<ValueSlot>]>,
+    /// A guarded slot for `CallBase::setAttributes`, as on [`CallInstData`].
+    pub(crate) attrs: crate::publication_cell::PublicationCell<CallAttributesSlot>,
     pub(crate) operand_bundles: Box<[OperandBundleData]>,
 }
 
@@ -4174,27 +4334,37 @@ impl CallBrInstData {
         args: Args,
         default_dest: ValueSlot,
         indirect_dests: IndirectDests,
-        parts: CallSiteParts,
-    ) -> Self
+        parts: CallSiteParts<'_>,
+    ) -> IrResult<Self>
     where
         Args: IntoIterator<Item = ValueSlot>,
+        Args::IntoIter: ExactSizeIterator,
         IndirectDests: IntoIterator<Item = ValueSlot>,
+        IndirectDests::IntoIter: ExactSizeIterator,
     {
+        let args = args.into_iter();
+        let indirect_dests = indirect_dests.into_iter();
+        parts.require_room(
+            CallOperands::CallBr {
+                indirect: indirect_dests.len(),
+            },
+            args.len(),
+        )?;
         let CallSiteParts {
             calling_conv,
             attrs,
             operand_bundles,
         } = parts;
-        Self {
+        Ok(Self {
             callee: Cell::new(callee),
             fn_ty,
-            args: args.into_iter().map(Cell::new).collect(),
+            args: args.map(Cell::new).collect(),
             calling_conv,
-            default_dest: Cell::new(default_dest),
-            indirect_dests: indirect_dests.into_iter().map(Cell::new).collect(),
-            attrs: Cell::new(attrs),
+            default_dest: PublicationCell::new(default_dest),
+            indirect_dests: indirect_dests.map(PublicationCell::new).collect(),
+            attrs: crate::publication_cell::PublicationCell::new(attrs.into_slot()),
             operand_bundles,
-        }
+        })
     }
 }
 impl Clone for CallBrInstData {
@@ -4204,13 +4374,13 @@ impl Clone for CallBrInstData {
             fn_ty: self.fn_ty,
             args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
             calling_conv: self.calling_conv,
-            default_dest: Cell::new(self.default_dest.get()),
+            default_dest: PublicationCell::new(self.default_dest.get()),
             indirect_dests: self
                 .indirect_dests
                 .iter()
-                .map(|c| Cell::new(c.get()))
+                .map(|c| PublicationCell::new(c.get()))
                 .collect(),
-            attrs: Cell::new(self.attrs.get()),
+            attrs: crate::publication_cell::PublicationCell::new(self.attrs.get()),
             operand_bundles: self.operand_bundles.clone(),
         }
     }
@@ -4281,27 +4451,27 @@ pub enum LandingPadClauseKind {
 /// handle's `add_catch_clause` / `add_filter_clause` methods.
 #[derive(Debug)]
 pub(crate) struct LandingPadInstData {
-    pub(crate) cleanup: core::cell::Cell<bool>,
-    pub(crate) clauses: core::cell::RefCell<Vec<(LandingPadClauseKind, Cell<ValueSlot>)>>,
+    pub(crate) cleanup: PublicationCell<bool>,
+    pub(crate) clauses: PublicationStorage<Vec<(LandingPadClauseKind, PublicationCell<ValueSlot>)>>,
 }
 
 impl LandingPadInstData {
     pub(crate) fn new(cleanup: bool) -> Self {
         Self {
-            cleanup: core::cell::Cell::new(cleanup),
-            clauses: core::cell::RefCell::new(Vec::new()),
+            cleanup: PublicationCell::new(cleanup),
+            clauses: PublicationStorage::new(Vec::new()),
         }
     }
 }
 impl Clone for LandingPadInstData {
     fn clone(&self) -> Self {
         Self {
-            cleanup: core::cell::Cell::new(self.cleanup.get()),
-            clauses: core::cell::RefCell::new(
+            cleanup: PublicationCell::new(self.cleanup.get()),
+            clauses: PublicationStorage::new(
                 self.clauses
                     .borrow()
                     .iter()
-                    .map(|(k, c)| (*k, Cell::new(c.get())))
+                    .map(|(k, c)| (*k, PublicationCell::new(c.get())))
                     .collect(),
             ),
         }
@@ -4471,14 +4641,14 @@ impl core::hash::Hash for CatchPadInstData {
 pub(crate) struct CatchReturnInstData {
     pub(crate) catch_pad: Cell<ValueSlot>,
     /// A `Cell` so `Instruction::replaceSuccessorWith` can retarget it.
-    pub(crate) target_bb: Cell<ValueSlot>,
+    pub(crate) target_bb: PublicationCell<ValueSlot>,
 }
 
 impl CatchReturnInstData {
     pub(crate) fn new(catch_pad: ValueSlot, target_bb: ValueSlot) -> Self {
         Self {
             catch_pad: Cell::new(catch_pad),
-            target_bb: Cell::new(target_bb),
+            target_bb: PublicationCell::new(target_bb),
         }
     }
 }
@@ -4503,14 +4673,14 @@ impl core::hash::Hash for CatchReturnInstData {
 pub(crate) struct CleanupReturnInstData {
     pub(crate) cleanup_pad: Cell<ValueSlot>,
     /// A `Cell` so `Instruction::replaceSuccessorWith` can retarget it.
-    pub(crate) unwind_dest: Cell<Option<ValueSlot>>,
+    pub(crate) unwind_dest: PublicationCell<Option<ValueSlot>>,
 }
 
 impl CleanupReturnInstData {
     pub(crate) fn new(cleanup_pad: ValueSlot, unwind_dest: Option<ValueSlot>) -> Self {
         Self {
             cleanup_pad: Cell::new(cleanup_pad),
-            unwind_dest: Cell::new(unwind_dest),
+            unwind_dest: PublicationCell::new(unwind_dest),
         }
     }
 }
@@ -4532,26 +4702,26 @@ impl core::hash::Hash for CleanupReturnInstData {
 /// (`Instructions.h`). Variable-arity (handlers).
 #[derive(Debug)]
 pub(crate) struct CatchSwitchInstData {
-    pub(crate) parent_pad: Cell<Option<ValueSlot>>,
-    pub(crate) unwind_dest: Cell<Option<ValueSlot>>,
-    pub(crate) handlers: core::cell::RefCell<Vec<ValueSlot>>,
+    pub(crate) parent_pad: PublicationCell<Option<ValueSlot>>,
+    pub(crate) unwind_dest: PublicationCell<Option<ValueSlot>>,
+    pub(crate) handlers: PublicationStorage<Vec<ValueSlot>>,
 }
 
 impl CatchSwitchInstData {
     pub(crate) fn new(parent_pad: Option<ValueSlot>, unwind_dest: Option<ValueSlot>) -> Self {
         Self {
-            parent_pad: Cell::new(parent_pad),
-            unwind_dest: Cell::new(unwind_dest),
-            handlers: core::cell::RefCell::new(Vec::new()),
+            parent_pad: PublicationCell::new(parent_pad),
+            unwind_dest: PublicationCell::new(unwind_dest),
+            handlers: PublicationStorage::new(Vec::new()),
         }
     }
 }
 impl Clone for CatchSwitchInstData {
     fn clone(&self) -> Self {
         Self {
-            parent_pad: Cell::new(self.parent_pad.get()),
-            unwind_dest: Cell::new(self.unwind_dest.get()),
-            handlers: core::cell::RefCell::new(self.handlers.borrow().clone()),
+            parent_pad: PublicationCell::new(self.parent_pad.get()),
+            unwind_dest: PublicationCell::new(self.unwind_dest.get()),
+            handlers: PublicationStorage::new(self.handlers.borrow().clone()),
         }
     }
 }
@@ -4728,4 +4898,54 @@ impl AtomicRmwConfig {
     pub fn align_value(&self) -> MaybeAlign {
         self.align
     }
+}
+
+/// llvmkit-specific. Exercise the exact arithmetic of
+/// CallInst/InvokeInst/CallBrInst::ComputeNumOperands (Instructions.h)
+/// and User::allocateFixedOperandUser (User.cpp) without large allocations.
+#[test]
+fn call_operand_limits_include_destinations_and_bundle_inputs() {
+    use CallOperands::{Call, CallBr, Invoke};
+
+    let max = (1 << 27) - 1;
+    for (site, opcode, fixed) in [
+        (Call, Opcode::Call, 1),
+        (Invoke, Opcode::Invoke, 3),
+        (CallBr { indirect: 0 }, Opcode::CallBr, 2),
+        (CallBr { indirect: 5 }, Opcode::CallBr, 7),
+    ] {
+        let arguments = max - fixed;
+        assert!(site.require_room(arguments, []).is_ok());
+        assert!(site.require_room(arguments - 3, [0, 1, 2]).is_ok());
+        for overflow in [
+            site.require_room(arguments + 1, []),
+            site.require_room(arguments - 3, [0, 1, 3]),
+            site.require_room(usize::MAX, [1]),
+            site.require_room(1, [usize::MAX]),
+        ] {
+            assert!(matches!(
+                overflow,
+                Err(crate::IrError::TooManyInstructionOperands { opcode: actual }) if actual == opcode
+            ));
+        }
+    }
+    assert!(CallBr { indirect: max - 2 }.require_room(0, []).is_ok());
+    assert!(CallBr { indirect: max - 1 }.require_room(0, []).is_err());
+    assert!(
+        CallBr {
+            indirect: usize::MAX
+        }
+        .require_room(1, [])
+        .is_err()
+    );
+
+    // Empty bundles contribute descriptors even without operand uses.
+    let last = (usize::try_from(u32::MAX).unwrap() - size_of::<usize>())
+        / (size_of::<usize>() + 2 * size_of::<u32>());
+    assert!(require_bundle_descriptors(last).is_ok());
+    assert!(matches!(
+        require_bundle_descriptors(last + 1),
+        Err(crate::IrError::TooManyOperandBundles)
+    ));
+    assert!(require_bundle_descriptors(usize::MAX).is_err());
 }

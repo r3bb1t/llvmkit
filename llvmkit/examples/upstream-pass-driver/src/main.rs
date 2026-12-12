@@ -90,9 +90,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         io::stdin().read_to_end(&mut source)?;
         source
     };
-    let module = parse_into(Module::dynamic(name.as_ref()), source)?;
+    let mut module = parse_into(Module::dynamic(name.as_ref()), source)?;
     if module.source_filename().is_none() {
-        module.set_source_filename(name.as_ref());
+        module.layout_token().set_source_filename(name.as_ref())?;
     }
     let module = module.verify()?;
     let mut analyses = Analyses::new();

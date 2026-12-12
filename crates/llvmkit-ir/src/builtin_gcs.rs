@@ -9,17 +9,19 @@
 //! for out-of-tree collectors to register themselves by name, so the
 //! namespace is open and almost all real-world `gc` markers name a
 //! strategy this module cannot know about. An enum would put ~95% of
-//! traffic through its `Custom` arm; `FunctionValue::set_gc` therefore
+//! traffic through its `Custom` arm; `FunctionEditor::set_gc` therefore
 //! keeps accepting any string, and these constants only spell the five
 //! built-ins without typos.
 //!
 //! ```
 //! use llvmkit_ir::{IrError, Linkage, builtin_gcs, module_new};
 //!
-//! let m = module_new!("gc")?;
+//! let mut module = module_new!("gc")?;
+//! let mut key = module.layout_token();
+//! let m = key.module();
 //! let fn_ty = m.function_type_no_parameters(m.void_type())?;
-//! let f = m.add_function_dyn("collected", fn_ty, Linkage::External)?;
-//! m.resolve(f)?.set_gc(&m, builtin_gcs::STATEPOINT_EXAMPLE);
+//! let f = key.globals().add_function_dyn("collected", fn_ty, Linkage::External)?;
+//! key.globals().edit_function(f)?.set_gc(builtin_gcs::STATEPOINT_EXAMPLE)?;
 //! assert_eq!(m.resolve(f)?.gc().as_deref(), Some("statepoint-example"));
 //! # Ok::<(), IrError>(())
 //! ```

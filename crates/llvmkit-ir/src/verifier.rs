@@ -1344,7 +1344,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // declaration has no block to anchor a diagnostic at and no users
         // inside one either, so the walk simply finds nothing.
         {
-            let attrs = f.data().attributes.borrow();
+            let attrs = f.data().attributes();
             // A declaration has no block to anchor a diagnostic at, and none
             // of its arguments can have a user inside one either, so the walk
             // would raise nothing.
@@ -1474,7 +1474,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         &self,
         f: FunctionValue<'ctx, Dyn, B, ReadOnly>,
     ) -> Option<AttributeStorage> {
-        let mut attrs = f.data().attributes.borrow().clone();
+        let mut attrs = f.data().attributes().clone();
         for group in f.function_attr_groups() {
             let group_attrs = self.module.attribute_group(group)?;
             attrs.merge_from(&group_attrs);
@@ -3861,7 +3861,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             // `Check(ArgI->hasSwiftErrorAttr(), "swifterror argument for call
             //  has mismatched parameter", ArgI, Call);`
             let parent_attrs = match &self.module.context().value_data(*parent_fn).kind {
-                ValueKindData::Function(data) => data.attributes.borrow().clone(),
+                ValueKindData::Function(data) => data.attributes().clone(),
                 _ => AttributeStorage::new(),
             };
             self.verifier_check(
@@ -4629,7 +4629,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
 
         // `AttributeList CallerAttrs = F->getAttributes();
         //  AttributeList CalleeAttrs = CI.getAttributes();`
-        let caller_attrs = f.data().attributes.borrow();
+        let caller_attrs = f.data().attributes();
         if c.calling_conv == crate::CallingConv::SWIFT_TAIL
             || c.calling_conv == crate::CallingConv::TAIL
         {
@@ -7514,6 +7514,7 @@ mod tests {
             }
             _ => Vec::new(),
         };
+        let edit = m.begin_semantic_edit().expect("test fixture publication");
         let id = m.context().push_value(v);
         for op in operand_ids {
             m.context()
@@ -7523,7 +7524,8 @@ mod tests {
             ValueKindData::BasicBlock(b) => b,
             _ => panic!("fabricate_instruction: bb_id is not a basic block"),
         };
-        bb_data.instructions.borrow_mut().push_back(id);
+        bb_data.instructions.write(&edit).push_back(id);
+        edit.complete();
         id
     }
 
@@ -7563,11 +7565,15 @@ mod tests {
         let fn_ty = m
             .function_type(ret_ty, params.iter().copied())
             .expect("valid function type");
-        let f = m.add_function_dyn(name, fn_ty, Linkage::External).unwrap();
+        let mut layout = crate::LayoutToken::over(m);
+        let f = layout
+            .globals()
+            .add_function_dyn(name, fn_ty, Linkage::External)
+            .unwrap();
         let bb = m
             .resolve(f)
             .expect("live ID")
-            .append_basic_block(&mut crate::LayoutToken::over(m), "entry")
+            .append_basic_block(&mut layout, "entry")
             .expect("append block");
         // Reach the value-id pair without leaking the return marker.
         let f_id = {
@@ -7625,15 +7631,19 @@ mod tests {
     #[test]
     fn intrinsic_declaration_missing_generated_attrs_is_rejected() {
         let err = {
-            let m = crate::module_new!("intrinsic-missing-attrs").expect("fresh module");
-            let f = m
+            let mut m_owner = crate::module_new!("intrinsic-missing-attrs").expect("fresh module");
+            let mut m_layout = m_owner.layout_token();
+            let m = m_layout.module();
+            let f = m_layout
+                .globals()
                 .get_or_insert_intrinsic_declaration_by_name("llvm.abs.i32")
                 .expect("intrinsic declaration");
-            *m.resolve(f)
-                .expect("live ID")
-                .data()
-                .attributes
-                .borrow_mut() = AttributeStorage::new();
+            m_layout
+                .globals()
+                .edit_function(f)
+                .expect("live function")
+                .set_attributes(AttributeStorage::new())
+                .expect("replace attributes");
             m.verify_borrowed()
                 .expect_err("missing generated attrs rejected")
         };
@@ -7654,16 +7664,19 @@ mod tests {
     #[test]
     fn intrinsic_declaration_extra_attr_group_is_rejected() {
         let err = {
-            let m = crate::module_new!("intrinsic-extra-group").expect("fresh module");
-            let f = m
+            let mut m_owner = crate::module_new!("intrinsic-extra-group").expect("fresh module");
+            let mut m_layout = m_owner.layout_token();
+            let m = m_layout.module();
+            let f = m_layout
+                .globals()
                 .get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")
                 .expect("intrinsic declaration");
-            m.resolve(f)
-                .expect("live ID")
-                .data()
-                .function_attr_groups
-                .borrow_mut()
-                .push(0);
+            m_layout
+                .globals()
+                .edit_function(f)
+                .expect("live function")
+                .add_function_attr_group(0)
+                .expect("attribute group");
             m.verify_borrowed().expect_err("extra attr group rejected")
         };
 
@@ -7764,8 +7777,10 @@ mod tests {
             entry_id,
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Br(BranchInstData {
-                kind: core::cell::RefCell::new(BranchKind::Conditional {
-                    cond: core::cell::Cell::new(ValueSlotAccess::slot_trusting_same_module(p0)),
+                kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
+                    cond: crate::publication_cell::PublicationCell::new(
+                        ValueSlotAccess::slot_trusting_same_module(p0),
+                    ),
                     then_bb: then_bb.slot_trusting_same_module(),
                     else_bb: else_bb.slot_trusting_same_module(),
                 }),
@@ -7925,8 +7940,8 @@ mod tests {
             entry_id,
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Br(BranchInstData {
-                kind: core::cell::RefCell::new(BranchKind::Conditional {
-                    cond: core::cell::Cell::new(cond_id),
+                kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
+                    cond: crate::publication_cell::PublicationCell::new(cond_id),
                     then_bb: target.slot_trusting_same_module(),
                     else_bb: target.slot_trusting_same_module(),
                 }),
@@ -7934,13 +7949,13 @@ mod tests {
         );
         let one = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 1);
         let two = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 2);
-        let phi = PhiData::new();
+        let mut phi = PhiData::new();
         phi.incoming
-            .borrow_mut()
-            .push((core::cell::Cell::new(one), entry_id));
+            .get_mut()
+            .push((crate::publication_cell::PublicationCell::new(one), entry_id));
         phi.incoming
-            .borrow_mut()
-            .push((core::cell::Cell::new(two), entry_id));
+            .get_mut()
+            .push((crate::publication_cell::PublicationCell::new(two), entry_id));
         fabricate_instruction(
             m,
             target.slot_trusting_same_module(),
@@ -7977,16 +7992,16 @@ mod tests {
             entry_id,
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Br(BranchInstData {
-                kind: core::cell::RefCell::new(BranchKind::Unconditional(
+                kind: crate::publication_cell::PublicationStorage::new(BranchKind::Unconditional(
                     target.slot_trusting_same_module(),
                 )),
             }),
         );
         append_ret_void(m, unrelated.slot_trusting_same_module());
         let bogus = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 7);
-        let phi = PhiData::new();
-        phi.incoming.borrow_mut().push((
-            core::cell::Cell::new(bogus),
+        let mut phi = PhiData::new();
+        phi.incoming.get_mut().push((
+            crate::publication_cell::PublicationCell::new(bogus),
             unrelated.slot_trusting_same_module(),
         ));
         fabricate_instruction(
@@ -8014,7 +8029,8 @@ mod tests {
         let callee_fn_ty = m
             .function_type(i32_ty, [i32_ty, i32_ty])
             .expect("valid function type");
-        let callee = m
+        let callee = m_layout
+            .globals()
             .add_function_dyn("callee", callee_fn_ty, Linkage::External)
             .unwrap();
         let cb = m
@@ -8033,7 +8049,8 @@ mod tests {
         let caller_fn_ty = m
             .function_type(void_ty, [i32_ty])
             .expect("valid function type");
-        let caller = m
+        let caller = m_layout
+            .globals()
             .add_function_dyn("caller", caller_fn_ty, Linkage::External)
             .unwrap();
         let entry = m
@@ -8048,19 +8065,22 @@ mod tests {
             m,
             entry.slot_trusting_same_module(),
             i32_ty.slot_trusting_same_module(),
-            InstructionKindData::Call(CallInstData::new(
-                m.resolve(callee)
-                    .expect("live ID")
-                    .slot_trusting_same_module(),
-                callee_fn_ty.as_type().slot_trusting_same_module(),
-                [arg_id],
-                crate::instr_types::TailCallKind::None,
-                crate::fmf::FastMathFlags::empty(),
-                crate::instr_types::CallSiteParts::plain(
-                    m.core_ref(),
-                    crate::CallingConv::default(),
-                ),
-            )),
+            InstructionKindData::Call(
+                CallInstData::new(
+                    m.resolve(callee)
+                        .expect("live ID")
+                        .slot_trusting_same_module(),
+                    callee_fn_ty.as_type().slot_trusting_same_module(),
+                    [arg_id],
+                    crate::instr_types::TailCallKind::None,
+                    crate::fmf::FastMathFlags::empty(),
+                    crate::instr_types::CallSiteParts::plain(
+                        m.core_ref(),
+                        crate::CallingConv::default(),
+                    ),
+                )
+                .expect("the malformed signature still fits in a call"),
+            ),
         );
         append_ret_void(m, entry.slot_trusting_same_module());
         let err = m.verify_borrowed().unwrap_err();
@@ -8070,8 +8090,10 @@ mod tests {
     /// the `DataLayout` index width for the source pointer address space.
     #[test]
     fn ptrtoaddr_result_uses_index_width() {
-        let m = crate::module_new!("t").expect("fresh module");
-        m.set_data_layout(DataLayout::parse("p1:64:64:64:32").unwrap());
+        let mut m = crate::module_new!("t").expect("fresh module");
+        m.layout_token()
+            .set_data_layout(DataLayout::parse("p1:64:64:64:32").unwrap())
+            .expect("publish directive");
         let void_ty = m.void_type().as_type();
         let i64_ty = m.i64_type().as_type();
         let ptr1_ty = m.ptr_type_in::<1>().as_type();

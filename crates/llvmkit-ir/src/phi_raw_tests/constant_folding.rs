@@ -18,7 +18,9 @@ fn phi_same_constant_folds() -> Result<(), IrError> {
     let dl = DataLayout::default();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let entry_label = entry.id();
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -48,7 +50,9 @@ fn phi_poison_and_undef_incomings_fold_to_undef() -> Result<(), IrError> {
     let dl = DataLayout::default();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     let entry_label = entry.id();
@@ -82,7 +86,9 @@ fn phi_poison_beside_constant_folds_to_the_constant() -> Result<(), IrError> {
     let dl = DataLayout::default();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     let entry_label = entry.id();

@@ -21,7 +21,9 @@ fn cond_br_terminator_terminates_block() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("cb", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("cb", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -67,7 +69,9 @@ fn termination_typestate_does_not_change_asm_output() -> Result<(), IrError> {
     let m = key.module();
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
 

@@ -35,12 +35,17 @@ where
 }
 
 fn main() {
-    let m = Module::dynamic("c");
+    let mut m_owner = Module::dynamic("c");
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
+    let f = m_layout
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)
+        .unwrap();
 
     // Mint an *erased* id from a typed handle.
     let a: IntValue<i32, _> = m

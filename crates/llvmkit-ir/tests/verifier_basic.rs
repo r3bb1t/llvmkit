@@ -72,7 +72,9 @@ fn verify_empty_module() -> Result<(), IrError> {
 /// `int_ptrmask`, and `int_vscale`: canonical overloaded declarations verify.
 #[test]
 fn verify_represented_intrinsic_declarations() -> Result<(), IrError> {
-    let m = module_new!("intrinsics")?;
+    let mut m_owner = module_new!("intrinsics")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     for name in [
         "llvm.acos.f32",
         "llvm.assume",
@@ -98,7 +100,9 @@ fn verify_represented_intrinsic_declarations() -> Result<(), IrError> {
         "llvm.ptrmask.p0.i64",
         "llvm.vscale.i32",
     ] {
-        m.get_or_insert_intrinsic_declaration_by_name(name)?;
+        m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_name(name)?;
     }
 
     m.verify_borrowed()?;
@@ -110,9 +114,13 @@ fn verify_represented_intrinsic_declarations() -> Result<(), IrError> {
 /// descriptor path and passes module verification.
 #[test]
 fn verify_all_fixed_signature_intrinsic_declarations() -> Result<(), IrError> {
-    let m = module_new!("all-fixed-intrinsics")?;
+    let mut m_owner = module_new!("all-fixed-intrinsics")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     for id in IntrinsicId::all().filter(|id| !id.is_overloaded()) {
-        m.get_or_insert_intrinsic_declaration_by_id(id, [])
+        m_layout
+            .globals()
+            .get_or_insert_intrinsic_declaration_by_id(id, [])
             .unwrap_or_else(|err| {
                 panic!(
                     "{}#{} declaration failed verifier setup: {err}",
@@ -134,14 +142,21 @@ fn verify_all_fixed_signature_intrinsic_declarations() -> Result<(), IrError> {
 /// (`docs/divergences.md`, the intrinsic declaration attributes entry).
 #[test]
 fn intrinsic_declaration_missing_generated_function_attrs_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("intrinsic-missing-function-attrs")?;
-    let abs = m.get_or_insert_intrinsic_declaration_by_name("llvm.abs.i32")?;
+    let mut m_owner = module_new!("intrinsic-missing-function-attrs")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    let abs = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.abs.i32")?;
     let mut attrs = AttributeStorage::new();
     attrs.add(
         AttrIndex::Param(1),
         Attribute::<DynBrand>::enum_attr(AttrKind::ImmArg).expect("generated immarg attribute"),
     );
-    m.resolve(abs)?.set_attributes(&m, attrs);
+    m_layout
+        .globals()
+        .edit_function(abs)?
+        .set_attributes(attrs)?;
 
     let err = m
         .verify_borrowed()
@@ -158,11 +173,16 @@ fn intrinsic_declaration_missing_generated_function_attrs_is_rejected() -> Resul
 /// declaration attributes entry).
 #[test]
 fn intrinsic_declaration_missing_generated_argument_attr_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("intrinsic-missing-argument-attrs")?;
-    let abs =
-        m.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::ABS, [m.i32_type().as_type()])?;
-    m.resolve(abs)?
-        .set_attributes(&m, abs_function_attrs_without_immarg());
+    let mut m_owner = module_new!("intrinsic-missing-argument-attrs")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    let abs = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::ABS, [m.i32_type().as_type()])?;
+    m_layout
+        .globals()
+        .edit_function(abs)?
+        .set_attributes(abs_function_attrs_without_immarg())?;
 
     let err = m
         .verify_borrowed()
@@ -184,9 +204,12 @@ fn intrinsic_declaration_missing_generated_argument_attr_is_rejected() -> Result
 /// llvmkit used to apply.
 #[test]
 fn intrinsic_declaration_by_name_leaves_its_arguments_unnamed() -> Result<(), IrError> {
-    let m = module_new!("intrinsic-arg-names")?;
-    let intrinsic =
-        m.get_or_insert_intrinsic_declaration_by_name("llvm.nvvm.tcgen05.mma.tensor")?;
+    let mut m_owner = module_new!("intrinsic-arg-names")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    let intrinsic = m_layout
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.nvvm.tcgen05.mma.tensor")?;
 
     let id = m.resolve(intrinsic)?.intrinsic_id().expect("an intrinsic");
     assert!(
@@ -225,13 +248,19 @@ fn intrinsic_declaration_used_as_non_callee_operand_is_rejected() -> Result<(), 
     let mut module = module_new!("intrinsic-noncallee-call")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let intrinsic = m.get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")?;
+    let intrinsic = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")?;
     let void_ty = m.void_type();
     let sink_ty = m.function_type(void_ty.as_type(), [m.ptr_type_in::<0>().as_type()])?;
-    let sink = m.add_function_dyn("sink", sink_ty, Linkage::External)?;
+    let sink = key
+        .globals()
+        .add_function_dyn("sink", sink_ty, Linkage::External)?;
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let user_ty = m.function_type(void_ty.as_type(), no_params)?;
-    let user = m.add_function_dyn("user", user_ty, Linkage::External)?;
+    let user = key
+        .globals()
+        .add_function_dyn("user", user_ty, Linkage::External)?;
     let entry = m.resolve(user)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let argument = m.resolve(intrinsic)?.as_global_constant_ptr().as_erased();
@@ -250,7 +279,9 @@ fn intrinsic_declaration_used_as_non_callee_operand_is_rejected() -> Result<(), 
     let mut module = module_new!("intrinsic-noncallee-use")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let intrinsic = m.get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")?;
+    let intrinsic = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")?;
     key.globals()
         .add_global("g1", m.resolve(intrinsic)?.as_global_constant_ptr())?;
 
@@ -270,11 +301,14 @@ fn intrinsic_declaration_used_as_non_callee_operand_is_rejected() -> Result<(), 
 /// intrinsic declaration API.
 #[test]
 fn direct_represented_intrinsic_declaration_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("intrinsic_mismatch")?;
+    let mut m_owner = module_new!("intrinsic_mismatch")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type().as_type();
     let i64_ty = m.i64_type().as_type();
     let fn_ty = m.function_type(i64_ty, [i32_ty])?;
-    let err = m
+    let err = m_layout
+        .globals()
         .add_function_dyn("llvm.bswap.i32", fn_ty, Linkage::External)
         .expect_err("direct intrinsic declaration is rejected");
     match err {
@@ -297,7 +331,9 @@ fn verify_identity_function() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("id", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("id", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -317,7 +353,9 @@ fn verify_int_arithmetic_full() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("k", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -351,7 +389,9 @@ fn verify_float_arithmetic_full() -> Result<(), IrError> {
     let m = key.module();
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type(), f32_ty.as_type()])?;
-    let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("k", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -392,7 +432,9 @@ fn verify_casts_full() -> Result<(), IrError> {
             m.i8_type().as_type(),
         ],
     )?;
-    let f = m.add_function_dyn("c", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("c", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let x: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -432,7 +474,9 @@ fn verify_memory_gep_select_control() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("k", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -489,14 +533,18 @@ fn verify_call() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let callee = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("inc", fn_ty, Linkage::External)?;
     let cb = m.resolve(callee)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cb)?;
     let x: IntValue<'_, i32, _> = m.resolve(callee)?.param(0)?.try_into()?;
     let r = b.int_add(x, 1_i32, "r")?;
     b.ret(r)?;
 
-    let caller = m.add_function_dyn("dbl", fn_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("dbl", fn_ty, Linkage::External)?;
     let bb = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let arg: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
@@ -526,7 +574,9 @@ fn verify_void_return_and_unreachable() -> Result<(), IrError> {
     let void = m.void_type();
     let i1 = m.bool_type();
     let fn_ty = m.function_type(void, [i1.as_type()])?;
-    let f = m.add_function_dyn("trap", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("trap", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -560,7 +610,9 @@ fn verify_consuming_returns_branded_module() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("k", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(0_i32))?;
@@ -605,7 +657,9 @@ fn verify_function_with_empty_block_fails_missing_terminator() -> Result<(), IrE
     let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m.function_type_no_parameters(void)?;
-    let f = m.add_function_dyn("empty", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("empty", fn_ty, Linkage::External)?;
     let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
     // Deliberately no IrBuilder calls -- block stays empty.
     let err = m
@@ -633,7 +687,9 @@ fn verify_cross_block_dominated_use_passes() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
     let next_label = next.id();
@@ -660,7 +716,9 @@ fn verify_cross_block_branch_value_used_after_join_fails() -> Result<(), IrError
     let i32_ty = m.i32_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -711,7 +769,9 @@ fn verify_phi_incoming_edge_dominance_passes() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
     let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
@@ -751,15 +811,20 @@ fn verify_invoke_result_used_on_unwind_edge_fails() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let callee_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
+    let callee = key
+        .globals()
+        .add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", caller_ty, Linkage::External)?;
     // `Verifier::visitInvokeInst` requires the unwind destination to be an EH
     // pad, and `visitLandingPadInst` requires the `personality`. Neither is
     // what this test is about; without them the module is not IR upstream
     // accepts, and the dominance failure it does pin would never be reached.
-    m.resolve(f)?
-        .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
+    key.globals()
+        .edit_function(f)?
+        .set_personality_fn(m.ptr_type_in::<0>().const_null())?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let normal = m.resolve(f)?.append_basic_block(&mut key, "normal")?;
     let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
@@ -825,7 +890,9 @@ fn verify_gep_into_scalable_struct_fails() -> Result<(), IrError> {
     let vscale_double = VectorType::scalable_of(double_ty, lanes::<1>());
     let struct_ty = m.struct_type([vscale_double.as_type(), vscale_double.as_type()])?;
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("gep", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gep", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
@@ -871,7 +938,9 @@ fn verify_bitcast_asks_cast_is_valid() -> Result<(), IrError> {
     let src = VectorType::scalable_of(m.i16_type(), lanes::<4>());
     let dst = VectorType::scalable_of(m.i32_type(), lanes::<2>());
     let fn_ty = m.function_type(dst.as_type(), [src.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cast = b.bitcast_dyn(m.resolve(f)?.param(0)?, dst.as_type(), "c")?;
@@ -886,7 +955,9 @@ fn verify_bitcast_asks_cast_is_valid() -> Result<(), IrError> {
     let src = VectorType::scalable_of(m.i64_type(), lanes::<2>());
     let dst = VectorType::scalable_of(m.i32_type(), lanes::<2>());
     let fn_ty = m.function_type(dst.as_type(), [src.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cast = b.bitcast_dyn(m.resolve(f)?.param(0)?, dst.as_type(), "c")?;
@@ -939,7 +1010,9 @@ fn verify_vector_gep_with_disagreeing_index_widths_fails() -> Result<(), IrError
         void_ty.as_type(),
         [ptr_ty.as_type(), vec2_i32.as_type(), vec4_i32.as_type()],
     )?;
-    let f = m.add_function_dyn("gv", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("gv", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
@@ -992,7 +1065,9 @@ fn defined_intrinsic_called_from_a_body_is_rejected() -> Result<(), IrError> {
     let mut module = module_new!("defined-intrinsic")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let intrinsic = m.get_or_insert_intrinsic_declaration_by_name("llvm.donothing")?;
+    let intrinsic = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.donothing")?;
     let body = m
         .resolve(intrinsic)?
         .append_basic_block(&mut key, "entry")?;
@@ -1003,7 +1078,9 @@ fn defined_intrinsic_called_from_a_body_is_rejected() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let caller_ty = m.function_type(void_ty.as_type(), no_params)?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let no_args: [llvmkit_ir::Value<'_, _>; 0] = [];
@@ -1043,13 +1120,16 @@ fn const_x86_amx_intrinsic_argument_is_rejected() -> Result<(), IrError> {
     let mut module = module_new!("amx-const-arg")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let intrinsic =
-        m.get_or_insert_intrinsic_declaration_by_name("llvm.x86.tilestored64.internal")?;
+    let intrinsic = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.x86.tilestored64.internal")?;
 
     let void_ty = m.void_type();
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let caller_ty = m.function_type(void_ty.as_type(), no_params)?;
-    let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
+    let caller = key
+        .globals()
+        .add_function_dyn("caller", caller_ty, Linkage::External)?;
     let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 

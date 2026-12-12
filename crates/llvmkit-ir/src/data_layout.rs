@@ -939,7 +939,7 @@ struct PermanentRefusal;
 /// A clone starts empty, as upstream's `operator=` empties the copy's map
 /// (`TEST(DataLayoutTest, CopyAssignmentInvalidatesStructLayout)`). Code
 /// that wants one layout's cache shares the layout itself: a module holds its
-/// own in an `Arc` (`Module::data_layout_shared`), which the analyses take
+/// own in an `Arc` (`Module::data_layout`), which the analyses take
 /// instead of a clone. The map is no part of the layout's value:
 /// [`DataLayout`]'s `==` and `Hash` leave it out. A `Mutex`, so a
 /// `DataLayout` stays `Sync`.
@@ -2349,7 +2349,7 @@ mod tests {
     /// Mirrors upstream's copy semantics (`DataLayout::operator=` empties the
     /// copy's map), and pins the sharing that replaces copying: a clone
     /// starts with no layouts, and the module's own layout, taken through
-    /// `Module::data_layout_shared`, is the module's, cache and all.
+    /// `Module::data_layout`, is the module's, cache and all.
     #[test]
     fn a_clone_starts_empty_and_the_module_layout_is_shared() {
         let module = Module::dynamic("shared");
@@ -2357,9 +2357,9 @@ mod tests {
             .struct_type([module.i32_type().as_type()])
             .expect("valid struct elements");
         assert!(module.data_layout().struct_layout(ty).is_some());
-        let clone = module.data_layout().clone();
+        let clone = DataLayout::clone(&module.data_layout());
         assert_eq!(modules_held(&clone), 0, "a clone starts empty");
-        let shared = module.data_layout_shared();
+        let shared = module.data_layout();
         assert_eq!(
             modules_held(&shared),
             1,

@@ -1,11 +1,11 @@
 error[E0599]: no method named `return_int_value` found for struct `CallInst<'_, (), DynBrand>` in the current scope
-  --> tests/compile_fail/call_void_no_return_accessor.rs:39:47
+  --> tests/compile_fail/call_void_no_return_accessor.rs:41:47
    |
-39 |     let _ = b.resolve(inst).expect("live ID").return_int_value();
+41 |     let _ = b.resolve(inst).expect("live ID").return_int_value();
    |                                               ^^^^^^^^^^^^^^^^
    |
 help: there is a method `return_value` with a similar name
    |
-39 -     let _ = b.resolve(inst).expect("live ID").return_int_value();
-39 +     let _ = b.resolve(inst).expect("live ID").return_value();
+41 -     let _ = b.resolve(inst).expect("live ID").return_int_value();
+41 +     let _ = b.resolve(inst).expect("live ID").return_value();
    |

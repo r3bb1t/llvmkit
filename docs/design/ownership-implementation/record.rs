@@ -10,7 +10,9 @@ fn main() -> IrResult<()> {
     let mut module = module_new!("record")?;
     let mut key = module.layout_token();
     let ir = key.module();
-    let function = ir.add_typed_function::<i64, (), _>("increment", Linkage::External)?;
+    let function = key
+        .globals()
+        .add_typed_function::<i64, (), _>("increment", Linkage::External)?;
     let view = ir.resolve(function)?;
     let entry = view.append_basic_block(&mut key, "entry")?;
     let builder = view.builder(&mut key).position_at_end(entry)?;

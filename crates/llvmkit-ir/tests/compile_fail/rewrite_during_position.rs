@@ -6,7 +6,9 @@ fn main() -> llvmkit_ir::IrResult<()> {
     let mut module = Module::dynamic("rewrite");
     let mut key = module.layout_token();
     let ir = key.module();
-    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(f)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut key, "entry")?;

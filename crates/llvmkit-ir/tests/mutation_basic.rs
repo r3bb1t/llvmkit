@@ -53,7 +53,9 @@ fn use_test_sort() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -113,7 +115,9 @@ fn use_list_reads_newest_first() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -149,7 +153,9 @@ fn erase_no_invalidation() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("foo", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -197,7 +203,9 @@ fn erase_releases_local_name_for_reuse() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -230,7 +238,9 @@ fn detached_append_reinserts_and_uniques_against_destination() -> Result<(), IrE
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let from = m.add_function_dyn("from", fn_ty, Linkage::External)?;
+    let from = key
+        .globals()
+        .add_function_dyn("from", fn_ty, Linkage::External)?;
     let from_entry = m.resolve(from)?.append_basic_block(&mut key, "entry")?;
     let from_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(from_entry)?;
     let _moved_value =
@@ -244,7 +254,9 @@ fn detached_append_reinserts_and_uniques_against_destination() -> Result<(), IrE
     let from_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(from_block)?;
     from_b.ret(i32_ty.const_zero())?;
 
-    let to = m.add_function_dyn("to", fn_ty, Linkage::External)?;
+    let to = key
+        .globals()
+        .add_function_dyn("to", fn_ty, Linkage::External)?;
     let to_entry = m.resolve(to)?.append_basic_block(&mut key, "entry")?;
     let to_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(to_entry)?;
     let existing =
@@ -279,7 +291,9 @@ fn detached_set_name_updates_carried_name_without_old_parent_binding() -> Result
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
@@ -325,7 +339,9 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("foo", fn_ty, Linkage::External)?;
     let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -363,15 +379,17 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
 /// are distinct from ordinary instruction users.
 #[test]
 fn metadata_constant_operand_counts_as_structural_value_use() -> Result<(), IrError> {
-    let m = module_new!("md-use")?;
+    let mut owner = module_new!("md-use")?;
+    let mut layout = owner.layout_token();
+    let m = layout.module();
     let i64_ty = m.i64_type();
     let c = i64_ty.const_int(4_i64);
     assert_eq!(c.as_erased().num_uses(), 0);
 
     let md = m.metadata_constant(c)?;
     let tuple = m.metadata_tuple([md])?;
-    let idx = m.get_or_insert_named_metadata("uses");
-    m.named_metadata_add_operand(idx, tuple)?;
+    let idx = layout.get_or_insert_named_metadata("uses")?;
+    layout.named_metadata_add_operand(idx, tuple)?;
 
     assert_eq!(c.as_erased().num_uses(), 1);
     assert_eq!(c.as_erased().users().len(), 0);
@@ -389,7 +407,9 @@ fn self_anchored_instruction_moves_are_no_ops() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a =
@@ -428,7 +448,9 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
@@ -496,7 +518,9 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -562,7 +586,9 @@ fn split_at_refuses_an_instruction_of_another_block_without_mutating() -> Result
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
 
@@ -610,7 +636,9 @@ fn split_at_refuses_a_block_without_a_terminator_without_mutating() -> Result<()
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
@@ -656,7 +684,9 @@ fn split_before_refuses_a_block_without_a_terminator_without_mutating() -> Resul
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
@@ -705,7 +735,9 @@ fn detach_from_parent_leaves_the_instruction_in_no_block() -> Result<(), IrError
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
@@ -747,7 +779,9 @@ fn position_before_refuses_an_anchor_in_no_block_without_mutating() -> Result<()
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
@@ -811,7 +845,9 @@ fn a_move_or_insert_refuses_an_anchor_in_no_block_without_mutating() -> Result<(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
@@ -871,7 +907,9 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;

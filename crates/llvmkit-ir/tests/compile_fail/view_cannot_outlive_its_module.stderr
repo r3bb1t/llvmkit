@@ -8,5 +8,5 @@ error[E0597]: `m_owner` does not live long enough
 26 |         let mut m_layout = m_owner.layout_token();
    |                            ^^^^^^^ borrowed value does not live long enough
 ...
-38 |     };
+39 |     };
    |     - `m_owner` dropped here while still borrowed

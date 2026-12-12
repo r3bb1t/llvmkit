@@ -5,7 +5,7 @@
 //! `MetadataAsValue`) that lets a metadata node be passed as a `call`
 //! argument — the shape the named-register intrinsics
 //! `@llvm.read_register` / `@llvm.write_register` require — plus the
-//! `FunctionValue::add_attribute` setter for forward-declared functions.
+//! `FunctionEditor::add_attribute` setter for forward-declared functions.
 
 use llvmkit_ir::{
     AttrIndex, AttrKind, Attribute, Dyn, IrBuilder, IrError, Linkage, MetadataAttachmentKind,
@@ -59,13 +59,19 @@ fn call_with_metadata_argument() -> Result<(), IrError> {
     let md = m.metadata_as_value(node)?;
 
     // declare i64  @llvm.read_register.i64(metadata)
-    let read = m.get_or_insert_intrinsic_declaration_by_name("llvm.read_register.i64")?;
+    let read = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.read_register.i64")?;
     // declare void @llvm.write_register.i64(metadata, i64)
-    let write = m.get_or_insert_intrinsic_declaration_by_name("llvm.write_register.i64")?;
+    let write = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.write_register.i64")?;
 
     // define i64 @get_sp() { %rsp = call ...; call void ...; ret i64 %rsp }
     let host_ty = m.function_type(i64_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let host = m.add_function_dyn("get_sp", host_ty, Linkage::External)?;
+    let host = key
+        .globals()
+        .add_function_dyn("get_sp", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
@@ -115,7 +121,7 @@ fn call_with_metadata_argument() -> Result<(), IrError> {
 }
 
 /// A forward-declared function gains attributes after creation via
-/// `FunctionValue::add_attribute` / `set_string_attribute`, and they
+/// `FunctionEditor::add_attribute` / `set_string_attribute`, and they
 /// print on the definition. Mirrors `Function::addFnAttr` usage where a
 /// declaration is created first and decorated as its body is emitted.
 #[test]
@@ -127,20 +133,20 @@ fn post_construction_function_attributes() -> Result<(), IrError> {
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
 
     // Forward declaration via `add_function_dyn` (no builder).
-    let f = m.add_function_dyn("trampoline", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("trampoline", fn_ty, Linkage::External)?;
     // Body is defined later; decorate the existing value.
-    m.resolve(f)?.add_attribute(
-        m,
+    let mut edit = key.globals().edit_function(f)?;
+    edit.add_attribute(
         AttrIndex::Function,
         Attribute::enum_attr(AttrKind::NoRedZone).expect("flag attribute"),
-    );
-    m.resolve(f)?.add_attribute(
-        m,
+    )?;
+    edit.add_attribute(
         AttrIndex::Function,
         Attribute::enum_attr(AttrKind::Naked).expect("flag attribute"),
-    );
-    m.resolve(f)?
-        .set_string_attribute(m, AttrIndex::Function, "frame-pointer", "all");
+    )?;
+    edit.set_string_attribute(AttrIndex::Function, "frame-pointer", "all")?;
 
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
@@ -184,9 +190,13 @@ fn metadata_string_as_value_prints_inline() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let md_ty = m.metadata_type();
     let fn_ty = m.function_type(void_ty.as_type(), [md_ty.as_type()])?;
-    let g = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let host_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", host_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", host_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let s = m.metadata_string("rsp");
@@ -206,11 +216,16 @@ fn metadata_string_as_value_prints_inline() -> Result<(), IrError> {
 /// `AsmWriter.cpp::writeAsOperandInternal(Metadata*)` prints MDStrings inline.
 #[test]
 fn string_referenced_by_named_metadata_is_not_dangling() {
-    let m = module_new!("d").expect("fresh module");
+    let mut m = module_new!("d").expect("fresh module");
     let s = m.metadata_string("x");
     let tuple = m.metadata_tuple([s]).expect("native operand");
-    let idx = m.get_or_insert_named_metadata("my.named");
-    m.named_metadata_add_operand(idx, tuple).unwrap();
+    let idx = m
+        .layout_token()
+        .get_or_insert_named_metadata("my.named")
+        .unwrap();
+    m.layout_token()
+        .named_metadata_add_operand(idx, tuple)
+        .unwrap();
 
     let text = format!("{m}");
     assert_line(&text, r#"!0 = !{!"x"}"#);
@@ -221,7 +236,7 @@ fn string_referenced_by_named_metadata_is_not_dangling() {
 /// and `llvm/test/Verifier/absolute_symbol.ll` typed integer metadata operands.
 #[test]
 fn metadata_constant_tuple_prints_typed_constants() {
-    let m = module_new!("mdc").expect("fresh module");
+    let mut m = module_new!("mdc").expect("fresh module");
     let i64_ty = m.i64_type();
     let one = m
         .metadata_constant(i64_ty.const_int(1_i64))
@@ -230,8 +245,13 @@ fn metadata_constant_tuple_prints_typed_constants() {
         .metadata_constant(i64_ty.const_int(5_i64))
         .expect("native constant");
     let tuple = m.metadata_tuple([one, five]).expect("native operands");
-    let idx = m.get_or_insert_named_metadata("ranges");
-    m.named_metadata_add_operand(idx, tuple).unwrap();
+    let idx = m
+        .layout_token()
+        .get_or_insert_named_metadata("ranges")
+        .unwrap();
+    m.layout_token()
+        .named_metadata_add_operand(idx, tuple)
+        .unwrap();
 
     let text = format!("{m}");
     assert_line(&text, "!0 = !{i64 1, i64 5}");
@@ -248,7 +268,9 @@ fn range_metadata_on_load_verifies_and_prints() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -278,7 +300,9 @@ fn range_metadata_rejects_odd_operand_count() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -312,7 +336,8 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
     let m = key.module();
     let i8_ty = m.i8_type();
     let ptr_ty = m.ptr_type_in::<0>();
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_function::<i8, (Ptr,), _>("callee", Linkage::External)?
         .as_function();
     let lo = m.metadata_constant(i8_ty.const_int(0_i8))?;
@@ -320,7 +345,9 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
     let range = m.metadata_tuple([lo, hi])?;
 
     let call_host_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
-    let call_host = m.add_function_dyn("call_host", call_host_ty, Linkage::External)?;
+    let call_host = key
+        .globals()
+        .add_function_dyn("call_host", call_host_ty, Linkage::External)?;
     let call_entry = m
         .resolve(call_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -337,13 +364,16 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
     )?;
 
     let invoke_host_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
-    let invoke_host = m.add_function_dyn("invoke_host", invoke_host_ty, Linkage::External)?;
+    let invoke_host =
+        key.globals()
+            .add_function_dyn("invoke_host", invoke_host_ty, Linkage::External)?;
     // `Verifier::visitInvokeInst` requires the unwind destination to be an EH
     // pad, and `visitLandingPadInst` requires the function to carry a
     // `personality`. Neither is what this test is about; without them the
     // module is not IR `llvm-as` accepts.
-    m.resolve(invoke_host)?
-        .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
+    key.globals()
+        .edit_function(invoke_host)?
+        .set_personality_fn(m.ptr_type_in::<0>().const_null())?;
     let entry = m
         .resolve(invoke_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -391,7 +421,9 @@ fn range_metadata_rejects_non_load_call_invoke_user() -> Result<(), IrError> {
     let m = key.module();
     let i8_ty = m.i8_type();
     let fn_ty = m.function_type(i8_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let add = b.int_add::<i8, _, _, _>(i8_ty.const_int(1_u8), i8_ty.const_int(2_u8), "sum")?;

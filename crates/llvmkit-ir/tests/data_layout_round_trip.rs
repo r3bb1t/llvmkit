@@ -58,7 +58,8 @@ fn upstream_globals_address_space() {
 
     // When using a datalayout with the global address space set to 200, global
     // variables should default to 200
-    m.set_data_layout(parse("G200"));
+    key.set_data_layout(parse("G200"))
+        .expect("publish directive");
     let default_global2 = key
         .globals()
         .global_builder("", int32)
@@ -839,8 +840,10 @@ fn wasm32_round_trip() {
 /// has a non-default layout.
 #[test]
 fn module_emits_target_datalayout_directive() {
-    let m = module_new!("m").expect("fresh module");
-    m.set_data_layout(DataLayout::parse("e-m:e-p:64:64-i64:64-n8:16:32:64-S128").expect("parse"));
+    let mut m = module_new!("m").expect("fresh module");
+    m.layout_token()
+        .set_data_layout(DataLayout::parse("e-m:e-p:64:64-i64:64-n8:16:32:64-S128").expect("parse"))
+        .expect("publish directive");
     let text = format!("{m}");
     assert_line(
         &text,
@@ -852,11 +855,15 @@ fn module_emits_target_datalayout_directive() {
 /// `Module::getTargetTriple`. Asserts emission of the directive.
 #[test]
 fn module_emits_target_triple_directive() {
-    let m = module_new!("m").expect("fresh module");
-    m.set_target_triple("x86_64-pc-linux-gnu");
+    let mut m = module_new!("m").expect("fresh module");
+    m.layout_token()
+        .set_target_triple("x86_64-pc-linux-gnu")
+        .expect("publish directive");
     let text = format!("{m}");
     assert_line(&text, "target triple = \"x86_64-pc-linux-gnu\"");
-    m.clear_target_triple();
+    m.layout_token()
+        .clear_target_triple()
+        .expect("publish directive");
     assert!(m.target_triple().is_none());
     assert!(!format!("{m}").contains("target triple"));
 }
@@ -866,8 +873,10 @@ fn module_emits_target_triple_directive() {
 /// `lib/IR/AsmWriter.cpp::printModule`.
 #[test]
 fn module_emits_module_asm_directive() {
-    let m = module_new!("m").expect("fresh module");
-    m.set_module_asm("beep boop");
+    let mut m = module_new!("m").expect("fresh module");
+    m.layout_token()
+        .set_module_asm("beep boop")
+        .expect("publish directive");
     let text = format!("{m}");
     assert_line(&text, "module asm \"beep boop\"");
 }

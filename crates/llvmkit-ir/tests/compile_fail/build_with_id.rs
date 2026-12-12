@@ -18,7 +18,9 @@ fn main() -> Result<(), IrError> {
     let mut module = module_new!("m")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<Point, (i32,), _>("make", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<Point, (i32,), _>("make", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (x,) = m.resolve(f)?.params();

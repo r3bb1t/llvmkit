@@ -5,10 +5,12 @@
 use llvmkit_ir::{FunctionParam, FunctionParamList, Linkage, Module};
 
 fn main() {
-    let m = Module::dynamic("typed-params-require-facade");
+    let mut m = Module::dynamic("typed-params-require-facade");
     let raw = m
         .resolve(
-            m.add_typed_function::<i32, (f64,), _>("raw", Linkage::External)
+            m.layout_token()
+                .globals()
+                .add_typed_function::<i32, (f64,), _>("raw", Linkage::External)
                 .unwrap(),
         )
         .expect("live ID")

@@ -35,7 +35,7 @@ use:
                 .replaceable_terminator()
                 .unwrap();
             let target = function.basic_blocks().last().unwrap();
-            let mut plan = CfgEditPlan::new();
+            let mut plan = CfgEditPlan::new()?;
             let forward = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "forward");
             let forward_id = forward.id();
             plan.terminate_block(
@@ -96,7 +96,7 @@ result:
             let selector = IntValue::<IntDyn, _, _>::try_from(handle.param(0)?.as_erased())?;
             let repeat = IntValue::<bool, _, _>::try_from(handle.param(1)?.as_erased())?;
             let answer = editor.module().i32_type().const_int(42).as_erased().id();
-            let mut plan = CfgEditPlan::new();
+            let mut plan = CfgEditPlan::new()?;
             let dispatch = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "dispatch");
             let backedge = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "backedge");
             let dispatch_id = dispatch.id();
@@ -200,14 +200,14 @@ exported:
                     .unwrap()
                     .id()
             };
-            let mut rejected = CfgEditPlan::new();
+            let mut rejected = CfgEditPlan::new()?;
             rejected.remove_dead_block(block("exported"));
             assert!(matches!(
                 editor.apply_cfg_edit(rejected),
                 Err(IrError::CfgPlan(CfgPlanError::LiveBlockReference))
             ));
             assert!(!editor.is_dirty());
-            let mut plan = CfgEditPlan::new();
+            let mut plan = CfgEditPlan::new()?;
             let dead = block("dead");
             let term = function
                 .basic_blocks()
@@ -269,9 +269,9 @@ replacement:
                 .replaceable_terminator()
                 .unwrap();
 
-            let mut foreign_plan = CfgEditPlan::<DynBrand>::new();
+            let mut foreign_plan = CfgEditPlan::<DynBrand>::new()?;
             let foreign_reservation = foreign_plan.reserve_block(CfgBlockPlacement::End, "foreign");
-            let mut plan = CfgEditPlan::new();
+            let mut plan = CfgEditPlan::new()?;
             let foreign_id = foreign_reservation.id();
             let failure = plan
                 .terminate_block(
@@ -292,7 +292,7 @@ replacement:
                 Err(IrError::CfgPlan(CfgPlanError::ForeignPlannedBlock))
             ));
 
-            let mut plan = CfgEditPlan::new();
+            let mut plan = CfgEditPlan::new()?;
             plan.replace_terminator(
                 observed,
                 CfgTerminator::Branch(CfgEdgeTarget::Existing {
@@ -306,7 +306,7 @@ replacement:
             ));
             assert!(!editor.is_dirty());
 
-            let mut stale = CfgEditPlan::new();
+            let mut stale = CfgEditPlan::new()?;
             stale.replace_terminator(
                 observed,
                 CfgTerminator::Branch(CfgEdgeTarget::Existing {

@@ -36,7 +36,9 @@ fn build_ret_i32_named<'ctx, B: UniqueBrand + 'ctx>(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn(name, fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(1_u32))?;
@@ -53,7 +55,9 @@ fn build_dead_add_named<'ctx, B: UniqueBrand + 'ctx>(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn(name, fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::with_folder(key, NoFolder).position_at_end(entry)?;
     let _dead =
@@ -364,9 +368,11 @@ fn for_each_function_mutating_downgrades_and_visits_defs() -> Result<(), IrError
     let f1 = build_dead_add_named(&mut key, "f1")?;
     let f2 = build_dead_add_named(&mut key, "f2")?;
     // A declaration (no body) — must be skipped by `for_each_function`.
-    let i32_ty = m.i32_type();
-    let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let _decl = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
+    let ir = key.module();
+    let fn_ty = ir.function_type_no_parameters(ir.i32_type())?;
+    let _decl = key
+        .globals()
+        .add_function_dyn("ext", fn_ty, Linkage::External)?;
 
     assert_eq!(
         FunctionView::from(m.resolve(f1)?)

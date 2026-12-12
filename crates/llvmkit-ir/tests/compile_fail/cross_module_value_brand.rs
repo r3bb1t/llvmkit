@@ -26,7 +26,8 @@ fn main() {
     let mut right_module = Module::branded::<Right, _>("right").unwrap();
     let mut right_key = right_module.layout_token();
     let right = right_key.module();
-    let function = right
+    let function = right_key
+        .globals()
         .add_typed_function::<i64, (), _>("f", Linkage::External)
         .unwrap()
         .as_function();

@@ -92,7 +92,7 @@ enum Placement {
 }
 
 #[derive(Debug)]
-pub(super) struct InstructionParent(core::cell::Cell<Placement>);
+pub(super) struct InstructionParent(crate::publication_cell::PublicationCell<Placement>);
 
 impl InstructionParent {
     #[inline]
@@ -143,11 +143,6 @@ impl InstructionData {
         observed
     }
 
-    fn place(&self, placement: Placement) {
-        self.invalidate_match();
-        self.parent.0.set(placement);
-    }
-
     #[inline]
     pub(super) fn is_erased(&self) -> bool {
         matches!(self.parent.0.get(), Placement::Erased)
@@ -160,7 +155,7 @@ impl InstructionData {
     pub(super) fn new(parent: Option<ValueSlot>, kind: InstructionKindData) -> Self {
         Self {
             matched: MatchState::default(),
-            parent: InstructionParent(core::cell::Cell::new(
+            parent: InstructionParent(crate::publication_cell::PublicationCell::new(
                 parent.map_or(Placement::Detached, Placement::Attached),
             )),
             kind,
@@ -1182,6 +1177,26 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         }
     }
 
+    /// Re-admit a retained call-site handle before consulting the payload.
+    /// The caller has already checked any independent inputs. There is no
+    /// downstream callback or fallible work after publication starts.
+    pub(super) fn publish_call_property(
+        self,
+        layout: &mut LayoutToken<'ctx, B>,
+        write: impl FnOnce(&PendingSemanticEdit<'_>),
+    ) -> IrResult<()>
+    where
+        C: CanMutate,
+    {
+        layout.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
+        let edit = self.module.module().begin_semantic_edit()?;
+        self.data().invalidate_match();
+        write(&edit);
+        edit.complete();
+        Ok(())
+    }
+
     /// Owning module reference.
     #[inline]
     pub fn module(&self) -> ModuleView<'ctx, B> {
@@ -1507,7 +1522,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
                 AtomicRmwInst::from_raw(id, module, ty),
             )),
             InstructionKindData::LandingPad(_) => Some(InstructionKind::LandingPad(
-                LandingPadInst::from_raw(id, module, ty),
+                LandingPadInst::from_raw(id, module, ty, TermClosed(())),
             )),
             InstructionKindData::CleanupPad(_) => Some(InstructionKind::CleanupPad(
                 CleanupPadInst::from_raw(id, module, ty),
@@ -1562,11 +1577,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
             InstructionKindData::Unreachable(_) => Some(TerminatorKind::Unreachable(
                 UnreachableInst::from_raw(id, module, ty),
             )),
-            InstructionKindData::Switch(_) => {
-                Some(TerminatorKind::Switch(SwitchInst::from_raw(id, module, ty)))
-            }
+            InstructionKindData::Switch(_) => Some(TerminatorKind::Switch(SwitchInst::from_raw(
+                id,
+                module,
+                ty,
+                TermClosed(()),
+            ))),
             InstructionKindData::IndirectBr(_) => Some(TerminatorKind::IndirectBr(
-                IndirectBrInst::from_raw(id, module, ty),
+                IndirectBrInst::from_raw(id, module, ty, TermClosed(())),
             )),
             InstructionKindData::Invoke(_) => {
                 Some(TerminatorKind::Invoke(InvokeInst::from_raw(id, module, ty)))
@@ -1584,7 +1602,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
                 CleanupReturnInst::from_raw(id, module, ty),
             )),
             InstructionKindData::CatchSwitch(_) => Some(TerminatorKind::CatchSwitch(
-                CatchSwitchInst::from_raw(id, module, ty),
+                CatchSwitchInst::from_raw(id, module, ty, TermClosed(())),
             )),
             _ => None,
         }
@@ -1754,7 +1772,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 ValueUse::Instruction(user_id) => {
                     let user_data = module.context().value_data(user_id);
                     if let ValueKindData::Instruction(idata) = &user_data.kind {
-                        rewrite_operand_cells(idata, self_id, new_id);
+                        rewrite_operand_cells(edit, idata, self_id, new_id);
                     }
                 }
                 ValueUse::DebugRecord { inst, record } => {
@@ -1839,7 +1857,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         deregister_operand_uses(self_id, &self.data().kind, edit);
         bb.remove_instruction(edit, self_id);
         // The instruction is in no block now, and `getParent` answers that.
-        self.data().place(Placement::Erased);
+        edit.place_instruction(self_id, Placement::Erased);
     }
 
     /// Remove this instruction from its parent block but leave its
@@ -1874,7 +1892,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         // `Instruction::removeFromParent` ends with `Parent = nullptr`, so a
         // detached instruction names no block rather than the one that no
         // longer lists it.
-        self.data().place(Placement::Detached);
+        edit.place_instruction(self_id, Placement::Detached);
         edit.complete();
         Ok(Instruction {
             id: self.id,
@@ -2148,7 +2166,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         let module = key.module().core_ref();
         let edit = module.begin_semantic_edit()?;
         deregister_operand_uses(self.id, &self.data().kind, &edit);
-        self.data().place(Placement::Erased);
+        edit.place_instruction(self.id, Placement::Erased);
         edit.complete();
         Ok(())
     }
@@ -2161,8 +2179,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
 /// For each operand `Cell<ValueSlot>` in `kind` whose current value is
 /// `from`, replace it with `to`. The match arms are exhaustive so
 /// future opcodes will fail to compile until they are added here.
-pub(super) fn rewrite_operand_cells(instruction: &InstructionData, from: ValueSlot, to: ValueSlot) {
-    rewrite_matching_operand_cells(instruction, from, to, OperandSelection::All);
+pub(super) fn rewrite_operand_cells(
+    edit: &PendingSemanticEdit<'_>,
+    instruction: &InstructionData,
+    from: ValueSlot,
+    to: ValueSlot,
+) {
+    rewrite_matching_operand_cells(edit, instruction, from, to, OperandSelection::All);
 }
 
 /// Selection of value operands in llvmkit's `User` operand order.
@@ -2172,6 +2195,7 @@ pub(super) enum OperandSelection {
 }
 
 pub(super) fn rewrite_matching_operand_cells(
+    edit: &PendingSemanticEdit<'_>,
     instruction: &InstructionData,
     from: ValueSlot,
     to: ValueSlot,
@@ -2192,6 +2216,11 @@ pub(super) fn rewrite_matching_operand_cells(
     let swap = |c: &core::cell::Cell<ValueSlot>| {
         if selected() && c.get() == from {
             c.set(to);
+        }
+    };
+    let swap_published = |c: &crate::publication_cell::PublicationCell<ValueSlot>| {
+        if selected() && c.get() == from {
+            c.set(edit, to);
         }
     };
     let swap_opt = |c: &core::cell::Cell<Option<ValueSlot>>| {
@@ -2260,13 +2289,13 @@ pub(super) fn rewrite_matching_operand_cells(
         }
         InstructionKindData::Phi(p) => {
             for entry in p.incoming.borrow().iter() {
-                swap(&entry.0);
+                swap_published(&entry.0);
             }
         }
         InstructionKindData::Ret(r) => swap_opt(&r.value),
         InstructionKindData::Br(b) => match &*b.kind.borrow() {
             BranchKind::Unconditional(_) => {}
-            BranchKind::Conditional { cond, .. } => swap(cond),
+            BranchKind::Conditional { cond, .. } => swap_published(cond),
         },
         InstructionKindData::Fneg(u) => swap(&u.src),
         InstructionKindData::Freeze(u) => swap(&u.src),
@@ -2300,12 +2329,12 @@ pub(super) fn rewrite_matching_operand_cells(
             swap(&r.value);
         }
         InstructionKindData::Switch(s) => {
-            swap(&s.cond);
+            swap_published(&s.cond);
             for (c, _) in s.cases.borrow().iter() {
-                swap(c);
+                swap_published(c);
             }
         }
-        InstructionKindData::IndirectBr(i) => swap(&i.addr),
+        InstructionKindData::IndirectBr(i) => swap_published(&i.addr),
         InstructionKindData::Invoke(c) => {
             swap(&c.callee);
             for arg in c.args.iter() {
@@ -2330,7 +2359,7 @@ pub(super) fn rewrite_matching_operand_cells(
         }
         InstructionKindData::LandingPad(l) => {
             for (_, c) in l.clauses.borrow().iter() {
-                swap(c);
+                swap_published(c);
             }
         }
         InstructionKindData::Resume(r) => swap(&r.value),
@@ -2348,7 +2377,11 @@ pub(super) fn rewrite_matching_operand_cells(
         }
         InstructionKindData::CatchReturn(r) => swap(&r.catch_pad),
         InstructionKindData::CleanupReturn(r) => swap(&r.cleanup_pad),
-        InstructionKindData::CatchSwitch(s) => swap_opt(&s.parent_pad),
+        InstructionKindData::CatchSwitch(s) => {
+            if s.parent_pad.get().is_some() && selected() && s.parent_pad.get() == Some(from) {
+                s.parent_pad.set(edit, Some(to));
+            }
+        }
         InstructionKindData::Unreachable(_) => {}
     }
 }
@@ -2551,9 +2584,17 @@ fn prepare_reinsertion<'ctx, B: ModuleBrand + 'ctx>(
 impl PendingSemanticEdit<'_> {
     /// An admitted move also invalidates placement-dependent matches.
     pub(super) fn attach_instruction(&self, inst_id: ValueSlot, new_parent: ValueSlot) {
+        self.place_instruction(inst_id, Placement::Attached(new_parent));
+    }
+
+    fn place_instruction(&self, inst_id: ValueSlot, placement: Placement) {
         let data = self.core().context().value_data(inst_id);
         if let ValueKindData::Instruction(inst) = &data.kind {
-            inst.place(Placement::Attached(new_parent));
+            inst.invalidate_match();
+            inst.parent.0.set(self, placement);
+            if matches!(inst.kind, InstructionKindData::Phi(_)) {
+                self.index_phi_placement(inst_id);
+            }
         }
     }
 
@@ -2868,7 +2909,7 @@ impl<B: ModuleBrand, C: Capability> CapabilityOf for PhiKind<'_, B, C> {
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PhiKind<'ctx, B, C> {
     /// Number of incoming `(value, block)` edges, independent of variant.
-    pub fn incoming_count(&self) -> u32 {
+    pub fn incoming_count(&self) -> usize {
         match self {
             Self::Int(p) => p.incoming_count(),
             Self::Fp(p) => p.incoming_count(),
@@ -2881,7 +2922,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PhiKind<'ctx, B, C> {
     /// variant. The value comes back type-erased (`Value`), which is all a
     /// value-only consumer needs; the per-variant handles keep the narrowed
     /// accessors.
-    pub fn incoming(&self, index: u32) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
+    pub fn incoming(&self, index: usize) -> IrResult<(Value<'ctx, B, C>, BlockId<Dyn, B>)> {
         match self {
             Self::Int(p) => p.incoming(index),
             Self::Fp(p) => p.incoming(index),
@@ -2922,17 +2963,17 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PhiKind<'ctx, B, C> {
     /// empty-phi contract.
     pub fn remove_incoming(
         &self,
-        module_token: &'ctx Module<B, Unverified>,
-        index: u32,
+        layout: &mut LayoutToken<'ctx, B>,
+        index: usize,
     ) -> IrResult<Value<'ctx, B, C>>
     where
         C: CanMutate,
     {
         match self {
-            Self::Int(p) => p.remove_incoming(module_token, index),
-            Self::Fp(p) => p.remove_incoming(module_token, index),
-            Self::Ptr(p) => p.remove_incoming(module_token, index),
-            Self::Other(p) => p.remove_incoming(module_token, index),
+            Self::Int(p) => p.remove_incoming(layout, index),
+            Self::Fp(p) => p.remove_incoming(layout, index),
+            Self::Ptr(p) => p.remove_incoming(layout, index),
+            Self::Other(p) => p.remove_incoming(layout, index),
         }
     }
 
@@ -3181,6 +3222,9 @@ pub(super) fn register_instruction_uses(
     id: ValueSlot,
     kind: &InstructionKindData,
 ) {
+    if matches!(kind, InstructionKindData::Phi(_)) {
+        edit.index_phi_placement(id);
+    }
     for operand in kind
         .operand_ids()
         .into_iter()
@@ -3199,12 +3243,13 @@ pub(super) fn register_instruction_uses(
 /// instead, and [`Value::set_name`] refuses (`docs/divergences.md`, the
 /// `setNameImpl` assertions entry).
 pub(crate) fn create_detached_instruction<'ctx, B: ModuleBrand + 'ctx>(
-    module: ModuleRef<'ctx, B>,
+    layout: &mut LayoutToken<'ctx, B>,
     ty: TypeSlot,
     kind: InstructionKindData,
     name: &str,
     debug_source: Option<ValueSlot>,
 ) -> IrResult<Instruction<'ctx, state::Detached, B>> {
+    let module = layout.module().capability_ref();
     let named = !name.is_empty() && !Type::<B>::new(ty, module).is_void();
     if named {
         crate::value_symbol_table::ValueSymbolTable::validate_name(name)?;

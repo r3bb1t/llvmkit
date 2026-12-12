@@ -115,7 +115,9 @@ fn a_whole_function_finding_names_the_function() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty.as_type()])?;
-    let intrinsic = m.get_or_insert_intrinsic_declaration(&descriptor)?;
+    let intrinsic = key
+        .globals()
+        .get_or_insert_intrinsic_declaration(&descriptor)?;
     key.globals()
         .add_global_constant("slot", m.resolve(intrinsic)?.as_global_constant_ptr())?;
 
@@ -147,7 +149,9 @@ fn a_body_finding_names_the_function_and_its_block() -> Result<(), IrError> {
     let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m.function_type_no_parameters(void)?;
-    let f = m.add_function_dyn("empty", fn_ty, Linkage::External)?;
+    let f = m_layout
+        .globals()
+        .add_function_dyn("empty", fn_ty, Linkage::External)?;
     let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
 
     let error = m
@@ -170,11 +174,13 @@ fn a_body_finding_names_the_function_and_its_block() -> Result<(), IrError> {
 /// `llvm/test/Verifier/module-flags-1.ll`'s `!0 = !{i32 1}`.
 #[test]
 fn a_module_flag_finding_has_no_named_subject() -> Result<(), IrError> {
-    let m = module_new!("subject")?;
+    let mut m = module_new!("subject")?;
     let one = m.metadata_constant(m.i32_type().const_int(1i32))?;
     let tuple = m.metadata_tuple([one])?;
-    let flags = m.get_or_insert_named_metadata(NamedMetadataName::ModuleFlags);
-    m.named_metadata_add_operand(flags, tuple)?;
+    let flags = m
+        .layout_token()
+        .get_or_insert_named_metadata(NamedMetadataName::ModuleFlags)?;
+    m.layout_token().named_metadata_add_operand(flags, tuple)?;
 
     let error = m
         .verify_borrowed()
@@ -277,7 +283,9 @@ fn no_verifier_failure_stores_a_sigil() -> Result<(), IrError> {
         let fn_ty = m
             .function_type_no_parameters(m.void_type())
             .expect("valid function type");
-        let f = m.add_function_dyn("empty", fn_ty, Linkage::External)?;
+        let f = m_layout
+            .globals()
+            .add_function_dyn("empty", fn_ty, Linkage::External)?;
         let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
         m.verify_borrowed().expect_err("invalid")
     };
@@ -286,7 +294,9 @@ fn no_verifier_failure_stores_a_sigil() -> Result<(), IrError> {
         let mut key = module.layout_token();
         let m = key.module();
         let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [m.i32_type().as_type()])?;
-        let intrinsic = m.get_or_insert_intrinsic_declaration(&descriptor)?;
+        let intrinsic = key
+            .globals()
+            .get_or_insert_intrinsic_declaration(&descriptor)?;
         key.globals()
             .add_global_constant("slot", m.resolve(intrinsic)?.as_global_constant_ptr())?;
         m.verify_borrowed().expect_err("invalid")

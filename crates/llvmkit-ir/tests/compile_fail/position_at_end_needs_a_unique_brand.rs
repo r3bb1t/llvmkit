@@ -15,7 +15,7 @@ fn main() -> Result<(), IrError> {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,

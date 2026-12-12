@@ -14,8 +14,8 @@
 //!   record per slot), so an `Argument<'ctx, B>` can be `Copy` and
 //!   round-trip through the user/use machinery exactly like any other
 //!   value.
-//! - Basic blocks live in a `RefCell<Vec<ValueSlot>>` so the IrBuilder
-//!   can append while holding a `&'ctx ModuleCore` borrow.
+//! - Basic blocks live in a keyed list. Changes to the list and the
+//!   function's properties require a pending edit from the owner.
 //!
 //! ## Return-type safety
 //!
@@ -61,11 +61,12 @@ use super::metadata::MetadataAttachmentSet;
 use super::metadata::{MetadataAttachmentKind, MetadataId, StoredBrand};
 use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified};
 use super::pass_context::{FunctionView, Globals};
+use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
-    GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed, UseList, Value, ValueData,
-    ValueKindData, ValueSlot, ValueSlotAccess, sealed,
+    FunctionOperand, GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed, UseList,
+    Value, ValueData, ValueKindData, ValueSlot, ValueSlotAccess, sealed,
 };
 use super::value_id::ViewIn;
 use super::value_id::{FunctionId, TypedFunctionId};
@@ -86,40 +87,40 @@ use crate::support::floating_point_mode::DenormalMode;
 #[derive(Debug)]
 pub(super) struct FunctionData {
     pub(super) signature: TypeSlot,
-    linkage: RefCell<Linkage>,
-    visibility: RefCell<Visibility>,
-    pub(super) dll_storage_class: RefCell<DllStorageClass>,
+    linkage: PublicationStorage<Linkage>,
+    visibility: PublicationStorage<Visibility>,
+    dll_storage_class: PublicationStorage<DllStorageClass>,
     /// `GlobalValue::IsDSOLocal`. See [`FunctionValue::is_dso_local`].
-    dso_local: Cell<bool>,
-    pub(super) calling_conv: RefCell<CallingConv>,
-    pub(super) unnamed_addr: RefCell<UnnamedAddr>,
-    pub(super) address_space: RefCell<AddressSpace>,
-    pub(super) section: RefCell<Option<String>>,
-    pub(super) partition: RefCell<Option<String>>,
-    pub(super) align: RefCell<MaybeAlign>,
-    pub(super) gc: RefCell<Option<String>>,
-    pub(super) prefix_data: Cell<Option<ValueSlot>>,
-    pub(super) prologue_data: Cell<Option<ValueSlot>>,
-    pub(super) personality_fn: Cell<Option<ValueSlot>>,
-    pub(super) comdat: RefCell<Option<String>>,
+    dso_local: PublicationCell<bool>,
+    calling_conv: PublicationStorage<CallingConv>,
+    unnamed_addr: PublicationStorage<UnnamedAddr>,
+    address_space: PublicationStorage<AddressSpace>,
+    section: PublicationStorage<Option<String>>,
+    partition: PublicationStorage<Option<String>>,
+    align: PublicationStorage<MaybeAlign>,
+    gc: PublicationStorage<Option<String>>,
+    prefix_data: PublicationCell<Option<ValueSlot>>,
+    prologue_data: PublicationCell<Option<ValueSlot>>,
+    personality_fn: PublicationCell<Option<ValueSlot>>,
+    comdat: PublicationStorage<Option<String>>,
     /// One value-id per parameter, in declaration order. Set once at
     /// function-creation time after every argument value-id is known;
     /// LLVM does not allow adding parameters in place afterwards, so
     /// this stays effectively immutable past the constructor.
-    pub(super) args: RefCell<Box<[ValueSlot]>>,
+    pub(super) args: PublicationStorage<Box<[ValueSlot]>>,
     /// The block value ids in layout order. A [`KeyedList`], as upstream's
     /// block list is an intrusive list: inserting next to a block, erasing
     /// one and `splice`-ing one to the end are constant time.
     ///
     /// [`KeyedList`]: crate::keyed_list::KeyedList
-    pub(super) basic_blocks: RefCell<crate::keyed_list::KeyedList<ValueSlot>>,
-    pub(super) attributes: RefCell<AttributeStorage>,
-    pub(super) function_attr_groups: RefCell<Vec<u32>>,
-    pub(super) metadata: RefCell<MetadataAttachmentSet<StoredBrand>>,
+    pub(super) basic_blocks: PublicationStorage<crate::keyed_list::KeyedList<ValueSlot>>,
+    attributes: PublicationStorage<AttributeStorage>,
+    function_attr_groups: PublicationStorage<Vec<u32>>,
+    metadata: PublicationStorage<MetadataAttachmentSet<StoredBrand>>,
     /// The intrinsic this function's name and signature declare, if any —
     /// upstream's `IntID`, recomputed on a rename as
     /// `Function::updateAfterNameChange` does.
-    pub(super) intrinsic: RefCell<Option<IntrinsicFunctionData>>,
+    pub(super) intrinsic: PublicationStorage<Option<IntrinsicFunctionData>>,
     pub(super) symbol_table: ValueSymbolTable,
 }
 
@@ -131,34 +132,10 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         id: FunctionId<R, B>,
         linkage: Linkage,
     ) -> IrResult<()> {
-        let function = self.resolve(id)?;
-        let reset_visibility = linkage.is_local();
-        let visibility = if reset_visibility {
-            Visibility::Default
-        } else {
-            function.visibility()
-        };
-        let reset_storage =
-            reset_visibility && function.dll_storage_class() != DllStorageClass::Default;
-        let set_dso_local = is_implicit_dso_local(linkage, visibility) && !function.is_dso_local();
-        if linkage == function.linkage()
-            && visibility == function.visibility()
-            && !reset_storage
-            && !set_dso_local
-        {
-            return self.core_ref().require_coherent();
-        }
-        let edit = self.core_ref().begin_semantic_edit()?;
-        if reset_visibility {
-            *function.data().visibility.borrow_mut() = Visibility::Default;
-            *function.data().dll_storage_class.borrow_mut() = DllStorageClass::Default;
-        }
-        *function.data().linkage.borrow_mut() = linkage;
-        if set_dso_local {
-            function.data().dso_local.set(true);
-        }
-        edit.complete();
-        Ok(())
+        self.layout_token()
+            .globals()
+            .edit_function(id)?
+            .set_linkage(linkage)
     }
 
     /// Change the visibility of a function in this module and set the
@@ -168,19 +145,10 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         id: FunctionId<R, B>,
         visibility: Visibility,
     ) -> IrResult<()> {
-        let function = self.resolve(id)?;
-        let set_dso_local =
-            is_implicit_dso_local(function.linkage(), visibility) && !function.is_dso_local();
-        if visibility == function.visibility() && !set_dso_local {
-            return self.core_ref().require_coherent();
-        }
-        let edit = self.core_ref().begin_semantic_edit()?;
-        *function.data().visibility.borrow_mut() = visibility;
-        if set_dso_local {
-            function.data().dso_local.set(true);
-        }
-        edit.complete();
-        Ok(())
+        self.layout_token()
+            .globals()
+            .edit_function(id)?
+            .set_visibility(visibility)
     }
 
     /// Set the DSO-local bit of an admitted function through its owner.
@@ -190,18 +158,300 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         id: FunctionId<R, B>,
         dso_local: bool,
     ) -> IrResult<()> {
-        let function = self.resolve(id)?;
-        if function.is_dso_local() == dso_local {
-            return self.core_ref().require_coherent();
-        }
-        let edit = self.core_ref().begin_semantic_edit()?;
-        function.data().dso_local.set(dso_local);
+        self.layout_token()
+            .globals()
+            .edit_function(id)?
+            .set_dso_local(dso_local)
+    }
+}
+
+/// Exclusive access to the properties of one live function.
+///
+/// Obtain this loan through [`Globals::edit_function`] during construction
+/// or a module rewrite. Each setter checks its inputs before publishing.
+/// A refusal keeps earlier successful edits and leaves the loan usable.
+#[derive(Branded)]
+#[branded(Debug)]
+pub struct FunctionEditor<'edit, 'ctx, B: ModuleBrand> {
+    globals: Globals<'edit, 'ctx, B>,
+    target: FunctionValue<'ctx, Dyn, B>,
+    revision: Cell<u64>,
+}
+
+impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
+    /// Resolve a live function in this module and lend its property editor.
+    pub fn edit_function<R: ReturnMarker>(
+        self,
+        id: FunctionId<R, B>,
+    ) -> IrResult<FunctionEditor<'edit, 'ctx, B>> {
+        let target = id.resolve_checked(self.module())?.as_dyn();
+        self.module().module().require_coherent()?;
+        Ok(FunctionEditor {
+            globals: self,
+            target,
+            revision: Cell::new(0),
+        })
+    }
+}
+
+impl<'ctx, B: ModuleBrand> FunctionEditor<'_, 'ctx, B> {
+    fn publish(&mut self, write: impl FnOnce(&PendingSemanticEdit<'_>)) -> IrResult<()> {
+        let core = self.globals.module().module();
+        let edit = core.begin_publication(Some(&self.revision))?;
+        write(&edit);
         edit.complete();
         Ok(())
+    }
+
+    fn set<T: PartialEq>(&mut self, cell: &PublicationStorage<T>, value: T) -> IrResult<()> {
+        if *cell.borrow() == value {
+            return self.globals.module().module().require_coherent();
+        }
+        self.publish(|edit| *cell.write(edit) = value)
+    }
+
+    /// Set linkage and apply the visibility, storage and DSO-local rules of
+    /// `GlobalValue::setLinkage`.
+    pub fn set_linkage(&mut self, linkage: Linkage) -> IrResult<()> {
+        let function = self.target;
+        let visibility = if linkage.is_local() {
+            Visibility::Default
+        } else {
+            function.visibility()
+        };
+        let storage = if linkage.is_local() {
+            DllStorageClass::Default
+        } else {
+            function.dll_storage_class()
+        };
+        let local = function.is_dso_local() || is_implicit_dso_local(linkage, visibility);
+        if linkage == function.linkage()
+            && visibility == function.visibility()
+            && storage == function.dll_storage_class()
+            && local == function.is_dso_local()
+        {
+            return self.globals.module().module().require_coherent();
+        }
+        self.publish(|edit| {
+            *function.data().linkage.write(edit) = linkage;
+            *function.data().visibility.write(edit) = visibility;
+            *function.data().dll_storage_class.write(edit) = storage;
+            function.data().dso_local.set(edit, local);
+        })
+    }
+
+    /// Set visibility and any DSO-local bit it implies.
+    pub fn set_visibility(&mut self, visibility: Visibility) -> IrResult<()> {
+        let function = self.target;
+        let local =
+            function.is_dso_local() || is_implicit_dso_local(function.linkage(), visibility);
+        if visibility == function.visibility() && local == function.is_dso_local() {
+            return self.globals.module().module().require_coherent();
+        }
+        self.publish(|edit| {
+            *function.data().visibility.write(edit) = visibility;
+            function.data().dso_local.set(edit, local);
+        })
+    }
+
+    /// Set the DSO-local bit explicitly.
+    pub fn set_dso_local(&mut self, local: bool) -> IrResult<()> {
+        let function = self.target;
+        if local == function.is_dso_local() {
+            return self.globals.module().module().require_coherent();
+        }
+        self.publish(|edit| function.data().dso_local.set(edit, local))
+    }
+
+    pub fn set_dll_storage_class(&mut self, class: DllStorageClass) -> IrResult<()> {
+        self.set(&self.target.data().dll_storage_class, class)
+    }
+
+    pub fn set_calling_conv(&mut self, cc: CallingConv) -> IrResult<()> {
+        self.set(&self.target.data().calling_conv, cc)
+    }
+
+    pub fn set_unnamed_addr(&mut self, value: UnnamedAddr) -> IrResult<()> {
+        self.set(&self.target.data().unnamed_addr, value)
+    }
+
+    pub fn set_section<S: Into<String>>(&mut self, section: S) -> IrResult<()> {
+        self.set(&self.target.data().section, Some(section.into()))
+    }
+
+    pub fn clear_section(&mut self) -> IrResult<()> {
+        self.set(&self.target.data().section, None)
+    }
+
+    pub fn set_partition<P: Into<String>>(&mut self, partition: P) -> IrResult<()> {
+        self.set(&self.target.data().partition, Some(partition.into()))
+    }
+
+    pub fn clear_partition(&mut self) -> IrResult<()> {
+        self.set(&self.target.data().partition, None)
+    }
+
+    pub fn set_align(&mut self, align: MaybeAlign) -> IrResult<()> {
+        self.set(&self.target.data().align, align)
+    }
+
+    pub fn set_gc<G: Into<String>>(&mut self, gc: G) -> IrResult<()> {
+        self.set(&self.target.data().gc, Some(gc.into()))
+    }
+
+    pub fn clear_gc(&mut self) -> IrResult<()> {
+        self.set(&self.target.data().gc, None)
+    }
+
+    /// Attach a comdat already declared in the same module.
+    pub fn set_comdat<C: Capability>(&mut self, comdat: ComdatRef<'ctx, B, C>) -> IrResult<()> {
+        let name = comdat.name_in(self.globals.module().id())?;
+        self.set(&self.target.data().comdat, Some(name.to_owned()))
+    }
+
+    pub fn clear_comdat(&mut self) -> IrResult<()> {
+        self.set(&self.target.data().comdat, None)
+    }
+
+    /// Set or replace one metadata attachment. Both the target and the
+    /// metadata must belong to this editor's module.
+    pub fn set_metadata(
+        &mut self,
+        kind: MetadataAttachmentKind,
+        id: MetadataId<B>,
+    ) -> IrResult<()> {
+        let module = self.globals.module();
+        let id = MetadataId::from_raw(module.id(), module.module().metadata_slot_of(id)?);
+        let metadata = &self.target.data().metadata;
+        if metadata.borrow().get(&kind) == Some(id) {
+            return module.module().require_coherent();
+        }
+        self.publish(|edit| metadata.write(edit).insert(kind, id))
+    }
+
+    /// Add or replace one attribute, mirroring `Function::addAttributeAtIndex`.
+    pub fn add_attribute(&mut self, index: AttrIndex, attr: Attribute<'ctx, B>) -> IrResult<()> {
+        attr.require_owner(self.globals.module().id())?;
+        let stored = AttributeStored::from_attribute(attr);
+        let attributes = &self.target.data().attributes;
+        if attributes
+            .borrow()
+            .get(index)
+            .is_some_and(|set| set.contains(&stored))
+        {
+            return self.globals.module().module().require_coherent();
+        }
+        self.publish(|edit| attributes.write(edit).add_stored(index, stored))
+    }
+
+    pub fn add_function_attr_group(&mut self, group: u32) -> IrResult<()> {
+        let groups = &self.target.data().function_attr_groups;
+        self.publish(|edit| groups.write(edit).push(group))
+    }
+
+    pub fn set_attributes(&mut self, attributes: AttributeStorage) -> IrResult<()> {
+        attributes.require_owner(self.globals.module().id())?;
+        self.set(&self.target.data().attributes, attributes)
+    }
+
+    pub fn set_string_attribute<Key: Into<String>, Text: Into<String>>(
+        &mut self,
+        index: AttrIndex,
+        key: Key,
+        value: Text,
+    ) -> IrResult<()> {
+        self.add_attribute(index, Attribute::string(key, value))
+    }
+
+    fn set_operand(&mut self, field: FunctionOperand, new: Option<ValueSlot>) -> IrResult<()> {
+        let function = self.target;
+        if function.data().operand(field).get() == new {
+            return self.globals.module().module().require_coherent();
+        }
+        self.publish(|edit| function.set_operand_in(edit, field, new))
+    }
+
+    pub fn set_prefix_data<Data: IsConstant<'ctx, B>>(&mut self, data: Data) -> IrResult<()> {
+        let id = data.as_constant().slot_in(self.globals.module().id())?;
+        self.set_operand(FunctionOperand::PrefixData, Some(id))
+    }
+
+    pub fn clear_prefix_data(&mut self) -> IrResult<()> {
+        self.set_operand(FunctionOperand::PrefixData, None)
+    }
+
+    pub fn set_prologue_data<Data: IsConstant<'ctx, B>>(&mut self, data: Data) -> IrResult<()> {
+        let id = data.as_constant().slot_in(self.globals.module().id())?;
+        self.set_operand(FunctionOperand::PrologueData, Some(id))
+    }
+
+    pub fn clear_prologue_data(&mut self) -> IrResult<()> {
+        self.set_operand(FunctionOperand::PrologueData, None)
+    }
+
+    pub fn set_personality_fn<Data: IsConstant<'ctx, B>>(&mut self, data: Data) -> IrResult<()> {
+        let id = data.as_constant().slot_in(self.globals.module().id())?;
+        self.set_operand(FunctionOperand::PersonalityFn, Some(id))
+    }
+
+    pub fn clear_personality_fn(&mut self) -> IrResult<()> {
+        self.set_operand(FunctionOperand::PersonalityFn, None)
     }
 }
 
 impl FunctionData {
+    pub(super) fn attributes(&self) -> core::cell::Ref<'_, AttributeStorage> {
+        self.attributes.borrow()
+    }
+
+    pub(super) fn function_attr_groups(&self) -> core::cell::Ref<'_, Vec<u32>> {
+        self.function_attr_groups.borrow()
+    }
+
+    pub(super) fn align(&self) -> MaybeAlign {
+        *self.align.borrow()
+    }
+
+    pub(super) fn address_space(&self) -> AddressSpace {
+        *self.address_space.borrow()
+    }
+
+    pub(super) fn unnamed_addr(&self) -> UnnamedAddr {
+        *self.unnamed_addr.borrow()
+    }
+
+    pub(super) fn resolve_groups(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        align: MaybeAlign,
+        attributes: AttributeStorage,
+    ) {
+        *self.align.write(edit) = align;
+        *self.attributes.write(edit) = attributes;
+        self.function_attr_groups.write(edit).clear();
+    }
+
+    fn operand(&self, field: FunctionOperand) -> &PublicationCell<Option<ValueSlot>> {
+        match field {
+            FunctionOperand::PersonalityFn => &self.personality_fn,
+            FunctionOperand::PrefixData => &self.prefix_data,
+            FunctionOperand::PrologueData => &self.prologue_data,
+        }
+    }
+
+    /// RAUW already owns the publication guard and transfers the reverse edge.
+    pub(super) fn rewrite_operand(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        field: FunctionOperand,
+        redirect: impl FnOnce(ValueSlot) -> Option<ValueSlot>,
+    ) {
+        let cell = self.operand(field);
+        if let Some(new) = cell.get().and_then(redirect) {
+            cell.set(edit, Some(new));
+        }
+    }
+
     pub(super) fn linkage(&self) -> Linkage {
         *self.linkage.borrow()
     }
@@ -216,32 +466,35 @@ impl FunctionData {
         address_space: AddressSpace,
         calling_conv: CallingConv,
         intrinsic: Option<IntrinsicFunctionData>,
+        attributes: AttributeStorage,
     ) -> Self {
         Self {
             signature,
-            linkage: RefCell::new(linkage),
-            visibility: RefCell::new(Visibility::Default),
-            dll_storage_class: RefCell::new(DllStorageClass::Default),
+            linkage: PublicationStorage::new(linkage),
+            visibility: PublicationStorage::new(Visibility::Default),
+            dll_storage_class: PublicationStorage::new(DllStorageClass::Default),
             // The `GlobalValue` constructor's `IsDSOLocal(false)`, then its
             // `setLinkage(Linkage)`, which sets the bit for a local linkage.
-            dso_local: Cell::new(is_implicit_dso_local(linkage, Visibility::Default)),
-            calling_conv: RefCell::new(calling_conv),
-            unnamed_addr: RefCell::new(UnnamedAddr::None),
-            address_space: RefCell::new(address_space),
-            section: RefCell::new(None),
-            partition: RefCell::new(None),
-            align: RefCell::new(MaybeAlign::NONE),
-            gc: RefCell::new(None),
-            prefix_data: Cell::new(None),
-            prologue_data: Cell::new(None),
-            personality_fn: Cell::new(None),
-            comdat: RefCell::new(None),
-            args: RefCell::new(Box::new([])),
-            basic_blocks: RefCell::new(crate::keyed_list::KeyedList::new()),
-            attributes: RefCell::new(AttributeStorage::new()),
-            function_attr_groups: RefCell::new(Vec::new()),
-            metadata: RefCell::new(MetadataAttachmentSet::new()),
-            intrinsic: RefCell::new(intrinsic),
+            dso_local: PublicationCell::new(is_implicit_dso_local(linkage, Visibility::Default)),
+            calling_conv: PublicationStorage::new(calling_conv),
+            unnamed_addr: PublicationStorage::new(UnnamedAddr::None),
+            address_space: PublicationStorage::new(address_space),
+            section: PublicationStorage::new(None),
+            partition: PublicationStorage::new(None),
+            align: PublicationStorage::new(MaybeAlign::NONE),
+            gc: PublicationStorage::new(None),
+            prefix_data: PublicationCell::new(None),
+            prologue_data: PublicationCell::new(None),
+            personality_fn: PublicationCell::new(None),
+            comdat: PublicationStorage::new(None),
+            args: PublicationStorage::new(Box::new([])),
+            basic_blocks: crate::publication_cell::PublicationStorage::new(
+                crate::keyed_list::KeyedList::new(),
+            ),
+            attributes: PublicationStorage::new(attributes),
+            function_attr_groups: PublicationStorage::new(Vec::new()),
+            metadata: PublicationStorage::new(MetadataAttachmentSet::new()),
+            intrinsic: PublicationStorage::new(intrinsic),
             symbol_table: ValueSymbolTable::new(),
         }
     }
@@ -265,6 +518,8 @@ pub(crate) enum BlockPlacement {
 }
 
 /// Typed handle to a function value parametrised by its return shape.
+///
+/// Edit function properties through [`Globals::edit_function`] with this function's id.
 ///
 /// The `R: ReturnMarker` parameter encodes the return type at compile
 /// time (see [`crate::marker`]). Use [`FunctionValue::as_dyn`]
@@ -334,14 +589,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> FunctionValue<'ctx, Dyn, B, C> {
     /// Returns [`IrError::ReturnTypeMismatch`] when the IR return type disagrees with `R`.
     pub fn with_return_marker<R: ReturnMarker>(self) -> IrResult<FunctionValue<'ctx, R, B, C>> {
         let ty = self.return_type();
-        if let Some(expected) = marker_kind_label::<R>()
-            && !signature_matches_marker::<R>(ty.data())
-        {
-            return Err(IrError::ReturnTypeMismatch {
-                expected,
-                got: ty.kind_label(),
-            });
-        }
+        require_return_marker::<R, _>(ty)?;
         Ok(FunctionValue::from_parts_unchecked(self.id, self.module))
     }
 }
@@ -555,14 +803,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         *self.data().dll_storage_class.borrow()
     }
 
-    #[inline]
-    pub fn set_dll_storage_class(self, _module: &'ctx Module<B, Unverified>, cls: DllStorageClass)
-    where
-        C: CanMutate,
-    {
-        *self.data().dll_storage_class.borrow_mut() = cls;
-    }
-
     /// Whether the function resolves within its own linkage unit. Mirrors
     /// `GlobalValue::isDSOLocal`: one bit, which `dso_local` and
     /// [`Module::set_function_dso_local`] sets directly. The module's
@@ -611,29 +851,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         *self.data().calling_conv.borrow()
     }
 
-    /// Update calling convention.
-    #[inline]
-    pub fn set_calling_conv(self, _module: &'ctx Module<B, Unverified>, cc: CallingConv)
-    where
-        C: CanMutate,
-    {
-        *self.data().calling_conv.borrow_mut() = cc;
-    }
-
     /// Unnamed-address marker. Mirrors `GlobalValue::getUnnamedAddr`.
     #[inline]
     pub fn unnamed_addr(self) -> UnnamedAddr {
         *self.data().unnamed_addr.borrow()
-    }
-
-    /// Update the unnamed-address marker. Mirrors
-    /// `GlobalValue::setUnnamedAddr`.
-    #[inline]
-    pub fn set_unnamed_addr(self, _module: &'ctx Module<B, Unverified>, value: UnnamedAddr)
-    where
-        C: CanMutate,
-    {
-        *self.data().unnamed_addr.borrow_mut() = value;
     }
 
     #[inline]
@@ -641,53 +862,12 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         *self.data().address_space.borrow()
     }
 
-    #[inline]
-    pub fn set_address_space(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        address_space: AddressSpace,
-    ) where
-        C: CanMutate,
-    {
-        *self.data().address_space.borrow_mut() = address_space;
-    }
-
     pub fn section(self) -> Option<String> {
         self.data().section.borrow().clone()
     }
 
-    pub fn set_section<S>(self, _module: &'ctx Module<B, Unverified>, section: S)
-    where
-        S: Into<String>,
-        C: CanMutate,
-    {
-        *self.data().section.borrow_mut() = Some(section.into());
-    }
-
-    pub fn clear_section(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().section.borrow_mut() = None;
-    }
-
     pub fn partition(self) -> Option<String> {
         self.data().partition.borrow().clone()
-    }
-
-    pub fn set_partition<P>(self, _module: &'ctx Module<B, Unverified>, partition: P)
-    where
-        P: Into<String>,
-        C: CanMutate,
-    {
-        *self.data().partition.borrow_mut() = Some(partition.into());
-    }
-
-    pub fn clear_partition(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().partition.borrow_mut() = None;
     }
 
     #[inline]
@@ -695,68 +875,15 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         *self.data().align.borrow()
     }
 
-    #[inline]
-    pub fn set_align(self, _module: &'ctx Module<B, Unverified>, align: MaybeAlign)
-    where
-        C: CanMutate,
-    {
-        *self.data().align.borrow_mut() = align;
-    }
-
     pub fn gc(self) -> Option<String> {
         self.data().gc.borrow().clone()
     }
 
-    pub fn set_gc<G>(self, _module: &'ctx Module<B, Unverified>, gc: G)
-    where
-        G: Into<String>,
-        C: CanMutate,
-    {
-        *self.data().gc.borrow_mut() = Some(gc.into());
-    }
-
-    pub fn clear_gc(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().gc.borrow_mut() = None;
-    }
     pub fn prefix_data(self) -> Option<Constant<'ctx, B, C>> {
         self.data().prefix_data.get().map(|id| {
             let data = self.module.module().context().value_data(id);
             Constant::from_parts(Value::from_parts(id, self.module, data.ty))
         })
-    }
-
-    pub fn set_prefix_data<Data>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        data: Data,
-    ) -> IrResult<()>
-    where
-        Data: IsConstant<'ctx, B>,
-        C: CanMutate,
-    {
-        let id = self.checked_constant_id(data)?;
-        self.retarget_global_field_use(
-            GlobalFieldKind::PrefixData,
-            self.data().prefix_data.get(),
-            Some(id),
-        );
-        self.data().prefix_data.set(Some(id));
-        Ok(())
-    }
-
-    pub fn clear_prefix_data(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.retarget_global_field_use(
-            GlobalFieldKind::PrefixData,
-            self.data().prefix_data.get(),
-            None,
-        );
-        self.data().prefix_data.set(None);
     }
 
     pub fn prologue_data(self) -> Option<Constant<'ctx, B, C>> {
@@ -766,37 +893,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         })
     }
 
-    pub fn set_prologue_data<Data>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        data: Data,
-    ) -> IrResult<()>
-    where
-        Data: IsConstant<'ctx, B>,
-        C: CanMutate,
-    {
-        let id = self.checked_constant_id(data)?;
-        self.retarget_global_field_use(
-            GlobalFieldKind::PrologueData,
-            self.data().prologue_data.get(),
-            Some(id),
-        );
-        self.data().prologue_data.set(Some(id));
-        Ok(())
-    }
-
-    pub fn clear_prologue_data(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.retarget_global_field_use(
-            GlobalFieldKind::PrologueData,
-            self.data().prologue_data.get(),
-            None,
-        );
-        self.data().prologue_data.set(None);
-    }
-
     pub fn personality_fn(self) -> Option<Constant<'ctx, B, C>> {
         self.data().personality_fn.get().map(|id| {
             let data = self.module.module().context().value_data(id);
@@ -804,91 +900,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         })
     }
 
-    pub fn set_personality_fn<Data>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        data: Data,
-    ) -> IrResult<()>
-    where
-        Data: IsConstant<'ctx, B>,
-        C: CanMutate,
-    {
-        let id = self.checked_constant_id(data)?;
-        self.retarget_global_field_use(
-            GlobalFieldKind::PersonalityFn,
-            self.data().personality_fn.get(),
-            Some(id),
-        );
-        self.data().personality_fn.set(Some(id));
-        Ok(())
-    }
-
-    pub fn clear_personality_fn(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.retarget_global_field_use(
-            GlobalFieldKind::PersonalityFn,
-            self.data().personality_fn.get(),
-            None,
-        );
-        self.data().personality_fn.set(None);
-    }
-
-    /// Keep a single-slot field's reverse use edge in step with its cell.
-    fn retarget_global_field_use(
-        self,
-        field: GlobalFieldKind,
-        old: Option<ValueSlot>,
-        new: Option<ValueSlot>,
-    ) where
-        C: CanMutate,
-    {
-        self.module
-            .module()
-            .context()
-            .retarget_global_field_use(self.id, field, old, new);
-    }
-
-    fn checked_constant_id<Data>(self, data: Data) -> IrResult<ValueSlot>
-    where
-        Data: IsConstant<'ctx, B>,
-    {
-        // Boundary: the caller's constant, admitted against this function's
-        // module before it is stored.
-        data.as_constant().slot_in(self.module.id())
-    }
-
     /// Comdat reference, if attached, at this function's capability.
     pub fn comdat(self) -> Option<ComdatRef<'ctx, B, C>> {
         let name = self.data().comdat.borrow().clone()?;
         self.module.comdat(&name)
-    }
-
-    /// Attach a comdat. A comdat another module minted — one that shares
-    /// this brand, since a different brand is a type error — is refused with
-    /// [`IrError::ForeignComdat`] and the attachment stays as it was. Only the
-    /// comdat's name is read, so a comdat of any capability is accepted.
-    pub fn set_comdat<ComdatCapability: Capability>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        comdat: ComdatRef<'ctx, B, ComdatCapability>,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        // Boundary: the caller's comdat, admitted against this function's
-        // module before its name is stored.
-        let name = comdat.name_in(self.module.id())?;
-        *self.data().comdat.borrow_mut() = Some(name.to_owned());
-        Ok(())
-    }
-
-    pub fn clear_comdat(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().comdat.borrow_mut() = None;
     }
 
     pub fn metadata(self) -> MetadataAttachmentSet<B> {
@@ -903,84 +918,14 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         self.data().metadata.borrow()
     }
 
-    /// Set or replace one metadata attachment.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` when `id` was minted by another
-    /// module — the module token proves *which* module may be mutated, and the
-    /// id's tag is what proves the node belongs to it.
-    pub fn set_metadata(
-        self,
-        module: &'ctx Module<B, Unverified>,
-        kind: MetadataAttachmentKind,
-        id: MetadataId<B>,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        let id = id.into_stored(module.id())?;
-        self.data().metadata.borrow_mut().insert(kind, id);
-        Ok(())
-    }
-
     /// Whether a return or parameter carries an explicit passing convention
     /// (the verifier's musttail ABI kinds or an integer extension attribute).
     pub fn has_passing_attributes(self) -> bool {
         self.data().attributes.borrow().has_passing_attributes()
     }
 
-    /// Add an attribute at `index` to an already-created function.
-    /// Mirrors `Function::addAttributeAtIndex`. Complements the
-    /// build-time [`function_builder().attribute`](crate::function::FunctionBuilder::attribute)
-    /// path for the common case where a function is forward-declared
-    /// with [`add_function_dyn`](crate::Module::add_function_dyn) (or
-    /// [`add_typed_function`](crate::Module::add_typed_function)) and gains
-    /// attributes only once its body is being emitted. De-duplicates by
-    /// structural equality.
-    #[inline]
-    pub fn add_attribute(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        index: AttrIndex,
-        attr: crate::Attribute<'ctx, B>,
-    ) where
-        C: CanMutate,
-    {
-        self.data().attributes.borrow_mut().add(index, attr);
-    }
-
-    pub fn add_function_attr_group(self, _module: &'ctx Module<B, Unverified>, group: u32)
-    where
-        C: CanMutate,
-    {
-        self.data().function_attr_groups.borrow_mut().push(group);
-    }
-    pub fn set_attributes(self, _module: &'ctx Module<B, Unverified>, attributes: AttributeStorage)
-    where
-        C: CanMutate,
-    {
-        *self.data().attributes.borrow_mut() = attributes;
-    }
-
     pub(super) fn function_attr_groups(self) -> Vec<u32> {
         self.data().function_attr_groups.borrow().clone()
-    }
-
-    /// Convenience: add a string-valued attribute (`"key"="value"`) at
-    /// `index`. Mirrors `Function::addAttributeAtIndex` with a string
-    /// attribute, e.g. `"frame-pointer"="all"`.
-    #[inline]
-    pub fn set_string_attribute<Key, ValueText>(
-        self,
-        module: &'ctx Module<B, Unverified>,
-        index: AttrIndex,
-        key: Key,
-        value: ValueText,
-    ) where
-        Key: Into<String>,
-        ValueText: Into<String>,
-        C: CanMutate,
-    {
-        self.add_attribute(module, index, crate::Attribute::string(key, value));
     }
 
     fn string_attribute_in_storage(storage: &AttributeStorage, key: &str) -> Option<String> {
@@ -1026,7 +971,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// parsing — are stored on it by `get_or_insert_intrinsic_declaration`,
     /// the only route that creates a function under an intrinsic's name. What
     /// is read is the list as it stands, so a list replaced through
-    /// [`set_attributes`](Self::set_attributes) answers for itself, as
+    /// [`set_attributes`](FunctionEditor::set_attributes) answers for itself, as
     /// upstream's does after `Function::setAttributes`.
     pub(crate) fn has_fn_attribute(self, kind: AttrKind) -> bool {
         if self
@@ -1115,7 +1060,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// Parameter at slot `index`, at this function's capability. Mirrors
     /// `Function::getArg`.
     pub fn param(self, index: u32) -> IrResult<Argument<'ctx, B, C>> {
-        let count = self.arg_count();
+        let count = self.data().args.borrow().len();
         let slot = usize::try_from(index)
             .unwrap_or_else(|_| unreachable!("u32 fits in usize on supported targets"));
         let id = self
@@ -1124,7 +1069,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             .borrow()
             .get(slot)
             .copied()
-            .ok_or(IrError::ArgumentIndexOutOfRange { index, count })?;
+            .ok_or(IrError::ArgumentIndexOutOfRange { index: slot, count })?;
         let arg_ty = self
             .signature()
             .params()
@@ -1207,7 +1152,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             use_list: core::cell::RefCell::new(UseList::new()),
         });
         {
-            let mut blocks = self.data().basic_blocks.borrow_mut();
+            let mut blocks = self.data().basic_blocks.write(edit);
             let placed = match placement {
                 BlockPlacement::End => {
                     blocks.push_back(bb_id);
@@ -1251,7 +1196,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         if data.parent_id() != Some(self.id) {
             return Err(BlockError::BlockNotInFunction.into());
         }
-        let mut blocks = self.data().basic_blocks.borrow_mut();
+        let blocks = self.data().basic_blocks.borrow();
         // Constant time, as upstream's splice is, wherever the block sits.
         // The parent was checked above, so a block missing here is a block
         // list out of step with its parents.
@@ -1261,9 +1206,9 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         if blocks.last() == Some(block_id) {
             return Ok(());
         }
-        let edit = layout.module().core_ref().begin_semantic_edit()?;
-        blocks.push_back(block_id);
         drop(blocks);
+        let edit = layout.module().core_ref().begin_semantic_edit()?;
+        self.data().basic_blocks.write(&edit).push_back(block_id);
         edit.complete();
         Ok(())
     }
@@ -1428,6 +1373,19 @@ impl<'ctx, B: ModuleBrand> Globals<'_, 'ctx, B> {
 /// The member that takes a [`Mutable`] receiver: the rename hook a mutator
 /// runs.
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionValue<'ctx, R, B, Mutable> {
+    /// Publish an operand and its reverse edge together, as in
+    /// Function::setHungoffOperand.
+    fn set_operand_in(
+        self,
+        edit: &PendingSemanticEdit<'_>,
+        field: FunctionOperand,
+        new: Option<ValueSlot>,
+    ) {
+        let cell = self.data().operand(field);
+        edit.retarget_global_field_use(self.id, GlobalFieldKind::Function(field), cell.get(), new);
+        cell.set(edit, new);
+    }
+
     /// Recompute the intrinsic identity from the current name. Ports
     /// `Function::updateAfterNameChange`: a name without the `llvm.` prefix is
     /// no intrinsic (`IntID = Intrinsic::not_intrinsic`), and otherwise
@@ -1480,7 +1438,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionValue<'ctx, R, B, Mut
         else {
             unreachable!("FunctionValue handle invariant: kind is Function");
         };
-        *function.intrinsic.borrow_mut() = intrinsic;
+        *function.intrinsic.write(edit) = intrinsic;
     }
 }
 
@@ -1586,6 +1544,22 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntoIterator
 // --------------------------------------------------------------------------
 // Marker-narrowing helpers
 // --------------------------------------------------------------------------
+
+/// Validate a return marker at a dynamic-to-static boundary. An ID and
+/// its views retain the proof because the signature is immutable.
+pub(super) fn require_return_marker<R: ReturnMarker, B: ModuleBrand>(
+    ty: Type<'_, B, impl Capability>,
+) -> IrResult<()> {
+    if let Some(expected) = marker_kind_label::<R>()
+        && !signature_matches_marker::<R>(ty.data())
+    {
+        return Err(IrError::ReturnTypeMismatch {
+            expected,
+            got: ty.kind_label(),
+        });
+    }
+    Ok(())
+}
 
 /// Crate-internal: validate that a function's signature matches the
 /// caller's chosen [`ReturnMarker`].
@@ -1713,7 +1687,7 @@ mod into_callee_sealed {
 /// [`IntoPointerValue`](crate::IntoPointerValue)).
 ///
 /// The storable currency at these positions is [`FunctionId`] — that is what
-/// [`Module::add_function_dyn`](crate::Module::add_function_dyn) and the
+/// [`Globals::add_function_dyn`](crate::Globals::add_function_dyn) and the
 /// [`FunctionBuilder`] hand back and what a struct stores. This trait is the
 /// *accepting* bound: it also takes the borrowing [`FunctionValue`] directly,
 /// so an in-scope handle can be called without a round trip through the
@@ -1782,7 +1756,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoCallee<'ctx, R, B> for Fu
 // FunctionBuilder
 // --------------------------------------------------------------------------
 
-/// Builder for [`Module::function_builder`]. Use this when you want
+/// Builder for [`Globals::function_builder`]. Use this when you want
 /// to set linkage, calling convention, attributes, parameter names,
 /// or `unnamed_addr` at creation time without the call site growing
 /// past three arguments.
@@ -1793,7 +1767,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoCallee<'ctx, R, B> for Fu
 /// returns [`IrError::ReturnTypeMismatch`] otherwise.
 ///
 /// ```ignore
-/// let f = m.function_builder::<i32, _>("worker", fn_ty)
+/// let f = key.globals().function_builder::<i32, _>("worker", fn_ty)
 ///     .linkage(Linkage::Internal)
 ///     .calling_conv(CallingConv::FAST)
 ///     .unnamed_addr(UnnamedAddr::Local)
@@ -1803,8 +1777,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoCallee<'ctx, R, B> for Fu
 /// ```
 #[derive(Branded)]
 #[branded(Debug)]
-pub struct FunctionBuilder<'ctx, R: ReturnMarker, B: ModuleBrand> {
-    module: ModuleRef<'ctx, B>,
+pub struct FunctionBuilder<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand> {
+    globals: Globals<'edit, 'ctx, B>,
     name: String,
     /// Kept at `ReadOnly` — a signature of any capability is accepted — and
     /// admitted against the module at `build`.
@@ -1837,19 +1811,20 @@ pub struct FunctionBuilder<'ctx, R: ReturnMarker, B: ModuleBrand> {
     _r: PhantomData<R>,
 }
 
-impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'ctx, R, B> {
+impl<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'edit, 'ctx, R, B> {
     /// Crate-internal constructor; users start through
-    /// [`Module::function_builder`].
+    /// [`Globals::function_builder`].
     pub(super) fn new<N>(
-        module: ModuleRef<'ctx, B>,
+        globals: Globals<'edit, 'ctx, B>,
         name: N,
         signature: FunctionType<'ctx, B, impl Capability>,
     ) -> Self
     where
         N: Into<String>,
     {
+        let module = globals.module();
         Self {
-            module,
+            globals,
             name: name.into(),
             signature: signature.read_only(),
             linkage: Linkage::default(),
@@ -2046,65 +2021,75 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'ctx, R, B> {
     /// Returns [`IrError::ReturnTypeMismatch`] if the signature's
     /// return type does not match the chosen [`ReturnMarker`], and
     /// [`IrError::ForeignType`], [`IrError::ForeignValueId`] or
-    /// [`IrError::ForeignComdat`] if the signature, a constant or the comdat
-    /// was minted by another module sharing this brand; nothing is created.
+    /// [`IrError::ForeignComdat`] if the signature, an attribute type, a
+    /// constant or the comdat belongs to a different module. A refusal
+    /// creates no function.
     pub fn build(self) -> IrResult<FunctionId<R, B>> {
-        // Boundary: the caller's signature, constants and comdat, parked by
+        // Boundary: the caller's signature, attributes, constants and comdat, parked by
         // the infallible setters, are admitted against this module before the
         // function is created — `ForeignType` / `ForeignValueId` /
         // `ForeignComdat`.
-        let owner = self.module.id();
-        let signature = self.signature.admitted_at(self.module)?;
-        let prefix_data = self.prefix_data.map(|c| c.slot_in(owner)).transpose()?;
-        let prologue_data = self.prologue_data.map(|c| c.slot_in(owner)).transpose()?;
-        let personality_fn = self.personality_fn.map(|c| c.slot_in(owner)).transpose()?;
+        let module = self.globals.module();
+        let owner = module.id();
+        let signature = self.signature.admitted_at(module)?;
+        self.attributes.require_owner(owner)?;
+        let prefix_data = self
+            .prefix_data
+            .map(|c| c.as_erased().id().slot_in(module))
+            .transpose()?;
+        let prologue_data = self
+            .prologue_data
+            .map(|c| c.as_erased().id().slot_in(module))
+            .transpose()?;
+        let personality_fn = self
+            .personality_fn
+            .map(|c| c.as_erased().id().slot_in(module))
+            .transpose()?;
         let comdat = self
             .comdat
             .map(|comdat| comdat.name_in(owner).map(str::to_owned))
             .transpose()?;
         let names = ParameterNames::prepare(signature.params().len(), self.param_names)?;
         let (f, edit) =
-            self.module
-                .add_function_checked::<R, _>(&self.name, signature, self.linkage)?;
-        *f.data().visibility.borrow_mut() = self.visibility;
-        *f.data().dll_storage_class.borrow_mut() = self.dll_storage_class;
+            self.globals
+                .add_function_checked::<R>(&self.name, signature, self.linkage)?;
+        *f.data().visibility.write(&edit) = self.visibility;
+        *f.data().dll_storage_class.write(&edit) = self.dll_storage_class;
         // The bit `setLinkage` and `setVisibility` leave, then `setDSOLocal`.
-        f.data()
-            .dso_local
-            .set(self.dso_local || is_implicit_dso_local(self.linkage, self.visibility));
-        *f.data().calling_conv.borrow_mut() = self.calling_conv;
-        *f.data().unnamed_addr.borrow_mut() = self.unnamed_addr;
-        *f.data().address_space.borrow_mut() = self.address_space;
+        f.data().dso_local.set(
+            &edit,
+            self.dso_local || is_implicit_dso_local(self.linkage, self.visibility),
+        );
+        *f.data().calling_conv.write(&edit) = self.calling_conv;
+        *f.data().unnamed_addr.write(&edit) = self.unnamed_addr;
+        *f.data().address_space.write(&edit) = self.address_space;
         if let Some(section) = self.section {
-            *f.data().section.borrow_mut() = Some(section);
+            *f.data().section.write(&edit) = Some(section);
         }
         if let Some(partition) = self.partition {
-            *f.data().partition.borrow_mut() = Some(partition);
+            *f.data().partition.write(&edit) = Some(partition);
         }
-        *f.data().align.borrow_mut() = self.align;
+        *f.data().align.write(&edit) = self.align;
         if let Some(gc) = self.gc {
-            *f.data().gc.borrow_mut() = Some(gc);
+            *f.data().gc.write(&edit) = Some(gc);
         }
         // Each of these is a use like any other, so the construction path
         // registers the same reverse edge the setters do.
         if let Some(prefix_data) = prefix_data {
-            f.retarget_global_field_use(GlobalFieldKind::PrefixData, None, Some(prefix_data));
-            f.data().prefix_data.set(Some(prefix_data));
+            f.set_operand_in(&edit, FunctionOperand::PrefixData, Some(prefix_data));
         }
         if let Some(prologue_data) = prologue_data {
-            f.retarget_global_field_use(GlobalFieldKind::PrologueData, None, Some(prologue_data));
-            f.data().prologue_data.set(Some(prologue_data));
+            f.set_operand_in(&edit, FunctionOperand::PrologueData, Some(prologue_data));
         }
         if let Some(personality_fn) = personality_fn {
-            f.retarget_global_field_use(GlobalFieldKind::PersonalityFn, None, Some(personality_fn));
-            f.data().personality_fn.set(Some(personality_fn));
+            f.set_operand_in(&edit, FunctionOperand::PersonalityFn, Some(personality_fn));
         }
         if let Some(comdat) = comdat {
-            *f.data().comdat.borrow_mut() = Some(comdat);
+            *f.data().comdat.write(&edit) = Some(comdat);
         }
-        *f.data().attributes.borrow_mut() = self.attributes;
+        *f.data().attributes.write(&edit) = self.attributes;
         for group in self.function_attr_groups {
-            let mut groups = f.data().function_attr_groups.borrow_mut();
+            let mut groups = f.data().function_attr_groups.write(&edit);
             if !groups.contains(&group) {
                 groups.push(group);
             }

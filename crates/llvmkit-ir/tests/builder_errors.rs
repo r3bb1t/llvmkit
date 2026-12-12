@@ -43,7 +43,9 @@ fn integer_operand_refusals_name_their_operation() -> Result<(), IrError> {
             m.f32_type().as_type(),
         ],
     )?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let i32_arg = m.resolve(f)?.param(0)?.as_erased();
@@ -127,7 +129,9 @@ fn floating_point_operand_refusals_name_their_operation() -> Result<(), IrError>
             m.i32_type().as_type(),
         ],
     )?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let float_arg = m.resolve(f)?.param(0)?.as_erased();
@@ -210,7 +214,9 @@ fn select_refusals_name_the_broken_rule() -> Result<(), IrError> {
             int_vector.as_type(),
         ],
     )?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let flag = m.resolve(f)?.param(0)?.as_erased();
@@ -269,7 +275,9 @@ fn aggregate_shuffle_and_ptrtoaddr_refusals() -> Result<(), IrError> {
             int_vector.as_type(),
         ],
     )?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let i32_arg = m.resolve(f)?.param(0)?.as_erased();
@@ -335,7 +343,9 @@ fn struct_gep_refuses_an_index_wider_than_i32() -> Result<(), IrError> {
     m.set_struct_body_dyn(s_ty, [m.i32_type().as_type()], false)?;
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
@@ -369,7 +379,9 @@ fn a_snapshot_before_an_erased_anchor_refuses_to_restore() -> Result<(), IrError
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type(m.void_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(entry)?
@@ -396,7 +408,9 @@ fn position_past_allocas_refuses_a_declaration() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type(m.void_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let declaration = m.add_function_dyn("declared", fn_ty, Linkage::External)?;
+    let declaration = key
+        .globals()
+        .add_function_dyn("declared", fn_ty, Linkage::External)?;
     let err = refusal(
         IrBuilder::new_for::<Dyn>(&mut key).position_past_allocas(m.resolve(declaration)?),
         "positioning past the allocas of a declaration",
@@ -422,7 +436,9 @@ fn position_past_allocas_refuses_another_modules_function() -> Result<(), IrErro
     let mut other_key = other_module.layout_token();
     let other = other_key.module();
     let fn_ty = other.function_type(other.void_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = other.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = other_key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = other
         .resolve(f)?
         .append_basic_block(&mut other_key, "entry")?;
@@ -446,11 +462,22 @@ fn phi_target_refusals() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let entry_id = entry.id();
 
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let err = refusal(
+        b.phi_dyn_with_fast_math_flags(i32_ty.as_type(), "bad", FastMathFlags::NO_NANS),
+        "fast-math flags on an integer PHI",
+    );
+    assert_eq!(
+        err,
+        IrError::from(BuilderError::PhiFastMathNotFloatingPoint)
+    );
+    assert_eq!(m.instruction_count(), 0);
     let arg = m.resolve(f)?.param(0)?.as_erased();
     let err = refusal(
         b.phi_add_incoming_from_value(arg, arg, entry_id),

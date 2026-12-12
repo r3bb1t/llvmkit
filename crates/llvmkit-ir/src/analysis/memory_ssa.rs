@@ -691,7 +691,9 @@ mod tests {
         let mut module = module_new!("memory-ssa-verifier")?;
         let mut layout = module.layout_token();
         let context = layout.module();
-        let function = context.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+        let function = layout
+            .globals()
+            .add_typed_function::<i32, (), _>("f", Linkage::External)?;
         let block = context
             .resolve(function)?
             .append_basic_block(&mut layout, "entry")?;

@@ -112,7 +112,9 @@ fn build_switch_merge<'ctx, B: crate::UniqueBrand + 'ctx>(
     let fn_ty = m
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m
         .resolve(f)
         .expect("live ID")
@@ -321,7 +323,9 @@ fn build_switch_default_parallel<'ctx, B: crate::UniqueBrand + 'ctx>(
     let fn_ty = m
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m
         .resolve(f)
         .expect("live ID")

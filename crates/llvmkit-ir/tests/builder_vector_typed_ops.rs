@@ -31,7 +31,8 @@ fn typed_vector_binops_match_dyn_golden() {
     let fn_ty = m
         .function_type(void_ty.as_type(), [vec_ty.as_type(), vec_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m
@@ -106,7 +107,8 @@ fn typed_extract_returns_typed_element() {
     let fn_ty = m
         .function_type(i64_ty.as_type(), [vec_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m
@@ -156,7 +158,8 @@ fn typed_splat_element_from_scalar_length_free() {
     let fn_ty = m
         .function_type(void_ty.as_type(), [i32_ty.as_type()])
         .expect("valid function type");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
     let entry = m

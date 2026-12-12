@@ -39,7 +39,7 @@ fn build() -> Result<String, IrError> {
     let m = key.module();
     // `add_typed_function_of` returns a storable `TypedFunctionId`; `m.resolve(f)?`
     // is the ephemeral borrowing facade you call methods on.
-    let f = m.add_typed_function_of::<NormalizePlacement, _>(
+    let f = key.globals().add_typed_function_of::<NormalizePlacement, _>(
         "normalize_window_placement",
         Linkage::External,
     )?;
@@ -312,7 +312,7 @@ A derived struct can appear directly in typed function facades:
 
 ```rust
 type NormalizePlacement = fn(WindowPlacement) -> WindowPlacement;
-let f = m.add_typed_function_of::<NormalizePlacement, _>("normalize", Linkage::External)?;
+let f = key.globals().add_typed_function_of::<NormalizePlacement, _>("normalize", Linkage::External)?;
 let (placement,) = m.resolve(f)?.params(); // WindowPlacementValue<'ctx, B>
 ```
 
@@ -330,7 +330,7 @@ A bare schema parameter remains one by-value LLVM struct parameter. Use
 ```rust
 use llvmkit_ir::{Linkage, StructFields};
 
-let f = m.add_typed_function::<WindowPlacement, StructFields<WindowPlacement>, _>(
+let f = key.globals().add_typed_function::<WindowPlacement, StructFields<WindowPlacement>, _>(
     "normalize_fields",
     Linkage::External,
 )?;

@@ -5,8 +5,10 @@
 use llvmkit_ir::{FloatValue, Linkage, Module};
 
 fn main() {
-    let m = Module::dynamic("typed-params-wrong-binding");
+    let mut m = Module::dynamic("typed-params-wrong-binding");
     let f = m
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)
         .unwrap();
     let (_lhs, _rhs): (FloatValue<f32, _>, _) = m.resolve(f).expect("live ID").params();

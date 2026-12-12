@@ -6,7 +6,7 @@ use llvmkit_ir::metadata::{
     SpecializedMetadataKind, SpecializedMetadataNode,
 };
 use llvmkit_ir::{
-    DynBrand, FunctionValue, InstructionView, IrResult, LayoutToken, Module, ModuleFlagBehavior,
+    DynBrand, FunctionValue, InstructionView, IrResult, LayoutToken, ModuleFlagBehavior,
     NamedMetadataName, ValueId,
 };
 
@@ -25,7 +25,7 @@ pub(super) struct LoopDebugInfo {
 
 impl LoopDebugInfo {
     pub(super) fn new<'module>(
-        ir: &'module Module<DynBrand>,
+        layout: &mut LayoutToken<'module, DynBrand>,
         function: FunctionValue<'module, i32, DynBrand>,
     ) -> IrResult<Self> {
         use SpecializedMetadataKind::{
@@ -33,6 +33,7 @@ impl LoopDebugInfo {
             DiSubprogram, DiSubroutineType,
         };
 
+        let ir = layout.module();
         let file = ir.metadata_specialized(SpecializedMetadataNode::new(DiFile).with_fields([
             MetadataField::new("filename", Field::String(SOURCE_FILE.into())),
             MetadataField::new("directory", Field::String(".".into())),
@@ -46,9 +47,9 @@ impl LoopDebugInfo {
                     MetadataField::new("emissionKind", Field::Integer(FULL_DEBUG)),
                 ]),
         )?;
-        let units = ir.get_or_insert_named_metadata(NamedMetadataName::DbgCu);
-        ir.named_metadata_add_operand(units, unit)?;
-        ir.add_module_flag(
+        let units = layout.get_or_insert_named_metadata(NamedMetadataName::DbgCu)?;
+        layout.named_metadata_add_operand(units, unit)?;
+        layout.add_module_flag(
             ModuleFlagBehavior::Warning,
             "Debug Info Version",
             ir.metadata_constant(ir.i32_type().const_int(3_i32))?,
@@ -79,7 +80,10 @@ impl LoopDebugInfo {
                     MetadataField::new("unit", Field::Metadata(unit)),
                 ]),
         )?;
-        function.set_metadata(ir, MetadataAttachmentKind::Dbg, scope)?;
+        layout
+            .globals()
+            .edit_function(function.id())?
+            .set_metadata(MetadataAttachmentKind::Dbg, scope)?;
 
         Ok(Self {
             expression: ir.metadata_specialized(SpecializedMetadataNode::new(DiExpression))?,

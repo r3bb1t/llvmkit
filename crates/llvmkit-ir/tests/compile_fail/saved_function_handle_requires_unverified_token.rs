@@ -6,13 +6,18 @@ fn main() -> IrResult<()> {
     let module = key.module();
     let void_ty = module.void_type();
     let fn_ty = module.function_type(void_ty.as_type(), Vec::<Type<_>>::new())?;
-    let function = module.resolve(module.add_function_dyn("f", fn_ty, Linkage::External)?)?;
+    let function = module.resolve(key.globals().add_function_dyn(
+        "f",
+        fn_ty,
+        Linkage::External,
+    )?)?;
     let entry = function.append_basic_block(&mut key, "entry")?;
     IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)?
         .ret_void()?;
 
+    let mut edit = key.globals().edit_function(function.id())?;
     let _verified = owned.verify()?;
-    function.set_calling_conv(&module, llvmkit_ir::CallingConv::default());
+    edit.set_calling_conv(llvmkit_ir::CallingConv::FAST)?;
     Ok(())
 }

@@ -9,7 +9,9 @@ fn main() -> Result<(), IrError> {
     let mut module = module_new!("c")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let typed = m.add_typed_function::<(), (Ptr<1>,), _>("f", Linkage::External)?;
+    let typed = key
+        .globals()
+        .add_typed_function::<(), (Ptr<1>,), _>("f", Linkage::External)?;
     let f = typed.as_function();
     let mut state = SsaState::for_function(&m, m.resolve(f)?)?;
     let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut state)?;

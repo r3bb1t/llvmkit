@@ -166,6 +166,7 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
 
     for (index, declaration) in declarations.iter().enumerate() {
         let target = &validated[index];
+        crate::instr_types::HungOffOperands::Phi.require_room(0, declaration.incoming.len())?;
         let mut incoming = Vec::with_capacity(declaration.incoming.len());
         for edge in &declaration.incoming {
             let predecessor = edge.predecessor.slot_in(module_ref)?;

@@ -1,21 +1,21 @@
 error[E0499]: cannot borrow `key` as mutable more than once at a time
-  --> tests/compile_fail/global_edit_during_position.rs:12:5
+  --> tests/compile_fail/global_edit_during_position.rs:14:5
    |
-11 |     let builder = IrBuilder::at_end(&mut key, block)?;
+13 |     let builder = IrBuilder::at_end(&mut key, block)?;
    |                                     -------- first mutable borrow occurs here
-12 |     key.globals().edit_global(id)?.clear_initializer()?;
+14 |     key.globals().edit_global(id)?.clear_initializer()?;
    |     ^^^ second mutable borrow occurs here
-13 |     key.globals().add_global("another", 1i32)?;
-14 |     builder.ret_void()?;
+15 |     key.globals().add_global("another", 1i32)?;
+16 |     builder.ret_void()?;
    |     ------- first borrow later used here
 
 error[E0499]: cannot borrow `key` as mutable more than once at a time
-  --> tests/compile_fail/global_edit_during_position.rs:13:5
+  --> tests/compile_fail/global_edit_during_position.rs:15:5
    |
-11 |     let builder = IrBuilder::at_end(&mut key, block)?;
+13 |     let builder = IrBuilder::at_end(&mut key, block)?;
    |                                     -------- first mutable borrow occurs here
-12 |     key.globals().edit_global(id)?.clear_initializer()?;
-13 |     key.globals().add_global("another", 1i32)?;
+14 |     key.globals().edit_global(id)?.clear_initializer()?;
+15 |     key.globals().add_global("another", 1i32)?;
    |     ^^^ second mutable borrow occurs here
-14 |     builder.ret_void()?;
+16 |     builder.ret_void()?;
    |     ------- first borrow later used here

@@ -19,7 +19,9 @@ fn demanded_bits_basic_trunc_zext_chain() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i8_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("test_mul", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test_mul", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -84,7 +86,9 @@ fn demanded_bits_add_and_or_carry_propagation() -> Result<(), IrError> {
             i32_ty.as_type(),
         ],
     )?;
-    let f = m.add_function_dyn("test_add", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test_add", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -158,9 +162,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let i16_ty = m.i16_type();
     let i128_ty = m.i128_type();
 
-    let rev_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.bitreverse.i8")?;
+    let rev_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.bitreverse.i8")?;
     let rev_host_ty = m.function_type(i8_ty, [i8_ty.as_type()])?;
-    let rev_host = m.add_function_dyn("rev_host", rev_host_ty, Linkage::External)?;
+    let rev_host = key
+        .globals()
+        .add_function_dyn("rev_host", rev_host_ty, Linkage::External)?;
     let rev_entry = m.resolve(rev_host)?.append_basic_block(&mut key, "entry")?;
     let rev_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(rev_entry)?;
     let rev_x: IntValue<'_, i8, _> = m.resolve(rev_host)?.param(0)?.try_into()?;
@@ -177,9 +185,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let rev_mask = rev_b.int_and::<i8, _, _, _>(rev, i8_ty.const_int(0x0f_u8), "mask")?;
     rev_b.ret(rev_mask)?;
 
-    let swap_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i16")?;
+    let swap_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i16")?;
     let swap_host_ty = m.function_type(i16_ty, [i16_ty.as_type()])?;
-    let swap_host = m.add_function_dyn("swap_host", swap_host_ty, Linkage::External)?;
+    let swap_host = key
+        .globals()
+        .add_function_dyn("swap_host", swap_host_ty, Linkage::External)?;
     let swap_entry = m
         .resolve(swap_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -198,9 +210,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let swap_mask = swap_b.int_and::<i16, _, _, _>(swap, i16_ty.const_int(0x00ff_u16), "mask")?;
     swap_b.ret(swap_mask)?;
 
-    let fshl_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.fshl.i8")?;
+    let fshl_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.fshl.i8")?;
     let fshl_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
-    let fshl_host = m.add_function_dyn("fshl_host", fshl_host_ty, Linkage::External)?;
+    let fshl_host = key
+        .globals()
+        .add_function_dyn("fshl_host", fshl_host_ty, Linkage::External)?;
     let fshl_entry = m
         .resolve(fshl_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -222,9 +238,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let fshl_mask = fshl_b.int_and::<i8, _, _, _>(fshl, i8_ty.const_int(0x0f_u8), "mask")?;
     fshl_b.ret(fshl_mask)?;
 
-    let fshr_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.fshr.i8")?;
+    let fshr_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.fshr.i8")?;
     let fshr_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
-    let fshr_host = m.add_function_dyn("fshr_host", fshr_host_ty, Linkage::External)?;
+    let fshr_host = key
+        .globals()
+        .add_function_dyn("fshr_host", fshr_host_ty, Linkage::External)?;
     let fshr_entry = m
         .resolve(fshr_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -248,7 +268,8 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
 
     let fshr_zero_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let fshr_zero_host =
-        m.add_function_dyn("fshr_zero_host", fshr_zero_host_ty, Linkage::External)?;
+        key.globals()
+            .add_function_dyn("fshr_zero_host", fshr_zero_host_ty, Linkage::External)?;
     let fshr_zero_entry = m
         .resolve(fshr_zero_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -272,10 +293,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         fshr_zero_b.int_and::<i8, _, _, _>(fshr_zero, i8_ty.const_int(0x0f_u8), "mask")?;
     fshr_zero_b.ret(fshr_zero_mask)?;
 
-    let wide_fshl_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.fshl.i128")?;
+    let wide_fshl_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.fshl.i128")?;
     let wide_fshl_host_ty = m.function_type(i128_ty, [i128_ty.as_type(), i128_ty.as_type()])?;
     let wide_fshl_host =
-        m.add_function_dyn("wide_fshl_host", wide_fshl_host_ty, Linkage::External)?;
+        key.globals()
+            .add_function_dyn("wide_fshl_host", wide_fshl_host_ty, Linkage::External)?;
     let wide_fshl_entry = m
         .resolve(wide_fshl_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -301,9 +325,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
         wide_fshl_b.int_and::<i128, _, _, _>(wide_fshl, wide_fshl_mask, "mask")?;
     wide_fshl_b.ret(wide_fshl_masked)?;
 
-    let umax_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.umax.i8")?;
+    let umax_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.umax.i8")?;
     let umax_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
-    let umax_host = m.add_function_dyn("umax_host", umax_host_ty, Linkage::External)?;
+    let umax_host = key
+        .globals()
+        .add_function_dyn("umax_host", umax_host_ty, Linkage::External)?;
     let umax_entry = m
         .resolve(umax_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -324,9 +352,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let umax_mask = umax_b.int_and::<i8, _, _, _>(umax, i8_ty.const_int(0xf0_u8), "mask")?;
     umax_b.ret(umax_mask)?;
 
-    let umin_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.umin.i8")?;
+    let umin_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.umin.i8")?;
     let umin_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
-    let umin_host = m.add_function_dyn("umin_host", umin_host_ty, Linkage::External)?;
+    let umin_host = key
+        .globals()
+        .add_function_dyn("umin_host", umin_host_ty, Linkage::External)?;
     let umin_entry = m
         .resolve(umin_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -347,9 +379,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let umin_mask = umin_b.int_and::<i8, _, _, _>(umin, i8_ty.const_int(0xf0_u8), "mask")?;
     umin_b.ret(umin_mask)?;
 
-    let smax_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.smax.i8")?;
+    let smax_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.smax.i8")?;
     let smax_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
-    let smax_host = m.add_function_dyn("smax_host", smax_host_ty, Linkage::External)?;
+    let smax_host = key
+        .globals()
+        .add_function_dyn("smax_host", smax_host_ty, Linkage::External)?;
     let smax_entry = m
         .resolve(smax_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -370,9 +406,13 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let smax_mask = smax_b.int_and::<i8, _, _, _>(smax, i8_ty.const_int(0xf0_u8), "mask")?;
     smax_b.ret(smax_mask)?;
 
-    let smin_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.smin.i8")?;
+    let smin_fn = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_name("llvm.smin.i8")?;
     let smin_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
-    let smin_host = m.add_function_dyn("smin_host", smin_host_ty, Linkage::External)?;
+    let smin_host = key
+        .globals()
+        .add_function_dyn("smin_host", smin_host_ty, Linkage::External)?;
     let smin_entry = m
         .resolve(smin_host)?
         .append_basic_block(&mut key, "entry")?;
@@ -519,9 +559,13 @@ fn demanded_bits_ignore_mismatched_intrinsic_declarations() -> Result<(), IrErro
     let m = key.module();
     let i16_ty = m.i16_type();
     let fn_ty = m.function_type(i16_ty, [i16_ty.as_type()])?;
-    let malformed = m.add_function_dyn("not.llvm.bitreverse.i8", fn_ty, Linkage::External)?;
+    let malformed =
+        key.globals()
+            .add_function_dyn("not.llvm.bitreverse.i8", fn_ty, Linkage::External)?;
     let host_ty = m.function_type(i16_ty, [i16_ty.as_type()])?;
-    let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
+    let host = key
+        .globals()
+        .add_function_dyn("host", host_ty, Linkage::External)?;
     let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let x: IntValue<'_, i16, _> = m.resolve(host)?.param(0)?.try_into()?;
@@ -557,7 +601,9 @@ fn operands_of_dead_integer_instruction_are_dead() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("dead", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("dead", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -588,7 +634,9 @@ fn simplify_demanded_bits_replaces_known_demanded_low_bits() -> Result<(), IrErr
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i8_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let lhs = i32_ty.const_int(0xffff_0000_u32);
@@ -637,7 +685,9 @@ fn simplify_demanded_bits_pass_folds_known_demanded_low_bits() -> Result<(), IrE
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i8_ty)?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let lhs = i32_ty.const_int(0xffff_0000_u32);
@@ -679,7 +729,9 @@ fn simplify_demanded_bits_pass_ports_and_zext_and() -> Result<(), IrError> {
     let i3_ty = m.int_type_n::<3>();
     let i5_ty = m.int_type_n::<5>();
     let fn_ty = m.function_type(i5_ty, [i3_ty.as_type()])?;
-    let f = m.add_function_dyn("AndZextAnd", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("AndZextAnd", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, Width<3>, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -729,7 +781,9 @@ fn simplify_demanded_bits_pass_drops_stale_zext_nneg_after_operand_replacement()
     let i3_ty = m.int_type_n::<3>();
     let i5_ty = m.int_type_n::<5>();
     let fn_ty = m.function_type(i5_ty, [i3_ty.as_type()])?;
-    let f = m.add_function_dyn("DropStaleZextNNeg", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("DropStaleZextNNeg", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, Width<3>, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -746,8 +800,11 @@ fn simplify_demanded_bits_pass_drops_stale_zext_nneg_after_operand_replacement()
     b.ret(low)?;
 
     let mutate_fn_ty = m.function_type(i5_ty, [i3_ty.as_type()])?;
-    let mutate_f =
-        m.add_function_dyn("DropStaleZextNNegMutate", mutate_fn_ty, Linkage::External)?;
+    let mutate_f = key.globals().add_function_dyn(
+        "DropStaleZextNNegMutate",
+        mutate_fn_ty,
+        Linkage::External,
+    )?;
     let mutate_entry = m.resolve(mutate_f)?.append_basic_block(&mut key, "entry")?;
     let mutate_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(mutate_entry)?;
     let mutate_arg: IntValue<'_, Width<3>, _> = m.resolve(mutate_f)?.param(0)?.try_into()?;
@@ -820,7 +877,9 @@ fn simplify_demanded_bits_pass_erases_dead_integer_chain() -> Result<(), IrError
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -850,7 +909,9 @@ fn variable_lshr_demands_source_bits_that_can_reach_low_result() -> Result<(), I
     let i1_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i1_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -890,7 +951,9 @@ fn variable_lshr_with_known_amount_range_demands_reachable_source_bits() -> Resu
     let i1_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i1_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -927,7 +990,9 @@ fn a_vector_of_floats_is_demanded_at_its_scalar_width() -> Result<(), IrError> {
         m.void_type(),
         [fixed.as_type(), scalable.as_type(), f32_ty.as_type()],
     )?;
-    let f = m.add_function_dyn("floats", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("floats", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     b.ret_void()?;
@@ -972,7 +1037,9 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
         m.void_type(),
         [i32_ty.as_type(), ptr_ty.as_type(), tuple, wide],
     )?;
-    let f = m.add_function_dyn("no_width", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("no_width", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;

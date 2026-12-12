@@ -32,8 +32,12 @@ fn a_function_refuses_a_block_that_is_not_its_own() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type(m.void_type(), Vec::<Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let g = m.add_function_dyn("g", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
+    let g = key
+        .globals()
+        .add_function_dyn("g", fn_ty, Linkage::External)?;
     let f_entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let f_entry_value = f_entry.to_erased();
     let g_entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
@@ -69,9 +73,8 @@ fn a_function_refuses_a_block_that_is_not_its_own() -> Result<(), IrError> {
 fn an_orphan_block_refuses_to_split() -> Result<(), IrError> {
     let mut module = module_new!("block-errors-orphan")?;
     let mut key = module.layout_token();
-    let m = key.module();
-    let target = BasicBlock::<Dyn, _, _>::create_orphan(m, "target");
-    let orphan = BasicBlock::<Dyn, _, _>::create_orphan(m, "orphan");
+    let target = BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "target")?;
+    let orphan = BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "orphan")?;
     let (terminated, _) = IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(orphan)?
         .br(target.id())?;
@@ -99,7 +102,7 @@ fn a_dyn_return_in_an_orphan_block_is_refused() -> Result<(), IrError> {
     let mut module = module_new!("block-errors-orphan-ret")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let orphan = BasicBlock::<Dyn, _, _>::create_orphan(m, "orphan");
+    let orphan = BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "orphan")?;
     let err = refusal(
         IrBuilder::new_for::<Dyn>(&mut key)
             .position_at_end(orphan)?
@@ -110,7 +113,7 @@ fn a_dyn_return_in_an_orphan_block_is_refused() -> Result<(), IrError> {
         err,
         IrError::from(llvmkit_ir::BuilderError::ReturnOutsideFunction)
     );
-    let orphan = BasicBlock::<Dyn, _, _>::create_orphan(m, "orphan.value");
+    let orphan = BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "orphan.value")?;
     let err = refusal(
         IrBuilder::new_for::<Dyn>(&mut key)
             .position_at_end(orphan)?

@@ -15,7 +15,9 @@ fn alloca_materialises_preferred_align() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type_no_parameters(m.void_type().as_type())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     b.alloca(m.i32_type(), "a32")?;
@@ -46,7 +48,9 @@ fn load_store_materialise_abi_align() -> Result<(), IrError> {
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -82,9 +86,11 @@ fn alloca_uses_datalayout_alloca_address_space() -> Result<(), IrError> {
     let mut module = module_new!("as")?;
     let mut key = module.layout_token();
     let m = key.module();
-    m.set_data_layout(DataLayout::parse("A5")?);
+    key.set_data_layout(DataLayout::parse("A5")?)?;
     let fn_ty = m.function_type_no_parameters(m.void_type().as_type())?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let p = b.alloca(m.i32_type(), "p")?;

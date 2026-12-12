@@ -1,4 +1,4 @@
-//! Typed module-flags API: `Module::{add,set}_module_flag`,
+//! Typed module-flags API: `LayoutToken::{add,set}_module_flag`,
 //! `Module::module_flag`, `Module::module_flags`, and the
 //! `ModuleFlagBehavior` / `ModuleFlagKey` vocabulary.
 //!
@@ -19,14 +19,16 @@ use llvmkit_ir::{IrError, MetadataKind, Module, ModuleFlagBehavior, ModuleFlagKe
 /// `metadata_string` interns.
 #[test]
 fn set_module_flag() -> Result<(), IrError> {
-    let m = module_new!("M")?;
+    let mut owner = module_new!("M")?;
+    let mut layout = owner.layout_token();
+    let m = layout.module();
     let key = ModuleFlagKey::from("Key");
     let val1 = m.metadata_string("Val1");
     let val2 = m.metadata_string("Val2");
     assert_eq!(m.module_flag(&key), None);
-    m.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
+    layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
     assert_eq!(m.module_flag(&key), Some(val1));
-    m.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
+    layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
     assert_eq!(m.module_flag(&key), Some(val2));
     Ok(())
 }
@@ -38,7 +40,9 @@ fn set_module_flag() -> Result<(), IrError> {
 /// `mdconst::extract_or_null<ConstantInt>` + `getZExtValue`.
 #[test]
 fn set_module_flag_int() -> Result<(), IrError> {
-    let m = module_new!("M")?;
+    let mut owner = module_new!("M")?;
+    let mut layout = owner.layout_token();
+    let m = layout.module();
     let key = ModuleFlagKey::from("Key");
     let extract = |id| -> Option<u64> {
         let Some(MetadataKind::Constant(value_id)) = m.metadata_get(id) else {
@@ -51,11 +55,11 @@ fn set_module_flag_int() -> Result<(), IrError> {
     };
     assert_eq!(m.module_flag(&key), None);
     let val1 = m.metadata_constant(m.i32_type().const_int(1_u32))?;
-    m.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
+    layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
     let a1 = m.module_flag(&key).and_then(extract);
     assert_eq!(a1, Some(1));
     let val2 = m.metadata_constant(m.i32_type().const_int(2_u32))?;
-    m.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
+    layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
     let a2 = m.module_flag(&key).and_then(extract);
     assert_eq!(a2, Some(2));
     Ok(())
@@ -67,8 +71,8 @@ fn set_module_flag_int() -> Result<(), IrError> {
 /// value in place.
 #[test]
 fn set_module_flag_two_mod() -> Result<(), IrError> {
-    let ma = Module::dynamic("MA");
-    let mb = Module::dynamic("MB");
+    let mut ma = Module::dynamic("MA");
+    let mut mb = Module::dynamic("MB");
     let key = ModuleFlagKey::from("Key");
     let extract = |m: &llvmkit_ir::Module<llvmkit_ir::DynBrand>| -> Option<u64> {
         let id = m.module_flag(&key)?;
@@ -84,18 +88,21 @@ fn set_module_flag_two_mod() -> Result<(), IrError> {
     // Set a flag to MA
     assert_eq!(ma.module_flag(&key), None);
     let a_val1 = ma.metadata_constant(ma.i32_type().const_int(1_u32))?;
-    ma.set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val1)?;
+    ma.layout_token()
+        .set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val1)?;
     assert_eq!(extract(&ma), Some(1));
 
     // Set a flag to MB
     assert_eq!(mb.module_flag(&key), None);
     let b_val1 = mb.metadata_constant(mb.i32_type().const_int(1_u32))?;
-    mb.set_module_flag(ModuleFlagBehavior::Error, key.clone(), b_val1)?;
+    mb.layout_token()
+        .set_module_flag(ModuleFlagBehavior::Error, key.clone(), b_val1)?;
     assert_eq!(extract(&mb), Some(1));
 
     // Change the flag of MA
     let a_val2 = ma.metadata_constant(ma.i32_type().const_int(2_u32))?;
-    ma.set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val2)?;
+    ma.layout_token()
+        .set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val2)?;
     assert_eq!(extract(&ma), Some(2));
 
     // MB should keep the original flag value
@@ -263,11 +270,13 @@ fn module_flag_behavior_raw_round_trip() {
 /// to the parsed spelling.
 #[test]
 fn add_module_flag_prints_as_the_upstream_tuples() -> Result<(), IrError> {
-    let m = module_new!("flags")?;
+    let mut owner = module_new!("flags")?;
+    let mut layout = owner.layout_token();
+    let m = layout.module();
     let four = m.metadata_constant(m.i32_type().const_int(4_u32))?;
-    m.add_module_flag(ModuleFlagBehavior::Error, ModuleFlagKey::WcharSize, four)?;
+    layout.add_module_flag(ModuleFlagBehavior::Error, ModuleFlagKey::WcharSize, four)?;
     let two = m.metadata_constant(m.i32_type().const_int(2_u32))?;
-    m.add_module_flag(ModuleFlagBehavior::Min, ModuleFlagKey::PicLevel, two)?;
+    layout.add_module_flag(ModuleFlagBehavior::Min, ModuleFlagKey::PicLevel, two)?;
     m.verify_borrowed()?;
     let text = format!("{m}");
     assert!(text.contains("!llvm.module.flags = !{!0, !1}"), "{text}");
@@ -290,17 +299,19 @@ fn add_module_flag_prints_as_the_upstream_tuples() -> Result<(), IrError> {
 /// verifier will catch errors, so no need to check them here").
 #[test]
 fn module_flags_decodes_entries_and_skips_malformed() -> Result<(), IrError> {
-    let m = module_new!("flags")?;
+    let mut owner = module_new!("flags")?;
+    let mut layout = owner.layout_token();
+    let m = layout.module();
     let four = m.metadata_constant(m.i32_type().const_int(4_u32))?;
-    m.add_module_flag(ModuleFlagBehavior::Error, ModuleFlagKey::WcharSize, four)?;
+    layout.add_module_flag(ModuleFlagBehavior::Error, ModuleFlagKey::WcharSize, four)?;
     let custom = m.metadata_string("v");
-    m.add_module_flag(ModuleFlagBehavior::Warning, "my-flag", custom)?;
+    layout.add_module_flag(ModuleFlagBehavior::Warning, "my-flag", custom)?;
     // A malformed two-operand tuple, appended directly to the named node —
     // the read path skips it; `verify` (not exercised here) rejects it.
     let one = m.metadata_constant(m.i32_type().const_int(1_u32))?;
     let malformed = m.metadata_tuple([one, custom])?;
-    let flags_node = m.get_or_insert_named_metadata("llvm.module.flags");
-    m.named_metadata_add_operand(flags_node, malformed)?;
+    let flags_node = layout.get_or_insert_named_metadata("llvm.module.flags")?;
+    layout.named_metadata_add_operand(flags_node, malformed)?;
 
     let entries: Vec<_> = m.module_flags().collect();
     assert_eq!(entries.len(), 2);
@@ -320,14 +331,16 @@ fn module_flags_decodes_entries_and_skips_malformed() -> Result<(), IrError> {
 /// while `set` replaces in place, preserving the flag's position.
 #[test]
 fn add_appends_but_set_replaces_in_place() -> Result<(), IrError> {
-    let m = module_new!("flags")?;
+    let mut owner = module_new!("flags")?;
+    let mut layout = owner.layout_token();
+    let m = layout.module();
     let a = m.metadata_string("a");
     let b = m.metadata_string("b");
     let c = m.metadata_string("c");
-    m.add_module_flag(ModuleFlagBehavior::Warning, "first", a)?;
-    m.add_module_flag(ModuleFlagBehavior::Warning, "second", b)?;
+    layout.add_module_flag(ModuleFlagBehavior::Warning, "first", a)?;
+    layout.add_module_flag(ModuleFlagBehavior::Warning, "second", b)?;
     // Replace the *first* flag: position preserved, no duplicate added.
-    m.set_module_flag(ModuleFlagBehavior::Warning, "first", c)?;
+    layout.set_module_flag(ModuleFlagBehavior::Warning, "first", c)?;
     let entries: Vec<_> = m.module_flags().collect();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].key, ModuleFlagKey::Custom("first".to_owned()));
@@ -337,7 +350,7 @@ fn add_appends_but_set_replaces_in_place() -> Result<(), IrError> {
     // `add` on an existing key appends a second tuple (upstream contract),
     // which `module_flag` — a first-match walk like `getModuleFlag` —
     // does not observe.
-    m.add_module_flag(ModuleFlagBehavior::Warning, "second", a)?;
+    layout.add_module_flag(ModuleFlagBehavior::Warning, "second", a)?;
     assert_eq!(m.module_flags().count(), 3);
     assert_eq!(m.module_flag(&ModuleFlagKey::from("second")), Some(b));
     Ok(())

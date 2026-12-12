@@ -12,7 +12,9 @@ fn typed_function_facade_builds_signature_and_params() -> Result<(), IrError> {
     let mut module = module_new!("demo")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
@@ -59,7 +61,9 @@ fn typed_function_facade_supports_pointer_and_float_params() -> Result<(), IrErr
     let mut module = module_new!("mixed")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (Ptr, f32, Width<17>), _>("mixed", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (Ptr, f32, Width<17>), _>("mixed", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (p, x, bits) = m.resolve(f)?.params();
     let p = expect_pointer(p);
@@ -80,8 +84,10 @@ fn typed_function_facade_supports_pointer_and_float_params() -> Result<(), IrErr
 /// for raw function argument counts.
 #[test]
 fn typed_function_facade_rejects_wrong_arity_when_wrapping_raw_function() -> Result<(), IrError> {
-    let m = module_new!("arity")?;
+    let mut m = module_new!("arity")?;
     let raw = m
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (i32,), _>("one", Linkage::External)?
         .as_function();
 
@@ -103,8 +109,10 @@ fn typed_function_facade_rejects_wrong_arity_when_wrapping_raw_function() -> Res
 /// narrowing paths.
 #[test]
 fn typed_function_facade_rejects_wrong_raw_param_type() -> Result<(), IrError> {
-    let m = module_new!("wrong_param")?;
+    let mut m = module_new!("wrong_param")?;
     let raw = m
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (f64,), _>("double_param", Linkage::External)?
         .as_function();
 
@@ -132,7 +140,9 @@ fn function_pointer_alias_builds_typed_function_and_params() -> Result<(), IrErr
     let m = key.module();
     let fn_ty = m.typed_function_type_of::<AddSig>()?;
     assert_eq!(format!("{fn_ty}"), "i32 (i32, i32)");
-    let f = m.add_typed_function_of::<AddSig, _>("add", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<AddSig, _>("add", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (lhs, rhs) = m.resolve(f)?.params();
     let _: IntValue<'_, i32, _> = lhs;
@@ -154,8 +164,11 @@ fn function_pointer_alias_builds_typed_function_and_params() -> Result<(), IrErr
 /// `unittests/IR/AsmWriterTest.cpp`.
 #[test]
 fn extern_system_signature_alias_builds_pointer_return_function() -> Result<(), IrError> {
-    let m = module_new!("winapi")?;
-    let f = m.add_typed_function_of::<WinApiSig, _>("call_window_proc", Linkage::External)?;
+    let mut m = module_new!("winapi")?;
+    let f = m
+        .layout_token()
+        .globals()
+        .add_typed_function_of::<WinApiSig, _>("call_window_proc", Linkage::External)?;
     let (hwnd, code, scale) = m.resolve(f)?.params();
     let _: PointerValue<'_, llvmkit_ir::Space<0>, _> = hwnd;
     let _: IntValue<'_, i32, _> = code;
@@ -172,8 +185,10 @@ fn extern_system_signature_alias_builds_pointer_return_function() -> Result<(), 
 /// raw argument counts and order.
 #[test]
 fn raw_function_can_be_wrapped_with_function_pointer_signature() -> Result<(), IrError> {
-    let m = module_new!("raw")?;
+    let mut m = module_new!("raw")?;
     let raw = m
+        .layout_token()
+        .globals()
         .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?
         .as_function();
     let typed = m.resolve(raw)?.with_typed_signature::<AddSig>()?;
@@ -190,7 +205,9 @@ fn builder_can_be_created_from_function_pointer_return_schema() -> Result<(), Ir
     let mut module = module_new!("builder")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function_of::<AddSig, _>("zero", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function_of::<AddSig, _>("zero", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for_return::<AddSig>(&mut key).position_at_end(entry)?;
     b.ret(0_i32)?;

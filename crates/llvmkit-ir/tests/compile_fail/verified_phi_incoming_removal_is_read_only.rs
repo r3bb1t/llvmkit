@@ -23,7 +23,7 @@ use llvmkit_ir::{InstructionKind, Module, PhiKind};
 
 fn main() {
     // A second unverified module of the same brand: its token type-checks.
-    let other = Module::dynamic("other");
+    let mut other = Module::dynamic("other");
     let m = Module::dynamic("m").verify().expect("verifies");
     for function in m.as_view().functions() {
         for block in function.basic_blocks() {
@@ -31,19 +31,19 @@ fn main() {
                 let Some(InstructionKind::Phi(phi)) = instruction.kind() else {
                     continue;
                 };
-                let _ = phi.remove_incoming(&other, 0);
+                let _ = phi.remove_incoming(&mut other.layout_token(), 0);
                 match phi {
                     PhiKind::Int(phi) => {
-                        let _ = phi.remove_incoming(&other, 0);
+                        let _ = phi.remove_incoming(&mut other.layout_token(), 0);
                     }
                     PhiKind::Fp(phi) => {
-                        let _ = phi.remove_incoming(&other, 0);
+                        let _ = phi.remove_incoming(&mut other.layout_token(), 0);
                     }
                     PhiKind::Ptr(phi) => {
-                        let _ = phi.remove_incoming(&other, 0);
+                        let _ = phi.remove_incoming(&mut other.layout_token(), 0);
                     }
                     PhiKind::Other(phi) => {
-                        let _ = phi.remove_incoming(&other, 0);
+                        let _ = phi.remove_incoming(&mut other.layout_token(), 0);
                     }
                 }
             }

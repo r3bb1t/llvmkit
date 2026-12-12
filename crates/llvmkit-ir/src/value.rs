@@ -283,6 +283,13 @@ pub(super) enum GlobalFieldKind {
     Initializer,
     Aliasee,
     IfuncResolver,
+    Function(FunctionOperand),
+}
+
+/// The hung-off operands of a function. The same variant selects both
+/// the storage cell and the corresponding reverse edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum FunctionOperand {
     PersonalityFn,
     PrefixData,
     PrologueData,
@@ -299,9 +306,9 @@ impl GlobalFieldKind {
             GlobalFieldKind::Initializer
             | GlobalFieldKind::Aliasee
             | GlobalFieldKind::IfuncResolver
-            | GlobalFieldKind::PersonalityFn => 0,
-            GlobalFieldKind::PrefixData => 1,
-            GlobalFieldKind::PrologueData => 2,
+            | GlobalFieldKind::Function(FunctionOperand::PersonalityFn) => 0,
+            GlobalFieldKind::Function(FunctionOperand::PrefixData) => 1,
+            GlobalFieldKind::Function(FunctionOperand::PrologueData) => 2,
         }
     }
 }
@@ -702,8 +709,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
                     unreachable!("argument parent is a function");
                 };
                 function
-                    .attributes
-                    .borrow()
+                    .attributes()
                     .has_kind(AttrIndex::Param(*slot), AttrKind::SwiftError)
             }
             ValueKindData::Instruction(instruction) => {

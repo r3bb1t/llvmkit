@@ -1,6 +1,7 @@
 //! Project and validate a CFG edit before allocating or changing IR.
 
-use core::cell::{Cell, RefCell};
+use crate::publication_cell::PublicationCell;
+use core::cell::Cell;
 use core::marker::PhantomData;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -162,10 +163,21 @@ pub struct CfgEditPlan<B: ModuleBrand> {
     removals: Vec<BlockId<Dyn, B>>,
 }
 
-impl<B: ModuleBrand> Default for CfgEditPlan<B> {
-    fn default() -> Self {
-        Self::new()
+/// Every process-wide CFG plan identifier has already been issued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("CFG plan identifiers exhausted")]
+pub struct CfgPlanIdentityExhausted;
+
+impl From<CfgPlanIdentityExhausted> for IrError {
+    fn from(error: CfgPlanIdentityExhausted) -> Self {
+        CfgPlanError::IdentityExhausted(error).into()
     }
+}
+
+fn reserve_identity(counter: &AtomicU64) -> Result<u64, CfgPlanIdentityExhausted> {
+    counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map_err(|_| CfgPlanIdentityExhausted)
 }
 
 impl<B: ModuleBrand> CfgEditPlan<B> {
@@ -173,18 +185,16 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
         self.blocks.is_empty() && self.replacements.is_empty() && self.removals.is_empty()
     }
 
-    /// Start a fresh edit.
-    pub fn new() -> Self {
+    /// Start a fresh edit. Reservation identities never wrap, even after
+    /// dropping or applying the plan that issued them.
+    pub fn new() -> Result<Self, CfgPlanIdentityExhausted> {
         static NEXT_PLAN: AtomicU64 = AtomicU64::new(0);
-        let identity = NEXT_PLAN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .expect("CFG plan identifiers exhausted");
-        Self {
-            identity,
+        Ok(Self {
+            identity: reserve_identity(&NEXT_PLAN)?,
             blocks: Vec::new(),
             replacements: Vec::new(),
             removals: Vec::new(),
-        }
+        })
     }
 
     /// Reserve a block's identity before describing edges, including cycles.
@@ -257,9 +267,12 @@ impl<B: ModuleBrand> CfgEditResult<B> {
     }
 }
 
-/// A CFG plan that failed validation before editing the function.
+/// A CFG plan that failed creation or validation before editing the function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum CfgPlanError {
+    /// The plan could not obtain a new identity.
+    #[error(transparent)]
+    IdentityExhausted(CfgPlanIdentityExhausted),
     /// A block is modified or used as an insertion anchor after it was scheduled for removal.
     #[error("CFG plan edits or refers to a block scheduled for removal")]
     RemovedBlock,
@@ -410,6 +423,7 @@ impl Projection {
             {
                 return Err(CfgPlanError::InconsistentIncoming.into());
             }
+            crate::instr_types::HungOffOperands::Phi.require_room(entries.len(), 1)?;
             entries.push((value, source));
         }
         self.successors.entry(source).or_default().push(target);
@@ -449,6 +463,7 @@ impl Projection {
                 let value = validation.value(condition.as_erased().id())?;
                 let default = self.edge(validation, source, default)?;
                 let mut seen = HashSet::new();
+                crate::instr_types::HungOffOperands::Switch.require_room(0, cases.len())?;
                 let mut resolved_cases = Vec::with_capacity(cases.len());
                 for case in cases {
                     let case_value = case.value.slot_in(module)?;
@@ -626,6 +641,18 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
 
         let mut blocks = Vec::new();
         let mut definitions = HashMap::new();
+        // The forward scan below projects instruction uses in this function.
+        // Detached instructions and instructions in orphans or other functions
+        // are outside that projection. They would retain the retired identity.
+        let owner = function.as_function().slot_trusting_same_module();
+        let outside_projection = |edge| {
+            let ValueUse::Instruction(user) = edge else {
+                return true;
+            };
+            let data = module.value_data(user);
+            crate::Value::from_parts(user, module, data.ty).local_parent_function_id()
+                != Some(owner)
+        };
         let mut removed_values = HashSet::new();
         let mut removals = Vec::new();
         for block in function.basic_blocks() {
@@ -637,7 +664,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                     .use_list
                     .borrow()
                     .iter()
-                    .any(|edge| !matches!(edge, ValueUse::Instruction(_)))
+                    .any(outside_projection)
                 {
                     return Err(CfgPlanError::LiveBlockReference.into());
                 }
@@ -660,12 +687,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                     {
                         return Err(CfgPlanError::UnsupportedBlockRemoval.into());
                     }
-                    if data
-                        .use_list
-                        .borrow()
-                        .iter()
-                        .any(|edge| !matches!(edge, ValueUse::Instruction(_)))
-                    {
+                    if data.use_list.borrow().iter().any(outside_projection) {
                         return Err(CfgPlanError::LiveBlockReference.into());
                     }
                     removed_values.insert(slot);
@@ -897,15 +919,17 @@ impl Terminator {
     fn lower(self, resolve: impl Fn(Block) -> ValueSlot) -> InstructionKindData {
         match self {
             Self::Branch(target) => InstructionKindData::Br(BranchInstData {
-                kind: RefCell::new(BranchKind::Unconditional(resolve(target))),
+                kind: crate::publication_cell::PublicationStorage::new(BranchKind::Unconditional(
+                    resolve(target),
+                )),
             }),
             Self::Conditional {
                 condition,
                 then_target,
                 else_target,
             } => InstructionKindData::Br(BranchInstData {
-                kind: RefCell::new(BranchKind::Conditional {
-                    cond: Cell::new(condition),
+                kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
+                    cond: crate::publication_cell::PublicationCell::new(condition),
                     then_bb: resolve(then_target),
                     else_bb: resolve(else_target),
                 }),
@@ -915,10 +939,10 @@ impl Terminator {
                 default,
                 cases,
             } => {
-                let payload = SwitchInstData::new(condition, resolve(default));
-                *payload.cases.borrow_mut() = cases
+                let mut payload = SwitchInstData::new(condition, resolve(default));
+                *payload.cases.get_mut() = cases
                     .into_iter()
-                    .map(|case| (Cell::new(case.value), resolve(case.destination)))
+                    .map(|case| (PublicationCell::new(case.value), resolve(case.destination)))
                     .collect();
                 InstructionKindData::Switch(payload)
             }
@@ -960,6 +984,12 @@ pub(super) fn apply<B: ModuleBrand>(
             return Err(CfgPlanError::EntryBlock.into());
         }
         validation.removed.insert(slot);
+    }
+    if module
+        .core_ref()
+        .unplaced_phi_refers_to(&validation.removed)
+    {
+        return Err(CfgPlanError::LiveBlockReference.into());
     }
     let plan = plan.validate(&validation)?;
     let names = function
@@ -1036,9 +1066,9 @@ pub(super) fn apply<B: ModuleBrand>(
         let incoming: Vec<_> = phi
             .incoming
             .into_iter()
-            .map(|(value, predecessor)| (Cell::new(value), resolve(predecessor)))
+            .map(|(value, predecessor)| (PublicationCell::new(value), resolve(predecessor)))
             .collect();
-        let mut existing = data.incoming.borrow_mut();
+        let mut existing = data.incoming.write(&edit);
         // PHI predecessor labels are not use edges. Keep the existing use
         // list positions when a value merely changes predecessor.
         let mut unmatched: Vec<_> = incoming.iter().map(|(value, _)| value.get()).collect();
@@ -1068,15 +1098,134 @@ pub(super) fn apply<B: ModuleBrand>(
                 .erase_from_parent_in(&edit);
         }
         function.remove_local_value_name(&edit, slot);
-        function.data().basic_blocks.borrow_mut().remove(slot);
+        function.data().basic_blocks.write(&edit).remove(slot);
         let ValueKindData::BasicBlock(data) = &context.value_data(slot).kind else {
             unreachable!("validated block removal");
         };
-        data.retire();
+        data.retire(&edit);
     }
     edit.complete();
     Ok(CfgEditResult {
         identity: plan.identity,
         blocks: created.iter().map(BasicBlock::id).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IrBuilder, Linkage};
+
+    /// llvmkit-specific. No upstream counterpart to persistent plan IDs.
+    /// Exhaustion must never alias a prior reservation or reset the counter.
+    #[test]
+    fn cfg_plan_exhaustion_never_reuses_a_reservation() {
+        let counter = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(reserve_identity(&counter), Ok(u64::MAX - 1));
+        for _ in 0..2 {
+            let error = reserve_identity(&counter).unwrap_err();
+            assert_eq!(
+                IrError::from(error),
+                IrError::CfgPlan(CfgPlanError::IdentityExhausted(CfgPlanIdentityExhausted))
+            );
+            assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
+        }
+    }
+
+    /// llvmkit-specific preflight before BasicBlock::eraseFromParent.
+    /// The orphan branch is absent from the function's projected CFG.
+    #[test]
+    fn orphan_users_prevent_block_retirement() -> IrResult<()> {
+        let mut module = Module::dynamic("orphan-branch");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let function = ir.resolve(f)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let dead = function.append_basic_block(&mut key, "dead")?;
+        let target = dead.id().as_dyn();
+        IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+        IrBuilder::at_end(&mut key, dead)?.ret_void()?;
+        let orphan = BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "orphan")?;
+        IrBuilder::new_for::<Dyn>(&mut key)
+            .try_position_at_end(orphan)?
+            .br(target)?;
+        let mut plan = CfgEditPlan::new()?;
+        plan.remove_dead_block(target);
+        let mut updates = Vec::new();
+        let revision = ir.as_view().analysis_revision();
+        let before = ir.to_string();
+        let result = apply(
+            ir,
+            function.as_function().as_view(),
+            plan,
+            &mut updates,
+            &Cell::new(0),
+        );
+        assert!(matches!(
+            result,
+            Err(IrError::CfgPlan(CfgPlanError::LiveBlockReference))
+        ));
+        assert!(updates.is_empty());
+        assert_eq!(ir.to_string(), before);
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        assert!(ir.try_view(target).is_some());
+        Ok(())
+    }
+
+    /// llvmkit-specific. As in PHINode::getIncomingBlock, predecessor
+    /// labels are outside the SSA use list. A live PHI outside the function
+    /// still needs its predecessor until erasure or explicit edge removal.
+    #[test]
+    fn orphan_and_detached_phi_labels_survive_until_erasure() -> IrResult<()> {
+        let mut module = Module::dynamic("phi-label");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let function = ir.resolve(f)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let dead = function.append_basic_block(&mut key, "dead")?;
+        let target = dead.id().as_dyn();
+        IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+        let (dead, _) = IrBuilder::at_end(&mut key, dead)?.ret_void()?;
+        let orphan = BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "orphan")?;
+        let builder = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(orphan)?;
+        let phi = builder.phi_dyn(ir.i32_type().as_type(), "x")?;
+        let value = builder.resolve(phi)?.to_erased();
+        builder.phi_add_incoming_from_value(value, ir.i32_type().const_zero(), target)?;
+        assert!(!dead.to_erased().has_uses());
+        let remove = || {
+            let mut plan = CfgEditPlan::new()?;
+            plan.remove_dead_block(target);
+            apply(
+                ir,
+                function.as_function().as_view(),
+                plan,
+                &mut Vec::new(),
+                &Cell::new(0),
+            )
+        };
+        assert!(matches!(
+            remove(),
+            Err(IrError::CfgPlan(CfgPlanError::LiveBlockReference))
+        ));
+        let attached = Instruction::<state::Attached, _>::from_parts(
+            value.slot_trusting_same_module(),
+            ir.capability_ref(),
+        );
+        let detached = attached.detach_from_parent(&mut key)?;
+        assert!(matches!(
+            remove(),
+            Err(IrError::CfgPlan(CfgPlanError::LiveBlockReference))
+        ));
+        detached.drop_detached(&mut key)?;
+        remove()?;
+        assert!(ir.try_view(phi).is_none());
+        assert!(ir.try_view(target).is_none());
+        Ok(())
+    }
 }

@@ -21,7 +21,9 @@ fn select_int_arms() -> Result<(), IrError> {
         i32_ty,
         [bool_ty.as_type(), i32_ty.as_type(), i32_ty.as_type()],
     )?;
-    let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cond: llvmkit_ir::IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -49,7 +51,9 @@ fn select_fp_arms() -> Result<(), IrError> {
         f64_ty,
         [bool_ty.as_type(), f64_ty.as_type(), f64_ty.as_type()],
     )?;
-    let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cond: llvmkit_ir::IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -77,7 +81,9 @@ fn select_pointer_arms() -> Result<(), IrError> {
         ptr_ty.as_type(),
         [bool_ty.as_type(), ptr_ty.as_type(), ptr_ty.as_type()],
     )?;
-    let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("test", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cond: llvmkit_ir::IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -105,7 +111,9 @@ fn default_constant_folder_folds_select_to_chosen_arm() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("pick", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("pick", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let true_arm: llvmkit_ir::IntValue<'_, i32, _> =

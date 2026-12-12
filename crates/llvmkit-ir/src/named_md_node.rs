@@ -47,7 +47,7 @@ pub(crate) struct NamedMetadataSlot(pub(crate) usize);
 /// distinct named brands are two distinct id types.
 ///
 /// Mint one with
-/// [`Module::get_or_insert_named_metadata`](crate::Module::get_or_insert_named_metadata),
+/// [`LayoutToken::get_or_insert_named_metadata`](crate::LayoutToken::get_or_insert_named_metadata),
 /// look an existing node up with
 /// [`Module::named_metadata`](crate::Module::named_metadata), and read the
 /// node back with
@@ -299,7 +299,7 @@ impl From<String> for NamedMetadataName {
 ///
 /// Brand-generic because its operands are the tagged metadata currency: a
 /// module stores its own nodes under the crate-private storage brand, and
-/// `Module::named_metadata_add_operand` tag-checks a caller's
+/// `LayoutToken::named_metadata_add_operand` tag-checks a caller's
 /// [`MetadataId<B>`] before it lands here.
 #[derive(Branded)]
 #[branded(Debug, Clone)]
@@ -333,6 +333,12 @@ impl<B: ModuleBrand> NamedMetadataNode<B> {
     /// Append an operand.
     pub fn add_operand(&mut self, op: MetadataId<B>) {
         self.operands.push(op);
+    }
+
+    /// Replace the operand selected from the current named metadata list.
+    /// Mirrors `NamedMDNode::setOperand`.
+    pub(crate) fn set_operand(&mut self, index: usize, op: MetadataId<B>) {
+        self.operands[index] = op;
     }
 
     /// Drop every operand, keeping the node (and its name) in place. Mirrors

@@ -98,15 +98,18 @@ fn build_invoke_caller<'ctx, B: UniqueBrand + 'ctx>(
     key: &mut LayoutToken<'ctx, B>,
 ) -> IrResult<InvokeCallerFixture<B>> {
     let m = key.module();
-    let callee = m
+    let callee = key
+        .globals()
         .add_typed_function::<(), (), _>("callee", Linkage::External)?
         .as_function();
-    let caller = m
+    let caller = key
+        .globals()
         .add_typed_function::<(), (), _>("caller", Linkage::External)?
         .as_function();
 
-    m.resolve(caller)?
-        .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
+    key.globals()
+        .edit_function(caller)?
+        .set_personality_fn(m.ptr_type_in::<0>().const_null())?;
     let entry = m.resolve(caller)?.append_basic_block(key, "entry")?;
     let normal = m.resolve(caller)?.append_basic_block(key, "normal")?;
     let unwind = m.resolve(caller)?.append_basic_block(key, "unwind")?;
@@ -276,7 +279,8 @@ fn build_callbr_caller<'ctx, B: UniqueBrand + 'ctx>(
         "!i",
         llvmkit_ir::InlineAsmOptions::new().side_effects(),
     );
-    let caller = m
+    let caller = key
+        .globals()
         .add_typed_function::<(), (), _>("caller", Linkage::External)?
         .as_function();
 
@@ -556,7 +560,8 @@ fn build_two_functions<'ctx, B: UniqueBrand + 'ctx>(
 ) -> IrResult<TwoFunctionFixture<B>> {
     let m = key.module();
     let (caller, _new) = build_callbr_caller(key)?;
-    let other = m
+    let other = key
+        .globals()
         .add_typed_function::<(), (), _>("other", Linkage::External)?
         .as_function();
     let other_entry = m.resolve(other)?.append_basic_block(key, "entry")?;
@@ -568,7 +573,7 @@ fn build_two_functions<'ctx, B: UniqueBrand + 'ctx>(
     let before_other_ret = IrBuilder::new_for::<()>(key)
         .position_before(ret.placed())?
         .save_insert_point();
-    let orphan = BasicBlock::create_orphan(m, "orphan").id();
+    let orphan = BasicBlock::create_orphan(key, "orphan")?.id();
     Ok(TwoFunctionFixture {
         caller,
         other_entry: other_entry_id,
@@ -791,7 +796,8 @@ fn build_cond_br_fn<'ctx, B: UniqueBrand + 'ctx>(
 ) -> IrResult<FunctionId<i32, B>> {
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
@@ -906,7 +912,8 @@ fn build_switch_fn<'ctx, B: UniqueBrand + 'ctx>(
 ) -> IrResult<SwitchFixture<B>> {
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
@@ -1049,7 +1056,8 @@ fn build_switch_bogus_fn<'ctx, B: UniqueBrand + 'ctx>(
 ) -> IrResult<SwitchBogusFixture<B>> {
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
@@ -1194,7 +1202,8 @@ fn edit_terminator_ret_is_uneditable() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_typed_function::<i32, (), _>("f", Linkage::External)?
         .as_function();
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;

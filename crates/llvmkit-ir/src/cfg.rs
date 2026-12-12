@@ -3,7 +3,7 @@
 //! enumeration over `BasicBlock` / terminator instruction structure.
 
 use crate::Branded;
-use core::cell::Cell;
+use crate::publication_cell::PublicationCell;
 use core::iter::FusedIterator;
 use std::collections::HashMap;
 
@@ -449,20 +449,25 @@ fn branch_successor_ids(d: &BranchInstData) -> Vec<ValueSlot> {
 /// Upstream `setSuccessor` assigns through `Use::set`, which keeps both blocks'
 /// use lists current. llvmkit stores successors as plain slots, so the caller
 /// re-establishes both blocks' edges with [`sync_block_uses`].
-pub(super) fn replace_successor_with(kind: &InstructionKindData, old: ValueSlot, new: ValueSlot) {
+pub(super) fn replace_successor_with(
+    edit: &crate::module::PendingSemanticEdit<'_>,
+    kind: &InstructionKindData,
+    old: ValueSlot,
+    new: ValueSlot,
+) {
     let replace = |slot: &mut ValueSlot| {
         if *slot == old {
             *slot = new;
         }
     };
-    let replace_cell = |cell: &Cell<ValueSlot>| {
+    let replace_cell = |cell: &PublicationCell<ValueSlot>| {
         if cell.get() == old {
-            cell.set(new);
+            cell.set(edit, new);
         }
     };
-    let replace_optional_cell = |cell: &Cell<Option<ValueSlot>>| {
+    let replace_optional_cell = |cell: &PublicationCell<Option<ValueSlot>>| {
         if cell.get() == Some(old) {
-            cell.set(Some(new));
+            cell.set(edit, Some(new));
         }
     };
     match kind {
@@ -470,7 +475,7 @@ pub(super) fn replace_successor_with(kind: &InstructionKindData, old: ValueSlot,
         | InstructionKindData::Resume(_)
         | InstructionKindData::Unreachable(_) => {}
         InstructionKindData::CleanupReturn(d) => replace_optional_cell(&d.unwind_dest),
-        InstructionKindData::Br(d) => match &mut *d.kind.borrow_mut() {
+        InstructionKindData::Br(d) => match &mut *d.kind.write(edit) {
             BranchKind::Unconditional(target) => replace(target),
             BranchKind::Conditional {
                 then_bb, else_bb, ..
@@ -481,12 +486,12 @@ pub(super) fn replace_successor_with(kind: &InstructionKindData, old: ValueSlot,
         },
         InstructionKindData::Switch(d) => {
             replace_cell(&d.default_bb);
-            for (_, target) in d.cases.borrow_mut().iter_mut() {
+            for (_, target) in d.cases.write(edit).iter_mut() {
                 replace(target);
             }
         }
         InstructionKindData::IndirectBr(d) => {
-            for target in d.destinations.borrow_mut().iter_mut() {
+            for target in d.destinations.write(edit).iter_mut() {
                 replace(target);
             }
         }
@@ -502,7 +507,7 @@ pub(super) fn replace_successor_with(kind: &InstructionKindData, old: ValueSlot,
         }
         InstructionKindData::CatchReturn(d) => replace_cell(&d.target_bb),
         InstructionKindData::CatchSwitch(d) => {
-            for handler in d.handlers.borrow_mut().iter_mut() {
+            for handler in d.handlers.write(edit).iter_mut() {
                 replace(handler);
             }
             replace_optional_cell(&d.unwind_dest);

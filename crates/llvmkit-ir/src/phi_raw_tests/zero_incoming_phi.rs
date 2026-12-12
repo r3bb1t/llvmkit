@@ -110,7 +110,9 @@ fn build_single_pred_phi<'ctx, B: crate::UniqueBrand + 'ctx>(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let to = m.resolve(f)?.append_basic_block(key, "to")?;
     let other = m.resolve(f)?.append_basic_block(key, "other")?;
@@ -205,7 +207,9 @@ fn build_redirect_single_pred_phi<'ctx, B: crate::UniqueBrand + 'ctx>(
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let old_to = m.resolve(f)?.append_basic_block(key, "old_to")?;
     let other = m.resolve(f)?.append_basic_block(key, "other")?;
@@ -317,7 +321,9 @@ fn zero_incoming_phi_in_a_block_with_a_predecessor_is_rejected() -> Result<(), I
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = m.resolve(f)?.append_basic_block(&mut key, "b")?;
     let b_label = b.id();
@@ -377,7 +383,9 @@ fn zero_incoming_phi_without_predecessors_verifies() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // `u` has no edge into it — unreachable from entry.
     let u = m.resolve(f)?.append_basic_block(&mut key, "u")?;
@@ -417,7 +425,9 @@ fn an_empty_phi_prints_its_type_and_no_pairs() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let _e = bld.resolve(bld.int_phi::<i32, _>("e")?)?;

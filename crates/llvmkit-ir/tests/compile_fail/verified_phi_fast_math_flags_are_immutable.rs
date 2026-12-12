@@ -1,11 +1,8 @@
 //! llvmkit typestate compile-fail (D1, D8): setting a phi's fast-math flags is
 //! a mutation, and a phi a `Module<B, Verified>` mints is `ReadOnly`.
 //!
-//! `set_fast_math_flags` takes no `&Module<B, Unverified>` token at all, so
-//! before blocks and instructions carried their capability nothing stopped it
-//! on a verified module's phi: the flags the printer emits could be rewritten
-//! after `verify()`. The handle's own capability is now the only guard — and
-//! the one this fixture holds in place.
+//! A layout token from a second dynamic module has the same brand. The
+//! read-only capability must still refuse this setter at compile time.
 //!
 //! No upstream counterpart: `Instruction::setFastMathFlags` is a plain
 //! non-const method and LLVM has no verified-module typestate.
@@ -18,7 +15,8 @@ fn main() {
     let mut key = module.layout_token();
     let m = key.module();
     let f32_ty = m.f32_type();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(f32_ty)
@@ -54,9 +52,10 @@ fn main() {
         panic!("the parameter is a float phi");
     };
     let phi = phi.id();
+    let mut other = Module::dynamic("other");
     let m = module.verify().expect("verifies");
     m.resolve(phi)
         .expect("live ID")
-        .set_fast_math_flags(FastMathFlags::fast())
+        .set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
         .expect("set");
 }

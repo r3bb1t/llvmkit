@@ -6,7 +6,9 @@ fn main() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let id = key.globals().add_global("g", 0i32)?;
-    let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let block = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let builder = IrBuilder::at_end(&mut key, block)?;
     key.globals().edit_global(id)?.clear_initializer()?;

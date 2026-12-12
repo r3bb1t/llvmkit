@@ -1,9 +1,9 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:40:25
+  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:41:25
    |
-39 |                     let _ = CallBase::with_operand_bundles(
+40 |                     let _ = CallBase::with_operand_bundles(
    |                             ------------------------------ required by a bound introduced by this call
-40 |                         call,
+41 |                         call,
    |                         ^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -16,9 +16,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `CallInst<'_, Dyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `CallBase<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:44:46
+  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:45:46
    |
-44 |                     CallBase::set_attributes(call, &other, CallAttributeData::default());
+45 |                     CallBase::set_attributes(call, &mut layout, CallAttributeData::default());
    |                     ------------------------ ^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -33,11 +33,11 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `CallInst<'_, Dyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `CallBase<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:49:29
+  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:50:29
    |
-48 |                         let _ = CallBase::with_operand_bundles(
+49 |                         let _ = CallBase::with_operand_bundles(
    |                                 ------------------------------ required by a bound introduced by this call
-49 |                             invoke,
+50 |                             invoke,
    |                             ^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -50,9 +50,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `InvokeInst<'_, Dyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `CallBase<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:53:50
+  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:54:50
    |
-53 |                         CallBase::set_attributes(invoke, &other, CallAttributeData::default());
+54 |                         CallBase::set_attributes(invoke, &mut layout, CallAttributeData::default());
    |                         ------------------------ ^^^^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call
@@ -67,11 +67,11 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `InvokeInst<'_, Dyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `CallBase<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:57:29
+  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:58:29
    |
-56 |                         let _ = CallBase::with_operand_bundles(
+57 |                         let _ = CallBase::with_operand_bundles(
    |                                 ------------------------------ required by a bound introduced by this call
-57 |                             callbr,
+58 |                             callbr,
    |                             ^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -84,9 +84,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `CallBrInst<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `CallBase<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:61:50
+  --> tests/compile_fail/verified_call_base_trait_is_read_only.rs:62:50
    |
-61 |                         CallBase::set_attributes(callbr, &other, CallAttributeData::default());
+62 |                         CallBase::set_attributes(callbr, &mut layout, CallAttributeData::default());
    |                         ------------------------ ^^^^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call

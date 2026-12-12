@@ -26,7 +26,9 @@ fn build_int_add_accepts_int_value_and_rust_literal() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("inc", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -50,7 +52,9 @@ fn build_int_ops_unique_duplicate_requested_names() -> Result<(), IrError> {
     let m = key.module();
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type()])?;
-    let f = m.add_function_dyn("names", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("names", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let sp: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -90,7 +94,9 @@ fn build_int_sub_accepts_constant_and_argument() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    let f = m.add_function_dyn("dec", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("dec", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
@@ -117,7 +123,9 @@ fn build_ret_accepts_rust_literal_directly() -> Result<(), IrError> {
     let mut module = module_new!("r")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (), _>("one", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (), _>("one", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     b.ret(1_i32)?;
@@ -138,7 +146,9 @@ fn default_constant_folder_preserves_wide_apint_add() -> Result<(), IrError> {
     let m = key.module();
     let ty = m.int_type_n::<257>();
     let fn_ty = m.function_type(ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("wide", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("wide", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let high = ty.const_ap_int(&ApInt::one_bit_set(257, 256))?;
@@ -161,7 +171,9 @@ fn default_constant_folder_folds_udiv_to_constant() -> Result<(), IrError> {
     let m = key.module();
     let ty = m.i32_type();
     let fn_ty = m.function_type(ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
-    let f = m.add_function_dyn("quotient", fn_ty, Linkage::External)?;
+    let f = key
+        .globals()
+        .add_function_dyn("quotient", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let result = b.int_udiv(ty.const_int(9_i32), ty.const_int(3_i32), "q")?;
@@ -190,7 +202,9 @@ fn build_int_add_infers_width_from_literals_no_turbofish() -> Result<(), IrError
     let mut module = module_new!("no-turbofish")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_typed_function::<i32, (), _>("k", Linkage::External)?;
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (), _>("k", Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // `NoFolder` so the all-constant add materializes as a named
     // instruction; the default folder would collapse `2 + 3` to `5`.

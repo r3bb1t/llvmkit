@@ -49,7 +49,8 @@ fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
         .globals()
         .add_global("b", i32_ty.const_int(1_i32))
         .expect("@b");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(m.void_type())
@@ -138,7 +139,8 @@ fn an_nvptx_module_uniques_a_clash_without_the_dot() {
         Some("a.1")
     );
 
-    m.set_target_triple("nvptx64-nvidia-cuda");
+    key.set_target_triple("nvptx64-nvidia-cuda")
+        .expect("publish directive");
     m.resolve(c)
         .expect("live ID")
         .set_name(&mut key, "a")
@@ -220,7 +222,8 @@ fn every_global_kind_renames_and_prints_under_its_new_name() {
         .globals()
         .add_global("g", i32_ty.const_int(0_i32))
         .expect("@g");
-    let resolver = m
+    let resolver = key
+        .globals()
         .add_function_dyn(
             "resolver",
             m.function_type_no_parameters(ptr_ty)
@@ -334,7 +337,8 @@ fn renaming_a_function_recomputes_its_intrinsic_identity() {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let trap = m
+    let trap = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("llvm.trap");
     assert_eq!(
@@ -356,7 +360,8 @@ fn renaming_a_function_recomputes_its_intrinsic_identity() {
         Some(IntrinsicId::TRAP)
     );
 
-    let plain = m
+    let plain = key
+        .globals()
         .add_function_dyn(
             "plain",
             m.function_type_no_parameters(m.void_type())
@@ -384,8 +389,10 @@ fn renaming_a_function_recomputes_its_intrinsic_identity() {
 /// same name. Positive control: without the variable the declaration succeeds.
 #[test]
 fn a_global_variable_holding_an_intrinsic_name_blocks_its_declaration() {
-    let free = Module::dynamic("free");
-    free.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
+    let mut free = Module::dynamic("free");
+    free.layout_token()
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("a free name declares the intrinsic");
 
     let mut module = Module::dynamic("m");
@@ -395,8 +402,9 @@ fn a_global_variable_holding_an_intrinsic_name_blocks_its_declaration() {
         .add_global("llvm.trap", m.i32_type().const_int(0_i32))
         .expect("a global variable may take an llvm. name");
     let before = format!("{m}");
-    let refused =
-        m.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new());
+    let refused = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new());
     assert!(
         matches!(&refused, Err(IrError::DuplicateFunctionName { name }) if name == "llvm.trap"),
         "{refused:?}"
@@ -425,7 +433,8 @@ fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let stale = m
+    let stale = key
+        .globals()
         .add_function_dyn(
             "stale",
             m.function_type_no_parameters(m.i32_type())
@@ -438,7 +447,8 @@ fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
         .set_name(&mut key, "llvm.trap")
         .expect("a rename may take an llvm. name");
 
-    let trap = m
+    let trap = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("the stale holder is renamed and llvm.trap declared");
 
@@ -477,7 +487,8 @@ fn a_same_typed_definition_holding_an_intrinsic_name_is_returned() {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let body = m
+    let body = key
+        .globals()
         .add_function_dyn(
             "body",
             m.function_type_no_parameters(m.void_type())
@@ -505,7 +516,8 @@ fn a_same_typed_definition_holding_an_intrinsic_name_is_returned() {
     );
     let before = format!("{m}");
 
-    let trap = m
+    let trap = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("the definition is returned");
 
@@ -528,7 +540,8 @@ fn a_rename_onto_an_intrinsic_name_with_another_signature_stores_no_identity() {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(m.void_type())
@@ -568,7 +581,8 @@ fn is_intrinsic_answers_the_llvm_prefix_alone() {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type_no_parameters(m.void_type())
@@ -585,7 +599,8 @@ fn is_intrinsic_answers_the_llvm_prefix_alone() {
     assert!(m.resolve(f).expect("live ID").is_intrinsic());
     assert_eq!(m.resolve(f).expect("live ID").intrinsic_id(), None);
 
-    let trap = m
+    let trap = key
+        .globals()
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("llvm.trap");
     assert!(m.resolve(trap).expect("live ID").is_intrinsic());
@@ -612,7 +627,8 @@ fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
         .globals()
         .add_global("g", i32_ty.const_int(0_i32))
         .expect("@g");
-    let f = m
+    let f = key
+        .globals()
         .add_function_dyn(
             "f",
             m.function_type(m.void_type(), [i32_ty.as_type()])
@@ -672,7 +688,7 @@ fn a_void_value_refuses_a_name() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(m.void_type(), [i32_ty.as_type(), ptr_ty.as_type()])?,
         Linkage::External,
@@ -770,7 +786,7 @@ fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alon
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
-    let f = m.add_function_dyn(
+    let f = key.globals().add_function_dyn(
         "f",
         m.function_type(m.void_type(), [ptr_ty.as_type(), m.i32_type().as_type()])?,
         Linkage::External,
@@ -789,7 +805,9 @@ fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alon
         .expect("the definition is the intrinsic");
     let before = format!("{m}");
 
-    let declared = m.get_or_insert_intrinsic_declaration_by_id(id, [ptr_ty.as_type()])?;
+    let declared = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(id, [ptr_ty.as_type()])?;
 
     assert_eq!(declared, f);
     assert_eq!(m.resolve(f)?.param(0)?.name().as_deref(), Some("p"));
@@ -819,7 +837,7 @@ fn a_refused_intrinsic_declaration_leaves_a_mismatched_holder_alone() -> Result<
     let mut key = module.layout_token();
     let m = key.module();
     let other = Module::dynamic("other");
-    let holder = m.add_function_dyn(
+    let holder = key.globals().add_function_dyn(
         "holder",
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,
@@ -827,7 +845,7 @@ fn a_refused_intrinsic_declaration_leaves_a_mismatched_holder_alone() -> Result<
     m.resolve(holder)?.set_name(&mut key, "llvm.ctpop.i32")?;
     let before = format!("{m}");
 
-    let refused = m.get_or_insert_intrinsic_declaration_by_id(
+    let refused = key.globals().get_or_insert_intrinsic_declaration_by_id(
         IntrinsicId::CTPOP,
         [other.i32_type().as_type()],
     );
@@ -839,8 +857,9 @@ fn a_refused_intrinsic_declaration_leaves_a_mismatched_holder_alone() -> Result<
     );
     assert_eq!(m.resolve(holder)?.name().as_deref(), Some("llvm.ctpop.i32"));
 
-    let ctpop =
-        m.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::CTPOP, [m.i32_type().as_type()])?;
+    let ctpop = key
+        .globals()
+        .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::CTPOP, [m.i32_type().as_type()])?;
     assert_ne!(ctpop, holder);
     assert_eq!(
         m.resolve(holder)?.name().as_deref(),

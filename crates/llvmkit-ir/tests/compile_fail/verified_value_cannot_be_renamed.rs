@@ -19,7 +19,8 @@ fn main() {
     let mut a_key = a_module.layout_token();
     let a = a_key.module();
     let i32_ty = a.i32_type();
-    let f = a
+    let f = a_key
+        .globals()
         .add_function_dyn(
             "f",
             a.function_type_no_parameters(i32_ty)

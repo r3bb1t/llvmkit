@@ -1,7 +1,7 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_label_call_is_read_only.rs:47:47
+  --> tests/compile_fail/verified_block_label_call_is_read_only.rs:48:47
    |
-47 |     let _ = m.resolve(head).expect("live ID").call((seven,));
+48 |     let _ = m.resolve(head).expect("live ID").call((seven,));
    |                                               ^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
