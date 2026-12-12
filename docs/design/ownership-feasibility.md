@@ -130,12 +130,14 @@ and recovery through single-pass drivers. Position proofs cover constants,
 global values, parameters of the current function, and preceding definitions
 in the insertion block. Cross-block proofs need current CFG evidence.
 
-The checked leaf reserves a revision before each covered write and stores
-interruption before the first structural change. Each successful write
-expires earlier acquisitions in independent managers, even between
-verifications. This stamp is conservative and module-wide. Precise
-preservation across unrelated body edits and legacy write accounting
-need the later mutation migration.
+`ModuleCore::begin_semantic_edit` reserves the next revision and records
+interruption before a covered write. The callers in this slice are
+`IrBuilder::append_checked_value`, the owning function linkage and
+visibility setters, the owning function and global DSO-local setters,
+and instruction metadata attachment. The function and module managers
+compare the module-wide revision on acquisition, even between
+verifications. This conservative stamp can expire results for unrelated
+bodies. Legacy writes outside these paths still need separate accounting.
 
 The provider correction separates registration from dependency queries.
 The owner configures an `Analyses` bundle or a standalone manager. Explicit
@@ -155,6 +157,14 @@ held legacy handle can still change. Shared fold validation covers local
 availability for checked integer operations and erased fold results.
 Ordinary explicit operands retain the parser's forward-reference path.
 
+`IrStruct` follows the same position boundary. Its generated fallible
+field accessors require `ir_builder::OrdinaryPosition`. The `try_build`
+trait declaration and implementation share that bound. Construction starts
+with `try_struct_poison` and uses `insert_field` for the declared schema.
+Extraction returns the selected `IrField::Value`. Infallible methods keep
+their `PositionedAtEnd` signatures. Aggregate emission remains outside the
+protected operations and the checked integer write path.
+
 The slice retains legacy setters, the existing arena and the existing
 folder error type. The recovering drivers are
 `run_function_pass_recover` and `run_module_pass_recover`. They preserve
@@ -164,9 +174,29 @@ owner as possibly modified. Covered writes advance the revision and
 interrupted writes have restricted recovery. Pipeline recovery and complete
 leaf encapsulation remain later work.
 
+## M4 verification
+
+At `d7e7af08`, the schema tests verify nested field types and insertion
+before a terminator. The compiler rejects construction and extraction
+inside a protected position. The release comparison with `dcfd6dc0`
+reproduced the emitted IR, LLVM 22.1.4 verification, use-list checks and
+folding results. The [timing distributions](ownership-feasibility/handoff.md#retained-timing-evidence)
+from `85a6cfd2` remain within the acceptance threshold.
+
+At `84574b82` the checked writer also has a full-cycle name exhaustion
+test. The test shortens the suffix range only under `cfg(test)` and
+verifies refusal before publication. The generated bound and test
+changes leave the measured runtime paths intact. The
+[workspace gate results](ownership-feasibility/handoff.md#workspace-quality-gates)
+separate the remaining baseline failures from the M4 checks. Explicit
+review and approval of the slice are required before M5–M7.
+
 Run the end-to-end case and structural regressions with the pinned toolchain.
+For the source-dependent diagnostic comparison, follow the
+[compiler evidence](ownership-feasibility/handoff.md#compiler-evidence).
 
 ```sh
-cargo +1.96.0 test --locked -p llvmkit-ir --lib --test ownership_feasibility --test typestate_compile_fail --test upstream_registry_drift
+cargo +1.96.0 test --locked -p llvmkit-macros -p llvmkit-ir --lib --test ownership_feasibility --test analysis_providers --test typestate_compile_fail --test upstream_registry_drift
+cargo +1.96.0 test --locked -p llvmkit-ir --test derived_struct_schema --test struct_schema --test struct_typestate --test custom_folder_struct_reads
 cargo +1.96.0 test --locked -p llvmkit-asmparser --test parser_corpus --test parser_module_headers --test typed_pass_handlers
 ```
