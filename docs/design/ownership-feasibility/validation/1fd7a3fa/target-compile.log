@@ -1,0 +1,1645 @@
+   Compiling llvmkit-ir v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-ir)
+    Finished `test` profile [unoptimized] target(s) in 0.19s
+     Running tests/typestate_compile_fail.rs (target/debug/deps/typestate_compile_fail-67a439368bc4e853)
+
+running 4 tests
+   Compiling libc v0.2.186
+   Compiling proc-macro2 v1.0.106
+    Checking cfg-if v1.0.4
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.45
+   Compiling getrandom v0.3.4
+   Compiling equivalent v1.0.2
+   Compiling winnow v1.0.2
+   Compiling hashbrown v0.17.0
+    Checking bitflags v2.11.1
+   Compiling indexmap v2.14.0
+   Compiling toml_parser v1.1.2+spec-1.1.0
+   Compiling syn v2.0.117
+   Compiling getrandom v0.4.3
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling rustix v1.1.6
+   Compiling zerocopy v0.8.52
+   Compiling toml_edit v0.25.12+spec-1.1.0
+    Checking rand_core v0.9.5
+   Compiling llvmkit-tablegen v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-tablegen)
+   Compiling autocfg v1.5.1
+   Compiling thiserror v2.0.18
+    Checking linux-raw-sys v0.12.1
+   Compiling llvmkit-ir v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-ir)
+   Compiling num-traits v0.2.19
+   Compiling thiserror-impl v2.0.18
+   Compiling proc-macro-crate v3.5.0
+    Checking fastrand v2.4.1
+    Checking once_cell v1.21.4
+    Checking tempfile v3.27.0
+   Compiling llvmkit-macros v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-macros)
+    Checking ppv-lite86 v0.2.21
+    Checking wait-timeout v0.2.1
+    Checking boxcar v0.2.14
+    Checking bit-vec v0.8.0
+    Checking fnv v1.0.7
+    Checking itoa v1.0.18
+    Checking quick-error v1.2.3
+    Checking rusty-fork v0.3.1
+    Checking bit-set v0.8.0
+    Checking rand_chacha v0.9.0
+    Checking rand_xorshift v0.4.0
+    Checking rand v0.9.4
+    Checking regex-syntax v0.8.11
+    Checking unarray v0.1.4
+    Checking proptest v1.11.0
+    Checking llvmkit-transforms v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-transforms)
+    Checking llvmkit-ir-tests v0.0.0 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/tests/trybuild/llvmkit-ir)
+    Finished `dev` profile [unoptimized] target(s) in 49.10s
+
+
+test analysis_provider_compile_fail has been running for over 60 seconds
+test handler_compile_fail has been running for over 60 seconds
+test memory_read_compile_fail has been running for over 60 seconds
+test typestate_compile_fail has been running for over 60 seconds
+test tests/compile_fail/memory_instruction_wrong_brand.rs ... ok
+test tests/compile_fail/memory_instruction_unverified.rs ... ok
+test tests/compile_fail/memory_location_across_unverify.rs ... ok
+test tests/compile_fail/alias_results_across_unverify.rs ... ok
+
+
+test memory_read_compile_fail ... ok
+    Checking llvmkit-ir-tests v0.0.0 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/tests/trybuild/llvmkit-ir)
+    Finished `dev` profile [unoptimized] target(s) in 0.06s
+
+
+test tests/compile_fail/handler_read_cannot_return_analysis.rs ... ok
+test tests/compile_fail/handler_read_cannot_return_alias_results.rs ... ok
+test tests/compile_fail/alias_results_cannot_outlive_globals_mod_ref.rs ... ok
+test tests/compile_fail/handler_read_cannot_return_memory_ssa.rs ... ok
+test tests/compile_fail/handler_read_cannot_return_forward_idf.rs ... ok
+test tests/compile_fail/handler_read_cannot_return_verified_read.rs ... ok
+test tests/compile_fail/manager_result_cannot_cross_unverify.rs ... ok
+test tests/compile_fail/handler_inspect_cannot_request_editor.rs ... ok
+test tests/compile_fail/handler_function_cannot_request_module_input.rs ... ok
+test tests/compile_fail/handler_read_only_module_cannot_edit.rs ... ok
+test tests/compile_fail/module_analysis_wrong_brand.rs ... ok
+
+
+test handler_compile_fail ... ok
+    Checking llvmkit-ir-tests v0.0.0 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/tests/trybuild/llvmkit-ir)
+    Finished `dev` profile [unoptimized] target(s) in 0.06s
+
+
+test tests/compile_fail/function_provider_cannot_register.rs ... ok
+test tests/compile_fail/module_provider_cannot_register.rs ... ok
+test tests/compile_fail/bundle_registration_requires_owner.rs ... ok
+test tests/compile_fail/prefetch_cannot_replace_provider.rs ... ok
+
+
+test analysis_provider_compile_fail ... ok
+   Compiling libc v0.2.186
+   Compiling cfg-if v1.0.4
+   Compiling bitflags v2.11.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.3.4
+   Compiling rand_core v0.9.5
+   Compiling getrandom v0.4.3
+   Compiling zerocopy v0.8.52
+   Compiling fastrand v2.4.1
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling thiserror v2.0.18
+   Compiling wait-timeout v0.2.1
+   Compiling bit-vec v0.8.0
+   Compiling quick-error v1.2.3
+   Compiling itoa v1.0.18
+   Compiling fnv v1.0.7
+   Compiling boxcar v0.2.14
+   Compiling llvmkit-ir v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-ir)
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_chacha v0.9.0
+   Compiling rusty-fork v0.3.1
+   Compiling bit-set v0.8.0
+   Compiling num-traits v0.2.19
+   Compiling rand_xorshift v0.4.0
+   Compiling rand v0.9.4
+   Compiling unarray v0.1.4
+   Compiling regex-syntax v0.8.11
+   Compiling proptest v1.11.0
+   Compiling llvmkit-transforms v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-transforms)
+   Compiling llvmkit-ir-tests v0.0.0 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/tests/trybuild/llvmkit-ir)
+    Finished `dev` profile [unoptimized] target(s) in 33.56s
+
+
+test tests/compile_fail/extract_value_dyn_empty_slice_compiles.rs [should pass] ... ok
+test tests/compile_fail/add_function_removed.rs [should fail to compile] ... ok
+test tests/compile_fail/position_at_end_terminated_block.rs [should fail to compile] ... ok
+test tests/compile_fail/builder_cannot_terminate_twice.rs [should fail to compile] ... ok
+test tests/compile_fail/second_builder_while_first_lives.rs [should fail to compile] ... ok
+test tests/compile_fail/erase_anchor_while_builder_lives.rs [should fail to compile] ... ok
+test tests/compile_fail/module_pass_holds_one_function_mutator.rs [should fail to compile] ... ok
+test tests/compile_fail/position_at_end_needs_a_unique_brand.rs [should fail to compile] ... ok
+test tests/compile_fail/module_pass_holds_one_reshape_mutator.rs [should fail to compile] ... ok
+test tests/compile_fail/pass_builder_cannot_terminate.rs [should fail to compile] ... ok
+test tests/compile_fail/terminating_bound_names_its_rule.rs [should fail to compile] ... ok
+test tests/compile_fail/pass_builder_cannot_reposition.rs [should fail to compile] ... ok
+test tests/compile_fail/pass_builder_holds_its_context.rs [should fail to compile] ... ok
+test tests/compile_fail/availability_requires_its_position.rs [should fail to compile] ... ok
+test tests/compile_fail/available_cannot_escape.rs [should fail to compile] ... ok
+test tests/compile_fail/available_proof_cannot_be_forged.rs [should fail to compile] ... ok
+test tests/compile_fail/available_width_cannot_change.rs [should fail to compile] ... ok
+test tests/compile_fail/protected_position_refuses_erased_emission.rs [should fail to compile] ... ok
+test tests/compile_fail/protected_position_views_are_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/protected_availability_requires_typed_value.rs [should fail to compile] ... ok
+test tests/compile_fail/memory_ssa_rejects_another_function_scope.rs [should fail to compile] ... ok
+test tests/compile_fail/save_insert_point_unpositioned.rs [should fail to compile] ... ok
+test tests/compile_fail/retained_unterminated_block_cannot_reposition.rs [should fail to compile] ... ok
+test tests/compile_fail/terminated_block_cannot_start_cursor.rs [should fail to compile] ... ok
+test tests/compile_fail/raw_phi_builder_is_unnameable.rs [should fail to compile] ... ok
+test tests/compile_fail/global_id_cannot_be_a_phi_result.rs [should fail to compile] ... ok
+test tests/compile_fail/cfg_block_reserved_for_one_terminator.rs [should fail to compile] ... ok
+test tests/compile_fail/cfg_replacement_requires_a_terminator_witness.rs [should fail to compile] ... ok
+test tests/compile_fail/cfg_split_requires_the_right_terminator_and_constant.rs [should fail to compile] ... ok
+test tests/compile_fail/clone_requires_a_computation_witness.rs [should fail to compile] ... ok
+test tests/compile_fail/retained_open_switch_cannot_add_after_finish.rs [should fail to compile] ... ok
+test tests/compile_fail/retained_open_indirectbr_cannot_add_after_finish.rs [should fail to compile] ... ok
+test tests/compile_fail/retained_open_landingpad_cannot_add_after_finish.rs [should fail to compile] ... ok
+test tests/compile_fail/retained_open_catchswitch_cannot_add_after_finish.rs [should fail to compile] ... ok
+test tests/compile_fail/finished_switch_cannot_reopen_through_terminator_kind.rs [should fail to compile] ... ok
+test tests/compile_fail/finished_landingpad_cannot_reopen_through_instruction_kind.rs [should fail to compile] ... ok
+test tests/compile_fail/per_opcode_handle_cannot_mint_instruction.rs [should fail to compile] ... ok
+test tests/compile_fail/value_cannot_mint_instruction_lifecycle.rs [should fail to compile] ... ok
+test tests/compile_fail/block_terminator_view_cannot_erase.rs [should fail to compile] ... ok
+test tests/compile_fail/reshape_stale_cfg_analysis_across_edit.rs [should fail to compile] ... ok
+test tests/compile_fail/atomicrmw_set_value_requires_token.rs [should fail to compile] ... ok
+test tests/compile_fail/patchbody_cannot_erase_terminator.rs [should fail to compile] ... ok
+test tests/compile_fail/call_void_no_return_accessor.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_function_params_reject_wrong_binding.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_function_params_require_facade.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_function_params_token_cannot_escape.rs [should fail to compile] ... ok
+test tests/compile_fail/set_struct_body_twice.rs [should fail to compile] ... ok
+test tests/compile_fail/ir_struct_tuple_shape.rs [should fail to compile] ... ok
+test tests/compile_fail/ir_struct_generics.rs [should fail to compile] ... ok
+test tests/compile_fail/ir_struct_unknown_attribute.rs [should fail to compile] ... ok
+test tests/compile_fail/ir_struct_accessor_type_mismatch.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0308]: `?` operator has incompatible types
+  --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:26:21
+   |
+26 |     expects_pointer(point.try_x(&b)?);
+   |                     ^^^^^^^^^^^^^^^^ expected `PointerValue<'_, SpaceDyn, _>`, found `IntValue<'_, i32, DynBrand>`
+   |
+   = note: `?` operator cannot convert from `IntValue<'_, i32, DynBrand>` to `PointerValue<'_, SpaceDyn, _>`
+   = note: expected struct `PointerValue<'_, SpaceDyn, _>`
+              found struct `IntValue<'_, i32, DynBrand>`
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:8:10
+  |
+8 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:8:10
+  |
+8 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:8:10
+  |
+8 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: `?` operator has incompatible types
+  --> tests/compile_fail/ir_struct_accessor_type_mismatch.rs:26:21
+   |
+26 |     expects_pointer(point.try_x(&b)?);
+   |                     ^^^^^^^^^^^^^^^^ expected `PointerValue<'_, SpaceDyn, _>`, found `IntValue<'_, i32, DynBrand>`
+   |
+   = note: `?` operator cannot convert from `IntValue<'_, i32, DynBrand>` to `PointerValue<'_, SpaceDyn, _>`
+   = note: expected struct `PointerValue<'_, SpaceDyn, _>`
+              found struct `IntValue<'_, i32, DynBrand>`
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/ir_struct_cross_module_brand.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: the trait bound `PointValue<'_, Left>: IntoIrField<'_, Point, Right>` is not satisfied
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:36:48
+   |
+36 |     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
+   |                     ------------               ^ unsatisfied trait bound
+   |                     |
+   |                     required by a bound introduced by this call
+   |
+help: the trait `IntoLayoutValue<'_, Point, Right>` is not implemented for `PointValue<'_, Left>`
+      but trait `IntoLayoutValue<'_, Point, Left>` is implemented for it
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^
+   = help: for that trait implementation, expected `Left`, found `Right`
+   = note: required for `PointValue<'_, Left>` to implement `IntoIrField<'_, Point, Right>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+  --> src/ir_builder.rs
+   |
+   |     pub fn insert_field<Schema, Field, Aggregate, FieldValue, Name>(
+   |            ------------ required by a bound in this associated function
+...
+   |         Aggregate: IntoIrField<'ctx, Schema, B>,
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `PointValue<'_, Left>: IntoIrField<'_, Point, Right>` is not satisfied
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:36:48
+   |
+36 |     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
+   |                     ------------               ^ unsatisfied trait bound
+   |                     |
+   |                     required by a bound introduced by this call
+   |
+help: the trait `IntoLayoutValue<'_, Point, Right>` is not implemented for `PointValue<'_, Left>`
+      but trait `IntoLayoutValue<'_, Point, Left>` is implemented for it
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^
+   = help: for that trait implementation, expected `Left`, found `Right`
+   = note: required for `PointValue<'_, Left>` to implement `IntoIrField<'_, Point, Right>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+  --> src/ir_builder.rs
+   |
+   |     pub fn insert_field<Schema, Field, Aggregate, FieldValue, Name>(
+   |            ------------ required by a bound in this associated function
+...
+   |         Aggregate: IntoIrField<'ctx, Schema, B>,
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/ir_struct_try_from_cross_module_brand.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: the trait bound `PointValue<'_, Left>: IntoIrField<'_, Point, Right>` is not satisfied
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:38:48
+   |
+38 |     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
+   |                     ------------               ^ unsatisfied trait bound
+   |                     |
+   |                     required by a bound introduced by this call
+   |
+help: the trait `IntoLayoutValue<'_, Point, Right>` is not implemented for `PointValue<'_, Left>`
+      but trait `IntoLayoutValue<'_, Point, Left>` is implemented for it
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^
+   = help: for that trait implementation, expected `Left`, found `Right`
+   = note: required for `PointValue<'_, Left>` to implement `IntoIrField<'_, Point, Right>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+  --> src/ir_builder.rs
+   |
+   |     pub fn insert_field<Schema, Field, Aggregate, FieldValue, Name>(
+   |            ------------ required by a bound in this associated function
+...
+   |         Aggregate: IntoIrField<'ctx, Schema, B>,
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `PointValue<'_, Left>: IntoIrField<'_, Point, Right>` is not satisfied
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:38:48
+   |
+38 |     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
+   |                     ------------               ^ unsatisfied trait bound
+   |                     |
+   |                     required by a bound introduced by this call
+   |
+help: the trait `IntoLayoutValue<'_, Point, Right>` is not implemented for `PointValue<'_, Left>`
+      but trait `IntoLayoutValue<'_, Point, Left>` is implemented for it
+  --> tests/compile_fail/ir_struct_try_from_cross_module_brand.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^
+   = help: for that trait implementation, expected `Left`, found `Right`
+   = note: required for `PointValue<'_, Left>` to implement `IntoIrField<'_, Point, Right>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+  --> src/ir_builder.rs
+   |
+   |     pub fn insert_field<Schema, Field, Aggregate, FieldValue, Name>(
+   |            ------------ required by a bound in this associated function
+...
+   |         Aggregate: IntoIrField<'ctx, Schema, B>,
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::insert_field`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/ir_struct_empty_name.rs [should fail to compile] ... ok
+test tests/compile_fail/field_layout_not_a_layout.rs [should fail to compile] ... ok
+test tests/compile_fail/schema_name_empty.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: a struct schema's NAME must not be empty
+ --> $RUST/core/src/panic.rs
+  |
+  = note: evaluation of `llvmkit_ir::ModuleRef::<'_, main::__LlvmkitGeneratedBrand>::mint_struct_of::<EmptyName>::{constant#0}` failed here
+  |
+ ::: src/module.rs
+  |
+  | /             assert!(
+  | |                 !S::NAME.is_empty(),
+  | |                 "a struct schema's NAME must not be empty"
+  | |             )
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/module.rs
+  |
+  | /         const {
+  | |             assert!(
+  | |                 !S::NAME.is_empty(),
+  | |                 "a struct schema's NAME must not be empty"
+  | |             )
+  | |         };
+  | |_________^
+
+note: the above error was encountered while instantiating `fn ModuleRef::<'_, __LlvmkitGeneratedBrand>::mint_struct_of::<EmptyName>`
+ --> src/struct_schema.rs
+  |
+  |         let slot = module.mint_struct_of::<S>()?;
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: a struct schema's NAME must not be empty
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `llvmkit_ir::ModuleRef::<'_, main::__LlvmkitGeneratedBrand>::mint_struct_of::<EmptyName>::{constant#0}` failed here
+  |
+ ::: src/module.rs
+  |
+  | /             assert!(
+  | |                 !S::NAME.is_empty(),
+  | |                 "a struct schema's NAME must not be empty"
+  | |             )
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/module.rs
+  |
+  | /         const {
+  | |             assert!(
+  | |                 !S::NAME.is_empty(),
+  | |                 "a struct schema's NAME must not be empty"
+  | |             )
+  | |         };
+  | |_________^
+
+note: the above error was encountered while instantiating `fn ModuleRef::<'_, __LlvmkitGeneratedBrand>::mint_struct_of::<EmptyName>`
+ --> src/struct_schema.rs
+  |
+  |         let slot = module.mint_struct_of::<S>()?;
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/field_read_on_dyn_brand.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: `DynBrand` can name more than one live module
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:22:19
+   |
+22 |     let _ = point.x(&b);
+   |                   ^ the trait `UniqueBrand` is not implemented for `DynBrand`
+   |
+   = note: in brand-generic code, add `B: UniqueBrand`; for a `Module::dynamic` module, use the `try_` form, which checks
+note: required by a bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+11 | struct Point {
+12 |     x: i32,
+   |     - required by a bound in this associated function
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `DynBrand` can name more than one live module
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:22:19
+   |
+22 |     let _ = point.x(&b);
+   |                   ^ the trait `UniqueBrand` is not implemented for `DynBrand`
+   |
+   = note: in brand-generic code, add `B: UniqueBrand`; for a `Module::dynamic` module, use the `try_` form, which checks
+note: required by a bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+11 | struct Point {
+12 |     x: i32,
+   |     - required by a bound in this associated function
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/field_read_with_custom_folder.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: `MyFolder` is not one of llvmkit's own folders
+  --> tests/compile_fail/field_read_with_custom_folder.rs:28:21
+   |
+28 |     let _ = point.x(&b);
+   |                   - ^^ not a `TrustedFolder`
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+help: the trait `TrustedFolder<'_, __LlvmkitGeneratedBrand>` is not implemented for `MyFolder`
+  --> tests/compile_fail/field_read_with_custom_folder.rs:18:1
+   |
+18 | struct MyFolder;
+   | ^^^^^^^^^^^^^^^
+   = note: a read without `?` takes `NoFolder` or `ConstantFolder`; with a folder of your own, use the `try_` form, which checks what it folds
+help: the following other types implement trait `TrustedFolder<'ctx, B>`
+  --> src/ir_builder/no_folder.rs
+   |
+   | impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for NoFolder {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NoFolder`
+   |
+  ::: src/ir_builder/constant_folder.rs
+   |
+   | impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for ConstantFolder {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ConstantFolder`
+note: required by a bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+  --> tests/compile_fail/field_read_with_custom_folder.rs:12:10
+   |
+12 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+13 | struct Point {
+14 |     x: i32,
+   |     - required by a bound in this associated function
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_read_with_custom_folder.rs:12:10
+   |
+12 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_read_with_custom_folder.rs:12:10
+   |
+12 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_read_with_custom_folder.rs:12:10
+   |
+12 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `MyFolder` is not one of llvmkit's own folders
+  --> tests/compile_fail/field_read_with_custom_folder.rs:28:21
+   |
+28 |     let _ = point.x(&b);
+   |                   - ^^ not a `TrustedFolder`
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+help: the trait `TrustedFolder<'_, __LlvmkitGeneratedBrand>` is not implemented for `MyFolder`
+  --> tests/compile_fail/field_read_with_custom_folder.rs:18:1
+   |
+18 | struct MyFolder;
+   | ^^^^^^^^^^^^^^^
+   = note: a read without `?` takes `NoFolder` or `ConstantFolder`; with a folder of your own, use the `try_` form, which checks what it folds
+help: the following other types implement trait `TrustedFolder<'ctx, B>`
+  --> src/ir_builder/no_folder.rs
+   |
+   | impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for NoFolder {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NoFolder`
+   |
+  ::: src/ir_builder/constant_folder.rs
+   |
+   | impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for ConstantFolder {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ConstantFolder`
+note: required by a bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+  --> tests/compile_fail/field_read_with_custom_folder.rs:12:10
+   |
+12 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::x`
+13 | struct Point {
+14 |     x: i32,
+   |     - required by a bound in this associated function
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/build_with_dyn_pointer.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` is not a build argument for a field laid out as `llvmkit_ir::Ptr`
+  --> tests/compile_fail/build_with_dyn_pointer.rs:22:28
+   |
+22 |     let _ = node.build(&b, slot, "n");
+   |                  -----     ^^^^ not a `FieldArg` for this field
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: a build without `?` takes a view handle of the field's own type (for `Ptr`, an address-space-0 `PointerValue`) or a Rust scalar literal; storable ids and other values go through `try_build`, which checks, and a `SpaceDyn` pointer is narrowed first with `PointerValue::try_from`
+help: the trait `FieldArg<'_, llvmkit_ir::Ptr, __LlvmkitGeneratedBrand>` is not implemented for `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand, Mutable>`
+      but it is implemented for `PointerValue<'_, llvmkit_ir::Space<0>, __LlvmkitGeneratedBrand, _>`
+  --> src/struct_schema.rs
+   |
+   | / impl<'ctx, B: UniqueBrand + 'ctx, C: Capability, const AS: u32> FieldArg<'ctx, Ptr<AS>, B>
+   | |     for PointerValue<'ctx, crate::Space<AS>, B, C>
+   | |__________________________________________________^
+   = help: for that trait implementation, expected `llvmkit_ir::Space<0>`, found `SpaceDyn`
+note: required by a bound in `NodeBuild::build`
+  --> tests/compile_fail/build_with_dyn_pointer.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `NodeBuild::build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/build_with_dyn_pointer.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/build_with_dyn_pointer.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/build_with_dyn_pointer.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` is not a build argument for a field laid out as `llvmkit_ir::Ptr`
+  --> tests/compile_fail/build_with_dyn_pointer.rs:22:28
+   |
+22 |     let _ = node.build(&b, slot, "n");
+   |                  -----     ^^^^ not a `FieldArg` for this field
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: a build without `?` takes a view handle of the field's own type (for `Ptr`, an address-space-0 `PointerValue`) or a Rust scalar literal; storable ids and other values go through `try_build`, which checks, and a `SpaceDyn` pointer is narrowed first with `PointerValue::try_from`
+help: the trait `FieldArg<'_, llvmkit_ir::Ptr, __LlvmkitGeneratedBrand>` is not implemented for `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand, Mutable>`
+      but it is implemented for `PointerValue<'_, llvmkit_ir::Space<0>, __LlvmkitGeneratedBrand, _>`
+  --> src/struct_schema.rs
+   |
+   | / impl<'ctx, B: UniqueBrand + 'ctx, C: Capability, const AS: u32> FieldArg<'ctx, Ptr<AS>, B>
+   | |     for PointerValue<'ctx, crate::Space<AS>, B, C>
+   | |__________________________________________________^
+   = help: for that trait implementation, expected `llvmkit_ir::Space<0>`, found `SpaceDyn`
+note: required by a bound in `NodeBuild::build`
+  --> tests/compile_fail/build_with_dyn_pointer.rs:10:10
+   |
+10 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `NodeBuild::build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/try_build_with_dyn_pointer.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0271]: type mismatch resolving `<PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand> as IntoPointerValue<'_, __LlvmkitGeneratedBrand>>::Space == Space<0>`
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:23:32
+   |
+23 |     let _ = node.try_build(&b, slot, "n")?;
+   |                  ---------     ^^^^ expected `Space<0>`, found `SpaceDyn`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: expected struct `llvmkit_ir::Space<0>`
+              found struct `SpaceDyn`
+   = note: required for `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` to implement `IntoLayoutValue<'_, llvmkit_ir::Ptr, __LlvmkitGeneratedBrand>`
+   = note: required for `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` to implement `IntoIrField<'_, llvmkit_ir::Ptr, __LlvmkitGeneratedBrand>`
+note: required by a bound in `NodeBuild::try_build`
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `NodeBuild::try_build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand> as IntoPointerValue<'_, __LlvmkitGeneratedBrand>>::Space == Space<0>`
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:23:32
+   |
+23 |     let _ = node.try_build(&b, slot, "n")?;
+   |                  ---------     ^^^^ expected `Space<0>`, found `SpaceDyn`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: expected struct `llvmkit_ir::Space<0>`
+              found struct `SpaceDyn`
+   = note: required for `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` to implement `IntoLayoutValue<'_, llvmkit_ir::Ptr, __LlvmkitGeneratedBrand>`
+   = note: required for `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` to implement `IntoIrField<'_, llvmkit_ir::Ptr, __LlvmkitGeneratedBrand>`
+note: required by a bound in `NodeBuild::try_build`
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `NodeBuild::try_build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/type_size_has_no_order.rs [should fail to compile] ... ok
+test tests/compile_fail/data_layout_takes_an_address_space.rs [should fail to compile] ... ok
+test tests/compile_fail/build_with_id.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: `IntValueId<i32, __LlvmkitGeneratedBrand>` is not a build argument for a field laid out as `i32`
+  --> tests/compile_fail/build_with_id.rs:24:29
+   |
+24 |     let _ = point.build(&b, x.id(), 7_i32, "p");
+   |                   -----     ^^^^^^ not a `FieldArg` for this field
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+   = help: the trait `FieldArg<'_, i32, __LlvmkitGeneratedBrand>` is not implemented for `IntValueId<i32, __LlvmkitGeneratedBrand>`
+   = note: a build without `?` takes a view handle of the field's own type (for `Ptr`, an address-space-0 `PointerValue`) or a Rust scalar literal; storable ids and other values go through `try_build`, which checks, and a `SpaceDyn` pointer is narrowed first with `PointerValue::try_from`
+   = help: the following other types implement trait `FieldArg<'ctx, L, B>`:
+             `ArrayValue<'ctx, L, ArrLen<N>, B, C>` implements `FieldArg<'ctx, [L; N], B>`
+             `FloatValue<'ctx, f32, B, C>` implements `FieldArg<'ctx, f32, B>`
+             `FloatValue<'ctx, f64, B, C>` implements `FieldArg<'ctx, f64, B>`
+             `FloatValue<'ctx, llvmkit_ir::Bfloat, B, C>` implements `FieldArg<'ctx, llvmkit_ir::Bfloat, B>`
+             `FloatValue<'ctx, llvmkit_ir::Fp128, B, C>` implements `FieldArg<'ctx, llvmkit_ir::Fp128, B>`
+             `FloatValue<'ctx, llvmkit_ir::Half, B, C>` implements `FieldArg<'ctx, llvmkit_ir::Half, B>`
+             `FloatValue<'ctx, llvmkit_ir::PpcFp128, B, C>` implements `FieldArg<'ctx, llvmkit_ir::PpcFp128, B>`
+             `FloatValue<'ctx, llvmkit_ir::X86Fp80, B, C>` implements `FieldArg<'ctx, llvmkit_ir::X86Fp80, B>`
+           and $N others
+note: required by a bound in `PointBuild::build`
+  --> tests/compile_fail/build_with_id.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointBuild::build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider removing this method call, as the receiver has type `IntValue<'_, i32, __LlvmkitGeneratedBrand>` and `IntValue<'_, i32, __LlvmkitGeneratedBrand>: FieldArg<'_, i32, __LlvmkitGeneratedBrand>` trivially holds
+   |
+24 -     let _ = point.build(&b, x.id(), 7_i32, "p");
+24 +     let _ = point.build(&b, x, 7_i32, "p");
+   |
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/build_with_id.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/build_with_id.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/build_with_id.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `IntValueId<i32, __LlvmkitGeneratedBrand>` is not a build argument for a field laid out as `i32`
+  --> tests/compile_fail/build_with_id.rs:24:29
+   |
+24 |     let _ = point.build(&b, x.id(), 7_i32, "p");
+   |                   -----     ^^^^^^ not a `FieldArg` for this field
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+   = help: the trait `FieldArg<'_, i32, __LlvmkitGeneratedBrand>` is not implemented for `IntValueId<i32, __LlvmkitGeneratedBrand>`
+   = note: a build without `?` takes a view handle of the field's own type (for `Ptr`, an address-space-0 `PointerValue`) or a Rust scalar literal; storable ids and other values go through `try_build`, which checks, and a `SpaceDyn` pointer is narrowed first with `PointerValue::try_from`
+   = help: the following other types implement trait `FieldArg<'ctx, L, B>`:
+             `ArrayValue<'ctx, L, ArrLen<N>, B, C>` implements `FieldArg<'ctx, [L; N], B>`
+             `FloatValue<'ctx, f32, B, C>` implements `FieldArg<'ctx, f32, B>`
+             `FloatValue<'ctx, f64, B, C>` implements `FieldArg<'ctx, f64, B>`
+             `FloatValue<'ctx, llvmkit_ir::Bfloat, B, C>` implements `FieldArg<'ctx, llvmkit_ir::Bfloat, B>`
+             `FloatValue<'ctx, llvmkit_ir::Fp128, B, C>` implements `FieldArg<'ctx, llvmkit_ir::Fp128, B>`
+             `FloatValue<'ctx, llvmkit_ir::Half, B, C>` implements `FieldArg<'ctx, llvmkit_ir::Half, B>`
+             `FloatValue<'ctx, llvmkit_ir::PpcFp128, B, C>` implements `FieldArg<'ctx, llvmkit_ir::PpcFp128, B>`
+             `FloatValue<'ctx, llvmkit_ir::X86Fp80, B, C>` implements `FieldArg<'ctx, llvmkit_ir::X86Fp80, B>`
+           and $N others
+note: required by a bound in `PointBuild::build`
+  --> tests/compile_fail/build_with_id.rs:11:10
+   |
+11 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointBuild::build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider removing this method call, as the receiver has type `IntValue<'_, i32, __LlvmkitGeneratedBrand>` and `IntValue<'_, i32, __LlvmkitGeneratedBrand>: FieldArg<'_, i32, __LlvmkitGeneratedBrand>` trivially holds
+   |
+24 -     let _ = point.build(&b, x.id(), 7_i32, "p");
+24 +     let _ = point.build(&b, x, 7_i32, "p");
+   |
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/typed_pointer_is_not_an_ir_type.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_module_value_brand.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_module_global_initializer_brand.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_module_branch_target.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_module_select_arm.rs [should fail to compile] ... ok
+test tests/compile_fail/custom_folder_wrong_brand.rs [should fail to compile] ... ok
+test tests/compile_fail/function_analysis_wrong_brand.rs [should fail to compile] ... ok
+test tests/compile_fail/module_analysis_readonly_globals.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_module_core_escape.rs [should fail to compile] ... ok
+test tests/compile_fail/unverified_module_no_deref_core.rs [should fail to compile] ... ok
+test tests/compile_fail/saved_function_handle_requires_unverified_token.rs [should fail to compile] ... ok
+test tests/compile_fail/saved_global_handle_requires_unverified_token.rs [should fail to compile] ... ok
+test tests/compile_fail/intrinsic_id_raw_constructor_private.rs [should fail to compile] ... ok
+test tests/compile_fail/handle_slot_accessors_removed.rs [should fail to compile] ... ok
+test tests/compile_fail/dominator_block_slot_is_crate_only.rs [should fail to compile] ... ok
+test tests/compile_fail/value_slot_is_crate_private.rs [should fail to compile] ... ok
+test tests/compile_fail/position_before_needs_a_placed_instruction.rs [should fail to compile] ... ok
+test tests/compile_fail/fn_report_keeps_its_brand.rs [should fail to compile] ... ok
+test tests/compile_fail/binary_folder_rejects_non_binary_intrinsic.rs [should fail to compile] ... ok
+test tests/compile_fail/default_pipeline_o2_not_supported.rs [should fail to compile] ... ok
+test tests/compile_fail/module_pipeline_step_rejects_raw_string.rs [should fail to compile] ... ok
+test tests/compile_fail/select_arm_forge.rs [should fail to compile] ... ok
+test tests/compile_fail/folder_typed_wrong_width.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+warning: unreachable expression
+  --> tests/compile_fail/folder_typed_wrong_width.rs:16:9
+   |
+15 |         let wide: IntValue<'ctx, i64, B> = todo!();
+   |                                            ------- any code following this expression is unreachable
+16 |         Ok(Some(wide)) //~ ERROR mismatched types
+   |         ^^^^^^^^^^^^^^ unreachable expression
+   |
+   = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/folder_typed_wrong_width.rs:16:17
+   |
+ 9 |     fn fold_int_bin_op<W: llvmkit_ir::IntWidth>(
+   |                        - expected this type parameter
+...
+16 |         Ok(Some(wide)) //~ ERROR mismatched types
+   |            ---- ^^^^ expected `IntValue<'_, W, B>`, found `IntValue<'_, i64, B>`
+   |            |
+   |            arguments to this enum variant are incorrect
+   |
+   = note: expected struct `IntValue<'_, W, B>`
+              found struct `IntValue<'ctx, i64, B>`
+help: the type constructed contains `IntValue<'ctx, i64, B>` due to the type of the argument passed
+  --> tests/compile_fail/folder_typed_wrong_width.rs:16:12
+   |
+16 |         Ok(Some(wide)) //~ ERROR mismatched types
+   |            ^^^^^----^
+   |                 |
+   |                 this argument influences the type of `Some`
+note: tuple variant defined here
+  --> $RUST/core/src/option.rs
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+warning: unreachable expression
+  --> tests/compile_fail/folder_typed_wrong_width.rs:16:9
+   |
+15 |         let wide: IntValue<'ctx, i64, B> = todo!();
+   |                                            ------- any code following this expression is unreachable
+16 |         Ok(Some(wide)) //~ ERROR mismatched types
+   |         ^^^^^^^^^^^^^^ unreachable expression
+   |
+   = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/folder_typed_wrong_width.rs:16:17
+   |
+ 9 |     fn fold_int_bin_op<W: llvmkit_ir::IntWidth>(
+   |                        - expected this type parameter
+...
+16 |         Ok(Some(wide)) //~ ERROR mismatched types
+   |            ---- ^^^^ expected `IntValue<'_, W, B>`, found `IntValue<'_, i64, B>`
+   |            |
+   |            arguments to this enum variant are incorrect
+   |
+   = note: expected struct `IntValue<'_, W, B>`
+              found struct `IntValue<'ctx, i64, B>`
+help: the type constructed contains `IntValue<'ctx, i64, B>` due to the type of the argument passed
+  --> tests/compile_fail/folder_typed_wrong_width.rs:16:12
+   |
+16 |         Ok(Some(wide)) //~ ERROR mismatched types
+   |            ^^^^^----^
+   |                 |
+   |                 this argument influences the type of `Some`
+note: tuple variant defined here
+  --> $RUST/core/src/option.rs
+   |
+   |     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
+   |     ^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/vec_binop_length_mismatch.rs [should fail to compile] ... ok
+test tests/compile_fail/vec_binop_element_mismatch.rs [should fail to compile] ... ok
+test tests/compile_fail/vec_insert_wrong_element.rs [should fail to compile] ... ok
+test tests/compile_fail/vector_of_void_element.rs [should fail to compile] ... ok
+test tests/compile_fail/lanes_zero.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: a vector needs at least one lane: `FixedVectorType::get` and `ScalableVectorType::get` assert `NumElts > 0`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: evaluation of `llvmkit_ir::lanes::<0>::{constant#0}` failed here
+  |
+ ::: src/type_components.rs
+  |
+  |               None => panic!(
+  |  _____________________-
+  | |                 "a vector needs at least one lane: `FixedVectorType::get` and \
+  | |                  `ScalableVectorType::get` assert `NumElts > 0`"
+  | |             ),
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/type_components.rs
+  |
+  | /     const {
+  | |         match NonZeroU32::new(N) {
+  | |             Some(lanes) => lanes,
+  | |             None => panic!(
+... |
+  | |     }
+  | |_____^
+
+note: the above error was encountered while instantiating `fn lanes::<0>`
+  --> tests/compile_fail/lanes_zero.rs:11:42
+   |
+11 |     let _ = VectorType::of(m.i32_type(), lanes::<0>());
+   |                                          ^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: a vector needs at least one lane: `FixedVectorType::get` and `ScalableVectorType::get` assert `NumElts > 0`
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `llvmkit_ir::lanes::<0>::{constant#0}` failed here
+  |
+ ::: src/type_components.rs
+  |
+  |               None => panic!(
+  |  _____________________-
+  | |                 "a vector needs at least one lane: `FixedVectorType::get` and \
+  | |                  `ScalableVectorType::get` assert `NumElts > 0`"
+  | |             ),
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/type_components.rs
+  |
+  | /     const {
+  | |         match NonZeroU32::new(N) {
+  | |             Some(lanes) => lanes,
+  | |             None => panic!(
+... |
+  | |     }
+  | |_____^
+
+note: the above error was encountered while instantiating `fn lanes::<0>`
+  --> tests/compile_fail/lanes_zero.rs:11:42
+   |
+11 |     let _ = VectorType::of(m.i32_type(), lanes::<0>());
+   |                                          ^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/len_zero_static_len.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: a vector needs at least one lane: `FixedVectorType::get` and `ScalableVectorType::get` assert `NumElts > 0`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: evaluation of `llvmkit_ir::lanes::<0>::{constant#0}` failed here
+  |
+ ::: src/type_components.rs
+  |
+  |               None => panic!(
+  |  _____________________-
+  | |                 "a vector needs at least one lane: `FixedVectorType::get` and \
+  | |                  `ScalableVectorType::get` assert `NumElts > 0`"
+  | |             ),
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/type_components.rs
+  |
+  | /     const {
+  | |         match NonZeroU32::new(N) {
+  | |             Some(lanes) => lanes,
+  | |             None => panic!(
+... |
+  | |     }
+  | |_____^
+
+note: erroneous constant encountered
+ --> tests/compile_fail/len_zero_static_len.rs:9:13
+  |
+9 |     let _ = <Len<0> as StaticVecLen>::STATIC_LEN;
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: a vector needs at least one lane: `FixedVectorType::get` and `ScalableVectorType::get` assert `NumElts > 0`
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `llvmkit_ir::lanes::<0>::{constant#0}` failed here
+  |
+ ::: src/type_components.rs
+  |
+  |               None => panic!(
+  |  _____________________-
+  | |                 "a vector needs at least one lane: `FixedVectorType::get` and \
+  | |                  `ScalableVectorType::get` assert `NumElts > 0`"
+  | |             ),
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/type_components.rs
+  |
+  | /     const {
+  | |         match NonZeroU32::new(N) {
+  | |             Some(lanes) => lanes,
+  | |             None => panic!(
+... |
+  | |     }
+  | |_____^
+
+note: erroneous constant encountered
+ --> tests/compile_fail/len_zero_static_len.rs:9:13
+  |
+9 |     let _ = <Len<0> as StaticVecLen>::STATIC_LEN;
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/array_of_label_element.rs [should fail to compile] ... ok
+test tests/compile_fail/pointer_select_mixed_spaces.rs [should fail to compile] ... ok
+test tests/compile_fail/pointer_cmp_mixed_spaces.rs [should fail to compile] ... ok
+test tests/compile_fail/pointer_var_def_wrong_space.rs [should fail to compile] ... ok
+test tests/compile_fail/dyn_brand_is_not_unique.rs [should fail to compile] ... ok
+test tests/compile_fail/dyn_pointer_where_static_required.rs [should fail to compile] ... ok
+test tests/compile_fail/array_insert_wrong_element.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_gep_bad_index.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: the trait bound `(i32, i64): StructFieldAt<7>` is not satisfied
+  --> tests/compile_fail/typed_gep_bad_index.rs:20:18
+   |
+20 |     let _bad = b.field_gep::<CpuState, _, 7, _>(cpu, "x")?;
+   |                  ^^^^^^^^^ the trait `StructFieldAt<7>` is not implemented for `(i32, i64)`
+   |
+   = help: the following other types implement trait `StructFieldAt<I>`:
+             (F0, F1, F2, F3, F4, F5, F6, F7)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/typed_gep_bad_index.rs:8:10
+  |
+8 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/typed_gep_bad_index.rs:8:10
+  |
+8 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/typed_gep_bad_index.rs:8:10
+  |
+8 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `(i32, i64): StructFieldAt<7>` is not satisfied
+  --> tests/compile_fail/typed_gep_bad_index.rs:20:18
+   |
+20 |     let _bad = b.field_gep::<CpuState, _, 7, _>(cpu, "x")?;
+   |                  ^^^^^^^^^ the trait `StructFieldAt<7>` is not implemented for `(i32, i64)`
+   |
+   = help: the following other types implement trait `StructFieldAt<I>`:
+             (F0, F1, F2, F3, F4, F5, F6, F7)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15)
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/fp_ext_equal_width.rs [should fail to compile] ... ok
+test tests/compile_fail/extract_value_empty_indices.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: extractvalue requires at least one index
+ --> $RUST/core/src/panic.rs
+  |
+  = note: evaluation of `llvmkit_ir::IrBuilder::<'_, '_, llvmkit_ir::DynBrand, llvmkit_ir::ConstantFolder, llvmkit_ir::PositionedAtEnd, ()>::extract_value::<llvmkit_ir::Argument<'_, llvmkit_ir::DynBrand>, 0, &str>::{constant#1}` failed here
+  |
+ ::: src/ir_builder.rs
+  |
+  |             assert!(N > 0, "extractvalue requires at least one index");
+  |             ---------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/ir_builder.rs
+  |
+  | /         const {
+  | |             assert!(N > 0, "extractvalue requires at least one index");
+  | |         }
+  | |_________^
+
+note: the above error was encountered while instantiating `fn IrBuilder::<'_, '_, DynBrand, ConstantFolder, PositionedAtEnd, ()>::extract_value::<llvmkit_ir::Argument<'_, DynBrand>, 0, &str>`
+  --> tests/compile_fail/extract_value_empty_indices.rs:23:16
+   |
+23 |     let _bad = b.extract_value(up, [], "x")?;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: extractvalue requires at least one index
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `llvmkit_ir::IrBuilder::<'_, '_, llvmkit_ir::DynBrand, llvmkit_ir::ConstantFolder, llvmkit_ir::PositionedAtEnd, ()>::extract_value::<llvmkit_ir::Argument<'_, llvmkit_ir::DynBrand>, 0, &str>::{constant#1}` failed here
+  |
+ ::: src/ir_builder.rs
+  |
+  |             assert!(N > 0, "extractvalue requires at least one index");
+  |             ---------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/ir_builder.rs
+  |
+  | /         const {
+  | |             assert!(N > 0, "extractvalue requires at least one index");
+  | |         }
+  | |_________^
+
+note: the above error was encountered while instantiating `fn IrBuilder::<'_, '_, DynBrand, ConstantFolder, PositionedAtEnd, ()>::extract_value::<llvmkit_ir::Argument<'_, DynBrand>, 0, &str>`
+  --> tests/compile_fail/extract_value_empty_indices.rs:23:16
+   |
+23 |     let _bad = b.extract_value(up, [], "x")?;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/typed_call_wrong_arity.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_call_wrong_arg_type.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0277]: `std::string::String` cannot fill a call-argument slot of schema `Point`
+  --> tests/compile_fail/typed_call_wrong_arg_type.rs:66:29
+   |
+66 |     let _ = b.call(callee, (bogus, x), "bad");
+   |               ----          ^^^^^ wrong argument type for this parameter position
+   |               |
+   |               required by a bound introduced by this call
+   |
+   = help: the trait `IntoCallArg<'_, Point, DynBrand>` is not implemented for `std::string::String`
+   = help: the following other types implement trait `IntoCallArg<'ctx, P, B>`:
+             `PointValue<'ctx, __LlvmkitBrand, __LlvmkitCapability>` implements `IntoCallArg<'ctx, Point, __LlvmkitBrand>`
+             `llvmkit_ir::Argument<'ctx, B, C>` implements `IntoCallArg<'ctx, S, B>`
+             `llvmkit_ir::Constant<'ctx, B, C>` implements `IntoCallArg<'ctx, S, B>`
+             `llvmkit_ir::Instruction<'ctx, Attached, B>` implements `IntoCallArg<'ctx, S, B>`
+             `llvmkit_ir::Value<'ctx, B, C>` implements `IntoCallArg<'ctx, S, B>`
+   = note: required for `(std::string::String, IntValue<'_, i32, DynBrand>)` to implement `CallArgs<'_, (Point, i32), DynBrand>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::call`
+  --> src/ir_builder.rs
+   |
+   |     pub fn call<Ret, Params, A, Callee, Name>(
+   |            ---- required by a bound in this associated function
+...
+   |         A: CallArgs<'ctx, Params, B>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::call`
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/typed_call_wrong_arg_type.rs:41:10
+   |
+41 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/typed_call_wrong_arg_type.rs:41:10
+   |
+41 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/typed_call_wrong_arg_type.rs:41:10
+   |
+41 | #[derive(IrStruct)]
+   |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `std::string::String` cannot fill a call-argument slot of schema `Point`
+  --> tests/compile_fail/typed_call_wrong_arg_type.rs:66:29
+   |
+66 |     let _ = b.call(callee, (bogus, x), "bad");
+   |               ----          ^^^^^ wrong argument type for this parameter position
+   |               |
+   |               required by a bound introduced by this call
+   |
+   = help: the trait `IntoCallArg<'_, Point, DynBrand>` is not implemented for `std::string::String`
+   = help: the following other types implement trait `IntoCallArg<'ctx, P, B>`:
+             `PointValue<'ctx, __LlvmkitBrand, __LlvmkitCapability>` implements `IntoCallArg<'ctx, Point, __LlvmkitBrand>`
+             `llvmkit_ir::Argument<'ctx, B, C>` implements `IntoCallArg<'ctx, S, B>`
+             `llvmkit_ir::Constant<'ctx, B, C>` implements `IntoCallArg<'ctx, S, B>`
+             `llvmkit_ir::Instruction<'ctx, Attached, B>` implements `IntoCallArg<'ctx, S, B>`
+             `llvmkit_ir::Value<'ctx, B, C>` implements `IntoCallArg<'ctx, S, B>`
+   = note: required for `(std::string::String, IntValue<'_, i32, DynBrand>)` to implement `CallArgs<'_, (Point, i32), DynBrand>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::call`
+  --> src/ir_builder.rs
+   |
+   |     pub fn call<Ret, Params, A, Callee, Name>(
+   |            ---- required by a bound in this associated function
+...
+   |         A: CallArgs<'ctx, Params, B>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::call`
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/typed_call_wrong_arg_type_lifted.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_call_void_result_use.rs [should fail to compile] ... ok
+test tests/compile_fail/typed_call_cross_module_arg.rs [should fail to compile] ... ok
+test tests/compile_fail/ssa_def_wrong_width.rs [should fail to compile] ... ok
+test tests/compile_fail/ssa_ret_value_in_void_fn.rs [should fail to compile] ... ok
+test tests/compile_fail/inspect_pass_cannot_mutate.rs [should fail to compile] ... ok
+test tests/compile_fail/undeclared_analysis_in_pass_body.rs [should fail to compile] ... ok
+test tests/compile_fail/mutating_pass_cannot_enter_readonly_dyn.rs [should fail to compile] ... ok
+test tests/compile_fail/function_pass_wrong_level_access.rs [should fail to compile] ... ok
+test tests/compile_fail/claim_preserved_after_mutate.rs [should fail to compile] ... ok
+test tests/compile_fail/function_rung_cannot_declare_globals.rs [should fail to compile] ... ok
+test tests/compile_fail/invoke_edit_has_no_remove.rs [should fail to compile] ... ok
+test tests/compile_fail/callbr_edit_has_no_remove.rs [should fail to compile] ... ok
+test tests/compile_fail/uncond_br_edit_has_no_remove.rs [should fail to compile] ... ok
+test tests/compile_fail/switch_edit_has_no_remove_default.rs [should fail to compile] ... ok
+test tests/compile_fail/cond_br_edit_remove_consumes.rs [should fail to compile] ... ok
+test tests/compile_fail/block_call_wrong_arity.rs [should fail to compile] ... ok
+test tests/compile_fail/block_call_wrong_arg_type.rs [should fail to compile] ... ok
+test tests/compile_fail/switch_case_wrong_width.rs [should fail to compile] ... ok
+test tests/compile_fail/switch_case_wrong_width_value_handle.rs [should fail to compile] ... ok
+test tests/compile_fail/indirectbr_non_pointer_address.rs [should fail to compile] ... ok
+test tests/compile_fail/erased_id_not_int_operand.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_named_brand_id_view.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_module_metadata_attachment.rs [should fail to compile] ... ok
+test tests/compile_fail/cross_module_named_metadata_id.rs [should fail to compile] ... ok
+test tests/compile_fail/not_send_brand_is_really_not_send.rs [should fail to compile] ... ok
+test tests/compile_fail/branded_copy_needs_copy_fields.rs [should fail to compile] ... ok
+test tests/compile_fail/branded_ord_needs_eq_and_partial_ord.rs [should fail to compile] ... ok
+test tests/compile_fail/view_cannot_outlive_its_module.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_module_metadata_is_immutable.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: no method named `get_or_insert_struct_of` found for struct `ModuleView<'ctx, B>` in the current scope
+  --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:18:32
+   |
+18 |     let _ = verified.as_view().get_or_insert_struct_of::<Point>();
+   |             --------           ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `ModuleView<'_, DynBrand>`
+   |             |
+   |             method `get_or_insert_struct_of` is available on `&Module<DynBrand, Verified>`
+
+error[E0599]: no method named `get_or_insert_struct_of` found for struct `Module<DynBrand, Verified>` in the current scope
+  --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:19:22
+   |
+19 |     let _ = verified.get_or_insert_struct_of::<Point>();
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `Module<DynBrand, Verified>`
+   |
+   = note: the method was found for `Module<B>`
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:9:10
+  |
+9 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:9:10
+  |
+9 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, __LlvmkitState, __LlvmkitReturn>`, but its trait bounds were not satisfied
+ --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:9:10
+  |
+9 | #[derive(IrStruct)]
+  |          ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `__LlvmkitState: llvmkit_ir::ir_builder::OrdinaryPosition`
+  = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `get_or_insert_struct_of` found for struct `ModuleView<'ctx, B>` in the current scope
+  --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:18:32
+   |
+18 |     let _ = verified.as_view().get_or_insert_struct_of::<Point>();
+   |             --------           ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `ModuleView<'_, DynBrand>`
+   |             |
+   |             method `get_or_insert_struct_of` is available on `&Module<DynBrand, Verified>`
+
+error[E0599]: no method named `get_or_insert_struct_of` found for struct `Module<DynBrand, Verified>` in the current scope
+  --> tests/compile_fail/verified_module_cannot_mint_a_schema_struct.rs:19:22
+   |
+19 |     let _ = verified.get_or_insert_struct_of::<Point>();
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `Module<DynBrand, Verified>`
+   |
+   = note: the method was found for `Module<B>`
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/verified_module_cannot_create_an_identified_struct.rs [should fail to compile] ... ok
+test tests/compile_fail/address_space_past_24_bits.rs [should fail to compile] ... mismatch
+
+EXPECTED:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: an address space is a 24-bit number: `Type::setSubclassData` asserts it fits
+ --> $RUST/core/src/panic.rs
+  |
+  = note: evaluation of `llvmkit_ir::address_space::<16777216>::{constant#0}` failed here
+  |
+ ::: src/addr_space.rs
+  |
+  |               None => panic!(
+  |  _____________________-
+  | |                 "an address space is a 24-bit number: `Type::setSubclassData` asserts it fits"
+  | |             ),
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/addr_space.rs
+  |
+  | /     const {
+  | |         match AddressSpace::new(N) {
+  | |             Some(space) => space,
+  | |             None => panic!(
+... |
+  | |     }
+  | |_____^
+
+note: the above error was encountered while instantiating `fn address_space::<16777216>`
+ --> src/module.rs
+  |
+  |         PointerType::new(self.core.ctx.ptr_type(address_space::<N>()), self)
+  |                                                 ^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+ACTUAL OUTPUT:
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+error[E0080]: evaluation panicked: an address space is a 24-bit number: `Type::setSubclassData` asserts it fits
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `llvmkit_ir::address_space::<16777216>::{constant#0}` failed here
+  |
+ ::: src/addr_space.rs
+  |
+  |               None => panic!(
+  |  _____________________-
+  | |                 "an address space is a 24-bit number: `Type::setSubclassData` asserts it fits"
+  | |             ),
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/addr_space.rs
+  |
+  | /     const {
+  | |         match AddressSpace::new(N) {
+  | |             Some(space) => space,
+  | |             None => panic!(
+... |
+  | |     }
+  | |_____^
+
+note: the above error was encountered while instantiating `fn address_space::<16777216>`
+ --> src/module.rs
+  |
+  |         PointerType::new(self.core.ctx.ptr_type(address_space::<N>()), self)
+  |                                                 ^^^^^^^^^^^^^^^^^^^^
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+note: If the actual output is the correct output you can bless it by rerunning
+      your test with the environment variable TRYBUILD=overwrite
+
+test tests/compile_fail/verified_value_cannot_be_renamed.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_value_use_list_is_immutable.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_global_cannot_be_mutated.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_instruction_metadata_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_phi_fast_math_flags_are_immutable.rs [should fail to compile] ... ok
+test tests/compile_fail/return_narrowing_preserves_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_call_callee_is_not_a_mutable_route.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_argument_parent_function_is_not_a_mutable_route.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_block_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_instruction_mutators_are_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_block_label_call_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_instruction_name_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_phi_incoming_removal_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_call_operand_bundles_are_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_call_base_trait_is_read_only.rs [should fail to compile] ... ok
+test tests/compile_fail/verified_value_set_name_trait_is_read_only.rs [should fail to compile] ... ok
+
+
+test typestate_compile_fail ... FAILED
+
+failures:
+
+---- typestate_compile_fail stdout ----
+
+thread 'typestate_compile_fail' (10174) panicked at /workspace/.rust-dev/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/trybuild-1.0.116/src/run.rs:102:13:
+17 of 154 tests failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    typestate_compile_fail
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 199.16s
+
+error: test failed, to rerun pass `-p llvmkit-ir --test typestate_compile_fail`

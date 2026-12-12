@@ -1,0 +1,121 @@
+    Blocking waiting for file lock on build directory
+   Compiling libc v0.2.186
+   Compiling cfg-if v1.0.4
+   Compiling serde_core v1.0.228
+   Compiling bitflags v2.11.1
+   Compiling getrandom v0.3.4
+   Compiling rand_core v0.9.5
+   Compiling linux-raw-sys v0.12.1
+   Compiling itoa v1.0.18
+   Compiling rustix v1.1.6
+   Compiling zerocopy v0.8.52
+   Compiling getrandom v0.4.3
+   Compiling winnow v1.0.2
+   Compiling fastrand v2.4.1
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling toml_parser v1.1.2+spec-1.1.0
+   Compiling thiserror v2.0.18
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling serde_spanned v1.1.1
+   Compiling zmij v1.0.21
+   Compiling wait-timeout v0.2.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling memchr v2.8.0
+   Compiling bit-vec v0.8.0
+   Compiling toml_writer v1.1.1+spec-1.1.0
+   Compiling fnv v1.0.7
+   Compiling boxcar v0.2.14
+   Compiling quick-error v1.2.3
+   Compiling llvmkit-ir v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-ir)
+   Compiling rusty-fork v0.3.1
+   Compiling toml v1.1.2+spec-1.1.0
+   Compiling serde_json v1.0.149
+   Compiling bit-set v0.8.0
+   Compiling rand_chacha v0.9.0
+   Compiling num-traits v0.2.19
+   Compiling target-triple v1.0.0
+   Compiling serde v1.0.228
+   Compiling rand v0.9.4
+   Compiling rand_xorshift v0.4.0
+   Compiling regex-syntax v0.8.11
+   Compiling termcolor v1.4.1
+   Compiling unarray v0.1.4
+   Compiling glob v0.3.3
+   Compiling trybuild v1.0.116
+   Compiling proptest v1.11.0
+   Compiling llvmkit-transforms v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-transforms)
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, ..., ...>`, but its trait bounds were not satisfied
+    --> crates/llvmkit-ir/src/struct_schema.rs:1864:14
+     |
+1864 |     #[derive(llvmkit_macros::IrStruct)]
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+     |
+note: trait bound `__LlvmkitState: OrdinaryPosition` was not satisfied
+    --> crates/llvmkit-ir/src/ir_builder.rs:2607:8
+     |
+2603 | impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+     |                            -------------------------------
+...
+2607 |     S: OrdinaryPosition,
+     |        ^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced here
+     = note: the full name for the type has been written to '/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/debug/deps/llvmkit_ir-9a9e449298f2c72a.long-type-2697834104888020143.txt'
+     = note: consider using `--verbose` to print the full type name to the console
+     = note: this error originates in the derive macro `llvmkit_macros::IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `extract_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, ..., ...>`, but its trait bounds were not satisfied
+    --> crates/llvmkit-ir/src/struct_schema.rs:1864:14
+     |
+1864 |     #[derive(llvmkit_macros::IrStruct)]
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+     |
+note: trait bound `__LlvmkitState: OrdinaryPosition` was not satisfied
+    --> crates/llvmkit-ir/src/ir_builder.rs:2607:8
+     |
+2603 | impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+     |                            -------------------------------
+...
+2607 |     S: OrdinaryPosition,
+     |        ^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced here
+     = note: the full name for the type has been written to '/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/debug/deps/llvmkit_ir-9a9e449298f2c72a.long-type-14197293524388627689.txt'
+     = note: consider using `--verbose` to print the full type name to the console
+     = note: this error originates in the derive macro `llvmkit_macros::IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `try_struct_poison` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, ..., ...>`, but its trait bounds were not satisfied
+    --> crates/llvmkit-ir/src/struct_schema.rs:1864:14
+     |
+1864 |     #[derive(llvmkit_macros::IrStruct)]
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+     |
+note: trait bound `__LlvmkitState: OrdinaryPosition` was not satisfied
+    --> crates/llvmkit-ir/src/ir_builder.rs:2607:8
+     |
+2603 | impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+     |                            -------------------------------
+...
+2607 |     S: OrdinaryPosition,
+     |        ^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced here
+     = note: the full name for the type has been written to '/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/debug/deps/llvmkit_ir-9a9e449298f2c72a.long-type-782002147010794094.txt'
+     = note: consider using `--verbose` to print the full type name to the console
+     = note: this error originates in the derive macro `llvmkit_macros::IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `insert_field` exists for reference `&IrBuilder<'m, 'ctx, __LlvmkitBrand, __LlvmkitFolder, ..., ...>`, but its trait bounds were not satisfied
+    --> crates/llvmkit-ir/src/struct_schema.rs:1864:14
+     |
+1864 |     #[derive(llvmkit_macros::IrStruct)]
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+     |
+note: trait bound `__LlvmkitState: OrdinaryPosition` was not satisfied
+    --> crates/llvmkit-ir/src/ir_builder.rs:2607:8
+     |
+2603 | impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+     |                            -------------------------------
+...
+2607 |     S: OrdinaryPosition,
+     |        ^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced here
+     = note: the full name for the type has been written to '/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/target/debug/deps/llvmkit_ir-9a9e449298f2c72a.long-type-782002147010794094.txt'
+     = note: consider using `--verbose` to print the full type name to the console
+     = note: this error originates in the derive macro `llvmkit_macros::IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `llvmkit-ir` (lib test) due to 4 previous errors

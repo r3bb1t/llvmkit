@@ -1,0 +1,95 @@
+    Blocking waiting for file lock on build directory
+   Compiling llvmkit-support v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-support)
+   Compiling llvmkit-ir v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-ir)
+   Compiling llvmkit-asmparser v0.0.4 (/workspace/.rust-dev/targets/llvmkit/m4-checks/1fd7a3fa/crates/llvmkit-asmparser)
+    Finished `test` profile [unoptimized] target(s) in 1m 41s
+     Running tests/parser_corpus.rs (target/debug/deps/parser_corpus-7521cf59645a278a)
+
+running 3 tests
+test split_file_parts_are_what_split_file_emits ... ok
+test no_two_manifest_rows_name_or_hold_the_same_fixture ... ok
+test parser_corpus_round_trips_checked_in_fixtures ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/parser_module_headers.rs (target/debug/deps/parser_module_headers-b63a0101102c36d4)
+
+running 13 tests
+test common_function_linkage_is_rejected ... ok
+test attribute_group_round_trips ... ok
+test bare_comdat_borrows_the_symbols_own_name ... ok
+test declare_accepts_metadata_before_the_header ... ok
+test extern_weak_declaration_with_unnamed_addr_round_trips ... ok
+test function_local_unnamed_addr_round_trips ... ok
+test function_linkage_definition_round_trips ... ok
+test dso_local_precedes_visibility_and_dll_storage ... ok
+test function_full_header_round_trips ... ok
+test global_alias_round_trips ... ok
+test function_operand_header_fields_round_trip ... ok
+test the_dso_local_bit_outlives_what_set_it ... ok
+test the_dso_location_fixture_prints_as_upstream ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/typed_pass_handlers.rs (target/debug/deps/typed_pass_handlers-dcf9d910aa135e9b)
+
+running 18 tests
+test direct_manager_cache_expires_when_module_is_reverified ... ok
+test caught_unwind_during_an_edit_evicts_its_cached_result ... ok
+test body_edits_refuse_instructions_from_another_function ... ok
+test failed_edit_recomputes_before_the_next_read ... ok
+test handler_parameters_infer_and_share_the_analysis ... ok
+test function_pipeline_edit_expires_module_summary ... ok
+test function_handler_refuses_a_foreign_function_with_the_same_brand ... ok
+test inspect_then_patch_lends_an_editor_after_the_read ... ok
+test module_read_rejects_invalid_ir_after_a_rewrite ... ok
+test iterative_module_reads_refresh_both_analysis_scopes_after_a_failed_edit ... ok
+test iterative_body_edits_preserve_cfg_analyses ... ok
+test module_handlers_infer_requirements_and_apply_owned_plans ... ok
+test observers_enter_in_order_and_finish_in_reverse ... ok
+test two_phase_cfg_edits_repair_cached_dominators ... ok
+test read_only_module_handler_can_request_selected_function_analyses ... ok
+test require_domtree_runs_through_both_pipeline_forms ... ok
+test protected_position_preserves_the_callbr_landingpad_prefix ... ok
+test typed_alias_analysis_refreshes_after_a_pointer_operand_edit ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/analysis_providers.rs (target/debug/deps/analysis_providers-2ac26a7c43caad63)
+
+running 2 tests
+test recursive_dependency_does_not_publish_a_result ... ok
+test replacement_expires_dependents_in_the_configured_bundle ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ownership_feasibility.rs (target/debug/deps/ownership_feasibility-b68fbd9dd0abbedb)
+
+running 11 tests
+test function_dso_local_is_edited_through_its_owner ... ok
+test available_values_keep_their_width_kind_and_address_space ... ok
+test global_writes_and_instruction_attachments_use_their_owner ... ok
+test each_checked_write_expires_independent_results ... ok
+test module_pass_failure_returns_the_actual_changed_module ... ok
+test mutating_drivers_return_verified_owners_after_prefetch_refusal ... ok
+test provider_replacement_expires_only_its_bundle ... ok
+test scoped_admission_checks_where_a_custom_fold_result_is_defined ... ok
+test scoped_emission_preserves_a_musttail_suffix ... ok
+test scoped_emission_publishes_values_before_the_next_operation ... ok
+test scoped_pass_builds_before_an_anchor_and_recovers_completed_edits ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/upstream_registry_drift.rs (target/debug/deps/upstream_registry_drift-effa006042e693b4)
+
+running 7 tests
+test a_prose_mention_of_details_does_not_silence_the_rest_of_a_page ... ok
+test no_live_doc_page_cites_a_line_number ... ok
+test every_registry_row_names_a_file_in_the_tree ... ok
+test no_registry_row_cites_upstream_by_line_number ... ok
+test every_registry_row_names_a_test_its_cited_file_defines ... ok
+test every_test_carries_a_registry_row_or_a_line_in_the_frozen_debt_list ... ok
+test no_source_comment_cites_upstream_by_line_number ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
