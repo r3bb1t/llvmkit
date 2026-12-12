@@ -1,5 +1,6 @@
 //! Availability at an insertion point protected by a builder's layout loan.
 
+use super::PositionFolder;
 use super::{
     BasicBlock, BuilderError, BuilderPositionState, CrateOnly, InsertionPlace, IntValue,
     IntValueId, IntWidth, IntoIntValue, IrBuilder, IrBuilderFolder, IrError, IrResult, ModuleBrand,
@@ -177,7 +178,7 @@ where
         S: OrdinaryPosition,
         S::Place: InsertionPlace,
         Handler: for<'point, 'loan> FnOnce(
-            &mut IrBuilder<'loan, 'context, B, &'loan F, At<'point, S>, R>,
+            &mut IrBuilder<'loan, 'context, B, PositionFolder<'loan, F>, At<'point, S>, R>,
         ) -> IrResult<T>,
     {
         self.module.require_coherent()?;
@@ -194,7 +195,7 @@ where
             _key: PhantomData,
             insert_block: Some(insert_block),
             insert_before: self.insert_before,
-            folder: &self.folder,
+            folder: PositionFolder(&self.folder),
             fmf: self.fmf,
             _state: PhantomData,
         })

@@ -346,183 +346,14 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
     }
 }
 
-// Reborrow the exact strategy, including typed overrides. Relying on the
-// default hooks here would silently change folding inside a position.
-impl<'ctx, B: ModuleBrand, F: IrBuilderFolder<'ctx, B>> IrBuilderFolder<'ctx, B> for &F {
-    fn fold_bin_op_dyn(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_bin_op_dyn(opcode, lhs, rhs)
-    }
+/// The folder lent by `with_position`. Only the protected integer
+/// families can reach this adapter.
+#[doc(hidden)]
+pub struct PositionFolder<'folder, F>(pub(super) &'folder F);
 
-    fn fold_exact_bin_op_dyn(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-        exact: ExactFlags,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_exact_bin_op_dyn(opcode, lhs, rhs, exact)
-    }
-
-    fn fold_no_wrap_bin_op_dyn(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-        flags: OverflowFlags,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_no_wrap_bin_op_dyn(opcode, lhs, rhs, flags)
-    }
-
-    fn fold_bin_op_fmf_dyn(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-        fmf: FastMathFlags,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_bin_op_fmf_dyn(opcode, lhs, rhs, fmf)
-    }
-
-    fn fold_un_op_fmf_dyn(
-        &self,
-        opcode: UnaryOpcode,
-        value: Value<'ctx, B>,
-        fmf: FastMathFlags,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_un_op_fmf_dyn(opcode, value, fmf)
-    }
-
-    fn fold_cmp_dyn(
-        &self,
-        predicate: CmpPredicate,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_cmp_dyn(predicate, lhs, rhs)
-    }
-
-    fn fold_gep_dyn(
-        &self,
-        source_ty: Type<'ctx, B>,
-        ptr: Value<'ctx, B>,
-        indices: &[Value<'ctx, B>],
-        no_wrap: GepNoWrapFlags,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_gep_dyn(source_ty, ptr, indices, no_wrap)
-    }
-
-    fn fold_select_dyn(
-        &self,
-        cond: Value<'ctx, B>,
-        true_value: Value<'ctx, B>,
-        false_value: Value<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_select_dyn(cond, true_value, false_value)
-    }
-
-    fn fold_extract_value_dyn(
-        &self,
-        aggregate: Value<'ctx, B>,
-        indices: &[u32],
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_extract_value_dyn(aggregate, indices)
-    }
-
-    fn fold_insert_value_dyn(
-        &self,
-        aggregate: Value<'ctx, B>,
-        value: Value<'ctx, B>,
-        indices: &[u32],
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_insert_value_dyn(aggregate, value, indices)
-    }
-
-    fn fold_extract_element_dyn(
-        &self,
-        vector: Value<'ctx, B>,
-        index: Value<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_extract_element_dyn(vector, index)
-    }
-
-    fn fold_insert_element_dyn(
-        &self,
-        vector: Value<'ctx, B>,
-        new_element: Value<'ctx, B>,
-        index: Value<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_insert_element_dyn(vector, new_element, index)
-    }
-
-    fn fold_shuffle_vector_dyn(
-        &self,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-        mask: &[ShuffleMaskElem],
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_shuffle_vector_dyn(lhs, rhs, mask)
-    }
-
-    fn fold_cast_dyn(
-        &self,
-        opcode: CastOpcode,
-        value: Value<'ctx, B>,
-        dest_ty: Type<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_cast_dyn(opcode, value, dest_ty)
-    }
-
-    fn fold_binary_intrinsic_dyn(
-        &self,
-        id: BinaryIntrinsic,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-        ty: Type<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_binary_intrinsic_dyn(id, lhs, rhs, ty)
-    }
-
-    fn fold_binary_intrinsic_with_fmf_source_dyn(
-        &self,
-        id: BinaryIntrinsic,
-        lhs: Value<'ctx, B>,
-        rhs: Value<'ctx, B>,
-        ty: Type<'ctx, B>,
-        fmf_source: &InstructionView<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).fold_binary_intrinsic_with_fmf_source_dyn(id, lhs, rhs, ty, fmf_source)
-    }
-
-    fn create_pointer_cast(
-        &self,
-        value: Constant<'ctx, B>,
-        dest_ty: Type<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).create_pointer_cast(value, dest_ty)
-    }
-
-    fn create_pointer_bitcast_or_addrspace_cast(
-        &self,
-        value: Constant<'ctx, B>,
-        dest_ty: Type<'ctx, B>,
-    ) -> IrResult<Option<Value<'ctx, B>>> {
-        (**self).create_pointer_bitcast_or_addrspace_cast(value, dest_ty)
-    }
-
-    fn fold_int_bin_op<W: IntWidth>(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: IntValue<'ctx, W, B>,
-        rhs: IntValue<'ctx, W, B>,
-    ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        (**self).fold_int_bin_op(opcode, lhs, rhs)
-    }
-
+impl<'ctx, B: ModuleBrand, F: IrBuilderFolder<'ctx, B>> IrBuilderFolder<'ctx, B>
+    for PositionFolder<'_, F>
+{
     fn fold_int_bin_op_no_wrap<W: IntWidth>(
         &self,
         opcode: BinaryOpcode,
@@ -530,36 +361,7 @@ impl<'ctx, B: ModuleBrand, F: IrBuilderFolder<'ctx, B>> IrBuilderFolder<'ctx, B>
         rhs: IntValue<'ctx, W, B>,
         flags: OverflowFlags,
     ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        (**self).fold_int_bin_op_no_wrap(opcode, lhs, rhs, flags)
-    }
-
-    fn fold_int_bin_op_exact<W: IntWidth>(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: IntValue<'ctx, W, B>,
-        rhs: IntValue<'ctx, W, B>,
-        exact: ExactFlags,
-    ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        (**self).fold_int_bin_op_exact(opcode, lhs, rhs, exact)
-    }
-
-    fn fold_fp_bin_op<K: FloatKind>(
-        &self,
-        opcode: BinaryOpcode,
-        lhs: FloatValue<'ctx, K, B>,
-        rhs: FloatValue<'ctx, K, B>,
-        fmf: FastMathFlags,
-    ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
-        (**self).fold_fp_bin_op(opcode, lhs, rhs, fmf)
-    }
-
-    fn fold_fp_un_op<K: FloatKind>(
-        &self,
-        opcode: UnaryOpcode,
-        value: FloatValue<'ctx, K, B>,
-        fmf: FastMathFlags,
-    ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
-        (**self).fold_fp_un_op(opcode, value, fmf)
+        self.0.fold_int_bin_op_no_wrap(opcode, lhs, rhs, flags)
     }
 
     fn fold_int_cmp<W: IntWidth>(
@@ -568,34 +370,7 @@ impl<'ctx, B: ModuleBrand, F: IrBuilderFolder<'ctx, B>> IrBuilderFolder<'ctx, B>
         lhs: IntValue<'ctx, W, B>,
         rhs: IntValue<'ctx, W, B>,
     ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
-        (**self).fold_int_cmp(predicate, lhs, rhs)
-    }
-
-    fn fold_fp_cmp<K: FloatKind>(
-        &self,
-        predicate: FloatPredicate,
-        lhs: FloatValue<'ctx, K, B>,
-        rhs: FloatValue<'ctx, K, B>,
-    ) -> IrResult<Option<IntValue<'ctx, bool, B>>> {
-        (**self).fold_fp_cmp(predicate, lhs, rhs)
-    }
-
-    fn fold_cast_to_int<W: IntWidth>(
-        &self,
-        opcode: CastOpcode,
-        value: Value<'ctx, B>,
-        dest_ty: IntType<'ctx, W, B>,
-    ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
-        (**self).fold_cast_to_int(opcode, value, dest_ty)
-    }
-
-    fn fold_cast_to_fp<K: FloatKind>(
-        &self,
-        opcode: CastOpcode,
-        value: Value<'ctx, B>,
-        dest_ty: FloatType<'ctx, K, B>,
-    ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
-        (**self).fold_cast_to_fp(opcode, value, dest_ty)
+        self.0.fold_int_cmp(predicate, lhs, rhs)
     }
 }
 

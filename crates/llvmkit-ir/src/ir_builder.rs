@@ -419,11 +419,15 @@ impl<P: InsertionPlace> Positioning for InPass<P> {
 }
 
 mod position;
+pub use folder::PositionFolder;
 pub use position::{At, AvailabilityValueId, Available, IntoPositionedIntValue};
 
-/// Positioned builders with the general LLVM construction surface.
-/// A protected position exposes checked emission only.
-#[doc(hidden)]
+/// The bound for downstream helpers that use the general instruction
+/// construction surface, including derived aggregate fields.
+///
+/// Implemented at block end, before an instruction, and in a pass's lent
+/// builder. Use [`Positioning`] when a helper only needs operations shared
+/// with the protected builder lent by [`IrBuilder::with_position`].
 pub trait OrdinaryPosition: Positioning + BuilderPositionState<ViewCapability = Mutable> {}
 
 impl OrdinaryPosition for PositionedAtEnd {}

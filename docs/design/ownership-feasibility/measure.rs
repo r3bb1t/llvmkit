@@ -42,12 +42,12 @@ fn emit_checked(
 
 #[cfg(scoped)]
 #[inline(never)]
-fn emit_available<'point>(
+fn emit_available<'point, 'context, F: llvmkit_ir::IrBuilderFolder<'context, DynBrand>>(
     builder: &IrBuilder<
         '_,
-        '_,
+        'context,
         DynBrand,
-        &NoFolder,
+        F,
         llvmkit_ir::ir_builder::At<'point, PositionedAtEnd>,
         Dyn,
     >,
