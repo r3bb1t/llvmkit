@@ -586,6 +586,12 @@ impl DominatorTree {
             .unwrap_or(user_id)
     }
 
+    /// Recorded from the function's actual block lists, including
+    /// unreachable blocks. Only valid for the body this tree describes.
+    pub(super) fn instruction_position(&self, id: ValueSlot) -> Option<(ValueSlot, usize)> {
+        self.instruction_order.get(&id).copied()
+    }
+
     fn instruction_comes_before(&self, def: ValueSlot, user: ValueSlot) -> bool {
         let Some((def_bb, def_index)) = self.instruction_order.get(&def) else {
             return false;

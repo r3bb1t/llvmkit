@@ -486,7 +486,7 @@ pub(super) mod trusted_folder_sealed {
 /// struct-field folding is type-correct by construction: `ConstantFolder`
 /// hands back the constant aggregate's own element, `NoFolder` folds nothing.
 ///
-/// The derived struct reads that need no `?` take only these. A folder of your
+/// The typed derived reads rely on these folders. A folder of your
 /// own could fold a field read to a value of another type, so its builder reads
 /// through the `try_` forms, which consult it — as upstream's
 /// `IRBuilderBase::CreateExtractValue` always consults its folder — and check
@@ -494,7 +494,7 @@ pub(super) mod trusted_folder_sealed {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not one of llvmkit's own folders",
     label = "not a `TrustedFolder`",
-    note = "a read without `?` takes `NoFolder` or `ConstantFolder`; with a folder of \
+    note = "a typed field read takes `NoFolder` or `ConstantFolder`; with a folder of \
             your own, use the `try_` form, which checks what it folds"
 )]
 pub trait TrustedFolder<'ctx, B: ModuleBrand + 'ctx>:

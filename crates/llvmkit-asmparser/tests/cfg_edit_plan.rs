@@ -203,8 +203,20 @@ exported:
             ));
             assert!(!editor.is_dirty());
             let mut plan = CfgEditPlan::new();
-            plan.remove_dead_block(block("dead"));
+            let dead = block("dead");
+            let term = function
+                .basic_blocks()
+                .find(|bb| bb.id() == dead)
+                .unwrap()
+                .instructions()
+                .next()
+                .unwrap()
+                .to_erased()
+                .id();
+            plan.remove_dead_block(dead);
             editor.apply_cfg_edit(plan)?;
+            assert!(editor.module().try_view(term).is_none());
+            assert!(editor.module().try_view(dead).is_none());
             Ok(())
         })
     });

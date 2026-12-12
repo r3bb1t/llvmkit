@@ -196,13 +196,18 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
                 ) {
                     insertion = index + 1;
                 }
-                variables.push(self.variable(scope, location, locations[insertion].instruction)?);
+                variables.push(self.variable(
+                    editor,
+                    scope,
+                    location,
+                    locations[insertion].instruction,
+                )?);
             }
         }
         if variables.is_empty()
             && let Some(location) = first_terminator
         {
-            variables.push(self.variable(scope, &location, location.instruction)?);
+            variables.push(self.variable(editor, scope, &location, location.instruction)?);
         }
 
         let subroutine = module.metadata_specialized(node(
@@ -239,6 +244,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
 
     fn variable(
         &mut self,
+        editor: &mut ModuleEditor<'module, B>,
         scope: MetadataId<B>,
         location: &InstructionLocation<'module, B>,
         anchor: InstructionView<'module, B>,
@@ -261,8 +267,8 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
             ],
         ))?;
         let expression = module.metadata_specialized(node(DiExpression, []))?;
-        anchor.push_debug_record(
-            module,
+        editor.push_instruction_debug_record(
+            anchor.to_erased().id(),
             DebugRecord::Variable(DebugVariableRecord::new(
                 DebugVariableRecordKind::Value,
                 DebugMetadataOperand::Value(value.id()),

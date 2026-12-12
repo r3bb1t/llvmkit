@@ -1157,6 +1157,15 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, Cap: Capability>
     /// Mirrors `ConstantArray::get`.
     pub fn const_array<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
+        Cap: CanMutate,
+        I: IntoIterator<Item = C>,
+        C: IntoConstantValue<'ctx, B>,
+    {
+        self.fold_array(elements)
+    }
+
+    pub(crate) fn fold_array<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    where
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
@@ -1191,6 +1200,15 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, Cap: Capability>
     /// `T { ... }`. Element types must match the struct's declared
     /// body. Mirrors `ConstantStruct::get`.
     pub fn const_struct<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    where
+        Cap: CanMutate,
+        I: IntoIterator<Item = C>,
+        C: IntoConstantValue<'ctx, B>,
+    {
+        self.fold_struct(elements)
+    }
+
+    pub(crate) fn fold_struct<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
@@ -1245,6 +1263,15 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
     /// constant.
     pub fn const_vector<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
+        Cap: CanMutate,
+        I: IntoIterator<Item = C>,
+        C: IntoConstantValue<'ctx, B>,
+    {
+        self.fold_vector(elements)
+    }
+
+    pub(crate) fn fold_vector<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    where
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
@@ -1289,6 +1316,14 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
     /// `element` must be of this type's element type, as
     /// `VectorType::get(V->getType(), EC)` makes it upstream.
     pub fn const_splat<C>(self, element: C) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    where
+        Cap: CanMutate,
+        C: IntoConstantValue<'ctx, B>,
+    {
+        self.fold_splat(element)
+    }
+
+    pub(crate) fn fold_splat<C>(self, element: C) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         C: IntoConstantValue<'ctx, B>,
     {
@@ -1421,7 +1456,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             .transpose()?;
         let mut ids = Vec::new();
         for operand in operands {
-            ids.push(operand.slot_in(owner)?);
+            let slot = operand.slot_in(owner)?;
+            if !is_constant_value(self.module(), slot) {
+                return Err(ConstantError::NonConstantOperand.into());
+            }
+            ids.push(slot);
         }
         let mut data = ConstantExprData {
             opcode,
@@ -1600,7 +1639,27 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         let discriminator_slot = discriminator.slot_in(owner)?;
         let addr_discriminator_slot = addr_discriminator.slot_in(owner)?;
         let deactivation_symbol_slot = deactivation_symbol.slot_in(owner)?;
-        if !pointer.ty().is_pointer() {
+        self.ptr_auth_admitted(
+            pointer_slot,
+            key_slot,
+            discriminator_slot,
+            addr_discriminator_slot,
+            deactivation_symbol_slot,
+        )
+    }
+
+    // Parser resolution already owns these slots. Re-entering public
+    // admission mid-rewrite would mistake our guard for an interruption.
+    fn ptr_auth_admitted(
+        self,
+        pointer_slot: ValueSlot,
+        key_slot: ValueSlot,
+        discriminator_slot: ValueSlot,
+        addr_discriminator_slot: ValueSlot,
+        deactivation_symbol_slot: ValueSlot,
+    ) -> IrResult<Constant<'ctx, B, C>> {
+        let ty_of = |slot| Type::new(self.value_data(slot).ty, self);
+        if !ty_of(pointer_slot).is_pointer() {
             return Err(PtrAuthRequirement::BasePointer.into());
         }
         if !is_int_constant_with_type(
@@ -1617,16 +1676,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         ) {
             return Err(PtrAuthRequirement::IntegerDiscriminator.into());
         }
-        if !addr_discriminator.ty().is_pointer() {
+        if !ty_of(addr_discriminator_slot).is_pointer() {
             return Err(PtrAuthRequirement::AddressDiscriminator.into());
         }
-        if !deactivation_symbol.ty().is_pointer() {
+        if !ty_of(deactivation_symbol_slot).is_pointer() {
             return Err(PtrAuthRequirement::DeactivationSymbolType.into());
         }
         if !is_global_value_or_null_constant(self.module(), deactivation_symbol_slot) {
             return Err(PtrAuthRequirement::DeactivationSymbolValue.into());
         }
-        let ty = pointer.ty().slot_trusting_same_module();
+        let ty = self.value_data(pointer_slot).ty;
         let id = self.context().intern_constant_ptrauth(
             ty,
             pointer_slot,
@@ -2145,7 +2204,25 @@ pub(super) fn replace_placeholder_uses_with<'ctx, B: ModuleBrand + 'ctx>(
     if replacement_slot == from_slot {
         return Ok(());
     }
-    replace_value_uses_with(from.module.module(), from_slot, replacement_slot)
+    let module = from.module.module();
+    // Direct instruction users may precede a constant user. Check the
+    // whole replacement domain before redirecting even the first edge.
+    let uses = module.context().use_list_of(from_slot).borrow();
+    if uses.is_empty() {
+        return Ok(());
+    }
+    if !is_constant_value(module, replacement_slot)
+        && uses
+            .iter()
+            .any(|edge| matches!(edge, ValueUse::Constant(_) | ValueUse::GlobalField { .. }))
+    {
+        return Err(ConstantError::NonConstantReplacement.into());
+    }
+    drop(uses);
+    let edit = module.begin_semantic_edit()?;
+    replace_value_uses_with(module, from_slot, replacement_slot)?;
+    edit.complete();
+    Ok(())
 }
 
 /// `isa<Constant>(To)` — the question `Constant::handleOperandChange` asks
@@ -2195,14 +2272,11 @@ fn replace_value_uses_with(
             ValueUse::Instruction(user_id) => {
                 if let ValueKindData::Instruction(inst) = &module.context().value_data(user_id).kind
                 {
-                    rewrite_operand_cells(&inst.kind, from_id, replacement_id);
+                    rewrite_operand_cells(inst, from_id, replacement_id);
                     direct_users.push(edge);
                 }
             }
             ValueUse::Constant(user_id) => {
-                if !is_constant_value(module, replacement_id) {
-                    return Err(IrError::Constant(ConstantError::NonConstantReplacement));
-                }
                 replace_constant_operand(
                     module,
                     user_id,
@@ -2443,7 +2517,7 @@ fn move_users_in_place(module: &ModuleCore, old_id: ValueSlot, new_id: ValueSlot
         match edge {
             ValueUse::Instruction(user_id) => {
                 if let ValueKindData::Instruction(inst) = &context.value_data(user_id).kind {
-                    rewrite_operand_cells(&inst.kind, old_id, new_id);
+                    rewrite_operand_cells(inst, old_id, new_id);
                 }
             }
             ValueUse::Constant(user_id) => {
@@ -2568,24 +2642,12 @@ fn constant_with_replaced_operand(
                 return Ok(None);
             }
             let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
-            let rebuilt = module_ref.ptr_auth(
-                constant_handle(pointer, module_ref, module.context().value_data(pointer).ty),
-                constant_handle(key, module_ref, module.context().value_data(key).ty),
-                constant_handle(
-                    discriminator,
-                    module_ref,
-                    module.context().value_data(discriminator).ty,
-                ),
-                constant_handle(
-                    addr_discriminator,
-                    module_ref,
-                    module.context().value_data(addr_discriminator).ty,
-                ),
-                constant_handle(
-                    deactivation_symbol,
-                    module_ref,
-                    module.context().value_data(deactivation_symbol).ty,
-                ),
+            let rebuilt = module_ref.ptr_auth_admitted(
+                pointer,
+                key,
+                discriminator,
+                addr_discriminator,
+                deactivation_symbol,
             )?;
             Ok(Some(rebuilt.slot_trusting_same_module()))
         }
@@ -3443,6 +3505,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// llvmkit-specific unresolved leaf below two ConstantExpr operands.
+    /// LLVM Verifier::visitConstantExprsRecursively walks the same graph.
+    #[test]
+    fn unresolved_expression_is_not_an_available_constant() -> IrResult<()> {
+        let mut module = crate::Module::dynamic("expression");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i64_type();
+        let placeholder = ir.forward_ref_value_placeholder(ty.as_type())?;
+        let mut expr = placeholder.as_constant();
+        for n in [1i64, 2i64] {
+            expr = ir.constant_expr(
+                ty.as_type(),
+                ConstantExprOpcode::Add,
+                [expr.as_erased(), ty.const_int(n).as_erased()],
+                [],
+                [],
+                ConstantExprFlags::none(),
+            )?;
+        }
+        let id = crate::IntValue::<i64, _>::try_from(expr.as_erased())?.id();
+        let f = ir.add_typed_function::<i64, (), _>("f", crate::Linkage::External)?;
+        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let mut builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        assert!(matches!(
+            builder.with_position(|position| Ok(position.available_value(id)?.id())),
+            Err(IrError::Builder(crate::BuilderError::OperandUnavailable))
+        ));
+        builder.ret(id)?;
+        assert!(matches!(
+            ir.verify_borrowed(),
+            Err(IrError::UnresolvedForwardReference)
+        ));
+        placeholder.replace_all_uses_with(ty.const_int(5i64).as_erased())?;
+        module.verify()?;
+        Ok(())
+    }
 
     /// Port of `llvm/lib/IR/Constants.cpp::ConstantExpr::getWithOperands`:
     /// rewritten binary operands re-enter the canonical `ConstantExpr::get`

@@ -145,7 +145,7 @@ fn build_switch_merge<'ctx, B: crate::UniqueBrand + 'ctx>(
     // merge: %p = phi i32 [ %e, entry ], [ %d, dflt ] ; ret %p
     let b = IrBuilder::new_for::<Dyn>(key).position_at_end(merge);
     let p = b
-        .view(b.int_phi::<i32, _>("p"))
+        .view(b.int_phi::<i32, _>("p")?)
         .add_incoming(e, entry_lbl)?
         .add_incoming(d, dflt_lbl)?;
     b.ret(p.as_int_value())?;
@@ -325,7 +325,7 @@ fn build_switch_default_parallel<'ctx, B: crate::UniqueBrand + 'ctx>(
     // shared: %p = phi i32 [ %e, entry ] (default), [ %e, entry ] (case 0), [ %mv, mid ] ; ret %p
     let b = IrBuilder::new_for::<Dyn>(key).position_at_end(shared);
     let p = b
-        .view(b.int_phi::<i32, _>("p"))
+        .view(b.int_phi::<i32, _>("p")?)
         .add_incoming(e, entry_lbl)?
         .add_incoming(e, entry_lbl)?
         .add_incoming(mv, mid_lbl)?;

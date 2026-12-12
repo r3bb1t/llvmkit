@@ -42,13 +42,14 @@ use super::value::ValueKindData;
 use crate::Branded;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::instr_types::{BinaryOpcode, CastOpcode};
-use crate::module::{Module, ModuleRef, Unverified};
+use crate::module::{Module, ModuleCore, ModuleRef, Unverified};
 use crate::support::ap_int::ApInt;
 use crate::r#type::{Type, TypeData, TypeKind, TypeSlot, TypeSlotAccess};
 use crate::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueSlot, ValueSlotAccess, sealed,
 };
 use crate::{DebugLoc, IrError, IrResult};
+use std::collections::HashSet;
 
 /// Opcode carried by a parser-needed LLVM `ConstantExpr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -602,6 +603,54 @@ impl ConstantData {
             Self::Aggregate(elements) => Some(elements),
             Self::Splat { element, .. } => Some(core::slice::from_ref(element)),
             _ => None,
+        }
+    }
+
+    /// Walk only reachable constants, as in Verifier::visitConstantExprsRecursively.
+    /// A parser sentinel is a leaf too, but cannot escape into a completed
+    /// observation. Never follow a global into its initializer here.
+    pub(super) fn walk<F>(
+        &self,
+        module: &ModuleCore,
+        root: ValueSlot,
+        visited: &mut HashSet<ValueSlot>,
+        mut visit: F,
+    ) -> IrResult<()>
+    where
+        F: FnMut(ValueSlot, &Self) -> IrResult<()>,
+    {
+        let mut pending = Vec::new();
+        let mut current = (root, self);
+        loop {
+            let (id, data) = current;
+            if matches!(data, Self::ForwardRefPlaceholder) {
+                return Err(IrError::UnresolvedForwardReference);
+            }
+            // Avoid allocating for ordinary scalar literals.
+            if !matches!(
+                data,
+                Self::Expr(_) | Self::PtrAuth { .. } | Self::Aggregate(_) | Self::Splat { .. }
+            ) || visited.insert(id)
+            {
+                visit(id, data)?;
+                let mut invalid = false;
+                data.for_each_operand(|operand| {
+                    match &module.context().value_data(operand).kind {
+                        ValueKindData::Constant(child) => pending.push((operand, child)),
+                        ValueKindData::Function(_) | ValueKindData::GlobalVariable(_) |
+                        ValueKindData::GlobalAlias(_) | ValueKindData::GlobalIfunc(_) => {}
+                        ValueKindData::BasicBlock(_) if matches!(data, Self::BlockAddress { block, .. } if operand == *block) => {}
+                        _ => invalid = true,
+                    }
+                });
+                if invalid {
+                    return Err(crate::ConstantError::NonConstantOperand.into());
+                }
+            }
+            match pending.pop() {
+                Some(child) => current = child,
+                None => return Ok(()),
+            }
         }
     }
 

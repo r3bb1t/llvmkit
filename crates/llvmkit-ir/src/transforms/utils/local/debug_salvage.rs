@@ -14,10 +14,10 @@ use crate::metadata::{
     MetadataKind, SpecializedMetadataKind, SpecializedMetadataNode, StoredBrand,
     expression_operand_size,
 };
-use crate::module::{Module, ModuleBrand, ModuleCore, Unverified};
+use crate::module::{ModuleBrand, ModuleCore, PendingSemanticEdit};
 use crate::r#type::Type;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
-use crate::{Constant, ConstantIntValue, IntDyn, IntPredicate, IrResult, ValueId};
+use crate::{Constant, ConstantIntValue, IntDyn, IntPredicate, ValueId};
 
 enum Salvage<'module, B: ModuleBrand, C: Capability> {
     Rewrite {
@@ -264,19 +264,19 @@ struct RecordUse {
 }
 
 pub(crate) fn salvage_debug_info<B: ModuleBrand>(
-    module: &Module<B, Unverified>,
+    edit: &PendingSemanticEdit<'_>,
     instruction: &InstructionView<'_, B>,
-) -> IrResult<()> {
-    let core = module.core_ref();
+) {
+    let core = edit.core();
     let value = instruction.to_erased();
     let from = value.slot_trusting_same_module();
     let users = record_users(core, from);
     if users.is_empty() {
-        return Ok(());
+        return;
     }
     let replacement = salvage(instruction);
     if matches!(replacement, Salvage::NeedsOtherOperands) {
-        return Ok(());
+        return;
     }
     for user in users {
         let ValueKindData::Instruction(anchor) = &core.context().value_data(user.anchor).kind
@@ -303,8 +303,7 @@ pub(crate) fn salvage_debug_info<B: ModuleBrand>(
         {
             // Local.cpp::salvageDbgAssignAddress leaves an address alone if
             // the rewrite fails. Erasure then replaces it with poison.
-            if let Some(update) =
-                rewrite(core, &replacement, expression, ExpressionResult::Address)?
+            if let Some(update) = rewrite(edit, &replacement, expression, ExpressionResult::Address)
             {
                 variable.set_address(update.value, update.expression);
             } else {
@@ -318,13 +317,14 @@ pub(crate) fn salvage_debug_info<B: ModuleBrand>(
             } else {
                 ExpressionResult::StackValue
             };
-            if let Some(update) = rewrite(core, &replacement, expression, result)? {
+            if let Some(update) = rewrite(edit, &replacement, expression, result) {
                 variable.set_location(update.value, update.expression);
             } else {
                 variable.set_location(poison(), expression);
             }
         }
         if rewritten != *record {
+            anchor.invalidate_match();
             let edge = ValueUse::DebugRecord {
                 inst: user.anchor,
                 record: user.index,
@@ -334,7 +334,6 @@ pub(crate) fn salvage_debug_info<B: ModuleBrand>(
             *record = rewritten;
         }
     }
-    Ok(())
 }
 
 enum ExpressionResult {
@@ -348,16 +347,17 @@ struct LocationUpdate {
 }
 
 fn rewrite<B: ModuleBrand>(
-    core: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     replacement: &Salvage<'_, B, impl Capability>,
     expression: MetadataId<StoredBrand>,
     result: ExpressionResult,
-) -> IrResult<Option<LocationUpdate>> {
+) -> Option<LocationUpdate> {
+    let core = edit.core();
     let Salvage::Rewrite { base, operations } = replacement else {
-        return Ok(None);
+        return None;
     };
     let Some(MetadataKind::Specialized(existing)) = core.metadata_get(expression) else {
-        return Ok(None);
+        return None;
     };
     // DIExpression::prependOpcodes puts stack_value before a fragment and
     // preserves an existing stack_value.
@@ -365,15 +365,11 @@ fn rewrite<B: ModuleBrand>(
     let mut stack_value = !operations.is_empty() && matches!(result, ExpressionResult::StackValue);
     let mut cursor = existing.expression_operands();
     while let Some(operation) = cursor.first() {
-        let Some(element) = operation.element() else {
-            return Ok(None);
-        };
+        let element = operation.element()?;
         let length = expression_operand_size(element);
-        let Some((current, rest)) = cursor.split_at_checked(length) else {
-            return Ok(None);
-        };
+        let (current, rest) = cursor.split_at_checked(length)?;
         match ExpressionOpcode::from_encoding(element) {
-            ExpressionOpcode::Argument => return Ok(None),
+            ExpressionOpcode::Argument => return None,
             ExpressionOpcode::Fragment if stack_value => {
                 rewritten.push(ExpressionOpcode::StackValue.operand());
                 stack_value = false;
@@ -387,19 +383,17 @@ fn rewrite<B: ModuleBrand>(
     if stack_value {
         rewritten.push(ExpressionOpcode::StackValue.operand());
     }
-    let Some(rewritten) = fold_constant_math(&rewritten) else {
-        return Ok(None);
-    };
+    let rewritten = fold_constant_math(&rewritten)?;
     if rewritten.len() > 128 {
-        return Ok(None);
+        return None;
     }
-    let expression = core.metadata_specialized(
+    let expression = edit.push_specialized(
         SpecializedMetadataNode::new(SpecializedMetadataKind::DiExpression)
             .with_expression_operands(rewritten),
-    )?;
+    );
     let value = DebugMetadataOperand::Value(ValueId::from_raw(
         core.id(),
         base.slot_trusting_same_module(),
     ));
-    Ok(Some(LocationUpdate { value, expression }))
+    Some(LocationUpdate { value, expression })
 }

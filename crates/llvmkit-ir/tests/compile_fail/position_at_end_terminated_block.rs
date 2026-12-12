@@ -21,8 +21,8 @@ fn main() -> Result<(), IrError> {
         .as_function();
     let entry = m.view(f).append_basic_block(m, "entry");
     let other = m.view(f).append_basic_block(m, "other");
-    let (terminated, _) = IrBuilder::new_for::<()>(&mut key).position_at_end(entry).ret_void();
-    let (terminated_other, _) = IrBuilder::new_for::<()>(&mut key).position_at_end(other).ret_void();
+    let (terminated, _) = IrBuilder::new_for::<()>(&mut key).position_at_end(entry).ret_void().unwrap();
+    let (terminated_other, _) = IrBuilder::new_for::<()>(&mut key).position_at_end(other).ret_void().unwrap();
     // Each block now carries `Terminated`, which neither entry accepts.
     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(terminated);
     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(terminated_other);

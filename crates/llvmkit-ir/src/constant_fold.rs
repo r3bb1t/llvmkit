@@ -2197,7 +2197,7 @@ fn vector_splat_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return Ok(None);
     }
     vector_ty
-        .const_splat(scalar)
+        .fold_splat(scalar)
         .map(|aggregate| Some(aggregate.as_constant()))
 }
 
@@ -2608,7 +2608,7 @@ fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         );
         // The cast was checked valid on entry, and `<1 x T>` has `T`'s size,
         // so this `ConstantExpr::getBitCast` is valid too.
-        let vector = vector_ty.const_vector::<Constant<'ctx, B, C>, _>([operand])?;
+        let vector = vector_ty.fold_vector::<Constant<'ctx, B, C>, _>([operand])?;
         return operand
             .module
             .constant_expr(
@@ -2836,7 +2836,7 @@ fn bool_constant_for_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let scalar = bool_ty.const_int(value).as_constant();
     let vector_ty = VectorType::<ElemDyn, LenDyn, _, C>::try_from(ty)?;
     vector_ty
-        .const_splat(scalar)
+        .fold_splat(scalar)
         .map(|constant| Some(constant.as_constant()))
 }
 
@@ -3190,17 +3190,17 @@ pub(crate) fn constant_aggregate_from_elements<'ctx, B: ModuleBrand + 'ctx, C: C
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     if let Ok(vector_ty) = VectorType::<ElemDyn, LenDyn, _, C>::try_from(ty) {
         return vector_ty
-            .const_vector::<Constant<'ctx, B, C>, _>(elements)
+            .fold_vector::<Constant<'ctx, B, C>, _>(elements)
             .map(|aggregate| Some(aggregate.as_constant()));
     }
     if let Ok(array_ty) = ArrayType::<ElemDyn, ArrLenDyn, _, C>::try_from(ty) {
         return array_ty
-            .const_array::<Constant<'ctx, B, C>, _>(elements)
+            .fold_array::<Constant<'ctx, B, C>, _>(elements)
             .map(|aggregate| Some(aggregate.as_constant()));
     }
     if let Ok(struct_ty) = StructType::try_from(ty) {
         return struct_ty
-            .const_struct::<Constant<'ctx, B, C>, _>(elements)
+            .fold_struct::<Constant<'ctx, B, C>, _>(elements)
             .map(|aggregate| Some(aggregate.as_constant()));
     }
     Ok(None)

@@ -11,7 +11,7 @@ help: the trait `TrustedFolder<'_, __LlvmkitGeneratedBrand>` is not implemented 
    |
 18 | struct MyFolder;
    | ^^^^^^^^^^^^^^^
-   = note: a read without `?` takes `NoFolder` or `ConstantFolder`; with a folder of your own, use the `try_` form, which checks what it folds
+   = note: a typed field read takes `NoFolder` or `ConstantFolder`; with a folder of your own, use the `try_` form, which checks what it folds
 help: the following other types implement trait `TrustedFolder<'ctx, B>`
   --> src/ir_builder/no_folder.rs
    |

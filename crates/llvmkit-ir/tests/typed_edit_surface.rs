@@ -121,21 +121,21 @@ fn build_invoke_caller<'ctx, B: UniqueBrand + 'ctx>(
     let new_pad_dyn = new_pad_dyn.id();
 
     let bn = IrBuilder::new_for::<()>(key).position_at_end(normal);
-    bn.ret_void();
+    bn.ret_void()?;
     // `Verifier::visitInvokeInst` requires the unwind destination to be an EH
     // pad, and `visitLandingPadInst` requires the `personality` set above.
     let bu = IrBuilder::new_for::<()>(key).position_at_end(unwind);
     let _closed = bu.landingpad(m.i32_type().as_type(), true, "lp")?.finish();
-    bu.ret_void();
+    bu.ret_void()?;
     let bnew = IrBuilder::new_for::<()>(key).position_at_end(new);
-    bnew.ret_void();
+    bnew.ret_void()?;
     // The unwind-redirect target: an EH pad of its own, with no predecessor
     // until the redirect gives it one.
     let bnew_pad = IrBuilder::new_for::<()>(key).position_at_end(new_pad);
     let _closed = bnew_pad
         .landingpad(m.i32_type().as_type(), true, "lp.new")?
         .finish();
-    bnew_pad.ret_void();
+    bnew_pad.ret_void()?;
 
     let b = IrBuilder::new_for::<()>(key).position_at_end(entry);
     let _ = b.invoke_dyn(
@@ -291,11 +291,11 @@ fn build_callbr_caller<'ctx, B: UniqueBrand + 'ctx>(
     let new_dyn = new_dyn.id();
 
     let bc = IrBuilder::new_for::<()>(key).position_at_end(cont);
-    bc.ret_void();
+    bc.ret_void()?;
     let bi = IrBuilder::new_for::<()>(key).position_at_end(ind);
-    bi.unreachable();
+    bi.unreachable()?;
     let bnew = IrBuilder::new_for::<()>(key).position_at_end(new);
-    bnew.ret_void();
+    bnew.ret_void()?;
 
     let b = IrBuilder::new_for::<()>(key).position_at_end(entry);
     let _ = b.inline_asm_callbr::<(), _, _, _, _, _, _>(
@@ -564,7 +564,7 @@ fn build_two_functions<'ctx, B: UniqueBrand + 'ctx>(
     let other_entry_id = other_entry_label.id();
     let (_block, ret) = IrBuilder::new_for::<()>(key)
         .position_at_end(other_entry)
-        .ret_void();
+        .ret_void()?;
     let before_other_ret = IrBuilder::new_for::<()>(key)
         .position_before(ret.placed())?
         .save_insert_point();

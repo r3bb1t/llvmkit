@@ -532,7 +532,7 @@ fn analyze_uses_of_pointer<B: ModuleBrand>(
                     return None;
                 };
                 let function = FunctionValue::<Dyn, B, ReadOnly>::from_parts_unchecked(
-                    (*block.parent.borrow())?,
+                    block.parent_id()?,
                     module,
                 );
                 union_effect(&mut effects, function.id(), effect);

@@ -327,6 +327,9 @@ pub struct Parser<'src, 'ctx, B: ModuleBrand> {
     /// pushes only from the instruction routine.
     insts_with_tbaa_tag: Vec<(llvmkit_ir::InstructionView<'ctx, B>, Span)>,
     pending_instruction_attachments: Vec<PendingInstructionAttachment<B>>,
+    // The terminator consumes the builder. Its records use the returned
+    // layout loan before parsing the next block.
+    terminal_records: Vec<(llvmkit_ir::ValueId<B>, DebugRecord<B>, Span)>,
     /// `@name` referenced before it was defined, holding the placeholder
     /// minted at the first use. Mirrors `LLParser::ForwardRefVals`; ordered
     /// because `validateEndOfModule` reports `begin()`.
@@ -1249,6 +1252,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             deferred_intrinsic_attribute_checks: Vec::new(),
             insts_with_tbaa_tag: Vec::new(),
             pending_instruction_attachments: Vec::new(),
+            terminal_records: Vec::new(),
             forward_ref_comdats: BTreeMap::new(),
             forward_ref_globals: BTreeMap::new(),
             forward_ref_global_ids: BTreeMap::new(),
@@ -6955,6 +6959,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         state: &PerFunctionState<'ctx, B>,
         bb_value: llvmkit_ir::Value<'ctx, B>,
         pending_debug_records: &mut Vec<DebugRecord<B>>,
+        builder: Option<&mut ParsedBlockBuilder<'_, 'ctx, B>>,
         instruction_start: u32,
     ) -> ParseResult<()> {
         let bb = state.value_as_block_view(bb_value, self.loc())?;
@@ -6967,8 +6972,23 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     expected: "instruction after debug record".into(),
                     loc: self.loc(),
                 })?;
-            for record in pending_debug_records.drain(..) {
-                own_metadata(inst.push_debug_record(self.module, record));
+            let target = inst.to_erased().id();
+            let loc = self.loc();
+            if let Some(writer) = builder {
+                for record in pending_debug_records.drain(..) {
+                    writer
+                        .push_instruction_debug_record(target, record)
+                        .map_err(|error| ParseError::InstructionMetadataAttachment {
+                            source: Box::new(error),
+                            loc,
+                        })?;
+                }
+            } else {
+                self.terminal_records.extend(
+                    pending_debug_records
+                        .drain(..)
+                        .map(|record| (target, record, loc)),
+                );
             }
         }
         if self.parser_context.is_some() {
@@ -12319,9 +12339,25 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let attachments = core::mem::take(&mut self.pending_instruction_attachments)
             .into_iter()
             .try_for_each(|attachment| attachment.apply(&mut layout));
+        let records = core::mem::take(&mut self.terminal_records)
+            .into_iter()
+            .try_for_each(|(id, record, loc)| {
+                layout
+                    .push_instruction_debug_record(id, record)
+                    .map_err(|error| ParseError::InstructionMetadataAttachment {
+                        source: Box::new(error),
+                        loc,
+                    })
+            });
         self.layout = Some(layout);
-        parsed?;
+        let terminal = parsed?;
         attachments?;
+        records?;
+        // A record immediately before an invoke or callbr can refer to
+        // its result. Register both location and address uses before RAUW.
+        if let Some(binding) = terminal {
+            state.bind_local(&binding.name, binding.value, binding.loc)?;
+        }
         // `ParserContext->addBlockLocation(BB, FileLocRange(BBStart,
         // Lex.getPrevTokEndLineColumnPos()))`.
         self.record_block_location(state, bb_value, header_loc.start)?;
@@ -12357,7 +12393,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         state: &mut PerFunctionState<'ctx, B>,
         builder: Option<ParsedBlockBuilder<'_, 'ctx, B>>,
         bb_value: llvmkit_ir::Value<'ctx, B>,
-    ) -> ParseResult<()> {
+    ) -> ParseResult<Option<TerminalBinding<'ctx, B>>> {
         // Emit instructions until a terminator consumes `builder`.
         let mut builder = builder;
         let mut pending_debug_records = Vec::new();
@@ -12418,23 +12454,26 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::Unreachable) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
                     self.bump()?;
-                    let _ = b.unreachable();
+                    b.unreachable()
+                        .map_err(|error| self.builder_err("unreachable", error.into()))?;
                     self.finish_trailing_metadata(
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::Br) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
@@ -12443,10 +12482,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::Store) => {
                     let b_ref = borrow_live_builder(&builder, self.loc())?;
@@ -12456,6 +12496,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
@@ -12470,6 +12511,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
@@ -12483,10 +12525,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::IndirectBr) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
@@ -12495,10 +12538,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::Invoke) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
@@ -12513,13 +12557,20 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     match v {
-                        Some(val) => state.bind_local(&result_name, val, result_loc)?,
+                        Some(value) => {
+                            return Ok(Some(TerminalBinding {
+                                name: result_name,
+                                value,
+                                loc: result_loc,
+                            }));
+                        }
                         None => reject_named_void(&result_name, result_loc)?,
                     }
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::Resume) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
@@ -12529,10 +12580,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::CleanupRet) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
@@ -12542,10 +12594,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::CatchRet) => {
                     let b = take_live_builder(&mut builder, self.loc())?;
@@ -12555,10 +12608,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     reject_named_void(&result_name, result_loc)?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Token::Instruction(Opcode::CatchSwitch) => {
                     // `parse_catchswitch` eats the keyword itself, so it is
@@ -12569,10 +12623,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
-                    state.bind_local(&result_name, v, result_loc)?;
-                    return Ok(());
+                    return Ok(Some(TerminalBinding {
+                        name: result_name,
+                        value: v,
+                        loc: result_loc,
+                    }));
                 }
                 Token::Instruction(Opcode::CallBr) => {
                     // `parse_callbr` eats the keyword itself, as above.
@@ -12582,13 +12640,20 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         state,
                         bb_value,
                         &mut pending_debug_records,
+                        builder.as_mut(),
                         instruction_start,
                     )?;
                     match v {
-                        Some(val) => state.bind_local(&result_name, val, result_loc)?,
+                        Some(value) => {
+                            return Ok(Some(TerminalBinding {
+                                name: result_name,
+                                value,
+                                loc: result_loc,
+                            }));
+                        }
                         None => reject_named_void(&result_name, result_loc)?,
                     }
-                    return Ok(());
+                    return Ok(None);
                 }
                 _ => {}
             }
@@ -12602,6 +12667,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     state,
                     bb_value,
                     &mut pending_debug_records,
+                    builder.as_mut(),
                     instruction_start,
                 )?;
                 state.bind_local(&result_name, value, result_loc)?;
@@ -12759,6 +12825,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 state,
                 bb_value,
                 &mut pending_debug_records,
+                builder.as_mut(),
                 instruction_start,
             )?;
             state.bind_local(&result_name, value, result_loc)?;
@@ -15065,7 +15132,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         if ordering == AtomicOrdering::Monotonic {
             return Err(self.message("fence cannot be monotonic"));
         }
-        let _ = b.fence(ordering, sync_scope, "");
+        b.fence(ordering, sync_scope, "")
+            .map_err(|error| self.builder_err("fence", error.into()))?;
         Ok(())
     }
 
@@ -15497,7 +15565,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             (Some(parent), Some(dest)) => b.catch_switch(parent, dest, name),
             (Some(parent), None) => b.catch_switch_to_caller(parent, name),
             (None, Some(dest)) => b.catch_switch_within_none(dest, name),
-            (None, None) => Ok(b.catch_switch_within_none_to_caller(name)),
+            (None, None) => b
+                .catch_switch_within_none_to_caller(name)
+                .map_err(Into::into),
         }
         .map_err(|e| self.builder_err("catchswitch", e))?;
         for h in handlers {
@@ -16779,6 +16849,12 @@ enum DefinedBlockName {
     Numbered(u32),
     /// otherwise: `ForwardRefVals.erase(Name);`
     Named(String),
+}
+
+struct TerminalBinding<'ctx, B: ModuleBrand> {
+    name: LocalLhs,
+    value: llvmkit_ir::Value<'ctx, B>,
+    loc: Span,
 }
 
 enum LocalLhs {

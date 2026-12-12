@@ -124,7 +124,7 @@ fn callbr_void_with_one_indirect_dest() -> Result<(), IrError> {
     let cont_label = cont.id();
     {
         let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(kill);
-        bb_b.unreachable();
+        bb_b.unreachable()?;
     }
     {
         let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cont);

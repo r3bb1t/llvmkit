@@ -28,10 +28,10 @@ fn catchswitch_within_none_unwind_to_caller() -> Result<(), IrError> {
     {
         // Stub a terminator on the handler so the block is well-formed.
         let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cp1_block);
-        bb_b.unreachable();
+        bb_b.unreachable()?;
     }
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cs1_block);
-    let (_sealed, cs) = b.catch_switch_within_none_to_caller("cs1");
+    let (_sealed, cs) = b.catch_switch_within_none_to_caller("cs1")?;
     let _closed = cs.add_handler(cp1_label)?.finish();
     let text = format!("{m}");
     assert!(
@@ -61,12 +61,12 @@ fn catchpad_within_catchswitch_empty_args() -> Result<(), IrError> {
         bb_b.ret_void()?;
     }
     let b_cs = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cs_block);
-    let (_sealed, cs) = b_cs.catch_switch_within_none_to_caller("cs1");
+    let (_sealed, cs) = b_cs.catch_switch_within_none_to_caller("cs1")?;
     let cs_closed = cs.add_handler(cp_label)?.finish();
     let cs_value = cs_closed.to_erased();
     let b_cp = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cp_block);
     let _cp = b_cp.catch_pad(cs_value, Vec::<llvmkit_ir::value::Value<'_, _>>::new(), "")?;
-    b_cp.unreachable();
+    b_cp.unreachable()?;
     let text = format!("{m}");
     assert!(text.contains("catchpad within %cs1 []"), "got:\n{text}");
     Ok(())
@@ -90,7 +90,7 @@ fn cleanuppad_within_none_empty_args() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
     let _ = b.cleanup_pad_within_none(Vec::<llvmkit_ir::value::Value<'_, _>>::new(), "clean.1")?;
-    b.unreachable();
+    b.unreachable()?;
     let text = format!("{m}");
     assert!(
         text.contains("%clean.1 = cleanuppad within none []"),
@@ -150,7 +150,7 @@ fn catchret_to_label() -> Result<(), IrError> {
         bb_b.ret_void()?;
     }
     let b_cs = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cs_block);
-    let (_sealed, cs) = b_cs.catch_switch_within_none_to_caller("cs");
+    let (_sealed, cs) = b_cs.catch_switch_within_none_to_caller("cs")?;
     let cs_closed = cs.add_handler(cp_label)?.finish();
     let cs_value = cs_closed.to_erased();
     let b_cp = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cp_block);

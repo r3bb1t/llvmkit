@@ -1707,7 +1707,7 @@ pub(crate) fn enclosing_function_slot<'ctx, B: ModuleBrand + 'ctx, C: Capability
     let ValueKindData::BasicBlock(block) = &block.data().kind else {
         return None;
     };
-    *block.parent.borrow()
+    block.parent_id()
 }
 
 /// Which of the two sign questions [`sign_indifferent_intrinsic`] is answering.

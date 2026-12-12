@@ -40,6 +40,8 @@ fn typestate_compile_fail() {
     // holds, so a builder's anchor cannot be erased under it. Primary error is
     // rustc's stable `E0499`.
     t.compile_fail("tests/compile_fail/erase_anchor_while_builder_lives.rs");
+    t.compile_fail("tests/compile_fail/rewrite_during_position.rs");
+    t.compile_fail("tests/compile_fail/readonly_constant_users.rs");
     // A module pass's function cursor lends one mutator at a time, so it
     // cannot hold two (each could hand out a builder). Primary error is
     // rustc's stable `E0499`.

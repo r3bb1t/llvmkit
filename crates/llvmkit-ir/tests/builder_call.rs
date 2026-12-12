@@ -200,7 +200,7 @@ fn intrinsic_call_rejects_wrong_argument_type() -> Result<(), IrError> {
         err,
         IrError::IntrinsicSignatureMismatch { name } if name == "llvm.acos.f32"
     ));
-    let _ = b.ret_void();
+    let _ = b.ret_void()?;
     Ok(())
 }
 
@@ -854,8 +854,8 @@ fn alter_call_bundles() -> Result<(), IrError> {
             .is_some()
     );
 
-    clone_instruction.drop_detached(m);
-    call_instruction.drop_detached(m);
+    clone_instruction.drop_detached(&mut key)?;
+    call_instruction.drop_detached(&mut key)?;
     Ok(())
 }
 
@@ -936,8 +936,8 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
             .is_some()
     );
 
-    clone_instruction.drop_detached(m);
-    invoke_instruction.drop_detached(m);
+    clone_instruction.drop_detached(&mut key)?;
+    invoke_instruction.drop_detached(&mut key)?;
     Ok(())
 }
 
@@ -1196,8 +1196,8 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
         Some(dbg)
     );
     assert!(call_br_copy.has_fn_attr(AttrKind::Cold));
-    invoke_copy_instruction.drop_detached(m);
-    call_br_copy_instruction.drop_detached(m);
+    invoke_copy_instruction.drop_detached(&mut key)?;
+    call_br_copy_instruction.drop_detached(&mut key)?;
 
     // The call copy joins the function after its original.
     let anchor = call
@@ -1307,7 +1307,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
         CallSiteConfig::new("r"),
     )?;
     assert_eq!(callee.num_uses(), uses + 1);
-    created.drop_detached(m);
+    created.drop_detached(&mut key)?;
     Ok(())
 }
 

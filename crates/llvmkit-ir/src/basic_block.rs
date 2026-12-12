@@ -39,7 +39,7 @@ use super::metadata::{
     MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId, MetadataKind,
     SpecializedMetadataKind, SpecializedMetadataNode, StoredBrand,
 };
-use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
+use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified};
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::value::{
     HasDebugLoc, HasName, SetName, Typed, UseList, Value, ValueData, ValueKindData, ValueSlot,
@@ -57,13 +57,24 @@ use core::marker::PhantomData;
 // Storage payload
 // --------------------------------------------------------------------------
 
+/// Removing a block from a CFG permanently retires the identity. An
+/// orphan created without a function still has a live identity.
+#[derive(Debug, Copy, Clone)]
+enum BlockPlacementState {
+    Orphan,
+    Attached(ValueSlot),
+    Erased,
+}
+
 /// Lifetime-free payload stored under
 /// [`ValueKindData::BasicBlock`](crate::value::ValueKindData::BasicBlock).
 #[derive(Debug)]
 pub(super) struct BasicBlockData {
     /// Owning function. `None` for an orphan block (no function yet
     /// attached). Mirrors LLVM's `BasicBlock::Parent`.
-    pub(super) parent: RefCell<Option<ValueSlot>>,
+    placement: Cell<BlockPlacementState>,
+    // Cold until an edit target explicitly observes a neighbourhood.
+    placement_observed: Cell<bool>,
     /// The instruction value ids in program order. A [`KeyedList`], as
     /// upstream's `InstList` is an intrusive list: inserting next to an
     /// instruction and erasing one are constant time.
@@ -87,11 +98,34 @@ pub(super) struct BasicBlockData {
 }
 
 impl BasicBlockData {
+    pub(super) fn observe_placement(&self) {
+        self.placement_observed.set(true);
+    }
+
+    pub(super) fn parent_id(&self) -> Option<ValueSlot> {
+        match self.placement.get() {
+            BlockPlacementState::Attached(function) => Some(function),
+            BlockPlacementState::Erased | BlockPlacementState::Orphan => None,
+        }
+    }
+
+    pub(super) fn retire(&self) {
+        self.placement.set(BlockPlacementState::Erased);
+    }
+
+    #[inline]
+    pub(super) fn is_erased(&self) -> bool {
+        matches!(self.placement.get(), BlockPlacementState::Erased)
+    }
+
     /// Construct an empty block, optionally already attached to a
     /// parent function.
     pub(super) fn new(parent: Option<ValueSlot>) -> Self {
         Self {
-            parent: RefCell::new(parent),
+            placement_observed: Cell::new(false),
+            placement: Cell::new(
+                parent.map_or(BlockPlacementState::Orphan, BlockPlacementState::Attached),
+            ),
             instructions: RefCell::new(KeyedList::new()),
             parameter_count: Cell::new(0),
         }
@@ -400,9 +434,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams>
         self,
         module: ModuleRef<'ctx, B, ModuleCapability>,
     ) -> IrResult<BasicBlockLabel<'ctx, R, B, BlockParamsDyn, ModuleCapability>> {
-        ViewIn::resolve_in(self, module)
-            .map(BasicBlockLabel::erase_params)
-            .ok_or(IrError::ForeignValueId)
+        ViewIn::resolve_checked(self, module).map(BasicBlockLabel::erase_params)
     }
 }
 
@@ -630,13 +662,26 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams>
 }
 
 impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockCall<R, B, Params> {
-    /// Decompose into the parameter-erased target id and the edge's
-    /// lowered-or-deferred block-arguments. Crate-internal: the typed branch
-    /// builders consume the bundle here, then reuse the erased phi-seeding path.
-    #[inline]
-    pub(crate) fn into_parts(self) -> (BlockId<R, B>, IrResult<Box<[ValueSlot]>>) {
-        (self.target.erase_params(), self.lowered)
+    /// The target owns all the lowered slots. Admit it before looking up
+    /// any of them, even if the receiving module shares its brand. A saved
+    /// edge may also outlive one of its arguments.
+    pub(super) fn admit(self, module: ModuleRef<'_, B>) -> IrResult<AdmittedBlockCall<'_, R, B>> {
+        let arguments = self.lowered?;
+        let target = self.target.erase_params().resolve_checked(module)?;
+        let args = arguments
+            .iter()
+            .map(|&slot| {
+                let data = module.live_value_data(slot)?;
+                Ok(Value::from_parts(slot, module, data.ty))
+            })
+            .collect::<IrResult<_>>()?;
+        Ok(AdmittedBlockCall { target, args })
     }
+}
+
+pub(super) struct AdmittedBlockCall<'ctx, R: ReturnMarker, B: ModuleBrand> {
+    pub(super) target: BasicBlockLabel<'ctx, R, B>,
+    pub(super) args: Vec<Value<'ctx, B>>,
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> BasicBlock<'ctx, Dyn, Unterminated, B> {
@@ -905,7 +950,7 @@ impl<
 
     /// Owning function value-id, or `None` if the block is an orphan.
     pub(super) fn parent_id(&self) -> Option<ValueSlot> {
-        *self.data().parent.borrow()
+        self.data().parent_id()
     }
 
     /// Iterate the instruction value-ids in program order. Returns
@@ -1056,13 +1101,36 @@ impl<
             .map(move |slot| BlockId::<Dyn, B>::from_raw(tag, slot))
     }
 
+    /// Retire only matches that observed a changed link. Comparing the
+    /// current links at application time alone would miss an edit followed
+    /// by its inverse. Ordinary construction never requests a match.
+    fn invalidate_neighbours(&self, list: &KeyedList<ValueSlot>, id: ValueSlot) {
+        if self.data().placement_observed.get() {
+            self.invalidate_adjacent(list.prev(id));
+            self.invalidate_adjacent(list.next(id));
+        }
+    }
+
+    fn invalidate_adjacent(&self, slot: Option<ValueSlot>) {
+        if let Some(slot) = slot
+            && let ValueKindData::Instruction(inst) = &self.module.value_data(slot).kind
+        {
+            inst.invalidate_match();
+        }
+    }
+
     /// Append an instruction value-id to the block. Crate-internal:
     /// only the IR builder calls this.
     pub(super) fn append_instruction(&self, instr: ValueSlot)
     where
         C: CanMutate,
     {
-        self.data().instructions.borrow_mut().push_back(instr);
+        let data = self.data();
+        let mut list = data.instructions.borrow_mut();
+        if data.placement_observed.get() {
+            self.invalidate_adjacent(list.last());
+        }
+        list.push_back(instr);
     }
 
     /// Remove `instr` from this block's instruction list. Returns
@@ -1077,7 +1145,9 @@ impl<
     where
         C: CanMutate,
     {
-        self.data().instructions.borrow_mut().remove(instr)
+        let mut list = self.data().instructions.borrow_mut();
+        self.invalidate_neighbours(&list, instr);
+        list.remove(instr)
     }
 
     /// Insert `instr` immediately before `before` in this block's
@@ -1095,12 +1165,9 @@ impl<
     where
         C: CanMutate,
     {
-        if self
-            .data()
-            .instructions
-            .borrow_mut()
-            .insert_before(before, instr)
-        {
+        let mut list = self.data().instructions.borrow_mut();
+        if list.insert_before(before, instr) {
+            self.invalidate_neighbours(&list, instr);
             Ok(())
         } else {
             Err(BlockError::AnchorNotInBlock.into())
@@ -1118,12 +1185,9 @@ impl<
     where
         C: CanMutate,
     {
-        if self
-            .data()
-            .instructions
-            .borrow_mut()
-            .insert_after(after, instr)
-        {
+        let mut list = self.data().instructions.borrow_mut();
+        if list.insert_after(after, instr) {
+            self.invalidate_neighbours(&list, instr);
             Ok(())
         } else {
             Err(BlockError::AnchorNotInBlock.into())
@@ -1157,6 +1221,7 @@ impl<
             }
             None => list.push_back(id),
         }
+        self.invalidate_neighbours(&list, id);
     }
 
     /// Prepend a phi before any existing phis, as in PromoteMem2Reg::QueuePhiNode.
@@ -1168,6 +1233,7 @@ impl<
         let first = instructions.iter().next();
         if let Some(first) = first {
             instructions.insert_before(first, id);
+            self.invalidate_neighbours(&instructions, id);
         } else {
             instructions.push_back(id);
         }
@@ -1211,7 +1277,15 @@ fn block_data<'ctx, B: ModuleBrand>(
     }
 }
 
-/// The value-ids of `block`'s **parameters**: its leading head-phis, in
+/// A leading PHI resolved during the scan. Keep the type and payload
+/// together so seeding never has to look up or classify the result again.
+pub(super) struct ParameterPhi<'ctx> {
+    pub(super) id: ValueSlot,
+    pub(super) ty: TypeSlot,
+    pub(super) payload: &'ctx super::instr_types::PhiData,
+}
+
+/// The leading head-phis of `block` in
 /// declaration order.
 ///
 /// Scans from the block top and stops at the first non-phi — phis are grouped
@@ -1227,18 +1301,23 @@ fn block_data<'ctx, B: ModuleBrand>(
 pub(crate) fn block_parameter_phis<'ctx, B: ModuleBrand>(
     module: ModuleRef<'ctx, B>,
     block: ValueSlot,
-) -> Vec<ValueSlot> {
+) -> Vec<ParameterPhi<'ctx>> {
     let context = module.module().context();
     let instructions = block_data(module, block).instructions.borrow();
     let mut params = Vec::new();
     for id in instructions.iter() {
-        let ValueKindData::Instruction(inst) = &context.value_data(id).kind else {
+        let data = context.value_data(id);
+        let ValueKindData::Instruction(inst) = &data.kind else {
             continue;
         };
-        let InstructionKindData::Phi(_) = &inst.kind else {
+        let InstructionKindData::Phi(payload) = &inst.kind else {
             break;
         };
-        params.push(id);
+        params.push(ParameterPhi {
+            id,
+            ty: data.ty,
+            payload,
+        });
     }
     params
 }
@@ -1326,6 +1405,11 @@ impl<
         let source_fn_id = self.parent_id();
         let dest_fn_id = dest.parent_id();
         let rehome_names = source_fn_id != dest_fn_id;
+        self.module.require_live(self.id)?;
+        if self.id == dest_id || self.data().instructions.borrow().is_empty() {
+            return Ok(());
+        }
+        let edit = module.begin_semantic_edit()?;
         let drained: Vec<ValueSlot> = {
             let mut src = self.data().instructions.borrow_mut();
             core::mem::take(&mut *src).to_vec()
@@ -1338,6 +1422,7 @@ impl<
         }
         {
             let mut dst = dest.data().instructions.borrow_mut();
+            dest.invalidate_adjacent(dst.last());
             dst.extend(drained.iter().copied());
         }
         for id in &drained {
@@ -1355,6 +1440,7 @@ impl<
                 }
             }
         }
+        edit.complete();
         Ok(())
     }
 
@@ -1530,11 +1616,13 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         let split_point = self.split_point(split_id)?;
         let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getStableDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
-        // Taken ahead of `BasicBlock::Create` rather than after it: building
-        // the atom-free location is this routine's one fallible step, and the
-        // two steps touch disjoint state.
-        let location = split_point_location(module_token, before)?;
+        // The source is in this owner. If removing the atom creates a
+        // metadata node it belongs to the same publication as the splice.
+        let name = name.into();
         let module = module_token.core_ref();
+        // Removing the atom can itself publish a fresh metadata node.
+        let edit = module.begin_semantic_edit()?;
+        let location = split_point_location(&edit, before);
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(),
         //                                      this->getNextNode());
@@ -1564,7 +1652,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             .position_at_end_trusting_same_module(
                 BasicBlock::<'ctx, R, Unterminated, B>::from_parts(self.id, own, self.ty),
             )
-            .br_to_slot_unchecked(new_id);
+            .br_to_slot_in(new_id, &edit);
         // The splice left `I`'s records at this block's end, and inserting the
         // branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
@@ -1579,6 +1667,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
 
         // New->replaceSuccessorsPhiUsesWith(this, New);
         new_block.replace_successors_phi_uses_with(self.id, new_id);
+        edit.complete();
         Ok(new_block.retag_termination::<Terminated>())
     }
 
@@ -1650,9 +1739,11 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         }
         let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
-        // Taken ahead of `BasicBlock::Create`, for the reason `split_at` gives.
-        let location = split_point_location(key.module(), before)?;
+        let name = name.into();
         let module = key.module().core_ref();
+        // Removing the atom can itself publish a fresh metadata node.
+        let edit = module.begin_semantic_edit()?;
+        let location = split_point_location(&edit, before);
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(), this);
         let new_block = parent_fn
@@ -1666,6 +1757,9 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             .instructions
             .borrow_mut()
             .take_before(split_point);
+        if !prefix.is_empty() {
+            self.invalidate_adjacent(Some(split_point));
+        }
         new_block
             .data()
             .instructions
@@ -1702,7 +1796,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // Same-module block: `new_block` was created in the token's module above.
         let (_, branch) = IrBuilder::new_for::<R>(key)
             .position_at_end_trusting_same_module(new_block)
-            .br_to_slot_unchecked(self.id);
+            .br_to_slot_in(self.id, &edit);
         // The splice moved `I`'s records to the new block's end, and inserting
         // the branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
@@ -1714,6 +1808,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         );
         // BI->setDebugLoc(Loc);
         set_debug_location(own, branch.slot_trusting_same_module(), location);
+        edit.complete();
         Ok(BasicBlock::from_parts(new_id, own, self.ty))
     }
 }
@@ -1727,31 +1822,32 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
 /// with the same `line`, `column`, `scope`, `inlinedAt` and `isImplicitCode`
 /// and no atom. A `!dbg` attachment that is not a `DILocation` node has no atom
 /// to drop and is kept as it is.
-fn split_point_location<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    module_token: &'ctx Module<B, Unverified>,
-    split_point: &InstructionView<'ctx, B, C>,
-) -> IrResult<Option<MetadataId<StoredBrand>>> {
-    let Some(location) = split_point.metadata().get(&MetadataAttachmentKind::Dbg) else {
-        return Ok(None);
+fn split_point_location<B: ModuleBrand, C: Capability>(
+    edit: &PendingSemanticEdit<'_>,
+    split_point: &InstructionView<'_, B, C>,
+) -> Option<MetadataId<StoredBrand>> {
+    let location = split_point
+        .metadata_stored()
+        .get(&MetadataAttachmentKind::Dbg)?;
+    let store = edit.core().metadata_store();
+    let Some(MetadataKind::Specialized(node)) = store.get(location.slot_trusting_same_module())
+    else {
+        return Some(location);
     };
-    let location = match module_token.metadata_get(location) {
-        Some(MetadataKind::Specialized(node))
-            if node.kind() == SpecializedMetadataKind::DiLocation
-                && node.fields().iter().any(is_nonzero_atom_field) =>
-        {
-            let without_atom = node
-                .fields()
+    if node.kind() != SpecializedMetadataKind::DiLocation
+        || !node.fields().iter().any(is_nonzero_atom_field)
+    {
+        return Some(location);
+    }
+    let without_atom = SpecializedMetadataNode::new(SpecializedMetadataKind::DiLocation)
+        .with_fields(
+            node.fields()
                 .iter()
                 .filter(|field| !is_atom_field(field))
-                .cloned();
-            module_token.metadata_specialized(
-                SpecializedMetadataNode::new(SpecializedMetadataKind::DiLocation)
-                    .with_fields(without_atom),
-            )?
-        }
-        _ => location,
-    };
-    location.into_stored(module_token.id()).map(Some)
+                .cloned(),
+        );
+    drop(store);
+    Some(edit.push_specialized(without_atom))
 }
 
 /// Whether `field` is one of `DILocation`'s two atom fields.

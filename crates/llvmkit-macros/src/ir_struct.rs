@@ -132,7 +132,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
                     #aggregate_ident,
                     #field_ident,
                     #field_name,
-                );
+                )?;
             }
         });
     let insert_steps = field_idents
@@ -152,7 +152,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
         });
     let build_doc = format!(
         "Build a `{ident}` value — `poison` of `%{llvm_name}` and one `insertvalue` per field, \
-         folded by the builder's folder — with no `Result`, on a `UniqueBrand` module with \
+         folded by the builder's folder — on a `UniqueBrand` module with \
          llvmkit's own folder. Each argument is a view handle of its field's type or a Rust \
          scalar literal (`FieldArg`). Any brand, any folder and a storable id build with \
          `try_build`; a `SpaceDyn` pointer is narrowed first with `PointerValue::try_from`."
@@ -172,7 +172,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
             let field_name = field_ident.unraw().to_string();
             let try_ident = format_ident!("try_{}", field_ident.unraw());
             let read_doc = format!(
-                "Read field `{field_name}` — no `Result` on a `UniqueBrand` module with \
+                "Read field `{field_name}` on a `UniqueBrand` module with \
                  llvmkit's own folder. Any brand and any folder read with `{try_ident}`."
             );
             let try_doc = format!(
@@ -185,7 +185,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
                 #vis fn #field_ident<'m, #folder_param, #return_param>(
                     self,
                     builder: &#ir::IrBuilder<'m, 'ctx, #brand_param, #folder_param, #ir::PositionedAtEnd, #return_param>,
-                ) -> <#ty as #ir::IrField>::Value<'ctx, #brand_param, #ir::Mutable>
+                ) -> ::core::result::Result<<#ty as #ir::IrField>::Value<'ctx, #brand_param, #ir::Mutable>, #ir::FieldEmissionError>
                 where
                     #brand_param: #ir::UniqueBrand,
                     #folder_param: #ir::TrustedFolder<'ctx, #brand_param>,
@@ -328,7 +328,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
                 #builder_param: &#ir::IrBuilder<'m, 'ctx, #brand_param, #folder_param, #ir::PositionedAtEnd, #return_param>,
                 #(#build_params,)*
                 #name_param: #name_generic,
-            ) -> #value_ident<'ctx, #brand_param>
+            ) -> ::core::result::Result<#value_ident<'ctx, #brand_param>, #ir::FieldEmissionError>
             where
                 #brand_param: #ir::UniqueBrand,
                 #folder_param: #ir::TrustedFolder<'ctx, #brand_param>,
@@ -370,7 +370,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
                 #builder_param: &#ir::IrBuilder<'m, 'ctx, #brand_param, #folder_param, #ir::PositionedAtEnd, #return_param>,
                 #(#build_params,)*
                 #name_param: #name_generic,
-            ) -> #value_ident<'ctx, #brand_param>
+            ) -> ::core::result::Result<#value_ident<'ctx, #brand_param>, #ir::FieldEmissionError>
             where
                 #brand_param: #ir::UniqueBrand,
                 #folder_param: #ir::TrustedFolder<'ctx, #brand_param>,
@@ -381,9 +381,9 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
                 #base_name
                 let #aggregate_ident = #builder_param.struct_poison(self);
                 #(#write_steps)*
-                <#value_ident<'ctx, #brand_param> as #ir::StructSchemaValue<'ctx, #ident, #brand_param, #ir::Mutable>>::from_schema_value(
+                ::core::result::Result::Ok(<#value_ident<'ctx, #brand_param> as #ir::StructSchemaValue<'ctx, #ident, #brand_param, #ir::Mutable>>::from_schema_value(
                     #aggregate_ident,
-                )
+                ))
             }
 
             #[inline]
@@ -411,7 +411,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
         }
 
         // A value of this schema fills a field laid out as this schema — a
-        // nested struct's field — in a build without `?`.
+        // nested struct's field — in a typed build.
         impl<'ctx, #brand_param, #capability_param> #ir::FieldArg<'ctx, #ident, #brand_param>
             for #value_ident<'ctx, #brand_param, #capability_param>
         where

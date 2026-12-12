@@ -935,7 +935,7 @@ where
         }
         // The session check above admitted the block; its id's slot leaves
         // through the checked door all the same, which cannot refuse here.
-        block.id.slot_in(self.module_ref().id())
+        block.id.slot_in(self.module_ref())
     }
 
     /// Sibling to [`Self::admit_block`] for variable handles: a
@@ -1425,12 +1425,11 @@ where
     }
 
     /// Produce `unreachable`. Mirrors `IRBuilder::CreateUnreachable`.
-    /// Records no edges. The inner `unreachable` is infallible, so
-    /// the only failure here is an empty cursor.
+    /// Records no edges. An empty cursor or failed publication refuses the write.
     pub fn unreachable(&mut self) -> IrResult<()> {
         let src_id = self.current_block_id()?;
         let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.unreachable();
+        let (_terminated, _inst) = inner.unreachable()?;
         self.state.filled.insert(src_id);
         Ok(())
     }
@@ -1450,7 +1449,7 @@ where
     pub fn ret_void(&mut self) -> IrResult<()> {
         let src_id = self.current_block_id()?;
         let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.ret_void();
+        let (_terminated, _inst) = inner.ret_void()?;
         self.state.filled.insert(src_id);
         Ok(())
     }
@@ -1709,14 +1708,6 @@ where
         // non-phi instruction (nothing to re-check) or a phi some earlier
         // step already resolved away.
         let users: Vec<ValueSlot> = self.phi_user_ids(phi);
-        self.state.phi_var.remove(&phi);
-        if !self.state.created_phis.remove(&phi) {
-            unreachable!(
-                "SsaBuilder invariant: every ValueSlot reachable through try_remove_trivial_phi \
-                 was produced by Self::emit_operandless_phi, which always records its slot in \
-                 created_phis before returning"
-            )
-        }
         let module = self.module_ref();
         // Re-mint the linear lifecycle handle from the slot: cycle D
         // stopped `SsaState` storing one so it could shed its `'ctx`.
@@ -1725,42 +1716,15 @@ where
         let handle = Instruction::<Attached, B>::from_parts(phi, module);
         let same_ty = module.value_data(same).ty;
         let replacement = Value::from_parts(same, module, same_ty);
-        // `replace_all_uses_with`'s only failure mode is a type mismatch
-        // between the phi's cached result type and `replacement`'s type
-        // (instruction.rs). `same` is one of this very phi's own incoming
-        // operands (the loop above only ever assigns `same` from
-        // `self.phi_incoming_values(phi)`). The dyn path this engine uses
-        // (`phi_add_incoming_raw` -> `IrBuilder::phi_add_incoming_from_value`,
-        // ir_builder.rs) now performs the same result-type check the typed
-        // `PhiInst::add_incoming` does, at the call site rather than only at
-        // `Module::verify` (belt-and-braces: Braun reads are same-typed by
-        // construction, so that check never fires on this engine's writes).
-        // The narrower guarantee this `unreachable!` actually relies on is
-        // currently-true-by-construction and not (yet) checked at the
-        // phi-mutation call site:
-        // every operand this engine has EVER pushed onto a layer-created
-        // phi's incoming list is either (a) another layer-created phi's
-        // own id (`emit_operandless_phi` always builds it from the same
-        // declared variable's `VarData.ty`), or (b) `undefined_read` /
-        // `undefined_phi_replacement`'s poison value (built from that same
-        // `VarData.ty`), or (c) a value passed to `write_variable` -- and
-        // this task ships no public write path, so every current
-        // `write_variable` call site (inside this same file) only ever
-        // writes a value already known same-typed. A future public def/use API,
-        // the first real external `write_variable` caller, MUST validate
-        // the written value's type against the variable's declared type
-        // before calling in (mirroring `PhiInst::add_incoming`'s own
-        // check), or this `unreachable!` becomes reachable.
-        handle
-            .replace_all_uses_with(self.module, replacement)
-            .unwrap_or_else(|_| {
-                unreachable!(
-                    "SsaBuilder invariant: every value this engine ever writes into a variable's \
-                     current_def (and therefore ever feeds into a phi's incoming list) is typed \
-                     to that variable's declared VarData.ty -- see the long-form justification \
-                     immediately above this call"
-                )
-            });
+        handle.replace_all_uses_in(self.module, replacement)?;
+        self.state.phi_var.remove(&phi);
+        if !self.state.created_phis.remove(&phi) {
+            unreachable!(
+                "SsaBuilder invariant: every ValueSlot reachable through try_remove_trivial_phi \
+                 was produced by Self::emit_operandless_phi, which always records its slot in \
+                 created_phis before returning"
+            )
+        }
         // `replace_all_uses_with` does not erase (see its doc comment in
         // instruction.rs); rediscover a fresh handle over the now-unused
         // phi and remove it from the block.
@@ -1999,6 +1963,8 @@ where
             // value. Same snapshot-users / RAUW / erase / re-check-users
             // shape as the trivial path in `try_remove_trivial_phi`.
             let users: Vec<ValueSlot> = self.phi_user_ids(phi);
+            Instruction::<Attached, B>::from_parts(phi, module)
+                .replace_all_uses_in(self.module, poison.as_erased())?;
             self.state.phi_var.remove(&phi);
             if !self.state.created_phis.remove(&phi) {
                 unreachable!(
@@ -2006,14 +1972,6 @@ where
                      of created_phis a few lines above"
                 )
             }
-            Instruction::<Attached, B>::from_parts(phi, module)
-                .replace_all_uses_with(self.module, poison.as_erased())
-                .unwrap_or_else(|_| {
-                    unreachable!(
-                        "SsaBuilder invariant: the poison constant is built from the phi's own \
-                         result type, so the RAUW type check cannot fail"
-                    )
-                });
             Instruction::<Attached, B>::from_parts(phi, module).erase_from_parent_in(self.module);
             // Internal: minted in this module from the phi's own type.
             let resolved = poison.slot_trusting_same_module();

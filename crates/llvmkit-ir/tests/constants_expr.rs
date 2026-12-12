@@ -293,7 +293,7 @@ fn blockaddress_constant_uses_function_address_space() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let addr = m.block_address(m.view(f), &entry)?;
     let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry);
-    let terminator = b.ret_void().1;
+    let terminator = b.ret_void()?.1;
     assert!(terminator.is_terminator());
     m.add_global("addr", addr)?;
 
@@ -1001,6 +1001,20 @@ fn ptrauth_constructor_requires_five_operand_shape() -> Result<(), IrError> {
     assert_line(
         &text,
         "@signed = global ptr ptrauth (ptr @g, i32 0, i64 1, ptr null, ptr @g)",
+    );
+
+    // Resolving the pointer rebuilds the constant under the same writer.
+    let forward = m.forward_ref_value_placeholder(ptr.ty())?;
+    let pending = m.ptr_auth(forward.as_constant(), key, disc, addr_disc, ptr)?;
+    m.add_global("pending", pending)?;
+    assert!(matches!(
+        m.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    forward.replace_all_uses_with(ptr.as_erased())?;
+    assert_line(
+        &module_text(&m),
+        "@pending = global ptr ptrauth (ptr @g, i32 0, i64 1, ptr null, ptr @g)",
     );
 
     let bad = m.ptr_auth(ptr, key, disc, addr_disc, key);

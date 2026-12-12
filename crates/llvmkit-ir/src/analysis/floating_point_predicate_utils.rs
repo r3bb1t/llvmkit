@@ -794,7 +794,7 @@ fn enclosing_function<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::BasicBlock(block_data) = &block.data().kind else {
         return None;
     };
-    let parent = (*block_data.parent.borrow())?;
+    let parent = block_data.parent_id()?;
     FunctionValue::try_from(value_from_slot(value, parent)).ok()
 }
 

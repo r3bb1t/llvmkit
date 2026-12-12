@@ -61,7 +61,7 @@ fn generic_function_display_preserves_brand() -> IrResult<()> {
     let entry = m.view(function).append_basic_block(m, "entry");
     IrBuilder::new_for::<()>(&mut key)
         .position_at_end(entry)
-        .ret_void();
+        .ret_void()?;
     assert!(format_generic_function(m.view(function)).contains("define void @f()"));
     Ok(())
 }

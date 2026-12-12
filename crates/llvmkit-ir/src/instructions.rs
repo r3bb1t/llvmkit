@@ -3279,24 +3279,18 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         let data = module.context().value_data(id);
         Value::from_parts(id, self.module, data.ty)
     }
-    /// Replace the value operand in place. Requires an `Unverified`
-    /// module token: like [`crate::Instruction::replace_all_uses_with`], this
-    /// mutates the IR and must not be reachable without proof of
-    /// mutation capability. `module_token` is the capability witness; the
-    /// interior-mutable slot is reached through the handle's own
-    /// `ModuleRef`.
-    ///
-    /// Errors with [`IrError::ForeignValueId`] if `value` belongs to another
-    /// module.
+    /// Replace the value and both use edges under exclusive layout authority.
+    /// Owner, liveness and type checks precede publication.
     pub fn set_value_operand<C2: Capability>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        key: &mut crate::LayoutToken<'ctx, B>,
         value: Value<'ctx, B, C2>,
     ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let _ = module_token;
+        key.admit(self.module.id())?;
+        self.module.require_live(self.id)?;
         // Boundary: the caller's value, of any capability, admitted before
         // its type or slot is read and re-minted at this handle's capability.
         let value = value.admitted_at(self.module)?;
@@ -3312,16 +3306,19 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
             });
         }
         let payload = self.payload();
-        let old_id = payload.value.replace(value_id);
+        let old_id = payload.value.get();
         if old_id == value_id {
             return Ok(());
         }
+        let edit = module.begin_semantic_edit()?;
+        payload.value.set(value_id);
         module
             .context()
             .remove_use(old_id, ValueUse::Instruction(self.id));
         module
             .context()
             .add_use(value_id, ValueUse::Instruction(self.id));
+        edit.complete();
         Ok(())
     }
     pub fn align(self) -> Option<Align> {

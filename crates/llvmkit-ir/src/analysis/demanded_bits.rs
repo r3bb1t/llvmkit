@@ -1041,7 +1041,7 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
                 drop_zext_nneg_for_replaced_uses(value);
                 // The result carries a storable id; view it for the RAUW, which
                 // takes an ephemeral handle.
-                inst.replace_all_uses_with(module_token, module_token.view(replacement))?;
+                inst.replace_all_uses_in(module_token, module_token.view(replacement))?;
                 let erased = Instruction::<state::Attached, B>::from_parts(
                     id,
                     module_token.capability_ref(),
@@ -1052,7 +1052,7 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
             if let Some(replacement) = demanded_value_replacement(value, &demanded, &query)? {
                 let id = value.slot_trusting_same_module();
                 drop_zext_nneg_for_replaced_uses(value);
-                inst.replace_all_uses_with(module_token, replacement)?;
+                inst.replace_all_uses_in(module_token, replacement)?;
                 let erased = Instruction::<state::Attached, B>::from_parts(
                     id,
                     module_token.capability_ref(),
@@ -1214,6 +1214,7 @@ fn drop_zext_nneg_for_replaced_operand<'ctx, B: ModuleBrand + 'ctx>(
         return;
     };
     if cast.kind == CastOpcode::Zext && cast.src.get() == old_operand && cast.nneg.get() {
+        inst.invalidate_match();
         cast.nneg.set(false);
     }
 }
@@ -1236,6 +1237,7 @@ fn mark_non_negative_zext<'a, 'ctx, B: ModuleBrand + 'ctx>(
     if !known.is_non_negative() {
         return Ok(false);
     }
+    inst.invalidate_match();
     cast.nneg.set(true);
     Ok(true)
 }
@@ -1318,6 +1320,9 @@ fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
     }
     drop_zext_nneg_for_replaced_operand(user, old_id);
     drop_zext_nneg_for_replaced_uses(user);
+    if let ValueKindData::Instruction(inst) = &user.data().kind {
+        inst.invalidate_match();
+    }
     operand.set(new_id);
     let module = user.module().core_ref();
     let edge = ValueUse::Instruction(user.slot_trusting_same_module());

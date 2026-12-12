@@ -424,7 +424,7 @@ fn a_pointer_compare_refuses_two_address_spaces() -> Result<(), IrError> {
     assert_eq!(b.insert_block().instructions().len(), 2);
 
     b.pointer_cmp(IntPredicate::Eq, near, near, "same")?;
-    b.ret_void();
+    b.ret_void()?;
     Ok(())
 }
 

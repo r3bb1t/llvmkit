@@ -36,7 +36,7 @@ fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
     table.remove_value_name("sum2", ValueSlot::from_index(3));
     let slot = ValueSlot::from_index(5);
     let name = table
-        .insert_local_name("sum", |name| Ok((slot, name)))
+        .insert_local_name("sum", |name| Ok::<_, IrError>((slot, name)))
         .expect("reuse the last vacancy in the cycle");
     assert_eq!(name, "sum2");
     assert_eq!(table.lookup("sum2"), Some(slot));

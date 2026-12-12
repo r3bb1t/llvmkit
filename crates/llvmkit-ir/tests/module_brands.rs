@@ -41,6 +41,9 @@ fn bare_brand_builds_a_module() {
     struct Bare;
     impl ModuleBrand for Bare {}
 
+    fn target_contract<T: Clone + std::fmt::Debug>() {}
+    target_contract::<llvmkit_ir::ComputationTarget<Bare>>();
+
     let mut module = Module::branded::<Bare, _>("bare").expect("brand is free");
     let mut key = module.layout_token();
     let m = key.module();

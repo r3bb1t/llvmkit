@@ -288,7 +288,7 @@ pub(super) fn block_slot_label<B: ModuleBrand, C: Capability>(
     let ValueKindData::BasicBlock(data) = &module.value_data(id).kind else {
         return BAD_REF.to_owned();
     };
-    let Some(parent_id) = *data.parent.borrow() else {
+    let Some(parent_id) = data.parent_id() else {
         return BAD_REF.to_owned();
     };
     slot_label(
@@ -753,7 +753,7 @@ struct PredictedUse {
 /// `BasicBlock::getParent` on a slot.
 fn block_parent_function(m: &ModuleCore, block: ValueSlot) -> Option<ValueSlot> {
     match &m.context().value_data(block).kind {
-        ValueKindData::BasicBlock(data) => *data.parent.borrow(),
+        ValueKindData::BasicBlock(data) => data.parent_id(),
         _ => None,
     }
 }

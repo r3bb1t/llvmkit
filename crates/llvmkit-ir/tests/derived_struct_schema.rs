@@ -89,22 +89,22 @@ fn derive_builds_nested_named_structs_and_accessors() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (placement,) = m.view(f).params();
-    let rect = placement.normal_position(&b);
-    let min = rect.min(&b);
-    let max = rect.max(&b);
-    let x = min.x(&b);
+    let rect = placement.normal_position(&b)?;
+    let min = rect.min(&b)?;
+    let max = rect.max(&b)?;
+    let x = min.x(&b)?;
     let adjusted_min =
         m.get_or_insert_struct_of::<Point>()?
-            .build(&b, x, max.y(&b), "adjusted_min");
+            .build(&b, x, max.y(&b)?, "adjusted_min")?;
     let adjusted_rect =
         m.get_or_insert_struct_of::<Rect>()?
-            .build(&b, adjusted_min, max, "adjusted_rect");
+            .build(&b, adjusted_min, max, "adjusted_rect")?;
     let rebuilt = m.get_or_insert_struct_of::<WindowPlacement>()?.build(
         &b,
-        placement.show_cmd(&b),
+        placement.show_cmd(&b)?,
         adjusted_rect,
         "rebuilt",
-    );
+    )?;
     b.ret(rebuilt)?;
 
     let text = format!("{m}");
@@ -161,9 +161,9 @@ fn derive_try_from_raw_ir_values() -> Result<(), IrError> {
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let arg = m.view(f).as_function().param(0)?;
     let placement = WindowPlacementValue::try_from(arg)?;
-    let normal_position = placement.normal_position(&b);
+    let normal_position = placement.normal_position(&b)?;
     let _: RectValue<'_, _> = normal_position;
-    b.ret_void();
+    b.ret_void()?;
     Ok(())
 }
 
@@ -189,7 +189,7 @@ fn derive_struct_fields_unpacks_top_level_fields() -> Result<(), IrError> {
         show_cmd,
         normal_position,
         "rebuilt",
-    );
+    )?;
     b.ret(rebuilt)?;
     let text = format!("{m}");
     assert!(
@@ -224,9 +224,13 @@ fn derive_build_accepts_fields_named_like_helper_parameters() -> Result<(), IrEr
     let f = m.add_typed_function::<CollisionNames, (), _>("collision", Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let value =
-        m.get_or_insert_struct_of::<CollisionNames>()?
-            .build(&b, 1_i32, 2_i32, 3_i32, "collision");
+    let value = m.get_or_insert_struct_of::<CollisionNames>()?.build(
+        &b,
+        1_i32,
+        2_i32,
+        3_i32,
+        "collision",
+    )?;
     b.ret(value)?;
     let text = format!("{m}");
     assert!(
@@ -303,12 +307,12 @@ fn a_derived_field_of_each_layout_reads_its_value() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (sample,) = m.view(f).params();
-    let a: IntValue<'_, i32, _> = sample.a(&b);
-    let array: ArrayValue<'_, f32, ArrLen<4>, _> = sample.b(&b);
-    let c: PointerValue<'_, Space<0>, _> = sample.c(&b);
-    let d: PointValue<'_, _> = sample.d(&b);
+    let a: IntValue<'_, i32, _> = sample.a(&b)?;
+    let array: ArrayValue<'_, f32, ArrLen<4>, _> = sample.b(&b)?;
+    let c: PointerValue<'_, Space<0>, _> = sample.c(&b)?;
+    let d: PointValue<'_, _> = sample.d(&b)?;
     let _ = (a, array, c, d);
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     for (field, index) in [("a", 0), ("b", 1), ("c", 2), ("d", 3)] {
         assert!(
@@ -334,14 +338,10 @@ entry:
 }
 ";
 
-/// llvmkit-specific (D6, D10), no upstream counterpart —
-/// `IRBuilderBase::CreateInsertValue` takes any `Value *` and checks nothing:
-/// once `get_or_insert_struct_of` has answered — the one fallible step, where
-/// `%Point`'s body is confirmed or set — a build on a `UniqueBrand` module
-/// with llvmkit's own folder needs no `?`, and prints the `insertvalue` chain
-/// the old fallible build printed.
+/// IRBuilderBase::CreateInsertValue with llvmkit's checked publication.
+/// The unique brand, schema and trusted folder remove type uncertainty.
 #[test]
-fn a_build_needs_no_question_mark() -> Result<(), IrError> {
+fn a_build_reports_only_field_emission_errors() -> Result<(), IrError> {
     let mut module = module_new!("token_build")?;
     let mut key = module.layout_token();
     let m = key.module();
@@ -350,7 +350,8 @@ fn a_build_needs_no_question_mark() -> Result<(), IrError> {
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (x,) = m.view(f).params();
     let point = m.get_or_insert_struct_of::<Point>()?;
-    let p = point.build(&b, x, 7_i32, "p");
+    let result: Result<_, llvmkit_ir::FieldEmissionError> = point.build(&b, x, 7_i32, "p");
+    let p = result?;
     b.ret(p)?;
     assert_eq!(format!("{m}"), TOKEN_BUILD_EXPECTED);
     Ok(())
@@ -379,7 +380,7 @@ fn a_pointer_field_takes_a_space_zero_pointer() -> Result<(), IrError> {
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let slot = m.view(b.alloca_in::<0, _, _>(m.i32_type(), "slot")?);
     let node = m.get_or_insert_struct_of::<Node>()?;
-    let n = node.build(&b, slot, "n");
+    let n = node.build(&b, slot, "n")?;
     b.ret(n)?;
     let text = format!("{m}");
     assert!(
@@ -453,15 +454,15 @@ fn a_field_type_is_not_shadowed_by_the_derive() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (a, person) = m.view(f).params();
-    let inner: BValue<'_, _> = a.b(&b);
-    let _ = inner.b(&b);
+    let inner: BValue<'_, _> = a.b(&b)?;
+    let _ = inner.b(&b)?;
     let name: NameValue<'_, _> = person.try_name(&b)?;
-    let _ = name.name(&b);
+    let _ = name.name(&b)?;
     let rebuilt = m
         .get_or_insert_struct_of::<A>()?
         .try_build(&b, inner, "again")?;
     let _ = rebuilt;
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("%A = type { %B }"), "{text}");
     assert!(
@@ -492,11 +493,11 @@ fn a_raw_identifier_names_nothing_in_the_ir() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (value,) = m.view(f).params();
-    let _ = value.r#type(&b);
+    let _ = value.r#type(&b)?;
     let _ = value.try_type(&b)?;
     let token = m.get_or_insert_struct_of::<Raw>()?;
-    let _ = token.build(&b, 1_i32, "built");
-    b.ret_void();
+    let _ = token.build(&b, 1_i32, "built")?;
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("%Raw = type { i32 }"), "{text}");
     assert!(text.contains("%type = extractvalue %Raw %0, 0"), "{text}");
@@ -561,9 +562,9 @@ fn a_nested_field_takes_a_derived_value() -> Result<(), IrError> {
     let (x,) = m.view(f).params();
     let point = m.get_or_insert_struct_of::<Point>()?;
     let rect = m.get_or_insert_struct_of::<Rect>()?;
-    let lo = point.build(&b, x, 1_i32, "lo");
-    let hi = point.build(&b, 2_i32, x, "hi");
-    let r = rect.build(&b, lo, hi, "r");
+    let lo = point.build(&b, x, 1_i32, "lo")?;
+    let hi = point.build(&b, 2_i32, x, "hi")?;
+    let r = rect.build(&b, lo, hi, "r")?;
     b.ret(r)?;
     let text = format!("{m}");
     for line in [
@@ -612,14 +613,10 @@ fn a_stale_id_is_refused_by_try_build() -> Result<(), IrError> {
     Ok(())
 }
 
-/// llvmkit-specific (D7, D10), no upstream counterpart —
-/// `IRBuilderBase::CreateExtractValue` returns a `Value *` and cannot report a
-/// foreign or mistyped aggregate at all: on a `UniqueBrand` module with one of
-/// llvmkit's own folders, a derived field read needs no `?`. The registry keeps
-/// one live module per brand, so the value is the builder's module's, and the
-/// schema value proves the field's type.
+/// IRBuilderBase::CreateExtractValue with llvmkit's checked publication.
+/// The unique brand, schema and trusted folder remove type uncertainty.
 #[test]
-fn a_field_read_needs_no_question_mark() -> Result<(), IrError> {
+fn a_field_read_reports_only_field_emission_errors() -> Result<(), IrError> {
     let mut module = module_new!("infallible_read")?;
     let mut key = module.layout_token();
     let m = key.module();
@@ -627,7 +624,8 @@ fn a_field_read_needs_no_question_mark() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (p,) = m.view(f).params();
-    let x: IntValue<'_, i32, _> = p.x(&b);
+    let result: Result<IntValue<'_, i32, _>, llvmkit_ir::FieldEmissionError> = p.x(&b);
+    let x = result?;
     b.ret(x)?;
     let text = format!("{m}");
     assert!(
@@ -656,7 +654,7 @@ fn a_constant_struct_field_read_folds() -> Result<(), IrError> {
     let f = m.add_typed_function::<i32, (), _>("one", Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry);
-    let x = p.x(&b);
+    let x = p.x(&b)?;
     assert_eq!(x.as_erased(), i32_ty.const_int(1_i32).as_erased());
     assert_eq!(b.insert_block().instructions().len(), 0);
     b.ret(x)?;
@@ -683,7 +681,7 @@ fn a_constant_struct_build_folds() -> Result<(), IrError> {
     let f = m.add_typed_function::<Point, (), _>("one_two", Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry);
-    let p = point.build(&b, 1_i32, 2_i32, "p");
+    let p = point.build(&b, 1_i32, 2_i32, "p")?;
     assert_eq!(p.as_erased(), expected.as_erased());
     assert_eq!(b.insert_block().instructions().len(), 0);
     b.ret(p)?;
@@ -764,9 +762,9 @@ fn a_custom_field_kind_names_its_layout() -> Result<(), IrError> {
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
     let (run,) = m.view(f).params();
-    let distance: FloatValue<'_, f64, _> = run.distance(&b);
+    let distance: FloatValue<'_, f64, _> = run.distance(&b)?;
     let _ = distance;
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("%Run = type { double }"), "got:\n{text}");
     assert!(
@@ -817,10 +815,10 @@ fn renaming_a_schema_struct_is_refused_with_constant_folder() -> Result<(), IrEr
         })
     );
     let rect = m.get_or_insert_struct_of::<Rect>()?;
-    let p = point.build(&b, 1_i32, 2_i32, "p");
-    let r = rect.build(&b, p, p, "r");
+    let p = point.build(&b, 1_i32, 2_i32, "p")?;
+    let r = rect.build(&b, p, p, "r")?;
     let _ = r;
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert_eq!(text.matches("%Point = type").count(), 1, "got:\n{text}");
     assert!(module.verify().is_ok());
@@ -847,10 +845,10 @@ fn renaming_a_schema_struct_is_refused_with_no_folder() -> Result<(), IrError> {
         })
     );
     let rect = m.get_or_insert_struct_of::<Rect>()?;
-    let p = point.build(&b, 1_i32, 2_i32, "p");
-    let r = rect.build(&b, p, p, "r");
+    let p = point.build(&b, 1_i32, 2_i32, "p")?;
+    let r = rect.build(&b, p, p, "r")?;
     let _ = r;
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(
         text.contains("%r.min = insertvalue %Rect poison, %Point %p.y, 0"),
@@ -922,7 +920,7 @@ fn a_struct_a_schema_value_checked_keeps_its_name() -> Result<(), IrError> {
         })
     );
     let rect = m.get_or_insert_struct_of::<Rect>()?;
-    let r = rect.build(&b, p, p, "r");
+    let r = rect.build(&b, p, p, "r")?;
     let _ = r;
     b.ret_void()?;
     assert!(module.verify().is_ok());
@@ -956,7 +954,7 @@ fn a_read_only_proof_reaches_a_build_so_its_check_holds() -> Result<(), IrError>
         })
     );
     let rect = m.get_or_insert_struct_of::<Rect>()?;
-    let r = rect.build(&b, p, p, "r");
+    let r = rect.build(&b, p, p, "r")?;
     let _ = r;
     b.ret_void()?;
     assert!(m.verify_borrowed().is_ok());

@@ -115,12 +115,12 @@ impl LoopDebugInfo {
 
     pub(super) fn record_next<'module>(
         &self,
-        ir: &'module Module<DynBrand>,
+        layout: &mut LayoutToken<'module, DynBrand>,
         before: &InstructionView<'module, DynBrand>,
         next: ValueId<DynBrand>,
     ) -> IrResult<()> {
-        before.push_debug_record(
-            ir,
+        layout.push_instruction_debug_record(
+            before.to_erased().id(),
             DebugRecord::Variable(DebugVariableRecord::new(
                 DebugVariableRecordKind::Value,
                 DebugMetadataOperand::Value(next),

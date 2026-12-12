@@ -202,8 +202,7 @@ fn slot_admitted_by(tag: ModuleId, slot: ValueSlot, owner: ModuleId) -> Option<V
 }
 
 impl<B: ModuleBrand> ValueId<B> {
-    /// The checked door: the arena slot this id names, if `owner` minted it;
-    /// [`IrError::ForeignValueId`] otherwise. The id-currency twin of
+    /// The checked door: check owner and liveness before taking the slot. The id-currency twin of
     /// [`ValueSlotAccess::slot_in`](crate::value::ValueSlotAccess::slot_in) on
     /// the handles.
     ///
@@ -211,8 +210,8 @@ impl<B: ModuleBrand> ValueId<B> {
     /// [`ViewIn::resolve_in`]: the unchecked door is defined on the storage
     /// brand alone, as `MetadataId`'s is.
     #[inline]
-    pub(crate) fn slot_in(self, owner: ModuleId) -> IrResult<ValueSlot> {
-        slot_admitted_by(self.tag, self.slot, owner).ok_or(IrError::ForeignValueId)
+    pub(crate) fn slot_in<C: Capability>(self, owner: ModuleRef<'_, B, C>) -> IrResult<ValueSlot> {
+        live_data(self.tag, self.slot, owner).map(|_| self.slot)
     }
 }
 
@@ -359,8 +358,7 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
         }
     }
 
-    /// The checked door: the arena slot this id names, if `owner` minted it;
-    /// [`IrError::ForeignValueId`] otherwise. Built on the value-id
+    /// The checked door: check owner and liveness before taking the slot. Built on the value-id
     /// currency's one comparison, `slot_admitted_by`, as `ValueId::slot_in`
     /// is (D5).
     ///
@@ -370,8 +368,14 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
     /// the id-returning one (`cfg::successor_ids`,
     /// `FunctionCfg::predecessor_slots`, `InstructionView::parent_slot`).
     #[inline]
-    pub(crate) fn slot_in(self, owner: ModuleId) -> IrResult<ValueSlot> {
-        slot_admitted_by(self.tag, self.slot, owner).ok_or(IrError::ForeignValueId)
+    pub(crate) fn slot_in<C: Capability>(self, owner: ModuleRef<'_, B, C>) -> IrResult<ValueSlot> {
+        live_data(self.tag, self.slot, owner).map(|_| self.slot)
+    }
+
+    /// Historical graph queries only. Neither end of a captured edge
+    /// acquires liveness or present-day membership through a snapshot.
+    pub(crate) fn snapshot_slot_in(self, owner: ModuleId) -> Option<ValueSlot> {
+        slot_admitted_by(self.tag, self.slot, owner)
     }
 
     /// **The exception door**, for the counted boundary sites only: the arena
@@ -624,13 +628,18 @@ pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed {
     /// The borrowing handle this id resolves into, at capability `C`.
     type View<C: Capability>;
 
-    /// Resolve against `module`, yielding `Some(handle)` when the id's tag
-    /// matches `module` and its slot is present, else `None`. The handle
-    /// carries `module`'s capability. Callers should prefer
-    /// [`Module::view`](crate::Module::view) /
-    /// [`Module::try_view`](crate::Module::try_view).
+    /// Optional lookup for consumers that need only presence.
     #[doc(hidden)]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>>;
+    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+        self.resolve_checked(module).ok()
+    }
+
+    /// The sole resolution path. Preserve the cause for operand admission.
+    #[doc(hidden)]
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>>;
 
     /// Mint the id from an already-resolved `(tag, slot)` pair — the minting
     /// leg that pairs with [`resolve_in`](Self::resolve_in), so `ViewIn` names
@@ -671,6 +680,16 @@ impl<'ctx, W: IntWidth, B: ModuleBrand> PhiValueId<'ctx, B> for IntValueId<W, B>
 impl<'ctx, K: FloatKind, B: ModuleBrand> PhiValueId<'ctx, B> for FloatValueId<K, B> {}
 impl<'ctx, A: AddrSpace, B: ModuleBrand> PhiValueId<'ctx, B> for PointerValueId<A, B> {}
 
+#[inline]
+fn live_data<B: ModuleBrand, C: Capability>(
+    tag: ModuleId,
+    slot: ValueSlot,
+    module: ModuleRef<'_, B, C>,
+) -> IrResult<&crate::value::ValueData> {
+    let slot = slot_admitted_by(tag, slot, module.id()).ok_or(IrError::ForeignValueId)?;
+    module.live_value_data(slot)
+}
+
 impl<B: ModuleBrand> sealed::Sealed for ValueId<B> {}
 impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
     type View<C: Capability> = Value<'ctx, B, C>;
@@ -681,10 +700,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
-        let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-        let ty = module.value_data(slot).ty;
-        Some(Value::from_parts(slot, module, ty))
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let slot = self.slot;
+        let ty = live_data(self.tag, slot, module)?.ty;
+        Ok(Value::from_parts(slot, module, ty))
     }
 }
 
@@ -715,9 +737,12 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntValueId<W,
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
-        let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-        let ty = module.value_data(slot).ty;
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let slot = self.slot;
+        let ty = live_data(self.tag, slot, module)?.ty;
         debug_assert!(
             matches!(
                 module.type_data(ty),
@@ -725,7 +750,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntValueId<W,
             ),
             "IntValueId width marker does not match the arena type at its slot",
         );
-        Some(IntValue::from_value_unchecked(Value::from_parts(
+        Ok(IntValue::from_value_unchecked(Value::from_parts(
             slot, module, ty,
         )))
     }
@@ -741,9 +766,12 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FloatValueId
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
-        let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-        let ty = module.value_data(slot).ty;
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let slot = self.slot;
+        let ty = live_data(self.tag, slot, module)?.ty;
         debug_assert!(
             matches!(
                 module.type_data(ty),
@@ -757,7 +785,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FloatValueId
             ),
             "FloatValueId kind marker does not match the arena type at its slot",
         );
-        Some(FloatValue::from_value_unchecked(Value::from_parts(
+        Ok(FloatValue::from_value_unchecked(Value::from_parts(
             slot, module, ty,
         )))
     }
@@ -773,9 +801,12 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerValue
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
-        let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-        let ty = module.value_data(slot).ty;
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let slot = self.slot;
+        let ty = live_data(self.tag, slot, module)?.ty;
         debug_assert!(
             matches!(module.type_data(ty), TypeData::Pointer { .. }),
             "PointerValueId points at a non-pointer arena type at its slot",
@@ -787,7 +818,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerValue
                 .is_some_and(|got| got == space)),
             "PointerValueId's address-space marker disagrees with its arena type",
         );
-        Some(PointerValue::from_value_unchecked(Value::from_parts(
+        Ok(PointerValue::from_value_unchecked(Value::from_parts(
             slot, module, ty,
         )))
     }
@@ -803,11 +834,16 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FunctionI
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
-        let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-        let signature = match &module.value_data(slot).kind {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let slot = self.slot;
+        let signature = match &live_data(self.tag, slot, module)?.kind {
             ValueKindData::Function(f) => f.signature,
-            _ => return None,
+            _ => {
+                return Err(IrError::ValueIdKindMismatch);
+            }
         };
         debug_assert!(
             module
@@ -816,7 +852,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FunctionI
                 .is_some_and(|(ret, ..)| signature_matches_marker::<R>(module.type_data(ret))),
             "FunctionId return marker does not match the arena signature at its slot",
         );
-        Some(FunctionValue::from_parts_unchecked(slot, module))
+        Ok(FunctionValue::from_parts_unchecked(slot, module))
     }
 }
 
@@ -847,13 +883,13 @@ macro_rules! impl_view_in_for_typed_function_id {
             }
 
             #[inline]
-            fn resolve_in<C: Capability>(
+            fn resolve_checked<C: Capability>(
                 self,
                 module: ModuleRef<'ctx, B, C>,
-            ) -> Option<Self::View<C>> {
+            ) -> IrResult<Self::View<C>> {
                 let function =
-                    FunctionId::<Ret::Marker, B>::from_raw(self.tag, self.slot).resolve_in(module)?;
-                $facade::try_from_function(function).ok()
+                    FunctionId::<Ret::Marker, B>::from_raw(self.tag, self.slot).resolve_checked(module)?;
+                $facade::try_from_function(function)
             }
         }
 
@@ -897,16 +933,16 @@ macro_rules! impl_view_in_for_global_id {
             }
 
             #[inline]
-            fn resolve_in<C: Capability>(
+            fn resolve_checked<C: Capability>(
                 self,
                 module: ModuleRef<'ctx, B, C>,
-            ) -> Option<Self::View<C>> {
-                let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-                let data = module.value_data(slot);
+            ) -> IrResult<Self::View<C>> {
+                let slot = self.slot;
+                let data = live_data(self.tag, slot, module)?;
                 if !matches!(data.kind, ValueKindData::$kind(_)) {
-                    return None;
+                    return Err(IrError::ValueIdKindMismatch);
                 }
-                Some($handle::from_parts_unchecked(slot, module, data.ty))
+                Ok($handle::from_parts_unchecked(slot, module, data.ty))
             }
         }
     )+ };
@@ -933,17 +969,20 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams> ViewIn<'
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
-        let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-        let data = module.value_data(slot);
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let slot = self.slot;
+        let data = live_data(self.tag, slot, module)?;
         if !matches!(data.kind, ValueKindData::BasicBlock(_)) {
-            return None;
+            return Err(IrError::ValueIdKindMismatch);
         }
         debug_assert!(
             matches!(module.type_data(data.ty), TypeData::Label),
             "BlockId points at a non-label arena type at its slot",
         );
-        Some(BasicBlockLabel::from_parts(slot, module, data.ty))
+        Ok(BasicBlockLabel::from_parts(slot, module, data.ty))
     }
 }
 
@@ -955,16 +994,15 @@ fn call_result_type_in<B: ModuleBrand, C: Capability>(
     tag: ModuleId,
     slot: ValueSlot,
     module: ModuleRef<'_, B, C>,
-) -> Option<TypeSlot> {
-    let slot = slot_admitted_by(tag, slot, module.id())?;
-    let data = module.value_data(slot);
+) -> IrResult<TypeSlot> {
+    let data = live_data(tag, slot, module)?;
     let ValueKindData::Instruction(inst) = &data.kind else {
-        return None;
+        return Err(IrError::ValueIdKindMismatch);
     };
     if !matches!(inst.kind, InstructionKindData::Call(_)) {
-        return None;
+        return Err(IrError::ValueIdKindMismatch);
     }
-    Some(data.ty)
+    Ok(data.ty)
 }
 
 impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed for CallInstId<R, B> {}
@@ -977,13 +1015,16 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for CallInstI
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
         let ty = call_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
             signature_matches_marker::<R>(module.type_data(ty)),
             "CallInstId return marker does not match the arena result type at its slot",
         );
-        Some(CallInst::from_raw(self.slot, module, ty))
+        Ok(CallInst::from_raw(self.slot, module, ty))
     }
 }
 
@@ -997,13 +1038,16 @@ impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for Typed
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
         let ty = call_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
             Ret::matches_ir_type(Type::new(ty, module)),
             "TypedCallInstId return schema does not match the arena result type at its slot",
         );
-        Some(TypedCallInst::from_call(CallInst::from_raw(
+        Ok(TypedCallInst::from_call(CallInst::from_raw(
             self.slot, module, ty,
         )))
     }
@@ -1019,15 +1063,17 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for Intrinsic
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
         let ty = call_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
             signature_matches_marker::<R>(module.type_data(ty)),
             "IntrinsicInstId return marker does not match the arena result type at its slot",
         );
-        // `None` when the callee is not a generated intrinsic declaration —
-        // the same rejection [`IntrinsicInst::from_call`] performs.
         IntrinsicInst::from_call(CallInst::from_raw(self.slot, module, ty))
+            .ok_or(IrError::ValueIdKindMismatch)
     }
 }
 
@@ -1047,19 +1093,19 @@ macro_rules! impl_view_in_for_instruction_id {
             }
 
             #[inline]
-            fn resolve_in<C: Capability>(
+            fn resolve_checked<C: Capability>(
                 self,
                 module: ModuleRef<'ctx, B, C>,
-            ) -> Option<Self::View<C>> {
-                let slot = slot_admitted_by(self.tag, self.slot, module.id())?;
-                let data = module.value_data(slot);
+            ) -> IrResult<Self::View<C>> {
+                let slot = self.slot;
+                let data = live_data(self.tag, slot, module)?;
                 let ValueKindData::Instruction(inst) = &data.kind else {
-                    return None;
+                    return Err(IrError::ValueIdKindMismatch);
                 };
                 if !matches!(inst.kind, InstructionKindData::$kind(_)) {
-                    return None;
+                    return Err(IrError::ValueIdKindMismatch);
                 }
-                Some($handle::from_raw(slot, module, data.ty))
+                Ok($handle::from_raw(slot, module, data.ty))
             }
         }
     )+ };
@@ -1082,16 +1128,15 @@ fn phi_result_type_in<B: ModuleBrand, C: Capability>(
     tag: ModuleId,
     slot: ValueSlot,
     module: ModuleRef<'_, B, C>,
-) -> Option<TypeSlot> {
-    let slot = slot_admitted_by(tag, slot, module.id())?;
-    let data = module.value_data(slot);
+) -> IrResult<TypeSlot> {
+    let data = live_data(tag, slot, module)?;
     let ValueKindData::Instruction(inst) = &data.kind else {
-        return None;
+        return Err(IrError::ValueIdKindMismatch);
     };
     if !matches!(inst.kind, InstructionKindData::Phi(_)) {
-        return None;
+        return Err(IrError::ValueIdKindMismatch);
     }
-    Some(data.ty)
+    Ok(data.ty)
 }
 
 impl<W: IntWidth, B: ModuleBrand> sealed::Sealed for PhiInstId<W, B> {}
@@ -1104,7 +1149,10 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PhiInstId<W, 
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
         let ty = phi_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
             matches!(
@@ -1113,7 +1161,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PhiInstId<W, 
             ),
             "PhiInstId width marker does not match the arena result type at its slot",
         );
-        Some(PhiInst::from_raw(self.slot, module, ty))
+        Ok(PhiInst::from_raw(self.slot, module, ty))
     }
 }
 
@@ -1127,7 +1175,10 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FpPhiInstId<
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
         let ty = phi_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
             matches!(
@@ -1142,7 +1193,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FpPhiInstId<
             ),
             "FpPhiInstId kind marker does not match the arena result type at its slot",
         );
-        Some(FpPhiInst::from_raw(self.slot, module, ty))
+        Ok(FpPhiInst::from_raw(self.slot, module, ty))
     }
 }
 
@@ -1156,7 +1207,10 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerPhiIn
     }
 
     #[inline]
-    fn resolve_in<C: Capability>(self, module: ModuleRef<'ctx, B, C>) -> Option<Self::View<C>> {
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
         let ty = phi_result_type_in(self.tag, self.slot, module)?;
         debug_assert!(
             matches!(
@@ -1166,7 +1220,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerPhiIn
             ),
             "PointerPhiInstId points at a phi whose result is not a pointer in its address space",
         );
-        Some(PointerPhiInst::from_raw(self.slot, module, ty))
+        Ok(PointerPhiInst::from_raw(self.slot, module, ty))
     }
 }
 
@@ -1181,10 +1235,8 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerPhiIn
 // path is already `IrResult` and a foreign id is a recoverable caller error
 // ([`IrError::ForeignValueId`]).
 //
-// The body delegates to the same [`ViewIn::resolve_in`] resolver the
-// view-minting API uses (keeping one tag-check + arena-recovery path, including
-// its debug-assert marker checks) and maps its `None` — reached *only* on a
-// foreign tag for these three typed ids — to [`IrError::ForeignValueId`].
+// Delegate to the view resolver to preserve owner, liveness and interruption
+// diagnostics without repeating admission.
 //
 // Deliberately NOT implemented for the erased [`ValueId`]: erased -> typed must
 // stay a *spelled* narrowing ([`Module::try_view`](crate::Module::try_view) /
@@ -1198,7 +1250,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> IntoIntValue<'ctx, W, B> for IntV
         self,
         module: ModuleRef<'ctx, B, ModuleCapability>,
     ) -> IrResult<IntValue<'ctx, W, B, ModuleCapability>> {
-        self.resolve_in(module).ok_or(IrError::ForeignValueId)
+        self.resolve_checked(module)
     }
 }
 
@@ -1209,7 +1261,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> IntoFloatValue<'ctx, K, B> for F
         self,
         module: ModuleRef<'ctx, B, ModuleCapability>,
     ) -> IrResult<FloatValue<'ctx, K, B, ModuleCapability>> {
-        self.resolve_in(module).ok_or(IrError::ForeignValueId)
+        self.resolve_checked(module)
     }
 }
 
@@ -1222,7 +1274,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> IntoPointerValue<'ctx, B> for Po
         self,
         module: ModuleRef<'ctx, B, ModuleCapability>,
     ) -> IrResult<PointerValue<'ctx, A, B, ModuleCapability>> {
-        self.resolve_in(module).ok_or(IrError::ForeignValueId)
+        self.resolve_checked(module)
     }
 }
 
@@ -1238,13 +1290,8 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> IntoPointerValue<'ctx, B> for Po
 // compile-fail fixture `tests/compile_fail/erased_id_not_int_operand.rs` keeps
 // that narrowing rejected at the *typed* positions.
 //
-// Each body reuses the same [`ViewIn::resolve_in`] resolver (one tag-check +
-// arena-recovery path, debug-assert marker checks included) and maps its
-// `None` to [`IrError::ForeignValueId`]. For the four value-shaped ids `None`
-// is reached only on a foreign module tag; [`FunctionId`] and the three
-// module-level global ids additionally return `None` on a value-category
-// mismatch, which their minting accessors make unreachable — a foreign tag is
-// likewise the only error a caller can actually provoke.
+// Resolve through ViewIn::resolve_checked before widening. Preserve foreign
+// owner, retired identity and interrupted publication diagnostics.
 //
 // [`BlockId`] is absent: its handle [`BasicBlockLabel`] is not an [`IsValue`]
 // and a block is never an operand at these slots — it reaches a terminator
@@ -1271,9 +1318,8 @@ macro_rules! impl_into_erased_value_for_id {
                 self,
                 module: ModuleRef<'ctx, B, ModuleCapability>,
             ) -> IrResult<Value<'ctx, B, ModuleCapability>> {
-                self.resolve_in(module)
+                self.resolve_checked(module)
                     .map(IsValue::as_erased)
-                    .ok_or(IrError::ForeignValueId)
             }
         }
     )+ };
@@ -1313,9 +1359,8 @@ macro_rules! impl_into_erased_value_for_instruction_id {
                 self,
                 module: ModuleRef<'ctx, B, ModuleCapability>,
             ) -> IrResult<Value<'ctx, B, ModuleCapability>> {
-                self.resolve_in(module)
+                self.resolve_checked(module)
                     .map(|inst| inst.to_erased())
-                    .ok_or(IrError::ForeignValueId)
             }
         }
     )+ };
@@ -1354,10 +1399,13 @@ mod tests {
         let entry = home.view(f).append_basic_block(&home, "entry");
         let id = entry.id();
         assert_eq!(
-            id.slot_in(home.id()),
+            id.slot_in(home.capability_ref()),
             Ok(entry.to_erased().slot_trusting_same_module())
         );
-        assert_eq!(id.slot_in(foreign.id()), Err(IrError::ForeignValueId));
+        assert_eq!(
+            id.slot_in(foreign.capability_ref()),
+            Err(IrError::ForeignValueId)
+        );
         Ok(())
     }
 }

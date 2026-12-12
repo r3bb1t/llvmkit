@@ -1,18 +1,20 @@
 //! llvmkit typestate compile-fail (Doctrine D1 — no mutation without a token).
 //!
 //! `AtomicRmwInst::set_value_operand` mutates the IR in place, so — like
-//! `Instruction::replace_all_uses_with` — it requires an `&Module<Unverified>`
+//! `Instruction::replace_all_uses_with` — it requires a `&mut LayoutToken`
 //! capability witness. Calling it with only the replacement value (no token)
 //! must fail to compile. If the token parameter were ever dropped, this
 //! fixture would start compiling and trybuild would flag the regression.
 
+use llvmkit_ir::atomicrmw_binop::AtomicRmwBinOp;
 use llvmkit_ir::{
     AtomicOrdering, AtomicRmwConfig, IrBuilder, IrResult, Linkage, Module, PointerValue, SyncScope,
 };
-use llvmkit_ir::atomicrmw_binop::AtomicRmwBinOp;
 
 fn main() -> IrResult<()> {
-    let mut module = Module::dynamic("armw-token"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("armw-token");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
@@ -35,7 +37,7 @@ fn main() -> IrResult<()> {
     let armw = b.view(armw);
 
     let replacement = i32_ty.const_int(99_i32);
-    // Missing the `&Module<Unverified>` capability token.
+    // Missing the `&mut LayoutToken` capability token.
     armw.set_value_operand(replacement.as_erased())?;
 
     b.ret_void()?;

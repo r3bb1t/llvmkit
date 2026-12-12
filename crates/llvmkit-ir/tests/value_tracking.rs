@@ -440,7 +440,7 @@ fn returned_argument_call_and_invoke_contribute_known_bits() -> Result<(), IrErr
 
     IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(invoke_unwind)
-        .unreachable();
+        .unreachable()?;
     IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end(invoke_normal)
         .ret_void()?;

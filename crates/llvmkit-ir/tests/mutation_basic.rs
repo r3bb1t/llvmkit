@@ -335,6 +335,7 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
     let i3 = b.int_add(x, 0_i32, "i3")?;
     let bb = b.into_insert_block();
 
+    let erased_id = m.view(i2).as_erased().id();
     // Pre-erase: x has 3 users (one per add).
     assert_eq!(x.as_erased().num_uses(), 3);
 
@@ -344,14 +345,15 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
     let bb = cursor.into_block();
     i2_inst.erase_from_parent(&mut key)?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let _ = b.ret_void();
+    let _ = b.ret_void()?;
 
     // Post-erase: x has 2 users (only the surviving adds).
     assert_eq!(x.as_erased().num_uses(), 2);
     let users: Vec<_> = x.as_erased().users().map(|i| i.to_erased()).collect();
     assert!(users.contains(&m.view(i1).as_erased()));
     assert!(users.contains(&m.view(i3).as_erased()));
-    assert!(!users.contains(&m.view(i2).as_erased()));
+    assert!(m.try_view(i2).is_none());
+    assert!(!users.iter().any(|user| user.id() == erased_id));
     Ok(())
 }
 
@@ -452,23 +454,28 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     };
     let names = ["first", "second", "third"];
     let [first, second, third] = names.map(|name| record(name, source_value.id()));
-    to_erase.push_debug_record(m, first.clone())?;
+    key.push_instruction_debug_record(to_erase.to_erased().id(), first.clone())?;
 
     assert_eq!(source_value.num_uses(), 1);
     assert_eq!(source_value.users().len(), 0);
     let block = cursor.into_block();
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
     let (_, terminator) = b.ret_void()?;
-    terminator.push_debug_record(m, second.clone())?;
-    terminator.push_debug_record(m, third.clone())?;
+    key.push_instruction_debug_record(terminator.to_erased().id(), second.clone())?;
+    key.push_instruction_debug_record(terminator.to_erased().id(), third.clone())?;
 
+    let dead_id = to_erase.to_erased().id();
     to_erase.erase_from_parent(&mut key)?;
+    assert!(matches!(
+        key.push_instruction_debug_record(terminator.to_erased().id(), record("stale", dead_id)),
+        Err(llvmkit_ir::IrError::ErasedValueId)
+    ));
     assert_eq!(
         terminator.debug_records().collect::<Vec<_>>(),
         [first, second, third]
     );
     assert_eq!(source_value.num_uses(), 3);
-    inst.replace_all_uses_with(m, x)?;
+    inst.replace_all_uses_with(&mut key, x)?;
     assert_eq!(source_value.num_uses(), 0);
     assert_eq!(
         terminator.debug_records().collect::<Vec<_>>(),
@@ -502,8 +509,8 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     let (source_inst, cursor) = cursor.step().expect("source instruction");
     let (anchor_inst, cursor) = cursor.step().expect("anchor instruction");
     let md = m.metadata_tuple(Vec::<MetadataId<_>>::new())?;
-    anchor_inst.push_debug_record(
-        m,
+    key.push_instruction_debug_record(
+        anchor_inst.to_erased().id(),
         DebugRecord::Variable(DebugVariableRecord::new(
             DebugVariableRecordKind::Value,
             DebugMetadataOperand::Value(m.view(source).as_erased().id()),
@@ -517,7 +524,7 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     assert_eq!(m.view(source).as_erased().num_uses(), 1);
     assert_eq!(replacement.as_erased().num_uses(), 0);
 
-    source_inst.replace_all_uses_with(m, replacement)?;
+    source_inst.replace_all_uses_with(&mut key, replacement)?;
 
     assert_eq!(m.view(source).as_erased().num_uses(), 0);
     assert_eq!(replacement.as_erased().num_uses(), 1);
@@ -531,7 +538,7 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     );
     let block = cursor.into_block();
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
-    let _ = b.ret_void();
+    let _ = b.ret_void()?;
     Ok(())
 }
 

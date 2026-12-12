@@ -17,8 +17,8 @@ use core::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use crate::NamedPublicationError;
 use crate::value::{ValueData, ValueSlot};
-use crate::{BuilderError, InvalidValueNameReason, IrError, IrResult};
 
 /// Flat name → value-id table. Wrapped in `RefCell` so the same
 /// `&'ctx Function<'ctx>` borrow can read and write it.
@@ -57,16 +57,13 @@ impl ValueSymbolTable {
     /// new value. It must leave the table alone and retain the edit guard
     /// until this method returns. A failed insertion leaves the bindings
     /// and suffix counter unchanged.
-    pub(super) fn insert_local_name<T>(
+    pub(super) fn insert_local_name<T, E: From<NamedPublicationError>>(
         &self,
         requested: &str,
-        insert: impl FnOnce(String) -> IrResult<(ValueSlot, T)>,
-    ) -> IrResult<T> {
+        insert: impl FnOnce(String) -> Result<(ValueSlot, T), E>,
+    ) -> Result<T, E> {
         if requested.contains('\0') {
-            return Err(IrError::InvalidValueName {
-                name: requested.to_owned(),
-                reason: InvalidValueNameReason::ContainsNul,
-            });
+            return Err(NamedPublicationError::ContainsNul(requested.to_owned()).into());
         }
         let mut names = self.by_name.borrow_mut();
         // Avoid allocating an owned key for the unchanged spelling on collisions.
@@ -92,7 +89,7 @@ impl ValueSymbolTable {
                 return Ok(value);
             }
             if suffix == starting_suffix {
-                return Err(BuilderError::InstructionNameExhausted.into());
+                return Err(NamedPublicationError::NameExhausted.into());
             }
         }
     }
@@ -262,7 +259,7 @@ mod tests {
         assert_eq!(table.lookup("sum1"), None);
 
         let spelling = table
-            .insert_local_name("sum", |spelling| Ok((emitted, spelling)))
+            .insert_local_name("sum", |spelling| Ok::<_, IrError>((emitted, spelling)))
             .expect("emit into the selected vacancy");
         assert_eq!(spelling, "sum1");
         assert_eq!(table.last_unique.get(), 1);

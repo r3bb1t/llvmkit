@@ -1,9 +1,7 @@
 //! Crate-wide error type.
 //!
-//! Per AGENTS.md and the IR foundation plan, every fallible IR API returns
-//! [`IrResult`] (an alias for `Result<T, IrError>`). Pure constructors
-//! (e.g. `Module::i32_type`) stay infallible; validation constructors and
-//! all builder methods funnel through this enum.
+//! General construction and verification use [`IrResult`]. Narrow publication
+//! errors convert into the same [`IrError`] variants for composition.
 //!
 //! Variants are added phase-by-phase as new failure modes appear. Where the
 //! `B: ModuleBrand` type parameter catches a class of bugs at compile time
@@ -851,6 +849,11 @@ pub enum VerifierRule {
     /// non-integer count. Mirrors `Verifier::visitModuleFlagCGProfileEntry`.
     ModuleFlagCgProfileMalformed,
 
+    /// Verifier::visitInstruction requires function-local operands to
+    /// belong to the function containing the use, even in unreachable code.
+    ForeignFunctionOperand,
+    /// Verifier::visitValueAsMetadata forbids wrapping metadata through a value.
+    MetadataValueRoundTrip,
     /// In-block use-before-def: an operand whose defining instruction follows
     /// the use within the same basic block. Mirrors
     /// `Verifier::verifyDominatesUse`.
@@ -1069,6 +1072,8 @@ impl fmt::Display for VerifierRule {
                 "'Linker Options' named metadata no longer supported"
             }
             Self::ModuleFlagCgProfileMalformed => "CG Profile module flag entry is malformed",
+            Self::ForeignFunctionOperand => "operand belongs to another function",
+            Self::MetadataValueRoundTrip => "unexpected metadata round-trip through values",
             Self::UseBeforeDef => "instruction does not dominate all uses",
         };
         f.write_str(s)
@@ -2095,6 +2100,27 @@ pub enum IrError {
     #[error("value belongs to a different Module")]
     ForeignValueId,
 
+    /// An instruction or block was erased after this identity was issued.
+    /// Detaching an instruction keeps its identity live.
+    #[error("IR value has been erased")]
+    ErasedValueId,
+
+    /// Retiring a definition with outstanding uses would leave dangling operands.
+    #[error("instruction still has uses")]
+    InstructionStillUsed,
+
+    /// The stored value does not have the category the ID denotes.
+    #[error("ID category does not match stored value")]
+    ValueIdKindMismatch,
+
+    /// Verification found an unfinished parser reference in reachable IR.
+    #[error("unresolved forward-reference placeholder")]
+    UnresolvedForwardReference,
+
+    /// A use cannot represent this operand's position.
+    #[error("instruction operand index exceeds u32::MAX")]
+    OperandIndexOverflow,
+
     /// A layout edit was handed a [`LayoutToken`](crate::LayoutToken) that is
     /// not the token of the edited handle's module. Raised by the ten edits
     /// that take one — `Instruction::erase_from_parent`,
@@ -2165,7 +2191,7 @@ pub enum IrError {
     /// [`named_metadata_add_operand`](crate::Module::named_metadata_add_operand),
     /// …) and by the attachment setters
     /// ([`Module::set_instruction_metadata`](crate::Module::set_instruction_metadata),
-    /// [`push_debug_record`](crate::InstructionView::push_debug_record), and
+    /// [`push_instruction_debug_record`](crate::LayoutToken::push_instruction_debug_record), and
     /// the `FunctionValue` / global siblings).
     #[error("metadata id belongs to a different Module")]
     ForeignMetadataId,
@@ -2509,7 +2535,12 @@ impl IrError {
 
             // An instruction the caller had taken out of its block, or never
             // put in one, handed to an API that needs that block.
-            Self::InstructionHasNoParent => Blame::UsageError,
+            Self::InstructionHasNoParent
+            | Self::InstructionStillUsed
+            | Self::ErasedValueId
+            | Self::ValueIdKindMismatch
+            | Self::UnresolvedForwardReference
+            | Self::OperandIndexOverflow => Blame::UsageError,
 
             // A handle, id or layout token the caller took from one module
             // and handed to an entry working in another.
@@ -2641,6 +2672,9 @@ pub enum OperandEditError {
 /// A checked instruction clone was refused before insertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum InstructionCloneError {
+    /// The observed computation or its immediate placement changed.
+    #[error("the matched computation is no longer current")]
+    StaleTarget,
     /// The anchor's PHI, EH pad or musttail placement forbids the insertion.
     #[error("an ordinary instruction cannot be inserted at this anchor")]
     InvalidAnchor,
@@ -2700,6 +2734,9 @@ pub enum ConstantError {
     /// A forward-reference placeholder of a type that is not first-class.
     #[error("forward-reference placeholder must have first-class type")]
     ForwardReferenceNotFirstClass,
+    /// A local value cannot be an operand of a constant expression.
+    #[error("constant expression requires constant operands")]
+    NonConstantOperand,
     /// A value used inside a constant replaced by a value that is not a
     /// constant: a constant's operands are constants.
     #[error("a value embedded in a constant can only be replaced by a constant")]
@@ -2829,6 +2866,76 @@ pub enum GepConstantError {
     /// "invalid getelementptr indices").
     #[error("invalid getelementptr indices")]
     InvalidIndices,
+}
+
+/// Failures of publishing an already admitted, unnamed instruction.
+/// Neither arm changes the IR. An interrupted owner remains restricted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum PublicationError {
+    /// An earlier write never reached a coherent publication boundary.
+    #[error("IR mutation was interrupted")]
+    Interrupted,
+    /// No new cache identity can be issued for this write.
+    #[error("edit revision exhausted")]
+    RevisionExhausted,
+}
+
+impl From<PublicationError> for IrError {
+    fn from(error: PublicationError) -> Self {
+        match error {
+            PublicationError::Interrupted => Self::MutationInterrupted,
+            PublicationError::RevisionExhausted => Self::EditRevisionExhausted,
+        }
+    }
+}
+
+/// Failures after type and placement admission for a named instruction.
+/// A folded result never requests a binding.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NamedPublicationError {
+    /// The owner cannot publish this change.
+    #[error(transparent)]
+    Publication(#[from] PublicationError),
+    /// The requested local name contains an embedded NUL.
+    #[error("local name contains NUL: {0:?}")]
+    ContainsNul(String),
+    /// Every spelling in the local suffix sequence already has a binding.
+    #[error("no unique spelling remains for the requested instruction name")]
+    NameExhausted,
+}
+
+impl From<NamedPublicationError> for IrError {
+    fn from(error: NamedPublicationError) -> Self {
+        match error {
+            NamedPublicationError::Publication(error) => error.into(),
+            NamedPublicationError::ContainsNul(name) => Self::InvalidValueName {
+                name,
+                reason: InvalidValueNameReason::ContainsNul,
+            },
+            NamedPublicationError::NameExhausted => BuilderError::InstructionNameExhausted.into(),
+        }
+    }
+}
+
+/// Effects of emitting a statically selected field read or write from a
+/// schema value. A value view can outlive an erase through the layout token.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FieldEmissionError {
+    /// The aggregate or field value was erased.
+    #[error("field operation refers to an erased value")]
+    ErasedOperand,
+    /// Naming or publishing the resulting instruction failed.
+    #[error(transparent)]
+    Publication(#[from] NamedPublicationError),
+}
+
+impl From<FieldEmissionError> for IrError {
+    fn from(error: FieldEmissionError) -> Self {
+        match error {
+            FieldEmissionError::ErasedOperand => Self::ErasedValueId,
+            FieldEmissionError::Publication(error) => error.into(),
+        }
+    }
 }
 
 /// An instruction the IR builder cannot create or position as asked: where

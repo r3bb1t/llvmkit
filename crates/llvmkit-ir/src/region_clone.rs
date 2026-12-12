@@ -16,8 +16,8 @@ use super::r#type::TypeSlotAccess;
 use super::value::{ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use crate::{
     BasicBlock, BlockError, BlockId, Dyn, FunctionView, Instruction, InstructionView, IntValueId,
-    IrError, IrResult, MetadataAttachmentKind, Module, ModuleBrand, Mutable, Unterminated,
-    Unverified, ValueId, ViewIn,
+    IrResult, MetadataAttachmentKind, Module, ModuleBrand, Mutable, Unterminated, Unverified,
+    ValueId, ViewIn,
 };
 
 /// Branded identities of the newly cloned blocks and instructions.
@@ -109,7 +109,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
         let graph = FunctionCfg::new(function);
         let admit = |block| {
             if graph.contains_block(block)? {
-                block.slot_in(module.id())
+                block.slot_in(module_ref)
             } else {
                 Err(BlockError::BlockNotInFunction.into())
             }
@@ -139,17 +139,8 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
         if selected.contains(&dispatch_slot) || !selected.contains(&entry) {
             return Err(RegionCloneError::InvalidEntryEdge.into());
         }
-        let condition = condition
-            .resolve_in(module_ref)
-            .ok_or(IrError::ForeignValueId)?
-            .as_erased();
-        let owner = function.slot_trusting_same_module();
-        if condition
-            .local_parent_function_id()
-            .is_some_and(|parent| parent != owner)
-        {
-            return Err(BlockError::BlockNotInFunction.into());
-        }
+        let condition = condition.resolve_checked(module_ref)?.as_erased();
+        condition.require_operand_owner(function.slot_trusting_same_module())?;
         if let Ok(definition) = InstructionView::try_from(condition)
             && (definition.parent_slot().is_none()
                 || !DominatorTree::new(function).dominates_instruction(&definition, &branch))
@@ -284,6 +275,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     suffix: &str,
     updates: &mut Vec<CfgUpdate<B>>,
 ) -> IrResult<ClonedRegion<B>> {
+    module.core_ref().require_coherent()?;
     let region = ValidatedRegion::new(module, function, blocks, dispatch, condition)?;
     let function = module.view(function.id());
     let core = module.core_ref();
@@ -293,6 +285,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     let mut value_map = HashMap::new();
     let mut instructions = Vec::new();
 
+    let edit = core.begin_semantic_edit()?;
     // CloneBasicBlock (CloneFunction.cpp): clone the payloads and assign
     // fresh identities first. Register uses after the remap pass, so a
     // forward reference never enters an original value's reverse-use list.
@@ -329,7 +322,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         let operands: HashSet<_> = payload.kind.operand_ids().into_iter().collect();
         for old in operands {
             if let Some(&mapped) = value_map.get(&old) {
-                rewrite_operand_cells(&payload.kind, old, mapped);
+                rewrite_operand_cells(payload, old, mapped);
             }
         }
         let successors: HashSet<_> = kind_successor_ids(&payload.kind).into_iter().collect();
@@ -426,6 +419,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         raw_block(dispatch),
         raw_block(cloned_entry),
     ));
+    edit.complete();
     let raw_value = |slot| ValueId::from_raw(module.id(), slot);
     Ok(ClonedRegion {
         blocks: block_map

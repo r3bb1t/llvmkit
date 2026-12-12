@@ -1,5 +1,5 @@
 //! llvmkit-specific compile-fail (D3, D10): a `Ptr` field is a pointer in
-//! address space 0, and the infallible `build` checks nothing at run time — so
+//! address space 0, and the typed `build` infers the space — so
 //! its argument must be an address-space-0 pointer by type. A `SpaceDyn`
 //! pointer (address space known only at run time) is no `FieldArg` for it
 //! (`E0277`); `PointerValue::try_from` narrows it first. No upstream counterpart:

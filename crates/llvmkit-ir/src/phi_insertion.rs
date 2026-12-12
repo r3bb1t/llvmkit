@@ -133,6 +133,7 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
     if declarations.is_empty() {
         return Ok(Vec::new());
     }
+    module.core_ref().require_coherent()?;
     let owner = function.as_function().slot_trusting_same_module();
     let module_ref = module.capability_ref();
     let cfg = FunctionCfg::new(function.as_function());
@@ -142,7 +143,7 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
     // Validate types and target blocks first so forward references can use the
     // exact same type and ownership checks as references to earlier phis.
     for declaration in declarations {
-        let block = declaration.block.slot_in(module.id())?;
+        let block = declaration.block.slot_in(module_ref)?;
         if !cfg.contains_block(declaration.block)? {
             return Err(BlockError::BlockNotInFunction.into());
         }
@@ -166,16 +167,11 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
         let target = &validated[index];
         let mut incoming = Vec::with_capacity(declaration.incoming.len());
         for edge in &declaration.incoming {
-            let predecessor = edge.predecessor.slot_in(module.id())?;
+            let predecessor = edge.predecessor.slot_in(module_ref)?;
             let operand = match edge.value {
                 PhiIncomingValue::ExistingValue(id) => {
-                    let value = id.resolve_in(module_ref).ok_or(IrError::ForeignValueId)?;
-                    if value
-                        .local_parent_function_id()
-                        .is_some_and(|parent| parent != owner)
-                    {
-                        return Err(BlockError::BlockNotInFunction.into());
-                    }
+                    let value = id.resolve_checked(module_ref)?;
+                    value.require_operand_owner(owner)?;
                     let block = match InstructionView::try_from(value) {
                         Ok(instruction) => Some(
                             instruction
@@ -251,15 +247,17 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
     // QueuePhiNode prepends each declaration. Allocate the results in that
     // order, then wire their operands. No caller can observe an open phi.
     let builder = IrBuilder::new_for_unkeyed::<Dyn>(module);
+    let label = module.label_type().as_type().slot_trusting_same_module();
+    let edit = module.core_ref().begin_semantic_edit()?;
     let values: Vec<_> = validated
         .iter()
         .zip(declarations)
         .map(|(phi, declaration)| {
-            let value = builder.prepend_phi_in_block(phi.block, phi.ty, &declaration.name);
+            let value = builder.prepend_phi_in_block(&edit, phi.block, phi.ty, &declaration.name);
             if matches!(declaration.debug_location, PhiDebugLocation::FirstNonPhi) {
-                let block = module
-                    .view(declaration.block)
-                    .to_block::<crate::Terminated>();
+                let block = crate::BasicBlock::<Dyn, crate::Terminated, B>::from_parts(
+                    phi.block, module_ref, label,
+                );
                 if let Some(first) = block
                     .instructions()
                     .find(|view| !matches!(view.kind(), Some(crate::InstructionKind::Phi(_))))
@@ -289,8 +287,9 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
                 // which values was built without skipping any declarations.
                 Operand::Planned { index, .. } => values[index.0].slot_trusting_same_module(),
             };
-            builder.append_checked_phi_incoming(payload, result, slot, predecessor);
+            edit.append_checked_phi_incoming(payload, result, slot, predecessor);
         }
     }
+    edit.complete();
     Ok(values.into_iter().map(|value| value.id()).collect())
 }

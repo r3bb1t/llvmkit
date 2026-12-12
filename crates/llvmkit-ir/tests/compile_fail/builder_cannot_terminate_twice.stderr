@@ -3,14 +3,14 @@ error[E0382]: use of moved value: `b`
    |
 27 |     let b = IrBuilder::new_for::<()>(&mut key).try_position_at_end(entry).unwrap();
    |         - move occurs because `b` has type `IrBuilder<'_, '_, DynBrand, ConstantFolder, PositionedAtEnd, ()>`, which does not implement the `Copy` trait
-28 |     let (_terminated_bb, _term) = b.ret_void();
+28 |     let (_terminated_bb, _term) = b.ret_void().unwrap();
    |                                     ---------- `b` moved due to this method call
 ...
-31 |     let (_again, _term2) = b.ret_void();
+31 |     let (_again, _term2) = b.ret_void().unwrap();
    |                            ^ value used here after move
    |
 note: `IrBuilder::<'m, 'ctx, B, F, S, ()>::ret_void` takes ownership of the receiver `self`, which moves `b`
   --> src/ir_builder.rs
    |
-   |     pub fn ret_void(self) -> VoidReturnInst<'ctx, B> {
+   |     pub fn ret_void(self) -> Result<VoidReturnInst<'ctx, B>, crate::PublicationError> {
    |                     ^^^^

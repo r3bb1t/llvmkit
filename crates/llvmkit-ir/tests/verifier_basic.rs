@@ -537,7 +537,7 @@ fn verify_void_return_and_unreachable() -> Result<(), IrError> {
     bt.ret_void()?;
 
     let be = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb);
-    be.unreachable();
+    be.unreachable()?;
 
     m.verify_borrowed()?;
     Ok(())

@@ -1,0 +1,43 @@
+error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
+ --> tests/compile_fail/readonly_constant_users.rs:6:37
+  |
+6 |     module.array_type_n::<i32, 2>().const_array([1i32, 2i32])?;
+  |                                     ^^^^^^^^^^^ this handle was minted read-only
+  |
+  = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
+  = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+help: the trait `CanMutate` is implemented for `Mutable`
+ --> src/capability.rs
+  |
+  | impl CanMutate for Mutable {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `constants::<impl ArrayType<'ctx, E, L, B, Cap>>::const_array`
+ --> src/constants.rs
+  |
+  |     pub fn const_array<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+  |            ----------- required by a bound in this associated function
+  |     where
+  |         Cap: CanMutate,
+  |              ^^^^^^^^^ required by this bound in `constants::<impl ArrayType<'ctx, E, L, B, Cap>>::const_array`
+
+error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
+  --> tests/compile_fail/readonly_constant_users.rs:11:48
+   |
+11 |     function.module().array_type_n::<i32, 2>().const_array([1i32, 2i32])?;
+   |                                                ^^^^^^^^^^^ this handle was minted read-only
+   |
+   = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+help: the trait `CanMutate` is implemented for `Mutable`
+  --> src/capability.rs
+   |
+   | impl CanMutate for Mutable {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `constants::<impl ArrayType<'ctx, E, L, B, Cap>>::const_array`
+  --> src/constants.rs
+   |
+   |     pub fn const_array<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+   |            ----------- required by a bound in this associated function
+   |     where
+   |         Cap: CanMutate,
+   |              ^^^^^^^^^ required by this bound in `constants::<impl ArrayType<'ctx, E, L, B, Cap>>::const_array`

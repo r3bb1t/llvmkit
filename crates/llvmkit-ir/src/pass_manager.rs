@@ -799,6 +799,7 @@ where
         return Ok(PreservedAnalyses::all());
     }
     let outcome = (|| {
+        let before = function.module().analysis_revision();
         let report = pass.run_managed(CrateOnly(()), ManagedPassToken(token), function, fam)?;
         function.module().core_ref().require_coherent()?;
         let (mut pa, updates) = report.into_parts();
@@ -806,9 +807,9 @@ where
             function.module().mark_edited();
         }
         if !updates.is_empty() {
-            fam.flush_cfg_updates(function, &updates, &mut pa);
+            fam.flush_cfg_updates(function, before, &updates, &mut pa);
         }
-        fam.invalidate(function, &pa)?;
+        fam.invalidate_after_edit(function, before, &pa)?;
         Ok(pa)
     })();
     if outcome.is_err() {

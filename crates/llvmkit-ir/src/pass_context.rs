@@ -820,6 +820,7 @@ where
     /// so mutating methods can flip it through a shared `&self` (mutation
     /// itself flows through the interior-mutable module token).
     dirty: core::cell::Cell<bool>,
+    writer_revision: core::cell::Cell<u64>,
     /// Opt-in instruction worklist. When `Some`, [`Self::erase`] /
     /// [`Self::replace_all_uses`] maintain it (push cascade + self-remove), so a
     /// worklist pass reaches a fixpoint without a restart-scan. `None` (the
@@ -902,6 +903,7 @@ where
             function,
             results,
             dirty: core::cell::Cell::new(false),
+            writer_revision: core::cell::Cell::new(0),
             worklist: core::cell::RefCell::new(None),
         }
     }
@@ -963,6 +965,18 @@ where
         )
     }
 
+    /// Re-admit an owned computation match and clone it at a fresh anchor.
+    /// Both the source and anchor must still belong to this function.
+    pub fn clone_target_before<A: Capability>(
+        &mut self,
+        target: &crate::ComputationTarget<B>,
+        anchor: PlacedInstruction<'m, B, A>,
+        name: &str,
+    ) -> IrResult<ValueId<B>> {
+        let source = target.admit(self.module.module_ref())?;
+        self.clone_computation_before(source, anchor, name)
+    }
+
     /// Clone a computation before a placed instruction in this function.
     ///
     /// Supports unary and binary arithmetic, comparisons, casts, select,
@@ -1011,6 +1025,7 @@ where
             let operand = source
                 .operand(index)
                 .expect("operand count and order share one representation");
+            operand.require_operand_owner(function.slot_trusting_same_module())?;
             if let Ok(definition) = InstructionView::try_from(operand)
                 && (definition.parent_slot().is_none()
                     || !dominance.dominates_instruction(&definition, &before))
@@ -1024,20 +1039,29 @@ where
         let ValueKindData::Instruction(instruction) = &context.value_data(source_slot).kind else {
             unreachable!("source was admitted as an instruction");
         };
-        let id = super::instruction::push_instruction(
-            self.module.core_ref(),
-            source.ty().slot_trusting_same_module(),
-            Some(block.slot_trusting_same_module()),
-            instruction.kind.clone(),
-            None,
-        );
-        super::instruction::copy_debug_location(self.module.core_ref(), source_slot, id);
-        block
-            .insert_instruction_before(id, before_slot)
-            .expect("validated placement");
-        self.module
-            .view(self.function.id())
-            .set_local_value_name(id, Some(name));
+        let core = self.module.core_ref();
+        let insert = |binding| -> IrResult<_> {
+            let edit = core.begin_publication(Some(&self.writer_revision))?;
+            let id = super::instruction::push_instruction(
+                core,
+                source.ty().slot_trusting_same_module(),
+                Some(block.slot_trusting_same_module()),
+                instruction.kind.clone(),
+                binding,
+            );
+            super::instruction::copy_debug_location(core, source_slot, id);
+            block.insert_instruction_before(id, before_slot)?;
+            Ok((id, (id, edit)))
+        };
+        let (id, edit) = if name.is_empty() {
+            insert(None)?.1
+        } else {
+            function
+                .data()
+                .symbol_table
+                .insert_local_name(name, |binding| insert(Some(binding)))?
+        };
+        edit.complete();
         let id = ValueId::from_raw(module.id(), id);
         if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
             worklist.push(id);
@@ -1077,9 +1101,7 @@ where
         }
         let old = current.operand();
         let module = self.module.capability_ref();
-        let replacement = replacement
-            .resolve_in(module)
-            .ok_or(IrError::ForeignValueId)?;
+        let replacement = replacement.resolve_checked(module)?;
         if old.id() == replacement.id() {
             return Ok(());
         }
@@ -1091,12 +1113,7 @@ where
         }
         let function = self.function.as_function();
         let owner = function.slot_trusting_same_module();
-        if replacement
-            .local_parent_function_id()
-            .is_some_and(|parent| parent != owner)
-        {
-            return Err(BlockError::BlockNotInFunction.into());
-        }
+        replacement.require_operand_owner(owner)?;
         if !DominatorTree::new(function).dominates_use(replacement, current) {
             return Err(OperandEditError::NotDominating.into());
         }
@@ -1119,14 +1136,19 @@ where
                 return Err(OperandEditError::SwiftErrorStoreOperand.into());
             }
         }
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
         super::instruction::rewrite_matching_operand_cells(
-            &instruction.kind,
+            instruction,
             from,
             to,
             super::instruction::OperandSelection::One(observed.index()),
         );
         context.remove_use(from, ValueUse::Instruction(user_slot));
         context.add_use(to, ValueUse::Instruction(user_slot));
+        edit.complete();
         if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
             worklist.push(old.id());
             worklist.push(ValueId::from_raw(module.id(), user_slot));
@@ -1158,10 +1180,8 @@ where
         let module = self.module.capability_ref();
         let predecessor = predecessor.into_basic_block_label(module)?;
         let predecessor_slot = predecessor.slot_trusting_same_module();
-        let old = expected.slot_in(module.id())?;
-        let replacement = replacement
-            .resolve_in(module)
-            .ok_or(IrError::ForeignValueId)?;
+        let old = expected.slot_in(module)?;
+        let replacement = replacement.resolve_checked(module)?;
         let replacement_slot = replacement.slot_trusting_same_module();
         let function = self.function.as_function();
         let owner = function.slot_trusting_same_module();
@@ -1204,12 +1224,17 @@ where
             predecessor_slot,
             target,
         )?;
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
         for (value, _) in values() {
             // Mirrors PHINode::setIncomingValue and Use::set.
             value.set(replacement_slot);
             context.remove_use(old, ValueUse::Instruction(result));
             context.add_use(replacement_slot, ValueUse::Instruction(result));
         }
+        edit.complete();
         if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
             worklist.push(expected);
             worklist.push(ValueId::from_raw(module.id(), result));
@@ -1359,6 +1384,21 @@ where
     #[inline]
     pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
         let id = self.admit_instruction(&target.as_view())?;
+        if target.to_erased().has_uses() {
+            return Err(IrError::InstructionStillUsed);
+        }
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        self.erase_unused_in(id);
+        edit.complete();
+        Ok(())
+    }
+
+    // The caller has admitted an attached non-terminator, armed publication
+    // and ruled out every remaining use, including debug records.
+    fn erase_unused_in(&self, id: ValueSlot) {
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
         // Capture operand ids before erasing (erase drops their uses). Push them
         // all unconditionally — `Worklist::pop` is panic-safe and skips any id that
@@ -1373,7 +1413,6 @@ where
         }
         inst.erase_from_parent_in(self.module);
         self.dirty.set(true);
-        Ok(())
     }
 
     /// Erase an instruction after checking its liveness and salvaging its
@@ -1389,8 +1428,21 @@ where
         if !is_trivially_dead_after_debug_salvage(&instruction) {
             return Ok(false);
         }
-        salvage_debug_info(self.module, &instruction)?;
-        self.erase(target)?;
+        // A debug record may be the only remaining use. Reserve before
+        // changing *any* record and guard the entire salvage and unlink.
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        salvage_debug_info(&edit, &instruction);
+        if instruction.to_erased().has_uses() {
+            // Never retire an identity still named by a record.
+            self.dirty.set(true);
+            edit.complete();
+            return Ok(false);
+        }
+        self.erase_unused_in(id);
+        edit.complete();
         Ok(true)
     }
 
@@ -1414,7 +1466,10 @@ where
             .as_function()
             .basic_blocks()
             .flat_map(move |block| block.instruction_ids())
-            .filter_map(move |id| InstructionView::from_parts(id, module).as_non_terminator())
+            .filter_map(move |id| {
+                let id = module.require_live(id).ok()?;
+                InstructionView::from_parts(id, module).as_non_terminator()
+            })
     }
 
     /// Replace every use of `view`'s result with `replacement`, leaving the
@@ -1442,12 +1497,7 @@ where
         let id = self.admit_instruction(view)?;
         let replacement = replacement.into_erased_value(self.module.capability_ref())?;
         let owner = self.function.as_function().slot_trusting_same_module();
-        if replacement
-            .local_parent_function_id()
-            .is_some_and(|parent| parent != owner)
-        {
-            return Err(BlockError::BlockNotInFunction.into());
-        }
+        replacement.require_operand_owner(owner)?;
         // Capture the former users only when a worklist is active — the
         // inactive path must stay allocation-free (the field's zero-overhead
         // promise). The `borrow()` is a let-RHS temporary, released before the
@@ -1462,7 +1512,7 @@ where
             Vec::new()
         };
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
-        inst.replace_all_uses_with(self.module, replacement)?;
+        inst.replace_all_uses_in(self.module, replacement)?;
         if let Some(wl) = self.worklist.borrow_mut().as_mut() {
             for user_id in users {
                 wl.push(user_id);
@@ -2020,17 +2070,10 @@ where
                 then_target,
                 else_target,
             } => {
-                let condition = condition
-                    .resolve_in(module_ref)
-                    .ok_or(IrError::ForeignValueId)?;
+                let condition = condition.resolve_checked(module_ref)?;
                 let value = condition.as_erased();
                 let function = self.function().as_function();
-                if value
-                    .local_parent_function_id()
-                    .is_some_and(|owner| owner != function.slot_trusting_same_module())
-                {
-                    return Err(BlockError::BlockNotInFunction.into());
-                }
+                value.require_operand_owner(function.slot_trusting_same_module())?;
                 if let Ok(instruction) = InstructionView::try_from(value) {
                     if instruction.parent_slot().is_none() {
                         return Err(IrError::InstructionHasNoParent);
@@ -2629,10 +2672,7 @@ where
         // These views are ephemeral — they live only for the rest of this call.
         let phi_values: Vec<Value<'m, B>> = phi_values
             .iter()
-            .map(|id| {
-                id.resolve_in(from_block.module_ref())
-                    .ok_or(IrError::ForeignValueId)
-            })
+            .map(|id| id.resolve_checked(from_block.module_ref()))
             .collect::<IrResult<_>>()?;
         let phi_values = &phi_values[..];
         let ctx = self.patch.module_mut().core_ref().context();
@@ -3126,13 +3166,10 @@ where
         // widen; a foreign id is rejected before any arena work.
         let mut erased: Vec<(Value<'m, B>, BlockId<Dyn, B>)> = Vec::with_capacity(incomings.len());
         for (id, pred) in incomings {
-            let view = id.resolve_in(module_ref).ok_or(IrError::ForeignValueId)?;
+            let view = id.resolve_checked(module_ref)?;
             erased.push((view.as_erased(), *pred));
         }
-        let ty = first
-            .resolve_in(module_ref)
-            .ok_or(IrError::ForeignValueId)?
-            .ty();
+        let ty = first.resolve_checked(module_ref)?.ty();
         let phi = self.insert_phi_value::<I, _>(block, ty, &erased)?;
         // The PHI has the first incoming's exact type, which witnesses Id.
         Ok(Id::id_from_raw(
@@ -3204,10 +3241,7 @@ where
         let mut resolved: Vec<(Value<'m, B>, BlockId<Dyn, B>)> =
             Vec::with_capacity(incomings.len());
         for (id, pred) in incomings {
-            resolved.push((
-                id.resolve_in(module_ref).ok_or(IrError::ForeignValueId)?,
-                *pred,
-            ));
+            resolved.push((id.resolve_checked(module_ref)?, *pred));
         }
         self.insert_phi_value::<I, _>(block, ty, &resolved)
             .map(|phi| phi.id())
@@ -3306,14 +3340,27 @@ where
         // every incoming. `make_phi_in_block` is cursor-independent, so an
         // Unpositioned builder is fine.
         let builder = IrBuilder::new_for_unkeyed::<Dyn>(self.patch.module_mut());
-        let phi_val = builder.make_phi_in_block(target_id, ty_id, "");
-        for (value, pred) in incomings {
-            let pred_block: BasicBlock<'m, Dyn, Terminated, B> = pred.to_block();
-            builder.phi_add_incoming_from_value(phi_val, *value, pred_block)?;
+        let edit = self
+            .patch
+            .module_mut()
+            .core_ref()
+            .begin_publication(Some(&self.patch.writer_revision))?;
+        let phi_val = builder.make_phi_in_block(&edit, target_id, ty_id, "");
+        let ValueKindData::Instruction(instruction) = &phi_val.data().kind else {
+            unreachable!("the PHI builder emits an instruction");
+        };
+        let InstructionKindData::Phi(payload) = &instruction.kind else {
+            unreachable!("the PHI builder emits a PHI");
+        };
+        for (incoming, predecessor) in incoming_ids {
+            edit.append_checked_phi_incoming(
+                payload,
+                phi_val.slot_trusting_same_module(),
+                incoming,
+                predecessor,
+            );
         }
-
-        // (5) No CFG edge changed, so no `CfgUpdate` is recorded — but the
-        // module did change.
+        edit.complete();
         self.patch.dirty.set(true);
         Ok(phi_val)
     }

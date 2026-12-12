@@ -1,0 +1,740 @@
+# Ownership implementation checklist
+
+Baseline `fa413c65000d61cd7a7601dcecb448fc6a7f94d2`, Rust 1.96.0,
+LLVM 22.1.4. This continues the [Revision 3.3 handoff](ownership-feasibility/handoff.md).
+M4's approval, known failures and comparison methodology remain unchanged.
+A checked box records demonstrated behavior. Later milestones depend on closing
+every preceding gate. Keep the arena experiment independent and intrinsics
+out of this work.
+
+## M5 — Exclusive mutation and checked publication
+
+**Exit gate open.** This is a working implementation on the pinned branch.
+M6 and M7 remain queued. Existing evidence for M0–M4 still applies only
+to the scope in the handoff. No public direct-return memory sequence is
+enabled by these changes.
+
+- [x] Reject foreign arguments and instruction definitions before dominance,
+  including PHI uses. Preserve predecessor-edge dominance and ordinary
+  incomplete construction. Check membership again on arbitrary ID admission.
+- [x] Reject unresolved references at protected admission and verification,
+  including reachable constant expressions, aggregates, splats and pointer
+  authentication operands. Reject disguised argument and instruction
+  operands when constructing constant expressions. Rewritten, unreachable
+  placeholders are harmless.
+- [x] Verify the value edges of debug records, DIArgList and attached
+  metadata. Visit recursive metadata once per relevant owner and reject
+  metadata round trips through values. Preserve duplicate use edges during
+  replacement and handle a terminator result referenced by its own
+  preceding debug record. Full checking of specialized debug nodes is separate.
+- [x] Catch an unwind **inside** a protected writer after an earlier success
+  and a partial publication. Refuse retry with an earlier proof, fresh
+  admission, successful callback exit and verification. Restrict recovery to
+  the interrupted owner. Exercise the same failure outside the writer.
+- [x] Separate owner, liveness and placement at `ViewIn::resolve_checked`.
+  Retire erased instructions and removed blocks. Retain detached identities.
+  Check ordinary and erased IDs and pre-existing operand views. Admit
+  metadata operands before replacing any old reverse edges. Keep the CFG
+  snapshot query separate from current block admission.
+- [x] Admit a saved typed branch target before looking up its lowered
+  argument slots. For conditional calls, admit the owners and liveness
+  of both edges before seeding either. Preserve per-occurrence publication
+  for PHI conflicts. Pass the publication guard through head-PHI creation,
+  operand insertion and reverse-use registration.
+- [ ] Finish migration of legacy lookup and mutation paths. Prevent stale
+  identities from bypassing admission through raw slots, snapshots, metadata
+  or indirect conversions. Retire identities on incompatible changes.
+- [ ] Require exclusive owner, layout or restricted editor authority at every
+  mutation leaf, including use rewrites, CFG and SSA edits, names, flags,
+  attributes, metadata, globals and interning. Remove writable storage escapes
+  and retain verified starting evidence for an exclusive editor. Prove live
+  observations and analysis borrows exclude incompatible writes downstream.
+- [x] Test revision exhaustion and first-write sharing for checked positioned
+  operations. Sampling an analysis key fences subsequent writes. Track
+  constant users even when folding inserts no instruction.
+- [x] Reject public aggregate constant construction through read-only
+  views. Check the downstream diagnostics for a module and a function.
+  See the `const_array`, `const_struct`, `const_splat` and `const_vector`
+  bounds in `constants.rs`. The negative probe uses `const_array`.
+- [ ] Reserve checked revision successors before the first write per affected
+  analysis domain in an exclusive scope. Coalesce only analysis invalidation.
+  Arm and finish interruption tracking on **each** publication independently.
+  Refusal before a write leaves the writer usable. Completed writes survive a
+  later refusal. No verification or analysis acquisition across a partial write.
+- [x] Re-admit owned computation matches before cloning. Check ABA operand
+  changes, neighbouring instructions and unrelated edits within one scope.
+  Capture after a first write. Restore the old operand or remove an inserted
+  neighbour, then require fresh evidence. Replacing an attachment and
+  restoring it must also expire the target. Test a flag-only change with
+  `simplify_demanded_bits_pass`. The same ID gains `nneg` while its operands
+  and neighbours remain unchanged.
+- [ ] Validate an owned edit target against all relied-on facts when applying
+  it. Test capture after the first write followed by operand, predicate, flag,
+  metadata or placement changes in that scope, including ABA, unrelated edits
+  and dependent edits. Reject stale analysis premises independently.
+- [ ] Audit every candidate direct operation through actual publication and
+  folding, including type/value slot limits, name suffixes, revision exhaustion,
+  use registration and non-body effects of interning. Exercise exhaustion
+  before mutation. Ordinary allocation in `UseList::push_front` has no
+  recoverable allocation error. Direct return does not imply zero allocations.
+- [ ] Gate on the focused tests below, the workspace and LLVM differential
+  checks and the performance protocol. Record new failures separately from
+  the handoff's known baseline. Do not start M6 until this gate passes.
+
+### What the current writer proves
+
+1. `ViewIn::resolve_checked` checks the owner before reading storage and
+   distinguishes a retired identity from a foreign module. A detached
+   instruction still resolves. `available_value` must additionally establish
+   placement and function membership. The verifier uses the current
+   function's block index and instruction positions, including unreachable
+   blocks, and handles PHI inputs on their incoming edges. Debug operands
+   require membership without an ordinary instruction dominance check.
+   `ModuleRef::live_value_data` supplies the payload for both liveness and
+   type recovery. No lookup result is retained across resolutions.
+   `MetadataVisits` tracks the first 64 global slots inline. Larger slots
+   and all function-local visits use the full slot and owner as a key.
+   `cyclic_metadata_reaches_nested_constant` checks cycles on both sides
+   of that boundary.
+2. `ModuleCore::begin_publication` checks coherence, reserves a cache
+   revision when necessary, then arms interruption. A positioned writer
+   or a checked patch can reuse only its own current, unobserved revision.
+   Reading `analysis_revision` fences the next write. Publishing a different
+   revision also prevents reuse. An exhausted counter can still support an
+   additional publication in the same unfenced loan. It cannot issue a fresh
+   analysis identity. This optimization coalesces analysis invalidation only.
+3. Each checked publication arms interruption even on a reused revision.
+   The private completion step runs after use registration, linkage and
+   naming are coherent. A caught unwind between registration and linkage
+   leaves the owner restricted. `caught_unwind_cannot_resume_position`
+   tests old proofs, folded and emitted retries, fresh admission, resolution,
+   callback exit and verification. A refused write before publication
+   preserves the preceding results. A caller may abandon the rest of a
+   sequence. Successful operations remain published.
+4. `ComputationInstruction::edit_target` captures a live identity,
+   function, block, immediate neighbours and a weak match marker.
+   The first capture for an unchanged instruction allocates the marker.
+   A relevant write drops its strong owner. Editing back to the same data
+   cannot reinstate the old marker. Placement updates invalidate adjacent
+   matches in observed blocks. `clone_target_before` checks this state again
+   under editing authority. It still admits the destination and its uses.
+   Attachments are captured by identity. The target confers no guarantee
+   about transitive metadata content, analysis premises, equivalence,
+   speculation or availability elsewhere.
+5. The erase guard covers the new debug expression, record replacement,
+   reverse-use migration and retirement. `salvage_debug_info` borrows the
+   existing `PendingSemanticEdit` for that expression. The block splitter
+   borrows its own guard to store an atom-free source location. A second
+   admission during that publication would mistake an active guard for
+   an interrupted owner. External metadata operands still need their normal admission.
+6. `BlockCall::admit` resolves the target before reading any argument
+   slot. Previously a saved edge from another dynamic module could index
+   past the end of the receiver's arena. The conditional case could also
+   seed the first arm before discovering an erased operand on the other.
+   Both regressions have downstream tests. The current leading PHIs can
+   differ from those present when the edge was lowered. Scan them once
+   for payloads and exact types, then check arity and types before recording
+   inputs. `PendingSemanticEdit::append_checked_phi_incoming` publishes
+   each admitted input with its reverse use. This leaves the existing
+   per-occurrence refusal for conflicting predecessor inputs in place.
+
+The comparison payloads `CmpInstData` and `FcmpInstData` hold plain
+predicates. The current computation editor cannot update those fields
+in place. A future predicate edit must retire the old identity or invalidate
+the match before writing. Audit the existing mutable cast flags and their
+write sites against this rule. For the pinned tree and this change use
+`rg -n 'struct (CmpInstData|FcmpInstData|CastOpData)' -A12 crates/llvmkit-ir/src/instr_types.rs`
+and `rg -n '\.(nneg|nuw|nsw)\.set' crates/llvmkit-ir/src`. The
+`nneg` writes on existing values in `analysis/demanded_bits.rs` invalidate
+the marker before the store. Fresh payload initialization has no previous
+target.
+
+### Work remaining before exit
+
+| Boundary | Next proof required |
+| --- | --- |
+| Owner and storage | Migrate remaining shared setters on functions, globals, aliases, ifuncs, call sites, PHIs, names, metadata and module declarations. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
+| Persistent identities | Replace panic-based legacy lookup at caller-controlled boundaries. Finish raw-slot and stale snapshot admission, including the marked infallible positioning boundaries. Audit teardown, type changes and all graph rewrites. |
+| Publication | Finish SSA and compound CFG publication, including block creation and local symbol preflight for named head PHIs. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
+| Targets | Test predicate, flag and metadata changes on every writable computation path. Either exclude changes during a loan or expire the affected evidence. Attach separate dependencies for any analysis or transitive facts the rule used. |
+| Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
+
+### Remaining ownership and lookup callers
+
+The following rust-analyzer inventory separates the main legacy lookups
+from two representative writer routes. Counts are unique source locations
+excluding the declaration. The source column includes in-tree unit tests.
+Generated uses and paths outside the indexed workspace need separate
+checks. These counts measure migration scope, not the number of defects.
+
+| Method | Source | Examples | Integration tests |
+| --- | ---: | ---: | ---: |
+| `ModuleView::view` | 3 | 13 | 27 |
+| `Module::view` | 317 | 64 | 2,503 |
+| `IrBuilder::view` | 96 | 1 | 217 |
+| `FunctionValue::append_basic_block` | 153 | 12 | 746 |
+| `GlobalVariable::set_initializer` | 0 | 0 | 4 |
+
+```sh
+I=crates/llvmkit-ir/src
+for path in "$I"/{module,ir_builder,function,global_variable}.rs; do
+  awk '/^    pub fn (view|append_basic_block|set_initializer)</ {print NR,$3}' "$path" |
+  while read -r line method; do
+    echo "$path" "$method"
+    ra refs "$path" "$line" 12 --all | sort -u |
+        awk '/\/tests\//{t++;next} /\/examples\//{e++;next} /\/src\//{s++}
+             END{print s-1, e+0, t+0}'
+  done
+done
+```
+
+For the remaining migration, start with callers that cross an ownership
+boundary. A retained ID from an arbitrary caller needs `resolve`. A missing
+value is legitimate on a probing path and uses `try_view`. A just-admitted
+ID or projection under a protected loan should use the payload that
+established its facts. Replacing each old lookup with an unchecked
+assumption would preserve the panic. Repeating the full admission in a
+loop would discard the benefit of the loan.
+
+Block creation is a separate problem. `LayoutToken::module` lends the
+shared reference for the module lifetime. Passing it as a capability
+argument to `FunctionValue::append_basic_block` does not exclude a second
+editor. Move the public write to the owner or the exclusive token and
+thread the pending edit into creation and naming. Check the pass adapters,
+parser and SSA builder independently. A verified read must exclude this
+write at compile time even if an old function handle remains in scope.
+
+### Publication and folding audit for the unnamed Record path
+
+The reference is the checkout above plus the M5 working changes. Follow
+`IrBuilder` through `append_checked_value`, `link_instruction` and
+`push_instruction`. A successful insertion registers uses and links the
+instruction immediately. A later refusal preserves earlier insertions.
+A partially executed publication leaves the owner restricted even when the
+callback catches the unwind and returns success.
+
+| Operation | Excluded by the intended typed inputs | Establish once | Remaining effects and restrictions |
+| --- | --- | --- | --- |
+| Register Record | The declaration supplies field types and order | `schema_ir_type` and `mint_layout` must resolve named bodies, conflicts, recursion and operation eligibility in this owner | Registration can change the type table. Reject incompatible existing definitions before issuing the schema witness. Do not retry registration at each use. |
+| Allocate | The admitted schema fixes the allocated type | `alloca_inner` needs a valid sized stack type, address space and preferred alignment from a stable layout | Publish a fresh definition with the admitted layout. Carry its space, schema and availability. No folder hook. |
+| Select OFFSET | The generated selector proves owner, field, index and i64 projection | Check the declaration's index encoding and actual body when registering. The existing `struct_gep` converts u32 to i32 at use time. | Selecting the field alone is total. No GEP, flags, name, revision or allocation follows from selecting it. |
+| Emit field GEP | The two scalar indices and projected type follow from the admitted field path | Check GEP source eligibility separately from size. Preserve the address space. A raw path still needs `gep_indexed_type`. | `gep_inner` calls `fold_gep_dyn`. An alloca base declines the ordinary fold. Constant bases can return an existing pointer or intern an expression. Retain errors on unsupported paths and unchecked substitutions. Current `struct_gep` requests inbounds and NUW. The selector proves neither promise. |
+| Load | The admitted scalar address supplies i64 | Check access eligibility and ABI alignment under the protected layout | `load_sized` publishes an instruction. Its result has this type and is available for the next operation. No folder hook. |
+| Add | i64 plus an i64 literal requires no width comparison | `int_binop_values` checks equality only for dynamic width. Admit unrelated dynamic values once and retain the relationship. | `fold_int_bin_op_no_wrap` declines the load operand. For literal pairs it can materialize a constant. General substitutions still pass `accept_folded_int`. A successful fold consumes no instruction name. |
+| Store | The local add result matches the field | `store_payload_lifted` needs the admitted memory type and ABI alignment | Publish the use edges and void instruction. No folder hook. Initializing the field before reading it in the example avoids relying on uninitialized memory. |
+
+Naming is opt-in. `ValueSymbolTable::insert_local_name` rejects embedded
+NUL and a full suffix cycle before inserting the binding. Keep those errors
+on named emission. A checked body write can also refuse an exhausted
+revision or interrupted owner. `begin_publication` coalesces invalidation
+only while the same scope holds an unobserved revision. It arms interruption
+on each store. A cache observation, another writer or scope exit ends reuse.
+An owned match has its own invalidation marker and placement expectations.
+
+`ConstantFolder` can take `fold_get_element_ptr` or
+`fold_binary_constants` into the constant-expression interner. Type and
+scalar literal caches append immutable data. Creating a constant **user**
+also changes the reverse edges of existing operands. The latest such fresh
+slot participates in the analysis key. Cache hits reuse it. This conservative
+domain can invalidate otherwise independent results. Measurement is required.
+`TypeSlot` and `TypedPointerSlot` now retain native indices to avoid a
+post-insertion u32 conversion failure. Check the footprint of type tables
+and payloads on 64-bit targets. Ordinary arena, vector, name and use-list
+allocation still has the allocator's usual behavior.
+
+**Signatures in this working change.** Typed void return,
+`unreachable` and `fence` retain `PublicationError` for interruption and
+revision exhaustion. The named catch-switch constructor also admits
+`NamedPublicationError` cases for NUL and suffix exhaustion. Generated
+aggregate construction and field read/write with `UniqueBrand` and
+`TrustedFolder` retain `FieldEmissionError` because a held operand may
+have been retired and an emitted insert or extract can require naming and
+publication. Their dynamic counterparts retain the appropriate admission
+checks. These operations can emit real instructions. The generated field
+selector by itself requires no publication. A direct-return projection of
+an admitted schema and a direct-return *emission* have distinct proof
+obligations.
+
+**Signature gate.** Keep the checked publication interfaces until the
+writer excludes intervening observers and incompatible edits, has admitted
+the revision successor and layout, and either prevents resumption after
+interruption or returns a narrow interruption error. Merely catching an
+unwind on scope exit is insufficient. A direct folder must constrain both
+failure and substitution provenance, exact type and availability.
+`checked_folded_value` and `accept_folded_int` remain required for untrusted
+extensions. A direct method must neither consume a placeholder nor assume
+a bound on how often a callback calls it.
+
+## M6 — Semantic API and analysis guarantees
+
+- [ ] Require classification in the existing exhaustive hierarchy. Remove
+  public User and unclassified operand routes. Provide named roles and sealed
+  classified occurrences with multiplicity, PHI edges and successors. Retain
+  one internal visitor. Resolve typed IDs to the classified view directly.
+- [ ] Test generic shape, ID and capability equality via the authoritative
+  ViewIn projection. Project precise arithmetic, comparison, cast and memory
+  results. Preserve exact dynamic pair evidence through derived operations.
+- [ ] Admit open declarations into sealed schemas. Separate nominal labels,
+  physical layout and access intent. Test external derives, explicit erasure,
+  scalar versus vector addresses, operation eligibility and shared GEP
+  admission. Static field selection is total independent of emission.
+- [ ] Use ordinary admitted methods first. Finalize each signature from the
+  M5 audit. Keep narrow errors for any remaining effect, including opt-in
+  naming and fallible folders. Defer emit_sequence!. Exercise this **target**
+  with normal folding and immediate publication, retaining a fallible call
+  wherever the audit requires one.
+
+  ```rust,ignore
+  #[derive(IrStruct)]
+  struct Record { count: i32, offset: i64 }
+  let result = builder.with_position(|position| {
+      let mut emit = position.admit_body_writes()?;
+      let schema = emit.admit_alloca::<Record>()?;
+      let record = emit.typed_alloca(schema);
+      let offset = emit.field_gep(record, RecordFields::OFFSET);
+      emit.store(0i64, offset);
+      let old = emit.load(offset);
+      let next = emit.int_add(old, 4i64);
+      emit.store(next, offset);
+      Ok(next.id())
+  })?;
+  ```
+
+  Check fresh owner, membership, liveness and availability for external IDs.
+  Project ordinary verified uses only at compatible points. An emitted result
+  or a permitted folded substitution must preserve all these facts. A fold
+  consumes no instruction name or body revision. Account separately for new
+  constants, types and use edges. Never defer, skip, or synthesize success.
+- [ ] Cover semantic attributes, legal atomic domains and orderings, bit and
+  byte quantities, callable ABI and musttail protocol, tuple limits, precise
+  analysis preservation and recoverable pipelines.
+
+## M7 — Persistent SSA and integration
+
+- [ ] Store owned identities, relationships and dependencies. Re-admit live
+  observations, edge facts and availability under the current authority.
+  Test edits between sessions and ordered partial failure.
+- [ ] Re-run downstream pass and compile-fail cases, text and use-list
+  comparisons, upstream fixtures and the full release comparison.
+
+## Evidence required at each exit
+
+Run the [handoff commands](ownership-feasibility/handoff.md#follow-up-verification)
+plus `--test ownership_boundaries --test forward_references` in llvmkit-ir.
+Keep compiler evidence for negative cases. Follow the [paired release protocol](ownership-feasibility.md#acceptance)
+with at least 20 matching verified pairs per workload. Investigate a paired
+95 percent upper bound above 1.05. Report distributions, allocations,
+handle sizes, compilation costs, redundant checks and emitted LLVM behavior.
+Require allocation-free fixed-role projections and relationship extraction.
+
+## Working evidence at the M5 gate
+
+All results here refer to the M5 checkpoint changes over
+`fa413c65000d61cd7a7601dcecb448fc6a7f94d2` on x86-64 Linux. The
+comparison is the unchanged commit. Reproduce with Rust 1.96.0 and the
+LLVM 22.1.4 tools in the [handoff](ownership-feasibility/handoff.md#benchmark-reproduction).
+`BASE` and `HEAD_TARGET` below are Cargo target directories. `OUT` is a
+scratch directory. `LLVM_BIN` contains the suffixed LLVM programs,
+`GNU_TIME` is the GNU time binary and `CPU` selects one logical CPU.
+
+### The unnamed Record case at this gate
+
+[Run the checked example](ownership-implementation/record.rs) as an
+external consumer. This is the executable M5 control for the M6 example.
+The existing API uses an empty requested name, a const field index,
+`typed_load` and `typed_store`. The checked ID lookups use `resolve`.
+The earlier implementation used `view` at these two known-local sites.
+The static field index does not by itself make the legacy GEP path
+infallible. The existing load/store helpers still depend on ordinary
+type construction. The address projection here carries the existing
+`TypedPointerValue` interpretation. It does not establish new
+opaque-pointer evidence.
+
+```sh
+review=docs/design/ownership-implementation
+compile_probe() {
+    target=$1
+    shift
+    rustc +1.96.0 --edition=2024 -L "dependency=$target/release/deps" \
+      --extern "llvmkit_ir=$target/release/libllvmkit_ir.rlib" "$@"
+}
+compile_probe "$HEAD_TARGET" "$review/record.rs" -o "$OUT/record"
+"$OUT/record" > "$OUT/record.ll"
+sed -e 's/ir.resolve(function)?/ir.view(function)/' \
+    -e 's/builder.resolve(next)?/builder.view(next)/' "$review/record.rs" > "$OUT/base.rs"
+compile_probe "$BASE" "$OUT/base.rs" -o "$OUT/old-record"
+"$OUT/old-record" > "$OUT/old-record.ll"
+cmp "$OUT/old-record.ll" "$OUT/record.ll"
+"$LLVM_BIN/llvm-as-22" -preserve-bc-uselistorder "$OUT/record.ll" -o "$OUT/record.bc"
+"$LLVM_BIN/opt-22" -passes=verify -disable-output "$OUT/record.bc"
+"$LLVM_BIN/verify-uselistorder-22" "$OUT/record.ll"
+```
+
+The two printed modules compared equal. The target accepted the bitcode
+and use-list order. The emitted field address remains an
+`inbounds nuw` GEP. Its `i32 0, i32 1` indices select the i64 field.
+The load, add and both stores are present. The default layout here gives
+the alloca alignment 8 and the accesses alignment 4. Inspect the emitted
+module with `cat "$OUT/record.ll"`. These are observations about the current
+helper and layout, without inferring those flags from a schema.
+
+### Rust and LLVM checks
+
+Use the handoff's CI-compatible sysroot for diagnostic snapshots and its
+offline test profile with debug assertions. Some earlier builds used
+non-incremental compilation when the scratch disk filled. This departed
+from the repository cache policy.
+The final workspace run, Clippy and documentation checks used the
+default incremental policy. Separate scratch build products were removed
+with Cargo before the final run.
+
+```sh
+export CARGO_PROFILE_TEST_DEBUG=0
+cargo +1.96.0 fmt --all -- --check
+cargo +1.96.0 clippy --offline --locked --all-features --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS='-D warnings' cargo +1.96.0 doc --offline --locked --all-features --workspace --no-deps
+cargo +1.96.0 test --offline --locked --workspace --all-features --doc > "$OUT/doc.log" 2>&1
+RUSTC_WRAPPER="$CI_WRAPPER" cargo +1.96.0 test --offline --locked --workspace \
+  --all-targets --all-features --no-fail-fast > "$OUT/workspace.log" 2>&1
+for log in "$OUT/workspace.log" "$OUT/doc.log"; do
+    awk '/^test result: (ok|FAILED)\./ {p+=$4; f+=$6; i+=$8} END {print p,f,i}' "$log"
+done
+grep -E '^test .*\.\.\. FAILED|^error:' "$OUT/workspace.log"
+```
+
+The workspace run reported 3,516 passed, 11 failed and 1 ignored.
+This includes the flag-only target, both saved-edge tests, the in-writer
+interruption test and the compile-fail checks. The focused publication
+and edge run passed all 332 tests. These runs overlap. Doctests reported
+57 passed, 0 failed and 8 ignored. Formatting, binary checking, strict
+Clippy and rustdoc passed. The failing tests matched the pinned run of
+the affected targets. The assertion messages also matched after stripping
+the per-test thread ID and backtrace hint. See the [baseline descriptions](ownership-feasibility/handoff.md#workspace-quality-gates).
+
+```sh
+cargo +1.96.0 check --offline --locked --workspace --bins
+cargo +1.96.0 test --offline --locked --no-fail-fast -p llvmkit-ir --lib \
+    --test ownership_boundaries --test block_args --test block_args_terminators \
+    --test block_call_typed --test upstream_registry_drift --test ownership_feasibility \
+    > "$OUT/focused.log" 2>&1
+awk '/^test result: (ok|FAILED)\./ {p+=$4; f+=$6} END {print p,f}' "$OUT/focused.log"
+# Run from the pinned source export with its own target directory.
+(cd "$PIN" && cargo +1.96.0 test --offline --locked --all-features --no-fail-fast \
+    -p llvmkit-asmparser --test parser_auto_upgrade --test parser_eh_funclet \
+        --test parser_intrinsics --test parser_modifiers \
+    -p llvmkit-ir --test metadata_call --test typed_error_coverage) > "$OUT/baseline.log" 2>&1
+diff -u <(grep '\.\.\. FAILED' "$OUT/baseline.log" | sort) \
+        <(grep '\.\.\. FAILED' "$OUT/workspace.log" | sort)
+```
+
+The [strict optimizer comparison](ownership-feasibility/handoff.md#strict-upstream-optimizer-gate)
+uses the handoff fixture runner and the same LLVM 22.1.4 FileCheck binary
+for both drivers and the reference run. Set the LLVM library search path
+for the downloaded tools before running these comparisons. Build
+`upstream-pass-driver` at both revisions and use the pinned LLVM opt as a
+control.
+
+```sh
+runner=crates/llvmkit-transforms/tests/upstream_pass_parity.py
+for target in "$BASE" "$HEAD_TARGET"; do
+    python3 "$runner" --optimizer "$target/release/upstream-pass-driver" \
+        --filecheck "$FILECHECK" > "$target/strict.log" 2>&1
+    tail -1 "$target/strict.log"
+done
+cmp "$BASE/strict.log" "$HEAD_TARGET/strict.log"
+python3 "$runner" --optimizer "$LLVM_BIN/opt-22" --filecheck "$FILECHECK" > "$OUT/llvm.log" 2>&1
+tail -1 "$OUT/llvm.log"
+```
+
+### Release comparison
+
+The pinned driver and the working driver each passed 11 of 22 strict
+fixtures. Their logs compared byte for byte. The reference opt passed
+22 of 22. The commands immediately above are the derivation. This leaves
+the baseline optimizer failures open.
+
+Compile the handoff harness from each respective source tree, both with
+`--cfg scoped`. Build the libraries in release mode with the pinned
+lockfile. Here `PIN` is a read-only export of the baseline for measurement.
+The [M5 driver](ownership-implementation/measure.py) reuses the original
+verification, sampling, bootstrap, fold and memory probes. It changes the
+baseline workload names in the scoped comparisons so the operation
+sequences match. It leaves the handoff and its original driver untouched.
+
+```sh
+harness=docs/design/ownership-feasibility/measure.rs
+compile_probe "$BASE" --cfg scoped -C opt-level=1 --crate-name ownership_base \
+    "$PIN/$harness" --emit=link,llvm-ir,asm --out-dir "$BASE"
+compile_probe "$HEAD_TARGET" --cfg scoped -C opt-level=1 --crate-name ownership_head \
+    "$harness" --emit=link,llvm-ir,asm --out-dir "$HEAD_TARGET"
+python3 -B "$review/measure.py" "$BASE/ownership_base" "$HEAD_TARGET/ownership_head" \
+    "$LLVM_BIN" "$OUT/perf" --cpu "$CPU" --pairs 24 --time "$GNU_TIME" | tee "$OUT/results"
+grep 'base/head ms' "$OUT/results"
+grep 'allocation calls' "$OUT/results"
+```
+
+[Raw paired samples](ownership-implementation/pairs.csv) use nanoseconds.
+Times below are medians with inclusive p5–p95 in milliseconds. The last
+columns show the median of within-pair ratios and the one-sided 95%
+bootstrap upper bound. Lower ratios are faster. These are shared-host
+measurements with CPU affinity. The reported series ran after the Cargo
+jobs finished. Some individual samples were noisy. Repeat on a dedicated
+host before using a small difference to claim a speedup.
+
+| Case | Pinned | Working | Ratio | Upper |
+| --- | ---: | ---: | ---: | ---: |
+| lifting | 31.01 [30.48–34.01] | 31.69 [31.31–39.51] | 1.0316 | 1.0437 |
+| arithmetic | 121.85 [107.26–191.41] | 63.76 [62.83–66.13] | 0.5206 | 0.5777 |
+| scoped | 130.89 [110.39–141.88] | 67.17 [65.02–72.72] | 0.5178 | 0.5297 |
+| instrument | 99.08 [94.69–107.50] | 84.18 [82.39–89.53] | 0.8579 | 0.8689 |
+| scoped-instrument | 104.90 [101.17–112.47] | 90.71 [86.54–136.44] | 0.8637 | 0.8739 |
+| clone-loop | 19.71 [19.09–20.65] | 20.19 [19.49–24.78] | 1.0362 | 1.0488 |
+| spill-invoke | 18.73 [17.98–22.93] | 18.56 [17.73–24.08] | 1.0098 | 1.0233 |
+| warm | 20.89 [20.08–23.35] | 22.31 [21.14–31.54] | 1.0735 | 1.1025 |
+
+| Case | Allocation calls | Peak heap bytes | Peak RSS KiB |
+| --- | ---: | ---: | ---: |
+| lifting | 453,866 → 444,861 | 27,277 → 28,469 | 6,336 → 6,272 |
+| arithmetic | 921,662 → 781,704 | 1,174,358 → 1,239,022 | 7,632 → 8,008 |
+| scoped | 921,662 → 781,704 | 1,174,354 → 1,239,018 | 7,720 → 7,828 |
+| instrument | 1,060,034 → 923,495 | 291,470 → 306,974 | 6,868 → 6,840 |
+| scoped-instrument | 1,060,034 → 923,495 | 291,477 → 306,981 | 6,868 → 7,084 |
+| clone-loop | 308,630 → 304,121 | 34,017 → 35,225 | 6,348 → 6,572 |
+| spill-invoke | 292,262 → 282,340 | 51,818 → 55,114 | 6,312 → 6,536 |
+| warm | 19,212 → 19,015 | 167,785 → 175,153 | 6,460 → 6,680 |
+
+The harness compared emitted text before timing. The assembly, verifier,
+use-list and fold probes passed. In particular, a folded constant did
+not take the next emitted instruction's name. The lower allocation counts
+are compatible with sharing the operand collection in verification. The
+wider internal type indices, placement and match state add storage to
+arena payloads even in programs without retained targets. Peak heap
+increased. A breakdown of the individual costs requires controlled builds.
+
+### Layout and generated code
+
+```sh
+compile_probe "$BASE" "$review/sizes.rs" -o "$BASE/sizes"
+compile_probe "$HEAD_TARGET" --cfg m5 "$review/sizes.rs" -o "$HEAD_TARGET/sizes"
+"$BASE/sizes"
+"$HEAD_TARGET/sizes"
+for ll in "$BASE/ownership_base.ll" "$HEAD_TARGET/ownership_head.ll"; do
+    awk '/^define .*emit_(checked|available)/ {body=1; count=0}
+         body && /icmp / {count++}
+         body && /^}/ {print count; body=0}' "$ll"
+done
+stat -c '%s %n' "$BASE/ownership_base" "$HEAD_TARGET/ownership_head" \
+    "$BASE/release/libllvmkit_ir.rlib" "$HEAD_TARGET/release/libllvmkit_ir.rlib"
+```
+
+The size probe reported unchanged byte sizes for the module (32),
+type (16), value, instruction view and static i32 view (24 each),
+value ID, static i32 ID and its availability evidence (16 each), and the
+ordinary positioned NoFolder builder (48). The new computation target
+occupies 56 bytes. These figures describe this compiler and target only.
+The harness executables measured 15,357,248 and 15,491,656 bytes. The
+release IR libraries measured 57,367,444 and 57,736,060 bytes.
+
+The LLVM IR for `emit_checked` grew from 11 to 24 integer comparisons.
+`emit_available` stayed at 6. These counts include control flow beyond
+admission and are sensitive to inlining. The first M5 version emitted
+two calls to `Context::value_data` for one typed ID. After merging payload
+recovery and liveness, the out-of-line integer resolver contains one such
+call. The coherence and retirement checks are inlined. Inspect the
+resolver body with the command below.
+
+```sh
+awk '/^define .*value_id..IntValueId.*15resolve_checked/ {body=1}
+     body && /^; call / {print}
+     body && /^}/ {body=0}' "$HEAD_TARGET/ownership_head.ll"
+```
+
+The sealed lift in `position.rs` uses
+`IntValueId::resolve_available` to reconstruct a view from the proven
+slot and its type without another owner or dominance check. Residual
+placement and interruption checks must remain until the writer itself
+excludes their failure. This inspection covers the existing M5 integer
+path. Allocation-free classified projection and relationship extraction
+still require the M6 tests.
+
+### Investigating the timing outliers
+
+Early M5 runs flagged lifting and loop cloning. The subsequent changes
+shared the slot lookup between liveness and ID resolution, reused the
+leading PHI scan for argument admission and kept a global metadata visit
+word inline. On the final working code, the core lifting and loop cloning
+upper bounds were 1.0437 and 1.0488. Warm MemorySSA queries crossed the
+threshold at 1.1025. Keep all of these samples, including the slow runs.
+
+Use the [phase controls](ownership-implementation/phases.rs) to separate
+construction from repeated verification. Compile each against its own
+revision's example sources. The outputs still have to agree and pass the
+LLVM checks.
+
+```sh
+sed "s|../../../crates/|$PIN/crates/|g" "$review/phases.rs" > "$BASE/phases.rs"
+compile_probe "$BASE" -C opt-level=1 "$BASE/phases.rs" -o "$BASE/phases"
+compile_probe "$HEAD_TARGET" -C opt-level=1 "$review/phases.rs" -o "$HEAD_TARGET/phases"
+python3 -B "$review/measure.py" --phases "$BASE/phases" "$HEAD_TARGET/phases" \
+    "$LLVM_BIN" "$OUT/phases" --cpu "$CPU" --pairs 24 --time "$GNU_TIME" | tee "$OUT/controls"
+grep 'base/head ms' "$OUT/controls"
+```
+
+[Phase samples](ownership-implementation/phase-pairs.csv) follow the same
+units, summary and order as the main comparison.
+
+| Timed region | Pinned | Working | Ratio | Upper |
+| --- | ---: | ---: | ---: | ---: |
+| Lifter through drive, excluding finish | 24.64 [23.61–28.40] | 25.25 [24.87–28.14] | 1.0451 | 1.0547 |
+| Reverify the lifted module | 42.27 [40.70–50.60] | 39.87 [38.55–47.52] | 0.9453 | 0.9569 |
+| Prepare and verify the loop before cloning | 19.76 [19.21–25.39] | 19.95 [19.38–22.91] | 0.9988 | 1.0184 |
+| Reverify the cloned module | 36.66 [35.74–47.72] | 35.06 [34.63–38.18] | 0.9581 | 0.9739 |
+
+A [repeat of the two originally flagged cases](ownership-implementation/repeat.csv)
+using the main driver with `--pairs 48 --case lifting --case clone-loop`
+gave lifting 1.0282 (upper 1.0416) and cloning 1.0228 (upper 1.0294).
+Lifting through drive alone is still close to the threshold and crosses
+it on the one-sided bound. The repeated verification controls and the
+pre-clone workload remained below it. Multiple changes intervened.
+Attributing these timing differences to a single check would require
+separate builds.
+
+### Warm MemorySSA investigation
+
+The handoff driver populates the cache once and then times 2,200
+`inspect_function` runs. Each walks the same function's blocks and
+instructions and calls `MemorySsaRead::access`. The latter delegates to
+`MemorySsa::access`, which looks up a position and then a block and an
+index. It does not resolve the ID against the arena. A slowdown in this
+workload cannot be assigned to a repeated owner check on that lookup.
+
+Repeat the core workload with `--pairs 64 --case warm`. To distinguish
+the driver and acquisition cost from traversal and lookup costs, use the
+[control program](ownership-implementation/warm.rs). It has one handler
+for each cumulative amount of work. The control uses a function pointer
+and a smaller binary, so compare each control against its own baseline.
+The acquisition row uses 50,000 repetitions to give a measurable interval.
+The other controls use 2,200 repetitions each. Ratios are comparable.
+Do not subtract the first interval from the other two.
+
+```sh
+for target in "$BASE" "$HEAD_TARGET"; do
+    compile_probe "$target" -C opt-level=1 "$review/warm.rs" -o "$target/memory-control"
+done
+python3 -B "$review/measure.py" --memory "$BASE/memory-control" "$HEAD_TARGET/memory-control" \
+    "$LLVM_BIN" "$OUT/memory" --cpu "$CPU" --pairs 32 --time "$GNU_TIME" | tee "$OUT/memory-log"
+grep 'base/head ms' "$OUT/memory-log"
+```
+
+[Core repeat](ownership-implementation/warm.csv) and
+[control samples](ownership-implementation/memory.csv) follow the same
+units and summary as the release comparison.
+
+| Case | Pinned | Working | Ratio | Upper |
+| --- | ---: | ---: | ---: | ---: |
+| Core repeat | 20.38 [19.77–22.43] | 21.53 [20.95–23.31] | 1.0515 | 1.0556 |
+| Acquire | 11.94 [11.35–12.67] | 12.02 [11.65–12.65] | 1.0176 | 1.0237 |
+| Acquire and walk | 7.88 [7.74–9.29] | 8.08 [7.84–9.82] | 1.0125 | 1.0334 |
+| Acquire, walk and look up | 18.29 [17.95–21.69] | 22.34 [21.73–25.44] | 1.2165 | 1.2290 |
+
+The 64-pair repeat still crossed 1.05. Acquisition and walking stayed
+below the threshold. The difference appeared when adding lookups. The
+lookup source in `analysis/memory_ssa.rs` is unchanged. The working
+control inlined `MemorySsaRead::access` into `warm::read_memory`, whereas
+the pinned control emitted an out-of-line call. The function sizes were
+1,054 and 507 bytes respectively.
+
+Check code generation sensitivity with a second control. Introduce one
+non-inlined wrapper in the **external probe only**. The measured library
+and main workload remain unchanged. Keep the file stem `warm` so that the
+symbol filter still applies.
+
+```sh
+python3 - "$OUT" <<'PY'
+from pathlib import Path
+import sys
+d = Path(sys.argv[1])
+s=Path("docs/design/ownership-implementation/warm.rs").read_text()
+s=s.replace('black_box(memory.access(instruction.to_erased().id()));','black_box(lookup(&memory, instruction.to_erased().id()));')
+s=s.replace("fn read_memory(", """#[inline(never)]
+fn lookup<'r>(
+    memory: &'r MemorySsaRead<'_, DynBrand>,
+    id: llvmkit_ir::ValueId<DynBrand>,
+) -> Option<&'r llvmkit_ir::MemoryAccess<DynBrand>> {
+    memory.access(id)
+}
+
+fn read_memory(""")
+(d/'warm.rs').write_text(s)
+PY
+for target in "$BASE" "$HEAD_TARGET"; do
+    compile_probe "$target" -C opt-level=1 "$OUT/warm.rs" -o "$target/isolated-control"
+    for program in "$target"/{memory,isolated}-control; do
+        nm -CS "$program" | grep -E 'warm::(lookup|read_memory)|MemorySsaRead.*::access'
+        objdump -Cd "$program" | awk '/^[0-9a-f]+ <warm::read_memory>:/ {body=1}
+            body && /call/ {print} body && /^$/ {body=0}'
+    done
+done
+python3 -B "$review/measure.py" --memory "$BASE/isolated-control" "$HEAD_TARGET/isolated-control" \
+    "$LLVM_BIN" "$OUT/isolated" --cpu "$CPU" --pairs 32 --time "$GNU_TIME" | tee "$OUT/isolated-log"
+```
+
+[Wrapper control](ownership-implementation/isolated.csv) with the same
+repetitions and matched LLVM output.
+
+| Case | Pinned | Working | Ratio | Upper |
+| --- | ---: | ---: | ---: | ---: |
+| Acquire | 11.94 [11.52–12.93] | 12.09 [11.70–13.10] | 1.0187 | 1.0445 |
+| Acquire and walk | 8.03 [7.86–9.21] | 8.15 [7.92–10.55] | 1.0151 | 1.0265 |
+| Acquire, walk and look up | 23.33 [22.90–24.20] | 18.61 [18.22–19.32] | 0.7943 | 0.8010 |
+
+The lookup ratio reversed with this change. Both `read_memory` bodies
+were 507 bytes. The pinned wrapper still jumped to a separate access
+function and the working wrapper contained the lookup. This is evidence
+of sensitivity to generated code. It does not establish a general
+performance gain or excuse the regression in the original driver.
+The original driver already uses the workspace release setting
+`opt-level = 1`. In **both** original binaries the LLVM IR contains
+inlined lookup exits and no direct call to `MemorySsaRead::access`.
+The control's inlining difference cannot by itself explain the original
+slowdown. Keep the original finding open. Recheck after the full migration
+on an idle host before selecting a library change.
+
+```sh
+for ll in "$BASE/ownership_base.ll" "$HEAD_TARGET/ownership_head.ll"; do
+    grep -c 'MemorySsaRead.*6access.*exit' "$ll"
+    grep -cE '(call|invoke) .*@.*MemorySsaRead.*6access' "$ll" || true
+done
+```
+
+### Downstream compilation
+
+[Compiler samples](ownership-implementation/compiler.csv) compare the
+handoff harness with the same dependency paths, scoped configuration
+and optimization level used above. Compile both with `--crate-name timed`
+using the matching example sources. For each of `--emit=metadata` and
+`--emit=link` in that order, run six alternating pairs, beginning with the
+baseline. Measure the wall time of the pinned rustc binary on one CPU,
+including process startup and excluding library builds.
+
+```sh
+compiler=$(rustup which --toolchain 1.96.0 rustc)
+# Set source to the matching measure.rs and target to its Cargo target directory.
+taskset -c "$CPU" "$compiler" --edition=2024 --cfg scoped -C opt-level=1 \
+    --crate-name timed -L "dependency=$target/release/deps" \
+    --extern "llvmkit_ir=$target/release/libllvmkit_ir.rlib" \
+    "$source" --emit="$kind" --out-dir "$target"
+python3 - "$review/compiler.csv" <<'PY'
+import csv, statistics, sys
+with open(sys.argv[1]) as stream:
+    rows = list(csv.DictReader(stream))
+for kind in ("metadata", "link"):
+    print(kind, [round(statistics.median(int(r[k]) for r in rows
+        if r["case"] == kind) / 1e6, 2) for k in ("base_ns", "head_ns")])
+PY
+```
+
+Median metadata-only compilation changed from 115.05 to 118.16 ms and
+compile-through-link from 11,349.84 to 11,009.12 ms. These samples followed
+the workspace checks on a shared host. They measure a downstream harness
+and do not isolate library build time or establish a compiler regression.

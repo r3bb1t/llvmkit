@@ -49,11 +49,11 @@ fn main() -> Result<(), IrError> {
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
         let (placement,) = m.view(f).params();
 
-        let normal_position = placement.normal_position(&b);
-        let min = normal_position.min(&b);
-        let max = normal_position.max(&b);
-        let min_x = min.x(&b);
-        let max_y = max.y(&b);
+        let normal_position = placement.normal_position(&b)?;
+        let min = normal_position.min(&b)?;
+        let max = normal_position.max(&b)?;
+        let min_x = min.x(&b)?;
+        let max_y = max.y(&b)?;
 
         // The struct types, each with its schema's body: the one fallible
         // step. A build from one needs no `?`.
@@ -61,9 +61,9 @@ fn main() -> Result<(), IrError> {
         let rect = m.get_or_insert_struct_of::<Rect>()?;
         let window = m.get_or_insert_struct_of::<WindowPlacement>()?;
 
-        let rebuilt_min = point.build(&b, min_x, max_y, "normal_position.min");
-        let rebuilt_rect = rect.build(&b, rebuilt_min, max, "normal_position");
-        let rebuilt = window.build(&b, placement.show_cmd(&b), rebuilt_rect, "placement");
+        let rebuilt_min = point.build(&b, min_x, max_y, "normal_position.min")?;
+        let rebuilt_rect = rect.build(&b, rebuilt_min, max, "normal_position")?;
+        let rebuilt = window.build(&b, placement.show_cmd(&b)?, rebuilt_rect, "placement")?;
         b.ret(rebuilt)?;
 
         format!("{module}")

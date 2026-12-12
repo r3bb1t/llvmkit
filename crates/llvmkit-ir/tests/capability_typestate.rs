@@ -1103,7 +1103,7 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     let address = m.block_address(g_read_only, &body)?;
     IrBuilder::new_for::<()>(&mut key)
         .try_position_at_end(body)?
-        .ret_void();
+        .ret_void()?;
     let _past_allocas = IrBuilder::new_for::<()>(&mut key).position_past_allocas(g_read_only)?;
     assert!(
         address.to_string().contains("blockaddress(@g, %body)"),
@@ -1121,7 +1121,7 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
         .append_block_typed::<(), _, _>(m.view(k).as_function().read_only(), "body")?;
     IrBuilder::new_for::<()>(&mut key)
         .try_position_at_end(k_body)?
-        .ret_void();
+        .ret_void()?;
     let h = m.add_typed_function::<(), (), _>("h", Linkage::External)?;
     SsaState::for_function(m, m.view(h).as_function().read_only())?;
 

@@ -1953,12 +1953,10 @@ whole. What is left is below.
   `verifier_basic.rs::const_x86_amx_intrinsic_argument_is_rejected` still builds
   an `undef` of that type instead, and its doc comment still gives the old
   reason.
-- **`visitMetadataAsValue` on every `MetadataAsValue` argument.** The other half
-  of the argument walk, and a whole routine of its own — it is what rejects an
-  `MDNode` local to another function.
-  `rg -n "visit_metadata_as_value|MetadataAsValue" crates/llvmkit-ir/src/verifier.rs`
-  returns only comment lines in `check_intrinsic_call` quoting upstream's loop
-  and naming the half as unported.
+- **Specialized metadata checks within `visitMetadataAsValue`.** The common
+  instruction walk now checks reachable value references, including local
+  function membership and repeated DIArgList operands. The specialized
+  `visitMDNode` dispatch and its debug schema checks remain incomplete.
 - **Every `switch (ID)` arm except `Intrinsic::callbr_landingpad`** — `llvm.assume`'s
   operand bundles, the `experimental.gc.*` family, the constrained-FP family,
   `Intrinsic::ucmp` / `Intrinsic::scmp`, and the rest. Each needs the

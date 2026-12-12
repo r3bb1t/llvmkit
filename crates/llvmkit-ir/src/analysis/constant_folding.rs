@@ -210,7 +210,7 @@ pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         let Some(folded) = flush_fp_constant(splat, mode, side)? else {
             return Ok(None);
         };
-        return Ok(Some(vector_ty.const_splat(folded)?.as_constant()));
+        return Ok(Some(vector_ty.fold_splat(folded)?.as_constant()));
     }
 
     // `if (isa<ConstantExpr>(Operand)) return Operand;`
@@ -261,7 +261,7 @@ pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         };
         return Ok(Some(
             vector_ty
-                .const_vector::<Constant<'ctx, B, C>, _>(flushed)?
+                .fold_vector::<Constant<'ctx, B, C>, _>(flushed)?
                 .as_constant(),
         ));
     }
@@ -3566,7 +3566,7 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         )
     {
         let vector_ty = vector_type_with_scalability(module, constant.ty(), lanes::<1>(), false);
-        let vector = vector_ty.const_vector::<Constant<'ctx, B, C>, _>([constant])?;
+        let vector = vector_ty.fold_vector::<Constant<'ctx, B, C>, _>([constant])?;
         return fold_bitcast_with_layout(vector.as_constant(), dest_ty, dl);
     }
 
@@ -3714,7 +3714,7 @@ fn denormal_mode_for_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let ValueKindData::BasicBlock(block) = &parent.kind else {
         return DenormalMode::dynamic();
     };
-    let Some(function_id) = *block.parent.borrow() else {
+    let Some(function_id) = block.parent_id() else {
         return DenormalMode::dynamic();
     };
     let ValueKindData::Function(_) = &module.context().value_data(function_id).kind else {

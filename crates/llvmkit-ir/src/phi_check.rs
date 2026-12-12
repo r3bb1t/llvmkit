@@ -22,7 +22,7 @@ use crate::Branded;
 use crate::asm_writer::block_slot_label;
 use crate::capability::Capability;
 use crate::dominators::DominatorTree;
-use crate::error::{BlockError, IrError, IrResult, PhiCoherenceViolation};
+use crate::error::{IrError, IrResult, PhiCoherenceViolation};
 use crate::function::FunctionValue;
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::marker::Dyn;
@@ -146,12 +146,7 @@ pub(super) fn check_incoming_availability<B: ModuleBrand, C: Capability>(
 ) -> IrResult<()> {
     let slot = value.slot_trusting_same_module();
     check_phi_operand_kind(value.module, slot)?;
-    if value
-        .local_parent_function_id()
-        .is_some_and(|owner| owner != function)
-    {
-        return Err(BlockError::BlockNotInFunction.into());
-    }
+    value.require_operand_owner(function)?;
     if let Ok(instruction) = InstructionView::try_from(value) {
         let block = instruction
             .parent_slot()

@@ -433,9 +433,7 @@ impl Projection {
                 then_target,
                 else_target,
             } => {
-                let condition = condition
-                    .resolve_in(module)
-                    .ok_or(IrError::ForeignValueId)?;
+                let condition = condition.resolve_checked(module)?;
                 Terminator::Conditional {
                     condition: validation.value(condition.as_erased().id())?,
                     then_target: self.edge(validation, source, then_target)?,
@@ -447,15 +445,13 @@ impl Projection {
                 default,
                 cases,
             } => {
-                let condition = condition
-                    .resolve_in(module)
-                    .ok_or(IrError::ForeignValueId)?;
+                let condition = condition.resolve_checked(module)?;
                 let value = validation.value(condition.as_erased().id())?;
                 let default = self.edge(validation, source, default)?;
                 let mut seen = HashSet::new();
                 let mut resolved_cases = Vec::with_capacity(cases.len());
                 for case in cases {
-                    let case_value = case.value.slot_in(module.id())?;
+                    let case_value = case.value.slot_in(module)?;
                     if module.value_data(value).ty != module.value_data(case_value).ty {
                         return Err(CfgPlanError::SwitchCaseType.into());
                     }
@@ -505,26 +501,16 @@ impl<B: ModuleBrand> Validation<'_, B> {
         if !self.cfg.contains_block(id)? {
             return Err(BlockError::BlockNotInFunction.into());
         }
-        id.slot_in(self.module.id())
+        id.slot_in(self.module.capability_ref())
     }
 
     fn value(&self, id: ValueId<B>) -> IrResult<ValueSlot> {
         let module = self.module.capability_ref();
-        let value = id.resolve_in(module).ok_or(IrError::ForeignValueId)?;
+        let value = id.resolve_checked(module)?;
         let slot = value.slot_trusting_same_module();
         check_phi_operand_kind(module, slot)?;
         let function = self.function.as_function().slot_trusting_same_module();
-        if value
-            .local_parent_function_id()
-            .is_some_and(|parent| parent != function)
-        {
-            return Err(BlockError::BlockNotInFunction.into());
-        }
-        if let ValueKindData::Instruction(instruction) = &module.value_data(slot).kind
-            && instruction.parent.get().is_none()
-        {
-            return Err(IrError::InstructionHasNoParent);
-        }
+        value.require_operand_owner(function)?;
         Ok(slot)
     }
 }
@@ -598,10 +584,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
         };
         let mut replacements = HashMap::new();
         for replacement in self.replacements {
-            let value = replacement
-                .expected
-                .resolve_in(module)
-                .ok_or(IrError::ForeignValueId)?;
+            let value = replacement.expected.resolve_checked(module)?;
             let instruction =
                 InstructionView::try_from(value).map_err(|_| CfgPlanError::StaleTerminator)?;
             let parent = instruction.parent().ok_or(CfgPlanError::StaleTerminator)?;
@@ -956,6 +939,7 @@ pub(super) fn apply<B: ModuleBrand>(
             blocks: Vec::new(),
         });
     }
+    module.core_ref().require_coherent()?;
     let function = module.view(function.id());
     let entry = function
         .entry_block()
@@ -979,6 +963,7 @@ pub(super) fn apply<B: ModuleBrand>(
 
     // Nothing below can reject caller input. Allocate all block identities
     // before installing the terminators so that cycles need no placeholders.
+    let edit = module.core_ref().begin_semantic_edit()?;
     let mut created = Vec::with_capacity(plan.blocks.len());
     let mut after = HashMap::new();
     for declaration in plan.blocks {
@@ -1081,8 +1066,9 @@ pub(super) fn apply<B: ModuleBrand>(
         let ValueKindData::BasicBlock(data) = &context.value_data(slot).kind else {
             unreachable!("validated block removal");
         };
-        *data.parent.borrow_mut() = None;
+        data.retire();
     }
+    edit.complete();
     Ok(CfgEditResult {
         identity: plan.identity,
         blocks: created.iter().map(BasicBlock::id).collect(),

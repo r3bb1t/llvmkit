@@ -2727,7 +2727,9 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     )
     .expect("a detached call of home operands");
     assert_eq!(callee.num_uses(), uses_before + 1);
-    created.drop_detached(home);
+    created
+        .drop_detached(&mut home_key)
+        .expect("detached call has no users");
     assert_eq!(callee.num_uses(), uses_before);
 
     let (created, _) = InvokeInst::<Dyn, _>::create_detached(
@@ -2741,7 +2743,9 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     )
     .expect("a detached invoke of home operands");
     assert_eq!(callee.num_uses(), uses_before + 1);
-    created.drop_detached(home);
+    created
+        .drop_detached(&mut home_key)
+        .expect("detached call has no users");
     assert_eq!(callee.num_uses(), uses_before);
 
     for (label, copy) in [
@@ -2749,7 +2753,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             "call",
             without_value(
                 call.with_operand_bundles(home, [home_bundle()])
-                    .map(|(copy, _)| copy.drop_detached(home)),
+                    .and_then(|(copy, _)| copy.drop_detached(&mut home_key)),
             ),
         ),
         (
@@ -2757,7 +2761,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             without_value(
                 invoke
                     .with_operand_bundles(home, [home_bundle()])
-                    .map(|(copy, _)| copy.drop_detached(home)),
+                    .and_then(|(copy, _)| copy.drop_detached(&mut home_key)),
             ),
         ),
         (
@@ -2765,7 +2769,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
             without_value(
                 call_br
                     .with_operand_bundles(home, [home_bundle()])
-                    .map(|(copy, _)| copy.drop_detached(home)),
+                    .and_then(|(copy, _)| copy.drop_detached(&mut home_key)),
             ),
         ),
     ] {
@@ -3460,7 +3464,7 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
         (
             "replace_all_uses_with",
             IrError::ForeignValueId,
-            replaced.replace_all_uses_with(home, foreign_value),
+            replaced.replace_all_uses_with(&mut home_key, foreign_value),
         ),
         (
             "move_before",
@@ -3555,7 +3559,7 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
             "AtomicRmwInst::set_value_operand",
             IrError::ForeignValueId,
             home.view(rmw)
-                .set_value_operand(home, foreign_value.as_erased()),
+                .set_value_operand(&mut home_key, foreign_value.as_erased()),
         ),
         (
             "SwitchInst::add_case",

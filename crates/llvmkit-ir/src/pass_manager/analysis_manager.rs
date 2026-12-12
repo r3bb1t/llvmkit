@@ -1098,20 +1098,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     pub(crate) fn flush_cfg_updates<'v>(
         &mut self,
         function: FunctionView<'v, B>,
+        before: AnalysisRevision,
         updates: &[CfgUpdate<B>],
         pa: &mut PreservedAnalyses,
     ) where
         'ctx: 'v,
     {
+        if !before.same_shared_state(function.module().analysis_revision()) {
+            return;
+        }
         let handle = function.as_function();
         let module_id = handle.module().id();
         // Paired with its own module's id in every key it is compared with.
         let function_id = handle.slot_trusting_same_module();
         for (key, cached) in &mut self.results {
-            if key.0 != module_id
-                || key.2 != function_id
-                || cached.revision != function.module().analysis_revision()
-            {
+            if key.0 != module_id || key.2 != function_id || cached.revision != before {
                 continue;
             }
             let ops = Rc::clone(&cached.ops);
@@ -1273,14 +1274,34 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
             return Ok(());
         }
         let function = function.into();
+        self.invalidate_after_edit(function, function.module().analysis_revision(), pa)
+    }
+
+    /// Only a driver that observed the entire edit can carry an entry
+    /// forward. Public invalidation has no such evidence and admits only
+    /// the current revision. Never revive a result stale at writer entry.
+    pub(crate) fn invalidate_after_edit<'v>(
+        &mut self,
+        function: FunctionView<'v, B>,
+        before: AnalysisRevision,
+        pa: &PreservedAnalyses,
+    ) -> IrResult<()>
+    where
+        'ctx: 'v,
+    {
+        if pa.all_analyses_in_set_preserved::<AllAnalysesOnFunction>() {
+            return Ok(());
+        }
         let function_handle = function.as_function();
         let module_id = function_handle.module().id();
         // Paired with its own module's id in every key it is compared with.
         let function_slot = function_handle.slot_trusting_same_module();
+        let current = function.module().analysis_revision();
         self.results.retain(|key, entry| {
             key.0 != module_id
                 || key.2 != function_slot
-                || entry.revision == function.module().analysis_revision()
+                || entry.revision == current
+                || (entry.revision == before && before.same_shared_state(current))
         });
         // `AnalysisResultLists[&IR]`: this function's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
@@ -1306,8 +1327,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         // Now erase the results that were marked above as invalidated.
         let decided = run.decided;
         for (analysis, invalidated) in decided {
+            let key = (module_id, analysis, function_slot);
             if invalidated {
-                self.results.remove(&(module_id, analysis, function_slot));
+                self.results.remove(&key);
+            } else if before != current
+                && let Some(survivor) = self.results.get_mut(&key)
+            {
+                survivor.revision = current;
             }
         }
         Ok(())

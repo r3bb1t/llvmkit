@@ -76,7 +76,7 @@ fn build_unreachable_terminator() -> Result<(), IrError> {
     let f = m.add_function_dyn("dead", fn_ty, Linkage::External)?;
     let entry = m.view(f).append_basic_block(m, "entry");
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let (_sealed, inst) = b.unreachable();
+    let (_sealed, inst) = b.unreachable()?;
     assert!(matches!(
         inst.terminator_kind(),
         Some(TerminatorKind::Unreachable(_))

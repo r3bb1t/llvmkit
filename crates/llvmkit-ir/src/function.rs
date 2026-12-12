@@ -1293,7 +1293,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
                 got: block.to_erased().category().into(),
             });
         };
-        if *data.parent.borrow() != Some(self.id) {
+        if data.parent_id() != Some(self.id) {
             return Err(BlockError::BlockNotInFunction.into());
         }
         let mut blocks = self.data().basic_blocks.borrow_mut();
@@ -1322,7 +1322,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         let ValueKindData::BasicBlock(data) = &value.data().kind else {
             return None;
         };
-        if *data.parent.borrow() != Some(self.id) {
+        if data.parent_id() != Some(self.id) {
             return None;
         }
         Some(BasicBlock::from_parts(
@@ -1387,7 +1387,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
                 got: value.category().into(),
             });
         };
-        if *data.parent.borrow() != Some(self.id) {
+        if data.parent_id() != Some(self.id) {
             return Err(BlockError::BlockNotInFunction.into());
         }
         let block = BasicBlock::from_parts(

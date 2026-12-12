@@ -576,10 +576,7 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
         if !cfg.contains_block(definition.block)? {
             return Err(BlockError::BlockNotInFunction.into());
         }
-        let value = definition
-            .value
-            .resolve_in(module_ref)
-            .ok_or(IrError::ForeignValueId)?;
+        let value = definition.value.resolve_checked(module_ref)?;
         if value.ty().slot_trusting_same_module() != ty {
             return Err(IrError::TypeIdentityMismatch {
                 expected: result_type.rendered(),
@@ -595,7 +592,7 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
         {
             return Err(SsaRepairError::InvokeDefinitionRequiresEdge.into());
         }
-        let block = definition.block.slot_in(module.id())?;
+        let block = definition.block.slot_in(module_ref)?;
         check_incoming_availability(&dominance, owner, value, block, block)?;
         available.insert(definition.block, ReachingValue::Existing(definition.value));
     }

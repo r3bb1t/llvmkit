@@ -740,7 +740,7 @@ fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult
     let ir = layout.module();
     let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
     let entry = ir.view(function).append_basic_block(ir, "entry");
-    let (_, instruction) = IrBuilder::at_end(&mut layout, entry)?.ret_void();
+    let (_, instruction) = IrBuilder::at_end(&mut layout, entry)?.ret_void()?;
     let instruction = instruction.to_erased().id();
     let mut manager = FunctionAnalysisManager::new();
     manager.register_pass(CountAttachments);

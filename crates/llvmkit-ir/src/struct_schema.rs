@@ -545,7 +545,7 @@ where
     }
 }
 
-/// What a build without `?` takes for a field of layout `L`: a value of the
+/// What a typed build takes for a field of layout `L`: a value of the
 /// layout's own type — its view handle, at any capability — or, for a scalar
 /// layout, a Rust literal of that scalar, which becomes a constant. A storable
 /// id is no argument: an id outlives its module, so only the checked
@@ -560,7 +560,7 @@ where
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a build argument for a field laid out as `{L}`",
     label = "not a `FieldArg` for this field",
-    note = "a build without `?` takes a view handle of the field's own type (for `Ptr`, an \
+    note = "a typed build takes a view handle of the field's own type (for `Ptr`, an \
             address-space-0 `PointerValue`) or a Rust scalar literal; storable ids and \
             other values go through `try_build`, which checks, and a `SpaceDyn` pointer is \
             narrowed first with `PointerValue::try_from`"
@@ -1890,7 +1890,7 @@ mod tests {
         let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
         let point = m
             .get_or_insert_struct_of::<Point>()?
-            .build(&b, 1_i32, 2_i32, "point");
+            .build(&b, 1_i32, 2_i32, "point")?;
 
         let ids = <(_,) as CallArgs<'_, (Point,), _>>::lower((point,), m.into(), CrateOnly(()))?;
 

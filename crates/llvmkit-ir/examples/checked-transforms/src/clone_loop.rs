@@ -79,7 +79,7 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
         builder.cond_br_call(again, header_label.call((next,)), exit.call((next,)))?;
     debug.attach_location(&mut layout, &next_view)?;
     debug.attach_location(&mut layout, &comparison)?;
-    debug.record_next(ir, &comparison, ir.view(next).as_erased().id())?;
+    debug.record_next(&mut layout, &comparison, ir.view(next).as_erased().id())?;
     debug.attach_location(&mut layout, &branch.as_view())?;
 
     let (_, return_instruction) = exit.builder(&mut layout)?.ret(result)?;

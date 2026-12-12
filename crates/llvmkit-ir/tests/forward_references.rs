@@ -251,22 +251,34 @@ fn rauw_reaches_an_alias_target() -> Result<(), IrError> {
 /// than interning a constant with a non-constant operand.
 #[test]
 fn rauw_inside_a_constant_rejects_a_non_constant_replacement() -> Result<(), IrError> {
-    let m = module_new!("fwd-constant-mismatch")?;
+    let mut module = module_new!("fwd-constant-mismatch")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    m.view(f).append_basic_block(&m, "entry");
+    let entry = m.view(f).append_basic_block(m, "entry");
 
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let _aggregate =
         array_ty.const_array([placeholder.as_constant(), i32_ty.const_int(7).into()])?;
+    // A later direct edge precedes the constant in the use list.
+    // Refusal must not change the instruction or lose its reverse edge.
+    let pending = placeholder.as_value();
+    IrBuilder::at_end(&mut key, entry)?.ret(pending)?;
+    let before = m.to_string();
+    let argument = m.view(f).param(0)?.as_erased();
     assert!(
-        placeholder
-            .replace_all_uses_with(m.view(f).param(0)?.as_erased())
-            .is_err(),
+        placeholder.replace_all_uses_with(argument).is_err(),
         "an argument cannot stand in a constant aggregate"
     );
+    assert_eq!(before, m.to_string());
+    assert!(!argument.has_uses());
+    assert!(matches!(
+        m.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
     Ok(())
 }
 

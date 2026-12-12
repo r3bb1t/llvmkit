@@ -1,4 +1,4 @@
-//! llvmkit-specific compile-fail (D7): the infallible `build` admits nothing,
+//! llvmkit-specific compile-fail (D7): the typed `build` assumes common ownership,
 //! which is sound only for view handles — two live views of a `UniqueBrand`
 //! brand borrow the same module. A storable id outlives its module, and a
 //! brand is issued again once its module drops, so an id is no `FieldArg`

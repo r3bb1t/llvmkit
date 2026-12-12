@@ -3,7 +3,7 @@
 use super::PositionFolder;
 use super::{
     BasicBlock, BuilderError, BuilderPositionState, CrateOnly, InsertionPlace, IntValue,
-    IntValueId, IntWidth, IntoIntValue, IrBuilder, IrBuilderFolder, IrError, IrResult, ModuleBrand,
+    IntValueId, IntWidth, IntoIntValue, IrBuilder, IrBuilderFolder, IrResult, ModuleBrand,
     ModuleRef, OrdinaryPosition, Positioning, ReadOnly, ReturnMarker, TypeSlotAccess, Value,
     ValueKindData, ValueSlotAccess, ViewIn, state_sealed,
 };
@@ -41,7 +41,13 @@ impl<K> Available<'_, K> {
 #[doc(hidden)]
 pub struct At<'point, S>(Invariant<'point>, PhantomData<S>);
 
-impl<S: Positioning> state_sealed::Sealed for At<'_, S> {}
+impl<S: Positioning> state_sealed::Sealed for At<'_, S> {
+    type Publication = core::cell::Cell<u64>;
+
+    fn writer_revision(last: &Self::Publication) -> Option<&core::cell::Cell<u64>> {
+        Some(last)
+    }
+}
 
 impl<S: Positioning> BuilderPositionState for At<'_, S> {
     type Place = Self;
@@ -190,15 +196,20 @@ where
             self.mutable_ref(),
             block_value.ty().slot_trusting_same_module(),
         );
-        handler(&mut IrBuilder {
+        let result = handler(&mut IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: Some(insert_block),
             insert_before: self.insert_before,
             folder: PositionFolder(&self.folder),
             fmf: self.fmf,
             _state: PhantomData,
-        })
+        });
+        // A callback can catch an unwind after storage was touched and
+        // return Ok. Only the owner can attest that publication finished.
+        self.module.require_coherent()?;
+        result
     }
 
     pub(super) fn require_ordinary_insertion(&self) -> IrResult<()> {
@@ -261,8 +272,19 @@ where
         let slot = value.slot_trusting_same_module();
         let block = self.positioned_block();
         match &self.module.context().value_data(slot).kind {
-            ValueKindData::Constant(_)
-            | ValueKindData::Function(_)
+            ValueKindData::Constant(data) => {
+                // Incomplete construction may carry parser sentinels, but
+                // neither a sentinel nor a constant using one proves availability.
+                if data
+                    .walk(self.module, slot, &mut HashSet::new(), |_, _| Ok(()))
+                    .is_ok()
+                {
+                    Availability::Available
+                } else {
+                    Availability::Unknown
+                }
+            }
+            ValueKindData::Function(_)
             | ValueKindData::GlobalVariable(_)
             | ValueKindData::GlobalAlias(_)
             | ValueKindData::GlobalIfunc(_) => Availability::Available,
@@ -305,7 +327,7 @@ where
         let ValueKindData::BasicBlock(data) = &self.module.context().value_data(parent).kind else {
             return Availability::Unavailable;
         };
-        if *data.parent.borrow() != target.parent_id()
+        if data.parent_id() != target.parent_id()
             || !data
                 .instructions
                 .borrow()
@@ -356,7 +378,7 @@ where
     where
         K: AvailabilityValueId<'context, B>,
     {
-        let value = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        let value = id.resolve_checked(self.mutable_ref().read_only())?;
         self.require_available(value.as_erased())?;
         Ok(At::<'point, S>::output(id, CrateOnly(())))
     }

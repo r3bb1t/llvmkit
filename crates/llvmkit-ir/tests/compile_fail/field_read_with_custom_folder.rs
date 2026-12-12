@@ -1,4 +1,4 @@
-//! llvmkit-specific compile-fail (D10): a derived field reads without `?` only
+//! llvmkit-specific compile-fail (D10): a typed derived getter is available only
 //! through llvmkit's own folders (`TrustedFolder`), whose struct folding is
 //! type-correct by construction. A folder of the user's own could hand back a
 //! value of another type, so `point.x(&b)` on its builder fails on

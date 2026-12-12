@@ -8,8 +8,8 @@
 //! - `S` ([`Unpositioned`] / [`PositionedAtEnd`] / [`PositionedBefore`]) —
 //!   whether the builder has an insertion point, and if so, where. The
 //!   emitter methods are available on both positioned states (the
-//!   [`Positioning`] bound). A build with nothing else to refuse is
-//!   infallible in both states: the builder holds the module's
+//!   [`Positioning`] bound). Publication may still fail in either state.
+//!   The builder holds the module's
 //!   [`LayoutToken`] `&mut` for its life, so no edit can move a
 //!   [`PositionedBefore`] builder's anchor out of its block meanwhile. Only
 //!   restoring a saved [`InsertPoint`], which outlives its builder,
@@ -97,7 +97,7 @@ use super::instr_types::{
 };
 use super::instruction::{
     Instruction, InstructionKind, InstructionKindData, InstructionView, PlacedInstruction,
-    build_instruction_value, push_instruction, state::Attached,
+    push_instruction, state::Attached,
 };
 use super::instructions::FenceInst;
 use super::instructions::{
@@ -321,11 +321,28 @@ pub struct InPass<P> {
 /// Sealed marker for the type-state generic so external crates cannot
 /// invent new states.
 mod state_sealed {
-    pub trait Sealed {}
-    impl Sealed for super::Unpositioned {}
-    impl Sealed for super::PositionedAtEnd {}
-    impl Sealed for super::PositionedBefore {}
-    impl<P: super::InsertionPlace> Sealed for super::InPass<P> {}
+    pub trait Sealed {
+        // Only a protected loan may coalesce analysis invalidation.
+        // Ordinary builders carry no additional storage.
+        type Publication: Default;
+
+        fn writer_revision(_: &Self::Publication) -> Option<&core::cell::Cell<u64>> {
+            None
+        }
+    }
+
+    impl Sealed for super::Unpositioned {
+        type Publication = ();
+    }
+    impl Sealed for super::PositionedAtEnd {
+        type Publication = ();
+    }
+    impl Sealed for super::PositionedBefore {
+        type Publication = ();
+    }
+    impl<P: super::InsertionPlace> Sealed for super::InPass<P> {
+        type Publication = ();
+    }
 }
 
 /// Sealed marker trait for the [`IrBuilder`] positioning typestate.
@@ -807,6 +824,7 @@ where
     /// point cannot go stale. The token itself carries no data the builder
     /// needs, so only its borrow is kept.
     _key: PhantomData<&'m mut ()>,
+    publication: S::Publication,
     insert_block: Option<BasicBlock<'ctx, R, Unterminated, B>>,
     /// Optional insertion anchor: when `Some(id)`, new instructions are
     /// inserted *before* the instruction with this id (mirrors upstream
@@ -959,6 +977,7 @@ where
         Self {
             module: module.core_ref(),
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: None,
             insert_before: None,
             folder,
@@ -971,6 +990,24 @@ where
     /// holding `key` `&mut` for as long as it lives ([`LayoutToken`]).
     pub fn with_folder(key: &'m mut LayoutToken<'ctx, B>, folder: F) -> Self {
         Self::with_folder_unkeyed(key.module(), folder)
+    }
+}
+
+impl crate::module::PendingSemanticEdit<'_> {
+    /// Publish the PHI operand and its reverse edge under one guard.
+    pub(super) fn append_checked_phi_incoming(
+        &self,
+        phi: &PhiData,
+        result: ValueSlot,
+        incoming: ValueSlot,
+        predecessor: ValueSlot,
+    ) {
+        phi.incoming
+            .borrow_mut()
+            .push((core::cell::Cell::new(incoming), predecessor));
+        self.core()
+            .context()
+            .add_use(incoming, ValueUse::Instruction(result));
     }
 }
 
@@ -1023,19 +1060,37 @@ where
         })
     }
 
-    /// Fallible [`view`](Self::view): resolve a storable value id into its
-    /// borrowing handle, returning [`None`] when the id belongs to a different
-    /// module (foreign tag) or its slot is absent.
-    ///
-    /// Like [`view`](Self::view), this validates the module tag and arena range
-    /// only; a tombstoned-but-in-range slot is not detected (no cheap liveness
-    /// flag exists).
+    /// Resolve a persistent ID, preserving the reason for refusal. Success
+    /// establishes a live identity in this owner. An instruction may still
+    /// be detached or unavailable at a particular insertion point.
+    #[inline]
+    pub fn resolve<I>(&self, id: I) -> IrResult<I::View<S::ViewCapability>>
+    where
+        I: ViewIn<'ctx, B>,
+    {
+        id.resolve_checked(S::view_ref(self.mutable_ref(), CrateOnly(())))
+    }
+
+    /// A presence-only lookup. Use [`resolve`](Self::resolve) for admission errors.
     #[inline]
     pub fn try_view<I>(&self, id: I) -> Option<I::View<S::ViewCapability>>
     where
         I: ViewIn<'ctx, B>,
     {
-        id.resolve_in(S::view_ref(self.mutable_ref(), CrateOnly(())))
+        self.resolve(id).ok()
+    }
+
+    /// Attach a record during ordinary construction. Register its uses
+    /// before later parser fixups can replace a forward reference.
+    pub fn push_instruction_debug_record(
+        &mut self,
+        target: ValueId<B>,
+        record: crate::metadata::DebugRecord<B>,
+    ) -> IrResult<()>
+    where
+        S: InsertionPlace,
+    {
+        crate::instruction::push_instruction_debug_record(self.mutable_ref(), target, record)
     }
 
     /// The builder's [`ModuleView`], which is how it reaches the
@@ -1117,9 +1172,7 @@ where
         S: Repositionable,
     {
         let module_ref = self.mutable_ref();
-        let label = block
-            .resolve_in(module_ref)
-            .ok_or(IrError::ForeignValueId)?;
+        let label = block.resolve_checked(module_ref)?;
         let insert_block: BasicBlock<'ctx, R, Unterminated, B> = label.to_block();
         if insert_block
             .terminator()
@@ -1130,6 +1183,7 @@ where
         Ok(IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: Some(insert_block),
             insert_before: None,
             folder: self.folder,
@@ -1212,6 +1266,7 @@ where
         IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: Some(bb.retag_params::<BlockParamsDyn>()),
             insert_before: None,
             folder: self.folder,
@@ -1266,6 +1321,7 @@ where
         Ok(IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: Some(bb),
             insert_before: Some(anchor_id),
             folder: self.folder,
@@ -1323,6 +1379,7 @@ where
             Some(anchor) => PastAllocas::Before(IrBuilder {
                 module: self.module,
                 _key: PhantomData,
+                publication: Default::default(),
                 insert_block: Some(insert_block),
                 insert_before: Some(anchor),
                 folder: self.folder,
@@ -1332,6 +1389,7 @@ where
             None => PastAllocas::AtEnd(IrBuilder {
                 module: self.module,
                 _key: PhantomData,
+                publication: Default::default(),
                 insert_block: Some(insert_block),
                 insert_before: None,
                 folder: self.folder,
@@ -1414,6 +1472,7 @@ where
         Ok(IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: Some(insert_block),
             insert_before: ip.before,
             folder: self.folder,
@@ -1492,18 +1551,35 @@ where
         // enforces, applied here so the parser / ssa_builder paths reject a
         // mismatched incoming at the call site rather than deferring to
         // `Module::verify`.
-        let phi_ty = self.module.context().value_data(phi_id).ty;
+        let phi_ty = inst_data.ty;
         if val_ty != phi_ty {
             return Err(IrError::TypeIdentityMismatch {
                 expected: Type::new(phi_ty, self.mutable_ref()).rendered(),
                 got: Type::new(val_ty, self.mutable_ref()).rendered(),
             });
         }
+        self.add_admitted_phi_input(
+            phi_payload,
+            phi_id,
+            val_id,
+            block.slot_trusting_same_module(),
+        )
+    }
+
+    // The owner, liveness and exact incoming type have been admitted.
+    // Predecessor conflicts are checked per occurrence, so earlier
+    // successful incoming edges retain their documented publication.
+    fn add_admitted_phi_input(
+        &self,
+        phi_payload: &PhiData,
+        phi_id: ValueSlot,
+        val_id: ValueSlot,
+        block_id: ValueSlot,
+    ) -> IrResult<()> {
         // Differing-duplicate check: a second entry for the same predecessor
         // block with a different value is meaningless in any CFG (the
         // InstCombine #196954 bug class). A same-block same-value duplicate
         // stays legal (multi-edges from `switch`).
-        let block_id = block.slot_trusting_same_module();
         if phi_payload
             .incoming
             .borrow()
@@ -1514,23 +1590,10 @@ where
                 block: crate::asm_writer::block_slot_label(self.mutable_ref(), block_id),
             });
         }
-        self.append_checked_phi_incoming(phi_payload, phi_id, val_id, block_id);
+        let edit = self.module.begin_semantic_edit()?;
+        edit.append_checked_phi_incoming(phi_payload, phi_id, val_id, block_id);
+        edit.complete();
         Ok(())
-    }
-
-    pub(super) fn append_checked_phi_incoming(
-        &self,
-        phi: &PhiData,
-        result: ValueSlot,
-        incoming: ValueSlot,
-        predecessor: ValueSlot,
-    ) {
-        phi.incoming
-            .borrow_mut()
-            .push((core::cell::Cell::new(incoming), predecessor));
-        self.module
-            .context()
-            .add_use(incoming, ValueUse::Instruction(result));
     }
 
     /// Build a fresh, operandless phi at the phi head of the block with id
@@ -1546,44 +1609,39 @@ where
     /// id and hands back the erased [`Value`] rather than a typed phi handle.
     pub(crate) fn make_phi_in_block(
         &self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
         block_id: ValueSlot,
         ty: TypeSlot,
         name: &str,
     ) -> Value<'ctx, B> {
-        self.make_phi_in_block_at(block_id, ty, name, PhiPlacement::AfterPhis)
+        self.make_phi_in_block_at(edit, block_id, ty, name, PhiPlacement::AfterPhis)
     }
 
     pub(super) fn prepend_phi_in_block(
         &self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
         block: ValueSlot,
         ty: TypeSlot,
         name: &str,
     ) -> Value<'ctx, B> {
-        self.make_phi_in_block_at(block, ty, name, PhiPlacement::BlockStart)
+        self.make_phi_in_block_at(edit, block, ty, name, PhiPlacement::BlockStart)
     }
 
     fn make_phi_in_block_at(
         &self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
         block_id: ValueSlot,
         ty: TypeSlot,
         name: &str,
         placement: PhiPlacement,
     ) -> Value<'ctx, B> {
-        let payload = PhiData::new();
-        let value =
-            build_instruction_value(ty, Some(block_id), InstructionKindData::Phi(payload), None);
-        // Snapshot operand ids before the value moves into the arena so the
-        // new phi can be registered in each operand's reverse use-list --
-        // identical to `append_phi_instruction`. A fresh phi has no operands,
-        // so this loop is a no-op until incomings are added later.
-        let operand_ids = match &value.kind {
-            ValueKindData::Instruction(i) => i.kind.operand_ids(),
-            _ => unreachable!("make_phi_in_block built non-instruction value"),
-        };
-        let id = self.module.context().push_value(value);
-        for op in operand_ids {
-            self.module.context().add_use(op, ValueUse::Instruction(id));
-        }
+        let id = push_instruction(
+            edit.core(),
+            ty,
+            Some(block_id),
+            InstructionKindData::Phi(PhiData::new()),
+            None,
+        );
         let label_ty = self
             .module
             .label_type::<B>()
@@ -1646,14 +1704,17 @@ where
             .iter()
             .map(|ty| ty.slot_in(self.module.id()))
             .collect::<IrResult<Vec<TypeSlot>>>()?;
+        let name = name.into();
+        let edit = self.module.begin_semantic_edit()?;
         let bb = function.append_basic_block_unchecked(name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
         let mut params = Vec::with_capacity(param_slots.len());
         for ty in param_slots {
-            params.push(self.make_phi_in_block(bb_id, ty, ""));
+            params.push(self.make_phi_in_block(&edit, bb_id, ty, ""));
         }
         bb.set_parameter_count(params.len());
+        edit.complete();
         Ok((bb, params))
     }
 
@@ -1697,14 +1758,17 @@ where
             .into_iter()
             .map(|(ty, param_name)| Ok((ty.slot_in(self.module.id())?, param_name.into())))
             .collect::<IrResult<Vec<(TypeSlot, String)>>>()?;
+        let name = name.into();
+        let edit = self.module.begin_semantic_edit()?;
         let bb = function.append_basic_block_unchecked(name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
         let mut out = Vec::with_capacity(params.len());
         for (ty, param_name) in params {
-            out.push(self.make_phi_in_block(bb_id, ty, &param_name));
+            out.push(self.make_phi_in_block(&edit, bb_id, ty, &param_name));
         }
         bb.set_parameter_count(out.len());
+        edit.complete();
         Ok((bb, out))
     }
 
@@ -1755,15 +1819,23 @@ where
         // same reason).
         plan_signature_mint::<(), Params, B>(self.mutable_ref())?;
         let param_types = Params::ir_types(self.mutable_ref())?;
+        let name = name.into();
+        let edit = self.module.begin_semantic_edit()?;
         let bb = function.append_basic_block_unchecked(name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
         let mut phi_values = Vec::with_capacity(param_types.len());
         for ty in &param_types {
             // Internal: minted in this module by `Params::ir_types`.
-            phi_values.push(self.make_phi_in_block(bb_id, ty.slot_trusting_same_module(), ""));
+            phi_values.push(self.make_phi_in_block(
+                &edit,
+                bb_id,
+                ty.slot_trusting_same_module(),
+                "",
+            ));
         }
         bb.set_parameter_count(param_types.len());
+        edit.complete();
         // One head-phi per `ir_types` entry was built in order, so the
         // per-position `values_from_phi_values` wraps cannot mistype; the
         // capability token is minted here exactly as `TypedFunctionValue`
@@ -1790,6 +1862,7 @@ where
         IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: None,
             insert_before: None,
             folder: self.folder,
@@ -1867,6 +1940,7 @@ where
         IrBuilder {
             module: self.module,
             _key: PhantomData,
+            publication: Default::default(),
             insert_block: self.insert_block,
             insert_before: self.insert_before,
             folder: self.folder,
@@ -2871,7 +2945,7 @@ where
         }
         let payload = CastOpData::new(opcode, src.slot_trusting_same_module());
         operation.write_flags(&payload);
-        let inst = self.append_instruction(dst_slot, InstructionKindData::Cast(payload), name);
+        let inst = self.publish_instruction(dst_slot, InstructionKindData::Cast(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -2917,11 +2991,11 @@ where
             rhs.slot_trusting_same_module(),
         );
         payload.samesign = flags.samesign;
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             result_ty.slot_trusting_same_module(),
             InstructionKindData::Icmp(payload),
             name,
-        );
+        )?;
         Ok(inst.to_erased().id())
     }
 
@@ -3039,7 +3113,8 @@ where
             false_v.slot_trusting_same_module(),
         );
         payload.fmf.set(fmf);
-        let inst = self.append_instruction(result_ty, InstructionKindData::Select(payload), name);
+        let inst =
+            self.publish_instruction(result_ty, InstructionKindData::Select(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -3104,11 +3179,11 @@ where
             rhs.slot_trusting_same_module(),
         );
         payload.fmf = fmf;
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             lhs.ty().slot_trusting_same_module(),
             kind_ctor(payload),
             name,
-        );
+        )?;
         Ok(inst.to_erased().id())
     }
 
@@ -3155,11 +3230,11 @@ where
             rhs.slot_trusting_same_module(),
         );
         payload.fmf = fmf;
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             result_ty.slot_trusting_same_module(),
             InstructionKindData::Fcmp(payload),
             name,
-        );
+        )?;
         Ok(inst.to_erased().id())
     }
 
@@ -3190,11 +3265,11 @@ where
                 .id());
         }
         let payload = FnegInstData::new(value.slot_trusting_same_module(), fmf);
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             value.ty().slot_trusting_same_module(),
             InstructionKindData::Fneg(payload),
             name,
-        );
+        )?;
         Ok(inst.to_erased().id())
     }
 
@@ -3642,7 +3717,7 @@ where
         // `IRBuilderBase::setFPAttrs` in `IRBuilder.h`, which calls
         // `I->setFastMathFlags(FMF)` on every FP-math instruction).
         payload.fmf = self.fmf;
-        Ok(self.append_fp_like(lhs, kind_ctor(payload), name))
+        self.append_fp_like(lhs, kind_ctor(payload), name)
     }
 
     /// Crate-internal helper for float binops with an explicit
@@ -3674,7 +3749,7 @@ where
             rhs.slot_trusting_same_module(),
         );
         payload.fmf = fmf;
-        Ok(self.append_fp_like(lhs, kind_ctor(payload), name))
+        self.append_fp_like(lhs, kind_ctor(payload), name)
     }
 
     /// `fadd` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -3832,7 +3907,7 @@ where
         );
         payload.fmf = fmf;
         Ok(self
-            .append_int_at(i1, InstructionKindData::Fcmp(payload), name)
+            .append_int_at(i1, InstructionKindData::Fcmp(payload), name)?
             .id())
     }
 
@@ -3865,7 +3940,7 @@ where
         // Apply builder-context FMF (`fcmp` is an `FPMathOperator` upstream).
         payload.fmf = self.fmf;
         Ok(self
-            .append_int_at(i1, InstructionKindData::Fcmp(payload), name)
+            .append_int_at(i1, InstructionKindData::Fcmp(payload), name)?
             .id())
     }
 
@@ -4133,7 +4208,7 @@ where
         }
         let payload = FnegInstData::new(v.slot_trusting_same_module(), fmf);
         Ok(self
-            .append_fp_like(v, InstructionKindData::Fneg(payload), name)
+            .append_fp_like(v, InstructionKindData::Fneg(payload), name)?
             .id())
     }
 
@@ -4149,11 +4224,11 @@ where
         let v = value.into_erased_value(self.mutable_ref())?;
         // Internal: the operand was admitted by its lift.
         let payload = FreezeInstData::new(v.slot_trusting_same_module());
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             v.ty().slot_trusting_same_module(),
             InstructionKindData::Freeze(payload),
             name,
-        );
+        )?;
         Ok(FreezeInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -4178,7 +4253,8 @@ where
         // Boundary: the caller's result type, admitted before the append.
         let result_slot = result_ty.slot_in(self.module.id())?;
         let payload = VaArgInstData::new(list_ptr.slot_trusting_same_module());
-        let inst = self.append_instruction(result_slot, InstructionKindData::VaArg(payload), name);
+        let inst =
+            self.publish_instruction(result_slot, InstructionKindData::VaArg(payload), name)?;
         Ok(VaArgInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -4246,7 +4322,7 @@ where
         }
         let payload = ExtractValueInstData::new(agg.slot_trusting_same_module(), indices.to_vec());
         let inst =
-            self.append_instruction(leaf_ty, InstructionKindData::ExtractValue(payload), name);
+            self.publish_instruction(leaf_ty, InstructionKindData::ExtractValue(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -4325,7 +4401,8 @@ where
             val.slot_trusting_same_module(),
             indices.to_vec(),
         );
-        let inst = self.append_instruction(agg_ty, InstructionKindData::InsertValue(payload), name);
+        let inst =
+            self.publish_instruction(agg_ty, InstructionKindData::InsertValue(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -4374,28 +4451,16 @@ where
         )))
     }
 
-    /// Read field `I` of a schema value — `extractvalue %S %aggregate, I`,
-    /// folded by the builder's folder — with no `Result`. The derived
-    /// getters' entry: a struct's `point.x(&b)` is
-    /// `b.read_field::<Point, 0, _>(…)`.
-    ///
-    /// Nothing here can fail. The aggregate needs no admission: the registry
-    /// keeps one live module per [`UniqueBrand`](crate::UniqueBrand) brand, and
-    /// both this builder and `aggregate` borrow a live module of brand `B`, so
-    /// they borrow the same one. The index needs no check: `aggregate` is a
-    /// [`SchemaValue`] of `S`, so its type has `S`'s body, which has field `I`
-    /// ([`StructFieldAt`] is implemented only for an index in range) of
-    /// [`FieldOf<S, I>`]'s layout. And the folder is one of llvmkit's own
-    /// ([`TrustedFolder`]), whose field fold is of that type by construction.
-    /// Mirrors `IRBuilderBase::CreateExtractValue`, which always consults its
-    /// folder (`Folder.FoldExtractValue`) first. Any brand and any folder read
-    /// through [`extract_field`](Self::extract_field) instead, which checks.
-    /// Nor can the insertion point refuse, in either positioned state.
+    /// Emit or fold an `extractvalue` for the statically selected field.
+    /// The schema and index establish the field layout. The unique brand
+    /// establishes the owner, and the trusted folder preserves the layout.
+    /// A retained aggregate can have been erased. Only emission needs a
+    /// fresh binding and revision. See IRBuilderBase::CreateExtractValue.
     pub fn read_field<Schema, const I: u32, Name>(
         &self,
         aggregate: SchemaValue<'ctx, Schema, B, impl Capability>,
         name: Name,
-    ) -> <FieldOf<Schema, I> as IrField>::Value<'ctx, B, Mutable>
+    ) -> Result<<FieldOf<Schema, I> as IrField>::Value<'ctx, B, Mutable>, crate::FieldEmissionError>
     where
         Schema: StructSchema,
         Schema::Fields: StructFieldAt<I>,
@@ -4403,11 +4468,21 @@ where
         F: TrustedFolder<'ctx, B>,
         Name: AsRef<str>,
     {
+        self.module
+            .require_publishable()
+            .map_err(crate::NamedPublicationError::from)?;
         // The `UniqueBrand` argument above: `aggregate` is a value of this
         // builder's module, so it is re-minted here with no module check.
         let aggregate = aggregate
             .as_erased()
             .reminted_trusting_same_module(self.mutable_ref());
+        if self
+            .mutable_ref()
+            .value_data(aggregate.slot_trusting_same_module())
+            .is_retired()
+        {
+            return Err(crate::FieldEmissionError::ErasedOperand);
+        }
         let read = match self.folder.fold_field(aggregate, I, CrateOnly(())) {
             Some(folded) => folded,
             None => {
@@ -4422,15 +4497,19 @@ where
                 });
                 let payload =
                     ExtractValueInstData::new(aggregate.slot_trusting_same_module(), vec![I]);
-                self.append_instruction(leaf_ty, InstructionKindData::ExtractValue(payload), name)
-                    .to_erased()
+                self.append_admitted_value(
+                    leaf_ty,
+                    InstructionKindData::ExtractValue(payload),
+                    name.as_ref(),
+                )?
+                .to_erased()
             }
         };
         // The read has field `I`'s type — the element of `Schema`'s body, or a
         // trusted fold of it — and that is `FieldOf<Schema, I>`'s layout type.
-        <FieldOf<Schema, I> as IrField>::wrap(
+        Ok(<FieldOf<Schema, I> as IrField>::wrap(
             <<FieldOf<Schema, I> as IrField>::Layout as FieldLayout>::value_of(read, CrateOnly(())),
-        )
+        ))
     }
 
     /// `poison` of schema `S`'s struct type — the aggregate a derived build
@@ -4482,31 +4561,17 @@ where
         SchemaValue::new_unchecked(StructValue::from_value_unchecked(ty.poison().as_erased()))
     }
 
-    /// Write field `I` of a schema value — `insertvalue %S %aggregate, %value,
-    /// I`, folded by the builder's folder — with no `Result`. The derived
-    /// builds' step: `point.build(&b, x, 7_i32, "p")` is a
-    /// [`struct_poison`](Self::struct_poison) and one `write_field` per field.
-    ///
-    /// Nothing here can fail, by [`read_field`](Self::read_field)'s argument:
-    /// `aggregate` and the lowered `value` are this builder's module's, as a
-    /// [`UniqueBrand`](crate::UniqueBrand) brand's two live values are; field
-    /// `I` is in range of `S`'s body ([`StructFieldAt`]); `value` is of field
-    /// `I`'s layout type, because a [`FieldArg`] lowers only to a
-    /// [`LoweredField`](crate::LoweredField) of that layout, and a nested
-    /// schema's struct cannot have moved off its name
-    /// ([`IrError::SchemaStructNameNotSettable`]); and the folder is one of
-    /// llvmkit's own ([`TrustedFolder`]), whose fold rebuilds `aggregate`'s type. Mirrors
-    /// `IRBuilderBase::CreateInsertValue`, which consults its folder
-    /// (`Folder.FoldInsertValue`) first. Any brand, any folder and any
-    /// argument its field admits write through
-    /// [`insert_field`](Self::insert_field) instead, which checks. Nor can
-    /// the insertion point refuse, in either positioned state.
+    /// Emit or fold an `insertvalue` at a statically selected field.
+    /// The unique brand fixes the owner and the lowered field fixes its
+    /// layout. Like [`read_field`](Self::read_field), this can refuse a
+    /// retired operand, an interrupted owner or a failed publication.
+    /// See IRBuilderBase::CreateInsertValue.
     pub fn write_field<Schema, const I: u32, Arg, Name>(
         &self,
         aggregate: SchemaValue<'ctx, Schema, B, impl Capability>,
         value: Arg,
         name: Name,
-    ) -> SchemaValue<'ctx, Schema, B, Mutable>
+    ) -> Result<SchemaValue<'ctx, Schema, B, Mutable>, crate::FieldEmissionError>
     where
         Schema: StructSchema,
         Schema::Fields: StructFieldAt<I>,
@@ -4516,10 +4581,22 @@ where
         Name: AsRef<str>,
     {
         let module = self.mutable_ref();
+        self.module
+            .require_publishable()
+            .map_err(crate::NamedPublicationError::from)?;
         // The `UniqueBrand` argument above: `aggregate` is a value of this
         // builder's module, so it is re-minted here with no module check.
         let aggregate = aggregate.as_erased().reminted_trusting_same_module(module);
         let value = value.lower(module).value();
+        if module
+            .value_data(aggregate.slot_trusting_same_module())
+            .is_retired()
+            || module
+                .value_data(value.slot_trusting_same_module())
+                .is_retired()
+        {
+            return Err(crate::FieldEmissionError::ErasedOperand);
+        }
         let written = match self
             .folder
             .fold_field_insert(aggregate, value, I, CrateOnly(()))
@@ -4533,17 +4610,19 @@ where
                     value.slot_trusting_same_module(),
                     vec![I],
                 );
-                self.append_instruction(
+                self.append_admitted_value(
                     aggregate.ty().slot_trusting_same_module(),
                     InstructionKindData::InsertValue(payload),
-                    name,
-                )
+                    name.as_ref(),
+                )?
                 .to_erased()
             }
         };
         // The write has `aggregate`'s type — the instruction's result type,
         // or a trusted fold that rebuilds it — and that is `Schema`'s.
-        SchemaValue::new_unchecked(StructValue::from_value_unchecked(written))
+        Ok(SchemaValue::new_unchecked(
+            StructValue::from_value_unchecked(written),
+        ))
     }
 
     /// Insert a typed field value into a named-struct schema aggregate.
@@ -4613,7 +4692,7 @@ where
             idx.slot_trusting_same_module(),
         );
         let inst =
-            self.append_instruction(elem_ty, InstructionKindData::ExtractElement(payload), name);
+            self.publish_instruction(elem_ty, InstructionKindData::ExtractElement(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -4648,7 +4727,7 @@ where
             idx.slot_trusting_same_module(),
         );
         let inst =
-            self.append_instruction(vec_ty, InstructionKindData::InsertElement(payload), name);
+            self.publish_instruction(vec_ty, InstructionKindData::InsertElement(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -4722,11 +4801,11 @@ where
             r.slot_trusting_same_module(),
             mask.iter().copied(),
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             result_ty_id,
             InstructionKindData::ShuffleVector(payload),
             name,
-        );
+        )?;
         Ok(inst.to_erased().id())
     }
 
@@ -5046,29 +5125,20 @@ where
     // ---- Atomic ops: fence / cmpxchg / atomicrmw ----
 
     /// Produce `fence <ordering>` (or `fence syncscope("...") <ordering>`).
-    /// Mirrors `IRBuilder::CreateFence`, which cannot fail; nothing refuses
-    /// it here either, in either positioned state.
-    pub fn fence<Name>(
+    /// Mirrors `IRBuilder::CreateFence`. Only publication can refuse this raw construction.
+    pub fn fence<Name: AsRef<str>>(
         &self,
         ordering: AtomicOrdering,
         sync_scope: SyncScope,
-        name: Name,
-    ) -> FenceInst<'ctx, B>
-    where
-        Name: AsRef<str>,
-    {
+        _name: Name,
+    ) -> Result<FenceInst<'ctx, B>, crate::PublicationError> {
         let payload = FenceInstData::new(ordering, sync_scope);
-        let void_ty = self
-            .module
-            .void_type::<B>()
-            .as_type()
-            .slot_trusting_same_module();
-        let inst = self.append_instruction(void_ty, InstructionKindData::Fence(payload), name);
-        FenceInst::from_raw(
+        let inst = self.publish_void(InstructionKindData::Fence(payload))?;
+        Ok(FenceInst::from_raw(
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
-            void_ty,
-        )
+            self.module.context().void(),
+        ))
     }
 
     /// Produce `cmpxchg [weak] [volatile] <ptr-ty> <ptr>, <cmp-ty> <cmp>,
@@ -5116,7 +5186,7 @@ where
         );
         let result_id = result_ty.as_type().slot_trusting_same_module();
         let inst =
-            self.append_instruction(result_id, InstructionKindData::AtomicCmpXchg(payload), name);
+            self.publish_instruction(result_id, InstructionKindData::AtomicCmpXchg(payload), name)?;
         Ok(AtomicCmpXchgInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -5151,11 +5221,11 @@ where
             v.slot_trusting_same_module(),
             config,
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             v.ty().slot_trusting_same_module(),
             InstructionKindData::AtomicRmw(payload),
             name,
-        );
+        )?;
         Ok(AtomicRmwInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -5206,7 +5276,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::Trunc, value.slot_trusting_same_module());
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5248,7 +5318,7 @@ where
         payload.nuw.set(flags.nuw);
         payload.nsw.set(flags.nsw);
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5281,7 +5351,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::Zext, value.slot_trusting_same_module());
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5316,7 +5386,7 @@ where
         let payload = CastOpData::new(CastOpcode::Zext, value.slot_trusting_same_module());
         payload.nneg.set(flags.nneg);
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5349,7 +5419,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::Sext, value.slot_trusting_same_module());
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5390,7 +5460,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::Trunc, value.slot_trusting_same_module());
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5432,7 +5502,7 @@ where
         payload.nuw.set(flags.nuw);
         payload.nsw.set(flags.nsw);
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5491,7 +5561,7 @@ where
         let payload = CastOpData::new(CastOpcode::Zext, src.slot_trusting_same_module());
         payload.nneg.set(flags.nneg);
         Ok(self
-            .append_int_at(dst, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -5544,7 +5614,7 @@ where
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded));
         }
         let payload = CastOpData::new(opcode, value.slot_trusting_same_module());
-        Ok(self.append_int_at(dst_ty, InstructionKindData::Cast(payload), name))
+        self.append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
     }
 
     // ---- Memory: alloca / load / store ----
@@ -5727,7 +5797,7 @@ where
         let payload =
             AllocaInstData::new_with_flags(allocated_ty, num_elements, align, addr_space, flags);
         Ok(self
-            .append_ptr(ptr_ty, InstructionKindData::Alloca(payload), name)
+            .append_ptr(ptr_ty, InstructionKindData::Alloca(payload), name)?
             .id())
     }
 
@@ -5876,7 +5946,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         );
-        Ok(self.append_int_load(ty, payload, name).id())
+        Ok(self.append_int_load(ty, payload, name)?.id())
     }
 
     /// Runtime-width integer load. Takes the type explicitly because
@@ -5904,7 +5974,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         );
-        Ok(self.append_int_load(ty, payload, name).id())
+        Ok(self.append_int_load(ty, payload, name)?.id())
     }
 
     /// Typed float load: `load <fpty>, ptr <ptr>`. Marker-only.
@@ -5924,7 +5994,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         );
-        Ok(self.append_fp_load(ty, payload, name).id())
+        Ok(self.append_fp_load(ty, payload, name)?.id())
     }
 
     /// Runtime-kind float load. Takes the type explicitly because
@@ -5952,7 +6022,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         );
-        Ok(self.append_fp_load(ty, payload, name).id())
+        Ok(self.append_fp_load(ty, payload, name)?.id())
     }
 
     /// Pointer-typed load: `load ptr, ptr <ptr>`. The loaded pointer is in
@@ -5991,7 +6061,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         );
-        Ok(self.append_ptr_load(ty, payload, name).id())
+        Ok(self.append_ptr_load(ty, payload, name)?.id())
     }
 
     /// Same as [`Self::int_load`] plus an explicit alignment.
@@ -6016,7 +6086,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         );
-        Ok(self.append_int_load(ty, payload, name).id())
+        Ok(self.append_int_load(ty, payload, name)?.id())
     }
 
     /// Typed `load`: the result type is derived from the pointer's
@@ -6080,9 +6150,9 @@ where
     {
         if payload.align.align().is_none() {
             let pointee = self.sized(payload.pointee_ty)?;
-            return Ok(self.load_sized(payload, pointee, name));
+            return self.load_sized(payload, pointee, name);
         }
-        Ok(self.append_load(payload, name))
+        self.append_load(payload, name)
     }
 
     /// Append a load of a type proven sized, materialising the DataLayout
@@ -6095,7 +6165,7 @@ where
         mut payload: LoadInstData,
         pointee: SizedType<'ctx, B>,
         name: N,
-    ) -> Instruction<'ctx, Attached, B>
+    ) -> IrResult<Instruction<'ctx, Attached, B>>
     where
         N: AsRef<str>,
     {
@@ -6106,12 +6176,16 @@ where
         self.append_load(payload, name)
     }
 
-    fn append_load<N>(&self, payload: LoadInstData, name: N) -> Instruction<'ctx, Attached, B>
+    fn append_load<N>(
+        &self,
+        payload: LoadInstData,
+        name: N,
+    ) -> IrResult<Instruction<'ctx, Attached, B>>
     where
         N: AsRef<str>,
     {
         let pointee_ty = payload.pointee_ty;
-        self.append_instruction(pointee_ty, InstructionKindData::Load(payload), name)
+        self.publish_instruction(pointee_ty, InstructionKindData::Load(payload), name)
     }
 
     /// Builder-pattern `load` construction: `volatile`, alignment, atomic
@@ -6194,7 +6268,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         )?;
-        Ok(self.store_inner(payload))
+        self.store_inner(payload)
     }
 
     /// Same as `store` plus an explicit alignment slot.
@@ -6216,7 +6290,7 @@ where
             AtomicOrdering::NotAtomic,
             SyncScope::System,
         )?;
-        Ok(self.store_inner(payload))
+        self.store_inner(payload)
     }
 
     /// Typed `store`: the value lifts through the schema's
@@ -6315,18 +6389,18 @@ where
     /// Inner store: caller has already computed the payload and validated
     /// the pointer/value modules. Single-arg helper used by the four
     /// public store builders.
-    fn store_inner(&self, payload: StoreInstData) -> StoreInst<'ctx, B> {
+    fn store_inner(&self, payload: StoreInstData) -> IrResult<StoreInst<'ctx, B>> {
         let void_ty = self
             .module
             .void_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let inst = self.append_instruction(void_ty, InstructionKindData::Store(payload), "");
-        StoreInst::from_raw(
+        let inst = self.publish_instruction(void_ty, InstructionKindData::Store(payload), "")?;
+        Ok(StoreInst::from_raw(
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
             inst.ty().slot_trusting_same_module(),
-        )
+        ))
     }
 
     fn store_payload<V, P>(
@@ -6445,11 +6519,11 @@ where
             FastMathFlags::empty(),
             CallSiteParts::plain(self.module, f.calling_conv()),
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
             name,
-        );
+        )?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6482,11 +6556,11 @@ where
             FastMathFlags::empty(),
             parts,
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
             name,
-        );
+        )?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6563,11 +6637,11 @@ where
             FastMathFlags::empty(),
             CallSiteParts::plain(self.module, f.calling_conv()),
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
             name,
-        );
+        )?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6895,7 +6969,7 @@ where
             fmf,
             parts,
         );
-        let inst = self.append_instruction(return_ty, InstructionKindData::Call(payload), name);
+        let inst = self.publish_instruction(return_ty, InstructionKindData::Call(payload), name)?;
         Ok(CallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -6948,11 +7022,11 @@ where
             FastMathFlags::empty(),
             CallSiteParts::plain(self.module, crate::CallingConv::C),
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             fn_ty.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
             name,
-        );
+        )?;
         Ok(TypedCallInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -7333,11 +7407,11 @@ where
             index_ids.into_boxed_slice(),
             flags,
         );
-        let inst = self.append_instruction(
+        let inst = self.publish_instruction(
             result_ty.slot_trusting_same_module(),
             InstructionKindData::Gep(payload),
             name,
-        );
+        )?;
         Ok(inst.to_erased().id())
     }
 
@@ -7397,7 +7471,7 @@ where
             flags,
         );
         Ok(self
-            .append_ptr(result_ptr_ty, InstructionKindData::Gep(payload), name)
+            .append_ptr(result_ptr_ty, InstructionKindData::Gep(payload), name)?
             .id())
     }
 
@@ -7497,7 +7571,7 @@ where
         let payload = CastOpData::new(CastOpcode::FpTrunc, v.slot_trusting_same_module());
         payload.fmf.set(fmf);
         Ok(self
-            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7557,7 +7631,7 @@ where
         let payload = CastOpData::new(CastOpcode::FpExt, v.slot_trusting_same_module());
         payload.fmf.set(fmf);
         Ok(self
-            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7581,7 +7655,7 @@ where
             return self.accept_folded_cast_fp(folded, dst_ty);
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
-        Ok(self.append_fp_at(dst_ty, InstructionKindData::Cast(payload), name))
+        self.append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
     }
 
     /// Produce `fptoui <value> to <dst>`. Mirrors
@@ -7641,7 +7715,7 @@ where
             return self.accept_folded_cast_int(folded, dst_ty);
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
-        Ok(self.append_int_at(dst_ty, InstructionKindData::Cast(payload), name))
+        self.append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
     }
 
     /// Produce `uitofp <value> to <dst>`. Mirrors
@@ -7689,7 +7763,7 @@ where
         let payload = CastOpData::new(CastOpcode::UiToFp, v.slot_trusting_same_module());
         payload.nneg.set(flags.nneg);
         Ok(self
-            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7741,7 +7815,7 @@ where
         let payload = CastOpData::new(CastOpcode::UiToFp, src.slot_trusting_same_module());
         payload.nneg.set(flags.nneg);
         Ok(self
-            .append_fp_at(dst, InstructionKindData::Cast(payload), name)
+            .append_fp_at(dst, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7764,7 +7838,7 @@ where
             return self.accept_folded_cast_fp(folded, dst_ty);
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
-        Ok(self.append_fp_at(dst_ty, InstructionKindData::Cast(payload), name))
+        self.append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
     }
 
     // ---- Pointer casts ----
@@ -7816,7 +7890,7 @@ where
             return self.checked_folded_value(folded, dst_slot).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::PtrToAddr, value.slot_trusting_same_module());
-        let inst = self.append_instruction(dst_slot, InstructionKindData::Cast(payload), name);
+        let inst = self.publish_instruction(dst_slot, InstructionKindData::Cast(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -7845,7 +7919,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::PtrToInt, v.slot_trusting_same_module());
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7878,7 +7952,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::IntToPtr, v.slot_trusting_same_module());
         Ok(self
-            .append_ptr(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_ptr(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7925,7 +7999,7 @@ where
             v_value.slot_trusting_same_module(),
         );
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -7967,7 +8041,7 @@ where
             v_value.slot_trusting_same_module(),
         );
         Ok(self
-            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -8010,7 +8084,7 @@ where
             v_value.slot_trusting_same_module(),
         );
         Ok(self
-            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_int_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -8052,7 +8126,7 @@ where
             v_value.slot_trusting_same_module(),
         );
         Ok(self
-            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_fp_at(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -8088,7 +8162,7 @@ where
             super::instr_types::CastOpcode::BitCast,
             value.slot_trusting_same_module(),
         );
-        let inst = self.append_instruction(dst_slot, InstructionKindData::Cast(payload), name);
+        let inst = self.publish_instruction(dst_slot, InstructionKindData::Cast(payload), name)?;
         Ok(inst.to_erased().id())
     }
 
@@ -8120,7 +8194,7 @@ where
         }
         let payload = CastOpData::new(CastOpcode::AddrSpaceCast, v.slot_trusting_same_module());
         Ok(self
-            .append_ptr(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_ptr(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -8165,7 +8239,7 @@ where
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
         Ok(self
-            .append_ptr(dst_ty, InstructionKindData::Cast(payload), name)
+            .append_ptr(dst_ty, InstructionKindData::Cast(payload), name)?
             .id())
     }
 
@@ -8251,7 +8325,7 @@ where
         );
         let i1 = self.mutable_ref().bool_type();
         Ok(self
-            .append_int_at(i1, InstructionKindData::Icmp(payload), name)
+            .append_int_at(i1, InstructionKindData::Icmp(payload), name)?
             .id())
     }
 
@@ -8681,22 +8755,22 @@ where
     /// `dead_code` is allowed in non-test builds; the in-crate raw-phi tests
     /// exercise it.
     #[cfg(test)]
-    pub(crate) fn int_phi<W, Name>(&self, name: Name) -> PhiInstId<W, B>
+    pub(crate) fn int_phi<W, Name>(&self, name: Name) -> IrResult<PhiInstId<W, B>>
     where
         Name: AsRef<str>,
         W: StaticIntWidth,
     {
         let ty = W::ir_type(self.mutable_ref());
         let payload = PhiData::new();
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_trusting_same_module(),
             InstructionKindData::Phi(payload),
             name,
-        );
-        PhiInstId::from_raw(
+        )?;
+        Ok(PhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
-        )
+        ))
     }
 
     /// Runtime-width phi for the [`crate::IntDyn`] case. Takes the
@@ -8716,11 +8790,11 @@ where
         Name: AsRef<str>,
     {
         let payload = PhiData::new();
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_in(self.module.id())?,
             InstructionKindData::Phi(payload),
             name,
-        );
+        )?;
         Ok(PhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -8739,22 +8813,22 @@ where
     /// `dead_code` is allowed in non-test builds; the in-crate raw-phi tests
     /// exercise it.
     #[cfg(test)]
-    pub(crate) fn fp_phi<K, Name>(&self, name: Name) -> FpPhiInstId<K, B>
+    pub(crate) fn fp_phi<K, Name>(&self, name: Name) -> IrResult<FpPhiInstId<K, B>>
     where
         Name: AsRef<str>,
         K: super::float_kind::StaticFloatKind,
     {
         let ty = K::ir_type(self.mutable_ref());
         let payload = super::instr_types::PhiData::new();
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_trusting_same_module(),
             InstructionKindData::Phi(payload),
             name,
-        );
-        FpPhiInstId::from_raw(
+        )?;
+        Ok(FpPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
-        )
+        ))
     }
 
     /// Runtime-kind float phi: takes the type explicitly because
@@ -8774,11 +8848,11 @@ where
         Name: AsRef<str>,
     {
         let payload = super::instr_types::PhiData::new();
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_in(self.module.id())?,
             InstructionKindData::Phi(payload),
             name,
-        );
+        )?;
         Ok(FpPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -8796,21 +8870,24 @@ where
     /// `dead_code` is allowed in non-test builds; the in-crate raw-phi tests
     /// exercise it.
     #[cfg(test)]
-    pub(crate) fn pointer_phi<Name>(&self, name: Name) -> PointerPhiInstId<crate::Space<0>, B>
+    pub(crate) fn pointer_phi<Name>(
+        &self,
+        name: Name,
+    ) -> IrResult<PointerPhiInstId<crate::Space<0>, B>>
     where
         Name: AsRef<str>,
     {
         let ty = self.module.ptr_type::<B>(crate::AddressSpace::DEFAULT);
         let payload = super::instr_types::PhiData::new();
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_trusting_same_module(),
             InstructionKindData::Phi(payload),
             name,
-        );
-        PointerPhiInstId::from_raw(
+        )?;
+        Ok(PointerPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
-        )
+        ))
     }
 
     /// Pointer-typed phi in a caller-specified address space. Mirrors
@@ -8831,11 +8908,11 @@ where
         Name: AsRef<str>,
     {
         let payload = super::instr_types::PhiData::new();
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_in(self.module.id())?,
             InstructionKindData::Phi(payload),
             name,
-        );
+        )?;
         Ok(PointerPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -8882,11 +8959,11 @@ where
     {
         let payload = PhiData::new();
         // Boundary: the caller's phi type, admitted before the append.
-        let inst = self.append_phi_instruction(
+        let inst = self.publish_instruction(
             ty.slot_in(self.module.id())?,
             InstructionKindData::Phi(payload),
             name,
-        );
+        )?;
         Ok(OtherPhiInstId::from_raw(
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -8973,12 +9050,14 @@ where
     /// [`br_call`](Self::br_call)) or it ran
     /// [`plain_edge_target`](Self::plain_edge_target) first
     /// ([`br`](Self::br)).
-    fn br_seeded<T>(self, target: T) -> IrResult<TerminatedBlockInst<'ctx, R, B>>
-    where
-        T: IntoBasicBlockLabel<'ctx, R, B>,
-    {
-        let target = target.into_basic_block_label(self.mutable_ref())?;
-        Ok(self.br_to_slot_unchecked(target.slot_trusting_same_module()))
+    fn br_seeded(
+        self,
+        target: BasicBlockLabel<'ctx, R, B>,
+    ) -> IrResult<TerminatedBlockInst<'ctx, R, B>> {
+        let edit = self.module.begin_semantic_edit()?;
+        let result = self.br_to_slot_in(target.slot_trusting_same_module(), &edit);
+        edit.complete();
+        Ok(result)
     }
 
     /// Emit `br label %target` for a `target` slot the caller has already
@@ -8991,7 +9070,11 @@ where
     /// block it is splitting, whose phis it has already rewritten to name the
     /// branch's block. Taking the slot rather than a label keeps both free of a
     /// fallible conversion after their first mutation.
-    pub(crate) fn br_to_slot_unchecked(self, target: ValueSlot) -> TerminatedBlockInst<'ctx, R, B> {
+    pub(crate) fn br_to_slot_in(
+        self,
+        target: ValueSlot,
+        _: &crate::module::PendingSemanticEdit<'_>,
+    ) -> TerminatedBlockInst<'ctx, R, B> {
         let payload = BranchInstData {
             kind: core::cell::RefCell::new(BranchKind::Unconditional(target)),
         };
@@ -9000,7 +9083,7 @@ where
             .void_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let inst = self.append_instruction(void_ty, InstructionKindData::Br(payload), "");
+        let inst = self.link_instruction(void_ty, InstructionKindData::Br(payload), None);
         let bb = self.into_block_to_terminate();
         (bb.retag_termination::<Terminated>(), inst)
     }
@@ -9037,19 +9120,15 @@ where
     /// Emit `br i1 <cond>, label %then, label %else` with the
     /// parameterised-target guard already discharged on both arms — the
     /// conditional twin of [`br_seeded`](Self::br_seeded).
-    fn cond_br_seeded<C, Then, Else>(
+    fn cond_br_seeded<C>(
         self,
         cond: C,
-        then_bb: Then,
-        else_bb: Else,
+        then_bb: BasicBlockLabel<'ctx, R, B>,
+        else_bb: BasicBlockLabel<'ctx, R, B>,
     ) -> IrResult<TerminatedBlockInst<'ctx, R, B>>
     where
         C: IntoIntValue<'ctx, bool, B>,
-        Then: IntoBasicBlockLabel<'ctx, R, B>,
-        Else: IntoBasicBlockLabel<'ctx, R, B>,
     {
-        let then_bb = then_bb.into_basic_block_label(self.mutable_ref())?;
-        let else_bb = else_bb.into_basic_block_label(self.mutable_ref())?;
         let cond = cond.into_int_value(self.mutable_ref())?;
         let payload = BranchInstData {
             kind: core::cell::RefCell::new(BranchKind::Conditional {
@@ -9063,7 +9142,7 @@ where
             .void_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let inst = self.append_instruction(void_ty, InstructionKindData::Br(payload), "");
+        let inst = self.publish_instruction(void_ty, InstructionKindData::Br(payload), "")?;
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
@@ -9095,7 +9174,7 @@ where
     where
         T: IntoBasicBlockLabel<'ctx, R, B>,
     {
-        let target = target.into_basic_block_label(self.mutable_ref())?.id();
+        let target = target.into_basic_block_label(self.mutable_ref())?;
         // Capture the predecessor id before the terminator builder consumes
         // `self` — the incoming edges name *this* block as their predecessor.
         let pred = self.insert_block().id();
@@ -9137,109 +9216,65 @@ where
         Then: IntoBasicBlockLabel<'ctx, R, B>,
         Else: IntoBasicBlockLabel<'ctx, R, B>,
     {
-        let then_bb = then_bb.into_basic_block_label(self.mutable_ref())?.id();
-        let else_bb = else_bb.into_basic_block_label(self.mutable_ref())?.id();
+        let then_bb = then_bb.into_basic_block_label(self.mutable_ref())?;
+        let else_bb = else_bb.into_basic_block_label(self.mutable_ref())?;
         let pred = self.insert_block().id();
         self.add_block_args(then_bb, pred, then_args)?;
         self.add_block_args(else_bb, pred, else_args)?;
         self.cond_br_seeded(cond, then_bb, else_bb)
     }
 
-    /// Seed a target block's parameters with the values a branch carries into
-    /// it. The parameters are the target's leading head-phis (in order); this
-    /// arity-checks `args` against them and type-checks each `args[i]` against
-    /// its parameter up front, then records each as an incoming edge from `pred`
-    /// into the `i`-th parameter-phi via the type-checked erased path
-    /// ([`phi_add_incoming_from_value`](Self::phi_add_incoming_from_value)).
-    ///
-    /// Arity and per-argument type are all-or-nothing: both are validated before
-    /// any incoming is recorded, so a mis-sized or mistyped call leaves the
-    /// target parameters untouched. The differing-value-duplicate rejection for
-    /// `pred`, however, is *not* part of that up-front pass — it runs per-edge
-    /// inside [`phi_add_incoming_from_value`](Self::phi_add_incoming_from_value)
-    /// as each incoming is recorded, so it can fire after earlier incomings in
-    /// the same call have already been written.
-    ///
-    /// Shared by [`br_with_args`](Self::br_with_args) and
-    /// [`cond_br_with_args`](Self::cond_br_with_args); called
-    /// before the terminator is emitted so a rejected argument aborts the
-    /// branch cleanly.
+    /// Admit a borrowed argument list. The caller has already resolved
+    /// the target. Saved BlockCalls perform this admission when consumed.
     fn add_block_args(
         &self,
-        target: BlockId<R, B>,
+        target: BasicBlockLabel<'ctx, R, B>,
         pred: BlockId<R, B>,
         args: &[Value<'ctx, B>],
     ) -> IrResult<()> {
-        let module_ref = self.mutable_ref();
-        let target = target.into_basic_block_label(module_ref)?;
+        for arg in args {
+            arg.slot_in(self.module.id())?;
+        }
+        self.seed_admitted_edge(target, pred, args)
+    }
 
-        // The target block's parameters are its leading head-phis, in order —
-        // the shared scan the plain-branch guard also reads, so the arity
-        // enforced here and the arity a plain branch is rejected for are one
-        // fact.
-        let param_phis: Vec<ValueSlot> =
-            block_parameter_phis(module_ref, target.slot_trusting_same_module());
-
-        // Arity: exactly one argument per parameter. Caught here so a wrong
-        // count fails at the branch rather than at a distant `verify()`.
-        if param_phis.len() != args.len() {
+    /// Admit the current PHI list before writing any of its inputs. The
+    /// list can change between a saved call and its use. A conflict with
+    /// an existing incoming is still a per-occurrence refusal.
+    fn seed_admitted_edge(
+        &self,
+        target: BasicBlockLabel<'ctx, R, B>,
+        pred: BlockId<R, B>,
+        args: &[Value<'ctx, B>],
+    ) -> IrResult<()> {
+        let module = self.mutable_ref();
+        let pred = pred.slot_in(module)?;
+        let params = block_parameter_phis(module, target.slot_trusting_same_module());
+        if params.len() != args.len() {
             return Err(IrError::PhiArgArityMismatch {
-                expected: param_phis.len(),
+                expected: params.len(),
                 got: args.len(),
             });
         }
-
-        // Type-check every argument against its parameter-phi up front, before
-        // recording any incoming. Recording mutates the phis through interior
-        // mutability and cannot be rolled back, so validating arity and type
-        // first makes *those two* all-or-nothing: a mis-sized or mistyped
-        // argument leaves the target parameters untouched. (The
-        // differing-value-duplicate check is not pre-scanned — it runs per-edge
-        // in the record loop below, so it can fire after earlier incomings in
-        // this call are already written.)
-        let module_id = self.module.id();
-        for (phi_id, arg) in param_phis.iter().zip(args.iter()) {
-            // Boundary: the caller's argument handle, admitted with the type
-            // check so an argument from another module leaves every parameter
-            // untouched.
-            arg.slot_in(module_id)?;
-            let phi_ty = self.module.context().value_data(*phi_id).ty;
-            let arg_ty = arg.ty().slot_trusting_same_module();
-            if arg_ty != phi_ty {
+        for (phi, arg) in params.iter().zip(args) {
+            let expected = phi.ty;
+            if arg.ty().slot_trusting_same_module() != expected {
                 return Err(IrError::TypeIdentityMismatch {
-                    expected: Type::<B, ReadOnly>::new(phi_ty, self.module).rendered(),
-                    got: Type::<B, ReadOnly>::new(arg_ty, self.module).rendered(),
+                    expected: Type::new(expected, module).rendered(),
+                    got: arg.ty().rendered(),
                 });
             }
         }
 
-        // Record each argument as an incoming edge from `pred` into the
-        // matching parameter-phi (types already validated above; the erased
-        // path re-checks and registers the phi in each value's use-list).
-        // `pred` is the insert block's id, tagged with that block's own module:
-        // the checked label conversion inside the record refuses one from
-        // another module before the first incoming is written.
-        for (phi_id, arg) in param_phis.iter().zip(args.iter()) {
-            let phi_ty = self.module.context().value_data(*phi_id).ty;
-            let phi_val = Value::from_parts(*phi_id, module_ref, phi_ty);
-            self.phi_add_incoming_from_value(phi_val, *arg, pred)?;
+        for (phi, arg) in params.into_iter().zip(args) {
+            self.add_admitted_phi_input(
+                phi.payload,
+                phi.id,
+                arg.slot_trusting_same_module(),
+                pred,
+            )?;
         }
         Ok(())
-    }
-
-    /// Rebuild the erased [`Value`] handles a [`BlockCall`] lowered to
-    /// value-ids, sourcing each id's IR type from the arena. Shared by the
-    /// typed branch builders to feed the erased
-    /// [`add_block_args`](Self::add_block_args) phi-seeding path.
-    fn block_call_arg_values(&self, arg_ids: &[ValueSlot]) -> Vec<Value<'ctx, B>> {
-        let module_ref = self.mutable_ref();
-        arg_ids
-            .iter()
-            .map(|&id| {
-                let ty = self.module.context().value_data(id).ty;
-                Value::from_parts(id, module_ref, ty)
-            })
-            .collect()
     }
 
     /// Produce `br label %target` for a **typed** [`BlockCall`] edge, seeding
@@ -9271,14 +9306,10 @@ where
     where
         Params: BlockParams + FunctionParamList,
     {
-        let (target, lowered) = target.into_parts();
-        let arg_ids = lowered?;
-        let args = self.block_call_arg_values(&arg_ids);
-        // Capture the predecessor label before the terminator builder consumes
-        // `self` — the incoming edges name *this* block as their predecessor.
+        let edge = target.admit(self.mutable_ref())?;
         let pred = self.insert_block().id();
-        self.add_block_args(target, pred, &args)?;
-        self.br_seeded(target)
+        self.seed_admitted_edge(edge.target, pred, &edge.args)?;
+        self.br_seeded(edge.target)
     }
 
     /// Produce `br i1 <cond>, label %then, label %else` for two **typed**
@@ -9307,16 +9338,12 @@ where
         ThenP: BlockParams + FunctionParamList,
         ElseP: BlockParams + FunctionParamList,
     {
-        let (then_target, then_lowered) = then_call.into_parts();
-        let (else_target, else_lowered) = else_call.into_parts();
-        let then_ids = then_lowered?;
-        let else_ids = else_lowered?;
-        let then_args = self.block_call_arg_values(&then_ids);
-        let else_args = self.block_call_arg_values(&else_ids);
+        let then_edge = then_call.admit(self.mutable_ref())?;
+        let else_edge = else_call.admit(self.mutable_ref())?;
         let pred = self.insert_block().id();
-        self.add_block_args(then_target, pred, &then_args)?;
-        self.add_block_args(else_target, pred, &else_args)?;
-        self.cond_br_seeded(cond, then_target, else_target)
+        self.seed_admitted_edge(then_edge.target, pred, &then_edge.args)?;
+        self.seed_admitted_edge(else_edge.target, pred, &else_edge.args)?;
+        self.cond_br_seeded(cond, then_edge.target, else_edge.target)
     }
 
     /// Produce a TYPED `switch <cond>, label <default> [...]` whose
@@ -9396,7 +9423,7 @@ where
             .as_type()
             .slot_trusting_same_module();
         let payload = SwitchInstData::new(cond_id, default_target.slot_trusting_same_module());
-        let inst = self.append_instruction(void_ty, InstructionKindData::Switch(payload), name);
+        let inst = self.publish_instruction(void_ty, InstructionKindData::Switch(payload), name)?;
         let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
@@ -9552,9 +9579,9 @@ where
         // Capture the predecessor id before the terminator builder consumes
         // `self` — every incoming this call records names *this* block.
         let pred = self.insert_block().id();
-        self.add_block_args(default_target.id(), pred, default_args)?;
+        self.add_block_args(default_target, pred, default_args)?;
         for (_, target, args) in &cases {
-            self.add_block_args(target.id(), pred, args)?;
+            self.add_block_args(*target, pred, args)?;
         }
         let (bb, open) = self.switch_seeded::<W, _, _>(cond_id, default_target, name)?;
         let mut open = open;
@@ -9632,7 +9659,8 @@ where
             .as_type()
             .slot_trusting_same_module();
         let payload = IndirectBrInstData::new(addr_v.slot_trusting_same_module());
-        let inst = self.append_instruction(void_ty, InstructionKindData::IndirectBr(payload), name);
+        let inst =
+            self.publish_instruction(void_ty, InstructionKindData::IndirectBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -9760,8 +9788,8 @@ where
         // Capture the predecessor id before the terminator builder consumes
         // `self` — the incoming edges name *this* block as their predecessor.
         let pred = self.insert_block().id();
-        self.add_block_args(normal_dest.id(), pred, normal_args)?;
-        self.add_block_args(unwind_dest.id(), pred, unwind_args)?;
+        self.add_block_args(normal_dest, pred, normal_args)?;
+        self.add_block_args(unwind_dest, pred, unwind_args)?;
         self.invoke_seeded(
             callee,
             args,
@@ -9805,7 +9833,7 @@ where
             parts,
         );
         let ret_ty = f.return_type().slot_trusting_same_module();
-        let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -9932,8 +9960,8 @@ where
         // seeded.
         callee.slot_in(self.module.id())?;
         let pred = self.insert_block().id();
-        self.add_block_args(normal_dest.id(), pred, normal_args)?;
-        self.add_block_args(unwind_dest.id(), pred, unwind_args)?;
+        self.add_block_args(normal_dest, pred, normal_args)?;
+        self.add_block_args(unwind_dest, pred, unwind_args)?;
         self.invoke_dyn_seeded(
             callee,
             args,
@@ -9982,7 +10010,7 @@ where
             unwind_dest.slot_trusting_same_module(),
             parts,
         );
-        let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10054,7 +10082,7 @@ where
             unwind_dest.slot_trusting_same_module(),
             parts,
         );
-        let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10145,7 +10173,7 @@ where
             unwind_dest.slot_trusting_same_module(),
             parts,
         );
-        let inst = self.append_instruction(ret_ty, InstructionKindData::Invoke(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::Invoke(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10243,7 +10271,7 @@ where
             indirect_ids,
             parts,
         );
-        let inst = self.append_instruction(ret_ty, InstructionKindData::CallBr(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10324,7 +10352,7 @@ where
             indirect_ids,
             parts,
         );
-        let inst = self.append_instruction(ret_ty, InstructionKindData::CallBr(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10421,7 +10449,7 @@ where
             indirect_ids,
             parts,
         );
-        let inst = self.append_instruction(ret_ty, InstructionKindData::CallBr(payload), name);
+        let inst = self.publish_instruction(ret_ty, InstructionKindData::CallBr(payload), name)?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
         Ok((
@@ -10461,7 +10489,7 @@ where
         let result_slot = result_ty.slot_in(self.module.id())?;
         let payload = LandingPadInstData::new(cleanup);
         let inst =
-            self.append_instruction(result_slot, InstructionKindData::LandingPad(payload), name);
+            self.publish_instruction(result_slot, InstructionKindData::LandingPad(payload), name)?;
         Ok(LandingPadInst::<Open, B>::from_raw(
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
@@ -10491,7 +10519,7 @@ where
             .as_type()
             .slot_trusting_same_module();
         let payload = ResumeInstData::new(v.slot_trusting_same_module());
-        let inst = self.append_instruction(void_ty, InstructionKindData::Resume(payload), name);
+        let inst = self.publish_instruction(void_ty, InstructionKindData::Resume(payload), name)?;
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
@@ -10562,7 +10590,7 @@ where
             .as_type()
             .slot_trusting_same_module();
         let inst =
-            self.append_instruction(token_ty, InstructionKindData::CleanupPad(payload), name);
+            self.publish_instruction(token_ty, InstructionKindData::CleanupPad(payload), name)?;
         Ok(CleanupPadInst::<B>::from_raw(
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
@@ -10599,7 +10627,8 @@ where
             .token_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let inst = self.append_instruction(token_ty, InstructionKindData::CatchPad(payload), name);
+        let inst =
+            self.publish_instruction(token_ty, InstructionKindData::CatchPad(payload), name)?;
         Ok(CatchPadInst::<B>::from_raw(
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
@@ -10640,7 +10669,7 @@ where
             target.slot_trusting_same_module(),
         );
         let inst =
-            self.append_instruction(void_ty, InstructionKindData::CatchReturn(payload), name);
+            self.publish_instruction(void_ty, InstructionKindData::CatchReturn(payload), name)?;
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
@@ -10660,11 +10689,11 @@ where
     {
         let cleanup_pad = cleanup_pad.into_erased_value(self.mutable_ref())?;
         let unwind_dest = unwind_dest.into_basic_block_label(self.mutable_ref())?;
-        Ok(self.cleanup_ret_raw(
+        self.cleanup_ret_raw(
             cleanup_pad.slot_trusting_same_module(),
             Some(unwind_dest.slot_trusting_same_module()),
             name,
-        ))
+        )
     }
 
     /// Produce `cleanupret from <cleanuppad> unwind to caller`.
@@ -10679,7 +10708,7 @@ where
         Pad: IntoErasedValue<'ctx, B>,
     {
         let cleanup_pad = cleanup_pad.into_erased_value(self.mutable_ref())?;
-        Ok(self.cleanup_ret_raw(cleanup_pad.slot_trusting_same_module(), None, name))
+        self.cleanup_ret_raw(cleanup_pad.slot_trusting_same_module(), None, name)
     }
 
     fn cleanup_ret_raw<Name>(
@@ -10687,7 +10716,7 @@ where
         cleanup_pad_id: ValueSlot,
         unwind_id: Option<ValueSlot>,
         name: Name,
-    ) -> TerminatedBlockInst<'ctx, R, B>
+    ) -> IrResult<TerminatedBlockInst<'ctx, R, B>>
     where
         Name: AsRef<str>,
     {
@@ -10698,9 +10727,9 @@ where
             .slot_trusting_same_module();
         let payload = CleanupReturnInstData::new(cleanup_pad_id, unwind_id);
         let inst =
-            self.append_instruction(void_ty, InstructionKindData::CleanupReturn(payload), name);
+            self.publish_instruction(void_ty, InstructionKindData::CleanupReturn(payload), name)?;
         let bb = self.into_block_to_terminate();
-        (bb.retag_termination::<Terminated>(), inst)
+        Ok((bb.retag_termination::<Terminated>(), inst))
     }
 
     /// Produce `catchswitch within <parent> [...] unwind label <bb>`.
@@ -10722,7 +10751,7 @@ where
             Some(parent_pad.slot_trusting_same_module()),
             Some(unwind_dest.slot_trusting_same_module()),
             name,
-        ))
+        )?)
     }
 
     /// Produce `catchswitch within <parent> [...] unwind to caller`.
@@ -10737,7 +10766,7 @@ where
         Pad: IntoErasedValue<'ctx, B>,
     {
         let parent_pad = parent_pad.into_erased_value(self.mutable_ref())?;
-        Ok(self.catch_switch_raw(Some(parent_pad.slot_trusting_same_module()), None, name))
+        Ok(self.catch_switch_raw(Some(parent_pad.slot_trusting_same_module()), None, name)?)
     }
 
     /// Produce `catchswitch within none [...] unwind label <bb>`.
@@ -10752,17 +10781,16 @@ where
         Name: AsRef<str>,
     {
         let unwind_dest = unwind_dest.into_basic_block_label(self.mutable_ref())?;
-        Ok(self.catch_switch_raw(None, Some(unwind_dest.slot_trusting_same_module()), name))
+        Ok(self.catch_switch_raw(None, Some(unwind_dest.slot_trusting_same_module()), name)?)
     }
 
     /// Produce `catchswitch within none [...] unwind to caller`. Mirrors
     /// `IRBuilder::CreateCatchSwitch`. With no parent pad and no unwind block
-    /// there is no operand to admit, and nothing else can refuse it in
-    /// either positioned state.
+    /// only name admission and publication can fail.
     pub fn catch_switch_within_none_to_caller<Name>(
         self,
         name: Name,
-    ) -> TerminatedBlockCatchSwitch<'ctx, R, B>
+    ) -> Result<TerminatedBlockCatchSwitch<'ctx, R, B>, crate::NamedPublicationError>
     where
         Name: AsRef<str>,
     {
@@ -10774,7 +10802,7 @@ where
         parent_id: Option<ValueSlot>,
         unwind_id: Option<ValueSlot>,
         name: Name,
-    ) -> TerminatedBlockCatchSwitch<'ctx, R, B>
+    ) -> Result<TerminatedBlockCatchSwitch<'ctx, R, B>, crate::NamedPublicationError>
     where
         Name: AsRef<str>,
     {
@@ -10784,32 +10812,28 @@ where
             .as_type()
             .slot_trusting_same_module();
         let payload = CatchSwitchInstData::new(parent_id, unwind_id);
-        let inst =
-            self.append_instruction(token_ty, InstructionKindData::CatchSwitch(payload), name);
+        let inst = self.append_admitted_value(
+            token_ty,
+            InstructionKindData::CatchSwitch(payload),
+            name.as_ref(),
+        )?;
         let module_ref = self.mutable_ref();
         let bb = self.into_block_to_terminate();
-        (
+        Ok((
             bb.retag_termination::<Terminated>(),
             CatchSwitchInst::<Open, B>::from_raw(
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 token_ty,
             ),
-        )
+        ))
     }
 
-    /// Produce `unreachable`. Mirrors `IRBuilder::CreateUnreachable`. Nothing
-    /// can refuse it, in either positioned state.
-    pub fn unreachable(self) -> TerminatedBlockInst<'ctx, R, B> {
-        let payload = UnreachableInstData;
-        let void_ty = self
-            .module
-            .void_type::<B>()
-            .as_type()
-            .slot_trusting_same_module();
-        let inst = self.append_instruction(void_ty, InstructionKindData::Unreachable(payload), "");
+    /// Produce `unreachable` unless the owner refuses publication.
+    pub fn unreachable(self) -> Result<TerminatedBlockInst<'ctx, R, B>, crate::PublicationError> {
+        let inst = self.publish_void(InstructionKindData::Unreachable(UnreachableInstData))?;
         let bb = self.into_block_to_terminate();
-        (bb.retag_termination::<Terminated>(), inst)
+        Ok((bb.retag_termination::<Terminated>(), inst))
     }
 }
 
@@ -10822,33 +10846,33 @@ where
 {
     // ---- Internal helpers ----
 
-    /// Crate-internal: append a freshly-built instruction to the
-    /// insertion block. `name` populates the value-symbol-table when
-    /// non-empty.
-    ///
-    /// Infallible: a builder positioned before an anchor holds the module's
-    /// [`LayoutToken`] `&mut` for its whole life, and every edit that moves
-    /// an instruction out of its block (erase, detach, move, split, splice)
-    /// needs that token, so the anchor is still in the insertion block here.
-    /// Upstream's `IRBuilder` keeps a raw iterator, undefined once its
-    /// instruction leaves; here that state is unreachable.
-    fn append_instruction<N: AsRef<str>>(
+    /// Single-instruction publication for the ordinary fallible builders.
+    /// Void instructions have no binding in the local symbol table.
+    fn publish_instruction<N: AsRef<str>>(
         &self,
         ty: TypeSlot,
         kind: InstructionKindData,
         name: N,
-    ) -> Instruction<'ctx, Attached, B> {
+    ) -> IrResult<Instruction<'ctx, Attached, B>> {
         let name = name.as_ref();
-        let instruction = self.link_instruction(ty, kind, None);
-        if !name.is_empty()
-            && !Type::<B, ReadOnly>::new(ty, self.module).is_void()
-            && let Some(parent_fn_id) = self.insert_block().parent_id()
-        {
-            let parent_fn =
-                FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, self.mutable_ref());
-            parent_fn.set_local_value_name(instruction.slot_trusting_same_module(), Some(name));
-        }
-        instruction
+        let requested = if !name.is_empty() && Type::<B, ReadOnly>::new(ty, self.module).is_void() {
+            ""
+        } else {
+            name
+        };
+        self.append_checked_value(ty, kind, requested)
+    }
+
+    /// Void instructions bypass name admission. Only ordinary builders
+    /// can call this helper, so the protected geometry check is inapplicable.
+    fn publish_void(
+        &self,
+        kind: InstructionKindData,
+    ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
+        let edit = self.module.begin_publication(None)?;
+        let result = self.link_instruction(self.module.context().void(), kind, None);
+        edit.complete();
+        Ok(result)
     }
 }
 
@@ -10889,8 +10913,20 @@ where
         if S::CHECK_AVAILABILITY {
             self.require_ordinary_insertion()?;
         }
-        let insert = |name| {
-            let edit = self.module.begin_semantic_edit()?;
+        self.append_admitted_value(ty, kind, requested)
+            .map_err(Into::into)
+    }
+
+    fn append_admitted_value(
+        &self,
+        ty: TypeSlot,
+        kind: InstructionKindData,
+        requested: &str,
+    ) -> Result<Instruction<'ctx, Attached, B>, crate::NamedPublicationError> {
+        let insert = |name| -> Result<_, crate::NamedPublicationError> {
+            let edit = self
+                .module
+                .begin_publication(S::writer_revision(&self.publication))?;
             let instruction = self.link_instruction(ty, kind, name);
             Ok((instruction.slot_trusting_same_module(), (instruction, edit)))
         };
@@ -10924,12 +10960,14 @@ where
         // The operands' uses are registered as the instruction is created,
         // and its name is entered in the function's table below, once it is
         // in a block.
+        let at_phi_head = matches!(kind, InstructionKindData::Phi(_));
         let id = push_instruction(self.module, ty, Some(bb_id), kind, name);
         #[cfg(test)]
         if self.module.require_coherent().is_err() {
             emission_fault_tests::interrupt_publication(self.module.id());
         }
         match self.insert_before {
+            _ if at_phi_head => bb.insert_instruction_at_phi_head(id),
             Some(anchor) => {
                 // Mirrors `IRBuilder::SetInsertPoint(Instruction*)`: new
                 // instruction is inserted before the anchor.
@@ -10959,10 +10997,10 @@ where
         like: FloatValue<'ctx, K, B>,
         kind: InstructionKindData,
         name: N,
-    ) -> FloatValue<'ctx, K, B> {
+    ) -> IrResult<FloatValue<'ctx, K, B>> {
         // Internal: `like` is an operand its caller has already admitted.
-        let inst = self.append_instruction(like.ty().slot_trusting_same_module(), kind, name);
-        FloatValue::<K, B>::from_value_unchecked(inst.to_erased())
+        let inst = self.publish_instruction(like.ty().slot_trusting_same_module(), kind, name)?;
+        Ok(FloatValue::<K, B>::from_value_unchecked(inst.to_erased()))
     }
 
     /// Append `kind` at `ty` and wrap the result as width-`W`.
@@ -10978,11 +11016,11 @@ where
         ty: IntType<'ctx, W, B>,
         kind: InstructionKindData,
         name: N,
-    ) -> IntValue<'ctx, W, B> {
+    ) -> IrResult<IntValue<'ctx, W, B>> {
         // Internal: every caller mints `ty`, or admits a caller's type at its
         // own entry before any folder or append sees it.
-        let inst = self.append_instruction(ty.slot_trusting_same_module(), kind, name);
-        IntValue::<W, B>::from_value_unchecked(inst.to_erased())
+        let inst = self.publish_instruction(ty.slot_trusting_same_module(), kind, name)?;
+        Ok(IntValue::<W, B>::from_value_unchecked(inst.to_erased()))
     }
 
     /// Float analogue of `append_int_at`. Sound: appended at `ty`, `ty: FloatType<'ctx, K, B>`
@@ -10992,11 +11030,11 @@ where
         ty: FloatType<'ctx, K, B>,
         kind: InstructionKindData,
         name: N,
-    ) -> FloatValue<'ctx, K, B> {
+    ) -> IrResult<FloatValue<'ctx, K, B>> {
         // Internal: every caller mints `ty`, or admits a caller's type at its
         // own entry before any folder or append sees it.
-        let inst = self.append_instruction(ty.slot_trusting_same_module(), kind, name);
-        FloatValue::<K, B>::from_value_unchecked(inst.to_erased())
+        let inst = self.publish_instruction(ty.slot_trusting_same_module(), kind, name)?;
+        Ok(FloatValue::<K, B>::from_value_unchecked(inst.to_erased()))
     }
 
     /// Build and append a `load`, re-stamping the payload's pointee to `ty` and
@@ -11015,10 +11053,10 @@ where
         ty: IntType<'ctx, W, B>,
         payload: LoadInstData,
         name: N,
-    ) -> IntValue<'ctx, W, B> {
+    ) -> IrResult<IntValue<'ctx, W, B>> {
         // Internal: every caller mints `ty` or admits it at its own entry.
-        let inst = self.load_sized(payload, SizedType::from(ty), name);
-        IntValue::<W, B>::from_value_unchecked(inst.to_erased())
+        let inst = self.load_sized(payload, SizedType::from(ty), name)?;
+        Ok(IntValue::<W, B>::from_value_unchecked(inst.to_erased()))
     }
 
     /// Float analogue of `append_int_load`. Re-stamps `payload.pointee_ty` with `ty`
@@ -11030,10 +11068,10 @@ where
         ty: FloatType<'ctx, K, B>,
         payload: LoadInstData,
         name: N,
-    ) -> FloatValue<'ctx, K, B> {
+    ) -> IrResult<FloatValue<'ctx, K, B>> {
         // Internal: every caller mints `ty` or admits it at its own entry.
-        let inst = self.load_sized(payload, SizedType::from(ty), name);
-        FloatValue::<K, B>::from_value_unchecked(inst.to_erased())
+        let inst = self.load_sized(payload, SizedType::from(ty), name)?;
+        Ok(FloatValue::<K, B>::from_value_unchecked(inst.to_erased()))
     }
 
     /// Append `kind` at `ptr_ty` and wrap the result as a `PointerValue`.
@@ -11048,11 +11086,11 @@ where
         ptr_ty: PointerType<'ctx, A, B>,
         kind: InstructionKindData,
         name: N,
-    ) -> PointerValue<'ctx, A, B> {
+    ) -> IrResult<PointerValue<'ctx, A, B>> {
         // Internal: every caller mints `ptr_ty`, derives it from an admitted
         // operand, or admits a caller's type at its own entry.
-        let inst = self.append_instruction(ptr_ty.slot_trusting_same_module(), kind, name);
-        PointerValue::from_value_unchecked(inst.to_erased())
+        let inst = self.publish_instruction(ptr_ty.slot_trusting_same_module(), kind, name)?;
+        Ok(PointerValue::from_value_unchecked(inst.to_erased()))
     }
 
     /// Pointer load: build+append a `load` whose pointee is `ptr_ty`, routed through
@@ -11064,55 +11102,9 @@ where
         ptr_ty: PointerType<'ctx, A, B>,
         payload: LoadInstData,
         name: N,
-    ) -> PointerValue<'ctx, A, B> {
-        let inst = self.load_sized(payload, SizedType::from(ptr_ty), name);
-        PointerValue::from_value_unchecked(inst.to_erased())
-    }
-
-    /// Crate-internal: append a freshly-built phi to the insertion block.
-    /// Identical to [`Self::append_instruction`] (same operand use-list
-    /// registration and value-symbol-table population) except for
-    /// placement: the phi is inserted at the block's phi head via
-    /// [`BasicBlock::insert_instruction_at_phi_head`], regardless of the
-    /// builder's cursor, so phis stay grouped at the top of the block by
-    /// construction rather than only by a verifier check.
-    fn append_phi_instruction<N: AsRef<str>>(
-        &self,
-        ty: TypeSlot,
-        kind: InstructionKindData,
-        name: N,
-    ) -> Instruction<'ctx, Attached, B> {
-        let name = name.as_ref();
-        let bb = self.insert_block();
-        // The insert block came from an infallible positioning call, which
-        // cannot refuse a block of another module.
-        // boundary (F1): refused by Task 26
-        let bb_id = bb.to_erased().slot_trusting_same_module();
-        let value = build_instruction_value(ty, Some(bb_id), kind, None);
-        // Snapshot operand ids before the value is moved into the arena so
-        // we can register the new instruction in each operand's reverse
-        // use-list -- identical to `append_instruction`.
-        let operand_ids = match &value.kind {
-            ValueKindData::Instruction(i) => i.kind.operand_ids(),
-            // append_phi_instruction always builds an Instruction-kind value.
-            _ => unreachable!("append_phi_instruction built non-instruction value"),
-        };
-        let id = self.module.context().push_value(value);
-        for op in operand_ids {
-            self.module.context().add_use(op, ValueUse::Instruction(id));
-        }
-        // Unlike `append_instruction`, placement ignores the builder's
-        // insert cursor: phis always land at the block's phi head.
-        bb.insert_instruction_at_phi_head(id);
-        if !name.is_empty()
-            && !Type::<B, ReadOnly>::new(ty, self.module).is_void()
-            && let Some(parent_fn_id) = bb.parent_id()
-        {
-            let parent_fn =
-                FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, self.mutable_ref());
-            parent_fn.set_local_value_name(id, Some(name));
-        }
-        Instruction::from_parts(id, self.mutable_ref())
+    ) -> IrResult<PointerValue<'ctx, A, B>> {
+        let inst = self.load_sized(payload, SizedType::from(ptr_ty), name)?;
+        Ok(PointerValue::from_value_unchecked(inst.to_erased()))
     }
 
     fn int_type_for_bits(&self, bits: u32) -> IrResult<IntType<'ctx, IntDyn, B>> {
@@ -11300,19 +11292,13 @@ where
     S: Terminating,
     R: ReturnMarker,
 {
-    /// Build the `ret` payload and append. Crate-internal: the typed
-    /// `ret` methods funnel here after their per-marker
-    /// validation. Cannot fail by construction. In a `Terminating` impl
-    /// because it builds a terminator payload.
-    fn append_ret(&self, value: Option<Value<'ctx, B>>) -> Instruction<'ctx, Attached, B> {
-        // Internal: every caller lifted `value` against this module.
+    /// Return type validation precedes this checked terminator publication.
+    fn append_ret(
+        &self,
+        value: Option<Value<'ctx, B>>,
+    ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
         let payload = ReturnOpData::new(value.map(|v| v.slot_trusting_same_module()));
-        let void_ty = self
-            .module
-            .void_type::<B>()
-            .as_type()
-            .slot_trusting_same_module();
-        self.append_instruction(void_ty, InstructionKindData::Ret(payload), "")
+        self.publish_void(InstructionKindData::Ret(payload))
     }
 }
 
@@ -11441,7 +11427,7 @@ where
                 });
             }
         }
-        let inst = self.append_ret(Some(v));
+        let inst = self.append_ret(Some(v))?;
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
@@ -11471,13 +11457,11 @@ where
     /// Produce `ret void`. Mirrors `IRBuilder::CreateRetVoid`. The
     /// `()` builder does not expose `ret(value)` at all (no
     /// `IntoReturnValue<'ctx, ()>` impls exist), so `ret_void`
-    /// is the only return option. Nothing can refuse it, in either
-    /// positioned state: the builder holds the module's [`LayoutToken`]
-    /// `&mut`, so its insertion point cannot go stale.
-    pub fn ret_void(self) -> VoidReturnInst<'ctx, B> {
-        let inst = self.append_ret(None);
+    /// is the only return option. The return type is already known.
+    pub fn ret_void(self) -> Result<VoidReturnInst<'ctx, B>, crate::PublicationError> {
+        let inst = self.append_ret(None)?;
         let bb = self.into_block_to_terminate();
-        (bb.retag_termination::<Terminated>(), inst)
+        Ok((bb.retag_termination::<Terminated>(), inst))
     }
 }
 
@@ -11501,7 +11485,7 @@ where
                 got: TypeKindLabel::Void,
             });
         }
-        let inst = self.append_ret(None);
+        let inst = self.append_ret(None)?;
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
     }
@@ -11734,12 +11718,12 @@ where
                 operand_bundles,
             },
         );
-        Ok(self.parent.append_instruction(
+        self.parent.publish_instruction(
             // Internal: read from the callee or the override, both admitted above.
             self.return_ty.slot_trusting_same_module(),
             InstructionKindData::Call(payload),
             self.name,
-        ))
+        )
     }
 }
 
@@ -11930,11 +11914,11 @@ where
                 operand_bundles,
             },
         );
-        let inst = self.parent.append_instruction(
+        let inst = self.parent.publish_instruction(
             f.return_type().slot_trusting_same_module(),
             InstructionKindData::Call(payload),
             self.name,
-        );
+        )?;
         Ok(TypedCallInstId::from_raw(
             self.parent.module.id(),
             inst.to_erased().slot_trusting_same_module(),
@@ -12189,7 +12173,7 @@ where
         let parent = self.parent;
         let ty = W::ir_type(parent.mutable_ref());
         let payload = self.payload(ty.as_type().slot_trusting_same_module())?;
-        Ok(parent.append_int_load(ty, payload, name).id())
+        Ok(parent.append_int_load(ty, payload, name)?.id())
     }
 
     /// Emit with the result typed by the static float-kind marker `K`.
@@ -12200,7 +12184,7 @@ where
         let parent = self.parent;
         let ty = K::ir_type(parent.mutable_ref());
         let payload = self.payload(ty.as_type().slot_trusting_same_module())?;
-        Ok(parent.append_fp_load(ty, payload, name).id())
+        Ok(parent.append_fp_load(ty, payload, name)?.id())
     }
 
     /// Emit a `ptr`-typed load in the default address space. Other
@@ -12211,7 +12195,7 @@ where
         let parent = self.parent;
         let ty = parent.mutable_ref().ptr_type_in::<0>();
         let payload = self.payload(ty.as_type().slot_trusting_same_module())?;
-        Ok(parent.append_ptr_load(ty, payload, name).id())
+        Ok(parent.append_ptr_load(ty, payload, name)?.id())
     }
 
     /// Emit with the result type derived from the pointee schema `T`,
@@ -12371,7 +12355,7 @@ where
             self.ordering,
             self.sync_scope,
         )?;
-        Ok(parent.store_inner(payload))
+        parent.store_inner(payload)
     }
 }
 
@@ -12720,7 +12704,7 @@ where
             true_v.slot_trusting_same_module(),
             false_v.slot_trusting_same_module(),
         );
-        let inst = self.append_instruction(true_ty, InstructionKindData::Select(payload), name);
+        let inst = self.publish_instruction(true_ty, InstructionKindData::Select(payload), name)?;
         Ok(A::from_select_value(inst.to_erased(), &SelectNarrow::new()))
     }
 }

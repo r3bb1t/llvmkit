@@ -17,10 +17,17 @@ entry:
   ret i32 %late
 }
 ";
-    let module = parse_dynamic(source).unwrap().verify()?;
+    // A parser placeholder outside the verified body is still a live
+    // identity. A checked editor must not introduce it into the function.
+    let module = parse_dynamic(source).unwrap();
+    let unresolved = module
+        .forward_ref_value_placeholder(module.i32_type().as_type())?
+        .as_value()
+        .id();
+    let module = module.verify()?;
     let function = module.function_dyn("f").unwrap();
     let pass = iterative_patch(
-        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+        move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
                 let mut instructions = entry.instructions();
@@ -36,6 +43,14 @@ entry:
                 assert!(matches!(
                     editor.replace_operand_erased(observed, late.id()),
                     Err(IrError::OperandEdit(OperandEditError::NotDominating))
+                ));
+                assert!(matches!(
+                    editor.replace_operand_erased(observed, unresolved),
+                    Err(IrError::UnresolvedForwardReference)
+                ));
+                assert!(matches!(
+                    editor.erase(&sum.as_non_terminator().unwrap()),
+                    Err(IrError::InstructionStillUsed)
                 ));
                 assert!(!editor.is_dirty());
                 assert_eq!(old.users().count(), 2);

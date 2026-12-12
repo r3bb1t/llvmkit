@@ -207,6 +207,37 @@ fn a_direct_debug_operand_registers_one_record_use() {
     assert!(module.to_string().contains("#dbg_value(i32 %local,"));
 }
 
+/// LLVM LLParser::parseDebugRecord and PerFunctionState::setInstName.
+/// Register forward uses before resolving a value-producing terminator.
+#[test]
+fn a_terminator_result_resolves_a_preceding_debug_record() {
+    let source = DEBUG_MODULE.replace(
+        "define i32 @f() !dbg !3 {",
+        "declare ptr @gptr()\ndeclare i32 @personality(...)\ndefine i32 @f() personality ptr @personality !dbg !3 {",
+    ).replace("  ret i32 0, !dbg !4", r"  #dbg_value(ptr %result, !5, !6, !4)
+  #dbg_declare(ptr %result, !5, !6, !4)
+  %result = invoke ptr @gptr() to label %ok unwind label %eh
+ok:
+  ret i32 0, !dbg !4
+eh:
+  %exc = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %exc");
+    let module = llvmkit_asmparser::parse_dynamic(&source).unwrap();
+    let body = module.to_string();
+    assert!(body.contains("#dbg_value(ptr %result,"), "{body}");
+    assert!(body.contains("#dbg_declare(ptr %result,"), "{body}");
+    let f = module.view(module.function_dyn("f").unwrap());
+    let invoke = f
+        .basic_blocks()
+        .next()
+        .unwrap()
+        .instructions()
+        .next()
+        .unwrap();
+    assert_eq!(invoke.to_erased().num_uses(), 2);
+    module.verify().unwrap();
+}
+
 /// Regression (broad-review Critical): an align-less alloca with attached
 /// `!dbg` metadata parses. The metadata comma must not be mis-consumed as an
 /// array size (`LLParser::parseAlloc` branches on `MetadataVar` before the

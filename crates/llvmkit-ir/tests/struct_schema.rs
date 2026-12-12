@@ -393,7 +393,7 @@ fn a_refused_mint_through_the_builder_leaves_nothing() -> Result<(), IrError> {
     );
     assert!(m.named_struct("Fresh").is_none());
     assert_eq!(format!("{m}"), before);
-    b.ret_void();
+    b.ret_void()?;
     Ok(())
 }
 
@@ -447,7 +447,7 @@ fn a_refused_signature_mints_no_part_of_it() -> Result<(), IrError> {
     );
     assert!(m.named_struct("Fresh").is_none());
     assert_eq!(format!("{m}"), before);
-    b.ret_void();
+    b.ret_void()?;
     Ok(())
 }
 
@@ -578,7 +578,7 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
 
     b.typed_load(slot.as_pointer_value().with_pointee::<Point>(), "control")?;
     assert!(m.named_struct("Point").is_some());
-    b.ret_void();
+    b.ret_void()?;
     Ok(())
 }
 
@@ -953,7 +953,7 @@ fn struct_fields_unpacks_manual_schema_into_params() -> Result<(), IrError> {
     let (x, y) = m.view(f).params();
     let _: IntValue<'_, i32, _> = x;
     let _: IntValue<'_, i32, _> = y;
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(
         text.contains("define void @take_point_fields(i32 %0, i32 %1)"),

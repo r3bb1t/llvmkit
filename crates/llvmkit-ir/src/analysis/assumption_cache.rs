@@ -830,7 +830,7 @@ fn is_entry_block<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     anchor: Value<'ctx, B, C>,
     block: ValueSlot,
 ) -> bool {
-    let Some(Some(parent)) = with_block_data(anchor, block, |data| *data.parent.borrow()) else {
+    let Some(Some(parent)) = with_block_data(anchor, block, |data| data.parent_id()) else {
         return false;
     };
     let function = value_from_slot(anchor, parent);
@@ -847,7 +847,7 @@ fn enclosing_function_has_attribute<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     block: ValueSlot,
     attribute: AttrKind,
 ) -> bool {
-    let Some(Some(parent)) = with_block_data(anchor, block, |data| *data.parent.borrow()) else {
+    let Some(Some(parent)) = with_block_data(anchor, block, |data| data.parent_id()) else {
         return false;
     };
     let function = value_from_slot(anchor, parent);

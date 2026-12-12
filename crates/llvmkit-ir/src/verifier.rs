@@ -89,7 +89,8 @@ use crate::instr_types::{
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::marker::Dyn;
 use crate::metadata::{
-    MetadataAttachmentKind, MetadataId, MetadataKind, MetadataSlot, MetadataStore, StoredBrand,
+    DebugMetadataOperand, DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet,
+    MetadataFieldValue, MetadataId, MetadataKind, MetadataSlot, MetadataStore, StoredBrand,
 };
 use crate::module::{Invariant, ModuleBrand, ModuleCore, ModuleView};
 use crate::module_flags::{ModuleFlagBehavior, module_flag_tuple, resolve_metadata_ref};
@@ -166,9 +167,35 @@ enum RangeLikeMetadataKind {
 /// recursing forever.
 const METADATA_EQUALITY_DEPTH_LIMIT: u32 = 32;
 
-/// Module verifier. Stateless apart from the per-function CFG cache
-/// it builds during a [`Self::run`] traversal.
+/// Verifier::visitMDNode visits a shared global node only once. Keep the
+/// first word of that set inline. Larger or sparse graphs use the same
+/// fallback as local lists, whose key must include the consuming function.
+#[derive(Default)]
+struct MetadataVisits {
+    globals: u64,
+    other: HashSet<(MetadataSlot, Option<ValueSlot>)>,
+}
+
+impl MetadataVisits {
+    fn insert(&mut self, key: (MetadataSlot, Option<ValueSlot>)) -> bool {
+        let (slot, owner) = key;
+        if owner.is_none()
+            && let Ok(index) = u32::try_from(slot.index())
+            && let Some(bit) = 1u64.checked_shl(index)
+        {
+            let fresh = self.globals & bit == 0;
+            self.globals |= bit;
+            return fresh;
+        }
+        self.other.insert(key)
+    }
+}
+
+/// Module verifier. Each traversal has its own constant graph and
+/// per-function CFG caches. No evidence survives a verification run.
 pub(crate) struct Verifier<'ctx, B: ModuleBrand> {
+    visited_constants: RefCell<HashSet<ValueSlot>>,
+    visited_metadata: RefCell<MetadataVisits>,
     module: &'ctx ModuleCore,
     _brand: Invariant<B>,
 }
@@ -177,6 +204,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
     pub(crate) fn new(module: ModuleView<'ctx, B>) -> Self {
         Self {
             module: module.core_ref(),
+            visited_constants: RefCell::default(),
+            visited_metadata: RefCell::default(),
             _brand: core::marker::PhantomData,
         }
     }
@@ -189,17 +218,30 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
     /// a failure — each failed `Check` returns from its own visitor only, so it
     /// reports one failure per failing visitor — and verifies the functions
     /// first: `docs/divergences.md`, entry 142.
-    pub(crate) fn run(&self) -> IrResult<()> {
+    pub(crate) fn run(self) -> IrResult<()> {
+        self.module.require_coherent()?;
         for g in self.module.iter_globals() {
             self.visit_global_variable(g)?;
+            self.verify_attachment_values(&g.metadata_stored())?;
+        }
+        for alias in self.module.iter_aliases::<B>() {
+            self.verify_constant_tree(alias.aliasee().slot_trusting_same_module())?;
+            self.verify_attachment_values(&alias.metadata_stored())?;
         }
         for i in self.module.iter_ifuncs::<B>() {
             self.visit_global_ifunc(i)?;
+            self.verify_attachment_values(&i.metadata_stored())?;
+            self.verify_constant_tree(i.resolver().slot_trusting_same_module())?;
         }
         // Mirrors `Verifier::verify`'s `visitModuleFlags()`, which follows its
         // global-value walk. Upstream's function walk is not after it but
         // before the whole of `Verifier::verify` (`llvm::verifyModule`).
         self.visit_module_flags()?;
+        for named in self.module.named_metadata_list().iter() {
+            for id in named.operands() {
+                self.verify_metadata_values(id.slot_trusting_same_module(), None)?;
+            }
+        }
         for f in self.module.iter_functions() {
             self.visit_function(f)?;
         }
@@ -433,7 +475,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     ));
                 }
             }
-            self.verify_constant_tree(init)?;
+            self.verify_constant_tree(init.slot_trusting_same_module())?;
         }
         if let Some(range_id) = g
             .metadata_stored()
@@ -455,27 +497,184 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         Ok(())
     }
 
-    fn verify_constant_tree(&self, constant: Constant<'ctx, B, ReadOnly>) -> IrResult<()> {
-        let value_data = self
-            .module
-            .context()
-            .value_data(constant.slot_trusting_same_module());
-        let ValueKindData::Constant(data) = &value_data.kind else {
+    fn verify_attachment_values(
+        &self,
+        attachments: &MetadataAttachmentSet<StoredBrand>,
+    ) -> IrResult<()> {
+        for (_, id) in attachments {
+            self.verify_metadata_values(id.slot_trusting_same_module(), None)?;
+        }
+        Ok(())
+    }
+
+    // Verifier::visitValueAsMetadata checks the containing function.
+    // Debug locations do not imply dominance at the record itself.
+    fn verify_metadata_operand(&self, slot: ValueSlot, owner: Option<ValueSlot>) -> IrResult<()> {
+        let data = self.module.context().value_data(slot);
+        match &data.kind {
+            ValueKindData::Constant(c) => return self.verify_constant_data(slot, c),
+            ValueKindData::Argument { .. }
+            | ValueKindData::BasicBlock(_)
+            | ValueKindData::Instruction(_) => {
+                let actual = crate::Value::<B, ReadOnly>::from_parts(slot, self.module, data.ty)
+                    .local_parent_function_id();
+                if owner.is_some() && actual == owner {
+                    return Ok(());
+                }
+            }
+            ValueKindData::MetadataAsValue(_) => {
+                return Err(IrError::VerifierFailure {
+                    rule: VerifierRule::MetadataValueRoundTrip,
+                    subject: VerifierSubject::WholeModule,
+                    message: "Unexpected metadata round-trip through values".into(),
+                });
+            }
+            _ => return Ok(()),
+        }
+        Err(IrError::VerifierFailure {
+            rule: VerifierRule::ForeignFunctionOperand,
+            subject: VerifierSubject::WholeModule,
+            message: if owner.is_some() {
+                "function-local metadata used in wrong function"
+            } else {
+                "function-local metadata used outside a function"
+            }
+            .into(),
+        })
+    }
+
+    /// The value-bearing part of Verifier::visitMDNode, visitDIArgList
+    /// and visitMetadataAsValue. An arena reference is transparent. An
+    /// actual MDNode's operands must be global. Use a worklist for cycles
+    /// and deep chains, and key local lists by their consuming function.
+    fn verify_metadata_values(&self, root: MetadataSlot, owner: Option<ValueSlot>) -> IrResult<()> {
+        let mut seen = self.visited_metadata.borrow_mut();
+        if !seen.insert((root, owner)) {
+            return Ok(());
+        }
+        let store = self.module.metadata_store();
+        let mut pending = Vec::new();
+        let mut current = (root, owner);
+        loop {
+            let (slot, owner) = current;
+            let Some(node) = store.get(slot) else {
+                return Err(IrError::UnknownMetadataSlot {
+                    index: slot.index(),
+                    len: store.len(),
+                });
+            };
+            for id in node.value_operands() {
+                self.verify_metadata_operand(id.slot_trusting_same_module(), owner)?;
+            }
+            let mut push = |id: &MetadataId<StoredBrand>, scope| {
+                let key = (id.slot_trusting_same_module(), scope);
+                if seen.insert(key) {
+                    pending.push(key);
+                }
+            };
+            match node {
+                MetadataKind::Ref(id) => push(id, owner),
+                MetadataKind::Tuple { operands, .. } => {
+                    for id in operands {
+                        push(id, None);
+                    }
+                }
+                MetadataKind::Specialized(special) => {
+                    for field in special.fields() {
+                        match field.value() {
+                            MetadataFieldValue::Metadata(id) => push(id, None),
+                            MetadataFieldValue::MetadataList(ids) => {
+                                for id in ids {
+                                    push(id, None);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let Some(next) = pending.pop() else {
+                return Ok(());
+            };
+            current = next;
+        }
+    }
+
+    fn verify_debug_values(
+        &self,
+        record: &DebugRecord<StoredBrand>,
+        owner: ValueSlot,
+    ) -> IrResult<()> {
+        let visit = |id: MetadataId<StoredBrand>| {
+            self.verify_metadata_values(id.slot_trusting_same_module(), None)
+        };
+        match record {
+            DebugRecord::Variable(variable) => {
+                for operand in [Some(variable.location()), variable.address_location()]
+                    .into_iter()
+                    .flatten()
+                {
+                    match operand {
+                        DebugMetadataOperand::Metadata(id) => self
+                            .verify_metadata_values(id.slot_trusting_same_module(), Some(owner))?,
+                        DebugMetadataOperand::Value(value) => self.verify_metadata_operand(
+                            value.slot_trusting_same_module(),
+                            Some(owner),
+                        )?,
+                    }
+                }
+                visit(variable.variable())?;
+                visit(variable.expression())?;
+                visit(variable.debug_loc())?;
+                if let Some(id) = variable.assign_id() {
+                    visit(id)?;
+                }
+                if let Some(id) = variable.address_expression() {
+                    visit(id)?;
+                }
+            }
+            DebugRecord::Label { label, debug_loc } => {
+                visit(*label)?;
+                visit(*debug_loc)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_constant_tree(&self, root: ValueSlot) -> IrResult<()> {
+        let ValueKindData::Constant(data) = &self.module.context().value_data(root).kind else {
             return Ok(());
         };
+        self.verify_constant_data(root, data)
+    }
+
+    fn verify_constant_data(&self, root: ValueSlot, data: &ConstantData) -> IrResult<()> {
+        // Scalar literals cannot contain operands or parser sentinels.
+        if matches!(
+            data,
+            ConstantData::Int(_)
+                | ConstantData::Float(_)
+                | ConstantData::PointerNull
+                | ConstantData::AggregateZero
+                | ConstantData::Undef
+                | ConstantData::Poison
+        ) {
+            return Ok(());
+        }
+        data.walk(
+            self.module,
+            root,
+            &mut self.visited_constants.borrow_mut(),
+            |id, data| self.verify_constant_node(id, data),
+        )
+    }
+
+    fn verify_constant_node(&self, id: ValueSlot, data: &ConstantData) -> IrResult<()> {
+        let ty = Type::<B, ReadOnly>::new(self.value_type(id), self.module);
         match data {
             ConstantData::Expr(expr) => {
                 crate::constants::verify_constant_expr_data(self.module, expr)?;
-                for operand in expr.operands.iter() {
-                    let operand_data = self.module.context().value_data(*operand);
-                    if matches!(operand_data.kind, ValueKindData::Constant(_)) {
-                        self.verify_constant_tree(Constant::try_from(Value::from_parts(
-                            *operand,
-                            self.module,
-                            operand_data.ty,
-                        ))?)?;
-                    }
-                }
             }
             ConstantData::BlockAddress { function, block } => {
                 let block =
@@ -551,14 +750,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 }
             }
             ConstantData::TokenNone => {
-                if !constant.ty().is_token() {
+                if !ty.is_token() {
                     return Err(IrError::InvalidOperation {
                         message: "token none must have token type",
                     });
                 }
             }
             ConstantData::TargetExtNone => {
-                if !constant.ty().is_target_ext() {
+                if !ty.is_target_ext() {
                     return Err(IrError::InvalidOperation {
                         message: "target extension none must have target extension type",
                     });
@@ -594,7 +793,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     || !deactivation_symbol.ty().is_pointer()
                     || key.ty() != self.module.i32_type().as_type()
                     || discriminator.ty() != self.module.i64_type().as_type()
-                    || constant.ty() != pointer.ty()
+                    || ty != pointer.ty()
                     || !matches!(
                         &self
                             .module
@@ -611,26 +810,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     });
                 }
             }
-            // A splat's lanes are all its element, so its one subtree is the
-            // lanes' (`ConstantData::lane_slots`).
-            data @ (ConstantData::Aggregate(_) | ConstantData::Splat { .. }) => {
-                for id in data.lane_slots().into_iter().flatten() {
-                    let operand_data = self.module.context().value_data(*id);
-                    if matches!(operand_data.kind, ValueKindData::Constant(_)) {
-                        self.verify_constant_tree(Constant::try_from(Value::from_parts(
-                            *id,
-                            self.module,
-                            operand_data.ty,
-                        ))?)?;
-                    }
-                }
-            }
-            ConstantData::ForwardRefPlaceholder => {
-                return Err(IrError::InvalidOperation {
-                    message: "unresolved forward-reference placeholder",
-                });
-            }
-            ConstantData::GlobalValueRef { .. }
+            // The common walk visits children and rejects unresolved leaves.
+            ConstantData::Aggregate(_)
+            | ConstantData::Splat { .. }
+            | ConstantData::ForwardRefPlaceholder
+            | ConstantData::GlobalValueRef { .. }
             | ConstantData::PointerNull
             | ConstantData::AggregateZero
             | ConstantData::GepOffset { .. }
@@ -1138,8 +1322,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
     // ------------------------------------------------------------------
 
     fn visit_function(&self, f: FunctionValue<'ctx, Dyn, B, ReadOnly>) -> IrResult<()> {
+        self.verify_attachment_values(&f.metadata_stored())?;
         self.verify_intrinsic_address_not_taken(f)?;
         self.verify_intrinsic_function(f)?;
+        for constant in [f.prefix_data(), f.prologue_data(), f.personality_fn()]
+            .into_iter()
+            .flatten()
+        {
+            self.verify_constant_tree(constant.slot_trusting_same_module())?;
+        }
         // Build a CFG predecessor map for this function so phi-validation
         // and use-before-def checks can consult it without re-walking
         // every terminator. Mirrors `Verifier::predecessorMultiset`
@@ -1541,15 +1732,23 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // accumulates, so upstream reports both a bad `deopt` bundle and the
         // dominance failure `test/Verifier/operand-bundles.ll`'s `@f_deopt`
         // carries, while llvmkit reports whichever comes first.
-        self.check_self_reference_and_in_block_dom(
-            f,
-            bb,
-            inst,
-            index_in_block,
-            block_instructions,
-        )?;
-        self.check_dominates_uses(f, bb, inst, cx.dom_tree)?;
+        let operands = kind.operand_ids();
+        let is_phi = matches!(kind, InstructionKindData::Phi(_));
+        if !is_phi {
+            self.check_self_reference_and_in_block_dom(
+                f,
+                bb,
+                inst,
+                index_in_block,
+                &operands,
+                cx.dom_tree,
+            )?;
+        }
+        self.check_dominates_uses(f, bb, inst, cx, &operands, is_phi)?;
 
+        for record in inst.debug_records_stored().iter() {
+            self.verify_debug_values(record, f.slot_trusting_same_module())?;
+        }
         self.check_instruction_metadata(f, bb, inst, kind)
     }
 
@@ -1560,7 +1759,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         inst: &InstructionView<'ctx, B, ReadOnly>,
         kind: &InstructionKindData,
     ) -> IrResult<()> {
-        let Some(range_id) = inst.metadata_stored().get(&MetadataAttachmentKind::Range) else {
+        let attachments = inst.metadata_stored();
+        self.verify_attachment_values(&attachments)?;
+        let Some(range_id) = attachments.get(&MetadataAttachmentKind::Range) else {
             return Ok(());
         };
         if !matches!(
@@ -4719,8 +4920,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         //      Check(!Const->getType()->isX86_AMXTy(),
         //            "const x86_amx is not allowed in argument!"); }`
         //
-        // The `visitMetadataAsValue` half is unported; entry 132 of
-        // `docs/divergences.md` names it.
+        // The ordinary operand walk checks metadata value membership
+        // and forward references. Full debug schema checks remain separate.
         for arg in args {
             let arg_data = self.module.context().value_data(arg.get());
             if matches!(arg_data.kind, ValueKindData::Constant(_)) {
@@ -4946,7 +5147,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         //      if (isa_and_nonnull<FuncletPadInst>(&*It)) InEHFunclet = true;`
         let mut in_eh_funclet = false;
         let anchor = f.as_erased();
-        let owner = f.module().id();
+        let owner = anchor.module;
         for color_first_bb in colors.get(&bb.id()).map_or(&[][..], Vec::as_slice) {
             // Each colour is a block of `f`, minted in `f`'s module by
             // `color_eh_funclets`; the checked door admits it.
@@ -6790,16 +6991,70 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         f: FunctionValue<'ctx, Dyn, B, ReadOnly>,
         bb: &BasicBlock<'ctx, Dyn, Unterminated, B, BlockParamsDyn, ReadOnly>,
         inst: &InstructionView<'ctx, B, ReadOnly>,
-        dom_tree: &DominatorTree,
+        cx: &FunctionContext<'_, B>,
+        operands: &[ValueSlot],
+        is_phi: bool,
     ) -> IrResult<()> {
-        let operands = inst.operand_ids();
-        for (index, op_id) in operands.into_iter().enumerate() {
+        let owner = f.slot_trusting_same_module();
+        let current = bb.to_erased().slot_trusting_same_module();
+        for (index, &op_id) in operands.iter().enumerate() {
+            let index = u32::try_from(index).map_err(|_| IrError::OperandIndexOverflow)?;
             let op_data = self.module.context().value_data(op_id);
+            // Verifier::visitInstruction checks local membership before
+            // verifyDominatesUse. Dominance alone accepts foreign arguments.
+            match &op_data.kind {
+                ValueKindData::Argument { parent_fn, .. } if *parent_fn != owner => {
+                    return Err(self.fail(
+                        f,
+                        bb,
+                        VerifierRule::ForeignFunctionOperand,
+                        "Referring to an argument in another function!".into(),
+                    ));
+                }
+                ValueKindData::BasicBlock(block)
+                    if block.parent_id() != Some(owner) || !cx.block_index.contains_key(&op_id) =>
+                {
+                    return Err(self.fail(
+                        f,
+                        bb,
+                        VerifierRule::ForeignFunctionOperand,
+                        "Referring to a basic block in another function!".into(),
+                    ));
+                }
+                ValueKindData::Instruction(definition) => {
+                    // Same-block non-PHI uses were admitted in diagnostic
+                    // order above. PHIs always need the predecessor-edge test.
+                    let parent = definition.parent.get();
+                    if !is_phi && parent == Some(current) {
+                        continue;
+                    }
+                    if cx
+                        .dom_tree
+                        .instruction_position(op_id)
+                        .is_none_or(|(block, _)| Some(block) != parent)
+                    {
+                        return Err(self.fail(
+                            f,
+                            bb,
+                            VerifierRule::ForeignFunctionOperand,
+                            "Referring to an instruction in another function!".into(),
+                        ));
+                    }
+                }
+                ValueKindData::Constant(data) => {
+                    self.verify_constant_data(op_id, data)?;
+                    continue;
+                }
+                ValueKindData::MetadataAsValue(slot) => {
+                    self.verify_metadata_values(*slot, Some(owner))?;
+                    continue;
+                }
+                // DominatorTree::dominates_use accepts every non-instruction.
+                _ => continue,
+            }
             let operand = crate::Value::from_parts(op_id, self.module, op_data.ty);
-            let index = u32::try_from(index)
-                .unwrap_or_else(|_| unreachable!("instruction operand index exceeds u32::MAX"));
             let use_edge = crate::Use::new(inst.as_erased(), operand, index);
-            if !dom_tree.dominates_use(operand, use_edge) {
+            if !cx.dom_tree.dominates_use(operand, use_edge) {
                 return Err(self.fail(
                     f,
                     bb,
@@ -6828,17 +7083,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         bb: &BasicBlock<'ctx, Dyn, Unterminated, B, BlockParamsDyn, ReadOnly>,
         inst: &InstructionView<'ctx, B, ReadOnly>,
         index_in_block: usize,
-        block_instructions: &[InstructionView<'ctx, B, ReadOnly>],
+        operands: &[ValueSlot],
+        tree: &DominatorTree,
     ) -> IrResult<()> {
-        let is_phi = matches!(inst.kind(), Some(crate::InstructionKind::Phi(_)));
-        if is_phi {
-            return Ok(());
-        }
-        let kind = match &inst.as_erased().data().kind {
-            ValueKindData::Instruction(i) => &i.kind,
-            _ => unreachable!("instruction handle invariant: value kind is Instruction"),
-        };
-        for op_id in kind.operand_ids() {
+        let current = bb.to_erased().slot_trusting_same_module();
+        for &op_id in operands {
             // Self-reference (`Verifier/SelfReferential.ll`).
             if op_id == inst.slot_trusting_same_module() {
                 return Err(self.fail(
@@ -6853,14 +7102,23 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             // must be strictly less than `index_in_block`.
             if let ValueKindData::Instruction(op_inst) =
                 &self.module.context().value_data(op_id).kind
-                && op_inst.parent.get() == Some(bb.to_erased().slot_trusting_same_module())
+                && op_inst.parent.get() == Some(current)
             {
-                // Find op_id's index in block.
-                if let Some(op_idx) = block_instructions
-                    .iter()
-                    .position(|i| i.slot_trusting_same_module() == op_id)
-                    && op_idx >= index_in_block
-                {
+                // The freshly built tree attests actual membership and
+                // order, including in an unreachable block. A parent slot
+                // alone is insufficient for either fact.
+                let Some((_, op_idx)) = tree
+                    .instruction_position(op_id)
+                    .filter(|(block, _)| *block == current)
+                else {
+                    return Err(self.fail(
+                        f,
+                        bb,
+                        VerifierRule::ForeignFunctionOperand,
+                        "Referring to an instruction in another function!".into(),
+                    ));
+                };
+                if op_idx >= index_in_block {
                     return Err(self.fail(
                         f,
                         bb,

@@ -238,11 +238,11 @@ pub use dominators::{DominatorTree, DominatorTreeAnalysis, DominatorTreeBlock};
 pub use error::{
     AggregateInstruction, ArithmeticFamily, Blame, BlockError, BlockSplit, BrandError,
     BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
-    EditedTerminator, GepConstantError, InstructionCloneError, InvalidValueNameReason, IrError,
-    IrResult, OperandCheck, OperandEditError, PhiCoherenceViolation, PhiEditError,
-    PhiInsertionError, PtrAuthRequirement, RenderedType, SwitchSuccessorEdit,
-    TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
-    VerifierSubject,
+    EditedTerminator, FieldEmissionError, GepConstantError, InstructionCloneError,
+    InvalidValueNameReason, IrError, IrResult, NamedPublicationError, OperandCheck,
+    OperandEditError, PhiCoherenceViolation, PhiEditError, PhiInsertionError, PtrAuthRequirement,
+    PublicationError, RenderedType, SwitchSuccessorEdit, TargetExtParameterRule, TypeKindLabel,
+    TypePosition, ValueCategoryLabel, VerifierRule, VerifierSubject,
 };
 pub use fmf::FastMathFlags;
 pub use function::{FunctionBasicBlocks, FunctionBuilder, FunctionValue, IntoCallee};
@@ -267,8 +267,9 @@ pub use instr_types::{
     TruncFlags, UdivFlags, UiToFpFlags, UnaryOpcode, ZextFlags,
 };
 pub use instruction::{
-    CastKind, Classified, ComputationInstruction, Instruction, InstructionKind, InstructionView,
-    NonTerminator, PhiKind, PlacedInstruction, ReplaceableTerminator, TerminatorKind,
+    CastKind, Classified, ComputationInstruction, ComputationTarget, Instruction, InstructionKind,
+    InstructionView, NonTerminator, PhiKind, PlacedInstruction, ReplaceableTerminator,
+    TerminatorKind,
 };
 pub use instructions::{
     AddInst, AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst,

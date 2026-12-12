@@ -88,7 +88,7 @@ fn typed_call_void_result_is_unit() -> Result<(), IrError> {
     // Runtime-cover the void arm: `result()` really produces `()`,
     // executed (not just type-checked away) via the `let ()` binding.
     let () = b.view(call).result();
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("call void @sink()"), "got:\n{text}");
     Ok(())
@@ -544,7 +544,7 @@ fn typed_call_with_config_void_result_is_unit() -> Result<(), IrError> {
         CallSiteConfig::new("").calling_conv(llvmkit_ir::CallingConv::FAST),
     )?;
     let () = b.view(call).result();
-    b.ret_void();
+    b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("call fastcc void @g()"), "got:\n{text}");
     Ok(())

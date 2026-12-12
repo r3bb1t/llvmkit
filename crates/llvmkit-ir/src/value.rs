@@ -163,6 +163,15 @@ pub(super) struct ValueData {
 }
 
 impl ValueData {
+    #[inline]
+    pub(super) fn is_retired(&self) -> bool {
+        match &self.kind {
+            ValueKindData::Instruction(inst) => inst.is_erased(),
+            ValueKindData::BasicBlock(block) => block.is_erased(),
+            _ => false,
+        }
+    }
+
     /// The use list as upstream's `Value::uses()` reads it: the edges that
     /// correspond to a `Use`, in use-list order, named by their *user*.
     ///
@@ -763,10 +772,33 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         }
     }
 
+    /// Checked edits must not turn a detached definition or a parser
+    /// sentinel into a usable operand. Dominance is checked at the use site.
+    pub(super) fn require_operand_owner(self, owner: ValueSlot) -> IrResult<()> {
+        match &self.data().kind {
+            ValueKindData::Constant(data) => data.walk(
+                self.module.module(),
+                self.id,
+                &mut std::collections::HashSet::new(),
+                |_, _| Ok(()),
+            ),
+            ValueKindData::Instruction(_)
+            | ValueKindData::Argument { .. }
+            | ValueKindData::BasicBlock(_) => match self.local_parent_function_id() {
+                Some(parent) if parent == owner => Ok(()),
+                None if matches!(self.data().kind, ValueKindData::Instruction(_)) => {
+                    Err(IrError::InstructionHasNoParent)
+                }
+                _ => Err(crate::BlockError::BlockNotInFunction.into()),
+            },
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn local_parent_function_id(self) -> Option<ValueSlot> {
         match &self.data().kind {
             ValueKindData::Argument { parent_fn, .. } => Some(*parent_fn),
-            ValueKindData::BasicBlock(data) => *data.parent.borrow(),
+            ValueKindData::BasicBlock(data) => data.parent_id(),
             ValueKindData::Instruction(data) => {
                 // In no block, so in no function either — as upstream's
                 // `Instruction::getFunction` answers through a null
@@ -776,7 +808,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
                 match &parent_block.kind {
                     ValueKindData::BasicBlock(block) => {
                         if block.instructions.borrow().contains(self.id) {
-                            *block.parent.borrow()
+                            block.parent_id()
                         } else {
                             None
                         }
@@ -1140,7 +1172,7 @@ pub(crate) trait ValueSlotAccess<'ctx, B: ModuleBrand>: IsValue<'ctx, B> {
         if value.module.id() != owner {
             return Err(IrError::ForeignValueId);
         }
-        Ok(value.id)
+        value.module.require_live(value.id)
     }
 
     /// The unchecked door: this handle's slot, trusting that the caller uses

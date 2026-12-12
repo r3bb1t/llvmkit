@@ -169,13 +169,16 @@ fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
         .split_inclusive('\n')
         .filter(|line| !line.trim_start().starts_with("%a ="))
         .collect();
-    let module = parse_dynamic(baseline.replace("ret i32 %a", "ret i32 %i"))
-        .unwrap()
-        .verify()?;
+    let module = parse_dynamic(baseline.replace("ret i32 %a", "ret i32 %i")).unwrap();
+    let unresolved = module
+        .forward_ref_value_placeholder(module.i32_type().as_type())?
+        .as_value()
+        .id();
+    let module = module.verify()?;
     let original = module.to_string();
     let function = module.function_dyn("test").unwrap();
     let pass = iterative_patch(
-        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+        move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let function = editor.module().view(editor.function().id());
                 let mut blocks = editor.function().basic_blocks();
@@ -184,6 +187,22 @@ fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
                 let mut arguments = function.params();
                 let first = arguments.next().unwrap().as_erased();
                 let second = arguments.next().unwrap().as_erased();
+                // llvmkit-specific admission of a live parser sentinel. Both
+                // parallel edges agree, yet neither has a valid definition.
+                let pending = PhiInsertion::new(
+                    target,
+                    first.ty(),
+                    "pending",
+                    vec![
+                        PhiIncoming::new(PhiIncomingValue::ExistingValue(unresolved), predecessor);
+                        2
+                    ],
+                );
+                assert!(matches!(
+                    editor.insert_phi_batch_erased(&[pending]),
+                    Err(IrError::UnresolvedForwardReference)
+                ));
+                assert!(!editor.is_dirty());
                 let insertion = PhiInsertion::new(
                     target,
                     first.ty(),

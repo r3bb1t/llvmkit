@@ -764,6 +764,7 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
         self.recover_interrupted_edit();
         let module = self.function.module();
         let was_verified = module.verified_for_pass();
+        let before = module.analysis_revision();
         module.mark_edited();
         self.edit_status = EditStatus::Interrupted;
         let mut editor = Access::into_mutator::<B, ()>(self.token, self.function, ());
@@ -774,6 +775,10 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
                 return Err(error);
             }
         };
+        if let Err(error) = module.core_ref().require_coherent() {
+            self.recover_interrupted_edit();
+            return Err(error);
+        }
         let (mut preservation, changes) =
             Access::finish_editor::<B>(CrateOnly(()), editor).into_parts();
         self.preserved.intersect(preservation.clone());
@@ -788,9 +793,12 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
                 return Err(error);
             }
             self.fam
-                .flush_cfg_updates(self.function, &changes, &mut preservation);
+                .flush_cfg_updates(self.function, before, &changes, &mut preservation);
         }
-        if let Err(error) = self.fam.invalidate(self.function, &preservation) {
+        if let Err(error) = self
+            .fam
+            .invalidate_after_edit(self.function, before, &preservation)
+        {
             self.recover_interrupted_edit();
             return Err(error);
         }

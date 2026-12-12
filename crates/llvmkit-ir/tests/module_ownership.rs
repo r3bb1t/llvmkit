@@ -518,8 +518,8 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
         Err(IrError::ForeignMetadataId)
     ));
     assert!(matches!(
-        inst.push_debug_record(
-            b,
+        b_key.push_instruction_debug_record(
+            inst.to_erased().id(),
             DebugRecord::Variable(DebugVariableRecord::new(
                 DebugVariableRecordKind::Value,
                 DebugMetadataOperand::Metadata(a_node),
@@ -541,8 +541,8 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
         a_builder.int_add::<i8, _, _, _>(a_i8.const_int(1_u8), a_i8.const_int(2_u8), "sum")?;
     a_builder.ret_void()?;
     assert!(matches!(
-        inst.push_debug_record(
-            b,
+        b_key.push_instruction_debug_record(
+            inst.to_erased().id(),
             DebugRecord::Variable(DebugVariableRecord::new(
                 DebugVariableRecordKind::Value,
                 DebugMetadataOperand::Value(a.view(a_sum).as_erased().id()),

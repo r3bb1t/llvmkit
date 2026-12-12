@@ -97,7 +97,7 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
     let (value,) = m.view(f).params();
     let _ = point.try_build(&b, value, value, "p")?;
     assert_eq!(writes.get(), 2, "the folder sees each field");
-    b.ret_void();
+    b.ret_void()?;
 
     let g = m.add_typed_function::<(), (i32,), _>("build_wrong", Linkage::External)?;
     let entry = m.view(g).append_basic_block(m, "entry");
@@ -119,7 +119,7 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
     assert_eq!(expected.spelling(), "%Point");
     assert_eq!(got.spelling(), "i64");
     assert_eq!(wrong_writes.get(), 1);
-    wrong.ret_void();
+    wrong.ret_void()?;
     Ok(())
 }
 
@@ -156,7 +156,7 @@ fn a_wrong_fold_of_a_float_field_is_refused_with_both_types() -> Result<(), IrEr
     assert_eq!(expected.spelling(), "double");
     assert_eq!(got.spelling(), "i64");
     assert_eq!(reads.get(), 1);
-    wrong.ret_void();
+    wrong.ret_void()?;
     Ok(())
 }
 
@@ -190,7 +190,7 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
     let _ = point.try_x(&b)?;
     let _ = point.try_y(&b)?;
     assert_eq!(reads.get(), 2, "the folder sees each read");
-    b.ret_void();
+    b.ret_void()?;
 
     let g = m.add_typed_function::<(), (Point,), _>("read_wrong", Linkage::External)?;
     let entry = m.view(g).append_basic_block(m, "entry");
@@ -211,6 +211,6 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
         Err(IrError::OperandWidthMismatch { lhs: 32, rhs: 64 })
     );
     assert_eq!(wrong_reads.get(), 1);
-    wrong.ret_void();
+    wrong.ret_void()?;
     Ok(())
 }

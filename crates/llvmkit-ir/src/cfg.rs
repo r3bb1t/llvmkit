@@ -130,7 +130,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
     }
 
     pub(crate) fn contains_block(&self, block: BlockId<Dyn, B>) -> IrResult<bool> {
-        let slot = block.slot_in(self.function.module().id())?;
+        let slot = block.slot_in(self.function.as_erased().module)?;
         Ok(self.successors.contains_key(&slot))
     }
 
@@ -237,9 +237,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
         self.edges().filter(move |edge| {
             // Both IDs were minted by the snapshot. Its edges originate at
             // terminators, so LLVM's edge-existence asserts need no input check.
-            let (Ok(source), Ok(destination)) =
-                (edge.start().slot_in(module), edge.end().slot_in(module))
-            else {
+            let (Some(source), Some(destination)) = (
+                edge.start().snapshot_slot_in(module),
+                edge.end().snapshot_slot_in(module),
+            ) else {
                 return false;
             };
             if self.successor_slots(source).len() == 1 {

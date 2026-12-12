@@ -66,3 +66,49 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
     assert_eq!(module.id(), id);
     Ok(())
 }
+
+/// llvmkit-specific. Unlike LLVM IRBuilderBase::Insert, a protected
+/// builder can see an unwind caught *inside* its position callback.
+#[test]
+fn caught_unwind_cannot_resume_position() -> IrResult<()> {
+    let mut module = Module::dynamic("caught-in-position");
+    let id = module.id();
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let view = ir.view(function);
+    let (param,) = view.params();
+    let entry = view.append_basic_block(ir, "entry");
+    let mut builder = IrBuilder::at_end(&mut layout, entry)?;
+    let result = builder.with_position(|position| {
+        let input = position.available_value(param.id())?;
+        let first = position.int_add(input, 1i32, "first")?;
+        INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
+        let interrupted = catch_unwind(AssertUnwindSafe(|| {
+            position.int_add(first, 1i32, "partial")
+        }));
+        assert!(interrupted.is_err());
+        assert!(INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none()));
+        assert!(matches!(
+            position.int_add(input, 1i32, "retry"),
+            Err(IrError::MutationInterrupted)
+        ));
+        // A folded result would not visit the instruction insertion path.
+        assert!(matches!(
+            position.int_add(1i32, 2i32, "folded-retry"),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            position.available_value(first.id()),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(position.try_view(first.id()).is_none());
+        Ok(())
+    });
+    assert!(matches!(result, Err(IrError::MutationInterrupted)));
+    assert!(matches!(
+        module.verify_borrowed(),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}

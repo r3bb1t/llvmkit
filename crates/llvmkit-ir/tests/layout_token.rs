@@ -49,7 +49,8 @@ fn returning<'ctx>(key: &mut LayoutToken<'ctx, DynBrand>, name: &str) -> Returni
     let (block, ret) = IrBuilder::new_for::<()>(key)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's")
-        .ret_void();
+        .ret_void()
+        .expect("publish return");
     Returning { block, ret }
 }
 

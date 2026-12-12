@@ -5,7 +5,7 @@
 //!
 //! Storage is index-based: every interned type lives in the owning
 //! module's interning context, identified by a crate-internal `TypeSlot`
-//! (a `NonZeroU32` newtype). Children are also `TypeSlot`s, so the
+//! (a `NonZeroUsize` newtype). Children are also `TypeSlot`s, so the
 //! storage payload `TypeData` is lifetime-free, has trivial `Hash`/`Eq`
 //! derivability at the storage layer, and never participates in
 //! pointer comparisons.
@@ -27,7 +27,7 @@
 use core::cell::{Cell, RefCell};
 use core::fmt;
 use core::hash::{Hash, Hasher};
-use core::num::NonZeroU32;
+use core::num::{NonZeroU32, NonZeroUsize};
 use std::collections::HashSet;
 
 use crate::TypeKindLabel;
@@ -56,24 +56,24 @@ pub const MAX_INT_BITS: u32 = 1 << 23;
 /// never leaves the crate — callers compare and store [`Type`] handles, whose
 /// equality includes the module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TypeSlot(NonZeroU32);
+pub(crate) struct TypeSlot(NonZeroUsize);
 
 impl TypeSlot {
     /// Build from a 0-based arena index. Stored as `index + 1` so the
     /// underlying value is always non-zero.
     #[inline]
     pub(crate) fn from_index(index: usize) -> Self {
-        let raw = u32::try_from(index + 1).expect("type arena overflow (>u32::MAX entries)");
-        Self(NonZeroU32::new(raw).expect("idx + 1 > 0"))
+        // A live non-ZST arena entry cannot have index usize::MAX.
+        match NonZeroUsize::new(index.wrapping_add(1)) {
+            Some(raw) => Self(raw),
+            None => unreachable!("index exceeds addressable arena"),
+        }
     }
 
     /// Recover the 0-based arena index.
     #[inline]
     pub(crate) fn arena_index(self) -> usize {
-        // Subtraction is sound: every TypeSlot was produced by `from_index`,
-        // which guarantees the underlying value is in `1..=u32::MAX`.
-        let nz = u32::from(self.0);
-        usize::try_from(nz - 1).expect("u32 fits in usize on supported targets")
+        self.0.get() - 1
     }
 }
 
@@ -82,25 +82,24 @@ impl TypeSlot {
 /// (`TypedPointerType.h`: "not legal to use this type ... in LLVM IR"), so no
 /// [`TypeSlot`] may name one. Crate-internal like [`TypeSlot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TypedPointerSlot(NonZeroU32);
+pub(crate) struct TypedPointerSlot(NonZeroUsize);
 
 impl TypedPointerSlot {
     /// Build from a 0-based table index. Stored as `index + 1` so the
     /// underlying value is always non-zero.
     #[inline]
     pub(crate) fn from_index(index: usize) -> Self {
-        let raw =
-            u32::try_from(index + 1).expect("typed-pointer table overflow (>u32::MAX entries)");
-        Self(NonZeroU32::new(raw).expect("idx + 1 > 0"))
+        // A live non-ZST arena entry cannot have index usize::MAX.
+        match NonZeroUsize::new(index.wrapping_add(1)) {
+            Some(raw) => Self(raw),
+            None => unreachable!("index exceeds addressable arena"),
+        }
     }
 
     /// Recover the 0-based table index.
     #[inline]
     pub(crate) fn table_index(self) -> usize {
-        // Subtraction is sound: every TypedPointerSlot was produced by
-        // `from_index`, which guarantees the value is in `1..=u32::MAX`.
-        let nz = u32::from(self.0);
-        usize::try_from(nz - 1).expect("u32 fits in usize on supported targets")
+        self.0.get() - 1
     }
 }
 

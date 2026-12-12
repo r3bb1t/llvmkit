@@ -1,0 +1,492 @@
+//! Admission and verification at the M5 ownership boundary.
+
+use llvmkit_ir::{
+    BuilderError, IntValue, IrBuilder, IrError, IrResult, Linkage, MetadataKind, Module, NoFolder,
+};
+
+/// LLVM unittests/IR/VerifierTest.cpp, VerifierTest.CrossFunctionRef.
+#[test]
+fn cross_function_instruction() -> IrResult<()> {
+    let mut module = Module::dynamic("M");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let signature = ir.function_type(
+        ir.void_type(),
+        std::iter::empty::<llvmkit_ir::Type<'_, _>>(),
+    )?;
+    let first = ir.add_function_dyn("foo1", signature, Linkage::External)?;
+    let second = ir.add_function_dyn("foo2", signature, Linkage::External)?;
+    let entry = ir.view(first).append_basic_block(ir, "entry");
+    let other = ir.view(second).append_basic_block(ir, "entry");
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let address = builder.alloca_in::<0, _, _>(ir.i32_type(), "alloca")?;
+    builder.ret_void()?;
+    let builder = IrBuilder::at_end(&mut layout, other)?;
+    builder.store(ir.i32_type().const_zero(), address)?;
+    builder.ret_void()?;
+    let error = module.verify_borrowed().unwrap_err();
+    assert!(
+        matches!(error, IrError::VerifierFailure { ref message, .. }
+        if message.starts_with("Referring to an instruction in another function!")),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// LLVM Verifier::visitInstruction checks argument membership separately
+/// from dominance. CrossFunctionRef only exercises the instruction case.
+#[test]
+fn cross_function_argument() -> IrResult<()> {
+    let mut module = Module::dynamic("M");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let integer = ir.i32_type();
+    let signature = ir.function_type(integer, [integer.as_type()])?;
+    let first = ir.add_function_dyn("foo1", signature, Linkage::External)?;
+    let second = ir.add_function_dyn("foo2", signature, Linkage::External)?;
+    let input = ir.view(first).param(0)?.as_erased();
+    // An expression must not disguise a function-local definition as
+    // a universally available constant. LLVM ConstantExpr::get requires
+    // Constant operands even when the physical types happen to agree.
+    let invalid = ir.constant_expr(
+        integer.as_type(),
+        llvmkit_ir::ConstantExprOpcode::Add,
+        [input, integer.const_int(1).as_erased()],
+        [],
+        [],
+        llvmkit_ir::ConstantExprFlags::none(),
+    );
+    assert!(matches!(
+        invalid,
+        Err(IrError::Constant(
+            llvmkit_ir::ConstantError::NonConstantOperand
+        ))
+    ));
+    assert!(!input.has_uses());
+    let entry = ir.view(first).append_basic_block(ir, "entry");
+    IrBuilder::at_end(&mut layout, entry)?.ret(input)?;
+    let other = ir.view(second).append_basic_block(ir, "entry");
+    IrBuilder::at_end(&mut layout, other)?.ret(input)?;
+    let error = module.verify_borrowed().unwrap_err();
+    assert!(
+        matches!(error, IrError::VerifierFailure { ref message, .. }
+        if message.starts_with("Referring to an argument in another function!")),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// llvmkit-specific analogue of LLParser::PerFunctionState::getVal.
+/// A parser sentinel is legal during construction but has no definition.
+#[test]
+fn placeholder_has_no_protected_availability() -> IrResult<()> {
+    let mut module = Module::dynamic("incomplete");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let integer = ir.i32_type();
+    let signature = ir.function_type(integer, std::iter::empty::<llvmkit_ir::Type<'_, _>>())?;
+    let function = ir.add_function_dyn("f", signature, Linkage::External)?;
+    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let placeholder = ir.forward_ref_value_placeholder(integer.as_type())?;
+    let id = IntValue::<i32, _>::try_from(placeholder.as_value())?.id();
+    let mut builder = IrBuilder::at_end(&mut layout, entry)?;
+    assert!(matches!(
+        builder.with_position(|position| position.available_value(id).map(|_| ())),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    builder.ret(placeholder.as_value())?;
+    assert!(matches!(
+        module.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM Verifier::visitConstantExprsRecursively walks
+/// instruction constants. A retired parser sentinel can remain in an
+/// unreferenced constant after Value::replaceAllUsesWith.
+#[test]
+fn unresolved_nested_instruction_constant() -> IrResult<()> {
+    let mut module = Module::dynamic("nested");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let integer = ir.i32_type();
+    let pair = ir.array_type_n::<i32, 2>();
+    let signature = ir.function_type(
+        pair.as_type(),
+        std::iter::empty::<llvmkit_ir::Type<'_, _>>(),
+    )?;
+    let function = ir.add_function_dyn("f", signature, Linkage::External)?;
+    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let placeholder = ir.forward_ref_value_placeholder(integer.as_type())?;
+    let data = pair.const_array([placeholder.as_constant(), integer.const_int(7).into()])?;
+    IrBuilder::with_folder(&mut layout, NoFolder)
+        .try_position_at_end(entry)?
+        .ret(data)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    placeholder.replace_all_uses_with(integer.const_int(5).as_erased())?;
+    module.verify().map(|_| ())
+}
+
+/// LLVM LLParser::parseDebugRecord models a direct ValueAsMetadata.
+/// A parser sentinel cannot escape through this llvmkit-specific edge.
+#[test]
+fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
+    use llvmkit_ir::metadata::{
+        DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind, MetadataId,
+    };
+    let mut module = Module::dynamic("debug");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.view(f).append_basic_block(ir, "entry");
+    let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+    let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
+    let md = ir.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let record = DebugRecord::Variable(DebugVariableRecord::new(
+        DebugVariableRecordKind::Value,
+        DebugMetadataOperand::Value(pending.as_value().id()),
+        ir.metadata_string("pending"),
+        md,
+        md,
+    ));
+    key.push_instruction_debug_record(ret.to_erased().id(), record)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    pending.replace_all_uses_with(ir.i32_type().const_zero().as_erased())?;
+    ir.verify_borrowed()?;
+    // Verifier::visitValueAsMetadata rejects a metadata-to-value cycle.
+    let wrapped = ir.metadata_as_value(md)?;
+    ir.metadata_set(md, MetadataKind::Constant(wrapped.id()))?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::VerifierFailure {
+            rule: llvmkit_ir::VerifierRule::MetadataValueRoundTrip,
+            ..
+        })
+    ));
+    ir.metadata_set(md, MetadataKind::Null)?;
+    module.verify().map(|_| ())
+}
+
+/// LLVM Instruction::removeFromParent vs Instruction::eraseFromParent.
+/// A storable ID and its previously issued views are llvmkit-specific.
+#[test]
+fn erased_and_detached_identities() -> IrResult<()> {
+    let mut module = Module::dynamic("identity");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let view = ir.view(f);
+    let (param,) = view.params();
+    let entry = view.append_basic_block(ir, "entry");
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let id = builder.int_add(param, 1i32, "temporary")?;
+    let old = ir.view(id);
+    let erased = old.as_erased().id();
+    let (instruction, cursor) =
+        llvmkit_ir::iter::BlockCursor::at_start(builder.into_insert_block())
+            .step()
+            .expect("emitted temporary");
+    let block = cursor.into_block();
+    let detached = instruction.detach_from_parent(&mut key)?;
+    assert!(ir.try_view(id).is_some());
+    let mut builder = IrBuilder::at_end(&mut key, block)?;
+    assert!(matches!(
+        builder.with_position(|p| p.available_value(id).map(|_| ())),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    let block = builder.into_insert_block();
+    let placed = detached.append_to(&mut key, &block)?;
+    placed.erase_from_parent(&mut key)?;
+    assert!(ir.try_view(id).is_none());
+    assert!(matches!(ir.resolve(id), Err(IrError::ErasedValueId)));
+    assert!(matches!(
+        ir.as_view().resolve(erased),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(ir.as_view().try_view(erased).is_none());
+    let original = MetadataKind::ArgList {
+        arguments: vec![param.as_erased().id()],
+    };
+    let node = ir.metadata_node(original)?;
+    let count = ir.metadata_count();
+    assert!(matches!(
+        ir.metadata_node(MetadataKind::Constant(erased)),
+        Err(IrError::ErasedValueId)
+    ));
+    assert_eq!(ir.metadata_count(), count);
+    assert!(matches!(
+        ir.metadata_set(
+            node,
+            MetadataKind::ArgList {
+                arguments: vec![param.as_erased().id(), erased],
+            }
+        ),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(
+        matches!(ir.metadata_get(node), Some(MetadataKind::ArgList { arguments }) if arguments == [param.as_erased().id()])
+    );
+    assert_eq!(param.as_erased().num_uses(), 1);
+    let builder = IrBuilder::at_end(&mut key, block)?;
+    assert!(builder.try_view(id).is_none());
+    assert!(matches!(builder.resolve(id), Err(IrError::ErasedValueId)));
+    assert!(builder.int_add(id, 1i32, "stale-id").is_err());
+    assert!(builder.int_add(old, 1i32, "stale-view").is_err());
+    let new = builder.int_add(param, 2i32, "temporary")?;
+    assert_eq!(builder.resolve(new)?.id(), new);
+    assert_ne!(id, new);
+    assert!(builder.try_view(id).is_none());
+    builder.ret(new)?;
+    module.verify().map(|_| ())
+}
+
+/// LLVM Verifier::visitInstruction and Verifier::verifyDominatesUse.
+/// A PHI use is on a predecessor edge in the receiving function.
+#[test]
+fn foreign_argument_on_phi_edge() -> IrResult<()> {
+    let mut module = Module::dynamic("phi");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let ty = ir.i32_type();
+    let signature = ir.function_type(ty, [ty.as_type()])?;
+    let first = ir.add_function_dyn("first", signature, Linkage::External)?;
+    let second = ir.add_function_dyn("second", signature, Linkage::External)?;
+    let input = IntValue::<i32, _>::try_from(ir.view(first).param(0)?.as_erased())?;
+    let entry = ir.view(second).append_basic_block(ir, "entry");
+    let (join, params) = IrBuilder::new_for::<llvmkit_ir::Dyn>(&mut key).append_block_with_params(
+        ir.view(second),
+        &[ty.as_type()],
+        "join",
+    )?;
+    let mut builder = IrBuilder::at_end(&mut key, entry)?;
+    assert!(matches!(
+        builder.with_position(|position| position.available_value(input.id()).map(|_| ())),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    builder.br_with_args(join.id(), &[input.as_erased()])?;
+    IrBuilder::at_end(&mut key, join)?.ret(params[0])?;
+    assert!(matches!(
+        module.verify_borrowed(),
+        Err(IrError::VerifierFailure {
+            rule: llvmkit_ir::VerifierRule::ForeignFunctionOperand,
+            ..
+        })
+    ));
+    Ok(())
+}
+
+/// LLVM Value::~Value requires an empty use list. A failed public erase
+/// must leave the attached definition and its user intact.
+#[test]
+fn erase_requires_retargeting_uses() -> IrResult<()> {
+    let mut module = Module::dynamic("live");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let view = ir.view(f);
+    let (param,) = view.params();
+    let entry = view.append_basic_block(ir, "entry");
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let id = builder.int_add(param, 1i32, "live")?;
+    let user = builder.int_add(id, 1i32, "user")?;
+    let (instruction, cursor) =
+        llvmkit_ir::iter::BlockCursor::at_start(builder.into_insert_block())
+            .step()
+            .expect("definition");
+    let before = ir.to_string();
+    assert!(instruction.erase_from_parent(&mut key).is_err());
+    assert_eq!(before, ir.to_string());
+    assert!(ir.try_view(id).is_some());
+    IrBuilder::at_end(&mut key, cursor.into_block())?.ret(user)?;
+    module.verify().map(|_| ())
+}
+
+/// LLVM DIArgList::handleChangedOperand and ValueAsMetadata::handleRAUW.
+/// Every argument tracks the replaced value, including duplicate uses.
+#[test]
+fn metadata_tracks_all_occurrences() -> IrResult<()> {
+    let module = Module::dynamic("metadata");
+    let placeholder = module.forward_ref_value_placeholder(module.i32_type().as_type())?;
+    let before = placeholder.as_value().id();
+    let constant = module.i32_type().const_int(42).as_erased();
+    let after = constant.id();
+    let node = module.metadata_node(MetadataKind::ArgList {
+        arguments: vec![before, after, before],
+    })?;
+    placeholder.replace_all_uses_with(constant)?;
+    assert!(
+        matches!(module.metadata_get(node), Some(MetadataKind::ArgList { arguments }) if arguments == [after, after, after])
+    );
+    assert_eq!(constant.num_uses(), 3);
+    module.metadata_set(node, MetadataKind::Null)?;
+    assert!(!constant.has_uses());
+    Ok(())
+}
+
+/// LLVM Verifier::visitValueAsMetadata and visitDIArgList. A shared
+/// metadata node cannot borrow membership from a previous user.
+#[test]
+fn debug_argument_membership_is_per_function() -> IrResult<()> {
+    use llvmkit_ir::metadata::{
+        DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind, MetadataId,
+    };
+    let mut module = Module::dynamic("debug-membership");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir.add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
+    let g = ir.add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
+    let (local,) = ir.view(f).params();
+    let args = ir.metadata_node(MetadataKind::ArgList {
+        arguments: vec![local.as_erased().id()],
+    })?;
+    let md = ir.metadata_tuple(Vec::<MetadataId<_>>::new())?;
+    let record = DebugRecord::Variable(DebugVariableRecord::new(
+        DebugVariableRecordKind::Value,
+        DebugMetadataOperand::Metadata(args),
+        ir.metadata_string("local"),
+        md,
+        md,
+    ));
+    let entry = ir.view(f).append_basic_block(ir, "entry");
+    let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+    key.push_instruction_debug_record(ret.to_erased().id(), record.clone())?;
+    ir.verify_borrowed()?;
+    let entry = ir.view(g).append_basic_block(ir, "entry");
+    let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+    key.push_instruction_debug_record(ret.to_erased().id(), record)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::VerifierFailure {
+            rule: llvmkit_ir::VerifierRule::ForeignFunctionOperand,
+            ..
+        })
+    ));
+    Ok(())
+}
+
+/// LLVM Verifier::visitMDNode permits cycles. The forward-reference leaf
+/// behind a constant in such a cycle is specific to llvmkit.
+#[test]
+fn cyclic_metadata_reaches_nested_constant() -> IrResult<()> {
+    // Exercise both the inline visit set and sparse slots. Both must
+    // follow the cycle through to the unresolved operand.
+    for padding in [0, 63, 64, 257] {
+        check_metadata_cycle(padding)?;
+    }
+    Ok(())
+}
+
+fn check_metadata_cycle(padding: usize) -> IrResult<()> {
+    let mut module = Module::dynamic("debug-cycle");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+    let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
+    let aggregate = ir
+        .array_type_n::<i32, 1>()
+        .const_array([pending.as_constant()])?;
+    for _ in 0..padding {
+        ir.metadata_node(MetadataKind::Null)?;
+    }
+    let constant = ir.metadata_constant(aggregate)?;
+    let cycle = ir.metadata_reserve();
+    ir.metadata_set(
+        cycle,
+        MetadataKind::Tuple {
+            distinct: true,
+            operands: vec![cycle, constant],
+        },
+    )?;
+    key.set_instruction_metadata(
+        ret.to_erased().id(),
+        llvmkit_ir::MetadataAttachmentKind::Custom("test".into()),
+        cycle,
+    )?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    pending.replace_all_uses_with(ir.i32_type().const_zero().as_erased())?;
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific. LLVM IRBuilderBase::CreateBr takes block pointers.
+/// A saved typed edge carries slots from the target's module, which may
+/// have more values than the module receiving the edge.
+#[test]
+fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
+    let mut other = Module::dynamic("other");
+    let mut foreign = other.layout_token();
+    let source = foreign.module();
+    let f = source.add_typed_function::<i32, (), _>("other", Linkage::External)?;
+    let (remote, _) = IrBuilder::new_for::<i32>(&mut foreign)
+        .append_block_typed::<(i32,), _, _>(source.resolve(f.as_function())?, "remote")?;
+    for i in 1..=32 {
+        let _ = source.i32_type().const_int(i);
+    }
+    let first = remote.call((42i32,));
+    let second = remote.call((43i32,));
+
+    let mut module = Module::dynamic("local");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let g = ir.add_typed_function::<i32, (), _>("local", Linkage::External)?;
+    let view = ir.resolve(g.as_function())?;
+    let entry = view.append_basic_block(ir, "entry");
+    let other_entry = view.append_basic_block(ir, "other_entry");
+    let (head, _) =
+        IrBuilder::new_for::<i32>(&mut key).append_block_typed::<(i32,), _, _>(view, "head")?;
+    let local_edge = head.call((1i32,));
+    let original = ir.to_string();
+    assert!(matches!(
+        IrBuilder::at_end(&mut key, entry)?.br_call(first),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        IrBuilder::at_end(&mut key, other_entry)?.cond_br_call(true, local_edge, second),
+        Err(IrError::ForeignValueId)
+    ));
+    assert_eq!(ir.to_string(), original);
+    Ok(())
+}
+
+/// llvmkit-specific retained edge. LLVM PHINode::addIncoming assumes a
+/// live operand. Erasing an argument after lowering invalidates the edge.
+#[test]
+fn erased_edge_argument_is_rejected_before_seeding_either_arm() -> IrResult<()> {
+    let mut module = Module::dynamic("retained");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let view = ir.resolve(f)?;
+    let (param,) = view.params();
+    let entry = view.append_basic_block(ir, "entry");
+    let blocks = IrBuilder::new_for::<i32>(&mut key);
+    let (head, _) = blocks.append_block_typed::<(i32,), _, _>(view.as_function(), "head")?;
+    let (tail, _) = blocks.append_block_typed::<(i32,), _, _>(view.as_function(), "tail")?;
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let temp = builder.int_add(param, 1i32, "temp")?;
+    let valid = head.call((param,));
+    let stale = tail.call((temp,));
+    let (inst, cursor) = llvmkit_ir::iter::BlockCursor::at_start(builder.into_insert_block())
+        .step()
+        .expect("emitted temporary");
+    inst.erase_from_parent(&mut key)?;
+    let before = ir.to_string();
+    assert!(matches!(
+        IrBuilder::at_end(&mut key, cursor.into_block())?.cond_br_call(true, valid, stale),
+        Err(IrError::ErasedValueId)
+    ));
+    assert_eq!(ir.to_string(), before);
+    assert!(!param.as_erased().has_uses());
+    Ok(())
+}

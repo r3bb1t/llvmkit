@@ -35,7 +35,7 @@ use core::marker::PhantomData;
 
 use crate::Branded;
 use crate::error::{IrError, IrResult};
-use crate::module::{Invariant, ModuleBrand, ModuleId};
+use crate::module::{Invariant, ModuleBrand, ModuleId, ModuleRef};
 use crate::value::ValueSlot;
 use crate::value_id::ValueId;
 
@@ -2691,10 +2691,14 @@ pub enum DebugMetadataOperand<B: ModuleBrand> {
 }
 
 impl<B: ModuleBrand> DebugMetadataOperand<B> {
-    fn into_stored(self, owner: ModuleId) -> IrResult<DebugMetadataOperand<StoredBrand>> {
+    fn into_stored(
+        self,
+        module: ModuleRef<'_, B, crate::ReadOnly>,
+    ) -> IrResult<DebugMetadataOperand<StoredBrand>> {
+        let owner = module.id();
         Ok(match self {
             Self::Metadata(id) => DebugMetadataOperand::Metadata(id.into_stored(owner)?),
-            Self::Value(id) => DebugMetadataOperand::Value(value_id_into_stored(id, owner)?),
+            Self::Value(id) => DebugMetadataOperand::Value(value_id_into_stored(id, module)?),
         })
     }
 
@@ -2730,9 +2734,9 @@ impl DebugMetadataOperand<StoredBrand> {
 /// ([`ValueId::slot_in`]), not a second one written here.
 fn value_id_into_stored<B: ModuleBrand>(
     id: ValueId<B>,
-    owner: ModuleId,
+    owner: ModuleRef<'_, B, crate::ReadOnly>,
 ) -> IrResult<ValueId<StoredBrand>> {
-    Ok(ValueId::from_raw(owner, id.slot_in(owner)?))
+    Ok(ValueId::from_raw(owner.id(), id.slot_in(owner)?))
 }
 
 fn value_id_from_stored<B: ModuleBrand>(stored: ValueId<StoredBrand>) -> ValueId<B> {
@@ -2859,16 +2863,20 @@ impl<B: ModuleBrand> DebugVariableRecord<B> {
         self.address_expression = Some(expression);
     }
 
-    fn into_stored(self, owner: ModuleId) -> IrResult<DebugVariableRecord<StoredBrand>> {
+    fn into_stored(
+        self,
+        module: ModuleRef<'_, B, crate::ReadOnly>,
+    ) -> IrResult<DebugVariableRecord<StoredBrand>> {
+        let owner = module.id();
         Ok(DebugVariableRecord {
             kind: self.kind,
-            location: self.location.into_stored(owner)?,
+            location: self.location.into_stored(module)?,
             variable: self.variable.into_stored(owner)?,
             expression: self.expression.into_stored(owner)?,
             assign_id: self.assign_id.map(|id| id.into_stored(owner)).transpose()?,
             address_location: self
                 .address_location
-                .map(|operand| operand.into_stored(owner))
+                .map(|operand| operand.into_stored(module))
                 .transpose()?,
             address_expression: self
                 .address_expression
@@ -2905,12 +2913,16 @@ pub enum DebugRecord<B: ModuleBrand> {
 }
 
 impl<B: ModuleBrand> DebugRecord<B> {
-    /// Crate-internal: tag-check every operand against `owner` and hand back
+    /// Crate-internal: admit all references against `module` and hand back
     /// the storage form. The choke point for
-    /// [`InstructionView::push_debug_record`](crate::InstructionView::push_debug_record).
-    pub(crate) fn into_stored(self, owner: ModuleId) -> IrResult<DebugRecord<StoredBrand>> {
+    /// [`LayoutToken::push_instruction_debug_record`](crate::LayoutToken::push_instruction_debug_record).
+    pub(crate) fn into_stored(
+        self,
+        module: ModuleRef<'_, B, crate::ReadOnly>,
+    ) -> IrResult<DebugRecord<StoredBrand>> {
+        let owner = module.id();
         Ok(match self {
-            Self::Variable(record) => DebugRecord::Variable(record.into_stored(owner)?),
+            Self::Variable(record) => DebugRecord::Variable(record.into_stored(module)?),
             Self::Label { label, debug_loc } => DebugRecord::Label {
                 label: label.into_stored(owner)?,
                 debug_loc: debug_loc.into_stored(owner)?,
@@ -3004,16 +3016,35 @@ pub enum MetadataKind<B: ModuleBrand> {
     ArgList { arguments: Vec<ValueId<B>> },
 }
 
+impl MetadataKind<StoredBrand> {
+    /// Each occurrence contributes one reverse edge, even when the same
+    /// value appears several times in one DIArgList.
+    pub(super) fn value_operands(&self) -> &[ValueId<StoredBrand>] {
+        match self {
+            Self::Constant(value) => core::slice::from_ref(value),
+            Self::ArgList { arguments } => arguments,
+            Self::Null
+            | Self::String(_)
+            | Self::Tuple { .. }
+            | Self::Ref(_)
+            | Self::Specialized(_) => &[],
+        }
+    }
+}
+
 impl<B: ModuleBrand> MetadataKind<B> {
-    /// Crate-internal: tag-check every reference this node carries against
-    /// `owner` and hand back the storage form. The choke point for
+    /// Crate-internal: admit the node's references against `module` and hand back the storage form. The choke point for
     /// [`Module::metadata_node`](crate::Module::metadata_node) and
     /// [`Module::metadata_set`](crate::Module::metadata_set).
-    pub(crate) fn into_stored(self, owner: ModuleId) -> IrResult<MetadataKind<StoredBrand>> {
+    pub(crate) fn into_stored(
+        self,
+        module: ModuleRef<'_, B, crate::ReadOnly>,
+    ) -> IrResult<MetadataKind<StoredBrand>> {
+        let owner = module.id();
         Ok(match self {
             Self::Null => MetadataKind::Null,
             Self::String(s) => MetadataKind::String(s),
-            Self::Constant(id) => MetadataKind::Constant(value_id_into_stored(id, owner)?),
+            Self::Constant(id) => MetadataKind::Constant(value_id_into_stored(id, module)?),
             Self::Tuple { distinct, operands } => MetadataKind::Tuple {
                 distinct,
                 operands: operands
@@ -3026,7 +3057,7 @@ impl<B: ModuleBrand> MetadataKind<B> {
             Self::ArgList { arguments } => MetadataKind::ArgList {
                 arguments: arguments
                     .into_iter()
-                    .map(|id| value_id_into_stored(id, owner))
+                    .map(|id| value_id_into_stored(id, module))
                     .collect::<IrResult<Vec<_>>>()?,
             },
         })

@@ -135,6 +135,256 @@ mod brand_registry_tests;
 mod emission_tests {
     use super::*;
 
+    /// llvmkit-specific reservation checks for IRBuilderBase::CreateBr
+    /// and BasicBlock::splitBasicBlock. A split must reserve before splicing.
+    #[test]
+    fn branch_and_split_reserve_before_linking() -> IrResult<()> {
+        let mut module = Module::dynamic("edges");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let view = ir.view(f);
+        let entry = view.append_basic_block(ir, "entry");
+        let target = view.append_basic_block(ir, "target");
+        let dest = target.id();
+        let (target, ret) = crate::IrBuilder::at_end(&mut key, target)?.ret_void()?;
+        let original = ir.to_string();
+        let branch = crate::IrBuilder::at_end(&mut key, entry)?;
+        ir.core_ref().edit_revision.set(u64::MAX);
+        assert!(matches!(
+            branch.br(dest),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(original, ir.to_string());
+        assert!(matches!(
+            target.split_at(&mut key, &ret.as_view(), "refused"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(original, ir.to_string());
+        ir.core_ref().require_coherent()
+    }
+
+    /// llvmkit-specific accounting around IRBuilderBase::CreateInsertValue.
+    /// The second named insertion can fail after a successful first one.
+    #[test]
+    fn schema_build_preserves_partial_success_on_exhaustion() -> IrResult<()> {
+        #[derive(crate::IrStruct)]
+        #[llvmkit(crate = crate)]
+        struct Pair {
+            x: i32,
+            y: i32,
+        }
+        let pair = Pair { x: 1, y: 2 };
+        let mut module = crate::module_new!("fields")?;
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let schema = ir.get_or_insert_struct_of::<Pair>()?;
+        let builder =
+            crate::IrBuilder::with_folder(&mut key, crate::NoFolder).position_at_end(entry);
+        ir.core_ref().edit_revision.set(u64::MAX - 1);
+        assert!(matches!(
+            schema.build(&builder, pair.x, pair.y, "p"),
+            Err(crate::FieldEmissionError::Publication(
+                crate::NamedPublicationError::Publication(
+                    crate::PublicationError::RevisionExhausted
+                )
+            ))
+        ));
+        let body = ir.to_string();
+        assert!(body.contains("%p.x = insertvalue"));
+        assert!(!body.contains("%p.y = insertvalue"));
+        assert_eq!(builder.into_insert_block().instructions().count(), 1);
+        ir.core_ref().require_coherent()
+    }
+
+    /// llvmkit-specific first-write accounting around IRBuilderBase::Insert.
+    /// No counter is available for a second invalidation in this scope.
+    #[test]
+    fn protected_publications_share_only_unobserved_invalidation() -> IrResult<()> {
+        let mut module = Module::dynamic("last-revision");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+        let view = ir.view(f);
+        let (param,) = view.params();
+        let entry = view.append_basic_block(ir, "entry");
+        let mut builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        let result = builder.with_position(|position| {
+            let input = position.available_value(param.id())?;
+            let _folded = position.int_add(1i32, 2i32, "folded")?;
+            assert_eq!(core.edit_revision.get(), u64::MAX - 1);
+            let first = position.int_add(input, 1i32, "first")?;
+            let second = position.int_add(first, 1i32, "second")?;
+            assert_eq!(core.edit_revision.get(), u64::MAX);
+            // A cache key sampled after either write must remain distinct
+            // from the key after any subsequent successful publication.
+            let observed = ir.as_view().analysis_revision();
+            assert!(matches!(
+                position.int_add(second, 1i32, "refused"),
+                Err(IrError::EditRevisionExhausted)
+            ));
+            assert!(observed == ir.as_view().analysis_revision());
+            assert!(position.try_view(second.id()).is_some());
+            position.int_add(1i32, 2i32, "folded-again")?;
+            Ok(second.id())
+        })?;
+        assert!(matches!(
+            builder.with_position(|position| position
+                .int_add(result, 1i32, "another-scope")
+                .map(|_| ())),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(builder.into_insert_block().instructions().count(), 2);
+        core.require_coherent()
+    }
+
+    /// llvmkit-specific exhaustion test for IRBuilderBase::Insert. An
+    /// unsuccessful admission must not register uses, link or reserve a name.
+    #[test]
+    fn memory_publication_checks_revision_before_writing() -> IrResult<()> {
+        let mut module = Module::dynamic("memory");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        let ty = ir.i32_type();
+        let ptr = builder.alloca(ty, "ptr")?;
+        let core = ir.core_ref();
+        assert_eq!(core.edit_revision.get(), 1);
+        core.edit_revision.set(u64::MAX);
+        assert!(matches!(
+            builder.alloca(ty, "refused"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            builder.gep(ty, ptr, [ty.const_int(1i32).as_dyn()], "refused"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            builder.int_load::<i32, _, _>(ptr, "refused"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            builder.store(ty.const_zero(), ptr),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(!ir.view(ptr).as_erased().has_uses());
+        core.edit_revision.set(1);
+        let value = builder.int_load::<i32, _, _>(ptr, "refused")?;
+        assert_eq!(ir.view(value).name().as_deref(), Some("refused"));
+        builder.store(value, ptr)?;
+        assert_eq!(core.edit_revision.get(), 3);
+        builder.ret(value)?;
+        module.verify().map(|_| ())
+    }
+
+    /// llvmkit-specific. LLVM IRBuilderBase::Insert cannot exhaust an
+    /// edit revision. PHI and return insertion use distinct placements.
+    #[test]
+    fn head_and_tail_refuse_exhaustion_before_linking() -> IrResult<()> {
+        let mut module = Module::dynamic("head-tail");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let signature = ir.function_type(ty, [ty.as_type()])?;
+        let f = ir.add_function_dyn("f", signature, Linkage::External)?;
+        let view = ir.view(f);
+        let x = view.param(0)?.as_erased();
+        let entry = view.append_basic_block(ir, "entry");
+        let builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        let original = ir.to_string();
+        ir.core_ref().edit_revision.set(u64::MAX);
+        let phi = builder.int_phi_dyn(ty.as_dyn(), "refused");
+        let ret = builder.ret(x);
+        assert!(matches!(phi, Err(IrError::EditRevisionExhausted)));
+        assert!(matches!(ret, Err(IrError::EditRevisionExhausted)));
+        assert!(!x.has_uses());
+        assert_eq!(original, ir.to_string());
+        ir.core_ref().require_coherent()
+    }
+
+    /// llvmkit-specific. LLVM IRBuilderBase::Insert has no module
+    /// recovery state or finite analysis revision to admit before insertion.
+    #[test]
+    fn void_producers_report_only_publication_failures() -> IrResult<()> {
+        use crate::{AtomicOrdering, PublicationError, SyncScope};
+        let mut module = Module::dynamic("void");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let view = ir.view(f);
+        let entry = view.append_basic_block(ir, "entry");
+        let other = view.append_basic_block(ir, "other");
+        let builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        let original = ir.to_string();
+        ir.core_ref().edit_revision.set(u64::MAX);
+        assert!(matches!(
+            builder.fence(AtomicOrdering::Acquire, SyncScope::System, ""),
+            Err(PublicationError::RevisionExhausted)
+        ));
+        assert!(matches!(
+            builder.ret_void(),
+            Err(PublicationError::RevisionExhausted)
+        ));
+        assert_eq!(original, ir.to_string());
+        let builder = crate::IrBuilder::at_end(&mut key, other)?;
+        ir.core_ref().edit_revision.set(0);
+        let _partial = ir.core_ref().begin_semantic_edit()?;
+        assert!(matches!(
+            builder.unreachable(),
+            Err(PublicationError::Interrupted)
+        ));
+        Ok(())
+    }
+
+    /// llvmkit-specific analysis accounting. LLVM ConstantFolder::FoldGEP
+    /// can create an interned expression and uses without inserting a GEP.
+    #[test]
+    fn folded_gep_publishes_constant_uses_once_without_a_body_write() -> IrResult<()> {
+        let mut module = Module::dynamic("constant-uses");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let global = ir.add_global("g", ty.const_zero())?;
+        let base = crate::PointerValue::<crate::SpaceDyn, _>::try_from(
+            ir.view(global).as_global_constant_ptr().as_erased(),
+        )?;
+        let f = ir.add_typed_function::<i32, (), _>("f", Linkage::External)?;
+        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        let before = ir.as_view().analysis_revision();
+        let index = ty.const_int(1i32).as_dyn();
+        let folded = builder.gep(ty, base, [index], "a")?;
+        let after = ir.as_view().analysis_revision();
+        assert_eq!(before.edit, after.edit);
+        assert!(before != after);
+        assert_eq!(base.as_erased().num_uses(), 1);
+        assert_eq!(builder.gep(ty, base, [index], "b")?, folded);
+        assert!(after == ir.as_view().analysis_revision());
+        assert_eq!(base.as_erased().num_uses(), 1);
+        assert_eq!(builder.insert_block().instructions().count(), 0);
+        builder.ret(ty.const_zero())?;
+        module.verify().map(|_| ())
+    }
+
+    /// llvmkit-specific capacity check. The type and typed-pointer tables
+    /// are indexed by usize. An existing slot must survive conversion.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn arena_slots_preserve_indices_beyond_the_u32_boundary() {
+        let index = usize::try_from(u32::MAX).unwrap();
+        assert_eq!(TypeSlot::from_index(index).arena_index(), index);
+        assert_eq!(
+            crate::r#type::TypedPointerSlot::from_index(index).table_index(),
+            index
+        );
+    }
+
     /// llvmkit-specific owner-side interruption lock. The closest upstream
     /// insertion reference is `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::Insert`.
     #[test]
@@ -154,7 +404,13 @@ mod emission_tests {
         assert_eq!(core.edit_revision.get(), 1);
         let result = catch_unwind(AssertUnwindSafe(|| -> IrResult<()> {
             let _edit = core.begin_semantic_edit()?;
-            module.add_global("partial", 1i32)?;
+            // Mutate storage directly inside the pending edit. A second
+            // public admission must already refuse the interrupted state.
+            core.set_source_filename("partial");
+            assert!(matches!(
+                module.add_global("nested", 1i32),
+                Err(IrError::MutationInterrupted)
+            ));
             panic!("interrupted emission");
         }));
         assert!(result.is_err());
@@ -684,6 +940,24 @@ impl<'ctx, B: ModuleBrand, C: Capability> ModuleRef<'ctx, B, C> {
     #[inline]
     pub(super) fn value_data(self, id: ValueSlot) -> &'ctx ValueData {
         self.core.context().value_data(id)
+    }
+
+    /// Only call after admitting the owner. Slots are never recycled.
+    #[inline]
+    pub(super) fn require_live(self, slot: ValueSlot) -> IrResult<ValueSlot> {
+        self.live_value_data(slot).map(|_| slot)
+    }
+
+    /// Check liveness and recover the payload with a single arena access.
+    /// The owner must have been admitted before looking up the slot.
+    #[inline]
+    pub(super) fn live_value_data(self, slot: ValueSlot) -> IrResult<&'ctx ValueData> {
+        self.core.require_coherent()?;
+        let data = self.value_data(slot);
+        if data.is_retired() {
+            return Err(IrError::ErasedValueId);
+        }
+        Ok(data)
     }
 
     /// Crate-internal: resolve a call site's
@@ -1606,6 +1880,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     pub(crate) fn mark_edited(self) {
+        self.core.revision_observed.set(true);
         self.core.legacy_edit_possible.set(true);
         if self.core.verification_state.get() == PassVerification::Current {
             self.core.verification_state.set(PassVerification::Required);
@@ -1613,6 +1888,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     pub(crate) fn verify_for_pass(self) -> IrResult<()> {
+        self.core.require_coherent()?;
         // The driver starts with verified IR and discards this witness when
         // an edit phase can change it. Public unverify also discards it.
         match self.core.verification_state.get() {
@@ -1627,7 +1903,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     pub(crate) fn verified_for_pass(self) -> bool {
-        self.core.verification_state.get() == PassVerification::Current
+        self.core.require_coherent().is_ok()
+            && self.core.verification_state.get() == PassVerification::Current
     }
 
     pub(crate) fn restore_verified_for_pass(self) {
@@ -1638,9 +1915,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
 
     #[inline]
     pub(crate) fn analysis_revision(self) -> AnalysisRevision {
+        // A later publication must not reuse a key that may now name a
+        // cached result, even if the same writer remains active.
+        self.core.revision_observed.set(true);
         AnalysisRevision {
             verification: self.core.verification_generation,
             edit: self.core.edit_revision.get(),
+            constant_uses: self.context().last_constant_user.get(),
         }
     }
 
@@ -1690,15 +1971,24 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         })
     }
 
-    /// Fallible [`view`](Self::view): `None` when the id belongs to a different
-    /// module (foreign tag) or its slot is absent. The `ModuleView` twin of
-    /// [`Module::try_view`]; the handle is [`ReadOnly`].
+    /// Resolve a persistent ID, preserving the reason for refusal. Success
+    /// establishes a live identity in this owner. An instruction may still
+    /// be detached or unavailable at a particular insertion point.
+    #[inline]
+    pub fn resolve<I>(self, id: I) -> IrResult<I::View<ReadOnly>>
+    where
+        I: ViewIn<'ctx, B>,
+    {
+        id.resolve_checked(self.read_only_ref())
+    }
+
+    /// A presence-only lookup. Use [`resolve`](Self::resolve) for admission errors.
     #[inline]
     pub fn try_view<I>(self, id: I) -> Option<I::View<ReadOnly>>
     where
         I: ViewIn<'ctx, B>,
     {
-        id.resolve_in(self.read_only_ref())
+        self.resolve(id).ok()
     }
 
     /// Crate-internal: this view's module reference at the read grade.
@@ -2438,6 +2728,13 @@ pub(crate) struct VerificationGeneration(u64);
 pub(crate) struct AnalysisRevision {
     verification: VerificationGeneration,
     edit: u64,
+    constant_uses: Option<ValueSlot>,
+}
+
+impl AnalysisRevision {
+    pub(crate) fn same_shared_state(self, other: Self) -> bool {
+        self.verification == other.verification && self.constant_uses == other.constant_uses
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2452,15 +2749,38 @@ enum PassVerification {
 pub(super) struct PendingSemanticEdit<'owner>(&'owner ModuleCore);
 
 impl PendingSemanticEdit<'_> {
+    pub(super) fn core(&self) -> &ModuleCore {
+        self.0
+    }
+
+    /// A debug salvage may create a DIExpression while the surrounding
+    /// erase already holds the publication guard. Only stored operands
+    /// or locally built expression elements can reach this leaf.
+    pub(super) fn push_specialized(
+        &self,
+        node: SpecializedMetadataNode<StoredBrand>,
+    ) -> MetadataId<StoredBrand> {
+        let slot = self.0.metadata.borrow_mut().push_specialized(node);
+        MetadataId::from_raw(self.0.id, slot)
+    }
+
     pub(super) fn complete(self) {
         self.0.verification_state.set(PassVerification::Required);
     }
 }
 
 impl ModuleCore {
+    #[inline]
     pub(super) fn require_coherent(&self) -> IrResult<()> {
-        if self.verification_state.get() == PassVerification::Interrupted {
-            return Err(IrError::MutationInterrupted);
+        self.require_publishable().map_err(Into::into)
+    }
+
+    #[inline]
+    pub(super) fn require_publishable(&self) -> Result<(), crate::PublicationError> {
+        if self.context().publishing_constant.get()
+            || self.verification_state.get() == PassVerification::Interrupted
+        {
+            return Err(crate::PublicationError::Interrupted);
         }
         Ok(())
     }
@@ -2468,13 +2788,33 @@ impl ModuleCore {
     // Called after preflight and immediately before the first semantic store.
     // A caller that exits at any point before complete leaves a restricted owner.
     pub(super) fn begin_semantic_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
-        self.require_coherent()?;
-        let next_revision = self
-            .edit_revision
-            .get()
-            .checked_add(1)
-            .ok_or(IrError::EditRevisionExhausted)?;
-        self.edit_revision.set(next_revision);
+        self.begin_publication(None).map_err(Into::into)
+    }
+
+    /// The cache key is not a publication number or an edit target witness.
+    /// A loan starts at zero, which no checked write can publish. Another
+    /// writer, an intervening observation, or a fresh loan forces a successor.
+    pub(super) fn begin_publication(
+        &self,
+        writer: Option<&Cell<u64>>,
+    ) -> Result<PendingSemanticEdit<'_>, crate::PublicationError> {
+        self.require_publishable()?;
+        let current = self.edit_revision.get();
+        if current == 0
+            || self.revision_observed.get()
+            || writer.is_none_or(|last| last.get() != current)
+        {
+            let next = current
+                .checked_add(1)
+                .ok_or(crate::PublicationError::RevisionExhausted)?;
+            self.edit_revision.set(next);
+            self.revision_observed.set(false);
+            if let Some(last) = writer {
+                last.set(next);
+            }
+        }
+        // Every publication needs its own guard, including the second
+        // write on the last representable analysis revision.
         self.verification_state.set(PassVerification::Interrupted);
         Ok(PendingSemanticEdit(self))
     }
@@ -2488,6 +2828,7 @@ pub(super) struct ModuleCore {
     verification_generation: VerificationGeneration,
     verification_state: Cell<PassVerification>,
     edit_revision: Cell<u64>,
+    revision_observed: Cell<bool>,
     legacy_edit_possible: Cell<bool>,
     name: String,
     /// `source_filename = "..."` directive. Optional; upstream stores an
@@ -2671,6 +3012,7 @@ impl<'ctx> ModuleCore {
             verification_generation: VerificationGeneration(0),
             verification_state: Cell::new(PassVerification::Required),
             edit_revision: Cell::new(0),
+            revision_observed: Cell::new(false),
             legacy_edit_possible: Cell::new(false),
             name: name.into(),
             source_filename: core::cell::RefCell::new(None),
@@ -3495,7 +3837,9 @@ impl<'ctx> ModuleCore {
         B: ModuleBrand,
         S: Into<String>,
     {
-        let slot = self.metadata.borrow_mut().intern_string(s);
+        // A downstream conversion may itself access the metadata arena.
+        let text = s.into();
+        let slot = self.metadata.borrow_mut().intern_string(text);
         MetadataId::from_raw(self.id, slot)
     }
 
@@ -3527,7 +3871,9 @@ impl<'ctx> ModuleCore {
             .iter()
             .map(|id| id.into_stored(self.id))
             .collect::<IrResult<Vec<_>>>()?;
+        let edit = self.begin_semantic_edit()?;
         let slot = self.metadata.borrow_mut().push_tuple(distinct, operands);
+        edit.complete();
         Ok(MetadataId::from_raw(self.id, slot))
     }
 
@@ -3540,8 +3886,10 @@ impl<'ctx> ModuleCore {
         B: ModuleBrand,
     {
         let node = node.into_stored(self.id)?;
-        let slot = self.metadata.borrow_mut().push_specialized(node);
-        Ok(MetadataId::from_raw(self.id, slot))
+        let edit = self.begin_semantic_edit()?;
+        let id = edit.push_specialized(node);
+        edit.complete();
+        Ok(MetadataId::from_stored(id))
     }
 
     /// Store an already-parsed metadata node and return its id.
@@ -3549,40 +3897,33 @@ impl<'ctx> ModuleCore {
     where
         B: ModuleBrand,
     {
-        let kind = kind.into_stored(self.id)?;
-        let (slot, value_use) = {
-            let mut store = self.metadata.borrow_mut();
-            match kind {
-                MetadataKind::String(s) => (store.intern_string(s), Vec::new()),
-                MetadataKind::Tuple { distinct, operands } => {
-                    (store.push_tuple(distinct, operands), Vec::new())
-                }
-                MetadataKind::Specialized(node) => (store.push_specialized(node), Vec::new()),
-                MetadataKind::Constant(value_id) => {
-                    let slot = store.push_constant(value_id);
-                    (slot, vec![value_id.slot_trusting_same_module()])
-                }
-                MetadataKind::Ref(id) => (id.slot_trusting_same_module(), Vec::new()),
-                MetadataKind::Null => {
-                    let slot = store.reserve();
-                    store.set(slot, MetadataKind::Null);
-                    (slot, Vec::new())
-                }
-                // Every operand of a `!DIArgList` is a real use of its value,
-                // so all of them are registered — not just a first one.
-                MetadataKind::ArgList { arguments } => {
-                    let uses = arguments
-                        .iter()
-                        .map(|id| id.slot_trusting_same_module())
-                        .collect();
-                    let slot = store.push_arg_list(arguments);
-                    (slot, uses)
-                }
+        let kind = kind.into_stored(ModuleRef::new(self))?;
+        if let MetadataKind::Ref(id) = kind {
+            return Ok(MetadataId::from_raw(
+                self.id,
+                id.slot_trusting_same_module(),
+            ));
+        }
+        let edit = self.begin_semantic_edit()?;
+        let mut store = self.metadata.borrow_mut();
+        let slot = match kind {
+            MetadataKind::String(s) => store.intern_string(s),
+            MetadataKind::Tuple { distinct, operands } => store.push_tuple(distinct, operands),
+            MetadataKind::Specialized(node) => store.push_specialized(node),
+            MetadataKind::Constant(value) => store.push_constant(value),
+            MetadataKind::ArgList { arguments } => store.push_arg_list(arguments),
+            other => {
+                let slot = store.reserve();
+                store.set(slot, other);
+                slot
             }
         };
-        for value_slot in value_use {
-            self.register_metadata_value_use(slot, value_slot);
+        if let Some(node) = store.get(slot) {
+            for id in node.value_operands() {
+                self.register_metadata_value_use(slot, id.slot_trusting_same_module());
+            }
         }
+        edit.complete();
         Ok(MetadataId::from_raw(self.id, slot))
     }
 
@@ -3610,34 +3951,19 @@ impl<'ctx> ModuleCore {
         B: ModuleBrand,
     {
         let slot = self.metadata_slot_of(id)?;
-        let kind = kind.into_stored(self.id)?;
-        match self.metadata.borrow().get(slot).cloned() {
-            Some(MetadataKind::Constant(value_id)) => {
-                self.deregister_metadata_value_use(slot, value_id.slot_trusting_same_module());
+        let kind = kind.into_stored(ModuleRef::new(self))?;
+        let edit = self.begin_semantic_edit()?;
+        let mut store = self.metadata.borrow_mut();
+        if let Some(old) = store.get(slot) {
+            for id in old.value_operands() {
+                self.deregister_metadata_value_use(slot, id.slot_trusting_same_module());
             }
-            Some(MetadataKind::ArgList { arguments }) => {
-                for value_id in arguments {
-                    self.deregister_metadata_value_use(slot, value_id.slot_trusting_same_module());
-                }
-            }
-            _ => {}
         }
-        let value_use: Vec<_> = match &kind {
-            MetadataKind::Constant(value_id) => vec![value_id.slot_trusting_same_module()],
-            MetadataKind::ArgList { arguments } => arguments
-                .iter()
-                .map(|id| id.slot_trusting_same_module())
-                .collect(),
-            MetadataKind::Null
-            | MetadataKind::String(_)
-            | MetadataKind::Tuple { .. }
-            | MetadataKind::Ref(_)
-            | MetadataKind::Specialized(_) => Vec::new(),
-        };
-        self.metadata.borrow_mut().set(slot, kind);
-        for value_slot in value_use {
-            self.register_metadata_value_use(slot, value_slot);
+        for id in kind.value_operands() {
+            self.register_metadata_value_use(slot, id.slot_trusting_same_module());
         }
+        store.set(slot, kind);
+        edit.complete();
         Ok(())
     }
 
@@ -3682,11 +4008,18 @@ impl<'ctx> ModuleCore {
         to: ValueSlot,
     ) {
         let mut store = self.metadata.borrow_mut();
-        if let Some(MetadataKind::Constant(value_id)) = store.get_mut(slot)
-            && value_id.slot_trusting_same_module() == from
-        {
-            let tag = value_id.tag();
-            *value_id = ValueId::from_raw(tag, to);
+        // DIArgList::handleChangedOperand tracks each occurrence. Here
+        // the owner migrates all reverse edges in one batch, so update
+        // every matching operand while the node is borrowed.
+        let replace = |value_id: &mut ValueId<StoredBrand>| {
+            if value_id.slot_trusting_same_module() == from {
+                *value_id = ValueId::from_raw(value_id.tag(), to);
+            }
+        };
+        match store.get_mut(slot) {
+            Some(MetadataKind::Constant(value_id)) => replace(value_id),
+            Some(MetadataKind::ArgList { arguments }) => arguments.iter_mut().for_each(replace),
+            _ => {}
         }
     }
 
@@ -4516,11 +4849,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// is absent — a deterministic contract violation, like indexing a slice
     /// out of bounds. Use [`try_view`](Self::try_view) for the fallible form.
     ///
-    /// A slot whose value was *erased* is tombstoned in place (the arena keeps
-    /// it for id-stability); there is no cheap liveness flag, so `view`
-    /// validates the module tag and arena range only — full
-    /// tombstone-liveness detection is deferred (see the crate's `value_id`
-    /// notes).
+    /// Erasure retires the instruction's slot permanently. Prefer
+    /// [`try_view`](Self::try_view) for an ID retained across edits.
     #[inline]
     pub fn view<I>(&'ctx self, id: I) -> I::View<S::Capability>
     where
@@ -4535,21 +4865,26 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
         })
     }
 
-    /// Fallible [`view`](Self::view): resolve a storable value id into its
-    /// borrowing handle, returning [`None`] when the id belongs to a different
-    /// module (foreign tag) or its slot is absent.
-    ///
-    /// Like [`view`](Self::view), this validates the module tag and arena range
-    /// only; a tombstoned-but-in-range slot is not detected (no cheap liveness
-    /// flag exists). Works on both [`Unverified`] and [`Verified`] modules, at
-    /// the capability the module's state grants.
+    /// Resolve a persistent ID, preserving the reason for refusal. Success
+    /// establishes a live identity in this owner. An instruction may still
+    /// be detached or unavailable at a particular insertion point.
+    #[inline]
+    pub fn resolve<I>(&'ctx self, id: I) -> IrResult<I::View<S::Capability>>
+    where
+        I: ViewIn<'ctx, B>,
+        S: ModuleState,
+    {
+        id.resolve_checked(self.capability_ref())
+    }
+
+    /// A presence-only lookup. Use [`resolve`](Self::resolve) for admission errors.
     #[inline]
     pub fn try_view<I>(&'ctx self, id: I) -> Option<I::View<S::Capability>>
     where
         I: ViewIn<'ctx, B>,
         S: ModuleState,
     {
-        id.resolve_in(self.capability_ref())
+        self.resolve(id).ok()
     }
 
     // ---- By-name lookups ----
@@ -5249,7 +5584,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// Stricter than `setName`, which renames anything: a struct a schema
     /// minted, or a whole check confirmed, keeps its name, because a [`StructOf`] or a
     /// [`SchemaValue`](crate::SchemaValue) proves the struct is `%S`, and the
-    /// builds that take no `?` rest on that proof.
+    /// typed builds rest on that proof.
     ///
     /// # Errors
     ///
@@ -6088,7 +6423,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         C: IsConstant<'ctx, B>,
     {
         let slot = c.as_constant().slot_in(self.core().id())?;
-        Ok(self.core().metadata_constant_value(slot))
+        let edit = self.core().begin_semantic_edit()?;
+        let node = self.core().metadata_constant_value(slot);
+        edit.complete();
+        Ok(node)
     }
 
     /// Create a specialized `DI*` metadata node.

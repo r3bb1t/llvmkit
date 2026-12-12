@@ -26,6 +26,28 @@ fn opcodes(function: FunctionView<'_, DynBrand>) -> Vec<Opcode> {
         .collect()
 }
 
+/// The debugify + DCE pipeline in llvm/test/Transforms/DCE/basic.ll.
+/// Debug uses must be salvaged before the definitions can be retired.
+#[test]
+fn salvages_debug_uses_before_retiring_definitions() -> IrResult<()> {
+    let source = include_str!("upstream/Transforms/DCE/basic.ll");
+    let module = parse_dynamic(source)
+        .expect("upstream fixture parses")
+        .verify()?;
+    let result = parse_module_pass_pipeline("module(debugify),function(dce)")?
+        .run(module, &mut Analyses::new())?
+        .verify()?;
+    let body = result.to_string();
+    assert!(body.contains("DW_OP_plus_uconst, 2, DW_OP_constu, 1, DW_OP_minus, DW_OP_stack_value"));
+    for name in ["test", "test_lifetime_alloca"] {
+        let function = result
+            .view(result.function_dyn(name).expect("fixture function"))
+            .into();
+        assert_eq!(opcodes(function), [Opcode::Ret]);
+    }
+    Ok(())
+}
+
 /// Checks the bundle in `llvm/test/Transforms/InstCombine/assume.ll::bundle2`
 /// through the typed parser and the DCE caller of `isAssumeWithEmptyBundle`.
 #[test]

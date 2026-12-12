@@ -4,17 +4,13 @@
 //! The walk below is the one an `Inspect` pass receives — a `ModuleView`'s
 //! blocks — over a `Module<B, Verified>`, so every instruction it reaches is
 //! `ReadOnly`, and so is every handle `kind()` and `terminator_kind()` narrow
-//! it to. Each call below is to a mutator whose only guard is its
-//! `where C: CanMutate` bound:
+//! it to. Calls with a valid argument type still need a mutable handle.
+//! In particular the atomic setter receives a real layout token and must
+//! reject the read-only receiver. Debug records have moved entirely to
+//! writer APIs so the former handle route must be absent.
 //!
-//! - nothing else refuses the call: `set_fast_math_flags` takes no token, and
-//!   the others accept a second unverified module of the same brand as their
-//!   token, which type-checks;
-//! - their bodies need no `Mutable` reference, so the crate still builds when
-//!   one of these bounds is dropped.
-//!
-//! So this fixture is what fails if a bound goes: one error per call, each
-//! `CanMutate`'s own message.
+//! The other call and PHI setters keep the capability diagnostics that
+//! would disappear if their `CanMutate` bounds were dropped.
 //!
 //! `set_metadata` and the float phi's `set_fast_math_flags` hold the same law
 //! in fixtures of their own (`verified_instruction_metadata_is_read_only.rs`,
@@ -34,7 +30,7 @@ use llvmkit_ir::{
 
 fn main() {
     // A second unverified module of the same brand: its token type-checks.
-    let other = Module::dynamic("other");
+    let mut other = Module::dynamic("other");
     let m = Module::dynamic("m").verify().expect("verifies");
     for function in m.as_view().functions() {
         for block in function.basic_blocks() {
@@ -48,16 +44,14 @@ fn main() {
                         call.set_attributes(&other, CallAttributeData::default());
                     }
                     Some(InstructionKind::AtomicRmw(rmw)) => {
-                        rmw.set_value_operand(&other, rmw.value_operand())
+                        rmw.set_value_operand(&mut other.layout_token(), rmw.value_operand())
                             .expect("set");
                     }
                     Some(InstructionKind::Phi(PhiKind::Int(phi))) => {
-                        phi.set_fast_math_flags(FastMathFlags::fast())
-                            .expect("set");
+                        phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
                     }
                     Some(InstructionKind::Phi(PhiKind::Other(phi))) => {
-                        phi.set_fast_math_flags(FastMathFlags::fast())
-                            .expect("set");
+                        phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
                     }
                     _ => {}
                 }
