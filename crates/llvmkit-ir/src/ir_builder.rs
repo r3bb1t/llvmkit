@@ -380,9 +380,9 @@ impl<P: InsertionPlace> BuilderPositionState for InPass<P> {
     mutable_builder_views!();
 }
 
-/// The positioned states: [`PositionedAtEnd`], [`PositionedBefore`] and a
-/// pass's lent [`InPass`] builder. The bound of every build an [`IrBuilder`]
-/// can make in any of them. Sealed.
+/// Sealed bound shared by ordinary builders and the protected position
+/// inside [`IrBuilder::with_position`]. Operations that require the general
+/// construction surface use [`OrdinaryPosition`].
 pub trait Positioning: BuilderPositionState {
     /// Persistent ID by default, or a scoped availability proof within a
     /// protected position.

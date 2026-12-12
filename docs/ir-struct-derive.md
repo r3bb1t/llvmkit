@@ -118,6 +118,11 @@ For `struct Point { x: i32, y: i32 }`, the derive creates:
   `%Point` body and rejecting a mismatched one with
   `IrError::StructBodyMismatch`; building and matching come from the same
   layouts, so they cannot disagree.
+- Field access and construction require an ordinary insertion point.
+  The fallible methods accept `PositionedAtEnd`, `PositionedBefore` and
+  `InPass` builders. The infallible methods require `PositionedAtEnd`.
+  Extract or build aggregates outside `with_position`, whose protected
+  builder supports checked integer addition and comparisons.
 - Field accessors on `PointValue`, two per field:
   - `x(&builder)` returns the field's value with no `Result`. It needs a
     `UniqueBrand` module (every `module_new!` module is one) and one of

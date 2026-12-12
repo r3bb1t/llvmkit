@@ -1,0 +1,50 @@
+error[E0277]: the trait bound `llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>: llvmkit_ir::ir_builder::OrdinaryPosition` is not satisfied
+  --> tests/compile_fail/protected_position_refuses_derived_fields.rs:17:26
+   |
+17 |         schema.try_build(position, 1_i32, "point")?;
+   |                --------- ^^^^^^^^ the trait `llvmkit_ir::ir_builder::OrdinaryPosition` is not implemented for `llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>`
+   |                |
+   |                required by a bound introduced by this call
+   |
+help: the following other types implement trait `llvmkit_ir::ir_builder::OrdinaryPosition`
+  --> src/ir_builder.rs
+   |
+   | impl OrdinaryPosition for PositionedAtEnd {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedAtEnd`
+   | impl OrdinaryPosition for PositionedBefore {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedBefore`
+   | impl<P: InsertionPlace> OrdinaryPosition for InPass<P> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `InPass<P>`
+note: required by a bound in `PointBuild::try_build`
+  --> tests/compile_fail/protected_position_refuses_derived_fields.rs:6:10
+   |
+ 6 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointBuild::try_build`
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>: llvmkit_ir::ir_builder::OrdinaryPosition` is not satisfied
+  --> tests/compile_fail/protected_position_refuses_derived_fields.rs:18:21
+   |
+18 |         point.try_x(position)?;
+   |               ----- ^^^^^^^^ the trait `llvmkit_ir::ir_builder::OrdinaryPosition` is not implemented for `llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>`
+   |               |
+   |               required by a bound introduced by this call
+   |
+help: the following other types implement trait `llvmkit_ir::ir_builder::OrdinaryPosition`
+  --> src/ir_builder.rs
+   |
+   | impl OrdinaryPosition for PositionedAtEnd {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedAtEnd`
+   | impl OrdinaryPosition for PositionedBefore {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedBefore`
+   | impl<P: InsertionPlace> OrdinaryPosition for InPass<P> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `InPass<P>`
+note: required by a bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::try_x`
+  --> tests/compile_fail/protected_position_refuses_derived_fields.rs:6:10
+   |
+ 6 | #[derive(IrStruct)]
+   |          ^^^^^^^^ required by this bound in `PointValue::<'ctx, __LlvmkitBrand, __LlvmkitCapability>::try_x`
+ 7 | struct Point {
+ 8 |     x: i32,
+   |     - required by a bound in this associated function
+   = note: this error originates in the derive macro `IrStruct` (in Nightly builds, run with -Z macro-backtrace for more info)

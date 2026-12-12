@@ -714,6 +714,41 @@ fn a_dynamic_module_reads_with_try() -> Result<(), IrError> {
     Ok(())
 }
 
+/// llvmkit-specific position and schema typing (D1, D4, D6). LLVM's
+/// `IRBuilderBase::CreateInsertValue` and `CreateExtractValue` in
+/// `llvm/include/llvm/IR/IRBuilder.h` have no Rust position bounds.
+#[test]
+fn derived_fields_keep_their_types_before_a_terminator() -> Result<(), IrError> {
+    let mut module = Module::dynamic("before");
+    let mut layout = module.layout_token();
+    let m = layout.module();
+    let function = m.add_typed_function::<Point, (Point,), _>("identity", Linkage::External)?;
+    let function = m.view(function);
+    let (point,) = function.params();
+    let entry = function.append_basic_block(m, "entry");
+    let (block, _) = IrBuilder::at_end(&mut layout, entry)?.ret(point)?;
+    let anchor = block.placed_instructions().last().unwrap();
+    let builder = IrBuilder::<_, _, _, llvmkit_ir::Dyn>::with_folder(&mut layout, NoFolder)
+        .position_before(anchor)?;
+    let rect: RectValue<'_, _> = m
+        .get_or_insert_struct_of::<Rect>()?
+        .try_build(&builder, point, point, "rect")?;
+    let min: PointValue<'_, _> = rect.try_min(&builder)?;
+    let _: IntValue<'_, i32, _> = min.try_x(&builder)?;
+    let text = module.verify()?.to_string();
+    assert!(
+        text.contains(
+            "  %rect.min = insertvalue %Rect poison, %Point %0, 0
+  %rect.max = insertvalue %Rect %rect.min, %Point %0, 1
+  %min = extractvalue %Rect %rect.max, 0
+  %x = extractvalue %Point %min, 0
+  ret %Point %0"
+        ),
+        "got:\n{text}"
+    );
+    Ok(())
+}
+
 /// llvmkit-specific (D6), no upstream counterpart: a field kind the user
 /// writes names a layout, and llvmkit builds the field's type from that
 /// layout — `Meters` is laid out as `f64`, so `%Run` is `{ double }` and the

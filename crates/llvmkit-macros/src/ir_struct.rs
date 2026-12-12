@@ -202,7 +202,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
                 ) -> #ir::IrResult<<#ty as #ir::IrField>::Value<'ctx, #brand_param, #ir::Mutable>>
                 where
                     #folder_param: #ir::IrBuilderFolder<'ctx, #brand_param>,
-                    #state_param: #ir::Positioning,
+                    #state_param: #ir::ir_builder::OrdinaryPosition,
                     #return_param: #ir::ReturnMarker,
                 {
                     builder.extract_field::<#ident, #ty, _, _>(self, #idx, #field_name)
@@ -352,7 +352,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
             ) -> #ir::IrResult<#value_ident<'ctx, #brand_param>>
             where
                 #folder_param: #ir::IrBuilderFolder<'ctx, #brand_param>,
-                #state_param: #ir::Positioning,
+                #state_param: #ir::ir_builder::OrdinaryPosition,
                 #return_param: #ir::ReturnMarker,
                 #name_generic: ::core::convert::AsRef<str>,
                 #(#try_build_bounds,)*;
@@ -395,7 +395,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
             ) -> #ir::IrResult<#value_ident<'ctx, #brand_param>>
             where
                 #folder_param: #ir::IrBuilderFolder<'ctx, #brand_param>,
-                #state_param: #ir::Positioning,
+                #state_param: #ir::ir_builder::OrdinaryPosition,
                 #return_param: #ir::ReturnMarker,
                 #name_generic: ::core::convert::AsRef<str>,
                 #(#try_build_bounds,)*
