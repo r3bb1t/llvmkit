@@ -25,7 +25,7 @@ on user-visible API failure modes; D11's test-provenance rule is tracked in
 | Custom folder returns a value from the wrong module | D7 | Folder hooks return raw `Value *` | Folder hooks return `IrResult<Option<Value<'ctx, B>>>` |
 | Custom folder returns a wrong-*width* typed fold result | D4 | Folder hooks return raw `Value *`; the builder inserts whatever comes back, and the mistyped constant surfaces later as malformed IR | The typed hook's signature pins the return type, so an external folder cannot spell a **concrete** wrong width (`E0308`, locked by `tests/compile_fail/folder_typed_wrong_width.rs`). Where a signature *cannot* pin it — `W = IntDyn` names no width, and the crate-internal `from_value_unchecked` can mint any marker — the builder re-checks each fold result's runtime type against the operand / cast destination, for **every** marker (see §4; the check was previously skipped for static markers, which was circular) |
 | Insert after a terminated block | D1 | Insertion point is a mutable iterator into a `BasicBlock *` | Terminator builders consume the builder (`self` by value) and return a `Terminated` view. `BasicBlock` is `!Copy`, so `position_at_end` *moves* it: a retained `Unterminated` handle cannot be re-positioned into either (`E0382`, locked by `tests/compile_fail/retained_unterminated_block_cannot_reposition.rs` and `builder_cannot_terminate_twice.rs`) |
-| Mutate instruction metadata on a module already verified, or from a read-only pass | D8, D2 | `Instruction::setMetadata` is a plain non-const method; `verifyModule` is a free function returning a `bool` the caller may ignore, and nothing connects the two | `InstructionView::set_metadata` / `push_debug_record` (and their `Instruction` twins) demand a `&Module<B, Unverified>` token, which a `Verified` module cannot supply and an `Inspect`-rung pass never holds (`E0308`, locked by `tests/compile_fail/verified_module_metadata_is_immutable.rs`) |
+| Mutate instruction metadata on a module already verified, or from a read-only pass | D8, D2 | `Instruction::setMetadata` is a plain non-const method; `verifyModule` is a free function returning a `bool` the caller may ignore, and nothing connects the two | `set_instruction_metadata` requires an exclusive unverified owner, layout token, or module editor. A verified owner or read-only phase cannot supply one (`E0599`, locked by `tests/compile_fail/verified_instruction_metadata_is_read_only.rs`). |
 | Metadata node from another module attached, referenced, or looked up | D7 | `MDNode *` records no owning module; the attachment is accepted and surfaces (if at all) as a corrupt dump | The metadata currency is `MetadataId<B>` — brand statically, `ModuleId` tag at run time. Wrong brand is a compile error (`tests/compile_fail/cross_module_metadata_attachment.rs`); wrong module under one brand is `IrError::ForeignMetadataId` at a single arena choke point (`tests/module_ownership.rs`) |
 | Keep a handle to a block or value after its module is gone | D2, D7 | A `BasicBlock *` outliving its `Module` is a dangling pointer, diagnosed at no stage | A module is an owned value, so every borrowing handle (`BasicBlock`, `FunctionValue`, `Value`, every `*View`) carries a `'ctx` borrow of it and cannot escape its scope (`E0597`, locked by `tests/compile_fail/view_cannot_outlive_its_module.rs`). The `.id()` form of the same program compiles — which is why a stale *id* is a run-time rejection while a stale *view* is unconstructible |
 | Return a value from a `void` function, or `ret void` from a value-returning function | D1, D4 | `CreateRet(Value *)` / `CreateRetVoid()` are just methods; mismatch is verifier/runtime state | `IrBuilder<..., R>` exposes return methods according to the function return marker |
@@ -940,14 +940,16 @@ section 11).
 Verification consumes the unverified module and grants read-only views. A
 mutation API can require a `CanMutate` view, the unverified module token,
 a layout token, or a more specific capability such as an open terminator
-handle. For example, `InstructionView::set_metadata` and
-`InstructionView::push_debug_record` require a mutable view and an
-unverified module. Their metadata operands carry a brand and module tag.
+handle. Instruction attachments use `set_instruction_metadata` on an
+exclusive owner, layout token, or module editor. The legacy
+`InstructionView::push_debug_record` requires a mutable view and an
+unverified module. Metadata operands carry a brand and module tag.
 
 These fixtures exercise different parts of the contract:
 
 - [A verified module cannot provide the mutation token](../crates/llvmkit-ir/tests/compile_fail/verified_module_metadata_is_immutable.rs).
-- [A read-only instruction cannot call the metadata mutator](../crates/llvmkit-ir/tests/compile_fail/verified_instruction_metadata_is_read_only.rs).
+- [A verified owner cannot edit instruction attachments](../crates/llvmkit-ir/tests/compile_fail/verified_instruction_metadata_is_read_only.rs).
+- [A live analysis prevents an attachment edit](../crates/llvmkit-ir/tests/compile_fail/instruction_metadata_requires_releasing_analysis.rs).
 - [A verification-only analysis read cannot cross into an unverified module](../crates/llvmkit-ir/tests/compile_fail/memory_location_across_unverify.rs).
 
 ## 11. Passes cannot lie about what they preserve

@@ -414,7 +414,7 @@ compile-fail fixtures in `crates/llvmkit-ir/tests/compile_fail/`, registered in
 - Saved-handle mutators require a `CanMutate` handle (`Module::view` on a
   `Module<B, Verified>` mints `ReadOnly` ones, which have no mutators), and
   most also take the `&Module<B, Unverified>` token, so verified modules cannot
-  be mutated through old ids or handles without explicitly `unverify()`ing. As
-  of 0.0.4 this includes the instruction metadata mutators
-  (`InstructionView::set_metadata`, `push_debug_record`, and their
-  `Instruction` twins), which previously took no token.
+  be mutated through old IDs or handles without explicitly calling
+  `unverify()`. Instruction attachments use `set_instruction_metadata`
+  on an exclusive unverified owner, layout token, or module editor.
+  `push_debug_record` uses the unverified module token and a mutable view.

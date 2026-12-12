@@ -2164,7 +2164,7 @@ pub enum IrError {
     /// [`metadata_set`](crate::Module::metadata_set),
     /// [`named_metadata_add_operand`](crate::Module::named_metadata_add_operand),
     /// …) and by the attachment setters
-    /// ([`InstructionView::set_metadata`](crate::InstructionView::set_metadata),
+    /// ([`Module::set_instruction_metadata`](crate::Module::set_instruction_metadata),
     /// [`push_debug_record`](crate::InstructionView::push_debug_record), and
     /// the `FunctionValue` / global siblings).
     #[error("metadata id belongs to a different Module")]

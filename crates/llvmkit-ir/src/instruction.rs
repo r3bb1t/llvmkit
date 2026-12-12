@@ -1001,9 +1001,10 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         core::cell::Ref::map(self.data().debug_records.borrow(), Vec::as_slice)
     }
 
-    /// Append a debug record. Takes the `Unverified` module token for the same
-    /// reason as [`set_metadata`](Self::set_metadata), and tag-checks every
-    /// metadata and value operand the record carries against it.
+    /// Append a debug record using the `Unverified` module token.
+    /// Tag-checks the record's metadata and value operands against that token.
+    ///
+    /// Instruction attachments use [`Module::set_instruction_metadata`].
     pub fn push_debug_record(
         &self,
         module_token: &'ctx Module<B, Unverified>,
