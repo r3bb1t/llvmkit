@@ -434,6 +434,75 @@ The checked add probe contained 20 integer comparisons against M4's 11.
 The protected probe retained six. These counts describe the emitted helper
 bodies, not dynamic branch counts. Recheck the cost after migration.
 
+### M5 placement, verification and SSA resume
+
+At `176f03331f43e9993c9c834cd861232881b2b10c`,
+`placed_instructions()?` checks a retained block once. Both the mutable
+and read-only routes refuse a fresh snapshot on an interrupted owner.
+An existing snapshot remains historical. `TermEdit::Uneditable` carries
+`ReadOnly`. The verifier can reuse the current successful managed walk
+on exit. Check coherence, semantic publication state and the newest
+constant user first. Still advance the public verification generation.
+Public `unverify` discards the witness and `verify_borrowed` always walks.
+Resumed SSA loans check predecessor multiplicities in place when use
+lists have their usual ordering. Reordering uses retains an exact
+multiset comparison. The cache lasts only for the loan.
+
+**Checks.** Tree `8263675e1c38438ec5eabd29491a7104efbbf827` passed 823
+tests using the previous focused command plus `capability_typestate`,
+`folder_availability`, `ownership_boundaries`, `forward_references`,
+`mutation_basic`, `derived_struct_schema` and `view_iterator_capture`.
+Following independent review, tree
+`2957faab81f7b6faff0ed780a58d0773785cee87` passed the seven
+`--workspace --all-features --lib identity_admission_tests` cases and
+strict Clippy. Added cases check a fresh constant user immediately
+before consuming verification and a real edit creating an unterminated
+block. The final tree `4ea13d9021ef9b0d95186368f8e4a0cf188e5e5c`
+updated one diagnostic source excerpt after formatting. The initial
+trybuild session was interrupted. All four groups passed on a fresh
+Rust 1.96.0 run without blessing.
+
+**Matched release run.** [Raw pairs](ownership-implementation/m5-reuse/pairs.csv),
+[summary](ownership-implementation/m5-reuse/summary.csv) and
+[IR digests](ownership-implementation/m5-reuse/digests.csv) compare the
+same M4 library against `8263675e`. Follow the
+[CFG recipe](ownership-implementation/m5-cfg/README.md) through the six
+main series. Reuse M4's exact artifact or rebuild it with the same
+options. The only consumer change after `prepare.sh` is
+`entry.placed_instructions()?.collect()` in the head side's `measure.rs`.
+All 24 [input hashes](ownership-implementation/m5-reuse/inputs.sha256)
+were checked again on a separate export. To recreate the measured Rust
+library inputs from the published commit, omit the extra tests and
+documentation described above. They make no release code changes.
+
+| Workload | Pairs | Median | Upper | Difference in allocation calls |
+| --- | ---: | ---: | ---: | ---: |
+| Lifting repeat | 48 | 1.1513 | 1.1604 | −21,612 |
+| Clone repeat | 48 | 1.0335 | 1.0382 | −6,012 |
+| Invoke spilling | 24 | 0.9959 | 0.9995 | −19,393 |
+| Warm MemorySSA repeat | 64 | 0.9532 | 0.9560 | −211 |
+
+CFG repair verifies the modified module even with a cold analysis cache.
+Consuming verification previously ran that traversal again. The walk
+counter and reduced allocations support the explanation for the clone and
+spill changes. They do not establish the exact timing cost of that walk.
+Control bounds still exceed 1.05 for lift-drive (1.2583), clone-before
+(1.0535), memory acquisition (1.1404 and 1.1324) and memory lookup
+(1.2012 and 1.3295). Handle sizes and helper comparison counts matched
+the previous run. No performance waiver.
+
+**Attribution.** Separately, Callgrind 3.24.0 on the same two `phases`
+binaries with `lift-drive 120` counted 19,582,215 and 24,452,340 executed
+instructions for the whole process. Inspect callers with
+`callgrind_annotate --tree=caller --auto=no --threshold=99.99`.
+In the candidate, `KeyedList::contains` was called 1,940 times from
+`require_block`, 1,815 from `admit_block` and 1,815 from
+`local_parent_function_id`. Counting instructions also creates block
+and instruction snapshots on each lifting step. Recheck repeated
+membership and allocation costs without changing the consumer workload.
+Instruction counts include warmup and teardown and are separate from
+the paired wall times.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
