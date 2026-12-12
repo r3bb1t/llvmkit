@@ -38,6 +38,7 @@ use super::value::{
 };
 use super::value_id::{GlobalId, ViewIn};
 use crate::Branded;
+use crate::layout_token::ConstantPublication;
 use crate::support::alignment::MaybeAlign;
 
 // --------------------------------------------------------------------------
@@ -191,8 +192,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
             .ptr_type(addr_space.unwrap_or_else(|| global.address_space()))
             .as_type()
             .slot_trusting_same_module();
-        let id = owner
-            .context()
+        let id = ConstantPublication::from_globals(self)
             .intern_constant_gep_offset(ptr_ty, global.id, off);
         Ok(Constant::from_parts(Value::from_parts(id, owner, ptr_ty)))
     }
@@ -221,8 +221,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         let module = owner.module();
         module.require_no_assembly_observation()?;
         let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
-        let id = module
-            .context()
+        let id = ConstantPublication::from_globals(self)
             .intern_constant_symbol_delta(i64_ty, base.id, other.id);
         Ok(ConstantIntValue::<i64, B>::from_parts_typed(
             Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
@@ -244,8 +243,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         let module = owner.module();
         module.require_no_assembly_observation()?;
         let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
-        let id = module
-            .context()
+        let id = ConstantPublication::from_globals(self)
             .intern_constant_symbol_delta_plus(i64_ty, base.id, other.id, addend);
         Ok(ConstantIntValue::<i64, B>::from_parts_typed(
             Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
@@ -762,7 +760,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        match &v.data().kind {
+        match &v.live_data()?.kind {
             ValueKindData::GlobalVariable(_) => Ok(Self {
                 // Internal: a re-wrap that keeps `v`'s own module.
                 id: v.slot_trusting_same_module(),

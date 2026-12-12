@@ -1094,3 +1094,29 @@ fn a_struct_no_schema_holds_can_be_renamed() -> Result<(), IrError> {
     assert_eq!(point.name(), Some("Old"));
     Ok(())
 }
+
+/// llvmkit-specific (D11). A previously typed struct can outlive Value::doRAUW
+/// (llvm/lib/IR/Value.cpp). The schema must still admit the value before
+/// holding the struct's name.
+#[test]
+fn a_retired_struct_cannot_hold_a_schema_name() -> Result<(), IrError> {
+    use llvmkit_ir::{SchemaValue, StructValue};
+
+    let mut module = module_new!("retired_schema")?;
+    let mut key = module.layout_token();
+    let i32_ty = key.module().i32_type();
+    let hand = key.types().get_or_insert_named_struct("Point")?;
+    key.types()
+        .set_struct_body_dyn(hand, [i32_ty, i32_ty], false)?;
+    let forward = key
+        .constants()
+        .forward_ref_value_placeholder(hand.as_type())?;
+    let raw = StructValue::try_from(forward.as_value())?;
+    forward.replace_all_uses_with(&mut key, hand.as_type().poison().as_erased())?;
+    assert!(matches!(
+        SchemaValue::<Point, _>::try_new(raw),
+        Err(IrError::ErasedValueId)
+    ));
+    key.types().set_struct_name(hand, "Available")?;
+    Ok(())
+}

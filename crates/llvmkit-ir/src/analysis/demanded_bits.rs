@@ -23,6 +23,7 @@ use crate::pass_manager::analysis_manager::{
     AllAnalysesOnFunction, FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisQueries,
     FunctionAnalysisResult, FunctionAnalysisVacancy, PrefetchableAnalysis, PreservedAnalyses,
 };
+use crate::publication_cell::PublicationCell;
 use crate::r#type::{Type, TypeKind, TypeSlotAccess};
 use crate::value::{IntValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use crate::value_id::IntValueId;
@@ -48,9 +49,7 @@ pub fn simplify_demanded_bits_pass<B: ModuleBrand>()
         |phases: &mut FunctionPhases<'_, '_, '_, B, PatchBody>| {
             phases.edit(|editor| {
                 // The next iteration computes demanded bits from the edited IR.
-                while simplify_demanded_bits_iteration(editor)? {
-                    editor.record_body_edit();
-                }
+                while simplify_demanded_bits_iteration(editor)? {}
                 Ok(())
             })
         },
@@ -1283,7 +1282,7 @@ fn simplify_xor_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
 
 fn shrink_demanded_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
     user: Value<'ctx, B>,
-    operand: &core::cell::Cell<ValueSlot>,
+    operand: &PublicationCell<ValueSlot>,
     demanded: &ApInt,
 ) -> IrResult<bool> {
     let current = value_from_slot(user, operand.get());
@@ -1302,7 +1301,7 @@ fn shrink_demanded_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
 
 fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
     user: Value<'ctx, B>,
-    operand: &core::cell::Cell<ValueSlot>,
+    operand: &PublicationCell<ValueSlot>,
     replacement: Value<'ctx, B>,
 ) -> IrResult<bool> {
     let old_id = operand.get();
@@ -1322,10 +1321,8 @@ fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
     let slot = user.slot_trusting_same_module();
     drop_zext_nneg_for_replaced_operand(&edit, slot, old_id);
     drop_zext_nneg_for_replaced_uses(&edit, slot);
-    if let ValueKindData::Instruction(inst) = &user.data().kind {
-        inst.invalidate_match();
-    }
-    operand.set(new_id);
+    edit.invalidate_instruction_match(slot);
+    operand.set(&edit, new_id);
     let edge = ValueUse::Instruction(slot);
     edit.remove_use(old_id, edge);
     edit.add_use(new_id, edge);

@@ -349,7 +349,7 @@ entry:
                 let entry = editor.function().entry_block().unwrap();
                 let other = entry.instructions().nth(6).unwrap();
                 editor.replace_operand_erased(
-                    other.operand_use(0).unwrap(),
+                    &other.as_non_terminator().unwrap().operand_target(0)?,
                     other.operand(1).unwrap().id(),
                 )
             })?;
@@ -362,8 +362,14 @@ entry:
                 let q = entry.instructions().nth(1).unwrap().to_erased().id();
                 let second = entry.instructions().nth(4).unwrap();
                 let third = entry.instructions().nth(5).unwrap();
-                editor.replace_operand_erased(third.operand_use(0).unwrap(), q)?;
-                editor.replace_operand_erased(third.operand_use(0).unwrap(), p)?;
+                editor.replace_operand_erased(
+                    &third.as_non_terminator().unwrap().operand_target(0)?,
+                    q,
+                )?;
+                editor.replace_operand_erased(
+                    &third.as_non_terminator().unwrap().operand_target(0)?,
+                    p,
+                )?;
                 assert!(matches!(
                     editor.eliminate_redundant_loads(stale),
                     Err(IrError::StaleAnalysis)

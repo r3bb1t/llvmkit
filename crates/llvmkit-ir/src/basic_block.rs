@@ -49,7 +49,7 @@ use super::value_id::BlockId;
 use super::value_id::ViewIn;
 use super::{DebugLoc, IrError, IrResult, Type};
 use crate::Branded;
-use core::cell::{Cell, RefCell};
+use core::cell::Cell;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
@@ -746,9 +746,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlock<'ctx, Dyn, Unterminated, B> {
             .as_type()
             .slot_trusting_same_module();
         let edit = module.begin_publication(None)?;
-        let id = edit.core().context().push_value(ValueData {
+        let id = edit.push_value(ValueData {
             ty: label_ty,
-            name: RefCell::new((!name.is_empty()).then_some(name)),
+            name: crate::publication_cell::PublicationStorage::new(
+                (!name.is_empty()).then_some(name),
+            ),
             debug_loc: None,
             kind: ValueKindData::BasicBlock(BasicBlockData::new(None)),
             use_list: UseListStorage::new(),
@@ -1121,7 +1123,7 @@ impl<
     /// Yields nothing for unterminated blocks and terminators without successors.
     ///
     /// A snapshot, not a borrow: the terminator's destination list lives behind
-    /// a [`RefCell`], so the ids are read out once and the iterator owns them —
+    /// a [`RefCell`](core::cell::RefCell), so the ids are read out once and the iterator owns them —
     /// holding the iterator can never conflict with an edit. The `use<..>`
     /// bound keeps `&self` out of the returned opaque type for the same reason
     /// it does on [`instructions`](Self::instructions).
@@ -1150,11 +1152,8 @@ impl<
     fn invalidate_adjacent(&self, slot: Option<ValueSlot>) {
         if let Some(slot) = slot
             && let ValueKindData::Instruction(inst) = &self.module.value_data(slot).kind
-            // Only computation targets observe neighbors. A branch plan
-            // depends on its own operands and placement.
-            && !inst.kind.is_terminator()
         {
-            inst.invalidate_match();
+            inst.invalidate_neighbours();
         }
     }
 
@@ -1573,7 +1572,8 @@ impl<
                 break;
             };
             for incoming in phi.incoming.write(edit).iter_mut() {
-                if incoming.1 == old {
+                if incoming.1 == old && old != new {
+                    data.invalidate_match();
                     incoming.1 = new;
                 }
             }
@@ -2050,12 +2050,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
     type Error = IrError;
 
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        match v.data().kind {
+        // The value retains its owner but can outlive erasure.
+        let id = v.slot_trusting_same_module();
+        let data = v.module.live_value_data(id)?;
+        match data.kind {
             ValueKindData::BasicBlock(_) => Ok(Self {
-                // Internal: a re-wrap that keeps `v`'s own module.
-                id: v.slot_trusting_same_module(),
+                id,
                 module: v.module,
-                ty: v.ty().slot_trusting_same_module(),
+                ty: data.ty,
                 _r: PhantomData,
                 _params: PhantomData,
             }),

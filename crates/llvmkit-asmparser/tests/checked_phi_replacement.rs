@@ -44,11 +44,16 @@ join:
                     panic!("expected phi");
                 };
                 assert!(matches!(
-                    editor.replace_phi_incoming_erased(&phi, parallel, new.id(), old.id()),
+                    phi.incoming_target(block("join").id(), old.id()),
+                    Err(IrError::PhiEdit(PhiEditError::MissingPredecessor))
+                ));
+                assert!(matches!(
+                    phi.incoming_target(parallel, new.id()),
                     Err(IrError::PhiEdit(PhiEditError::StaleIncomingValue))
                 ));
                 assert!(!editor.is_dirty());
-                editor.replace_phi_incoming_erased(&phi, parallel, old.id(), new.id())?;
+                let observed = phi.incoming_target(parallel, old.id())?;
+                editor.replace_phi_incoming_erased(&observed, new.id())?;
                 assert_eq!(old.users().count(), 1);
                 assert_eq!(new.users().count(), 2);
                 assert_eq!(
@@ -57,6 +62,89 @@ join:
                         .collect::<Vec<_>>(),
                     [new.id(), new.id(), old.id()],
                 );
+                Ok(())
+            })
+        },
+    );
+    run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific ownership of a selected predecessor's contribution.
+/// PHINode::setIncomingValue in llvm/include/llvm/IR/Instructions.h and
+/// Verifier::visitBasicBlock in llvm/lib/IR/Verifier.cpp govern the update.
+#[test]
+fn owned_phi_incoming_rejects_restored_parallel_values() -> IrResult<()> {
+    use llvmkit_ir::{FunctionView, VerifiedRead};
+
+    let module = parse_dynamic(
+        r"
+define i32 @f(i1 %cond, i32 %a, i32 %b) {
+entry:
+  br i1 %cond, label %join, label %join
+join:
+  %result = phi i32 [ %a, %entry ], [ %a, %entry ]
+  ret i32 %result
+}
+",
+    )
+    .unwrap()
+    .verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            let (target, pred, a, b) = phases.read(
+                |function: FunctionView<'_, DynBrand>, read: VerifiedRead<'_, DynBrand>| {
+                    let pred = function.entry_block().unwrap().id();
+                    let block = function.basic_blocks().nth(1).unwrap();
+                    let Some(InstructionKind::Phi(phi)) =
+                        block.instructions().next().unwrap().kind()
+                    else {
+                        panic!("expected phi");
+                    };
+                    let original = phi.incoming(0)?.0.id();
+                    let alternate = function
+                        .module()
+                        .resolve(function.id())?
+                        .param(2)?
+                        .as_erased()
+                        .id();
+                    IrResult::Ok((
+                        phi.incoming_target(pred, original)?.with_analysis(read)?,
+                        pred,
+                        original,
+                        alternate,
+                    ))
+                },
+            )??;
+            phases.edit(|editor| {
+                editor.replace_phi_incoming_erased(&target, a)?;
+                assert!(!editor.is_dirty());
+                {
+                    let mut worklist = editor.worklist();
+                    let phi = worklist.step().unwrap().to_erased().id();
+                    assert!(worklist.step().is_none());
+                    worklist.replace_phi_incoming_erased(&target, b)?;
+                    assert_eq!(worklist.step().unwrap().to_erased().id(), phi);
+                    assert!(worklist.step().is_none());
+                }
+                let block = editor.function().basic_blocks().nth(1).unwrap();
+                let Some(InstructionKind::Phi(phi)) = block.instructions().next().unwrap().kind()
+                else {
+                    panic!("expected phi");
+                };
+                assert!(phi.incomings().all(|(value, _)| value.id() == b));
+                let restore = phi.incoming_target(pred, b)?;
+                editor.replace_phi_incoming_erased(&restore, a)?;
+                assert!(phi.incomings().all(|(value, _)| value.id() == a));
+                Ok(())
+            })?;
+            phases.edit(|editor| {
+                assert!(matches!(
+                    editor.replace_phi_incoming_erased(&target, b),
+                    Err(IrError::PhiEdit(PhiEditError::StaleIncomingValue))
+                ));
+                assert!(!editor.is_dirty());
                 Ok(())
             })
         },

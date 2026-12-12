@@ -1062,6 +1062,7 @@ pub(super) fn apply<B: ModuleBrand>(
         let ValueKindData::Instruction(data) = &context.value_data(phi.instruction).kind else {
             unreachable!("validated phi instruction");
         };
+        data.invalidate_match();
         let InstructionKindData::Phi(data) = &data.kind else {
             unreachable!("validated phi payload");
         };
@@ -1289,5 +1290,51 @@ mod tests {
         assert!(ir.try_view(phi).is_none());
         assert!(ir.try_view(target).is_none());
         Ok(())
+    }
+
+    /// llvmkit-specific. BasicBlock::eraseFromParent (llvm/lib/IR/BasicBlock.cpp)
+    /// also retires the block's instructions. Neither a saved insertion point
+    /// nor a retained erased value can acquire a fresh view after removal.
+    #[test]
+    fn removed_block_and_terminator_reject_narrowing_and_restore() -> IrResult<()> {
+        let mut module = Module::dynamic("removed-anchor");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let function = ir.resolve(f)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let dead = function.append_basic_block(&mut key, "dead")?;
+        let target = dead.id().as_dyn();
+        let block_value = dead.to_erased();
+        IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+        let (_, ret) = IrBuilder::at_end(&mut key, dead)?.ret_void()?;
+        let instruction_value = ret.to_erased();
+        let saved = IrBuilder::new_for::<()>(&mut key)
+            .position_before(ret.placed().expect("attached return"))?
+            .save_insert_point();
+        let mut plan = CfgEditPlan::new()?;
+        plan.remove_dead_block(target);
+        apply(
+            ir,
+            function.as_function().as_view(),
+            plan,
+            &mut Vec::new(),
+            &Cell::new(0),
+        )?;
+        assert!(matches!(
+            crate::BasicBlockLabel::try_from(block_value),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            InstructionView::try_from(instruction_value),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            IrBuilder::new_for::<()>(&mut key).restore_insert_point(saved),
+            Err(IrError::ErasedValueId)
+        ));
+        module.verify().map(|_| ())
     }
 }

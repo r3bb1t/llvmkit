@@ -816,6 +816,36 @@ fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<
         panic!("prefetch refusal must preserve verification");
     };
     assert_eq!(module.id(), original);
+
+    // In a pipeline, a previous rewrite can invalidate the verifier witness
+    // before either kind of hand-written member requests its providers.
+    // Verifier::visitBasicBlock must reject this before the missing analysis.
+    let malformed = || {
+        inspect_then_rewrite(
+            |module: ModuleView<'_, DynBrand>| module.functions().next().map(FunctionView::id),
+            |editor, id| {
+                editor.append_basic_block(id, "missing_terminator")?;
+                Ok(())
+            },
+        )
+    };
+    let mut pipeline = llvmkit_ir::module_pipeline((malformed(), MustPrefetch));
+    assert!(matches!(
+        pipeline.run(module, &mut analyses),
+        Err(IrError::VerifierFailure { .. })
+    ));
+
+    let mut module = Module::dynamic("function-member");
+    module
+        .layout_token()
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let functions = llvmkit_ir::for_each_function(llvmkit_ir::function_pipeline((MustPrefetch,)));
+    let mut pipeline = llvmkit_ir::module_pipeline((malformed(), functions));
+    assert!(matches!(
+        pipeline.run(module.verify()?, &mut analyses),
+        Err(IrError::VerifierFailure { .. })
+    ));
     Ok(())
 }
 
@@ -1012,5 +1042,111 @@ fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
             .to_string()
             .contains("@marker = global i32 0")
     );
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM's in-place pass driver in
+/// llvm/include/llvm/IR/PassManagerImpl.h has no verified owner to return.
+/// A refused edit after lending a positioned builder still has its entry proof.
+#[test]
+fn unused_builder_recovers_the_verified_function_owner() -> IrResult<()> {
+    fn refuse(editor: &mut llvmkit_ir::BodyEditor<'_, DynBrand>, (): ()) -> IrResult<()> {
+        let block = editor.function().entry_block().expect("definition");
+        let anchor = block.placed_instructions().last().expect("terminator");
+        let _builder = editor.builder_before(anchor)?;
+        Err(BuilderError::OperandUnavailable.into())
+    }
+
+    let mut module = Module::dynamic("unused-builder");
+    let mut layout = module.layout_token();
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = layout
+        .module()
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
+    IrBuilder::at_end(&mut layout, entry)?.ret_void()?;
+    let module = module.verify()?;
+    let original = module.id();
+    let failure = run_function_pass_recover(
+        llvmkit_ir::inspect_then_patch(|_: FunctionView<'_, DynBrand>| Some(()), refuse),
+        module,
+        function.as_function(),
+        &mut Analyses::new(),
+    )
+    .expect_err("the editor declined after acquiring a builder");
+    assert!(matches!(
+        *failure.cause,
+        IrError::Builder(BuilderError::OperandUnavailable)
+    ));
+    let RecoveredModule::Unchanged(module) = failure.module else {
+        panic!("no edit was published");
+    };
+    assert_eq!(module.id(), original);
+    Ok(())
+}
+
+/// llvmkit-specific ownership extension of llvm/lib/IR/PassManager.cpp.
+/// A module editor loan is distinct from the first actual publication.
+#[test]
+fn unused_module_editor_recovers_the_verified_owner() -> IrResult<()> {
+    fn refuse(editor: &mut ModuleEditor<'_, DynBrand>, (): ()) -> IrResult<()> {
+        let _declarations = editor.globals();
+        Err(BuilderError::OperandUnavailable.into())
+    }
+    let module = Module::dynamic("unused-globals").verify()?;
+    let original = module.id();
+    let failure = run_module_pass_recover(
+        inspect_then_rewrite(|_: ModuleView<'_, DynBrand>| Some(()), refuse),
+        module,
+        &mut Analyses::new(),
+    )
+    .expect_err("the editor declined before a declaration");
+    assert!(matches!(
+        *failure.cause,
+        IrError::Builder(BuilderError::OperandUnavailable)
+    ));
+    let RecoveredModule::Unchanged(module) = failure.module else {
+        panic!("no edit was published");
+    };
+    assert_eq!(module.id(), original);
+    Ok(())
+}
+
+/// llvmkit-specific. As in llvm/include/llvm/IR/PassManagerImpl.h,
+/// instrumentation observes the analyses reported by each pass.
+#[test]
+fn empty_module_edits_report_no_invalidation() -> IrResult<()> {
+    use llvmkit_ir::{
+        ModulePhases, PassInstrumentationCallbacks, iterative_module, run_module_pass,
+    };
+    use std::rc::Rc;
+
+    let empty = |editor: &mut ModuleEditor<'_, DynBrand>, (): ()| {
+        let _functions = editor.patch_functions();
+        Ok(())
+    };
+    let module = Module::dynamic("unused-pass").verify()?;
+    let mut analyses = Analyses::new();
+    let events = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&events);
+    let callbacks = PassInstrumentationCallbacks::new();
+    callbacks.register_after_pass_callback(move |_, result| {
+        assert!(result.are_all_preserved());
+        observed.set(observed.get() + 1);
+    });
+    analyses.set_module_instrumentation(callbacks);
+    let module = run_module_pass(
+        inspect_then_rewrite(|_: ModuleView<'_, DynBrand>| Some(()), empty),
+        module,
+        &mut analyses,
+    )?
+    .verify()?;
+    let pass = iterative_module(|phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| empty(editor, ()))
+    });
+    run_module_pass(pass, module, &mut analyses)?.verify()?;
+    assert_eq!(events.get(), 2);
     Ok(())
 }

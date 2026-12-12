@@ -75,12 +75,7 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
         CAPPED,
     ),
     ("constant_fold.rs", "fold_shuffle_vector", 2, MASK),
-    (
-        "constant_fold.rs",
-        "shufflevector_mask_from_constant",
-        4,
-        MASK_STORAGE,
-    ),
+    ("constant_fold.rs", "decode_resolved_mask", 4, MASK_STORAGE),
     (
         "constant_fold.rs",
         "aggregate_elements_for_rebuild",

@@ -8,6 +8,7 @@ use crate::analysis::alias_analysis_evaluator::{evaluate_aliases, write_alias_qu
 use crate::analysis::iterated_dominance_frontier::ForwardIdfCalculator;
 use crate::analysis::memory_ssa::{MemorySsaAnalysis, MemorySsaRead};
 use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
+use crate::module::AnalysisRevision;
 use crate::pass_access::{ModAccess, MutatingFn};
 use crate::pass_context::{
     BasicBlockView, FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport,
@@ -730,13 +731,7 @@ pub struct FunctionPhases<'m, 'a, 'ctx, B: ModuleBrand, Access: MutatingFn = Res
     function: FunctionView<'m, B>,
     fam: &'a mut FunctionAnalysisManager<'ctx, B>,
     preserved: PreservedAnalyses,
-    edit_status: EditStatus,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EditStatus {
-    Ready,
-    Interrupted,
+    pending: Option<AnalysisRevision>,
 }
 
 impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, Access> {
@@ -755,19 +750,25 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
 
     /// Lend this pass's editor and invalidate or repair the cached analyses.
     ///
-    /// A failed edit can leave changes in the IR. Cached results are cleared before
+    /// A nonempty CFG update log requires verification before this phase
+    /// succeeds, even when no analysis is cached. A coherent edit that
+    /// fails verification may be corrected in a later edit phase.
+    ///
+    /// A failed edit can leave changes in the IR. Changed inputs lose cached results before
     /// returning the error, and a subsequent read must pass verification again.
+    /// An interrupted publication prevents further editor loans.
     pub fn edit<Output>(
         &mut self,
         apply: impl for<'edit> FnOnce(&mut FunctionEditor<'edit, B, Access>) -> IrResult<Output>,
     ) -> IrResult<Output> {
         self.recover_interrupted_edit();
         let module = self.function.module();
-        let was_verified = module.verified_for_pass();
+        module.core_ref().require_coherent()?;
+
         let before = module.analysis_revision();
-        module.mark_edited();
-        self.edit_status = EditStatus::Interrupted;
-        let mut editor = Access::into_mutator::<B, ()>(self.token, self.function, ());
+        self.pending = Some(before);
+        let mut editor =
+            Access::into_mutator::<B, ()>(CrateOnly(()), self.token, self.function, ());
         let output = match apply(&mut editor) {
             Ok(output) => output,
             Err(error) => {
@@ -780,20 +781,14 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
             return Err(error);
         }
         let (mut preservation, changes) =
-            Access::finish_editor::<B>(CrateOnly(()), editor).into_parts();
+            Access::finish_editor::<B>(CrateOnly(()), editor).for_run(self.function, before);
         self.preserved.intersect(preservation.clone());
-        if preservation.are_all_preserved() && was_verified {
-            module.restore_verified_for_pass();
-        }
-        if !changes.is_empty() {
-            // Repair only on verified IR. If the editor left the IR temporarily
-            // malformed, discard results and let the next read's verifier decide.
-            if let Err(error) = self.function.module().verify_for_pass() {
-                self.recover_interrupted_edit();
-                return Err(error);
-            }
+        if let Err(error) =
             self.fam
-                .flush_cfg_updates(self.function, before, &changes, &mut preservation);
+                .flush_cfg_updates(self.function, before, &changes, &mut preservation)
+        {
+            self.recover_interrupted_edit();
+            return Err(error);
         }
         if let Err(error) = self
             .fam
@@ -802,17 +797,22 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
             self.recover_interrupted_edit();
             return Err(error);
         }
-        self.edit_status = EditStatus::Ready;
+        self.pending = None;
         Ok(output)
     }
 
     fn recover_interrupted_edit(&mut self) {
-        if self.edit_status == EditStatus::Interrupted {
-            // A handler may catch an unwind and resume before the edit has
-            // reported its changes. Treat that transition as an incomplete edit.
-            self.preserved = PreservedAnalyses::none();
-            self.fam.clear_function(self.function);
-            self.edit_status = EditStatus::Ready;
+        // A handler may catch an unwind after a publication but before
+        // returning its report. Only a changed or incoherent owner loses
+        // its analysis entries. A refused attempt can use the same proof.
+        if let Some(before) = self.pending.take() {
+            let module = self.function.module();
+            if !module.matches_analysis_revision(before)
+                || module.core_ref().require_coherent().is_err()
+            {
+                self.preserved = PreservedAnalyses::none();
+                self.fam.clear_function(self.function);
+            }
         }
     }
 }
@@ -863,7 +863,7 @@ where
         self.handler
             .invoke(CrateOnly(()), function, fam)?
             .into_result(CrateOnly(()))?;
-        Ok(FnReport::from_pa(PreservedAnalyses::all()))
+        Ok(FnReport::from_pa(function, PreservedAnalyses::all()))
     }
 }
 
@@ -895,10 +895,9 @@ where
             .invoke(CrateOnly(()), function, fam)?
             .into_result(CrateOnly(()))?
         else {
-            return Ok(FnReport::from_pa(PreservedAnalyses::all()));
+            return Ok(FnReport::from_pa(function, PreservedAnalyses::all()));
         };
-        function.module().mark_edited();
-        let mut editor = Access::into_mutator::<B, ()>(token.0, function, ());
+        let mut editor = Access::into_mutator::<B, ()>(CrateOnly(()), token.0, function, ());
         (self.apply)(&mut editor, plan)?;
         Ok(Access::finish_editor::<B>(CrateOnly(()), editor))
     }
@@ -930,11 +929,11 @@ where
             function,
             fam,
             preserved: PreservedAnalyses::all(),
-            edit_status: EditStatus::Ready,
+            pending: None,
         };
         (self.handler)(&mut phases)?;
         phases.recover_interrupted_edit();
-        Ok(FnReport::from_pa(phases.preserved))
+        Ok(FnReport::from_pa(function, phases.preserved))
     }
 }
 
@@ -1208,9 +1207,23 @@ pub struct ModulePhases<'m, 'a, 'ctx, B: ModuleBrand, Access: ModAccess = Rewrit
     mam: &'a mut ModuleAnalysisManager<'ctx, B>,
     fam: &'a mut FunctionAnalysisManager<'ctx, B>,
     preserved: PreservedAnalyses,
+    pending: Option<AnalysisRevision>,
 }
 
 impl<'ctx, B: ModuleBrand, Access: ModAccess> ModulePhases<'_, '_, 'ctx, B, Access> {
+    /// A callback may unwind and be caught before a normal phase exit.
+    /// Always reconcile any such publication before the next loan.
+    fn finish_edit(&mut self) {
+        if let Some(before) = self.pending.take()
+            && (!self.module.matches_analysis_revision(before)
+                || self.module.core_ref().require_coherent().is_err())
+        {
+            self.preserved = PreservedAnalyses::none();
+            self.mam.clear_module(self.module.id());
+            self.fam.clear_module(self.module.id());
+        }
+    }
+
     /// Verify if needed and lend the module inputs requested by the handler.
     ///
     /// Errors propagate from verification or analysis preparation.
@@ -1218,6 +1231,7 @@ impl<'ctx, B: ModuleBrand, Access: ModAccess> ModulePhases<'_, '_, 'ctx, B, Acce
     where
         H: ModuleHandler<B, Args, Output>,
     {
+        self.finish_edit();
         self.module.verify_for_pass()?;
         handler.invoke(CrateOnly(()), self.module, self.mam)
     }
@@ -1233,6 +1247,7 @@ impl<'ctx, B: ModuleBrand, Access: ModAccess> ModulePhases<'_, '_, 'ctx, B, Acce
     where
         H: FunctionHandler<B, Args, Output>,
     {
+        self.finish_edit();
         let function = self.module.resolve(function)?;
         let function = FunctionView::from(function);
         function.module().verify_for_pass()?;
@@ -1242,16 +1257,20 @@ impl<'ctx, B: ModuleBrand, Access: ModAccess> ModulePhases<'_, '_, 'ctx, B, Acce
 
 impl<B: ModuleBrand> ModulePhases<'_, '_, '_, B, RewriteModule> {
     /// Lend a module editor for one rewrite. Both manager caches for this
-    /// module expire when the editor is handed out.
+    /// module expire on publication. An interrupted publication
+    /// prevents this phase from succeeding or lending another editor.
     pub fn edit<Output>(
         &mut self,
         edit: impl for<'edit> FnOnce(&mut ModuleEditor<'edit, B>) -> IrResult<Output>,
     ) -> IrResult<Output> {
-        self.module.mark_edited();
-        self.preserved = PreservedAnalyses::none();
-        self.mam.clear_module(self.module.id());
-        self.fam.clear_module(self.module.id());
-        edit(&mut ModuleEditor::new(self.token))
+        self.finish_edit();
+        self.module.core_ref().require_coherent()?;
+        let mut editor = ModuleEditor::new(self.token);
+        self.pending = Some(editor.start_revision());
+        let output = edit(&mut editor);
+        self.finish_edit();
+        self.module.core_ref().require_coherent()?;
+        output
     }
 }
 
@@ -1300,7 +1319,7 @@ where
         self.handler
             .invoke(CrateOnly(()), module, mam)?
             .into_result(CrateOnly(()))?;
-        Ok(ModReport::from_pa(PreservedAnalyses::all()))
+        Ok(ModReport::from_pa(module, PreservedAnalyses::all()))
     }
 }
 
@@ -1331,9 +1350,8 @@ where
             .invoke(CrateOnly(()), module, mam)?
             .into_result(CrateOnly(()))?
         else {
-            return Ok(ModReport::from_pa(PreservedAnalyses::all()));
+            return Ok(ModReport::from_pa(module, PreservedAnalyses::all()));
         };
-        module.mark_edited();
         let mut editor = ModuleEditor::new(token.0);
         (self.apply)(&mut editor, plan)?;
         Ok(editor.done())
@@ -1368,8 +1386,10 @@ where
             mam,
             fam,
             preserved: PreservedAnalyses::all(),
+            pending: None,
         };
         (self.handler)(&mut phases)?;
-        Ok(ModReport::from_pa(phases.preserved))
+        phases.finish_edit();
+        Ok(ModReport::from_pa(module, phases.preserved))
     }
 }

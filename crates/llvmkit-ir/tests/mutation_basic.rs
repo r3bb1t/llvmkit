@@ -1110,6 +1110,20 @@ fn retained_lifecycle_checks_current_placement() -> Result<(), IrError> {
     let (detached, _) = cursor.step().unwrap();
     removed.erase_from_parent(&mut key)?;
     let detached = detached.detach_from_parent(&mut key)?;
+    assert!(matches!(
+        llvmkit_ir::InstructionView::try_from(a.to_erased()),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        llvmkit_ir::IntValue::<i32, _>::try_from(a.to_erased()),
+        Err(IrError::ErasedValueId)
+    ));
+    let _live = llvmkit_ir::IntValue::<i32, _>::try_from(b.to_erased())?;
+    assert!(
+        llvmkit_ir::InstructionView::try_from(b.to_erased())?
+            .parent()
+            .is_none()
+    );
     assert!(a.parent().is_none());
     assert!(a.placed().is_none());
     assert!(b.parent().is_none());

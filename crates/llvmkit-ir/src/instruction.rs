@@ -27,7 +27,7 @@ use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
 use super::block_state::Unterminated;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
-use super::error::{InstructionCloneError, ValueCategoryLabel};
+use super::error::{InstructionCloneError, OperandEditError, PhiEditError, ValueCategoryLabel};
 use super::float_kind::FloatDyn;
 use super::function::FunctionValue;
 use super::instr_types::{
@@ -65,7 +65,7 @@ use super::module::{
     AnalysisRevision, Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified,
 };
 use super::pass_context::ModuleEditor;
-use super::publication_cell::PublicationStorage;
+use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::term_open_state::Closed as TermClosed;
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::r#use::Use;
@@ -92,7 +92,7 @@ enum Placement {
 }
 
 #[derive(Debug)]
-pub(super) struct InstructionParent(crate::publication_cell::PublicationCell<Placement>);
+pub(super) struct InstructionParent(PublicationCell<Placement>);
 
 impl InstructionParent {
     #[inline]
@@ -105,7 +105,17 @@ impl InstructionParent {
 }
 
 #[derive(Default)]
-struct MatchState(core::cell::Cell<Option<Arc<()>>>);
+struct MatchState(core::cell::Cell<Option<Box<MatchMarkers>>>);
+
+/// Only a computation match observes the adjacent instructions. Sharing
+/// one marker would make the validity of an operand edit depend on
+/// whether anyone had previously observed a computation in this block.
+/// Keep both markers out of line, allocated only for retained targets.
+#[derive(Default)]
+struct MatchMarkers {
+    payload: Option<Arc<()>>,
+    neighbours: Option<Arc<()>>,
+}
 
 impl core::fmt::Debug for MatchState {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -136,10 +146,24 @@ impl InstructionData {
         self.matched.0.set(None);
     }
 
+    pub(super) fn invalidate_neighbours(&self) {
+        if let Some(mut markers) = self.matched.0.take() {
+            markers.neighbours = None;
+            self.matched.0.set(Some(markers));
+        }
+    }
+
     fn observe_match(&self) -> Weak<()> {
-        let current = self.matched.0.take().unwrap_or_default();
-        let observed = Arc::downgrade(&current);
-        self.matched.0.set(Some(current));
+        let mut markers = self.matched.0.take().unwrap_or_default();
+        let observed = Arc::downgrade(markers.payload.get_or_insert_default());
+        self.matched.0.set(Some(markers));
+        observed
+    }
+
+    fn observe_computation(&self) -> Weak<()> {
+        let mut markers = self.matched.0.take().unwrap_or_default();
+        let observed = Arc::downgrade(markers.neighbours.get_or_insert_default());
+        self.matched.0.set(Some(markers));
         observed
     }
 
@@ -155,7 +179,7 @@ impl InstructionData {
     pub(super) fn new(parent: Option<ValueSlot>, kind: InstructionKindData) -> Self {
         Self {
             matched: MatchState::default(),
-            parent: InstructionParent(crate::publication_cell::PublicationCell::new(
+            parent: InstructionParent(PublicationCell::new(
                 parent.map_or(Placement::Detached, Placement::Attached),
             )),
             kind,
@@ -417,7 +441,43 @@ impl InstructionKindData {
     /// live in the per-variant payload and are surfaced via
     /// per-opcode handles.
     pub(super) fn operand_ids(&self) -> Vec<ValueSlot> {
-        match self {
+        self.project_operands(<[ValueSlot]>::to_vec, core::convert::identity)
+    }
+
+    fn editable_operand(&self, index: u32) -> IrResult<ValueSlot> {
+        let opcode = self.opcode();
+        if !opcode.is_binary_op()
+            && !matches!(
+                opcode,
+                Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store
+            )
+        {
+            return Err(OperandEditError::UnsupportedOpcode { opcode }.into());
+        }
+        self.project_operands(
+            |slots| {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|i| slots.get(i))
+                    .copied()
+                    .ok_or(IrError::OperandEdit(OperandEditError::OutOfRange {
+                        index,
+                        count: slots.len(),
+                    }))
+            },
+            |_| Err(OperandEditError::UnsupportedOpcode { opcode }.into()),
+        )
+    }
+
+    // Keep the fixed roles supported by the checked editor in the same
+    // order as registration and User, without allocating a list to observe
+    // one slot. Other instruction families retain their existing traversal.
+    fn project_operands<T>(
+        &self,
+        fixed: impl FnOnce(&[ValueSlot]) -> T,
+        other: impl FnOnce(Vec<ValueSlot>) -> T,
+    ) -> T {
+        let slots = match self {
             Self::Add(b)
             | Self::Sub(b)
             | Self::Mul(b)
@@ -435,11 +495,11 @@ impl InstructionKindData {
             | Self::Fsub(b)
             | Self::Fmul(b)
             | Self::Fdiv(b)
-            | Self::Frem(b) => vec![b.lhs.get(), b.rhs.get()],
+            | Self::Frem(b) => return fixed(&[b.lhs.get(), b.rhs.get()]),
             Self::Cast(c) => vec![c.src.get()],
             Self::Alloca(a) => a.num_elements.get().into_iter().collect(),
-            Self::Load(l) => vec![l.ptr.get()],
-            Self::Store(s) => vec![s.value.get(), s.ptr.get()],
+            Self::Load(l) => return fixed(&[l.ptr.get()]),
+            Self::Store(s) => return fixed(&[s.value.get(), s.ptr.get()]),
             Self::Gep(g) => {
                 let mut v = vec![g.ptr.get()];
                 v.extend(g.indices.iter().map(|c| c.get()));
@@ -455,14 +515,14 @@ impl InstructionKindData {
             }
             Self::Select(s) => vec![s.cond.get(), s.true_val.get(), s.false_val.get()],
             Self::Icmp(c) => vec![c.lhs.get(), c.rhs.get()],
-            Self::Fcmp(c) => vec![c.lhs.get(), c.rhs.get()],
+            Self::Fcmp(c) => return fixed(&[c.lhs.get(), c.rhs.get()]),
             Self::Phi(p) => p.incoming.borrow().iter().map(|(v, _)| v.get()).collect(),
             Self::Ret(r) => r.value.get().into_iter().collect(),
             Self::Br(b) => match &*b.kind.borrow() {
                 BranchKind::Unconditional(_) => Vec::new(),
                 BranchKind::Conditional { cond, .. } => vec![cond.get()],
             },
-            Self::Fneg(u) => vec![u.src.get()],
+            Self::Fneg(u) => return fixed(&[u.src.get()]),
             Self::Freeze(u) => vec![u.src.get()],
             Self::VaArg(u) => vec![u.src.get()],
             Self::ExtractValue(e) => vec![e.aggregate.get()],
@@ -511,7 +571,8 @@ impl InstructionKindData {
             Self::CleanupReturn(r) => vec![r.cleanup_pad.get()],
             Self::CatchSwitch(s) => s.parent_pad.get().into_iter().collect(),
             Self::Unreachable(_) => Vec::new(),
-        }
+        };
+        other(slots)
     }
 
     /// The **basic-block** operands this instruction holds, in upstream's
@@ -776,6 +837,211 @@ pub struct InstructionView<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     ty: TypeSlot,
 }
 
+/// A retained operand occurrence for [`crate::FnPatch::replace_operand_erased`].
+/// Created by [`NonTerminator::operand_target`]. This owns the identities and
+/// a weak revision marker, so it can leave a pass read without borrowing IR.
+/// The editor checks availability in the current function.
+#[derive(Branded)]
+#[branded(Clone, Debug)]
+pub struct OperandTarget<B: ModuleBrand> {
+    observed: ObservedOperand<B>,
+    index: u32,
+}
+
+/// A predecessor's contribution to a PHI, including all its parallel edges.
+/// Created by [`PhiKind::incoming_target`] for
+/// [`crate::FnPatch::replace_phi_incoming_erased`].
+#[derive(Branded)]
+#[branded(Clone, Debug)]
+pub struct PhiIncomingTarget<B: ModuleBrand> {
+    observed: ObservedOperand<B>,
+    predecessor: BlockId<Dyn, B>,
+    first: usize,
+}
+
+#[derive(Branded)]
+#[branded(Clone, Debug)]
+struct ObservedOperand<B: ModuleBrand> {
+    user: ValueId<B>,
+    block: BlockId<Dyn, B>,
+    expected: ValueId<B>,
+    revision: Weak<()>,
+    dependencies: TargetDependencies<B>,
+}
+
+impl<B: ModuleBrand> ObservedOperand<B> {
+    /// A fresh read of a live user. An earlier Use is only a snapshot of
+    /// the two endpoints and cannot supply this revision.
+    fn capture<'ctx, C: Capability>(
+        user: InstructionView<'ctx, B, C>,
+        expected: ValueId<B>,
+    ) -> IrResult<Self> {
+        Ok(Self {
+            user: user.to_erased().id(),
+            block: user.parent().ok_or(IrError::InstructionHasNoParent)?,
+            expected,
+            revision: user.data().observe_match(),
+            dependencies: TargetDependencies::capture(user)?,
+        })
+    }
+
+    fn admit<'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+        stale: impl Into<IrError> + Copy,
+    ) -> IrResult<InstructionView<'ctx, B, C>> {
+        // Only a classified instruction minted the target. A slot never
+        // changes its opcode or becomes another definition after erasure.
+        let id = self.user.slot_in(module)?;
+        let view = InstructionView::from_parts(id, module);
+        let block = view.parent().ok_or(IrError::InstructionHasNoParent)?;
+        if self.revision.strong_count() == 0 || block != self.block {
+            return Err(stale.into());
+        }
+        self.dependencies.admit(module, stale)?;
+        Ok(view)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> NonTerminator<'ctx, B, C> {
+    /// Observe one editable occurrence in the current instruction. The index
+    /// follows [`User::operand_use`], including equal operands at distinct
+    /// indices. Binary arithmetic and logic, floating-point negation and
+    /// comparison, loads and stores support this edit. For a PHI, use
+    /// [`PhiKind::incoming_target`].
+    ///
+    /// Changes to this instruction expire the target, even if a later edit
+    /// restores the old operand. Observe again when planning a second edit.
+    pub fn operand_target(&self, index: u32) -> IrResult<OperandTarget<B>> {
+        let user = self.view;
+        user.module.require_live(user.id)?;
+        let slot = user.data().kind.editable_operand(index)?;
+        let expected = ValueId::from_raw(user.module.id(), slot);
+        Ok(OperandTarget {
+            observed: ObservedOperand::capture(user, expected)?,
+            index,
+        })
+    }
+}
+
+impl<B: ModuleBrand> OperandTarget<B> {
+    /// Include the matched computation, its placement and its transitive
+    /// premises. The editor admits these together with this occurrence.
+    #[must_use]
+    pub fn depending_on(mut self, other: ComputationTarget<B>) -> Self {
+        self.observed.dependencies.include(other);
+        self
+    }
+
+    /// Retain the analysis revision from this verified read. A later write
+    /// expires this premise even if the user and operand remain unchanged.
+    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
+        self.observed.dependencies.attach_analysis(
+            self.observed.user,
+            read,
+            OperandEditError::StaleUse,
+        )?;
+        Ok(self)
+    }
+
+    /// Rebuild the transient use for the dominance query after checking
+    /// the user, its revision, and the precise occurrence.
+    pub(super) fn admit<'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<CurrentOperand<'ctx, B, C>> {
+        let user = self.observed.admit(module, OperandEditError::StaleUse)?;
+        let old = self.observed.expected.resolve_checked(module)?;
+        if user.data().kind.editable_operand(self.index)? != old.slot_trusting_same_module() {
+            return Err(OperandEditError::StaleUse.into());
+        }
+        Ok(CurrentOperand {
+            user,
+            edge: Use::new(user.to_erased(), old, self.index),
+        })
+    }
+}
+
+pub(super) struct CurrentOperand<'ctx, B: ModuleBrand, C: Capability> {
+    pub(super) user: InstructionView<'ctx, B, C>,
+    pub(super) edge: Use<'ctx, B, C>,
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PhiKind<'ctx, B, C> {
+    /// Observe the current incoming value supplied by `predecessor`. Every
+    /// parallel occurrence must carry `expected`. The observation includes
+    /// the first matching incoming index and the PHI's current parent.
+    pub fn incoming_target(
+        &self,
+        predecessor: BlockId<Dyn, B>,
+        expected: ValueId<B>,
+    ) -> IrResult<PhiIncomingTarget<B>> {
+        let user = self.as_view();
+        let module = user.module;
+        module.require_live(user.id)?;
+        let pred = predecessor.slot_in(module)?;
+        let old = expected.slot_in(module)?;
+        let InstructionKindData::Phi(data) = &user.data().kind else {
+            return Err(PhiEditError::StaleIncomingValue.into());
+        };
+        let incoming = data.incoming.borrow();
+        let mut matches = incoming
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, block))| *block == pred);
+        let (first, (value, _)) = matches.next().ok_or(PhiEditError::MissingPredecessor)?;
+        if value.get() != old || matches.any(|(_, (value, _))| value.get() != old) {
+            return Err(PhiEditError::StaleIncomingValue.into());
+        }
+        Ok(PhiIncomingTarget {
+            observed: ObservedOperand::capture(user, expected)?,
+            predecessor,
+            first,
+        })
+    }
+}
+
+impl<B: ModuleBrand> PhiIncomingTarget<B> {
+    /// Include the matched computation, its placement and its transitive
+    /// premises. The editor admits these together with this occurrence.
+    #[must_use]
+    pub fn depending_on(mut self, other: ComputationTarget<B>) -> Self {
+        self.observed.dependencies.include(other);
+        self
+    }
+
+    /// Retain the analysis revision from this verified read. A later write
+    /// expires this premise even if the user and operand remain unchanged.
+    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
+        self.observed.dependencies.attach_analysis(
+            self.observed.user,
+            read,
+            PhiEditError::StaleIncomingValue,
+        )?;
+        Ok(self)
+    }
+
+    pub(super) fn admit<'ctx, C: Capability>(
+        &self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<InstructionView<'ctx, B, C>> {
+        self.observed
+            .admit(module, PhiEditError::StaleIncomingValue)
+    }
+
+    pub(super) fn predecessor(&self) -> BlockId<Dyn, B> {
+        self.predecessor
+    }
+
+    pub(super) fn expected(&self) -> ValueId<B> {
+        self.observed.expected
+    }
+
+    pub(super) fn first_index(&self) -> usize {
+        self.first
+    }
+}
+
 /// Owned expectations for a computation, usable across a read/edit boundary.
 /// Captures the instruction, its direct operands, flags, predicate, metadata
 /// attachments, debug records, reachable metadata, containing function and immediate
@@ -786,7 +1052,13 @@ pub struct InstructionView<'ctx, B: ModuleBrand, C: Capability = Mutable> {
 #[branded(Clone, Debug)]
 pub struct ComputationTarget<B: ModuleBrand> {
     matched: ComputationMatch<B>,
-    dependencies: Vec<TargetDependency<B>>,
+    dependencies: TargetDependencies<B>,
+}
+
+#[derive(Branded)]
+#[branded(Clone, Debug)]
+struct TargetDependencies<B: ModuleBrand> {
+    entries: Vec<TargetDependency<B>>,
 }
 
 #[derive(Branded)]
@@ -813,43 +1085,52 @@ struct ComputationPlacement {
     next: Option<ValueSlot>,
 }
 
-impl<B: ModuleBrand> ComputationTarget<B> {
-    /// Require another owned match, including its transitive dependencies.
-    /// The editor checks both matches against the same owner at application.
-    #[must_use]
-    pub fn depending_on(mut self, other: Self) -> Self {
-        // Flatten chains so validation and drop do not recurse on IR depth.
-        self.dependencies
-            .push(TargetDependency::Computation(other.matched));
-        self.dependencies.extend(other.dependencies);
-        self
-    }
-
-    /// Require the IR revision of the verified read that supplied an
-    /// analysis premise. Call this during that read. A subsequent change
-    /// to the module's analysis key expires this target, even if the
-    /// instruction itself remains unchanged. This covers IR dependencies,
-    /// not changes to external analysis configuration.
-    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
-        let module = read.module();
-        module.resolve(self.matched.source)?;
-        if !module.matches_analysis_revision(read.revision()) {
-            return Err(InstructionCloneError::StaleTarget.into());
+impl<B: ModuleBrand> TargetDependencies<B> {
+    fn capture<C: Capability>(user: InstructionView<'_, B, C>) -> IrResult<Self> {
+        let data = user.data();
+        let mut entries = Vec::new();
+        let attachments = data.metadata();
+        let records = data.debug_records.borrow();
+        if !attachments.is_empty() || !records.is_empty() {
+            let store = user.module.module().metadata_store();
+            let markers = store.observe_instruction_metadata(&attachments, &records)?;
+            entries.push(TargetDependency::Attachments(markers));
         }
-        self.dependencies
-            .push(TargetDependency::Analysis(read.revision()));
-        Ok(self)
+        Ok(Self { entries })
     }
 
-    pub(super) fn admit<'m, C: Capability>(
+    fn include(&mut self, other: ComputationTarget<B>) {
+        // Flatten chains so validation and drop do not recurse on IR depth.
+        self.entries
+            .push(TargetDependency::Computation(other.matched));
+        self.entries.extend(other.dependencies.entries);
+    }
+
+    fn attach_analysis(
+        &mut self,
+        subject: ValueId<B>,
+        read: VerifiedRead<'_, B>,
+        stale: impl Into<IrError>,
+    ) -> IrResult<()> {
+        let module = read.module();
+        module.resolve(subject)?;
+        if !module.matches_analysis_revision(read.revision()) {
+            return Err(stale.into());
+        }
+        self.entries
+            .push(TargetDependency::Analysis(read.revision()));
+        Ok(())
+    }
+
+    fn admit<C: Capability>(
         &self,
-        module: ModuleRef<'m, B, C>,
-    ) -> IrResult<ComputationInstruction<'m, B, C>> {
-        let source = self.matched.admit(module)?;
-        for dependency in &self.dependencies {
+        module: ModuleRef<'_, B, C>,
+        stale: impl Into<IrError> + Copy,
+    ) -> IrResult<()> {
+        for dependency in &self.entries {
             let current = match dependency {
                 TargetDependency::Computation(matched) => {
-                    matched.admit(module)?;
+                    matched.admit(module, stale)?;
                     continue;
                 }
                 TargetDependency::Attachments(markers) => {
@@ -860,9 +1141,45 @@ impl<B: ModuleBrand> ComputationTarget<B> {
                 }
             };
             if !current {
-                return Err(InstructionCloneError::StaleTarget.into());
+                return Err(stale.into());
             }
         }
+        Ok(())
+    }
+}
+
+impl<B: ModuleBrand> ComputationTarget<B> {
+    /// Require another owned match, including its transitive dependencies.
+    /// The editor checks both matches against the same owner at application.
+    #[must_use]
+    pub fn depending_on(mut self, other: Self) -> Self {
+        self.dependencies.include(other);
+        self
+    }
+
+    /// Require the IR revision of the verified read that supplied an
+    /// analysis premise. Call this during that read. A subsequent change
+    /// to the module's analysis key expires this target, even if the
+    /// instruction itself remains unchanged. This covers IR dependencies,
+    /// not changes to external analysis configuration.
+    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
+        self.dependencies.attach_analysis(
+            self.matched.source,
+            read,
+            InstructionCloneError::StaleTarget,
+        )?;
+        Ok(self)
+    }
+
+    pub(super) fn admit<'m, C: Capability>(
+        &self,
+        module: ModuleRef<'m, B, C>,
+    ) -> IrResult<ComputationInstruction<'m, B, C>> {
+        let source = self
+            .matched
+            .admit(module, InstructionCloneError::StaleTarget)?;
+        self.dependencies
+            .admit(module, InstructionCloneError::StaleTarget)?;
         Ok(source)
     }
 }
@@ -871,6 +1188,7 @@ impl<B: ModuleBrand> ComputationMatch<B> {
     fn admit<'m, C: Capability>(
         &self,
         module: ModuleRef<'m, B, C>,
+        stale: impl Into<IrError>,
     ) -> IrResult<ComputationInstruction<'m, B, C>> {
         let value = self.source.resolve_checked(module)?;
         let view = InstructionView::from_parts(value.slot_trusting_same_module(), module);
@@ -878,7 +1196,7 @@ impl<B: ModuleBrand> ComputationMatch<B> {
         // change must retire the identity. No second opcode refinement.
         let source = ComputationInstruction { view };
         if self.observed.strong_count() == 0 || source.placement()? != self.placement {
-            return Err(InstructionCloneError::StaleTarget.into());
+            return Err(stale.into());
         }
         Ok(source)
     }
@@ -900,19 +1218,11 @@ impl<'ctx, B: ModuleBrand, C: Capability> ComputationInstruction<'ctx, B, C> {
         let matched = ComputationMatch {
             source: self.view.to_erased().id(),
             placement: self.placement()?,
-            observed: data.observe_match(),
+            observed: data.observe_computation(),
         };
-        let mut dependencies = Vec::new();
-        let attachments = data.metadata();
-        let records = data.debug_records.borrow();
-        if !attachments.is_empty() || !records.is_empty() {
-            let store = self.view.module.module().metadata_store();
-            let markers = store.observe_instruction_metadata(&attachments, &records)?;
-            dependencies.push(TargetDependency::Attachments(markers));
-        }
         Ok(ComputationTarget {
             matched,
-            dependencies,
+            dependencies: TargetDependencies::capture(self.view)?,
         })
     }
 
@@ -1727,7 +2037,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
 
     /// Replace every existing use of this instruction's result with
     /// `replacement`. Walks the reverse use-list, rewriting each
-    /// operand `Cell<ValueSlot>` slot in place, and migrates the entries
+    /// operand slot in place, and migrates the entries
     /// onto `replacement`'s use-list. Mirrors `Value::replaceAllUsesWith`
     /// in `lib/IR/Value.cpp`.
     ///
@@ -2214,7 +2524,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
 // Crate-private operand-walker helpers
 // --------------------------------------------------------------------------
 
-/// For each operand `Cell<ValueSlot>` in `kind` whose current value is
+/// For each operand in `instruction` whose current value is
 /// `from`, replace it with `to`. The match arms are exhaustive so
 /// future opcodes will fail to compile until they are added here.
 pub(super) fn rewrite_operand_cells(
@@ -2251,19 +2561,14 @@ pub(super) fn rewrite_matching_operand_cells(
             current == wanted
         }
     };
-    let swap = |c: &core::cell::Cell<ValueSlot>| {
-        if selected() && c.get() == from {
-            c.set(to);
-        }
-    };
-    let swap_published = |c: &crate::publication_cell::PublicationCell<ValueSlot>| {
+    let swap = |c: &PublicationCell<ValueSlot>| {
         if selected() && c.get() == from {
             c.set(edit, to);
         }
     };
-    let swap_opt = |c: &core::cell::Cell<Option<ValueSlot>>| {
+    let swap_opt = |c: &PublicationCell<Option<ValueSlot>>| {
         if c.get().is_some() && selected() && c.get() == Some(from) {
-            c.set(Some(to));
+            c.set(edit, Some(to));
         }
     };
     match kind {
@@ -2327,13 +2632,13 @@ pub(super) fn rewrite_matching_operand_cells(
         }
         InstructionKindData::Phi(p) => {
             for entry in p.incoming.borrow().iter() {
-                swap_published(&entry.0);
+                swap(&entry.0);
             }
         }
         InstructionKindData::Ret(r) => swap_opt(&r.value),
         InstructionKindData::Br(b) => match &*b.kind.borrow() {
             BranchKind::Unconditional(_) => {}
-            BranchKind::Conditional { cond, .. } => swap_published(cond),
+            BranchKind::Conditional { cond, .. } => swap(cond),
         },
         InstructionKindData::Fneg(u) => swap(&u.src),
         InstructionKindData::Freeze(u) => swap(&u.src),
@@ -2367,12 +2672,12 @@ pub(super) fn rewrite_matching_operand_cells(
             swap(&r.value);
         }
         InstructionKindData::Switch(s) => {
-            swap_published(&s.cond);
+            swap(&s.cond);
             for (c, _) in s.cases.borrow().iter() {
-                swap_published(c);
+                swap(c);
             }
         }
-        InstructionKindData::IndirectBr(i) => swap_published(&i.addr),
+        InstructionKindData::IndirectBr(i) => swap(&i.addr),
         InstructionKindData::Invoke(c) => {
             swap(&c.callee);
             for arg in c.args.iter() {
@@ -2397,7 +2702,7 @@ pub(super) fn rewrite_matching_operand_cells(
         }
         InstructionKindData::LandingPad(l) => {
             for (_, c) in l.clauses.borrow().iter() {
-                swap_published(c);
+                swap(c);
             }
         }
         InstructionKindData::Resume(r) => swap(&r.value),
@@ -2415,11 +2720,7 @@ pub(super) fn rewrite_matching_operand_cells(
         }
         InstructionKindData::CatchReturn(r) => swap(&r.catch_pad),
         InstructionKindData::CleanupReturn(r) => swap(&r.cleanup_pad),
-        InstructionKindData::CatchSwitch(s) => {
-            if s.parent_pad.get().is_some() && selected() && s.parent_pad.get() == Some(from) {
-                s.parent_pad.set(edit, Some(to));
-            }
-        }
+        InstructionKindData::CatchSwitch(s) => swap_opt(&s.parent_pad),
         InstructionKindData::Unreachable(_) => {}
     }
 }
@@ -2780,12 +3081,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        match v.data().kind {
+        // The value retains its owner but can outlive erasure.
+        let id = v.slot_trusting_same_module();
+        let data = v.module.live_value_data(id)?;
+        match data.kind {
             ValueKindData::Instruction(_) => Ok(Self {
-                // Internal: a re-wrap that keeps `v`'s own module.
-                id: v.slot_trusting_same_module(),
+                id,
                 module: v.module,
-                ty: v.ty().slot_trusting_same_module(),
+                ty: data.ty,
             }),
             _ => Err(IrError::ValueCategoryMismatch {
                 expected: ValueCategoryLabel::Instruction,
@@ -3245,9 +3548,7 @@ pub(crate) fn push_instruction(
     name: Option<String>,
 ) -> ValueSlot {
     let module = edit.core();
-    let id = module
-        .context()
-        .push_value(build_instruction_value(ty, parent, kind, name));
+    let id = edit.push_value(build_instruction_value(ty, parent, kind, name));
     let ValueKindData::Instruction(instruction) = &module.context().value_data(id).kind else {
         unreachable!("new instruction slot");
     };
@@ -3341,10 +3642,9 @@ pub(super) fn build_instruction_value(
     kind: InstructionKindData,
     name: Option<String>,
 ) -> ValueData {
-    use core::cell::RefCell;
     ValueData {
         ty,
-        name: RefCell::new(name),
+        name: PublicationStorage::new(name),
         debug_loc: None,
         kind: ValueKindData::Instruction(InstructionData::new(parent_bb, kind)),
         use_list: UseListStorage::new(),
@@ -3393,5 +3693,63 @@ impl<'ctx, S: state::InstructionState, B: ModuleBrand + 'ctx> core::fmt::Display
     /// for instruction-category values.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.as_view().fmt(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, BlockError, Dyn, IrBuilder, IrError,
+        IrResult, Linkage, Module, SyncScope,
+    };
+
+    /// llvmkit-specific. AtomicRMWInst::getValOperand (llvm/include/llvm/IR/Instructions.h)
+    /// is operand 1. User::setOperand (llvm/include/llvm/IR/User.h) changes that
+    /// occurrence alone, even when both operands originally name the same value.
+    #[test]
+    fn atomic_exchange_publishes_only_the_selected_use_and_expires_the_match() -> IrResult<()> {
+        let mut module = Module::dynamic("exchange");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let pointer = ir.ptr_type_in::<0>().as_type();
+        let signature = ir.function_type(ir.void_type().as_type(), [pointer, pointer])?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", signature, Linkage::External)?;
+        let g = key
+            .globals()
+            .add_function_dyn("g", signature, Linkage::External)?;
+        let original = ir.resolve(f)?.param(0)?.as_erased();
+        let replacement = ir.resolve(f)?.param(1)?.as_erased();
+        let unrelated = ir.resolve(g)?.param(0)?.as_erased();
+        let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let builder = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
+        let exchange = builder.atomicrmw(
+            AtomicRmwBinOp::Xchg,
+            original,
+            original,
+            AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+            "exchange",
+        )?;
+        builder.ret_void()?;
+        let exchange = ir.resolve(exchange)?;
+        let observed = exchange.as_view().data().observe_match();
+
+        exchange.set_value_operand(&mut key, original)?;
+        assert!(matches!(
+            exchange.set_value_operand(&mut key, unrelated),
+            Err(IrError::Block(BlockError::BlockNotInFunction))
+        ));
+        assert_eq!(observed.strong_count(), 1);
+        assert_eq!(original.num_uses(), 2);
+        assert_eq!(unrelated.num_uses(), 0);
+
+        exchange.set_value_operand(&mut key, replacement)?;
+        assert_eq!(observed.strong_count(), 0);
+        assert_eq!(exchange.pointer().as_erased().id(), original.id());
+        assert_eq!(exchange.value_operand().id(), replacement.id());
+        assert_eq!(original.num_uses(), 1);
+        assert_eq!(replacement.num_uses(), 1);
+        module.verify().map(|_| ())
     }
 }

@@ -68,6 +68,7 @@ use super::module_summary_index::{
     TypeTestResolution, VirtualFunctionId, WholeProgramDevirtByArgKind, WholeProgramDevirtKind,
     WholeProgramDevirtResolution,
 };
+use super::publication_cell::PublicationCell;
 use super::sync_scope::SyncScope;
 use super::r#type::{StructBody, Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
@@ -1261,8 +1262,8 @@ pub(crate) fn print_address_space(
 /// `None` means the operand is not pointer-typed. The builders make that
 /// unconstructible (`call_builder` takes a `FunctionValue`, `indirect_call_dyn`
 /// a `PointerValue`, `inline_asm_call` an `InlineAsm`), so it is llvmkit's
-/// stand-in for upstream's `Operand == nullptr` guard, which a `Cell<ValueSlot>`
-/// can never satisfy.
+/// stand-in for upstream's `Operand == nullptr` guard. A `ValueSlot`
+/// always names an operand.
 fn callee_pointer_address_space<B: ModuleBrand>(
     module: ModuleView<'_, B>,
     callee: ValueSlot,
@@ -2803,8 +2804,8 @@ fn fmt_funclet_pad(
     f: &mut fmt::Formatter<'_>,
     inst: &InstructionView<'_, impl ModuleBrand, impl Capability>,
     keyword: &str,
-    parent_pad: &core::cell::Cell<Option<ValueSlot>>,
-    args: &[core::cell::Cell<ValueSlot>],
+    parent_pad: &PublicationCell<Option<ValueSlot>>,
+    args: &[PublicationCell<ValueSlot>],
     slots: &SlotTracker,
 ) -> fmt::Result {
     // `<keyword> within <parent> [<arg-ty> <arg>, ...]`

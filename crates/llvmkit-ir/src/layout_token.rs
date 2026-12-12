@@ -94,6 +94,65 @@ pub struct ConstantWriter<'edit, 'ctx, B: ModuleBrand> {
     _loan: PhantomData<&'edit mut ()>,
 }
 
+/// Authority to append a constant with operands to this owner's interner.
+/// This is a shared projection of a live writer loan, scoped to a single
+/// operation. Nested folds can reuse it without taking another layout
+/// loan. It grants no ability to rewrite, move or retire an operand.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstantPublication<'loan>(&'loan crate::llvm_context::Context);
+
+impl<'loan> ConstantPublication<'loan> {
+    #[inline]
+    pub(crate) fn context(self) -> &'loan crate::llvm_context::Context {
+        self.0
+    }
+
+    #[inline]
+    pub(crate) fn during_edit(edit: &'loan crate::module::PendingSemanticEdit<'_>) -> Self {
+        Self(edit.core().context())
+    }
+
+    #[inline]
+    pub(crate) fn from_globals<B: ModuleBrand>(
+        writer: &'loan mut crate::Globals<'_, '_, B>,
+    ) -> Self {
+        Self(writer.module().context())
+    }
+
+    #[inline]
+    pub(crate) fn from_patch<'m, 'r, 'ctx, B, R>(
+        writer: &'loan crate::FnPatch<'m, 'r, 'ctx, B, R>,
+    ) -> Self
+    where
+        B: ModuleBrand + 'ctx,
+        R: crate::FunctionAnalysisList<'ctx, B>,
+        'ctx: 'm + 'r,
+    {
+        Self(writer.module().context())
+    }
+
+    #[inline]
+    pub(crate) fn from_folder<B: ModuleBrand>(writer: crate::FoldWriter<'loan, B>) -> Self {
+        Self(writer.owner().context())
+    }
+}
+
+impl<'edit, 'ctx, B: ModuleBrand> ConstantWriter<'edit, 'ctx, B> {
+    #[inline]
+    pub(crate) fn admit_user(
+        self,
+    ) -> IrResult<(
+        crate::module::ModuleRef<'ctx, B>,
+        ConstantPublication<'edit>,
+    )>
+    where
+        'ctx: 'edit,
+    {
+        let owner = self.module()?;
+        Ok((owner, ConstantPublication(owner.context())))
+    }
+}
+
 impl<'ctx, B: ModuleBrand> ConstantWriter<'_, 'ctx, B> {
     /// Lend the same writer to one nested construction.
     #[inline]

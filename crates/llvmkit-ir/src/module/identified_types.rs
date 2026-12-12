@@ -70,7 +70,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     ) -> Result<StructType<'ctx, StructBodyDyn, B>, crate::PublicationError> {
         let owner = self.module.core_ref();
         let id = match owner.context().named_struct(name) {
-            Some(id) => id,
+            Some(id) => {
+                owner.require_uninterrupted()?;
+                id
+            }
             None => {
                 let edit = owner.begin_publication(None)?;
                 let id = owner.context().create_named_struct(&edit, name);
@@ -194,11 +197,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
         // it is read or renamed.
         let id = st.slot_in(self.module.id())?;
         let owner = self.module.core_ref();
-        if let Some(name) = owner.context().prepare_struct_name(id, name)? {
-            let edit = owner.begin_semantic_edit()?;
-            name.publish(&edit);
-            edit.complete();
-        }
+        let Some(name) = owner.context().prepare_struct_name(id, name)? else {
+            return owner.require_coherent();
+        };
+        let edit = owner.begin_semantic_edit()?;
+        name.publish(&edit);
+        edit.complete();
         Ok(())
     }
 
@@ -252,7 +256,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     {
         self.module
             .capability_ref()
-            .typed_function_type::<Ret, Params>()
+            .typed_function_type::<Ret, Params>(false, SignatureTarget::TypeOnly)
     }
 
     /// Fixed-arity typed function type from a Rust function-pointer
@@ -274,7 +278,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     {
         self.module
             .capability_ref()
-            .typed_varargs_function_type::<Ret, Params>()
+            .typed_function_type::<Ret, Params>(true, SignatureTarget::TypeOnly)
     }
 
     /// Variadic typed function type from a Rust function-pointer schema.

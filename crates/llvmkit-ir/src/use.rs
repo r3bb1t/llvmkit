@@ -9,15 +9,10 @@
 //! analysis. The shape requires hung-off operands and a small graveyard
 //! of pointer-tagging tricks (see `User.h` and `Use.cpp`).
 //!
-//! For the foundation we deliberately do **not** ship that machinery.
-//! Operand storage lives inside the per-instruction storage record
-//! as a plain `Vec<ValueSlot>`, and a [`Use`] view is materialized on
-//! demand by [`User::operand_use`](crate::user::User::operand_use).
-//! Rebuilding the view is `O(1)` per edge, and analyses that need to
-//! iterate `value.users()` will get a cheap linear scan over the arena
-//! once those analyses land. If a future profile says we need the
-//! intrusive list for compile-time, we can layer it back on without
-//! changing the public [`Use`] surface.
+//! llvmkit stores operands in the instruction payload. A
+//! [`Use`] materialized by [`User::operand_use`](crate::user::User::operand_use)
+//! records the endpoints at observation time. An owned edit target also
+//! observes the user's revision, which an old use cannot reconstruct.
 
 use super::module::ModuleBrand;
 use super::value::Value;
@@ -29,9 +24,9 @@ use crate::capability::{Capability, CapabilityOf, Mutable};
 ///
 /// Lifetimes match the originating [`User`](crate::user::User) borrow.
 /// The view is `Copy` and both ends carry the capability `C` of the
-/// user the edge was read from. In a pass, a checked editor can use this
-/// observation to verify an operand still occupies the same position before
-/// replacing it. See [`FnPatch::replace_operand_erased`](crate::FnPatch::replace_operand_erased).
+/// user the edge was read from. This is a historical read, with no revision.
+/// For an edit, capture [`crate::NonTerminator::operand_target`] or
+/// [`crate::PhiKind::incoming_target`] at the point of observation.
 #[derive(Branded)]
 pub struct Use<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     user: Value<'ctx, B, C>,

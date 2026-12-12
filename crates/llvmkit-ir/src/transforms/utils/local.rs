@@ -2,7 +2,7 @@
 
 mod debug_salvage;
 
-pub(crate) use debug_salvage::salvage_debug_info;
+pub(crate) use debug_salvage::{prepare_dead_instruction, salvage_debug_info};
 
 use crate::analysis::value_tracking::pointer_analysis::strip_pointer_casts;
 use crate::attributes::AllocFnKind;
@@ -28,20 +28,7 @@ pub fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 pub fn is_trivially_dead_after_debug_salvage<B: ModuleBrand, C: Capability>(
     instruction: &InstructionView<'_, B, C>,
 ) -> bool {
-    let value = instruction.to_erased();
-    let uses = value
-        .module
-        .context()
-        .use_list_of(value.slot_trusting_same_module())
-        .borrow();
-    if uses
-        .iter()
-        .any(|edge| !matches!(edge, ValueUse::DebugRecord { .. }))
-    {
-        return false;
-    }
-    would_be_trivially_dead(instruction, DebugUses::Salvage)
-        && (uses.is_empty() || debug_salvage::can_salvage(instruction))
+    prepare_dead_instruction(instruction).is_some()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

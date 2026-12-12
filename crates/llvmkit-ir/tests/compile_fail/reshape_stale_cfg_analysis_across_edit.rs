@@ -34,7 +34,7 @@ impl<B: ModuleBrand> FunctionPass<B> for StaleRead {
         let before = entry.instructions().next().expect("an instruction");
 
         // Read a CFG analysis mid-reshape (reference tied to `&mut reshape`)...
-        let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>();
+        let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>()?;
         // ...then reshape the CFG while still holding it: `reshape` is already
         // mutably borrowed by `dt`, so this cannot compile.
         let _ = reshape.split_block(entry.id(), &before, "split");

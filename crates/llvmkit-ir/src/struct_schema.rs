@@ -78,6 +78,9 @@ mod mint_plan {
     pub struct MintPlan {
         pub(super) frames: Vec<Frame>,
         pub(super) planned: Vec<PlannedBody>,
+        // One independent registration per new top-level layout. Its
+        // nested schemas share the guard in SchemaPublication.
+        pub(super) registrations: u64,
     }
 }
 
@@ -93,6 +96,15 @@ pub struct SchemaPublication<'ctx> {
 impl<'ctx> SchemaPublication<'ctx> {
     pub(crate) fn new(owner: &'ctx crate::module::ModuleCore) -> Self {
         Self { owner, edit: None }
+    }
+
+    /// Confirming an existing layout can hold its name permanently. A
+    /// preceding sibling may already have opened this layout's own edit.
+    pub(crate) fn check_existing(&self) -> IrResult<()> {
+        if self.edit.is_none() {
+            self.owner.require_coherent()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn writing(&mut self) -> IrResult<&crate::module::PendingSemanticEdit<'ctx>> {
@@ -117,6 +129,10 @@ impl MintPlan {
     #[inline]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn registrations(&self) -> u64 {
+        self.registrations
     }
 
     /// Record a field naming the schema `name`, if the walk is inside it: a
@@ -500,6 +516,8 @@ where
         V: TryIntoStructValue<'ctx, B, C>,
     {
         let raw = value.try_into_struct_value()?;
+        // This open conversion can return a struct typed before erasure.
+        raw.as_erased().live_data()?;
         check_struct_identity::<S, B, C>(raw)?;
         // At any capability: a read-only value is a `FieldArg` for a mutable
         // build, so this proof does not stay read-only (`docs/divergences.md`
@@ -763,6 +781,9 @@ where
             return Err(IrError::RecursiveStructBody {
                 name: S::NAME.to_owned(),
             });
+        }
+        if plan.frames.is_empty() {
+            plan.registrations += 1;
         }
         plan.planned.push(PlannedBody {
             name: S::NAME,

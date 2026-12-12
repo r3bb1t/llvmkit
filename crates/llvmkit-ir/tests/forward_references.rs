@@ -503,3 +503,52 @@ fn nested_rewrites_follow_the_current_constant_user() -> Result<(), IrError> {
     assert!(owner.verify()?.to_string().contains("[i32 2, i32 3]"));
     Ok(())
 }
+
+/// llvmkit-specific (D11). A placeholder can be narrowed until its retirement
+/// after Value::doRAUW (llvm/lib/IR/Value.cpp). Keeping a more precise handle
+/// cannot extend that lifetime, even though the type still agrees.
+#[test]
+fn fresh_narrowings_reject_retired_placeholders() -> Result<(), IrError> {
+    use llvmkit_ir::{Constant, ConstantIntValue, IntDyn, IntValue, UndefValue, Width};
+
+    let mut module = module_new!("retired-narrowing")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ty = m.i32_type();
+    let forward = key
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
+    let value = forward.as_value();
+    let constant = Constant::try_from(value)?;
+    let dynamic = IntValue::<IntDyn, _>::try_from(constant)?;
+    let replacement = ty.const_int(9_i32);
+    forward.replace_all_uses_with(&mut key, replacement.as_erased())?;
+
+    assert!(matches!(
+        Constant::try_from(value),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        UndefValue::try_from(constant),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        ConstantIntValue::<IntDyn, _>::try_from(constant),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        IntValue::<IntDyn, _>::try_from(value),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        IntValue::<i32, _>::try_from(dynamic),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        IntValue::<Width<32>, _>::try_from(constant),
+        Err(IrError::ErasedValueId)
+    ));
+    let live = IntValue::<i32, _>::try_from(replacement.as_erased())?;
+    assert_eq!(live.as_erased(), replacement.as_erased());
+    Ok(())
+}

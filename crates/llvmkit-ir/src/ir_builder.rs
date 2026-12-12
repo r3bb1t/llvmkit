@@ -43,6 +43,7 @@ pub mod no_folder;
 
 use crate::Branded;
 use crate::CrateOnly;
+use crate::layout_token::ConstantPublication;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
@@ -74,7 +75,7 @@ use super::function::{BlockPlacement, FunctionValue, IntoCallee};
 use super::function_signature::token::ValidatedFunctionParams;
 use super::function_signature::{
     CallArgs, FunctionParamList, FunctionReturn, FunctionSignature, IntoTypedCallee,
-    IntoVarArgsCallee, TypedFunctionValue, plan_signature_mint,
+    IntoVarArgsCallee, SignatureTarget, TypedFunctionValue, plan_signature_mint,
 };
 use super::gep_no_wrap_flags::GepNoWrapFlags;
 use super::inline_asm::InlineAsm;
@@ -1016,6 +1017,7 @@ impl crate::module::PendingSemanticEdit<'_> {
         incoming: ValueSlot,
         predecessor: ValueSlot,
     ) {
+        self.invalidate_instruction_match(result);
         phi.incoming.write(self).push((
             crate::publication_cell::PublicationCell::new(incoming),
             predecessor,
@@ -1272,6 +1274,10 @@ where
     /// detached after the witness was made. Moving the anchor to a different
     /// block yields [`crate::BlockError::AnchorNotInBlock`].
     ///
+    /// A constrained return marker requires a parent function
+    /// ([`BlockError::BlockNotInFunction`]) whose return type matches
+    /// ([`IrError::ReturnTypeMismatch`]). [`Dyn`] also accepts orphan blocks.
+    ///
     /// The witness may be of any capability — naming an anchor is not
     /// mutating it; the builder's own module carries the authority.
     pub fn position_before<C2: Capability>(
@@ -1292,6 +1298,12 @@ where
             self.mutable_ref(),
             label_ty,
         );
+        // An erased anchor does not prove R. The caller can recover a
+        // BlockId<R> from this position and reopen it in a later builder.
+        if !matches!(R::expected_kind(), ExpectedRetKind::Dyn) {
+            let function = bb.parent_function().ok_or(BlockError::BlockNotInFunction)?;
+            crate::function::require_return_marker::<R, _>(function.return_type())?;
+        }
         Ok(IrBuilder {
             module: self.module,
             _key: PhantomData,
@@ -1817,7 +1829,14 @@ where
         // Build the parameter IR types first, so a failure here appends no
         // block (the erased sibling admits its `&[Type]` up front for the
         // same reason).
-        plan_signature_mint::<(), Params, B>(self.mutable_ref())?;
+        let name = name.into();
+        if plan_signature_mint::<(), Params, B>(self.mutable_ref(), SignatureTarget::PublishValue)?
+        {
+            // Refuse an unavailable spelling before registering any type.
+            // A schema callback can reenter this builder. Select the actual
+            // binding against the live table after the callback returns.
+            function.data().symbol_table.prepare_local_name(&name)?;
+        }
         let param_types = Params::ir_types(&mut crate::SignatureTypes {
             owner: self.mutable_ref(),
         })?;
@@ -4681,10 +4700,13 @@ where
         {
             return Err(crate::FieldEmissionError::ErasedOperand);
         }
-        let written = match self
-            .folder
-            .fold_field_insert(aggregate, value, I, CrateOnly(()))
-        {
+        let written = match self.folder.fold_field_insert(
+            self.fold_writer(),
+            aggregate,
+            value,
+            I,
+            CrateOnly(()),
+        ) {
             Some(folded) => folded,
             None => {
                 // Internal: `aggregate` and `value` are this module's (the
@@ -6891,7 +6913,7 @@ where
             .collect();
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let constant = crate::ArrayType::of(i8_ty, len)
-            .fold_array(bytes)?
+            .fold_array(ConstantPublication::from_folder(self.fold_writer()), bytes)?
             .as_constant();
         // `i8` is sized by construction: its preferred alignment, through the
         // witness every default alignment takes.
@@ -7114,7 +7136,7 @@ where
     {
         let callee = callee.into_pointer_value(self.mutable_ref())?;
         let module = self.mutable_ref();
-        plan_signature_mint::<Sig::Ret, Sig::Params, B>(module)?;
+        plan_signature_mint::<Sig::Ret, Sig::Params, B>(module, SignatureTarget::PublishValue)?;
         // Lowered before the mint: a refused argument mints no part of `Sig`.
         let args = args.lower(module, CrateOnly(()))?;
         let mut types = crate::SignatureTypes { owner: module };
@@ -8320,7 +8342,7 @@ where
             super::instr_types::CastOpcode::AddrSpaceCast
         };
         if self.fold_operands_resolved([v]) {
-            if let Ok(constant) = Constant::try_from(v)
+            if let Ok(constant) = Constant::try_from_admitted(v)
                 && let Some(folded) = self.folder.create_pointer_bitcast_or_addrspace_cast(
                     self.fold_writer(),
                     constant,
@@ -11186,25 +11208,27 @@ where
         kind: impl IntoInstructionKind,
         requested: &str,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::NamedPublicationError> {
-        let insert = |name| -> Result<_, crate::NamedPublicationError> {
-            let edit = self
-                .module
-                .begin_publication(S::writer_revision(&self.publication))?;
-            let instruction = self.link_instruction(&edit, ty, kind.into_kind(&edit), name);
-            Ok((instruction.slot_trusting_same_module(), (instruction, edit)))
+        let writer = S::writer_revision(&self.publication);
+        let insert = |edit: &crate::module::PendingSemanticEdit<'_>, name| {
+            self.link_instruction(edit, ty, kind.into_kind(edit), name)
         };
-        let (instruction, edit) = if !requested.is_empty()
+        if !requested.is_empty()
             && let Some(parent) = self.positioned_block().parent_id()
         {
             let function =
                 FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
-            function
-                .data()
-                .symbol_table
-                .insert_local_name(requested, |name| insert(Some(name)))?
-        } else {
-            insert(None)?.1
-        };
+            return function.data().symbol_table.insert_local_name(
+                self.module,
+                writer,
+                requested,
+                |edit, name| {
+                    let instruction = insert(edit, Some(name));
+                    Ok((instruction.slot_trusting_same_module(), instruction))
+                },
+            );
+        }
+        let edit = self.module.begin_publication(writer)?;
+        let instruction = insert(&edit, None);
         edit.complete();
         Ok(instruction)
     }

@@ -79,9 +79,9 @@ impl<'ctx, B: ModuleBrand> MetadataDeclarations<'_, 'ctx, B> {
         }
         let edit = core.begin_semantic_edit()?;
         let ty = core.ctx.metadata();
-        let id = core.ctx.push_value(ValueData {
+        let id = edit.push_value(ValueData {
             ty,
-            name: core::cell::RefCell::new(None),
+            name: crate::publication_cell::PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::MetadataAsValue(slot),
             use_list: UseListStorage::new(),

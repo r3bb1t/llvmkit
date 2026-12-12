@@ -713,3 +713,86 @@ fn function_handler_refuses_a_foreign_function_with_the_same_brand() {
     let result = run_function_pass(require_dominator_tree(), module, foreign, &mut analyses);
     assert!(matches!(result, Err(IrError::ForeignValueId)));
 }
+
+/// llvmkit-specific pass reporting for llvm/lib/Analysis/ConstantFolding.cpp,
+/// SymbolicallyEvaluateGEP and llvm/include/llvm/IR/PassManagerImpl.h,
+/// PassManager::run. Materializing a GEP constant adds a use of the global
+/// even though the original instruction remains in the function.
+#[test]
+fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
+    use llvmkit_ir::{FnPatch, User};
+
+    fn module() -> Module<DynBrand, Verified> {
+        parse_dynamic(
+            r#"
+            target datalayout = "e-p:64:64:64"
+            @g = global i32 42
+            define ptr @f() {
+            entry:
+              %p = getelementptr i32, ptr @g, i64 1
+              ret ptr %p
+            }
+        "#,
+        )
+        .unwrap()
+        .verify()
+        .unwrap()
+    }
+
+    fn fold(patch: &FnPatch<'_, '_, '_, DynBrand, ()>, prior: usize) -> IrResult<()> {
+        let gep = patch
+            .function()
+            .entry_block()
+            .unwrap()
+            .instructions()
+            .next()
+            .unwrap();
+        let global = gep.operand(0).expect("GEP base");
+        assert_eq!(global.num_uses(), prior);
+        let layout = patch.module().data_layout();
+        patch
+            .constant_fold_instruction(&gep, &layout, None)?
+            .expect("global GEP folds");
+        assert_eq!(global.num_uses(), 2);
+        Ok(())
+    }
+
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&reports);
+    let callbacks = PassInstrumentationCallbacks::new();
+    callbacks.register_after_pass_callback(move |_, pa| {
+        record.borrow_mut().push(pa.are_all_preserved());
+    });
+    let mut analyses = Analyses::new();
+    analyses.set_function_instrumentation(callbacks.clone());
+    analyses.set_module_instrumentation(callbacks);
+    let input = module();
+    let function = input.as_view().functions().next().unwrap().id();
+    let patch = |prior: usize| {
+        inspect_then_patch(
+            move |_: FunctionView<'_, DynBrand>| Some(prior),
+            |editor, count| fold(editor, count),
+        )
+    };
+    function_pipeline((patch(1), patch(2)))
+        .run(input, function, &mut analyses)?
+        .verify()?;
+    assert_eq!(&*reports.borrow(), &[false, true]);
+
+    reports.borrow_mut().clear();
+    let rewrite = inspect_then_rewrite(
+        |_: ModuleView<'_, DynBrand>| Some(()),
+        |editor, ()| {
+            let mut cursor = editor.patch_functions();
+            let patch = cursor.step().expect("definition");
+            fold(&patch, 1)?;
+            assert!(patch.is_dirty());
+            fold(&patch, 2)?;
+            assert!(patch.is_dirty());
+            Ok(())
+        },
+    );
+    run_module_pass(rewrite, module(), &mut analyses)?.verify()?;
+    assert_eq!(&*reports.borrow(), &[false]);
+    Ok(())
+}

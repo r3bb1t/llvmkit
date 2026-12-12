@@ -33,6 +33,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for NoFolder {
     #[inline]
     fn fold_field_insert(
         &self,
+        _writer: crate::FoldWriter<'_, B>,
         _aggregate: Value<'ctx, B>,
         _value: Value<'ctx, B>,
         _index: u32,

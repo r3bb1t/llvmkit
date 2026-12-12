@@ -1,0 +1,38 @@
+error[E0277]: the trait bound `External: constant::constant_input::Sealed<'ctx, DynBrand>` is not satisfied
+ --> tests/compile_fail/constant_lift_is_sealed.rs:9:50
+  |
+9 | impl<'ctx> IntoConstantValue<'ctx, DynBrand> for External {
+  |                                                  ^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `IsConstant<'_, DynBrand>` is not implemented for `External`
+ --> tests/compile_fail/constant_lift_is_sealed.rs:7:1
+  |
+7 | struct External(i32);
+  | ^^^^^^^^^^^^^^^
+  = help: the following other types implement trait `IsConstant<'ctx, B>`:
+            ConstantAggregate<'ctx, B, Cap>
+            ConstantFloatValue<'ctx, K, B, Cap>
+            ConstantIntValue<'ctx, W, B, Cap>
+            ConstantPointerNull<'ctx, A, B, Cap>
+            PoisonValue<'ctx, B, Cap>
+            UndefValue<'ctx, B, Cap>
+            llvmkit_ir::Constant<'ctx, B, C>
+            llvmkit_ir::GlobalAlias<'ctx, B, C>
+          and $N others
+  = note: required for `External` to implement `constant::constant_input::Sealed<'ctx, DynBrand>`
+note: required by a bound in `IntoConstantValue`
+ --> src/constant.rs
+  |
+  | pub trait IntoConstantValue<'ctx, B: ModuleBrand>: constant_input::Sealed<'ctx, B> {
+  |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IntoConstantValue`
+  = note: `IntoConstantValue` is a "sealed trait", because to implement it you also need to implement `llvmkit_ir::constant::constant_input::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+  = help: the following types implement the trait:
+            bool
+            i8
+            i16
+            i32
+            i64
+            i128
+            u8
+            u16
+          and $N others

@@ -79,6 +79,7 @@ use super::ir_builder::{
 };
 use super::marker::{Dyn, Ptr, ReturnMarker};
 use super::module::{ModuleBrand, ModuleRef};
+use super::publication_cell::PublicationCell;
 use super::sync_scope::SyncScope;
 use super::term_open_state::{Closed as TermClosed, Open as TermOpen, TermOpenState};
 use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
@@ -1189,7 +1190,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
         let payload = PreparedCall::call(
             original.callee.get(),
             original.fn_ty,
-            original.args.iter().map(core::cell::Cell::get),
+            original.args.iter().map(PublicationCell::get),
             original.tail_kind.get(),
             original.fmf,
             CallSiteParts::replacing_bundles(
@@ -1792,6 +1793,7 @@ fn phi_remove_incoming<'ctx, B: ModuleBrand + 'ctx, C: CanMutate>(
     drop(incoming);
     let ty = module.live_value_data(removed)?.ty;
     let edit = module.module().begin_semantic_edit()?;
+    edit.invalidate_instruction_match(phi_id);
     payload.incoming.write(&edit).swap_remove(index);
     edit.remove_use(removed, ValueUse::Instruction(phi_id));
     edit.complete();
@@ -1872,6 +1874,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
         let payload = self.payload();
         if payload.fmf.get() != fmf {
             let edit = layout.module().core_ref().begin_semantic_edit()?;
+            edit.invalidate_instruction_match(self.id);
             payload.fmf.set(&edit, fmf);
             edit.complete();
         }
@@ -2135,6 +2138,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
         let payload = self.payload();
         if payload.fmf.get() != fmf {
             let edit = layout.module().core_ref().begin_semantic_edit()?;
+            edit.invalidate_instruction_match(self.id);
             payload.fmf.set(&edit, fmf);
             edit.complete();
         }
@@ -2569,6 +2573,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> OtherPhiInst<'ctx, B, C> {
         let payload = self.payload();
         if payload.fmf.get() != fmf {
             let edit = layout.module().core_ref().begin_semantic_edit()?;
+            edit.invalidate_instruction_match(self.id);
             payload.fmf.set(&edit, fmf);
             edit.complete();
         }
@@ -3253,7 +3258,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         Value::from_parts(id, self.module, data.ty)
     }
     /// Replace the value and both use edges under exclusive layout authority.
-    /// Owner, liveness and type checks precede publication.
+    /// Owner, liveness and type checks precede publication. For an
+    /// instruction in a function, local operands must belong to it.
     pub fn set_value_operand<C2: Capability>(
         self,
         key: &mut crate::LayoutToken<'ctx, B>,
@@ -3283,8 +3289,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         if old_id == value_id {
             return Ok(());
         }
+        if let Some(owner) = self.to_erased().local_parent_function_id() {
+            value.require_operand_owner(owner)?;
+        }
         let edit = module.begin_semantic_edit()?;
-        payload.value.set(value_id);
+        // AtomicRMWInst::getValOperand is operand 1. In an exchange the
+        // pointer may name the same value and must retain its own use.
+        edit.invalidate_instruction_match(self.id);
+        payload.value.set(&edit, value_id);
         edit.remove_use(old_id, ValueUse::Instruction(self.id));
         edit.add_use(value_id, ValueUse::Instruction(self.id));
         edit.complete();
@@ -4009,7 +4021,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
         let payload = PreparedCall::invoke(
             original.callee.get(),
             original.fn_ty,
-            original.args.iter().map(core::cell::Cell::get),
+            original.args.iter().map(PublicationCell::get),
             original.normal_dest.get(),
             original.unwind_dest.get(),
             CallSiteParts::replacing_bundles(
@@ -4177,12 +4189,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
         let payload = PreparedCall::call_br(
             original.callee.get(),
             original.fn_ty,
-            original.args.iter().map(core::cell::Cell::get),
+            original.args.iter().map(PublicationCell::get),
             original.default_dest.get(),
-            original
-                .indirect_dests
-                .iter()
-                .map(crate::publication_cell::PublicationCell::get),
+            original.indirect_dests.iter().map(PublicationCell::get),
             CallSiteParts::replacing_bundles(
                 original.calling_conv,
                 original.attrs.get(),

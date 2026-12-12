@@ -1101,11 +1101,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         before: AnalysisRevision,
         updates: &[CfgUpdate<B>],
         pa: &mut PreservedAnalyses,
-    ) where
+    ) -> IrResult<()>
+    where
         'ctx: 'v,
     {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        // Both pass completion and a phased edit check the CFG before
+        // consulting the cache. A cold cache must give the same verdict.
+        function.module().verify_for_pass()?;
         if !before.same_shared_state(function.module().analysis_revision()) {
-            return;
+            return Ok(());
         }
         let handle = function.as_function();
         let module_id = handle.module().id();
@@ -1122,6 +1129,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
                 pa.preserve_type_id(key.1);
             }
         }
+        Ok(())
     }
 
     /// Fetch `function`'s result for analysis `A`, running the pass and caching

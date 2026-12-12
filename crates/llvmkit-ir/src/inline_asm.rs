@@ -167,9 +167,9 @@ impl<'ctx, B: ModuleBrand> crate::BodyOperands<'ctx, B> {
         };
         let edit = core.begin_semantic_edit()?;
         let ty = core.context().ptr_type(crate::AddressSpace::DEFAULT);
-        let id = core.context().push_value(ValueData {
+        let id = edit.push_value(ValueData {
             ty,
-            name: core::cell::RefCell::new(None),
+            name: crate::publication_cell::PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::InlineAsm(data),
             use_list: UseListStorage::new(),

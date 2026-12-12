@@ -1951,12 +1951,25 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        if let ValueKindData::Constant(_) = v.data().kind {
+        Self::from_kind(v, &v.live_data()?.kind)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Constant<'ctx, B, C> {
+    /// Category check for a value already admitted by the enclosing fold.
+    #[inline]
+    pub(crate) fn try_from_admitted(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        Self::from_kind(v, &v.data().kind)
+    }
+
+    #[inline]
+    fn from_kind(v: Value<'ctx, B, C>, kind: &ValueKindData) -> IrResult<Self> {
+        if let ValueKindData::Constant(_) = kind {
             Ok(Self::from_parts(v))
         } else {
             Err(IrError::ValueCategoryMismatch {
                 expected: ValueCategoryLabel::Constant,
-                got: v.category().into(),
+                got: crate::value::category_label_for_kind(kind),
             })
         }
     }
@@ -1986,6 +1999,18 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> IsConstant<'ctx, B> for Constan
 // IntoConstantValue: constant initializers from handles or Rust literals
 // --------------------------------------------------------------------------
 
+mod constant_input {
+    use super::{IsConstant, ModuleBrand};
+
+    pub trait Sealed<'ctx, B: ModuleBrand> {}
+
+    impl<'ctx, B: ModuleBrand + 'ctx, K: IsConstant<'ctx, B>> Sealed<'ctx, B> for K {}
+}
+
+/// This lift is sealed. Its result has already been checked for owner
+/// and liveness or was materialized directly in the requested module.
+/// Convert custom inputs to a supported literal or constant first.
+///
 /// A value usable as a constant initializer or element: an existing
 /// constant handle, or a Rust scalar literal materialized through the
 /// module's context.
@@ -1999,7 +2024,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> IsConstant<'ctx, B> for Constan
 /// an `i32`, `0i64` an `i64`. Ints route through
 /// [`IntoConstantInt`], floats through
 /// [`IntoConstantFloat`].
-pub trait IntoConstantValue<'ctx, B: ModuleBrand> {
+pub trait IntoConstantValue<'ctx, B: ModuleBrand>: constant_input::Sealed<'ctx, B> {
     /// Materialize `self` as an erased [`Constant`] owned by `module`, at
     /// `module`'s capability.
     ///
@@ -2027,6 +2052,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, K: IsConstant<'ctx, B>> IntoConstantValue<'ctx
 
 macro_rules! impl_into_constant_value_int {
     ($rust_ty:ty, $marker:ty, $ty_method:ident) => {
+        impl<'ctx, B: ModuleBrand + 'ctx> constant_input::Sealed<'ctx, B> for $rust_ty {}
+
         impl<'ctx, B: ModuleBrand + 'ctx> IntoConstantValue<'ctx, B> for $rust_ty {
             #[inline]
             fn into_constant<C: Capability>(
@@ -2059,6 +2086,8 @@ impl_into_constant_value_int!(u128, i128, i128_type);
 
 macro_rules! impl_into_constant_value_float {
     ($rust_ty:ty, $marker:ty, $ty_method:ident) => {
+        impl<'ctx, B: ModuleBrand + 'ctx> constant_input::Sealed<'ctx, B> for $rust_ty {}
+
         impl<'ctx, B: ModuleBrand + 'ctx> IntoConstantValue<'ctx, B> for $rust_ty {
             #[inline]
             fn into_constant<C: Capability>(

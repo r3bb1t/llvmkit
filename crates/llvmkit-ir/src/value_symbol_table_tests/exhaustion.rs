@@ -7,8 +7,10 @@ use crate::{BuilderError, IrError, IrResult};
 /// The checked writer must refuse a full cycle before publishing an edit.
 #[test]
 fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
+    let owner = crate::Module::dynamic("last-suffix");
+    let core = owner.core_ref();
     let table = ValueSymbolTable {
-        test_suffix_mask: Some(0b11).into(),
+        test_suffix_mask: super::PublicationCell::new(Some(0b11)),
         ..ValueSymbolTable::new()
     };
     for (index, name) in ["sum", "sum0", "sum1", "sum2", "sum3"]
@@ -16,13 +18,15 @@ fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
         .enumerate()
     {
         assert_eq!(
-            table.create_value_name(name, ValueSlot::from_index(index), false),
+            table.create_value_name(core, name, ValueSlot::from_index(index), false),
             name
         );
     }
-    table.last_unique.set(2);
+    let edit = core.begin_semantic_edit().expect("test suffix");
+    table.last_unique.set(&edit, 2);
+    edit.complete();
     let before = table.by_name.borrow().clone();
-    let result = table.insert_local_name::<(), IrError>("sum", |_| {
+    let result = table.insert_local_name::<(), IrError>(core, None, "sum", |_, _| {
         panic!("no spelling is available for publication")
     });
     assert!(matches!(
@@ -33,21 +37,13 @@ fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
     assert_eq!(table.last_unique.get(), 2);
 
     // The starting suffix is the last candidate before exhaustion.
-    let owner = crate::Module::dynamic("last-suffix");
-    let edit = owner
-        .core_ref()
-        .begin_semantic_edit()
-        .expect("fresh revision");
+    let edit = core.begin_semantic_edit().expect("fresh revision");
     table.remove_value_name(&edit, "sum2", ValueSlot::from_index(3));
     edit.complete();
     let slot = ValueSlot::from_index(5);
-    let (name, edit) = table
-        .insert_local_name("sum", |name| {
-            let edit = owner.core_ref().begin_semantic_edit()?;
-            Ok::<_, IrError>((slot, (name, edit)))
-        })
+    let name = table
+        .insert_local_name(core, None, "sum", |_, name| Ok::<_, IrError>((slot, name)))
         .expect("reuse the last vacancy in the cycle");
-    edit.complete();
     assert_eq!(name, "sum2");
     assert_eq!(table.lookup("sum2"), Some(slot));
 }
@@ -159,7 +155,9 @@ fn suffix_exhaustion_inside_a_parameter_batch_is_atomic() -> IrResult<()> {
     )?;
     let function = ir.resolve(f)?;
     let table = &function.data().symbol_table;
-    table.test_suffix_mask.set(Some(1));
+    let edit = ir.core_ref().begin_semantic_edit()?;
+    table.test_suffix_mask.set(&edit, Some(1));
+    edit.complete();
     let builder = crate::IrBuilder::new_for::<crate::Dyn>(&mut key);
     let before = ir.as_view().analysis_revision();
     let count = ir.core_ref().context().value_count();
@@ -352,4 +350,66 @@ fn invalid_head_phi_type_refuses_block_publication() -> IrResult<()> {
     assert_eq!(function.basic_blocks().len(), 0);
     assert!(function.data().symbol_table.lookup("head").is_none());
     Ok(())
+}
+
+/// llvmkit-specific. LLVM ValueSymbolTable::createValueName inserts the
+/// selected spelling before it returns. While the Rust builder assigns a
+/// fresh slot to that spelling, a nested edit cannot claim the same name.
+#[test]
+fn inserting_a_name_excludes_a_second_publication() -> IrResult<()> {
+    let owner = crate::Module::dynamic("nested-name");
+    let core = owner.core_ref();
+    let table = ValueSymbolTable::new();
+    let original = ValueSlot::from_index(0);
+    let next = ValueSlot::from_index(1);
+    table.create_value_name(core, "x", original, false);
+    let spelling = table.insert_local_name(core, None, "x", |_, spelling| -> IrResult<_> {
+        assert_eq!(spelling, "x1");
+        assert!(matches!(
+            table.insert_local_name::<(), IrError>(core, None, "x1", |_, _| {
+                panic!("reentrant insertion must not reach the allocation")
+            }),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert_eq!(table.lookup("x1"), None);
+        Ok((next, spelling))
+    })?;
+    assert_eq!(table.lookup("x"), Some(original));
+    assert_eq!(table.lookup(&spelling), Some(next));
+    assert_eq!(table.last_unique.get(), 1);
+    core.require_coherent()
+}
+
+/// llvmkit-specific. Iterating named parameters can reenter a Rust builder. As in
+/// ValueSymbolTable::makeUniqueName, the outer insertion searches the
+/// namespace that exists when it requests the spelling.
+#[test]
+fn named_parameter_iteration_precedes_suffix_selection() -> IrResult<()> {
+    let mut module = crate::Module::dynamic("callback-name");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let id = layout.globals().add_function_dyn(
+        "f",
+        ir.function_type_no_parameters(ir.void_type())?,
+        crate::Linkage::External,
+    )?;
+    let function = ir.resolve(id)?;
+    let table = &function.data().symbol_table;
+    let builder = crate::IrBuilder::new_for::<crate::Dyn>(&mut layout);
+    let ty = ir.i32_type().as_type();
+    let params = core::iter::once_with(|| {
+        let (first, _) = builder
+            .append_block_with_params(function, &[ty], "head")
+            .expect("nested block");
+        assert_eq!(first.name().as_deref(), Some("head"));
+        (ty, "head")
+    });
+    let (outer, phis) = builder.append_block_with_named_params(function, params, "head")?;
+    assert_eq!(outer.name().as_deref(), Some("head1"));
+    assert_eq!(phis[0].name().as_deref(), Some("head2"));
+    assert_eq!(table.last_unique.get(), 2);
+    assert!(table.lookup("head").is_some());
+    assert!(table.lookup("head1").is_some());
+    assert!(table.lookup("head2").is_some());
+    ir.core_ref().require_coherent()
 }

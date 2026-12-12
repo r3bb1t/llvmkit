@@ -338,7 +338,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
             let ValueKindData::Instruction(payload) = &data.kind else {
                 unreachable!("source was validated");
             };
-            let id = context.push_value(build_instruction_value(
+            let id = edit.push_value(build_instruction_value(
                 data.ty,
                 Some(cloned_slot),
                 payload.kind.clone(),
@@ -412,8 +412,8 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
             let destination =
                 BasicBlock::<Dyn, Unterminated, B>::from_parts(target, module_ref, label);
             for result in destination.instruction_ids() {
-                let InstructionKindData::Phi(phi) = &instruction_data(module_ref, result).kind
-                else {
+                let instruction = instruction_data(module_ref, result);
+                let InstructionKindData::Phi(phi) = &instruction.kind else {
                     break;
                 };
                 let mut incoming = phi.incoming.write(&edit);
@@ -427,6 +427,9 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                             .unwrap_or(incoming.get())
                     })
                     .collect();
+                if !cloned_values.is_empty() {
+                    instruction.invalidate_match();
+                }
                 for value in cloned_values {
                     incoming.push((PublicationCell::new(value), cloned));
                     edit.add_use(value, ValueUse::Instruction(result));

@@ -55,6 +55,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/type_edit_during_position.rs");
     t.compile_fail("tests/compile_fail/read_cannot_declare_signature_types.rs");
     t.compile_fail("tests/compile_fail/constant_writer_exclusion.rs");
+    t.compile_fail("tests/compile_fail/constant_lift_is_sealed.rs");
     // A module pass's function cursor lends one mutator at a time, so it
     // cannot hold two (each could hand out a builder). Primary error is
     // rustc's stable `E0499`.
@@ -245,6 +246,11 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/mutating_pass_cannot_enter_readonly_dyn.rs");
     t.compile_fail("tests/compile_fail/function_pass_wrong_level_access.rs");
     t.compile_fail("tests/compile_fail/claim_preserved_after_mutate.rs");
+    // Only the driver may combine a shared module, subject and analysis managers.
+    t.compile_fail("tests/compile_fail/pass_editors_require_context.rs");
+    t.compile_fail("tests/compile_fail/one_live_worklist.rs");
+    t.compile_fail("tests/compile_fail/function_dispatch_requires_driver.rs");
+    t.compile_fail("tests/compile_fail/module_dispatch_requires_driver.rs");
     // Cycle D slice D.2 (rung honesty, module surface): the module's
     // *declaration* capability (`&Module<Unverified>`, carrying `add_global` /
     // `add_function_dyn` / `set_struct_body`) is `pub(crate)` on the function

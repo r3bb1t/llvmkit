@@ -170,6 +170,10 @@ pub trait FunctionPass<B: ModuleBrand> {
 
     /// Run the pass over one function, consuming its capability context.
     ///
+    /// The driver verifies before prefetching analyses. A returned report
+    /// with CFG updates requires verification before the driver accepts
+    /// the edit, regardless of which analyses are cached.
+    ///
     /// Higher-ranked over **both** context regions: `'m` (the driver's borrow of
     /// the module and everything minted from it) and `'ctx` (the region the
     /// prefetched analyses were collected at). The driver picks both, so it may
@@ -692,9 +696,13 @@ where
 // entry points below take a single `&mut Analyses` bundling both managers;
 // instrumentation is deliberately out of scope here (a later task).
 
-/// The module capability a pipeline (or member) of verdict `Self` threads to its
-/// members.
-/// [`StaysVerified`] carries nothing (`()`, all members are read-only);
+/// The module borrow a pipeline of verdict `Self` passes to its members.
+///
+/// The driver's private call token gates dispatch. A shared module borrow
+/// alone cannot establish that the driver admitted the subject or that
+/// a previous pass has finished its edits.
+///
+/// [`StaysVerified`] carries nothing (`()`, all members are read-only).
 /// [`Downgrades`] carries the shared `&Module<Unverified>` mutation token that
 /// mutating members receive (built once by the pipeline's [`FunctionPipelineExecute`]
 /// /[`ModulePipelineExecute`] when it downgrades the module). Sealed to the two
@@ -796,16 +804,14 @@ where
         return Ok(PreservedAnalyses::all());
     }
     let outcome = (|| {
+        // A preceding member may have invalidated the pipeline's entry
+        // witness. Check before ordinary passes can prefetch requirements.
+        function.module().verify_for_pass()?;
         let before = function.module().analysis_revision();
         let report = pass.run_managed(CrateOnly(()), ManagedPassToken(token), function, fam)?;
         function.module().core_ref().require_coherent()?;
-        let (mut pa, updates) = report.into_parts();
-        if !pa.are_all_preserved() {
-            function.module().mark_edited();
-        }
-        if !updates.is_empty() {
-            fam.flush_cfg_updates(function, before, &updates, &mut pa);
-        }
+        let (mut pa, updates) = report.for_run(function, before);
+        fam.flush_cfg_updates(function, before, &updates, &mut pa)?;
         fam.invalidate_after_edit(function, before, &pa)?;
         Ok(pa)
     })();
@@ -835,6 +841,7 @@ mod fn_member_sealed {
 pub trait FnMemberExec: FnAccess + fn_member_sealed::Sealed {
     /// Run `pass` at this rung with the member's already-weakened `token`.
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: <Self::Verdict as VerdictCarry>::Token<'m, B>,
         function: FunctionView<'m, B>,
@@ -850,6 +857,7 @@ pub trait FnMemberExec: FnAccess + fn_member_sealed::Sealed {
 
 impl FnMemberExec for Inspect {
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: (),
         function: FunctionView<'m, B>,
@@ -867,6 +875,7 @@ impl FnMemberExec for Inspect {
 
 impl FnMemberExec for PatchBody {
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: &'m Module<B, Unverified>,
         function: FunctionView<'m, B>,
@@ -884,6 +893,7 @@ impl FnMemberExec for PatchBody {
 
 impl FnMemberExec for ReshapeCfg {
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: &'m Module<B, Unverified>,
         function: FunctionView<'m, B>,
@@ -916,8 +926,9 @@ pub struct NestedMember(());
 
 /// One member of a typed function pipeline: either a [`FunctionPass`] (via the
 /// [`LeafMember`] impl) or a nested [`FunctionPipeline`] (via the
-/// [`NestedMember`] impl). `Kind` is always inferred from the member type; do not
-/// implement directly — the two provided impls are the whole intended universe.
+/// [`NestedMember`] impl). The private call token on `run_member` restricts
+/// implementation and invocation to the driver. Implement [`FunctionPass`]
+/// to add a pass. The member type determines `Kind`.
 #[doc(hidden)]
 pub trait FunctionPipelineMember<'ctx, B: ModuleBrand + 'ctx, Kind> {
     /// This member's contribution to the pipeline verdict.
@@ -926,6 +937,7 @@ pub trait FunctionPipelineMember<'ctx, B: ModuleBrand + 'ctx, Kind> {
     #[doc(hidden)]
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -946,6 +958,7 @@ where
 
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -953,7 +966,9 @@ where
     where
         'ctx: 'm,
     {
-        <T::Access as FnMemberExec>::run_member::<B, T::Requires, T>(self, token, function, fam)
+        <T::Access as FnMemberExec>::run_member::<B, T::Requires, T>(
+            driver, self, token, function, fam,
+        )
     }
 }
 
@@ -974,6 +989,7 @@ pub trait FunctionPassList<'ctx, B: ModuleBrand + 'ctx, Kinds>: pass_list_sealed
     #[doc(hidden)]
     fn run_all<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::Verdict as VerdictCarry>::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -1003,6 +1019,7 @@ macro_rules! impl_function_pass_list {
 
             fn run_all<'m>(
                 &mut self,
+                driver: CrateOnly,
                 token: <Self::Verdict as VerdictCarry>::Token<'m, B>,
                 function: FunctionView<'m, B>,
                 fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -1017,6 +1034,7 @@ macro_rules! impl_function_pass_list {
                     >>::member_token(token);
                     let pa = FunctionPipelineMember::<'ctx, B, $kind>::run_member(
                         &mut self.$slot,
+                        driver,
                         member_token,
                         function,
                         fam,
@@ -1106,6 +1124,7 @@ where
 
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -1113,7 +1132,7 @@ where
     where
         'ctx: 'm,
     {
-        self.passes.run_all(token, function, fam)
+        self.passes.run_all(driver, token, function, fam)
     }
 }
 
@@ -1149,7 +1168,7 @@ impl FunctionPipelineExecute for StaysVerified {
         B: ModuleBrand + 'ctx,
         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>,
     {
-        let preserved = passes.run_all((), view_in(&module, function)?, fam)?;
+        let preserved = passes.run_all(CrateOnly(()), (), view_in(&module, function)?, fam)?;
         Ok((preserved, module))
     }
 }
@@ -1166,7 +1185,12 @@ impl FunctionPipelineExecute for Downgrades {
         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>,
     {
         let unverified = module.into_pass_token();
-        let preserved = passes.run_all(&unverified, view_in(&unverified, function)?, fam)?;
+        let preserved = passes.run_all(
+            CrateOnly(()),
+            &unverified,
+            view_in(&unverified, function)?,
+            fam,
+        )?;
         Ok((preserved, unverified))
     }
 }
@@ -1197,12 +1221,13 @@ where
     {
         return Ok(PreservedAnalyses::all());
     }
-    let outcome = pass
-        .run_managed(CrateOnly(()), ManagedPassToken(token), module, mam, fam)
-        .and_then(|report| {
-            module.core_ref().require_coherent()?;
-            Ok(report.into_pa())
-        });
+    let outcome = (|| {
+        module.verify_for_pass()?;
+        let before = module.analysis_revision();
+        let report = pass.run_managed(CrateOnly(()), ManagedPassToken(token), module, mam, fam)?;
+        module.core_ref().require_coherent()?;
+        Ok(report.into_pa(module, before))
+    })();
     let outcome = finish_module_member(module, outcome, mam, fam);
     if let Some(callbacks) = callbacks {
         callbacks.run_after_pass(P::NAME, &outcome);
@@ -1216,9 +1241,8 @@ fn finish_module_member<'ctx, B: ModuleBrand>(
     mam: &mut ModuleAnalysisManager<'ctx, B>,
     fam: &mut FunctionAnalysisManager<'ctx, B>,
 ) -> IrResult<PreservedAnalyses> {
-    if matches!(&outcome, Ok(pa) if !pa.are_all_preserved()) {
-        module.mark_edited();
-    }
+    // Each publication invalidates its verification. A preservation floor
+    // must not discard verification regained by a later read or repair.
     let outcome = outcome.and_then(|pa| {
         mam.invalidate(module, &pa)?;
         fam.invalidate_module(module, &pa)?;
@@ -1243,6 +1267,7 @@ mod mod_member_sealed {
 pub trait ModMemberExec: ModAccess + mod_member_sealed::Sealed {
     /// Run `pass` at this rung with the member's already-weakened `token`.
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: <Self::Verdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
@@ -1259,6 +1284,7 @@ pub trait ModMemberExec: ModAccess + mod_member_sealed::Sealed {
 
 impl ModMemberExec for Inspect {
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: (),
         module: ModuleView<'m, B>,
@@ -1277,6 +1303,7 @@ impl ModMemberExec for Inspect {
 
 impl ModMemberExec for RewriteModule {
     fn run_member<'m, 'ctx, B, R, P>(
+        _: CrateOnly,
         pass: &mut P,
         token: &'m Module<B, Unverified>,
         module: ModuleView<'m, B>,
@@ -1295,8 +1322,9 @@ impl ModMemberExec for RewriteModule {
 
 /// One member of a typed module pipeline: a [`ModulePass`] (via [`LeafMember`]), a
 /// nested [`ModulePipeline`] (via [`NestedMember`]), or a [`ForEachFunction`]
-/// adaptor (via the `(Kinds,)` tag). `Kind` is always inferred; do not implement
-/// directly. Mirrors [`FunctionPipelineMember`] at module scope.
+/// adaptor (via the `(Kinds,)` tag). As for [`FunctionPipelineMember`], the
+/// driver alone implements and invokes `run_member`. Implement [`ModulePass`]
+/// to add a module pass.
 #[doc(hidden)]
 pub trait ModulePipelineMember<'ctx, B: ModuleBrand + 'ctx, Kind> {
     /// This member's contribution to the pipeline verdict.
@@ -1305,6 +1333,7 @@ pub trait ModulePipelineMember<'ctx, B: ModuleBrand + 'ctx, Kind> {
     #[doc(hidden)]
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
@@ -1326,6 +1355,7 @@ where
 
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
@@ -1334,7 +1364,9 @@ where
     where
         'ctx: 'm,
     {
-        <T::Access as ModMemberExec>::run_member::<B, T::Requires, T>(self, token, module, mam, fam)
+        <T::Access as ModMemberExec>::run_member::<B, T::Requires, T>(
+            driver, self, token, module, mam, fam,
+        )
     }
 }
 
@@ -1372,6 +1404,7 @@ where
 
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
@@ -1390,7 +1423,7 @@ where
             module,
             fam,
             FunctionAdaptorInvalidation::FromReport,
-            |function, fam| self.pipeline.passes.run_all(token, function, fam),
+            |function, fam| self.pipeline.passes.run_all(driver, token, function, fam),
         );
         finish_module_member(module, outcome, mam, fam)
     }
@@ -1415,6 +1448,7 @@ pub trait ModulePassList<'ctx, B: ModuleBrand + 'ctx, Kinds>:
     #[doc(hidden)]
     fn run_all<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::Verdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
@@ -1445,6 +1479,7 @@ macro_rules! impl_module_pass_list {
 
             fn run_all<'m>(
                 &mut self,
+                driver: CrateOnly,
                 token: <Self::Verdict as VerdictCarry>::Token<'m, B>,
                 module: ModuleView<'m, B>,
                 mam: &mut ModuleAnalysisManager<'ctx, B>,
@@ -1460,6 +1495,7 @@ macro_rules! impl_module_pass_list {
                     >>::member_token(token);
                     let pa = ModulePipelineMember::<'ctx, B, $kind>::run_member(
                         &mut self.$slot,
+                        driver,
                         member_token,
                         module,
                         mam,
@@ -1539,6 +1575,7 @@ where
 
     fn run_member<'m>(
         &mut self,
+        driver: CrateOnly,
         token: <Self::MemberVerdict as VerdictCarry>::Token<'m, B>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
@@ -1547,7 +1584,7 @@ where
     where
         'ctx: 'm,
     {
-        self.passes.run_all(token, module, mam, fam)
+        self.passes.run_all(driver, token, module, mam, fam)
     }
 }
 
@@ -1579,7 +1616,7 @@ impl ModulePipelineExecute for StaysVerified {
         P: ModulePassList<'ctx, B, Kinds, Verdict = Self>,
     {
         let view = module.as_view();
-        passes.run_all((), view, mam, fam)?;
+        passes.run_all(CrateOnly(()), (), view, mam, fam)?;
         Ok(module)
     }
 }
@@ -1597,7 +1634,7 @@ impl ModulePipelineExecute for Downgrades {
     {
         let unverified = module.into_pass_token();
         let view = unverified.as_view();
-        passes.run_all(&unverified, view, mam, fam)?;
+        passes.run_all(CrateOnly(()), &unverified, view, mam, fam)?;
         Ok(unverified)
     }
 }
@@ -1637,13 +1674,13 @@ mod erased {
         Downgrades, FnAccess, FnMemberExec, FunctionPass, ModAccess, ModMemberExec, ModulePass,
         ProvidesToken, VerdictCarry,
     };
-    use crate::IrResult;
     use crate::module::{Module, ModuleBrand, ModuleView, Unverified};
     use crate::pass_context::FunctionView;
     use crate::pass_manager::analysis_manager::{
         FunctionAnalysisList, FunctionAnalysisManager, ModuleAnalysisList, ModuleAnalysisManager,
         PreservedAnalyses,
     };
+    use crate::{CrateOnly, IrResult};
 
     /// Object-safe erasure of a [`FunctionPass`] — the boxing seam for the runtime
     /// `Dyn…` function pipelines.
@@ -1710,6 +1747,7 @@ mod erased {
                     token,
                 );
             <P::Access as FnMemberExec>::run_member::<B, P::Requires, P>(
+                CrateOnly(()),
                 self,
                 member_token,
                 function,
@@ -1775,6 +1813,7 @@ mod erased {
                     token,
                 );
             <P::Access as ModMemberExec>::run_member::<B, P::Requires, P>(
+                CrateOnly(()),
                 self,
                 member_token,
                 module,

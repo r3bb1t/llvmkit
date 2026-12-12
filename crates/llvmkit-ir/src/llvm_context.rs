@@ -12,7 +12,7 @@
 //!   of one big `HashMap<TypeKey, TypeSlot>` over a giant enum. Keys stay
 //!   small and hash cheaply, and each constructor knows exactly which map
 //!   to consult — the same way `LLVMContextImpl` operates.
-//! - Singletons (`void`, `half`, ...) live in `Cell<Option<TypeSlot>>`
+//! - Singletons (`void`, `half`, ...) live in `OnceCell<TypeSlot>`
 //!   slots, lazily filled on first request.
 //!
 //! `Context` is `pub(crate)` — the public surface is on
@@ -90,35 +90,53 @@ impl AvailableStructName {
     }
 }
 
+/// Append-only interning of immutable data. The entry loan excludes
+/// writes to the same table until its slot is present. The private
+/// constructors below only append a fully formed payload to the arena.
+/// No name, use list, existing slot, or caller code participates.
+/// Constants with operands must take the separate publication path.
+struct InternTable<K, V>(RefCell<HashMap<K, V>>);
+
+impl<K: Eq + core::hash::Hash, V: Copy> InternTable<K, V> {
+    fn new() -> Self {
+        Self(RefCell::new(HashMap::new()))
+    }
+
+    #[inline]
+    fn intern(&self, key: K, append: impl FnOnce() -> V) -> V {
+        *self.0.borrow_mut().entry(key).or_insert_with(append)
+    }
+}
+
 pub(crate) struct Context {
     /// Backing arena. `&TypeData` borrows are stable for the lifetime of
     /// the owning module thanks to `boxcar::Vec`'s segmented storage.
     types: boxcar::Vec<TypeData>,
 
     // ---- Singleton primitives. Each lazily filled on first request.
-    void: Cell<Option<TypeSlot>>,
-    label: Cell<Option<TypeSlot>>,
-    metadata: Cell<Option<TypeSlot>>,
-    token: Cell<Option<TypeSlot>>,
-    half: Cell<Option<TypeSlot>>,
-    bfloat: Cell<Option<TypeSlot>>,
-    float: Cell<Option<TypeSlot>>,
-    double: Cell<Option<TypeSlot>>,
-    fp128: Cell<Option<TypeSlot>>,
-    x86_fp80: Cell<Option<TypeSlot>>,
-    ppc_fp128: Cell<Option<TypeSlot>>,
-    x86_amx: Cell<Option<TypeSlot>>,
-    wasm_exnref: Cell<Option<TypeSlot>>,
+    void: OnceCell<TypeSlot>,
+    label: OnceCell<TypeSlot>,
+    metadata: OnceCell<TypeSlot>,
+    token: OnceCell<TypeSlot>,
+    half: OnceCell<TypeSlot>,
+    bfloat: OnceCell<TypeSlot>,
+    float: OnceCell<TypeSlot>,
+    double: OnceCell<TypeSlot>,
+    fp128: OnceCell<TypeSlot>,
+    x86_fp80: OnceCell<TypeSlot>,
+    ppc_fp128: OnceCell<TypeSlot>,
+    x86_amx: OnceCell<TypeSlot>,
+    wasm_exnref: OnceCell<TypeSlot>,
 
     // ---- Parameterised — one map per kind. Keys are small structural
     // fingerprints (mirrors LLVMContextImpl).
-    int_types: RefCell<HashMap<u32, TypeSlot>>,
-    ptr_types: RefCell<HashMap<AddressSpace, TypeSlot>>,
-    array_types: RefCell<HashMap<(TypeSlot, u64), TypeSlot>>,
-    fixed_vector_types: RefCell<HashMap<(TypeSlot, NonZeroU32), TypeSlot>>,
-    scalable_vector_types: RefCell<HashMap<(TypeSlot, NonZeroU32), TypeSlot>>,
-    function_types: RefCell<HashMap<FunctionKey, TypeSlot>>,
-    literal_struct_types: RefCell<HashMap<LiteralStructKey, TypeSlot>>,
+    int_types: InternTable<u32, TypeSlot>,
+    ptr_types: InternTable<AddressSpace, TypeSlot>,
+    array_types: InternTable<(TypeSlot, u64), TypeSlot>,
+    fixed_vector_types: InternTable<(TypeSlot, NonZeroU32), TypeSlot>,
+    scalable_vector_types: InternTable<(TypeSlot, NonZeroU32), TypeSlot>,
+    function_types: InternTable<FunctionKey, TypeSlot>,
+    literal_struct_types: InternTable<LiteralStructKey, TypeSlot>,
     named_struct_types: PublicationStorage<HashMap<String, TypeSlot>>,
     /// Insertion-ordered list of named-struct ids, parallel to
     /// `named_struct_types` (which is unordered). Lets the printer emit the
@@ -135,8 +153,8 @@ pub(crate) struct Context {
     /// `TypeSlot` names one. Indexed by `TypedPointerSlot`; uniqued through
     /// `typed_pointer_ids`, as `TypedPointerType::get` uniques per context.
     typed_pointers: RefCell<Vec<(TypedPointeeSlot, AddressSpace)>>,
-    typed_pointer_ids: RefCell<HashMap<(TypedPointeeSlot, AddressSpace), TypedPointerSlot>>,
-    target_ext_types: RefCell<HashMap<TargetExtKey, TypeSlot>>,
+    typed_pointer_ids: InternTable<(TypedPointeeSlot, AddressSpace), TypedPointerSlot>,
+    target_ext_types: InternTable<TargetExtKey, TypeSlot>,
 
     // ---- Value arena. Like the type arena, `boxcar::Vec` gives
     // stable `&ValueData` borrows under `&self`.
@@ -153,18 +171,18 @@ pub(crate) struct Context {
 
     // ---- Per-kind constant interning. Mirrors
     // `LLVMContextImpl::IntConstants` / `FPConstants` / etc.
-    int_constants: RefCell<IntConstantMap>,
-    float_constants: RefCell<FloatConstantMap>,
-    global_value_ref_constants: RefCell<HashMap<(TypeSlot, ValueSlot), ValueSlot>>,
+    int_constants: IntConstantMap,
+    float_constants: FloatConstantMap,
+    global_value_ref_constants: InternTable<(TypeSlot, ValueSlot), ValueSlot>,
     gep_offset_constants: RefCell<GepOffsetConstantMap>,
     symbol_delta_constants: RefCell<SymbolDeltaConstantMap>,
     symbol_delta_plus_constants: RefCell<SymbolDeltaPlusConstantMap>,
-    null_constants: RefCell<HashMap<TypeSlot, ValueSlot>>,
-    undef_constants: RefCell<HashMap<TypeSlot, ValueSlot>>,
-    poison_constants: RefCell<HashMap<TypeSlot, ValueSlot>>,
+    null_constants: InternTable<TypeSlot, ValueSlot>,
+    undef_constants: InternTable<TypeSlot, ValueSlot>,
+    poison_constants: InternTable<TypeSlot, ValueSlot>,
     aggregate_constants: RefCell<AggregateConstantMap>,
     /// `LLVMContextImpl::CAZConstants`: one `ConstantAggregateZero` per type.
-    aggregate_zero_constants: RefCell<HashMap<TypeSlot, ValueSlot>>,
+    aggregate_zero_constants: InternTable<TypeSlot, ValueSlot>,
     /// One [`ConstantData::Splat`] per vector type and element. Upstream keeps
     /// a splat in whichever map its class lives in (`CDSConstants` for a
     /// `ConstantDataVector`, `VectorConstants` for a `ConstantVector`, the
@@ -175,8 +193,8 @@ pub(crate) struct Context {
     block_address_constants: RefCell<HashMap<(TypeSlot, ValueSlot, ValueSlot), ValueSlot>>,
     dso_local_equivalent_constants: RefCell<HashMap<(TypeSlot, ValueSlot), ValueSlot>>,
     no_cfi_constants: RefCell<HashMap<(TypeSlot, ValueSlot), ValueSlot>>,
-    token_none_constant: Cell<Option<ValueSlot>>,
-    target_ext_none_constants: RefCell<HashMap<TypeSlot, ValueSlot>>,
+    token_none_constant: OnceCell<ValueSlot>,
+    target_ext_none_constants: InternTable<TypeSlot, ValueSlot>,
     ptrauth_constants: RefCell<PtrauthConstantMap>,
 
     // ---- Call-site attribute lists, uniqued as `LLVMContextImpl::AttrsLists`
@@ -190,11 +208,11 @@ pub(crate) struct Context {
 
 /// Intern key for [`ConstantData::Int`](crate::constant::ConstantData::Int):
 /// the integer's type plus its little-endian magnitude words.
-type IntConstantMap = HashMap<(TypeSlot, Box<[u64]>), ValueSlot>;
+type IntConstantMap = InternTable<(TypeSlot, Box<[u64]>), ValueSlot>;
 /// Intern key for [`ConstantData::Float`](crate::constant::ConstantData::Float):
 /// the float's type plus its IEEE bit pattern (held as a `u128` so
 /// every IEEE width up to `fp128` fits without a discriminant).
-type FloatConstantMap = HashMap<(TypeSlot, u128), ValueSlot>;
+type FloatConstantMap = InternTable<(TypeSlot, u128), ValueSlot>;
 /// Intern key for [`ConstantData::GepOffset`](crate::constant::ConstantData::GepOffset):
 /// the pointer type, the host global's value-id, and the byte offset.
 type GepOffsetConstantMap = HashMap<(TypeSlot, ValueSlot, i64), ValueSlot>;
@@ -268,6 +286,13 @@ enum ForwardState {
 }
 
 impl PendingSemanticEdit<'_> {
+    /// The arena itself is private to the interner. All other fresh
+    /// definitions join their owner's pending publication.
+    #[inline]
+    pub(crate) fn push_value(&self, value: ValueData) -> ValueSlot {
+        self.core().context().push_value(value)
+    }
+
     /// Intern an admitted list while publishing its call or changing its
     /// attributes. Mirrors AttributeList::getImpl's FoldingSet lookup in
     /// LLVMContextImpl::AttrsLists. Equal lists share one slot.
@@ -292,9 +317,9 @@ impl PendingSemanticEdit<'_> {
     /// says `push`, not `intern`, for that reason.
     pub(super) fn push_constant_forward_ref_placeholder(&self, ty: TypeSlot) -> ValueSlot {
         let context = self.core().context();
-        let id = context.push_value(ValueData {
+        let id = self.push_value(ValueData {
             ty,
-            name: core::cell::RefCell::new(None),
+            name: PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::ForwardRefPlaceholder),
             use_list: UseListStorage::new(),
@@ -432,55 +457,55 @@ impl Context {
     pub(crate) fn new() -> Self {
         Self {
             types: boxcar::Vec::new(),
-            void: Cell::new(None),
-            label: Cell::new(None),
-            metadata: Cell::new(None),
-            token: Cell::new(None),
-            half: Cell::new(None),
-            bfloat: Cell::new(None),
-            float: Cell::new(None),
-            double: Cell::new(None),
-            fp128: Cell::new(None),
-            x86_fp80: Cell::new(None),
-            ppc_fp128: Cell::new(None),
-            x86_amx: Cell::new(None),
-            wasm_exnref: Cell::new(None),
-            int_types: RefCell::new(HashMap::new()),
-            ptr_types: RefCell::new(HashMap::new()),
-            array_types: RefCell::new(HashMap::new()),
-            fixed_vector_types: RefCell::new(HashMap::new()),
-            scalable_vector_types: RefCell::new(HashMap::new()),
-            function_types: RefCell::new(HashMap::new()),
-            literal_struct_types: RefCell::new(HashMap::new()),
+            void: OnceCell::new(),
+            label: OnceCell::new(),
+            metadata: OnceCell::new(),
+            token: OnceCell::new(),
+            half: OnceCell::new(),
+            bfloat: OnceCell::new(),
+            float: OnceCell::new(),
+            double: OnceCell::new(),
+            fp128: OnceCell::new(),
+            x86_fp80: OnceCell::new(),
+            ppc_fp128: OnceCell::new(),
+            x86_amx: OnceCell::new(),
+            wasm_exnref: OnceCell::new(),
+            int_types: InternTable::new(),
+            ptr_types: InternTable::new(),
+            array_types: InternTable::new(),
+            fixed_vector_types: InternTable::new(),
+            scalable_vector_types: InternTable::new(),
+            function_types: InternTable::new(),
+            literal_struct_types: InternTable::new(),
             named_struct_types: PublicationStorage::new(HashMap::new()),
             named_struct_order: PublicationStorage::new(Vec::new()),
             struct_names: boxcar::Vec::new(),
             named_struct_types_unique_id: PublicationCell::new(0),
             typed_pointers: RefCell::new(Vec::new()),
-            typed_pointer_ids: RefCell::new(HashMap::new()),
-            target_ext_types: RefCell::new(HashMap::new()),
+            typed_pointer_ids: InternTable::new(),
+            target_ext_types: InternTable::new(),
             values: boxcar::Vec::new(),
             last_constant_user: Cell::new(None),
             publishing_constant: Cell::new(false),
             unresolved_constants: OnceCell::new(),
-            int_constants: RefCell::new(HashMap::new()),
-            float_constants: RefCell::new(HashMap::new()),
-            global_value_ref_constants: RefCell::new(HashMap::new()),
+            int_constants: InternTable::new(),
+            float_constants: InternTable::new(),
+            global_value_ref_constants: InternTable::new(),
             gep_offset_constants: RefCell::new(HashMap::new()),
             symbol_delta_constants: RefCell::new(HashMap::new()),
             symbol_delta_plus_constants: RefCell::new(HashMap::new()),
-            null_constants: RefCell::new(HashMap::new()),
-            undef_constants: RefCell::new(HashMap::new()),
-            poison_constants: RefCell::new(HashMap::new()),
+            null_constants: InternTable::new(),
+            undef_constants: InternTable::new(),
+            poison_constants: InternTable::new(),
             aggregate_constants: RefCell::new(HashMap::new()),
-            aggregate_zero_constants: RefCell::new(HashMap::new()),
+            aggregate_zero_constants: InternTable::new(),
             splat_constants: RefCell::new(HashMap::new()),
             expr_constants: RefCell::new(HashMap::new()),
             block_address_constants: RefCell::new(HashMap::new()),
             dso_local_equivalent_constants: RefCell::new(HashMap::new()),
             no_cfi_constants: RefCell::new(HashMap::new()),
-            token_none_constant: Cell::new(None),
-            target_ext_none_constants: RefCell::new(HashMap::new()),
+            token_none_constant: OnceCell::new(),
+            target_ext_none_constants: InternTable::new(),
             ptrauth_constants: RefCell::new(HashMap::new()),
             call_attribute_lists: boxcar::Vec::new(),
             call_attribute_slots: PublicationStorage::new(HashMap::new()),
@@ -543,43 +568,26 @@ impl Context {
         self.singleton(&self.wasm_exnref, TypeData::WasmExnRef)
     }
 
-    fn singleton(&self, slot: &Cell<Option<TypeSlot>>, data: TypeData) -> TypeSlot {
-        if let Some(id) = slot.get() {
-            return id;
-        }
-        let id = self.push(data);
-        slot.set(Some(id));
-        id
+    fn singleton(&self, slot: &OnceCell<TypeSlot>, data: TypeData) -> TypeSlot {
+        *slot.get_or_init(|| self.push(data))
     }
 
     // ---- Parameterised constructors ----
 
     pub(crate) fn int_type(&self, bits: u32) -> TypeSlot {
-        if let Some(&id) = self.int_types.borrow().get(&bits) {
-            return id;
-        }
-        let id = self.push(TypeData::Integer { bits });
-        self.int_types.borrow_mut().insert(bits, id);
-        id
+        self.int_types
+            .intern(bits, || self.push(TypeData::Integer { bits }))
     }
 
     pub(crate) fn ptr_type(&self, addr_space: AddressSpace) -> TypeSlot {
-        if let Some(&id) = self.ptr_types.borrow().get(&addr_space) {
-            return id;
-        }
-        let id = self.push(TypeData::Pointer { addr_space });
-        self.ptr_types.borrow_mut().insert(addr_space, id);
-        id
+        self.ptr_types
+            .intern(addr_space, || self.push(TypeData::Pointer { addr_space }))
     }
 
     pub(crate) fn array_type(&self, elem: TypeSlot, n: u64) -> TypeSlot {
         let key = (elem, n);
-        if let Some(&id) = self.array_types.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push(TypeData::Array { elem, n });
-        self.array_types.borrow_mut().insert(key, id);
-        id
+        self.array_types
+            .intern(key, || self.push(TypeData::Array { elem, n }))
     }
 
     /// Interns `<n x elem>`. Mirrors `FixedVectorType::get`'s uniquing; its
@@ -588,12 +596,8 @@ impl Context {
     /// (`VectorType::of`).
     pub(crate) fn fixed_vector_type(&self, elem: TypeSlot, n: NonZeroU32) -> TypeSlot {
         let key = (elem, n);
-        if let Some(&id) = self.fixed_vector_types.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push(TypeData::FixedVector { elem, n });
-        self.fixed_vector_types.borrow_mut().insert(key, id);
-        id
+        self.fixed_vector_types
+            .intern(key, || self.push(TypeData::FixedVector { elem, n }))
     }
 
     /// Interns `<vscale x min x elem>`. Mirrors `ScalableVectorType::get`'s
@@ -601,12 +605,8 @@ impl Context {
     /// rule is the caller's, as for [`Self::fixed_vector_type`].
     pub(crate) fn scalable_vector_type(&self, elem: TypeSlot, min: NonZeroU32) -> TypeSlot {
         let key = (elem, min);
-        if let Some(&id) = self.scalable_vector_types.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push(TypeData::ScalableVector { elem, min });
-        self.scalable_vector_types.borrow_mut().insert(key, id);
-        id
+        self.scalable_vector_types
+            .intern(key, || self.push(TypeData::ScalableVector { elem, min }))
     }
 
     /// Mirrors `VectorType::get(Type *ElementType, unsigned NumElements, bool
@@ -643,16 +643,13 @@ impl Context {
             params: params.clone(),
             is_var_arg,
         };
-        if let Some(&id) = self.function_types.borrow().get(&key) {
-            return Ok(id);
-        }
-        let id = self.push(TypeData::Function {
-            ret,
-            params,
-            is_var_arg,
-        });
-        self.function_types.borrow_mut().insert(key, id);
-        Ok(id)
+        Ok(self.function_types.intern(key, || {
+            self.push(TypeData::Function {
+                ret,
+                params,
+                is_var_arg,
+            })
+        }))
     }
 
     pub(crate) fn literal_struct_type(&self, elements: Box<[TypeSlot]>, packed: bool) -> TypeSlot {
@@ -660,18 +657,15 @@ impl Context {
             elements: elements.clone(),
             packed,
         };
-        if let Some(&id) = self.literal_struct_types.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push(TypeData::Struct(crate::r#type::StructTypeData {
-            identity: crate::r#type::StructIdentity::Literal,
-            body: PublicationStorage::new(Some(StructBody { elements, packed })),
-            schema_held: Cell::new(false),
-            sized: Cell::new(SizedMemo::NotKnown),
-            scalable: Cell::new(ScalableMemo::Unknown),
-        }));
-        self.literal_struct_types.borrow_mut().insert(key, id);
-        id
+        self.literal_struct_types.intern(key, || {
+            self.push(TypeData::Struct(crate::r#type::StructTypeData {
+                identity: crate::r#type::StructIdentity::Literal,
+                body: PublicationStorage::new(Some(StructBody { elements, packed })),
+                schema_held: OnceCell::new(),
+                sized: Cell::new(SizedMemo::NotKnown),
+                scalable: Cell::new(ScalableMemo::Unknown),
+            }))
+        })
     }
 
     /// The typed pointer to `pointee` in `addr_space`, uniqued. Mirrors
@@ -682,14 +676,12 @@ impl Context {
         addr_space: AddressSpace,
     ) -> TypedPointerSlot {
         let key = (pointee, addr_space);
-        if let Some(&id) = self.typed_pointer_ids.borrow().get(&key) {
-            return id;
-        }
-        let mut table = self.typed_pointers.borrow_mut();
-        let id = TypedPointerSlot::from_index(table.len());
-        table.push(key);
-        self.typed_pointer_ids.borrow_mut().insert(key, id);
-        id
+        self.typed_pointer_ids.intern(key, || {
+            let mut table = self.typed_pointers.borrow_mut();
+            let id = TypedPointerSlot::from_index(table.len());
+            table.push(key);
+            id
+        })
     }
 
     /// The `(pointee, address space)` record behind `slot`.
@@ -715,16 +707,13 @@ impl Context {
             type_params: type_params.clone(),
             int_params: int_params.clone(),
         };
-        if let Some(&id) = self.target_ext_types.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push(TypeData::TargetExt(crate::r#type::TargetExtTypeData {
-            name,
-            type_params,
-            int_params,
-        }));
-        self.target_ext_types.borrow_mut().insert(key, id);
-        id
+        self.target_ext_types.intern(key, || {
+            self.push(TypeData::TargetExt(crate::r#type::TargetExtTypeData {
+                name,
+                type_params,
+                int_params,
+            }))
+        })
     }
 
     /// Insert a fresh name after admission has established its absence.
@@ -738,7 +727,7 @@ impl Context {
                 name: PublicationCell::new(Some(self.struct_names.push(name.to_owned()))),
             },
             body: PublicationStorage::new(None),
-            schema_held: Cell::new(false),
+            schema_held: OnceCell::new(),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
         }));
@@ -763,7 +752,7 @@ impl Context {
                 name: PublicationCell::new(None),
             },
             body: PublicationStorage::new(None),
-            schema_held: Cell::new(false),
+            schema_held: OnceCell::new(),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
         }));
@@ -781,7 +770,8 @@ impl Context {
         let Some(data) = self.type_data(id).as_struct() else {
             return;
         };
-        if data.schema_held.replace(true) {
+        // Mark the permanent hold before following shared or recursive children.
+        if data.schema_held.set(()).is_err() {
             return;
         }
         if let Some(body) = data.body.borrow().as_ref() {
@@ -814,7 +804,7 @@ impl Context {
             return Err(crate::IrError::LiteralStructNameNotSettable);
         };
         let old = data.identity.name(self);
-        if data.schema_held.get() {
+        if data.schema_held.get().is_some() {
             return Err(crate::IrError::SchemaStructNameNotSettable {
                 name: old.unwrap_or_default().to_owned(),
             });
@@ -999,7 +989,12 @@ impl Context {
     }
 
     /// Push a fresh value to the arena and return its id.
-    pub(crate) fn push_value(&self, data: ValueData) -> ValueSlot {
+    #[cfg(test)]
+    pub(crate) fn push_unlinked_fixture(&self, data: ValueData) -> ValueSlot {
+        self.push_value(data)
+    }
+
+    fn push_value(&self, data: ValueData) -> ValueSlot {
         let idx = self.values.push(data);
         ValueSlot::from_index(idx)
     }
@@ -1161,79 +1156,64 @@ impl Context {
 
     pub(crate) fn intern_constant_int(&self, ty: TypeSlot, words: Box<[u64]>) -> ValueSlot {
         let key = (ty, words.clone());
-        if let Some(&id) = self.int_constants.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::Int(words)),
-            use_list: UseListStorage::new(),
-        });
-        self.int_constants.borrow_mut().insert(key, id);
-        id
+        self.int_constants.intern(key, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Int(words)),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     pub(crate) fn intern_constant_float(&self, ty: TypeSlot, bits: u128) -> ValueSlot {
         let key = (ty, bits);
-        if let Some(&id) = self.float_constants.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::Float(bits)),
-            use_list: UseListStorage::new(),
-        });
-        self.float_constants.borrow_mut().insert(key, id);
-        id
+        self.float_constants.intern(key, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Float(bits)),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     pub(crate) fn intern_constant_null(&self, ty: TypeSlot) -> ValueSlot {
-        if let Some(&id) = self.null_constants.borrow().get(&ty) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::PointerNull),
-            use_list: UseListStorage::new(),
-        });
-        self.null_constants.borrow_mut().insert(ty, id);
-        id
+        self.null_constants.intern(ty, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::PointerNull),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     pub(crate) fn intern_constant_undef(&self, ty: TypeSlot) -> ValueSlot {
-        if let Some(&id) = self.undef_constants.borrow().get(&ty) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::Undef),
-            use_list: UseListStorage::new(),
-        });
-        self.undef_constants.borrow_mut().insert(ty, id);
-        id
+        self.undef_constants.intern(ty, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Undef),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     pub(crate) fn intern_constant_poison(&self, ty: TypeSlot) -> ValueSlot {
-        if let Some(&id) = self.poison_constants.borrow().get(&ty) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::Poison),
-            use_list: UseListStorage::new(),
-        });
-        self.poison_constants.borrow_mut().insert(ty, id);
-        id
+        self.poison_constants.intern(ty, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Poison),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     pub(crate) fn intern_constant_global_value_ref(
@@ -1242,18 +1222,15 @@ impl Context {
         value: ValueSlot,
     ) -> ValueSlot {
         let key = (ty, value);
-        if let Some(&id) = self.global_value_ref_constants.borrow().get(&key) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::GlobalValueRef { value }),
-            use_list: UseListStorage::new(),
-        });
-        self.global_value_ref_constants.borrow_mut().insert(key, id);
-        id
+        self.global_value_ref_constants.intern(key, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::GlobalValueRef { value }),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     /// True for a parser sentinel or an interned constant that transitively
@@ -1272,119 +1249,18 @@ impl Context {
             .is_some_and(|slots| slots.borrow().get(&slot) == Some(&ForwardState::Retired))
     }
 
-    /// Materialise a `getelementptr inbounds (i8, ptr @<base>, i64 <off>)`
-    /// constant of pointer type `ty`.
-    pub(crate) fn intern_constant_gep_offset(
-        &self,
-        ty: TypeSlot,
-        base_id: ValueSlot,
-        off: i64,
-    ) -> ValueSlot {
-        let key = (ty, base_id, off);
-        if let Some(&id) = self.gep_offset_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::GepOffset { base_id, off }),
-                use_list: UseListStorage::new(),
-            },
-            &self.gep_offset_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_symbol_delta(
-        &self,
-        ty: TypeSlot,
-        hi_id: ValueSlot,
-        lo_id: ValueSlot,
-    ) -> ValueSlot {
-        let key = (ty, hi_id, lo_id);
-        if let Some(&id) = self.symbol_delta_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::SymbolDelta { hi_id, lo_id }),
-                use_list: UseListStorage::new(),
-            },
-            &self.symbol_delta_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_symbol_delta_plus(
-        &self,
-        ty: TypeSlot,
-        hi_id: ValueSlot,
-        lo_id: ValueSlot,
-        addend: i64,
-    ) -> ValueSlot {
-        let key = (ty, hi_id, lo_id, addend);
-        if let Some(&id) = self.symbol_delta_plus_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::SymbolDeltaPlus {
-                    hi_id,
-                    lo_id,
-                    addend,
-                }),
-                use_list: UseListStorage::new(),
-            },
-            &self.symbol_delta_plus_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_aggregate(
-        &self,
-        ty: TypeSlot,
-        elements: Box<[ValueSlot]>,
-    ) -> ValueSlot {
-        let key = (ty, elements.clone());
-        if let Some(&id) = self.aggregate_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::Aggregate(elements)),
-                use_list: UseListStorage::new(),
-            },
-            &self.aggregate_constants,
-            key,
-        )
-    }
-
     /// `ConstantAggregateZero::get(Ty)`: the one zero of an array, struct or
     /// vector type, keyed by the type alone, so its length costs nothing.
     pub(crate) fn intern_constant_aggregate_zero(&self, ty: TypeSlot) -> ValueSlot {
-        if let Some(&id) = self.aggregate_zero_constants.borrow().get(&ty) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::AggregateZero),
-            use_list: UseListStorage::new(),
-        });
-        self.aggregate_zero_constants.borrow_mut().insert(ty, id);
-        id
+        self.aggregate_zero_constants.intern(ty, || {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::AggregateZero),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     /// The `insertelement` of `ConstantVector::getSplat`'s scalable branch:
@@ -1481,182 +1357,28 @@ impl Context {
         })
     }
 
-    /// The splat of `element` at the vector type `ty`, uniqued per pair. The
-    /// caller has applied `ConstantVector::getSplat`'s canonicalisation, so
-    /// `element` is no null, `undef` or `poison` (those are the zero and the
-    /// two markers). A fixed splat registers one use of `element`; see
-    /// `docs/divergences.md` D39 for what that means for a `ConstantVector`
-    /// splat. A scalable splat interns `getSplat`'s `insertelement` and
-    /// registers one use of that, as upstream's `shufflevector` does.
-    pub(crate) fn intern_constant_splat(&self, ty: TypeSlot, element: ValueSlot) -> ValueSlot {
-        let key = (ty, element);
-        if let Some(&id) = self.splat_constants.borrow().get(&key) {
-            return id;
-        }
-        let insert = matches!(self.type_data(ty), TypeData::ScalableVector { .. })
-            .then(|| self.intern_constant_expr(self.get_splat_insert(ty, element)));
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::Splat { element, insert }),
-                use_list: UseListStorage::new(),
-            },
-            &self.splat_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_expr(&self, data: ConstantExprData) -> ValueSlot {
-        if let Some(&id) = self.expr_constants.borrow().get(&data) {
-            return id;
-        }
-        let ty = data.result_ty;
-        let key = data.clone();
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::Expr(data)),
-                use_list: UseListStorage::new(),
-            },
-            &self.expr_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_block_address(
-        &self,
-        ty: TypeSlot,
-        function: ValueSlot,
-        block: ValueSlot,
-    ) -> ValueSlot {
-        let key = (ty, function, block);
-        if let Some(&id) = self.block_address_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::BlockAddress { function, block }),
-                use_list: UseListStorage::new(),
-            },
-            &self.block_address_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_dso_local_equivalent(
-        &self,
-        ty: TypeSlot,
-        function: ValueSlot,
-    ) -> ValueSlot {
-        let key = (ty, function);
-        if let Some(&id) = self.dso_local_equivalent_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::DsoLocalEquivalent { function }),
-                use_list: UseListStorage::new(),
-            },
-            &self.dso_local_equivalent_constants,
-            key,
-        )
-    }
-
-    pub(crate) fn intern_constant_no_cfi(&self, ty: TypeSlot, function: ValueSlot) -> ValueSlot {
-        let key = (ty, function);
-        if let Some(&id) = self.no_cfi_constants.borrow().get(&key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
-                ty,
-                name: core::cell::RefCell::new(None),
-                debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::NoCfi { function }),
-                use_list: UseListStorage::new(),
-            },
-            &self.no_cfi_constants,
-            key,
-        )
-    }
-
     pub(crate) fn intern_constant_token_none(&self, ty: TypeSlot) -> ValueSlot {
-        if let Some(id) = self.token_none_constant.get() {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::TokenNone),
-            use_list: UseListStorage::new(),
-        });
-        self.token_none_constant.set(Some(id));
-        id
+        *self.token_none_constant.get_or_init(|| {
+            self.push_value(ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::TokenNone),
+                use_list: UseListStorage::new(),
+            })
+        })
     }
 
     pub(crate) fn intern_constant_target_ext_none(&self, ty: TypeSlot) -> ValueSlot {
-        if let Some(&id) = self.target_ext_none_constants.borrow().get(&ty) {
-            return id;
-        }
-        let id = self.push_value(ValueData {
-            ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::Constant(ConstantData::TargetExtNone),
-            use_list: UseListStorage::new(),
-        });
-        self.target_ext_none_constants.borrow_mut().insert(ty, id);
-        id
-    }
-
-    pub(crate) fn intern_constant_ptrauth(
-        &self,
-        ty: TypeSlot,
-        pointer: ValueSlot,
-        key: ValueSlot,
-        discriminator: ValueSlot,
-        addr_discriminator: ValueSlot,
-        deactivation_symbol: ValueSlot,
-    ) -> ValueSlot {
-        let map_key = (
-            ty,
-            pointer,
-            key,
-            discriminator,
-            addr_discriminator,
-            deactivation_symbol,
-        );
-        if let Some(&id) = self.ptrauth_constants.borrow().get(&map_key) {
-            return id;
-        }
-        self.publish_constant_user(
-            ValueData {
+        self.target_ext_none_constants.intern(ty, || {
+            self.push_value(ValueData {
                 ty,
-                name: core::cell::RefCell::new(None),
+                name: PublicationStorage::new(None),
                 debug_loc: None,
-                kind: ValueKindData::Constant(ConstantData::PtrAuth {
-                    pointer,
-                    key,
-                    discriminator,
-                    addr_discriminator,
-                    deactivation_symbol,
-                }),
+                kind: ValueKindData::Constant(ConstantData::TargetExtNone),
                 use_list: UseListStorage::new(),
-            },
-            &self.ptrauth_constants,
-            map_key,
-        )
+            })
+        })
     }
 }
 
@@ -1729,4 +1451,267 @@ fn call_attributes_are_interned_only_during_publication() -> crate::IrResult<()>
     assert_eq!(context.call_attribute_lists.count(), before + 1);
     builder.ret(ir.resolve(second)?.result())?;
     Ok(())
+}
+
+/// Only a live writer can intern an operand-bearing constant. The owner
+/// comes from that writer, including for a nested fold or replacement.
+impl crate::layout_token::ConstantPublication<'_> {
+    /// Materialise a `getelementptr inbounds (i8, ptr @<base>, i64 <off>)`
+    /// constant of pointer type `ty`.
+    pub(crate) fn intern_constant_gep_offset(
+        self,
+        ty: TypeSlot,
+        base_id: ValueSlot,
+        off: i64,
+    ) -> ValueSlot {
+        let key = (ty, base_id, off);
+        if let Some(&id) = self.context().gep_offset_constants.borrow().get(&key) {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::GepOffset { base_id, off }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().gep_offset_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_symbol_delta(
+        self,
+        ty: TypeSlot,
+        hi_id: ValueSlot,
+        lo_id: ValueSlot,
+    ) -> ValueSlot {
+        let key = (ty, hi_id, lo_id);
+        if let Some(&id) = self.context().symbol_delta_constants.borrow().get(&key) {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::SymbolDelta { hi_id, lo_id }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().symbol_delta_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_symbol_delta_plus(
+        self,
+        ty: TypeSlot,
+        hi_id: ValueSlot,
+        lo_id: ValueSlot,
+        addend: i64,
+    ) -> ValueSlot {
+        let key = (ty, hi_id, lo_id, addend);
+        if let Some(&id) = self
+            .context()
+            .symbol_delta_plus_constants
+            .borrow()
+            .get(&key)
+        {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::SymbolDeltaPlus {
+                    hi_id,
+                    lo_id,
+                    addend,
+                }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().symbol_delta_plus_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_aggregate(
+        self,
+        ty: TypeSlot,
+        elements: Box<[ValueSlot]>,
+    ) -> ValueSlot {
+        let key = (ty, elements.clone());
+        if let Some(&id) = self.context().aggregate_constants.borrow().get(&key) {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Aggregate(elements)),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().aggregate_constants,
+            key,
+        )
+    }
+
+    /// The splat of `element` at the vector type `ty`, uniqued per pair. The
+    /// caller has applied `ConstantVector::getSplat`'s canonicalisation, so
+    /// `element` is no null, `undef` or `poison` (those are the zero and the
+    /// two markers). A fixed splat registers one use of `element`; see
+    /// `docs/divergences.md` D39 for what that means for a `ConstantVector`
+    /// splat. A scalable splat interns `getSplat`'s `insertelement` and
+    /// registers one use of that, as upstream's `shufflevector` does.
+    pub(crate) fn intern_constant_splat(self, ty: TypeSlot, element: ValueSlot) -> ValueSlot {
+        let key = (ty, element);
+        if let Some(&id) = self.context().splat_constants.borrow().get(&key) {
+            return id;
+        }
+        let insert = matches!(
+            self.context().type_data(ty),
+            TypeData::ScalableVector { .. }
+        )
+        .then(|| self.intern_constant_expr(self.context().get_splat_insert(ty, element)));
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Splat { element, insert }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().splat_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_expr(self, data: ConstantExprData) -> ValueSlot {
+        if let Some(&id) = self.context().expr_constants.borrow().get(&data) {
+            return id;
+        }
+        let ty = data.result_ty;
+        let key = data.clone();
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::Expr(data)),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().expr_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_block_address(
+        self,
+        ty: TypeSlot,
+        function: ValueSlot,
+        block: ValueSlot,
+    ) -> ValueSlot {
+        let key = (ty, function, block);
+        if let Some(&id) = self.context().block_address_constants.borrow().get(&key) {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::BlockAddress { function, block }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().block_address_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_dso_local_equivalent(
+        self,
+        ty: TypeSlot,
+        function: ValueSlot,
+    ) -> ValueSlot {
+        let key = (ty, function);
+        if let Some(&id) = self
+            .context()
+            .dso_local_equivalent_constants
+            .borrow()
+            .get(&key)
+        {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::DsoLocalEquivalent { function }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().dso_local_equivalent_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_no_cfi(self, ty: TypeSlot, function: ValueSlot) -> ValueSlot {
+        let key = (ty, function);
+        if let Some(&id) = self.context().no_cfi_constants.borrow().get(&key) {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::NoCfi { function }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().no_cfi_constants,
+            key,
+        )
+    }
+
+    pub(crate) fn intern_constant_ptrauth(
+        self,
+        ty: TypeSlot,
+        pointer: ValueSlot,
+        key: ValueSlot,
+        discriminator: ValueSlot,
+        addr_discriminator: ValueSlot,
+        deactivation_symbol: ValueSlot,
+    ) -> ValueSlot {
+        let map_key = (
+            ty,
+            pointer,
+            key,
+            discriminator,
+            addr_discriminator,
+            deactivation_symbol,
+        );
+        if let Some(&id) = self.context().ptrauth_constants.borrow().get(&map_key) {
+            return id;
+        }
+        self.context().publish_constant_user(
+            ValueData {
+                ty,
+                name: PublicationStorage::new(None),
+                debug_loc: None,
+                kind: ValueKindData::Constant(ConstantData::PtrAuth {
+                    pointer,
+                    key,
+                    discriminator,
+                    addr_discriminator,
+                    deactivation_symbol,
+                }),
+                use_list: UseListStorage::new(),
+            },
+            &self.context().ptrauth_constants,
+            map_key,
+        )
+    }
 }

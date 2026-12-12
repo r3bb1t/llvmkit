@@ -76,7 +76,8 @@ use super::function::FunctionData;
 use super::function::{FunctionBuilder, FunctionValue};
 use super::function_signature::TypedVarArgsFunctionValue;
 use super::function_signature::{
-    FunctionParamList, FunctionReturn, FunctionSignature, TypedFunctionValue, plan_signature_mint,
+    FunctionParamList, FunctionReturn, FunctionSignature, SignatureTarget, TypedFunctionValue,
+    plan_signature_mint,
 };
 use super::global_alias::{GlobalAlias, GlobalAliasBuilder, GlobalAliasData};
 use super::global_ifunc::{GlobalIfunc, GlobalIfuncBuilder, GlobalIfuncData};
@@ -131,6 +132,8 @@ use crate::support::ap_int::ApInt;
 
 #[cfg(test)]
 mod brand_registry_tests;
+#[cfg(test)]
+mod signature_publication_tests;
 
 mod identified_types;
 pub(crate) mod metadata_edit;
@@ -753,6 +756,43 @@ mod emission_tests {
         core.require_coherent()
     }
 
+    /// llvmkit-specific. IRBuilderBase::CreateGlobalString creates the
+    /// constant array before the global. A formatting callback must not
+    /// publish that array or its byte uses while this owner is observed.
+    #[test]
+    fn assembly_observation_precedes_global_string_materialization() -> IrResult<()> {
+        let mut module = Module::dynamic("observed-global");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let block = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let mut builder = crate::IrBuilder::at_end(&mut key, block)?;
+        let byte = ir.i8_type().const_int(b'x').as_erased();
+        let owner = ir.core_ref();
+        let count = owner.context().value_count();
+        let before = ir.as_view().analysis_revision();
+        owner
+            .with_assembly_observation(|| {
+                assert!(matches!(
+                    builder.global_string("x", "s", AddressSpace::DEFAULT),
+                    Err(IrError::MutationWhilePrinting)
+                ));
+                Ok(())
+            })
+            .expect("assembly observation");
+        assert!(!byte.has_uses());
+        assert_eq!(owner.context().value_count(), count);
+        assert!(owner.named_value("s").is_none());
+        assert_eq!(ir.as_view().analysis_revision(), before);
+
+        builder.global_string("x", "s", AddressSpace::DEFAULT)?;
+        assert!(byte.has_one_use());
+        builder.ret_void()?;
+        module.verify().map(|_| ())
+    }
+
     /// llvmkit-specific. IRBuilderBase::CreateGlobalString creates a
     /// constant array with reverse uses before it inserts the global.
     #[test]
@@ -991,9 +1031,9 @@ mod emission_tests {
         builder.ret_void()?;
         builder.finish()?;
 
-        let editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX);
+        let editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
         let before = ir.to_string();
         let entry = entry.id().as_dyn();
         let left = left.id().as_dyn();
@@ -1303,16 +1343,19 @@ mod emission_tests {
         builder.ret(result)?;
 
         let function = ir.as_view().functions().next().unwrap();
+        ir.core_ref().edit_revision.set(u64::MAX - 2);
         let mut editor = FnPatch::<_, ()>::new(ir, function, ());
         let mut instructions = function.entry_block().unwrap().instructions();
         let sum = instructions.next().unwrap().as_computation().unwrap();
         let ret = instructions.last().unwrap().placed().unwrap();
-        ir.core_ref().edit_revision.set(u64::MAX - 2);
+        assert!(!editor.is_dirty());
         editor.clone_computation_before(sum, ret, "first")?;
         let direct = sum.edit_target()?;
         let read = VerifiedRead::for_pass(editor.module())?;
         let dependent = direct.clone().with_analysis(read)?;
         editor.clone_target_before(&dependent, ret, "second")?;
+        // A dirty query must leave this last revision available for further writes.
+        assert!(editor.is_dirty());
         assert_eq!(ir.core_ref().edit_revision.get(), u64::MAX);
         assert!(matches!(
             editor.clone_target_before(&dependent, ret, "stale"),
@@ -1579,11 +1622,12 @@ mod emission_tests {
         let second = ty.const_int(2i32).as_erased();
         let context = ir.core_ref().context();
         let before = ir.as_view().analysis_revision();
+        let (_, publication) = key.constants().admit_user()?;
         let held = context
             .use_list_of(second.slot_trusting_same_module())
             .borrow();
         let result = catch_unwind(AssertUnwindSafe(|| {
-            context.intern_constant_aggregate(
+            publication.intern_constant_aggregate(
                 array.as_type().slot_trusting_same_module(),
                 Box::new([
                     first.slot_trusting_same_module(),
@@ -1651,6 +1695,68 @@ mod emission_tests {
         );
     }
 
+    /// llvmkit-specific interruption lock for llvm/include/llvm/IR/PassManagerImpl.h,
+    /// PassManager::run. Catching an unwind within the callback cannot make
+    /// either the interrupted edit or a second editor available as a success.
+    #[test]
+    fn interrupted_pass_edits_reject_reentry() -> IrResult<()> {
+        use crate::{
+            Analyses, FunctionPhases, ModulePhases, RecoveredModule, iterative_function,
+            iterative_module, run_function_pass_recover, run_module_pass_recover,
+        };
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        fn interrupt(module: ModuleView<'_, DynBrand>) {
+            let core = module.core_ref();
+            let fault = catch_unwind(AssertUnwindSafe(|| -> IrResult<()> {
+                let edit = core.begin_semantic_edit()?;
+                *core.source_filename.write(&edit) = Some("partial".into());
+                panic!("interrupted publication");
+            }));
+            assert!(fault.is_err());
+        }
+
+        let mut owned = Module::dynamic("function-edit");
+        let mut layout = owned.layout_token();
+        let ir = layout.module();
+        let f = layout
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let block = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
+        crate::IrBuilder::at_end(&mut layout, block)?.ret_void()?;
+        let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+            let result = phases.edit(|editor| {
+                interrupt(editor.module());
+                Ok(())
+            });
+            assert!(matches!(result, Err(IrError::MutationInterrupted)));
+            let again = phases.edit::<()>(|_| panic!("entered an interrupted function"));
+            assert!(matches!(again, Err(IrError::MutationInterrupted)));
+            Ok(())
+        });
+        let mut analyses = Analyses::new();
+        let error =
+            run_function_pass_recover(pass, owned.verify()?, f.as_function(), &mut analyses)
+                .expect_err("the owner remains interrupted");
+        assert!(matches!(error.module, RecoveredModule::Interrupted(_)));
+
+        let pass = iterative_module(|phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
+            let result = phases.edit(|editor| {
+                interrupt(editor.module());
+                Ok(())
+            });
+            assert!(matches!(result, Err(IrError::MutationInterrupted)));
+            let again = phases.edit::<()>(|_| panic!("entered an interrupted module"));
+            assert!(matches!(again, Err(IrError::MutationInterrupted)));
+            Ok(())
+        });
+        let module = Module::dynamic("module-edit").verify()?;
+        let error = run_module_pass_recover(pass, module, &mut analyses)
+            .expect_err("the owner remains interrupted");
+        assert!(matches!(error.module, RecoveredModule::Interrupted(_)));
+        Ok(())
+    }
+
     /// llvmkit-specific owner-side interruption lock. The closest upstream
     /// insertion reference is `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::Insert`.
     #[test]
@@ -1687,7 +1793,7 @@ mod emission_tests {
             key.clear_target_triple(),
             Err(crate::PublicationError::Interrupted),
         ));
-        module.as_view().mark_edited();
+        module.as_view().discard_verification();
         assert!(matches!(
             module.as_view().verify_for_pass(),
             Err(IrError::MutationInterrupted),
@@ -2764,6 +2870,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
                 .borrow()
                 .is_some();
             if has_body {
+                publication.check_existing()?;
                 self.core.ctx.hold_schema_struct(id);
                 return Ok(id);
             }
@@ -3155,9 +3262,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         }
     }
 
-    pub(crate) fn mark_edited(self) {
+    fn discard_verification(self) {
         self.core.revision_observed.set(true);
-        self.core.legacy_edit_possible.set(true);
         if self.core.verification_state.get() == PassVerification::Current {
             self.core.verification_state.set(PassVerification::Required);
         }
@@ -3183,7 +3289,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
             && self.core.verification_state.get() == PassVerification::Current
     }
 
-    pub(crate) fn restore_verified_for_pass(self) {
+    fn restore_verified_for_pass(self) {
         if self.core.verification_state.get() != PassVerification::Interrupted {
             self.core.verification_state.set(PassVerification::Current);
         }
@@ -4271,6 +4377,26 @@ impl ModuleCore {
         render()
     }
 
+    /// Check the known cost before the first independently visible layout.
+    /// Each registration still obtains its own guard. A downstream callback
+    /// may observe the module between registrations and may refuse after one.
+    pub(super) fn check_signature_capacity(
+        &self,
+        registrations: u64,
+        target: SignatureTarget,
+    ) -> IrResult<()> {
+        self.require_publishable()?;
+        let after_types = self
+            .edit_revision
+            .get()
+            .checked_add(registrations)
+            .ok_or(IrError::EditRevisionExhausted)?;
+        if matches!(target, SignatureTarget::PublishValue) && after_types == u64::MAX {
+            return Err(IrError::EditRevisionExhausted);
+        }
+        Ok(())
+    }
+
     // Called after preflight and immediately before the first semantic store.
     // A caller that exits at any point before complete leaves a restricted owner.
     pub(super) fn begin_semantic_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
@@ -4316,7 +4442,6 @@ pub(super) struct ModuleCore {
     edit_revision: Cell<u64>,
     revision_observed: Cell<bool>,
     printing_assembly: Cell<bool>,
-    legacy_edit_possible: Cell<bool>,
     /// Detached PHIs and PHIs in orphan blocks. No incoming edges are copied.
     unplaced_phis:
         crate::publication_cell::PublicationStorage<std::collections::HashSet<ValueSlot>>,
@@ -4503,7 +4628,6 @@ impl<'ctx> ModuleCore {
             edit_revision: Cell::new(0),
             revision_observed: Cell::new(false),
             printing_assembly: Cell::new(false),
-            legacy_edit_possible: Cell::new(false),
             unplaced_phis: crate::publication_cell::PublicationStorage::new(
                 std::collections::HashSet::new(),
             ),
@@ -4666,7 +4790,9 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     {
         let name = name.as_ref();
         self.check_function_name(name)?;
-        let signature = self.module().typed_function_type::<Ret, Params>()?;
+        let signature = self
+            .module()
+            .typed_function_type::<Ret, Params>(false, SignatureTarget::PublishValue)?;
         crate::function_signature::check_schema::<Ret, Params, _>(signature)?;
         let function = self.declare_function::<Ret::Marker>(name, signature, linkage)?;
         TypedFunctionValue::<Ret, Params, B>::from_checked_signature(function).map(|f| f.id())
@@ -4707,7 +4833,9 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     {
         let name = name.as_ref();
         self.check_function_name(name)?;
-        let signature = self.module().typed_varargs_function_type::<Ret, Params>()?;
+        let signature = self
+            .module()
+            .typed_function_type::<Ret, Params>(true, SignatureTarget::PublishValue)?;
         crate::function_signature::check_schema::<Ret, Params, _>(signature)?;
         let function = self.declare_function::<Ret::Marker>(name, signature, linkage)?;
         TypedVarArgsFunctionValue::<Ret, Params, B>::from_checked_signature(function)
@@ -5048,28 +5176,20 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
-    fn typed_function_type<Ret, Params>(self) -> IrResult<FunctionType<'ctx, B>>
+    fn typed_function_type<Ret, Params>(
+        self,
+        variadic: bool,
+        target: SignatureTarget,
+    ) -> IrResult<FunctionType<'ctx, B>>
     where
         Ret: FunctionReturn,
         Params: FunctionParamList,
     {
-        plan_signature_mint::<Ret, Params, B>(self)?;
+        plan_signature_mint::<Ret, Params, B>(self, target)?;
         let mut types = crate::SignatureTypes { owner: self };
         let ret = Ret::ir_type(&mut types)?;
         let params = Params::ir_types(&mut types)?;
-        self.raw_function_type(ret, params, false)
-    }
-
-    fn typed_varargs_function_type<Ret, Params>(self) -> IrResult<FunctionType<'ctx, B>>
-    where
-        Ret: FunctionReturn,
-        Params: FunctionParamList,
-    {
-        plan_signature_mint::<Ret, Params, B>(self)?;
-        let mut types = crate::SignatureTypes { owner: self };
-        let ret = Ret::ir_type(&mut types)?;
-        let params = Params::ir_types(&mut types)?;
-        self.raw_function_type(ret, params, true)
+        self.raw_function_type(ret, params, variadic)
     }
 
     fn push_function<R>(
@@ -5110,9 +5230,9 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
             intrinsic,
             attributes,
         );
-        let fn_id = self.core.ctx.push_value(ValueData {
+        let fn_id = edit.push_value(ValueData {
             ty: signature_id,
-            name: core::cell::RefCell::new(None),
+            name: PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::Function(Box::new(fn_data)),
             use_list: UseListStorage::new(),
@@ -5126,9 +5246,9 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
         for (slot, &ty) in param_types.iter().enumerate() {
             let slot_u32 = u32::try_from(slot)
                 .unwrap_or_else(|_| unreachable!("function parameter slot exceeds u32::MAX"));
-            let id = self.core.ctx.push_value(ValueData {
+            let id = edit.push_value(ValueData {
                 ty,
-                name: core::cell::RefCell::new(None),
+                name: PublicationStorage::new(None),
                 debug_loc: None,
                 kind: ValueKindData::Argument {
                     parent_fn: fn_id,
@@ -5480,7 +5600,11 @@ impl<B: ModuleBrand> Globals<'_, '_, B> {
     /// operand uses. Installation checks again after caller conversions.
     pub(super) fn check_before_materialization(&self, name: &str) -> IrResult<()> {
         self.check_name(name)?;
-        if self.module().core.edit_revision.get() == u64::MAX {
+        // A global string can intern an array with reverse uses before
+        // installation reaches the ordinary publication guard.
+        let core = self.module().core;
+        core.require_no_assembly_observation()?;
+        if core.edit_revision.get() == u64::MAX {
             return Err(IrError::EditRevisionExhausted);
         }
         Ok(())
@@ -5559,9 +5683,9 @@ impl<B: ModuleBrand> Globals<'_, '_, B> {
         // register the operand before inserting the value into the module.
         // The fresh binding cannot collide after the check above.
         let edit = core.begin_semantic_edit()?;
-        let slot = core.ctx.push_value(ValueData {
+        let slot = edit.push_value(ValueData {
             ty: core.ctx.ptr_type(address_space),
-            name: core::cell::RefCell::new(None),
+            name: PublicationStorage::new(None),
             debug_loc: None,
             kind,
             use_list: UseListStorage::new(),
@@ -6470,8 +6594,10 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         Indices: IntoIterator<Item = u32>,
         Mask: IntoIterator<Item = i32>,
     {
-        self.module()?
-            .constant_expr(result_ty, opcode, operands, indices, mask, flags)
+        let (owner, publication) = self.admit_user()?;
+        owner
+            .expressions(publication)
+            .create(result_ty, opcode, operands, indices, mask, flags)
     }
 
     pub fn constant_expr_with_options<Operands, Indices, Mask>(
@@ -6488,8 +6614,10 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         Indices: IntoIterator<Item = u32>,
         Mask: IntoIterator<Item = i32>,
     {
-        self.module()?
-            .constant_expr_with_options(result_ty, opcode, operands, indices, mask, options)
+        let (owner, publication) = self.admit_user()?;
+        owner
+            .expressions(publication)
+            .create_with_options(result_ty, opcode, operands, indices, mask, options)
     }
 
     /// `blockaddress(@function, %block)`, with the function and the block each
@@ -6505,7 +6633,8 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         C: Capability,
         C2: Capability,
     {
-        self.module()?.block_address(function, block)
+        let (owner, publication) = self.admit_user()?;
+        owner.block_address(publication, function, block)
     }
 
     /// `dso_local_equivalent @function`, with the function at either
@@ -6514,14 +6643,16 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         self,
         function: FunctionValue<'ctx, Dyn, B, C>,
     ) -> IrResult<Constant<'ctx, B>> {
-        self.module()?.dso_local_equivalent(function)
+        let (owner, publication) = self.admit_user()?;
+        owner.dso_local_equivalent(publication, function)
     }
 
     pub fn dso_local_equivalent_global(
         self,
         global: Constant<'ctx, B>,
     ) -> IrResult<Constant<'ctx, B>> {
-        self.module()?.dso_local_equivalent_global(global)
+        let (owner, publication) = self.admit_user()?;
+        owner.dso_local_equivalent_global(publication, global)
     }
 
     /// `no_cfi @function`, with the function at either capability.
@@ -6529,11 +6660,13 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         self,
         function: FunctionValue<'ctx, Dyn, B, C>,
     ) -> IrResult<Constant<'ctx, B>> {
-        self.module()?.no_cfi(function)
+        let (owner, publication) = self.admit_user()?;
+        owner.no_cfi(publication, function)
     }
 
     pub fn no_cfi_global(self, global: Constant<'ctx, B>) -> IrResult<Constant<'ctx, B>> {
-        self.module()?.no_cfi_global(global)
+        let (owner, publication) = self.admit_user()?;
+        owner.no_cfi_global(publication, global)
     }
 
     pub fn ptr_auth<Pointer, Key, Discriminator, AddrDiscriminator, DeactivationSymbol>(
@@ -6551,7 +6684,9 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         AddrDiscriminator: IsConstant<'ctx, B>,
         DeactivationSymbol: IsConstant<'ctx, B>,
     {
-        self.module()?.ptr_auth(
+        let (owner, publication) = self.admit_user()?;
+        owner.ptr_auth(
+            publication,
             pointer,
             key,
             discriminator,
@@ -7252,7 +7387,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
             .checked_add(1)
             .ok_or(IrError::VerificationGenerationExhausted)?;
         self.core.verification_generation = VerificationGeneration(next_generation);
-        self.core.legacy_edit_possible.set(false);
         self.as_view().restore_verified_for_pass();
         Ok(Module {
             core: self.core,
@@ -7267,7 +7401,7 @@ impl<B: ModuleBrand> Module<B, Verified> {
     /// Strip the verified state after mutation is required. Moves the owned
     /// core into the `Unverified` token.
     pub fn unverify(self) -> Module<B, Unverified> {
-        self.as_view().mark_edited();
+        self.as_view().discard_verification();
         self.into_pass_token()
     }
 
@@ -7284,17 +7418,15 @@ impl<B: ModuleBrand> Module<B, Verified> {
 
 impl<B: ModuleBrand> Module<B, Unverified> {
     /// Recover the proof carried into a managed edit only when it still
-    /// describes the original state. A legacy writer is conservatively dirty
-    /// as soon as its authority escapes to a pass.
+    /// describes the original state. The driver's entry observation fences
+    /// the first publication. A loan alone leaves verification intact.
+    /// Both semantic writes and newly interned users change the key.
     pub(crate) fn recover_verification(
         self,
         before: AnalysisRevision,
     ) -> Result<Module<B, Verified>, Self> {
         let view = self.as_view();
-        if self.core.legacy_edit_possible.get()
-            || view.analysis_revision() != before
-            || !view.verified_for_pass()
-        {
+        if !view.matches_analysis_revision(before) || !view.verified_for_pass() {
             return Err(self);
         }
         Ok(Module {

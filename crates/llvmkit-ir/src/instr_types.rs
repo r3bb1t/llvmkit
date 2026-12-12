@@ -14,7 +14,6 @@
 //! [`crate::instructions`].
 
 use crate::publication_cell::{PublicationCell, PublicationStorage};
-use core::cell::Cell;
 
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::cmp_predicate::{FloatPredicate, IntPredicate};
@@ -581,14 +580,13 @@ impl From<CastOpcode> for Opcode {
 /// `mul`, ...). Mirrors the operand/flag layout of `BinaryOperator`
 /// (`InstrTypes.h`).
 ///
-/// Operand slots are wrapped in [`Cell<ValueSlot>`] so RAUW
-/// (`Value::replaceAllUsesWith`) can rewrite the wiring without
-/// requiring `&mut Module` borrows. Reads must use `.get()`; the
-/// flags remain plain (RAUW does not touch them).
+/// Operand slots use [`PublicationCell`] so `Value::replaceAllUsesWith`
+/// and single-use rewrites require a pending edit. The flags stay fixed
+/// through operand replacement.
 #[derive(Debug)]
 pub(crate) struct BinaryOpData {
-    pub(crate) lhs: Cell<ValueSlot>,
-    pub(crate) rhs: Cell<ValueSlot>,
+    pub(crate) lhs: PublicationCell<ValueSlot>,
+    pub(crate) rhs: PublicationCell<ValueSlot>,
     /// `nuw` (no-unsigned-wrap) flag. Mirrors
     /// `OverflowingBinaryOperator::NoUnsignedWrap`. Applies to
     /// `add` / `sub` / `mul` / `shl`.
@@ -613,8 +611,8 @@ pub(crate) struct BinaryOpData {
 impl BinaryOpData {
     pub(crate) fn new(lhs: ValueSlot, rhs: ValueSlot) -> Self {
         Self {
-            lhs: Cell::new(lhs),
-            rhs: Cell::new(rhs),
+            lhs: PublicationCell::new(lhs),
+            rhs: PublicationCell::new(rhs),
             no_unsigned_wrap: false,
             no_signed_wrap: false,
             is_exact: false,
@@ -624,15 +622,12 @@ impl BinaryOpData {
     }
 }
 
-// `BinaryOpData` carries `Cell` fields and is therefore neither
-// `Clone` nor structurally-comparable by default. Provide manual impls
-// that compare the *current* values of the cells, which is the only
-// thing storage-equality could mean here.
+// Clones own independent operand cells. Equality compares current values.
 impl Clone for BinaryOpData {
     fn clone(&self) -> Self {
         Self {
-            lhs: Cell::new(self.lhs.get()),
-            rhs: Cell::new(self.rhs.get()),
+            lhs: PublicationCell::new(self.lhs.get()),
+            rhs: PublicationCell::new(self.rhs.get()),
             no_unsigned_wrap: self.no_unsigned_wrap,
             no_signed_wrap: self.no_signed_wrap,
             is_exact: self.is_exact,
@@ -669,13 +664,13 @@ impl core::hash::Hash for BinaryOpData {
 /// void`. Mirrors `ReturnInst`'s operand layout (`Instructions.h`).
 #[derive(Debug)]
 pub(crate) struct ReturnOpData {
-    pub(crate) value: Cell<Option<ValueSlot>>,
+    pub(crate) value: PublicationCell<Option<ValueSlot>>,
 }
 
 impl ReturnOpData {
     pub(crate) fn new(value: Option<ValueSlot>) -> Self {
         Self {
-            value: Cell::new(value),
+            value: PublicationCell::new(value),
         }
     }
 }
@@ -683,7 +678,7 @@ impl ReturnOpData {
 impl Clone for ReturnOpData {
     fn clone(&self) -> Self {
         Self {
-            value: Cell::new(self.value.get()),
+            value: PublicationCell::new(self.value.get()),
         }
     }
 }
@@ -774,7 +769,7 @@ impl CastOpcode {
 #[derive(Debug)]
 pub(crate) struct CastOpData {
     pub(crate) kind: CastOpcode,
-    pub(crate) src: Cell<ValueSlot>,
+    pub(crate) src: PublicationCell<ValueSlot>,
     /// `nneg` flag: applies to `zext` and `uitofp`. When set, the source
     /// value is guaranteed non-negative. Mirrors `PossiblyNonNegInst` in
     /// `Operator.h`.
@@ -795,7 +790,7 @@ impl CastOpData {
     pub(crate) fn new(kind: CastOpcode, src: ValueSlot) -> Self {
         Self {
             kind,
-            src: Cell::new(src),
+            src: PublicationCell::new(src),
             nneg: PublicationCell::new(false),
             nuw: false,
             nsw: false,
@@ -822,7 +817,7 @@ impl Clone for CastOpData {
     fn clone(&self) -> Self {
         Self {
             kind: self.kind,
-            src: Cell::new(self.src.get()),
+            src: PublicationCell::new(self.src.get()),
             nneg: PublicationCell::new(self.nneg.get()),
             nuw: self.nuw,
             nsw: self.nsw,
@@ -862,14 +857,14 @@ impl core::hash::Hash for CastOpData {
 /// (`Operator.h`, `FPMathOperator`).
 #[derive(Debug)]
 pub(crate) struct FnegInstData {
-    pub(crate) src: Cell<ValueSlot>,
+    pub(crate) src: PublicationCell<ValueSlot>,
     pub(crate) fmf: FastMathFlags,
 }
 
 impl FnegInstData {
     pub(crate) fn new(src: ValueSlot, fmf: FastMathFlags) -> Self {
         Self {
-            src: Cell::new(src),
+            src: PublicationCell::new(src),
             fmf,
         }
     }
@@ -877,7 +872,7 @@ impl FnegInstData {
 impl Clone for FnegInstData {
     fn clone(&self) -> Self {
         Self {
-            src: Cell::new(self.src.get()),
+            src: PublicationCell::new(self.src.get()),
             fmf: self.fmf,
         }
     }
@@ -900,20 +895,20 @@ impl core::hash::Hash for FnegInstData {
 /// is carried in the host [`crate::value::ValueData::ty`].
 #[derive(Debug)]
 pub(crate) struct FreezeInstData {
-    pub(crate) src: Cell<ValueSlot>,
+    pub(crate) src: PublicationCell<ValueSlot>,
 }
 
 impl FreezeInstData {
     pub(crate) fn new(src: ValueSlot) -> Self {
         Self {
-            src: Cell::new(src),
+            src: PublicationCell::new(src),
         }
     }
 }
 impl Clone for FreezeInstData {
     fn clone(&self) -> Self {
         Self {
-            src: Cell::new(self.src.get()),
+            src: PublicationCell::new(self.src.get()),
         }
     }
 }
@@ -934,20 +929,20 @@ impl core::hash::Hash for FreezeInstData {
 /// `ValueData::ty`; the payload stores only the `va_list` pointer.
 #[derive(Debug)]
 pub(crate) struct VaArgInstData {
-    pub(crate) src: Cell<ValueSlot>,
+    pub(crate) src: PublicationCell<ValueSlot>,
 }
 
 impl VaArgInstData {
     pub(crate) fn new(src: ValueSlot) -> Self {
         Self {
-            src: Cell::new(src),
+            src: PublicationCell::new(src),
         }
     }
 }
 impl Clone for VaArgInstData {
     fn clone(&self) -> Self {
         Self {
-            src: Cell::new(self.src.get()),
+            src: PublicationCell::new(self.src.get()),
         }
     }
 }
@@ -979,8 +974,8 @@ impl core::hash::Hash for VaArgInstData {
 #[derive(Debug)]
 pub(crate) struct CmpInstData {
     pub(crate) predicate: IntPredicate,
-    pub(crate) lhs: Cell<ValueSlot>,
-    pub(crate) rhs: Cell<ValueSlot>,
+    pub(crate) lhs: PublicationCell<ValueSlot>,
+    pub(crate) rhs: PublicationCell<ValueSlot>,
     /// `samesign` flag. LLVM 20+: asserts both operands have the same sign.
     /// Mirrors `IcmpInst::hasSameSign` / `setSameSign`.
     pub(crate) samesign: bool,
@@ -990,8 +985,8 @@ impl CmpInstData {
     pub(crate) fn new(predicate: IntPredicate, lhs: ValueSlot, rhs: ValueSlot) -> Self {
         Self {
             predicate,
-            lhs: Cell::new(lhs),
-            rhs: Cell::new(rhs),
+            lhs: PublicationCell::new(lhs),
+            rhs: PublicationCell::new(rhs),
             samesign: false,
         }
     }
@@ -1000,8 +995,8 @@ impl Clone for CmpInstData {
     fn clone(&self) -> Self {
         Self {
             predicate: self.predicate,
-            lhs: Cell::new(self.lhs.get()),
-            rhs: Cell::new(self.rhs.get()),
+            lhs: PublicationCell::new(self.lhs.get()),
+            rhs: PublicationCell::new(self.rhs.get()),
             samesign: self.samesign,
         }
     }
@@ -1031,8 +1026,8 @@ impl core::hash::Hash for CmpInstData {
 #[derive(Debug)]
 pub(crate) struct FcmpInstData {
     pub(crate) predicate: FloatPredicate,
-    pub(crate) lhs: Cell<ValueSlot>,
-    pub(crate) rhs: Cell<ValueSlot>,
+    pub(crate) lhs: PublicationCell<ValueSlot>,
+    pub(crate) rhs: PublicationCell<ValueSlot>,
     /// Per-instruction fast-math flags. `fcmp` is an `FPMathOperator`
     /// upstream, so the same FMF slot applies. Empty by default.
     pub(crate) fmf: FastMathFlags,
@@ -1042,8 +1037,8 @@ impl FcmpInstData {
     pub(crate) fn new(predicate: FloatPredicate, lhs: ValueSlot, rhs: ValueSlot) -> Self {
         Self {
             predicate,
-            lhs: Cell::new(lhs),
-            rhs: Cell::new(rhs),
+            lhs: PublicationCell::new(lhs),
+            rhs: PublicationCell::new(rhs),
             fmf: FastMathFlags::empty(),
         }
     }
@@ -1052,8 +1047,8 @@ impl Clone for FcmpInstData {
     fn clone(&self) -> Self {
         Self {
             predicate: self.predicate,
-            lhs: Cell::new(self.lhs.get()),
-            rhs: Cell::new(self.rhs.get()),
+            lhs: PublicationCell::new(self.lhs.get()),
+            rhs: PublicationCell::new(self.rhs.get()),
             fmf: self.fmf,
         }
     }
@@ -1919,7 +1914,7 @@ impl AllocaFlags {
 #[derive(Debug)]
 pub(crate) struct AllocaInstData {
     pub(crate) allocated_ty: crate::r#type::TypeSlot,
-    pub(crate) num_elements: Cell<Option<ValueSlot>>,
+    pub(crate) num_elements: PublicationCell<Option<ValueSlot>>,
     pub(crate) align: MaybeAlign,
     pub(crate) addr_space: crate::AddressSpace,
     pub(crate) flags: AllocaFlags,
@@ -1935,7 +1930,7 @@ impl AllocaInstData {
     ) -> Self {
         Self {
             allocated_ty,
-            num_elements: Cell::new(num_elements),
+            num_elements: PublicationCell::new(num_elements),
             align,
             addr_space,
             flags,
@@ -1946,7 +1941,7 @@ impl Clone for AllocaInstData {
     fn clone(&self) -> Self {
         Self {
             allocated_ty: self.allocated_ty,
-            num_elements: Cell::new(self.num_elements.get()),
+            num_elements: PublicationCell::new(self.num_elements.get()),
             align: self.align,
             addr_space: self.addr_space,
             flags: self.flags,
@@ -1981,7 +1976,7 @@ impl core::hash::Hash for AllocaInstData {
 #[derive(Debug)]
 pub(crate) struct LoadInstData {
     pub(crate) pointee_ty: crate::r#type::TypeSlot,
-    pub(crate) ptr: Cell<ValueSlot>,
+    pub(crate) ptr: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
     pub(crate) volatile: bool,
     pub(crate) ordering: AtomicOrdering,
@@ -1999,7 +1994,7 @@ impl LoadInstData {
     ) -> Self {
         Self {
             pointee_ty,
-            ptr: Cell::new(ptr),
+            ptr: PublicationCell::new(ptr),
             align,
             volatile,
             ordering,
@@ -2023,7 +2018,7 @@ impl Clone for LoadInstData {
     fn clone(&self) -> Self {
         Self {
             pointee_ty: self.pointee_ty,
-            ptr: Cell::new(self.ptr.get()),
+            ptr: PublicationCell::new(self.ptr.get()),
             align: self.align,
             volatile: self.volatile,
             ordering: self.ordering,
@@ -2060,8 +2055,8 @@ impl core::hash::Hash for LoadInstData {
 /// non-atomic store.
 #[derive(Debug)]
 pub(crate) struct StoreInstData {
-    pub(crate) value: Cell<ValueSlot>,
-    pub(crate) ptr: Cell<ValueSlot>,
+    pub(crate) value: PublicationCell<ValueSlot>,
+    pub(crate) ptr: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
     pub(crate) volatile: bool,
     pub(crate) ordering: AtomicOrdering,
@@ -2078,8 +2073,8 @@ impl StoreInstData {
         sync_scope: SyncScope,
     ) -> Self {
         Self {
-            value: Cell::new(value),
-            ptr: Cell::new(ptr),
+            value: PublicationCell::new(value),
+            ptr: PublicationCell::new(ptr),
             align,
             volatile,
             ordering,
@@ -2110,8 +2105,8 @@ fn is_unordered_access(ordering: AtomicOrdering, volatile: bool) -> bool {
 impl Clone for StoreInstData {
     fn clone(&self) -> Self {
         Self {
-            value: Cell::new(self.value.get()),
-            ptr: Cell::new(self.ptr.get()),
+            value: PublicationCell::new(self.value.get()),
+            ptr: PublicationCell::new(self.ptr.get()),
             align: self.align,
             volatile: self.volatile,
             ordering: self.ordering,
@@ -2150,8 +2145,8 @@ impl core::hash::Hash for StoreInstData {
 #[derive(Debug)]
 pub(crate) struct GepInstData {
     pub(crate) source_ty: crate::r#type::TypeSlot,
-    pub(crate) ptr: Cell<ValueSlot>,
-    pub(crate) indices: Box<[Cell<ValueSlot>]>,
+    pub(crate) ptr: PublicationCell<ValueSlot>,
+    pub(crate) indices: Box<[PublicationCell<ValueSlot>]>,
     pub(crate) flags: GepNoWrapFlags,
 }
 
@@ -2167,8 +2162,8 @@ impl GepInstData {
     {
         Self {
             source_ty,
-            ptr: Cell::new(ptr),
-            indices: indices.into_iter().map(Cell::new).collect(),
+            ptr: PublicationCell::new(ptr),
+            indices: indices.into_iter().map(PublicationCell::new).collect(),
             flags,
         }
     }
@@ -2177,8 +2172,12 @@ impl Clone for GepInstData {
     fn clone(&self) -> Self {
         Self {
             source_ty: self.source_ty,
-            ptr: Cell::new(self.ptr.get()),
-            indices: self.indices.iter().map(|c| Cell::new(c.get())).collect(),
+            ptr: PublicationCell::new(self.ptr.get()),
+            indices: self
+                .indices
+                .iter()
+                .map(|c| PublicationCell::new(c.get()))
+                .collect(),
             flags: self.flags,
         }
     }
@@ -2343,7 +2342,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> OperandBundleDef<'ctx, B> {
         let inputs = self
             .inputs
             .into_iter()
-            .map(|input| input.slot_in(owner).map(Cell::new))
+            .map(|input| input.slot_in(owner).map(PublicationCell::new))
             .collect::<IrResult<Box<[_]>>>()?;
         Ok(OperandBundleData {
             tag: self.tag,
@@ -2359,7 +2358,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> OperandBundleDef<'ctx, B> {
 #[derive(Debug)]
 pub(crate) struct OperandBundleData {
     tag: OperandBundleTag,
-    inputs: Box<[Cell<ValueSlot>]>,
+    inputs: Box<[PublicationCell<ValueSlot>]>,
 }
 
 impl OperandBundleData {
@@ -2371,7 +2370,7 @@ impl OperandBundleData {
         self.inputs.iter().map(|input| input.get())
     }
 
-    pub(crate) fn input_cells(&self) -> &[Cell<ValueSlot>] {
+    pub(crate) fn input_cells(&self) -> &[PublicationCell<ValueSlot>] {
         &self.inputs
     }
 }
@@ -2444,7 +2443,11 @@ impl Clone for OperandBundleData {
     fn clone(&self) -> Self {
         Self {
             tag: self.tag.clone(),
-            inputs: self.inputs.iter().map(|v| Cell::new(v.get())).collect(),
+            inputs: self
+                .inputs
+                .iter()
+                .map(|v| PublicationCell::new(v.get()))
+                .collect(),
         }
     }
 }
@@ -2623,7 +2626,7 @@ pub(crate) struct CallBaseParts<'a> {
     /// `CallBase::getFunctionType()`.
     pub(crate) function_type: crate::r#type::TypeSlot,
     /// `CallBase::args()`.
-    pub(crate) args: &'a [Cell<ValueSlot>],
+    pub(crate) args: &'a [PublicationCell<ValueSlot>],
     /// `CallBase::getAttributes()`.
     pub(crate) attributes: &'a CallAttributeData,
     /// The operand bundles, `CallBase::getOperandBundleAt(0 ..
@@ -2637,9 +2640,9 @@ impl<'a> CallBaseParts<'a> {
     fn project(
         context: &'a Context,
         opcode: Opcode,
-        callee: &Cell<ValueSlot>,
+        callee: &PublicationCell<ValueSlot>,
         function_type: crate::r#type::TypeSlot,
-        args: &'a [Cell<ValueSlot>],
+        args: &'a [PublicationCell<ValueSlot>],
         attributes: CallAttributesSlot,
         operand_bundles: &'a [OperandBundleData],
     ) -> Self {
@@ -3440,7 +3443,7 @@ impl IntoInstructionKind for InstructionKindData {
 pub(crate) struct PreparedCall {
     callee: ValueSlot,
     fn_ty: crate::r#type::TypeSlot,
-    args: Box<[Cell<ValueSlot>]>,
+    args: Box<[PublicationCell<ValueSlot>]>,
     parts: CallSiteParts,
     kind: PreparedCallKind,
 }
@@ -3478,7 +3481,7 @@ impl PreparedCall {
         Ok(Self {
             callee,
             fn_ty,
-            args: args.map(Cell::new).collect(),
+            args: args.map(PublicationCell::new).collect(),
             parts,
             kind: PreparedCallKind::Call { tail_kind, fmf },
         })
@@ -3495,7 +3498,11 @@ impl PreparedCall {
         Self {
             callee,
             fn_ty,
-            args: args.into_slots().into_iter().map(Cell::new).collect(),
+            args: args
+                .into_slots()
+                .into_iter()
+                .map(PublicationCell::new)
+                .collect(),
             parts: CallSiteParts::plain(calling_conv),
             kind: PreparedCallKind::Call {
                 tail_kind: TailCallKind::None,
@@ -3521,7 +3528,7 @@ impl PreparedCall {
         Ok(Self {
             callee,
             fn_ty,
-            args: args.map(Cell::new).collect(),
+            args: args.map(PublicationCell::new).collect(),
             parts,
             kind: PreparedCallKind::Invoke {
                 normal_dest,
@@ -3555,7 +3562,7 @@ impl PreparedCall {
         Ok(Self {
             callee,
             fn_ty,
-            args: args.map(Cell::new).collect(),
+            args: args.map(PublicationCell::new).collect(),
             parts,
             kind: PreparedCallKind::CallBr {
                 default_dest,
@@ -3579,7 +3586,7 @@ impl IntoInstructionKind for PreparedCall {
             attrs,
             operand_bundles,
         } = parts;
-        let callee = Cell::new(callee);
+        let callee = PublicationCell::new(callee);
         let attrs = PublicationCell::new(match attrs {
             CallAttributes::Pending(attrs) => edit.intern_call_attributes(attrs),
             CallAttributes::Existing(slot) => slot,
@@ -3629,9 +3636,9 @@ impl IntoInstructionKind for PreparedCall {
 /// (`Instructions.h`).
 #[derive(Debug)]
 pub(crate) struct CallInstData {
-    pub(crate) callee: Cell<ValueSlot>,
+    pub(crate) callee: PublicationCell<ValueSlot>,
     pub(crate) fn_ty: crate::r#type::TypeSlot,
-    pub(crate) args: Box<[Cell<ValueSlot>]>,
+    pub(crate) args: Box<[PublicationCell<ValueSlot>]>,
     pub(crate) calling_conv: crate::CallingConv,
     /// `CallInst::setTailCallKind` replaces it after creation, under the
     /// layout loan and its publication guard.
@@ -3655,9 +3662,13 @@ impl CallInstData {
 impl Clone for CallInstData {
     fn clone(&self) -> Self {
         Self {
-            callee: Cell::new(self.callee.get()),
+            callee: PublicationCell::new(self.callee.get()),
             fn_ty: self.fn_ty,
-            args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
+            args: self
+                .args
+                .iter()
+                .map(|c| PublicationCell::new(c.get()))
+                .collect(),
             calling_conv: self.calling_conv,
             tail_kind: crate::publication_cell::PublicationCell::new(self.tail_kind.get()),
             fmf: self.fmf,
@@ -3709,9 +3720,9 @@ impl core::hash::Hash for CallInstData {
 /// (`Instructions.h`).
 #[derive(Debug)]
 pub(crate) struct SelectInstData {
-    pub(crate) cond: Cell<ValueSlot>,
-    pub(crate) true_val: Cell<ValueSlot>,
-    pub(crate) false_val: Cell<ValueSlot>,
+    pub(crate) cond: PublicationCell<ValueSlot>,
+    pub(crate) true_val: PublicationCell<ValueSlot>,
+    pub(crate) false_val: PublicationCell<ValueSlot>,
     /// Fast-math flags for floating-point arms, fixed before publication.
     pub(crate) fmf: FastMathFlags,
 }
@@ -3719,9 +3730,9 @@ pub(crate) struct SelectInstData {
 impl SelectInstData {
     pub(crate) fn new(cond: ValueSlot, true_val: ValueSlot, false_val: ValueSlot) -> Self {
         Self {
-            cond: Cell::new(cond),
-            true_val: Cell::new(true_val),
-            false_val: Cell::new(false_val),
+            cond: PublicationCell::new(cond),
+            true_val: PublicationCell::new(true_val),
+            false_val: PublicationCell::new(false_val),
             fmf: FastMathFlags::empty(),
         }
     }
@@ -3729,9 +3740,9 @@ impl SelectInstData {
 impl Clone for SelectInstData {
     fn clone(&self) -> Self {
         Self {
-            cond: Cell::new(self.cond.get()),
-            true_val: Cell::new(self.true_val.get()),
-            false_val: Cell::new(self.false_val.get()),
+            cond: PublicationCell::new(self.cond.get()),
+            true_val: PublicationCell::new(self.true_val.get()),
+            false_val: PublicationCell::new(self.false_val.get()),
             fmf: self.fmf,
         }
     }
@@ -3764,7 +3775,7 @@ impl core::hash::Hash for SelectInstData {
 /// `Instructions.h::ExtractValueInst::Indices` -- `SmallVector<unsigned,4>`).
 #[derive(Debug)]
 pub(crate) struct ExtractValueInstData {
-    pub(crate) aggregate: Cell<ValueSlot>,
+    pub(crate) aggregate: PublicationCell<ValueSlot>,
     pub(crate) indices: Box<[u32]>,
 }
 
@@ -3774,7 +3785,7 @@ impl ExtractValueInstData {
         Indices: IntoIterator<Item = u32>,
     {
         Self {
-            aggregate: Cell::new(aggregate),
+            aggregate: PublicationCell::new(aggregate),
             indices: indices.into_iter().collect(),
         }
     }
@@ -3782,7 +3793,7 @@ impl ExtractValueInstData {
 impl Clone for ExtractValueInstData {
     fn clone(&self) -> Self {
         Self {
-            aggregate: Cell::new(self.aggregate.get()),
+            aggregate: PublicationCell::new(self.aggregate.get()),
             indices: self.indices.clone(),
         }
     }
@@ -3804,8 +3815,8 @@ impl core::hash::Hash for ExtractValueInstData {
 /// (`Instructions.h`).
 #[derive(Debug)]
 pub(crate) struct InsertValueInstData {
-    pub(crate) aggregate: Cell<ValueSlot>,
-    pub(crate) value: Cell<ValueSlot>,
+    pub(crate) aggregate: PublicationCell<ValueSlot>,
+    pub(crate) value: PublicationCell<ValueSlot>,
     pub(crate) indices: Box<[u32]>,
 }
 
@@ -3815,8 +3826,8 @@ impl InsertValueInstData {
         Indices: IntoIterator<Item = u32>,
     {
         Self {
-            aggregate: Cell::new(aggregate),
-            value: Cell::new(value),
+            aggregate: PublicationCell::new(aggregate),
+            value: PublicationCell::new(value),
             indices: indices.into_iter().collect(),
         }
     }
@@ -3824,8 +3835,8 @@ impl InsertValueInstData {
 impl Clone for InsertValueInstData {
     fn clone(&self) -> Self {
         Self {
-            aggregate: Cell::new(self.aggregate.get()),
-            value: Cell::new(self.value.get()),
+            aggregate: PublicationCell::new(self.aggregate.get()),
+            value: PublicationCell::new(self.value.get()),
             indices: self.indices.clone(),
         }
     }
@@ -3854,23 +3865,23 @@ impl core::hash::Hash for InsertValueInstData {
 /// (`Instructions.h`).
 #[derive(Debug)]
 pub(crate) struct ExtractElementInstData {
-    pub(crate) vector: Cell<ValueSlot>,
-    pub(crate) index: Cell<ValueSlot>,
+    pub(crate) vector: PublicationCell<ValueSlot>,
+    pub(crate) index: PublicationCell<ValueSlot>,
 }
 
 impl ExtractElementInstData {
     pub(crate) fn new(vector: ValueSlot, index: ValueSlot) -> Self {
         Self {
-            vector: Cell::new(vector),
-            index: Cell::new(index),
+            vector: PublicationCell::new(vector),
+            index: PublicationCell::new(index),
         }
     }
 }
 impl Clone for ExtractElementInstData {
     fn clone(&self) -> Self {
         Self {
-            vector: Cell::new(self.vector.get()),
-            index: Cell::new(self.index.get()),
+            vector: PublicationCell::new(self.vector.get()),
+            index: PublicationCell::new(self.index.get()),
         }
     }
 }
@@ -3891,26 +3902,26 @@ impl core::hash::Hash for ExtractElementInstData {
 /// (`Instructions.h`).
 #[derive(Debug)]
 pub(crate) struct InsertElementInstData {
-    pub(crate) vector: Cell<ValueSlot>,
-    pub(crate) value: Cell<ValueSlot>,
-    pub(crate) index: Cell<ValueSlot>,
+    pub(crate) vector: PublicationCell<ValueSlot>,
+    pub(crate) value: PublicationCell<ValueSlot>,
+    pub(crate) index: PublicationCell<ValueSlot>,
 }
 
 impl InsertElementInstData {
     pub(crate) fn new(vector: ValueSlot, value: ValueSlot, index: ValueSlot) -> Self {
         Self {
-            vector: Cell::new(vector),
-            value: Cell::new(value),
-            index: Cell::new(index),
+            vector: PublicationCell::new(vector),
+            value: PublicationCell::new(value),
+            index: PublicationCell::new(index),
         }
     }
 }
 impl Clone for InsertElementInstData {
     fn clone(&self) -> Self {
         Self {
-            vector: Cell::new(self.vector.get()),
-            value: Cell::new(self.value.get()),
-            index: Cell::new(self.index.get()),
+            vector: PublicationCell::new(self.vector.get()),
+            value: PublicationCell::new(self.value.get()),
+            index: PublicationCell::new(self.index.get()),
         }
     }
 }
@@ -3976,8 +3987,8 @@ impl ShuffleMaskElem {
 /// than a negative sentinel.
 #[derive(Debug)]
 pub(crate) struct ShuffleVectorInstData {
-    pub(crate) lhs: Cell<ValueSlot>,
-    pub(crate) rhs: Cell<ValueSlot>,
+    pub(crate) lhs: PublicationCell<ValueSlot>,
+    pub(crate) rhs: PublicationCell<ValueSlot>,
     pub(crate) mask: Box<[ShuffleMaskElem]>,
 }
 
@@ -3987,8 +3998,8 @@ impl ShuffleVectorInstData {
         Mask: IntoIterator<Item = ShuffleMaskElem>,
     {
         Self {
-            lhs: Cell::new(lhs),
-            rhs: Cell::new(rhs),
+            lhs: PublicationCell::new(lhs),
+            rhs: PublicationCell::new(rhs),
             mask: mask.into_iter().collect(),
         }
     }
@@ -3996,8 +4007,8 @@ impl ShuffleVectorInstData {
 impl Clone for ShuffleVectorInstData {
     fn clone(&self) -> Self {
         Self {
-            lhs: Cell::new(self.lhs.get()),
-            rhs: Cell::new(self.rhs.get()),
+            lhs: PublicationCell::new(self.lhs.get()),
+            rhs: PublicationCell::new(self.rhs.get()),
             mask: self.mask.clone(),
         }
     }
@@ -4044,9 +4055,9 @@ impl FenceInstData {
 /// `{ <pointee>, i1 }` (carried in the host `ValueData::ty`).
 #[derive(Debug)]
 pub(crate) struct AtomicCmpXchgInstData {
-    pub(crate) ptr: Cell<ValueSlot>,
-    pub(crate) cmp: Cell<ValueSlot>,
-    pub(crate) new_val: Cell<ValueSlot>,
+    pub(crate) ptr: PublicationCell<ValueSlot>,
+    pub(crate) cmp: PublicationCell<ValueSlot>,
+    pub(crate) new_val: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
     pub(crate) success_ordering: AtomicOrdering,
     pub(crate) failure_ordering: AtomicOrdering,
@@ -4063,9 +4074,9 @@ impl AtomicCmpXchgInstData {
         config: crate::instr_types::AtomicCmpXchgConfig,
     ) -> Self {
         Self {
-            ptr: Cell::new(ptr),
-            cmp: Cell::new(cmp),
-            new_val: Cell::new(new_val),
+            ptr: PublicationCell::new(ptr),
+            cmp: PublicationCell::new(cmp),
+            new_val: PublicationCell::new(new_val),
             align: config.align_value(),
             success_ordering: config.success_ordering_value(),
             failure_ordering: config.failure_ordering_value(),
@@ -4078,9 +4089,9 @@ impl AtomicCmpXchgInstData {
 impl Clone for AtomicCmpXchgInstData {
     fn clone(&self) -> Self {
         Self {
-            ptr: Cell::new(self.ptr.get()),
-            cmp: Cell::new(self.cmp.get()),
-            new_val: Cell::new(self.new_val.get()),
+            ptr: PublicationCell::new(self.ptr.get()),
+            cmp: PublicationCell::new(self.cmp.get()),
+            new_val: PublicationCell::new(self.new_val.get()),
             align: self.align,
             success_ordering: self.success_ordering,
             failure_ordering: self.failure_ordering,
@@ -4123,8 +4134,8 @@ impl core::hash::Hash for AtomicCmpXchgInstData {
 #[derive(Debug)]
 pub(crate) struct AtomicRmwInstData {
     pub(crate) op: AtomicRmwBinOp,
-    pub(crate) ptr: Cell<ValueSlot>,
-    pub(crate) value: Cell<ValueSlot>,
+    pub(crate) ptr: PublicationCell<ValueSlot>,
+    pub(crate) value: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
     pub(crate) ordering: AtomicOrdering,
     pub(crate) sync_scope: SyncScope,
@@ -4140,8 +4151,8 @@ impl AtomicRmwInstData {
     ) -> Self {
         Self {
             op,
-            ptr: Cell::new(ptr),
-            value: Cell::new(value),
+            ptr: PublicationCell::new(ptr),
+            value: PublicationCell::new(value),
             align: config.align_value(),
             ordering: config.ordering_value(),
             sync_scope: config.sync_scope_value().clone(),
@@ -4153,8 +4164,8 @@ impl Clone for AtomicRmwInstData {
     fn clone(&self) -> Self {
         Self {
             op: self.op,
-            ptr: Cell::new(self.ptr.get()),
-            value: Cell::new(self.value.get()),
+            ptr: PublicationCell::new(self.ptr.get()),
+            value: PublicationCell::new(self.value.get()),
             align: self.align,
             ordering: self.ordering,
             sync_scope: self.sync_scope.clone(),
@@ -4356,9 +4367,9 @@ impl core::hash::Hash for IndirectBrInstData {
 /// [`CallInstData`] plus the normal/unwind destination block ids.
 #[derive(Debug)]
 pub(crate) struct InvokeInstData {
-    pub(crate) callee: Cell<ValueSlot>,
+    pub(crate) callee: PublicationCell<ValueSlot>,
     pub(crate) fn_ty: crate::r#type::TypeSlot,
-    pub(crate) args: Box<[Cell<ValueSlot>]>,
+    pub(crate) args: Box<[PublicationCell<ValueSlot>]>,
     pub(crate) calling_conv: crate::CallingConv,
     pub(crate) normal_dest: PublicationCell<ValueSlot>,
     pub(crate) unwind_dest: PublicationCell<ValueSlot>,
@@ -4370,9 +4381,13 @@ pub(crate) struct InvokeInstData {
 impl Clone for InvokeInstData {
     fn clone(&self) -> Self {
         Self {
-            callee: Cell::new(self.callee.get()),
+            callee: PublicationCell::new(self.callee.get()),
             fn_ty: self.fn_ty,
-            args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
+            args: self
+                .args
+                .iter()
+                .map(|c| PublicationCell::new(c.get()))
+                .collect(),
             calling_conv: self.calling_conv,
             normal_dest: PublicationCell::new(self.normal_dest.get()),
             unwind_dest: PublicationCell::new(self.unwind_dest.get()),
@@ -4421,9 +4436,9 @@ impl core::hash::Hash for InvokeInstData {
 /// block; the indirect destinations are the asm-listed labels.
 #[derive(Debug)]
 pub(crate) struct CallBrInstData {
-    pub(crate) callee: Cell<ValueSlot>,
+    pub(crate) callee: PublicationCell<ValueSlot>,
     pub(crate) fn_ty: crate::r#type::TypeSlot,
-    pub(crate) args: Box<[Cell<ValueSlot>]>,
+    pub(crate) args: Box<[PublicationCell<ValueSlot>]>,
     pub(crate) calling_conv: crate::CallingConv,
     pub(crate) default_dest: PublicationCell<ValueSlot>,
     pub(crate) indirect_dests: Box<[PublicationCell<ValueSlot>]>,
@@ -4435,9 +4450,13 @@ pub(crate) struct CallBrInstData {
 impl Clone for CallBrInstData {
     fn clone(&self) -> Self {
         Self {
-            callee: Cell::new(self.callee.get()),
+            callee: PublicationCell::new(self.callee.get()),
             fn_ty: self.fn_ty,
-            args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
+            args: self
+                .args
+                .iter()
+                .map(|c| PublicationCell::new(c.get()))
+                .collect(),
             calling_conv: self.calling_conv,
             default_dest: PublicationCell::new(self.default_dest.get()),
             indirect_dests: self
@@ -4570,20 +4589,20 @@ impl core::hash::Hash for LandingPadInstData {
 /// (`Instructions.h`). Single SSA operand; no successors; terminator.
 #[derive(Debug)]
 pub(crate) struct ResumeInstData {
-    pub(crate) value: Cell<ValueSlot>,
+    pub(crate) value: PublicationCell<ValueSlot>,
 }
 
 impl ResumeInstData {
     pub(crate) fn new(value: ValueSlot) -> Self {
         Self {
-            value: Cell::new(value),
+            value: PublicationCell::new(value),
         }
     }
 }
 impl Clone for ResumeInstData {
     fn clone(&self) -> Self {
         Self {
-            value: Cell::new(self.value.get()),
+            value: PublicationCell::new(self.value.get()),
         }
     }
 }
@@ -4607,8 +4626,8 @@ impl core::hash::Hash for ResumeInstData {
 /// (`Instructions.h`). The result is a `token`-typed value.
 #[derive(Debug)]
 pub(crate) struct CleanupPadInstData {
-    pub(crate) parent_pad: Cell<Option<ValueSlot>>,
-    pub(crate) args: Box<[Cell<ValueSlot>]>,
+    pub(crate) parent_pad: PublicationCell<Option<ValueSlot>>,
+    pub(crate) args: Box<[PublicationCell<ValueSlot>]>,
 }
 
 impl CleanupPadInstData {
@@ -4617,16 +4636,20 @@ impl CleanupPadInstData {
         Args: IntoIterator<Item = ValueSlot>,
     {
         Self {
-            parent_pad: Cell::new(parent_pad),
-            args: args.into_iter().map(Cell::new).collect(),
+            parent_pad: PublicationCell::new(parent_pad),
+            args: args.into_iter().map(PublicationCell::new).collect(),
         }
     }
 }
 impl Clone for CleanupPadInstData {
     fn clone(&self) -> Self {
         Self {
-            parent_pad: Cell::new(self.parent_pad.get()),
-            args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
+            parent_pad: PublicationCell::new(self.parent_pad.get()),
+            args: self
+                .args
+                .iter()
+                .map(|c| PublicationCell::new(c.get()))
+                .collect(),
         }
     }
 }
@@ -4656,8 +4679,8 @@ impl core::hash::Hash for CleanupPadInstData {
 /// parent must be a `catchswitch` (verifier rule).
 #[derive(Debug)]
 pub(crate) struct CatchPadInstData {
-    pub(crate) parent_pad: Cell<Option<ValueSlot>>,
-    pub(crate) args: Box<[Cell<ValueSlot>]>,
+    pub(crate) parent_pad: PublicationCell<Option<ValueSlot>>,
+    pub(crate) args: Box<[PublicationCell<ValueSlot>]>,
 }
 
 impl CatchPadInstData {
@@ -4666,16 +4689,20 @@ impl CatchPadInstData {
         Args: IntoIterator<Item = ValueSlot>,
     {
         Self {
-            parent_pad: Cell::new(parent_pad),
-            args: args.into_iter().map(Cell::new).collect(),
+            parent_pad: PublicationCell::new(parent_pad),
+            args: args.into_iter().map(PublicationCell::new).collect(),
         }
     }
 }
 impl Clone for CatchPadInstData {
     fn clone(&self) -> Self {
         Self {
-            parent_pad: Cell::new(self.parent_pad.get()),
-            args: self.args.iter().map(|c| Cell::new(c.get())).collect(),
+            parent_pad: PublicationCell::new(self.parent_pad.get()),
+            args: self
+                .args
+                .iter()
+                .map(|c| PublicationCell::new(c.get()))
+                .collect(),
         }
     }
 }
@@ -4704,15 +4731,15 @@ impl core::hash::Hash for CatchPadInstData {
 /// (`Instructions.h`).
 #[derive(Debug, Clone)]
 pub(crate) struct CatchReturnInstData {
-    pub(crate) catch_pad: Cell<ValueSlot>,
-    /// A `Cell` so `Instruction::replaceSuccessorWith` can retarget it.
+    pub(crate) catch_pad: PublicationCell<ValueSlot>,
+    /// Retargeted by `Instruction::replaceSuccessorWith` under the CFG edit.
     pub(crate) target_bb: PublicationCell<ValueSlot>,
 }
 
 impl CatchReturnInstData {
     pub(crate) fn new(catch_pad: ValueSlot, target_bb: ValueSlot) -> Self {
         Self {
-            catch_pad: Cell::new(catch_pad),
+            catch_pad: PublicationCell::new(catch_pad),
             target_bb: PublicationCell::new(target_bb),
         }
     }
@@ -4736,15 +4763,15 @@ impl core::hash::Hash for CatchReturnInstData {
 /// caller`; `Some(bb_id)` is `unwind label %bb`.
 #[derive(Debug, Clone)]
 pub(crate) struct CleanupReturnInstData {
-    pub(crate) cleanup_pad: Cell<ValueSlot>,
-    /// A `Cell` so `Instruction::replaceSuccessorWith` can retarget it.
+    pub(crate) cleanup_pad: PublicationCell<ValueSlot>,
+    /// Retargeted by `Instruction::replaceSuccessorWith` under the CFG edit.
     pub(crate) unwind_dest: PublicationCell<Option<ValueSlot>>,
 }
 
 impl CleanupReturnInstData {
     pub(crate) fn new(cleanup_pad: ValueSlot, unwind_dest: Option<ValueSlot>) -> Self {
         Self {
-            cleanup_pad: Cell::new(cleanup_pad),
+            cleanup_pad: PublicationCell::new(cleanup_pad),
             unwind_dest: PublicationCell::new(unwind_dest),
         }
     }

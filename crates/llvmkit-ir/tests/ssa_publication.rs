@@ -339,3 +339,42 @@ fn resumed_predecessors_keep_duplicate_branch_edges() -> IrResult<()> {
     assert!(ir.try_view(phi).is_some());
     module.verify().map(|_| ())
 }
+
+/// llvmkit-specific. BasicBlock::splice (llvm/lib/IR/BasicBlock.cpp)
+/// can move a return without changing any predecessor edges. A resumed
+/// builder must check BasicBlock::getTerminator before trusting filled state.
+#[test]
+fn resumed_finish_rechecks_a_spliced_return() -> IrResult<()> {
+    let mut module = Module::dynamic("ssa-splice");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let entry = {
+        let mut builder = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        let entry = builder.create_block("entry")?;
+        builder.switch_to_block(entry)?;
+        builder.ret_void()?;
+        builder.finish()?;
+        entry
+    };
+    let other = ir.resolve(f)?.append_basic_block(&mut key, "other")?;
+    ir.resolve(f)?
+        .entry_block()
+        .expect("entry")
+        .splice_into(&mut key, other)?;
+    let before = format!("{ir}");
+    assert!(matches!(
+        SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?.finish(),
+        Err(IrError::SsaUnfilledBlock { block }) if block == "entry"
+    ));
+    assert_eq!(format!("{ir}"), before);
+    llvmkit_ir::IrBuilder::new_for::<()>(&mut key)
+        .position_at_end_dyn(entry.id())?
+        .ret_void()?;
+    SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?.finish()?;
+    module.verify().map(|_| ())
+}

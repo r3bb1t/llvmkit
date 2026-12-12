@@ -320,7 +320,7 @@ pub(crate) struct StructTypeData {
     /// `TypeWriter::set_struct_name` refuses it. `Context::hold_schema_struct` sets
     /// it. llvmkit-only: upstream has no schemas, and `StructType::setName`
     /// renames anything.
-    pub(crate) schema_held: Cell<bool>,
+    pub(crate) schema_held: core::cell::OnceCell<()>,
     /// Mirrors the `SCDB_IsSized` subclass-data bit: set the first time
     /// [`struct_is_sized`] answers true, and read before anything else, as
     /// `StructType::isSized` reads it. Only true is remembered, as upstream

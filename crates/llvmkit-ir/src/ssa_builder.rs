@@ -948,8 +948,19 @@ where
             .preds
             .get(&slot)
             .ok_or(IrError::SsaForeignBlock)?;
-        let block = Value::from_parts(slot, module, module.live_value_data(slot)?.ty);
-        let mut current = crate::cfg::block_predecessors(block);
+        let block = BasicBlock::<Dyn, Unterminated, B>::from_parts(
+            slot,
+            module,
+            module.live_value_data(slot)?.ty,
+        );
+        // A splice can remove a return without changing any predecessor
+        // edge. Only this loan's own terminator publication is conclusive.
+        if self.state.filled.contains(&slot) && block.terminator_slot().is_none() {
+            return Err(IrError::SsaUnfilledBlock {
+                block: block_name(module, slot),
+            });
+        }
+        let mut current = crate::cfg::block_predecessors(block.to_erased());
         if current.len() != recorded.len() {
             return Err(IrError::SsaPredecessorsChanged);
         }

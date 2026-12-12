@@ -64,6 +64,7 @@ use super::instr_types::{
 use super::instructions::ShuffleVectorInst;
 use super::intrinsics::{IntrinsicId, IntrinsicNameResolution};
 use super::module::ModuleRef;
+use super::publication_cell::PublicationCell;
 use super::value::{Value, ValueSlotAccess};
 use crate::analysis::value_tracking::pointer_analysis::{
     global_value_or_self, strip_in_bounds_offsets, strip_pointer_casts,
@@ -4933,7 +4934,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         f: FunctionValue<'ctx, Dyn, B, ReadOnly>,
         bb: &BasicBlock<'ctx, Dyn, Unterminated, B, BlockParamsDyn, ReadOnly>,
         instruction: ValueSlot,
-        args: &[core::cell::Cell<ValueSlot>],
+        args: &[PublicationCell<ValueSlot>],
         cx: &FunctionContext<'_, B>,
     ) -> IrResult<()> {
         // `const auto *CBR = dyn_cast<CallBrInst>(Call.getOperand(0));
@@ -4941,7 +4942,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         //  if (!CBR) break;`
         let callbr = args
             .first()
-            .map(core::cell::Cell::get)
+            .map(PublicationCell::get)
             .filter(|slot| self.is_callbr_instruction(*slot));
         let Some(callbr) = callbr else {
             return Err(self.fail(
@@ -7515,7 +7516,7 @@ mod tests {
             }
             _ => Vec::new(),
         };
-        let id = m.context().push_value(v);
+        let id = m.context().push_unlinked_fixture(v);
         for op in operand_ids {
             edit.add_use(op, crate::value::ValueUse::Instruction(id));
         }
@@ -7535,9 +7536,9 @@ mod tests {
         value: u64,
     ) -> ValueSlot {
         let m = m.core_ref();
-        m.context().push_value(ValueData {
+        m.context().push_unlinked_fixture(ValueData {
             ty,
-            name: core::cell::RefCell::new(None),
+            name: crate::publication_cell::PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::Int(Box::new([value]))),
             use_list: UseListStorage::new(),
@@ -7547,9 +7548,9 @@ mod tests {
     /// Push a fresh `ptr null` value.
     fn fab_null_ptr_id<B: crate::ModuleBrand>(m: &Module<B>, ptr_ty: TypeSlot) -> ValueSlot {
         let m = m.core_ref();
-        m.context().push_value(ValueData {
+        m.context().push_unlinked_fixture(ValueData {
             ty: ptr_ty,
-            name: core::cell::RefCell::new(None),
+            name: crate::publication_cell::PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::PointerNull),
             use_list: UseListStorage::new(),

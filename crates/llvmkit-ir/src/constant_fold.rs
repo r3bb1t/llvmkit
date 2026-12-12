@@ -19,6 +19,7 @@
 //! calls with operands it minted or has already admitted — so each entry's
 //! check is the only one on its path.
 
+use crate::layout_token::ConstantPublication;
 use core::num::NonZeroU32;
 
 use super::array_len::ArrLenDyn;
@@ -57,12 +58,10 @@ use crate::support::ap_int::{ApInt, Signedness};
 impl<B: ModuleBrand> LayoutToken<'_, B> {
     /// Fresh users change their operands' use lists. Validate the authority
     /// before entering the folder, even when the answer might be cached.
-    pub(crate) fn admit_fold(&mut self, owner: ModuleId) -> IrResult<()> {
+    pub(crate) fn admit_fold(&mut self, owner: ModuleId) -> IrResult<ConstantPublication<'_>> {
         self.admit(owner)?;
-        self.module()
-            .core_ref()
-            .require_publishable()
-            .map_err(Into::into)
+        self.module().core_ref().require_publishable()?;
+        Ok(ConstantPublication::from_folder(self.fold_writer()))
     }
 }
 
@@ -80,7 +79,7 @@ where
     B: ModuleBrand + 'ctx,
     C: Capability,
 {
-    key.fold_writer().admit(*instruction)?;
+    let publication = key.fold_writer().admit(*instruction)?;
     let value = instruction.as_erased();
     // The operands are minted on the instruction's own reference, so a fold
     // keeps the instruction's capability (R12).
@@ -104,7 +103,12 @@ where
         let Some(rhs) = constant_from_id(module, rhs) else {
             return Ok(None);
         };
-        return constant_fold_binary_instruction_trusting_same_module(opcode, lhs, rhs);
+        return constant_fold_binary_instruction_trusting_same_module(
+            publication,
+            opcode,
+            lhs,
+            rhs,
+        );
     }
 
     match &data.kind {
@@ -112,7 +116,12 @@ where
             let Some(src) = constant_from_id(module, cast.src.get()) else {
                 return Ok(None);
             };
-            constant_fold_cast_instruction_trusting_same_module(cast.kind, src, value.ty())
+            constant_fold_cast_instruction_trusting_same_module(
+                publication,
+                cast.kind,
+                src,
+                value.ty(),
+            )
         }
         InstructionKindData::Icmp(cmp) => {
             let Some(lhs) = constant_from_id(module, cmp.lhs.get()) else {
@@ -122,6 +131,7 @@ where
                 return Ok(None);
             };
             constant_fold_compare_instruction_trusting_same_module(
+                publication,
                 CmpPredicate::Int(cmp.predicate),
                 lhs,
                 rhs,
@@ -135,6 +145,7 @@ where
                 return Ok(None);
             };
             constant_fold_compare_instruction_trusting_same_module(
+                publication,
                 CmpPredicate::Float(cmp.predicate),
                 lhs,
                 rhs,
@@ -144,7 +155,7 @@ where
             let Some(src) = constant_from_id(module, fneg.src.get()) else {
                 return Ok(None);
             };
-            fold_resolved_unary(UnaryOpcode::Fneg, src)
+            fold_resolved_unary(publication, UnaryOpcode::Fneg, src)
         }
         InstructionKindData::Select(select) => {
             let Some(cond) = constant_from_id(module, select.cond.get()) else {
@@ -156,7 +167,12 @@ where
             let Some(false_value) = constant_from_id(module, select.false_val.get()) else {
                 return Ok(None);
             };
-            constant_fold_select_instruction_trusting_same_module(cond, true_value, false_value)
+            constant_fold_select_instruction_trusting_same_module(
+                publication,
+                cond,
+                true_value,
+                false_value,
+            )
         }
         InstructionKindData::ExtractElement(extract) => {
             let Some(vector) = constant_from_id(module, extract.vector.get()) else {
@@ -165,7 +181,11 @@ where
             let Some(index) = constant_from_id(module, extract.index.get()) else {
                 return Ok(None);
             };
-            constant_fold_extract_element_instruction_trusting_same_module(vector, index)
+            constant_fold_extract_element_instruction_trusting_same_module(
+                publication,
+                vector,
+                index,
+            )
         }
         InstructionKindData::InsertElement(insert) => {
             let Some(vector) = constant_from_id(module, insert.vector.get()) else {
@@ -177,7 +197,12 @@ where
             let Some(index) = constant_from_id(module, insert.index.get()) else {
                 return Ok(None);
             };
-            constant_fold_insert_element_instruction_trusting_same_module(vector, element, index)
+            constant_fold_insert_element_instruction_trusting_same_module(
+                publication,
+                vector,
+                element,
+                index,
+            )
         }
         InstructionKindData::ShuffleVector(shuffle) => {
             let Some(lhs) = constant_from_id(module, shuffle.lhs.get()) else {
@@ -186,7 +211,12 @@ where
             let Some(rhs) = constant_from_id(module, shuffle.rhs.get()) else {
                 return Ok(None);
             };
-            constant_fold_shuffle_vector_instruction_trusting_same_module(lhs, rhs, &shuffle.mask)
+            constant_fold_shuffle_vector_instruction_trusting_same_module(
+                publication,
+                lhs,
+                rhs,
+                &shuffle.mask,
+            )
         }
         InstructionKindData::ExtractValue(extract) => {
             let Some(aggregate) = constant_from_id(module, extract.aggregate.get()) else {
@@ -205,6 +235,7 @@ where
                 return Ok(None);
             };
             constant_fold_insert_value_instruction_trusting_same_module(
+                publication,
                 aggregate,
                 inserted,
                 &insert.indices,
@@ -224,7 +255,7 @@ where
             if source_ty.is_scalable() {
                 return Ok(None);
             }
-            constant_fold_get_element_ptr_trusting_same_module(pointer, &indices, None)
+            constant_fold_get_element_ptr_trusting_same_module(publication, pointer, &indices, None)
         }
         InstructionKindData::Add(_)
         | InstructionKindData::Sub(_)
@@ -403,14 +434,15 @@ pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabilit
     opcode: UnaryOpcode,
     operand: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(operand.module.id())?;
+    let publication = key.admit_fold(operand.module.id())?;
     if unresolved(operand) {
         return Ok(None);
     }
-    fold_resolved_unary(opcode, operand)
+    fold_resolved_unary(publication, opcode, operand)
 }
 
 pub(crate) fn fold_resolved_unary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: UnaryOpcode,
     operand: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
@@ -426,10 +458,10 @@ pub(crate) fn fold_resolved_unary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             if let Some((element_ty, lanes, scalable)) = operand.ty().data().as_vector() {
                 let element_ty = Type::new(element_ty, operand.module);
                 if let Some(splat) = operand.splat_value(false) {
-                    let Some(folded) = fold_resolved_unary(opcode, splat)? else {
+                    let Some(folded) = fold_resolved_unary(publication, opcode, splat)? else {
                         return Ok(None);
                     };
-                    return vector_splat_constant(operand.ty(), folded);
+                    return vector_splat_constant(publication, operand.ty(), folded);
                 }
                 if scalable {
                     return Ok(None);
@@ -437,20 +469,21 @@ pub(crate) fn fold_resolved_unary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                 let Some(walk) = lane_walk(&[operand], lanes, true) else {
                     return Ok(None);
                 };
-                let Some(elements) = fixed_vector_elements_for_rebuild(operand, walk, element_ty)?
+                let Some(elements) =
+                    fixed_vector_elements_for_rebuild(publication, operand, walk, element_ty)?
                 else {
                     return Ok(None);
                 };
                 let mut folded = Vec::with_capacity(elements.len());
                 for element in elements {
-                    let Some(result) = fold_resolved_unary(opcode, element)? else {
+                    let Some(result) = fold_resolved_unary(publication, opcode, element)? else {
                         return Ok(None);
                     };
                     folded.push(result);
                 }
-                return walk.finish(operand.ty(), folded);
+                return walk.finish(publication, operand.ty(), folded);
             }
-            let Ok(value) = ConstantFloatValue::<FloatDyn, B, C>::try_from(operand) else {
+            let Ok(value) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(operand) else {
                 return Ok(None);
             };
             let negated = value.ap_float().change_sign();
@@ -469,13 +502,13 @@ pub fn constant_fold_binary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(lhs.module.id())?;
+    let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
     if unresolved(lhs) || unresolved(rhs) {
         return Ok(None);
     }
-    constant_fold_binary_instruction_trusting_same_module(opcode, lhs, rhs)
+    constant_fold_binary_instruction_trusting_same_module(publication, opcode, lhs, rhs)
 }
 
 /// [`constant_fold_binary_instruction`] for operands of one module.
@@ -484,6 +517,7 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -507,10 +541,10 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
         return Ok(Some(poison_for(lhs.ty())));
     }
 
-    if let Some(folded) = fold_undef_int_binary(opcode, lhs, rhs) {
+    if let Some(folded) = fold_undef_int_binary(publication, opcode, lhs, rhs) {
         return Ok(Some(folded));
     }
-    if let Some(folded) = fold_undef_float_binary(opcode, lhs, rhs)? {
+    if let Some(folded) = fold_undef_float_binary(publication, opcode, lhs, rhs)? {
         return Ok(Some(folded));
     }
 
@@ -522,16 +556,16 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
         return Ok(Some(folded));
     }
 
-    if let Some(folded) = fold_vector_binary(opcode, lhs, rhs)? {
+    if let Some(folded) = fold_vector_binary(publication, opcode, lhs, rhs)? {
         return Ok(Some(folded));
     }
 
-    if let Some(folded) = fold_constant_expr_associative_binary(opcode, lhs, rhs)? {
+    if let Some(folded) = fold_constant_expr_associative_binary(publication, opcode, lhs, rhs)? {
         return Ok(Some(folded));
     }
 
     if matches!(opcode, BinaryOpcode::Urem | BinaryOpcode::Srem)
-        && let Some(folded) = fold_i1_binary(opcode, lhs, rhs)?
+        && let Some(folded) = fold_i1_binary(publication, opcode, lhs, rhs)?
     {
         return Ok(Some(folded));
     }
@@ -559,7 +593,7 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
     if folded.is_some() {
         return Ok(folded);
     }
-    if let Some(folded) = fold_i1_binary(opcode, lhs, rhs)? {
+    if let Some(folded) = fold_i1_binary(publication, opcode, lhs, rhs)? {
         return Ok(Some(folded));
     }
     if let Some(folded) = binop_lhs_absorber(opcode, lhs) {
@@ -569,6 +603,7 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
 }
 
 fn fold_vector_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -578,10 +613,12 @@ fn fold_vector_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     };
     let element_ty = Type::new(element_ty, lhs.module);
     if let (Some(lhs_splat), Some(rhs_splat)) = (lhs.splat_value(false), rhs.splat_value(false)) {
-        let Some(folded) = build_binary_constant_or_expr(opcode, lhs_splat, rhs_splat)? else {
+        let Some(folded) =
+            build_binary_constant_or_expr(publication, opcode, lhs_splat, rhs_splat)?
+        else {
             return Ok(None);
         };
-        return vector_splat_constant(lhs.ty(), folded);
+        return vector_splat_constant(publication, lhs.ty(), folded);
     }
     if scalable {
         return Ok(None);
@@ -589,10 +626,12 @@ fn fold_vector_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Some(walk) = lane_walk(&[lhs, rhs], lanes, true) else {
         return Ok(None);
     };
-    let Some(lhs_elements) = fixed_vector_elements_for_rebuild(lhs, walk, element_ty)? else {
+    let Some(lhs_elements) = fixed_vector_elements_for_rebuild(publication, lhs, walk, element_ty)?
+    else {
         return Ok(None);
     };
-    let Some(rhs_elements) = fixed_vector_elements_for_rebuild(rhs, walk, element_ty)? else {
+    let Some(rhs_elements) = fixed_vector_elements_for_rebuild(publication, rhs, walk, element_ty)?
+    else {
         return Ok(None);
     };
     if lhs_elements.len() != rhs_elements.len() {
@@ -600,15 +639,18 @@ fn fold_vector_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
     let mut folded = Vec::with_capacity(lhs_elements.len());
     for (lhs_element, rhs_element) in lhs_elements.into_iter().zip(rhs_elements) {
-        let Some(element) = build_binary_constant_or_expr(opcode, lhs_element, rhs_element)? else {
+        let Some(element) =
+            build_binary_constant_or_expr(publication, opcode, lhs_element, rhs_element)?
+        else {
             return Ok(None);
         };
         folded.push(element);
     }
-    walk.finish(lhs.ty(), folded)
+    walk.finish(publication, lhs.ty(), folded)
 }
 
 fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -620,12 +662,17 @@ fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capabil
                 ValueKindData::Constant(ConstantData::Expr(_))
             )
         {
-            if ConstantIntValue::<IntDyn, B, C>::try_from(lhs).is_ok()
+            if ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs).is_ok()
                 && opcode.is_desirable_constant_expr()
             {
-                return build_binary_constant_or_expr(opcode, rhs, lhs);
+                return build_binary_constant_or_expr(publication, opcode, rhs, lhs);
             }
-            return constant_fold_binary_instruction_trusting_same_module(opcode, rhs, lhs);
+            return constant_fold_binary_instruction_trusting_same_module(
+                publication,
+                opcode,
+                rhs,
+                lhs,
+            );
         }
         return Ok(None);
     };
@@ -638,18 +685,21 @@ fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     let module = lhs.module;
     let operand0_data = module.context().value_data(*operand0);
     let operand1_data = module.context().value_data(*operand1);
-    let operand0 = Constant::try_from(Value::from_parts(*operand0, module, operand0_data.ty))?;
-    let operand1 = Constant::try_from(Value::from_parts(*operand1, module, operand1_data.ty))?;
-    let Some(nested) = build_binary_constant_or_expr(opcode, operand1, rhs)? else {
+    let operand0 =
+        Constant::try_from_admitted(Value::from_parts(*operand0, module, operand0_data.ty))?;
+    let operand1 =
+        Constant::try_from_admitted(Value::from_parts(*operand1, module, operand1_data.ty))?;
+    let Some(nested) = build_binary_constant_or_expr(publication, opcode, operand1, rhs)? else {
         return Ok(None);
     };
     if constant_expr_binary_opcode_of(nested) == Some(opcode) {
         return Ok(None);
     }
-    build_binary_constant_or_expr(opcode, operand0, nested)
+    build_binary_constant_or_expr(publication, opcode, operand0, nested)
 }
 
 fn build_binary_constant_or_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -657,7 +707,8 @@ fn build_binary_constant_or_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if let Some(expr_opcode) = ConstantExprOpcode::from_binary_opcode(opcode) {
         return lhs
             .module
-            .constant_expr(
+            .expressions(publication)
+            .create(
                 lhs.ty(),
                 expr_opcode,
                 [lhs.as_erased(), rhs.as_erased()],
@@ -667,7 +718,7 @@ fn build_binary_constant_or_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             )
             .map(Some);
     }
-    constant_fold_binary_instruction_trusting_same_module(opcode, lhs, rhs)
+    constant_fold_binary_instruction_trusting_same_module(publication, opcode, lhs, rhs)
 }
 
 fn constant_expr_binary_opcode_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -693,14 +744,14 @@ pub fn constant_fold_cast_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(operand.module.id())?;
+    let publication = key.admit_fold(operand.module.id())?;
     // Boundary: the caller's destination type, admitted against `operand`'s
     // module.
     dest_ty.slot_in(operand.module.id())?;
     if unresolved(operand) {
         return Ok(None);
     }
-    constant_fold_cast_instruction_trusting_same_module(opcode, operand, dest_ty)
+    constant_fold_cast_instruction_trusting_same_module(publication, opcode, operand, dest_ty)
 }
 
 /// [`constant_fold_cast_instruction`] for an operand and type of one module.
@@ -709,6 +760,7 @@ pub(crate) fn constant_fold_cast_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -720,7 +772,7 @@ pub(crate) fn constant_fold_cast_instruction_trusting_same_module<
     if !cast_is_valid(opcode, operand.ty(), dest_ty) {
         return Ok(None);
     }
-    fold_valid_cast(opcode, operand, dest_ty)
+    fold_valid_cast(publication, opcode, operand, dest_ty)
 }
 
 /// `ConstantFoldCastInstruction` for a cast already known valid: the entry
@@ -731,6 +783,7 @@ pub(crate) fn constant_fold_cast_instruction_trusting_same_module<
 /// equal element size — so each lane of a valid same-lane vector cast is a
 /// valid cast, and the per-lane recursion does not re-validate it.
 fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -758,16 +811,16 @@ fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if Constant::is_null_value(operand) && !matches!(opcode, CastOpcode::AddrSpaceCast) {
         return Ok(dest_ty.null_value());
     }
-    if let Some(folded) = fold_constant_cast_pair(opcode, operand, dest_ty)? {
+    if let Some(folded) = fold_constant_cast_pair(publication, opcode, operand, dest_ty)? {
         return Ok(Some(folded));
     }
-    if let Some(folded) = fold_same_lane_vector_cast(opcode, operand, dest_ty)? {
+    if let Some(folded) = fold_same_lane_vector_cast(publication, opcode, operand, dest_ty)? {
         return Ok(Some(folded));
     }
 
     match opcode {
         CastOpcode::Trunc | CastOpcode::Zext | CastOpcode::Sext => {
-            let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from(operand) else {
+            let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(operand) else {
                 return Ok(None);
             };
             let Ok(dst_ty) = IntType::<IntDyn, B, C>::try_from(dest_ty) else {
@@ -787,7 +840,7 @@ fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             Ok(Some(dst_ty.const_ap_int(&result)?.as_constant()))
         }
         CastOpcode::FpTrunc | CastOpcode::FpExt => {
-            let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from(operand) else {
+            let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(operand) else {
                 return Ok(None);
             };
             let Ok(dst_ty) = FloatType::<FloatDyn, B, C>::try_from(dest_ty) else {
@@ -799,7 +852,7 @@ fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             Ok(Some(dst_ty.const_ap_float(&result)?.as_constant()))
         }
         CastOpcode::FpToUi | CastOpcode::FpToSi => {
-            let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from(operand) else {
+            let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(operand) else {
                 return Ok(None);
             };
             let Ok(dst_ty) = IntType::<IntDyn, B, C>::try_from(dest_ty) else {
@@ -820,7 +873,7 @@ fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             Ok(Some(dst_ty.const_ap_int(&result)?.as_constant()))
         }
         CastOpcode::UiToFp | CastOpcode::SiToFp => {
-            let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from(operand) else {
+            let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(operand) else {
                 return Ok(None);
             };
             let Ok(dst_ty) = FloatType::<FloatDyn, B, C>::try_from(dest_ty) else {
@@ -838,7 +891,7 @@ fn fold_valid_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             );
             Ok(Some(dst_ty.const_ap_float(&result)?.as_constant()))
         }
-        CastOpcode::BitCast => fold_bitcast(operand, dest_ty),
+        CastOpcode::BitCast => fold_bitcast(publication, operand, dest_ty),
         CastOpcode::PtrToAddr
         | CastOpcode::PtrToInt
         | CastOpcode::IntToPtr
@@ -865,6 +918,7 @@ pub(crate) fn constant_cast_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Ports the `CE->isCast()` arm of `ConstantFoldCastInstruction`, with
 /// `foldConstantCastPair`: no `DataLayout`, so a pair that needs one stands.
 fn fold_constant_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -887,10 +941,11 @@ fn fold_constant_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if !cast_is_valid(new_opcode, source.ty(), dest_ty) {
         return Ok(None);
     }
-    fold_maybe_undesirable_cast(new_opcode, source, dest_ty)
+    fold_maybe_undesirable_cast(publication, new_opcode, source, dest_ty)
 }
 
 fn fold_maybe_undesirable_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     value: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -898,7 +953,8 @@ fn fold_maybe_undesirable_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if let Some(expr_opcode) = ConstantExprOpcode::from_cast_opcode(opcode) {
         return value
             .module
-            .constant_expr(
+            .expressions(publication)
+            .create(
                 dest_ty,
                 expr_opcode,
                 [value.as_erased()],
@@ -908,7 +964,7 @@ fn fold_maybe_undesirable_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             )
             .map(Some);
     }
-    fold_valid_cast(opcode, value, dest_ty)
+    fold_valid_cast(publication, opcode, value, dest_ty)
 }
 
 /// Fold an integer or floating-point compare instruction.
@@ -921,13 +977,13 @@ pub fn constant_fold_compare_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(lhs.module.id())?;
+    let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
     if unresolved(lhs) || unresolved(rhs) {
         return Ok(None);
     }
-    constant_fold_compare_instruction_trusting_same_module(predicate, lhs, rhs)
+    constant_fold_compare_instruction_trusting_same_module(publication, predicate, lhs, rhs)
 }
 
 /// [`constant_fold_compare_instruction`] for operands of one module.
@@ -936,6 +992,7 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     predicate: CmpPredicate,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -946,22 +1003,22 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
 
     let result_ty = compare_result_type(lhs.ty());
     if matches!(predicate, CmpPredicate::Float(FloatPredicate::False)) {
-        return bool_constant_for_type(result_ty, false);
+        return bool_constant_for_type(publication, result_ty, false);
     }
     if matches!(predicate, CmpPredicate::Float(FloatPredicate::True)) {
-        return bool_constant_for_type(result_ty, true);
+        return bool_constant_for_type(publication, result_ty, true);
     }
     if is_poison(lhs) || is_poison(rhs) {
         return Ok(Some(poison_for(result_ty)));
     }
     if is_undef(lhs) || is_undef(rhs) {
-        return fold_undef_compare(predicate, result_ty, lhs, rhs);
+        return fold_undef_compare(publication, predicate, result_ty, lhs, rhs);
     }
     if let CmpPredicate::Int(pred) = predicate {
         if Constant::is_null_value(rhs) {
             match pred {
-                IntPredicate::Uge => return bool_constant_for_type(result_ty, true),
-                IntPredicate::Ult => return bool_constant_for_type(result_ty, false),
+                IntPredicate::Uge => return bool_constant_for_type(publication, result_ty, true),
+                IntPredicate::Ult => return bool_constant_for_type(publication, result_ty, false),
                 _ => {}
             }
         }
@@ -973,20 +1030,20 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
                         ValueKindData::Constant(ConstantData::Expr(_))
                     );
                     let (lhs, rhs) = if lhs_is_expr {
-                        let Some(rhs_not) = constant_not(rhs)? else {
+                        let Some(rhs_not) = constant_not(publication, rhs)? else {
                             return Ok(None);
                         };
                         (lhs, rhs_not)
                     } else {
-                        let Some(lhs_not) = constant_not(lhs)? else {
+                        let Some(lhs_not) = constant_not(publication, lhs)? else {
                             return Ok(None);
                         };
                         (lhs_not, rhs)
                     };
-                    return build_binary_constant_or_expr(BinaryOpcode::Xor, lhs, rhs);
+                    return build_binary_constant_or_expr(publication, BinaryOpcode::Xor, lhs, rhs);
                 }
                 IntPredicate::Ne => {
-                    return build_binary_constant_or_expr(BinaryOpcode::Xor, lhs, rhs);
+                    return build_binary_constant_or_expr(publication, BinaryOpcode::Xor, lhs, rhs);
                 }
                 _ => {}
             }
@@ -995,10 +1052,14 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
 
     if lhs.ty().data().as_vector().is_some()
         && let (Some(lhs_splat), Some(rhs_splat)) = (lhs.splat_value(false), rhs.splat_value(false))
-        && let Some(folded) =
-            constant_fold_compare_instruction_trusting_same_module(predicate, lhs_splat, rhs_splat)?
+        && let Some(folded) = constant_fold_compare_instruction_trusting_same_module(
+            publication,
+            predicate,
+            lhs_splat,
+            rhs_splat,
+        )?
     {
-        return vector_splat_constant(result_ty, folded);
+        return vector_splat_constant(publication, result_ty, folded);
     }
     if let Some((element_ty, lanes, scalable)) = lhs.ty().data().as_vector() {
         if scalable {
@@ -1008,10 +1069,14 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
         let Some(walk) = lane_walk(&[lhs, rhs], lanes, true) else {
             return Ok(None);
         };
-        let Some(lhs_elements) = fixed_vector_elements_for_rebuild(lhs, walk, element_ty)? else {
+        let Some(lhs_elements) =
+            fixed_vector_elements_for_rebuild(publication, lhs, walk, element_ty)?
+        else {
             return Ok(None);
         };
-        let Some(rhs_elements) = fixed_vector_elements_for_rebuild(rhs, walk, element_ty)? else {
+        let Some(rhs_elements) =
+            fixed_vector_elements_for_rebuild(publication, rhs, walk, element_ty)?
+        else {
             return Ok(None);
         };
         if lhs_elements.len() != rhs_elements.len() {
@@ -1020,6 +1085,7 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
         let mut result = Vec::with_capacity(lhs_elements.len());
         for (lhs_element, rhs_element) in lhs_elements.into_iter().zip(rhs_elements) {
             let Some(folded) = constant_fold_compare_instruction_trusting_same_module(
+                publication,
                 predicate,
                 lhs_element,
                 rhs_element,
@@ -1029,22 +1095,22 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
             };
             result.push(folded);
         }
-        return walk.finish(result_ty, result);
+        return walk.finish(publication, result_ty, result);
     }
 
     match predicate {
         CmpPredicate::Int(pred) => {
             if let (Ok(lhs_int), Ok(rhs_int)) = (
-                ConstantIntValue::<IntDyn, B, C>::try_from(lhs),
-                ConstantIntValue::<IntDyn, B, C>::try_from(rhs),
+                ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs),
+                ConstantIntValue::<IntDyn, B, C>::try_from_admitted(rhs),
             ) {
                 let result = fold_int_predicate(pred, &lhs_int.ap_int(), &rhs_int.ap_int());
-                return bool_constant_for_type(result_ty, result);
+                return bool_constant_for_type(publication, result_ty, result);
             }
             if let Some(relation) = evaluate_icmp_relation(lhs, rhs)
                 && let Some(result) = relation_satisfies_predicate(relation, pred)
             {
-                return bool_constant_for_type(result_ty, result);
+                return bool_constant_for_type(publication, result_ty, result);
             }
             let lhs_is_not_expr = !matches!(
                 &lhs.as_erased().data().kind,
@@ -1058,6 +1124,7 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
                 || (Constant::is_null_value(lhs) && !Constant::is_null_value(rhs))
             {
                 return constant_fold_compare_instruction_trusting_same_module(
+                    publication,
                     CmpPredicate::Int(swapped_int_predicate(pred)),
                     rhs,
                     lhs,
@@ -1068,19 +1135,23 @@ pub(crate) fn constant_fold_compare_instruction_trusting_same_module<
         CmpPredicate::Float(pred) => {
             if lhs == rhs {
                 match pred {
-                    FloatPredicate::One => return bool_constant_for_type(result_ty, false),
-                    FloatPredicate::Ueq => return bool_constant_for_type(result_ty, true),
+                    FloatPredicate::One => {
+                        return bool_constant_for_type(publication, result_ty, false);
+                    }
+                    FloatPredicate::Ueq => {
+                        return bool_constant_for_type(publication, result_ty, true);
+                    }
                     _ => {}
                 }
             }
-            let Ok(lhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from(lhs) else {
+            let Ok(lhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(lhs) else {
                 return Ok(None);
             };
-            let Ok(rhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from(rhs) else {
+            let Ok(rhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(rhs) else {
                 return Ok(None);
             };
             let result = fold_float_predicate(pred, lhs.ap_float().compare(&rhs.ap_float()));
-            bool_constant_for_type(result_ty, result)
+            bool_constant_for_type(publication, result_ty, result)
         }
     }
 }
@@ -1482,7 +1553,7 @@ pub fn constant_fold_select_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     true_value: Constant<'ctx, B, C>,
     false_value: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(condition.module.id())?;
+    let publication = key.admit_fold(condition.module.id())?;
     // Boundary: the caller's arms, admitted against `condition`'s module.
     let owner = condition.module.id();
     true_value.slot_in(owner)?;
@@ -1490,7 +1561,12 @@ pub fn constant_fold_select_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     if unresolved(condition) || unresolved(true_value) || unresolved(false_value) {
         return Ok(None);
     }
-    constant_fold_select_instruction_trusting_same_module(condition, true_value, false_value)
+    constant_fold_select_instruction_trusting_same_module(
+        publication,
+        condition,
+        true_value,
+        false_value,
+    )
 }
 
 /// [`constant_fold_select_instruction`] for operands of one module.
@@ -1499,6 +1575,7 @@ pub(crate) fn constant_fold_select_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     condition: Constant<'ctx, B, C>,
     true_value: Constant<'ctx, B, C>,
     false_value: Constant<'ctx, B, C>,
@@ -1546,8 +1623,8 @@ pub(crate) fn constant_fold_select_instruction_trusting_same_module<
         for lane in 0..lanes.get() {
             // `ConstantExpr::getExtractElement(V1, ConstantInt::get(Ty, i))`,
             // the same of `V2`, and `cast<Constant>(CondV->getOperand(i))`.
-            let true_element = extract_lane(true_value, lane, value_element_ty)?;
-            let false_element = extract_lane(false_value, lane, value_element_ty)?;
+            let true_element = extract_lane(publication, true_value, lane, value_element_ty)?;
+            let false_element = extract_lane(publication, false_value, lane, value_element_ty)?;
             let Some(condition) = condition.aggregate_element(lane) else {
                 return Ok(None);
             };
@@ -1579,7 +1656,7 @@ pub(crate) fn constant_fold_select_instruction_trusting_same_module<
             result.push(selected);
         }
         if result.len() == lane_count {
-            return constant_aggregate_from_elements(true_value.ty(), result);
+            return constant_aggregate_from_elements(publication, true_value.ty(), result);
         }
     }
 
@@ -1620,13 +1697,13 @@ pub fn constant_fold_extract_element_instruction<'ctx, B: ModuleBrand + 'ctx, C:
     vector: Constant<'ctx, B, C>,
     index: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(vector.module.id())?;
+    let publication = key.admit_fold(vector.module.id())?;
     // Boundary: the caller's index, admitted against `vector`'s module.
     index.slot_in(vector.module.id())?;
     if unresolved(vector) || unresolved(index) {
         return Ok(None);
     }
-    constant_fold_extract_element_instruction_trusting_same_module(vector, index)
+    constant_fold_extract_element_instruction_trusting_same_module(publication, vector, index)
 }
 
 /// [`constant_fold_extract_element_instruction`] for operands of one module.
@@ -1635,6 +1712,7 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     vector: Constant<'ctx, B, C>,
     index: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
@@ -1648,7 +1726,7 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
     if is_undef(vector) {
         return Ok(Some(element_ty.undef().as_constant()));
     }
-    let Ok(index_constant) = ConstantIntValue::<IntDyn, B, C>::try_from(index) else {
+    let Ok(index_constant) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(index) else {
         return Ok(None);
     };
     let index_ap = index_constant.ap_int();
@@ -1676,6 +1754,7 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
                     let operand = if operand.ty().data().as_vector().is_some() {
                         let Some(scalar) =
                             constant_fold_extract_element_instruction_trusting_same_module(
+                                publication,
                                 operand,
                                 index_constant.as_constant(),
                             )?
@@ -1689,7 +1768,8 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
                     operands.push(operand.as_erased());
                 }
                 return module
-                    .constant_expr_with_options(
+                    .expressions(publication)
+                    .create_with_options(
                         element_ty,
                         ConstantExprOpcode::GetElementPtr,
                         operands,
@@ -1709,7 +1789,8 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
                 let Some(insert_index) = constant_from_id(module, *insert_index) else {
                     return Ok(None);
                 };
-                let Ok(insert_index) = ConstantIntValue::<IntDyn, B, C>::try_from(insert_index)
+                let Ok(insert_index) =
+                    ConstantIntValue::<IntDyn, B, C>::try_from_admitted(insert_index)
                 else {
                     return Ok(None);
                 };
@@ -1724,7 +1805,8 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
                 };
                 return base
                     .module
-                    .constant_expr(
+                    .expressions(publication)
+                    .create(
                         element_ty,
                         ConstantExprOpcode::ExtractElement,
                         [base.as_erased(), index_constant.as_erased()],
@@ -1773,7 +1855,7 @@ pub fn constant_fold_insert_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: 
     value: Constant<'ctx, B, C>,
     index: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(vector.module.id())?;
+    let publication = key.admit_fold(vector.module.id())?;
     // Boundary: the caller's element and index, admitted against `vector`'s
     // module.
     let owner = vector.module.id();
@@ -1782,7 +1864,7 @@ pub fn constant_fold_insert_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: 
     if unresolved(vector) || unresolved(value) || unresolved(index) {
         return Ok(None);
     }
-    constant_fold_insert_element_instruction_trusting_same_module(vector, value, index)
+    constant_fold_insert_element_instruction_trusting_same_module(publication, vector, value, index)
 }
 
 /// [`constant_fold_insert_element_instruction`] for operands of one module.
@@ -1791,6 +1873,7 @@ pub(crate) fn constant_fold_insert_element_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     vector: Constant<'ctx, B, C>,
     value: Constant<'ctx, B, C>,
     index: Constant<'ctx, B, C>,
@@ -1810,7 +1893,7 @@ pub(crate) fn constant_fold_insert_element_instruction_trusting_same_module<
     if scalable {
         return Ok(None);
     }
-    let Ok(index) = ConstantIntValue::<IntDyn, B, C>::try_from(index) else {
+    let Ok(index) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(index) else {
         return Ok(None);
     };
     let raw_index = index.ap_int().limited_value(u64::from(lanes.get()));
@@ -1825,14 +1908,16 @@ pub(crate) fn constant_fold_insert_element_instruction_trusting_same_module<
     let Some(walk) = lane_walk(&[vector], lanes, false) else {
         return Ok(None);
     };
-    let Some(mut elements) = fixed_vector_elements_for_rebuild(vector, walk, element_ty)? else {
+    let Some(mut elements) =
+        fixed_vector_elements_for_rebuild(publication, vector, walk, element_ty)?
+    else {
         return Ok(None);
     };
     let Some(slot) = elements.get_mut(index) else {
         return Ok(None);
     };
     *slot = value;
-    constant_aggregate_from_elements(vector.ty(), elements)
+    constant_aggregate_from_elements(publication, vector.ty(), elements)
 }
 
 /// Fold a `shufflevector` with constant operands.
@@ -1845,13 +1930,13 @@ pub fn constant_fold_shuffle_vector_instruction<'ctx, B: ModuleBrand + 'ctx, C: 
     rhs: Constant<'ctx, B, C>,
     mask: &[ShuffleMaskElem],
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(lhs.module.id())?;
+    let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
     if unresolved(lhs) || unresolved(rhs) {
         return Ok(None);
     }
-    constant_fold_shuffle_vector_instruction_trusting_same_module(lhs, rhs, mask)
+    constant_fold_shuffle_vector_instruction_trusting_same_module(publication, lhs, rhs, mask)
 }
 
 /// [`constant_fold_shuffle_vector_instruction`] for operands of one module.
@@ -1860,6 +1945,7 @@ pub(crate) fn constant_fold_shuffle_vector_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     mask: &[ShuffleMaskElem],
@@ -1872,7 +1958,7 @@ pub(crate) fn constant_fold_shuffle_vector_instruction_trusting_same_module<
     let Some(mask_lanes) = u32::try_from(mask.len()).ok().and_then(NonZeroU32::new) else {
         return Ok(None);
     };
-    fold_shuffle_vector(lhs, rhs, ShuffleMask::Lanes(mask), mask_lanes)
+    fold_shuffle_vector(publication, lhs, rhs, ShuffleMask::Lanes(mask), mask_lanes)
 }
 
 /// `ConstantFoldShuffleVectorInstruction` for a `shufflevector` whose mask is
@@ -1887,6 +1973,7 @@ pub(crate) fn constant_fold_shuffle_vector_with_mask_constant<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     mask: Constant<'ctx, B, C>,
@@ -1906,14 +1993,25 @@ pub(crate) fn constant_fold_shuffle_vector_with_mask_constant<
         None
     };
     match uniform {
-        Some(Some(lane)) => fold_shuffle_vector(lhs, rhs, ShuffleMask::Uniform(lane), mask_lanes),
+        Some(Some(lane)) => fold_shuffle_vector(
+            publication,
+            lhs,
+            rhs,
+            ShuffleMask::Uniform(lane),
+            mask_lanes,
+        ),
         // A lane `getShuffleMask` cannot read, as the list decode refuses it.
         Some(None) => Ok(None),
         None => {
-            let Some(mask) = shufflevector_mask_from_constant(mask) else {
+            let Some(mask) = decode_resolved_mask(mask) else {
                 return Ok(None);
             };
-            constant_fold_shuffle_vector_instruction_trusting_same_module(lhs, rhs, &mask)
+            constant_fold_shuffle_vector_instruction_trusting_same_module(
+                publication,
+                lhs,
+                rhs,
+                &mask,
+            )
         }
     }
 }
@@ -1941,6 +2039,7 @@ impl ShuffleMask<'_> {
 /// loop would read one source lane for every mask lane, so that lane is read
 /// once and the repeated list `ConstantVector::get` would build is its splat.
 fn fold_shuffle_vector<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     mask: ShuffleMask<'_>,
@@ -1966,10 +2065,10 @@ fn fold_shuffle_vector<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if mask.all(ShuffleMaskElem::Lane(0)) {
         let index = module.i32_type().const_zero().as_constant();
         if let Some(element) =
-            constant_fold_extract_element_instruction_trusting_same_module(lhs, index)?
+            constant_fold_extract_element_instruction_trusting_same_module(publication, lhs, index)?
             && (!scalable || Constant::is_null_value(element) || is_undef_or_poison(element))
         {
-            return vector_splat_constant(result_ty, element);
+            return vector_splat_constant(publication, result_ty, element);
         }
     }
     // `if (isa<ScalableVectorType>(V1VTy)) return nullptr;`
@@ -1985,9 +2084,9 @@ fn fold_shuffle_vector<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             return Ok(element_ty.undef().as_constant());
         };
         if index < lanes.get() {
-            extract_lane(lhs, index, element_ty)
+            extract_lane(publication, lhs, index, element_ty)
         } else if index - lanes.get() < lanes.get() {
-            extract_lane(rhs, index - lanes.get(), element_ty)
+            extract_lane(publication, rhs, index - lanes.get(), element_ty)
         } else {
             Ok(element_ty.undef().as_constant())
         }
@@ -1998,9 +2097,11 @@ fn fold_shuffle_vector<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             for &lane in mask {
                 result.push(source_lane(lane)?);
             }
-            constant_aggregate_from_elements(result_ty, result)
+            constant_aggregate_from_elements(publication, result_ty, result)
         }
-        ShuffleMask::Uniform(lane) => vector_splat_constant(result_ty, source_lane(lane)?),
+        ShuffleMask::Uniform(lane) => {
+            vector_splat_constant(publication, result_ty, source_lane(lane)?)
+        }
     }
 }
 
@@ -2013,7 +2114,7 @@ fn decode_mask_lane<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if is_undef_or_poison(lane) {
         return Some(ShuffleMaskElem::Poison);
     }
-    let int = ConstantIntValue::<IntDyn, B, C>::try_from(lane).ok()?;
+    let int = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lane).ok()?;
     u32::try_from(int.ap_int().try_zext_u64()?)
         .ok()
         .map(ShuffleMaskElem::Lane)
@@ -2024,8 +2125,21 @@ fn decode_mask_lane<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 ///
 /// Mirrors `ConstantFoldShuffleVectorInstruction`: `undef` mask elements become
 /// poison mask lanes, while integer elements select from the concatenated
-/// `lhs` / `rhs` lane space.
+/// `lhs` / `rhs` lane space. An unresolved or retired mask, or one from an
+/// interrupted module, cannot be decoded.
 pub fn shufflevector_mask_from_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    mask: Constant<'ctx, B, C>,
+) -> Option<Vec<ShuffleMaskElem>> {
+    mask.module.module().require_coherent().ok()?;
+    if unresolved(mask) {
+        return None;
+    }
+    decode_resolved_mask(mask)
+}
+
+/// Admission of the mask covers all its lanes. Constant expression folding
+/// already established this when resolving the expression's operands.
+fn decode_resolved_mask<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     mask: Constant<'ctx, B, C>,
 ) -> Option<Vec<ShuffleMaskElem>> {
     let (_, lanes, scalable) = mask.ty().data().as_vector()?;
@@ -2085,14 +2199,19 @@ pub fn constant_fold_insert_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: Ca
     value: Constant<'ctx, B, C>,
     indices: &[u32],
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(aggregate.module.id())?;
+    let publication = key.admit_fold(aggregate.module.id())?;
     // Boundary: the caller's inserted value, admitted against `aggregate`'s
     // module.
     value.slot_in(aggregate.module.id())?;
     if unresolved(aggregate) || unresolved(value) {
         return Ok(None);
     }
-    constant_fold_insert_value_instruction_trusting_same_module(aggregate, value, indices)
+    constant_fold_insert_value_instruction_trusting_same_module(
+        publication,
+        aggregate,
+        value,
+        indices,
+    )
 }
 
 /// [`constant_fold_insert_value_instruction`] for operands of one module.
@@ -2101,6 +2220,7 @@ pub(crate) fn constant_fold_insert_value_instruction_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     aggregate: Constant<'ctx, B, C>,
     value: Constant<'ctx, B, C>,
     indices: &[u32],
@@ -2117,14 +2237,18 @@ pub(crate) fn constant_fold_insert_value_instruction_trusting_same_module<
     let Some(current) = elements.get(index).copied() else {
         return Ok(None);
     };
-    let Some(updated) =
-        constant_fold_insert_value_instruction_trusting_same_module(current, value, &indices[1..])?
+    let Some(updated) = constant_fold_insert_value_instruction_trusting_same_module(
+        publication,
+        current,
+        value,
+        &indices[1..],
+    )?
     else {
         return Ok(None);
     };
     let mut elements = elements;
     elements[index] = updated;
-    constant_aggregate_from_elements(aggregate.ty(), elements)
+    constant_aggregate_from_elements(publication, aggregate.ty(), elements)
 }
 
 /// Fold a `getelementptr` with constant operands.
@@ -2139,7 +2263,7 @@ pub fn constant_fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     indices: &[Constant<'ctx, B, C>],
     in_range: Option<&ConstantExprInRange>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(pointer.module.id())?;
+    let publication = key.admit_fold(pointer.module.id())?;
     // Boundary: the caller's source type and indices, admitted against
     // `pointer`'s module.
     let owner = pointer.module.id();
@@ -2153,7 +2277,7 @@ pub fn constant_fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     // `source_ty` is upstream's `PointeeTy`: `ConstantFoldGetElementPtr` takes
     // it and reads it in none of its folds (`ConstantFold.cpp`), so it is
     // admitted above and kept for the signature, not forwarded.
-    constant_fold_get_element_ptr_trusting_same_module(pointer, indices, in_range)
+    constant_fold_get_element_ptr_trusting_same_module(publication, pointer, indices, in_range)
 }
 
 /// [`constant_fold_get_element_ptr`] for operands of one module.
@@ -2162,16 +2286,19 @@ pub(crate) fn constant_fold_get_element_ptr_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     pointer: Constant<'ctx, B, C>,
     indices: &[Constant<'ctx, B, C>],
     in_range: Option<&ConstantExprInRange>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     // A GEP whose result type cannot be formed does not fold. The refusal is
     // a `GepConstantError` and nothing else, so every refusal declines.
-    Ok(match fold_get_element_ptr(pointer, indices, in_range)? {
-        GepFold::Folded(folded) => Some(folded),
-        GepFold::Unfolded { .. } | GepFold::NoResultType(_) => None,
-    })
+    Ok(
+        match fold_get_element_ptr(publication, pointer, indices, in_range)? {
+            GepFold::Folded(folded) => Some(folded),
+            GepFold::Unfolded { .. } | GepFold::NoResultType(_) => None,
+        },
+    )
 }
 
 /// What `ConstantFoldGetElementPtr` found for a constant `getelementptr`.
@@ -2190,6 +2317,7 @@ pub(crate) enum GepFold<'ctx, B: ModuleBrand, C: Capability> {
 /// `ConstantFoldGetElementPtr`: the one copy of its folds, telling a caller
 /// that builds the expression when nothing folds the result type it computed.
 pub(crate) fn fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     pointer: Constant<'ctx, B, C>,
     indices: &[Constant<'ctx, B, C>],
     in_range: Option<&ConstantExprInRange>,
@@ -2216,10 +2344,12 @@ pub(crate) fn fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             .all(|index| Constant::is_null_value(index) || is_undef_or_poison(index));
     if is_noop {
         if result_ty.data().as_vector().is_some() && pointer.ty().data().as_vector().is_none() {
-            return Ok(match vector_splat_constant(result_ty, pointer)? {
-                Some(splat) => GepFold::Folded(splat),
-                None => GepFold::Unfolded { result_ty },
-            });
+            return Ok(
+                match vector_splat_constant(publication, result_ty, pointer)? {
+                    Some(splat) => GepFold::Folded(splat),
+                    None => GepFold::Unfolded { result_ty },
+                },
+            );
         }
         return Ok(GepFold::Folded(pointer));
     }
@@ -2277,6 +2407,7 @@ fn pointer_address_space<B: ModuleBrand, C: Capability>(
 /// `ConstantVector::getSplat(ElementCount, V)` at `ty`'s count, which stores
 /// the one element whatever the lane count ([`VectorType::const_splat`]).
 fn vector_splat_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     ty: Type<'ctx, B, C>,
     scalar: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
@@ -2287,11 +2418,12 @@ fn vector_splat_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return Ok(None);
     }
     vector_ty
-        .fold_splat(scalar)
+        .fold_splat(publication, scalar)
         .map(|aggregate| Some(aggregate.as_constant()))
 }
 
 fn fold_undef_int_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -2305,7 +2437,7 @@ fn fold_undef_int_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return None;
     }
     let zero_constant = lhs.ty().null_value()?;
-    let all_ones_constant = all_ones_constant_for_type(lhs.ty())?;
+    let all_ones_constant = all_ones_constant_for_type(publication, lhs.ty())?;
     let undef = || lhs.ty().undef().as_constant();
     let zero = || zero_constant;
     let all_ones = || all_ones_constant;
@@ -2370,12 +2502,13 @@ fn is_i1_or_i1_vector_type<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) ->
 }
 
 fn constant_not<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     value: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    let Some(all_ones) = all_ones_constant_for_type(value.ty()) else {
+    let Some(all_ones) = all_ones_constant_for_type(publication, value.ty()) else {
         return Ok(None);
     };
-    build_binary_constant_or_expr(BinaryOpcode::Xor, value, all_ones)
+    build_binary_constant_or_expr(publication, BinaryOpcode::Xor, value, all_ones)
 }
 
 fn constant_has_low_bit_set<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -2389,11 +2522,12 @@ fn constant_has_low_bit_set<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         Some(constant)
     };
     splat
-        .and_then(|splat| ConstantIntValue::<IntDyn, B, C>::try_from(splat).ok())
+        .and_then(|splat| ConstantIntValue::<IntDyn, B, C>::try_from_admitted(splat).ok())
         .is_some_and(|value| value.ap_int().bit(0))
 }
 
 fn fold_i1_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -2403,7 +2537,7 @@ fn fold_i1_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
     match opcode {
         BinaryOpcode::Add | BinaryOpcode::Sub => {
-            build_binary_constant_or_expr(BinaryOpcode::Xor, lhs, rhs)
+            build_binary_constant_or_expr(publication, BinaryOpcode::Xor, lhs, rhs)
         }
         BinaryOpcode::Shl
         | BinaryOpcode::Lshr
@@ -2431,11 +2565,11 @@ fn fold_global_pointer_and_mask<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if !matches!(opcode, BinaryOpcode::And) {
         return None;
     }
-    let (pointer, mask) = if let Ok(mask) = ConstantIntValue::<IntDyn, B, C>::try_from(rhs)
+    let (pointer, mask) = if let Ok(mask) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(rhs)
         && ptr_to_int_global_operand(lhs).is_some()
     {
         (lhs, mask)
-    } else if let Ok(mask) = ConstantIntValue::<IntDyn, B, C>::try_from(lhs)
+    } else if let Ok(mask) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs)
         && ptr_to_int_global_operand(rhs).is_some()
     {
         (rhs, mask)
@@ -2537,10 +2671,10 @@ fn fold_int_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    let Ok(lhs) = ConstantIntValue::<IntDyn, B, C>::try_from(lhs) else {
+    let Ok(lhs) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs) else {
         return Ok(None);
     };
-    let Ok(rhs) = ConstantIntValue::<IntDyn, B, C>::try_from(rhs) else {
+    let Ok(rhs) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(rhs) else {
         return Ok(None);
     };
     if lhs.bit_width() != rhs.bit_width() {
@@ -2596,10 +2730,10 @@ fn fold_float_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    let Ok(lhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from(lhs) else {
+    let Ok(lhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(lhs) else {
         return Ok(None);
     };
-    let Ok(rhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from(rhs) else {
+    let Ok(rhs) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(rhs) else {
         return Ok(None);
     };
     let lhs_ap = lhs.ap_float();
@@ -2632,6 +2766,7 @@ fn fold_float_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 fn fold_same_lane_vector_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -2648,10 +2783,12 @@ fn fold_same_lane_vector_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let src_element_ty = Type::new(src_element_ty, operand.module);
     let dest_element_ty = Type::new(dest_element_ty, operand.module);
     if let Some(splat) = operand.splat_value(false) {
-        let Some(folded) = fold_maybe_undesirable_cast(opcode, splat, dest_element_ty)? else {
+        let Some(folded) =
+            fold_maybe_undesirable_cast(publication, opcode, splat, dest_element_ty)?
+        else {
             return Ok(None);
         };
-        return vector_splat_constant(dest_ty, folded);
+        return vector_splat_constant(publication, dest_ty, folded);
     }
     if src_scalable {
         return Ok(None);
@@ -2659,20 +2796,25 @@ fn fold_same_lane_vector_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Some(walk) = lane_walk(&[operand], lanes, true) else {
         return Ok(None);
     };
-    let Some(elements) = fixed_vector_elements_for_rebuild(operand, walk, src_element_ty)? else {
+    let Some(elements) =
+        fixed_vector_elements_for_rebuild(publication, operand, walk, src_element_ty)?
+    else {
         return Ok(None);
     };
     let mut folded = Vec::with_capacity(elements.len());
     for element in elements {
-        let Some(result) = fold_maybe_undesirable_cast(opcode, element, dest_element_ty)? else {
+        let Some(result) =
+            fold_maybe_undesirable_cast(publication, opcode, element, dest_element_ty)?
+        else {
             return Ok(None);
         };
         folded.push(result);
     }
-    walk.finish(dest_ty, folded)
+    walk.finish(publication, dest_ty, folded)
 }
 
 fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
@@ -2680,14 +2822,14 @@ fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return Ok(Some(operand));
     }
     if operand.is_all_ones_value()
-        && let Some(all_ones) = all_ones_constant_for_type(dest_ty)
+        && let Some(all_ones) = all_ones_constant_for_type(publication, dest_ty)
     {
         return Ok(Some(all_ones));
     }
     if dest_ty.data().as_vector().is_some()
         && operand.ty().data().as_vector().is_none()
-        && (ConstantIntValue::<IntDyn, B, C>::try_from(operand).is_ok()
-            || ConstantFloatValue::<FloatDyn, B, C>::try_from(operand).is_ok())
+        && (ConstantIntValue::<IntDyn, B, C>::try_from_admitted(operand).is_ok()
+            || ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(operand).is_ok())
     {
         // `ConstantVector::get(V)`'s type, `FixedVectorType::get(V->getType(), 1)`.
         let vector_ty = vector_type_with_scalability(
@@ -2698,10 +2840,11 @@ fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         );
         // The cast was checked valid on entry, and `<1 x T>` has `T`'s size,
         // so this `ConstantExpr::getBitCast` is valid too.
-        let vector = vector_ty.fold_vector::<Constant<'ctx, B, C>, _>([operand])?;
+        let vector = vector_ty.fold_vector::<Constant<'ctx, B, C>, _>(publication, [operand])?;
         return operand
             .module
-            .constant_expr(
+            .expressions(publication)
+            .create(
                 dest_ty,
                 ConstantExprOpcode::BitCast,
                 [vector.as_erased()],
@@ -2711,13 +2854,13 @@ fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             )
             .map(Some);
     }
-    if let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from(operand)
+    if let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(operand)
         && let Ok(dst_ty) = IntType::<IntDyn, B, C>::try_from(dest_ty)
         && src.bit_width() == dst_ty.bit_width()
     {
         return Ok(Some(dst_ty.const_ap_int(&src.ap_int())?.as_constant()));
     }
-    if let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from(operand)
+    if let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(operand)
         && let Ok(dst_ty) = FloatType::<FloatDyn, B, C>::try_from(dest_ty)
         && dst_ty.semantics() != ApFloatSemantics::PpcDoubleDouble
         && src.bit_width() == dst_ty.semantics().bit_width()
@@ -2725,7 +2868,7 @@ fn fold_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         let fp = crate::ApFloat::from_bits(dst_ty.semantics(), &src.ap_int())?;
         return Ok(Some(dst_ty.const_ap_float(&fp)?.as_constant()));
     }
-    if let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from(operand)
+    if let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(operand)
         && let Ok(dst_ty) = IntType::<IntDyn, B, C>::try_from(dest_ty)
         && src.ty().semantics() != ApFloatSemantics::PpcDoubleDouble
         && src.ty().semantics().bit_width() == dst_ty.bit_width()
@@ -2792,6 +2935,7 @@ fn fold_float_predicate(predicate: FloatPredicate, cmp: ApFloatCmpResult) -> boo
 }
 
 fn fold_undef_float_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -2830,7 +2974,7 @@ fn fold_undef_float_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         match vector_ty {
             // `ty` is `lhs.ty()`, a scalable vector whose element type is
             // `float_ty`, and `scalar` is of `float_ty`, so the splat exists.
-            Some(ty) => match vector_splat_constant(ty, scalar)? {
+            Some(ty) => match vector_splat_constant(publication, ty, scalar)? {
                 Some(splat) => Ok(splat),
                 None => unreachable!(
                     "a scalable vector of `float_ty` splats a `float_ty` NaN (invariant)"
@@ -2888,6 +3032,7 @@ fn compare_result_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 fn fold_undef_compare<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     predicate: CmpPredicate,
     result_ty: Type<'ctx, B, C>,
     lhs: Constant<'ctx, B, C>,
@@ -2899,16 +3044,21 @@ fn fold_undef_compare<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return Ok(Some(result_ty.undef().as_constant()));
     }
     match predicate {
-        CmpPredicate::Int(predicate) => {
-            bool_constant_for_type(result_ty, int_predicate_true_when_equal(predicate))
-        }
-        CmpPredicate::Float(predicate) => {
-            bool_constant_for_type(result_ty, float_predicate_is_unordered(predicate))
-        }
+        CmpPredicate::Int(predicate) => bool_constant_for_type(
+            publication,
+            result_ty,
+            int_predicate_true_when_equal(predicate),
+        ),
+        CmpPredicate::Float(predicate) => bool_constant_for_type(
+            publication,
+            result_ty,
+            float_predicate_is_unordered(predicate),
+        ),
     }
 }
 
 fn bool_constant_for_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     ty: Type<'ctx, B, C>,
     value: bool,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
@@ -2926,7 +3076,7 @@ fn bool_constant_for_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let scalar = bool_ty.const_int(value).as_constant();
     let vector_ty = VectorType::<ElemDyn, LenDyn, _, C>::try_from(ty)?;
     vector_ty
-        .fold_splat(scalar)
+        .fold_splat(publication, scalar)
         .map(|constant| Some(constant.as_constant()))
 }
 
@@ -2974,7 +3124,7 @@ fn float_predicate_is_unordered(predicate: FloatPredicate) -> bool {
 fn bool_constant_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     constant: Constant<'ctx, B, C>,
 ) -> Option<bool> {
-    let Ok(constant) = ConstantIntValue::<IntDyn, B, C>::try_from(constant) else {
+    let Ok(constant) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(constant) else {
         return None;
     };
     (constant.bit_width() == 1).then(|| !constant.ap_int().is_zero())
@@ -3017,6 +3167,7 @@ pub(crate) fn may_walk_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// fold. `ConstantInt::get` takes the `unsigned` lane number into `i32`, so
 /// every lane of a fixed vector has an index.
 fn extract_lane<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     vector: Constant<'ctx, B, C>,
     lane: u32,
     element_ty: Type<'ctx, B, C>,
@@ -3039,11 +3190,11 @@ fn extract_lane<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         .const_int_raw(u64::from(lane), crate::Signedness::Unsigned)?
         .as_constant();
     if let Some(folded) =
-        constant_fold_extract_element_instruction_trusting_same_module(vector, index)?
+        constant_fold_extract_element_instruction_trusting_same_module(publication, vector, index)?
     {
         return Ok(folded);
     }
-    vector.module.constant_expr(
+    vector.module.expressions(publication).create(
         element_ty,
         ConstantExprOpcode::ExtractElement,
         [vector.as_erased(), index.as_erased()],
@@ -3080,14 +3231,15 @@ impl LaneWalk {
     /// canonicalises as `ConstantVector::getSplat` does.
     fn finish<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         self,
+        publication: ConstantPublication<'_>,
         ty: Type<'ctx, B, C>,
         elements: Vec<Constant<'ctx, B, C>>,
     ) -> IrResult<Option<Constant<'ctx, B, C>>> {
         if !self.uniform {
-            return constant_aggregate_from_elements(ty, elements);
+            return constant_aggregate_from_elements(publication, ty, elements);
         }
         match elements.as_slice() {
-            [element] => vector_splat_constant(ty, *element),
+            [element] => vector_splat_constant(publication, ty, *element),
             _ => Ok(None),
         }
     }
@@ -3130,6 +3282,7 @@ fn lane_walk<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// `ConstantExpr::getExtractElement` answers it, for a fold that rebuilds the
 /// vector lane by lane.
 fn fixed_vector_elements_for_rebuild<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     vector: Constant<'ctx, B, C>,
     walk: LaneWalk,
     element_ty: Type<'ctx, B, C>,
@@ -3159,7 +3312,7 @@ fn fixed_vector_elements_for_rebuild<'ctx, B: ModuleBrand + 'ctx, C: Capability>
 
     let mut elements = Vec::with_capacity(lane_count);
     for lane in 0..lanes.get() {
-        elements.push(extract_lane(vector, lane, element_ty)?);
+        elements.push(extract_lane(publication, vector, lane, element_ty)?);
     }
     Ok(Some(elements))
 }
@@ -3201,6 +3354,7 @@ fn aggregate_elements_for_rebuild<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Mirrors `Constant::getAllOnesValue`, whose callers ask only of an integer or
 /// a float, or a vector of either.
 pub(crate) fn all_ones_constant_for_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     ty: Type<'ctx, B, C>,
 ) -> Option<Constant<'ctx, B, C>> {
     // `ConstantInt::get(Ty->getContext(), APInt::getAllOnes(…))`.
@@ -3217,8 +3371,9 @@ pub(crate) fn all_ones_constant_for_type<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     // getAllOnesValue(VTy->getElementType()))`.
     if let Some((element_ty, _, _)) = ty.data().as_vector() {
         let module = ty.module;
-        let element = all_ones_constant_for_type(Type::new(element_ty, module))?;
+        let element = all_ones_constant_for_type(publication, Type::new(element_ty, module))?;
         let id = crate::constants::intern_canonical_aggregate(
+            publication,
             module.module(),
             ty.slot_trusting_same_module(),
             crate::constant::splat_canonical(
@@ -3275,22 +3430,23 @@ fn is_not_poison_for_select<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
 }
 pub(crate) fn constant_aggregate_from_elements<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     ty: Type<'ctx, B, C>,
     elements: Vec<Constant<'ctx, B, C>>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     if let Ok(vector_ty) = VectorType::<ElemDyn, LenDyn, _, C>::try_from(ty) {
         return vector_ty
-            .fold_vector::<Constant<'ctx, B, C>, _>(elements)
+            .fold_vector::<Constant<'ctx, B, C>, _>(publication, elements)
             .map(|aggregate| Some(aggregate.as_constant()));
     }
     if let Ok(array_ty) = ArrayType::<ElemDyn, ArrLenDyn, _, C>::try_from(ty) {
         return array_ty
-            .fold_array::<Constant<'ctx, B, C>, _>(elements)
+            .fold_array::<Constant<'ctx, B, C>, _>(publication, elements)
             .map(|aggregate| Some(aggregate.as_constant()));
     }
     if let Ok(struct_ty) = StructType::try_from(ty) {
         return struct_ty
-            .fold_struct::<Constant<'ctx, B, C>, _>(elements)
+            .fold_struct::<Constant<'ctx, B, C>, _>(publication, elements)
             .map(|aggregate| Some(aggregate.as_constant()));
     }
     Ok(None)
@@ -3445,7 +3601,7 @@ fn binop_rhs_absorber<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: BinaryOpcode,
     rhs: Constant<'ctx, B, C>,
 ) -> Option<Constant<'ctx, B, C>> {
-    if ConstantIntValue::<IntDyn, B, C>::try_from(rhs).is_err() {
+    if ConstantIntValue::<IntDyn, B, C>::try_from_admitted(rhs).is_err() {
         return None;
     }
     match opcode {
@@ -3459,7 +3615,7 @@ fn binop_lhs_absorber<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
 ) -> Option<Constant<'ctx, B, C>> {
-    if ConstantIntValue::<IntDyn, B, C>::try_from(lhs).is_err() {
+    if ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs).is_err() {
         return None;
     }
     match opcode {
@@ -3489,10 +3645,10 @@ fn constant_is_one_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if constant.ty().is_vector() {
         return is_binop_identity(constant, constant_is_one_value);
     }
-    if let Ok(value) = ConstantIntValue::<IntDyn, B, C>::try_from(constant) {
+    if let Ok(value) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(constant) {
         return value.ap_int().is_one();
     }
-    if let Ok(value) = ConstantFloatValue::<FloatDyn, B, C>::try_from(constant) {
+    if let Ok(value) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(constant) {
         let one = crate::ApFloat::one(value.ap_float().semantics(), ApFloatSign::Positive);
         return value.ap_float().bitwise_is_equal(&one);
     }
@@ -3538,7 +3694,7 @@ fn constant_is_float_negative_zero<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if constant.ty().is_vector() {
         return is_binop_identity(constant, constant_is_float_negative_zero);
     }
-    ConstantFloatValue::<FloatDyn, B, C>::try_from(constant)
+    ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(constant)
         .is_ok_and(|value| value.ap_float().is_neg_zero())
 }
 
@@ -3548,7 +3704,7 @@ fn constant_matches_negative_zero_fp_pattern<'ctx, B: ModuleBrand + 'ctx, C: Cap
     // `match(C, m_NegZeroFP())`: `cstval_pred_ty<is_neg_zero_fp, ConstantFP,
     // /*AllowPoison=*/true>::match_impl`, arm by arm.
     let is_neg_zero = |constant: Constant<'ctx, B, C>| {
-        ConstantFloatValue::<FloatDyn, B, C>::try_from(constant)
+        ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(constant)
             .ok()
             .map(|value| value.ap_float().is_neg_zero())
     };
@@ -3599,7 +3755,8 @@ fn constant_matches_negative_zero_fp_pattern<'ctx, B: ModuleBrand + 'ctx, C: Cap
 fn is_zero_int_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     constant: Constant<'ctx, B, C>,
 ) -> bool {
-    ConstantIntValue::<IntDyn, B, C>::try_from(constant).is_ok_and(|value| value.ap_int().is_zero())
+    ConstantIntValue::<IntDyn, B, C>::try_from_admitted(constant)
+        .is_ok_and(|value| value.ap_int().is_zero())
 }
 
 fn poison_for<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -3636,4 +3793,31 @@ where
             .vector_type_with_scalability(slot, lanes, scalable),
         module,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IrResult, ShuffleMaskElem, shufflevector_mask_from_constant};
+
+    /// llvmkit-specific interruption check around ShuffleVectorInst::getShuffleMask
+    /// in llvm/lib/IR/Instructions.cpp. The public decoder must admit the owner
+    /// even when the retained mask has no pending lanes.
+    #[test]
+    fn public_mask_decode_rejects_an_interrupted_owner() -> IrResult<()> {
+        let mut module = crate::Module::dynamic("mask-admission");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let mask = ir
+            .vector_type_n::<i32, 2>()
+            .const_vector(key.constants(), [ty.const_zero(), ty.const_int(1_i32)])?
+            .as_constant();
+        assert_eq!(
+            shufflevector_mask_from_constant(mask),
+            Some(vec![ShuffleMaskElem::Lane(0), ShuffleMaskElem::Lane(1)])
+        );
+        let _partial = ir.core_ref().begin_semantic_edit()?;
+        assert!(shufflevector_mask_from_constant(mask).is_none());
+        Ok(())
+    }
 }

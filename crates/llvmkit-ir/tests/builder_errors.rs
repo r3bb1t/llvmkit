@@ -493,3 +493,62 @@ fn phi_target_refusals() -> Result<(), IrError> {
     assert_eq!(err, IrError::from(BuilderError::PhiTargetNotAPhi));
     Ok(())
 }
+
+/// llvmkit-specific. IRBuilderBase::SetInsertPoint(Instruction *) in
+/// llvm/include/llvm/IR/IRBuilder.h uses the anchor's actual parent.
+/// The chosen return marker must describe that function before the builder
+/// can project a storable block ID or save a typed insert point.
+#[test]
+fn an_anchor_cannot_mint_a_block_id_with_a_different_return_marker() -> Result<(), IrError> {
+    let mut module = module_new!("anchor-return")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let signature = ir.function_type_no_parameters(ir.i32_type())?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let id = entry.id();
+    let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret(ir.i32_type().const_zero())?;
+    let anchor = ret.placed().expect("attached return");
+    let before = format!("{ir}");
+    assert!(matches!(
+        IrBuilder::new_for::<i64>(&mut key)
+            .position_before(anchor)
+            .map(|builder| builder.insert_block().id()),
+        Err(IrError::ReturnTypeMismatch { .. })
+    ));
+    assert!(matches!(
+        IrBuilder::new_for::<()>(&mut key)
+            .position_before(anchor)
+            .map(|builder| builder.save_insert_point()),
+        Err(IrError::ReturnTypeMismatch { .. })
+    ));
+    assert_eq!(format!("{ir}"), before);
+    let saved = IrBuilder::new_for::<i32>(&mut key)
+        .position_before(anchor)?
+        .save_insert_point();
+    let builder = IrBuilder::new_for::<i32>(&mut key).restore_insert_point(saved)?;
+    assert_eq!(builder.insert_block().id().as_dyn(), id);
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific. A block made without a parent function by
+/// BasicBlock::Create (llvm/include/llvm/IR/BasicBlock.h) has no return
+/// signature to project, even through an attached anchor.
+#[test]
+fn an_orphan_anchor_keeps_the_dynamic_return_marker() -> Result<(), IrError> {
+    let mut module = module_new!("orphan-anchor")?;
+    let mut key = module.layout_token();
+    let orphan = llvmkit_ir::BasicBlock::<Dyn, _, _>::create_orphan(&mut key, "orphan")?;
+    let id = orphan.id();
+    let (_, end) = IrBuilder::at_end(&mut key, orphan)?.unreachable()?;
+    let anchor = end.placed().expect("attached terminator");
+    assert!(matches!(
+        IrBuilder::new_for::<()>(&mut key).position_before(anchor),
+        Err(IrError::Block(BlockError::BlockNotInFunction))
+    ));
+    let positioned = IrBuilder::new_for::<Dyn>(&mut key).position_before(anchor)?;
+    assert_eq!(positioned.insert_block().id(), id);
+    Ok(())
+}

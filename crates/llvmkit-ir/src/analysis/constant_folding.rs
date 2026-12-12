@@ -8,6 +8,7 @@
 //! Materializing a result can add reverse uses to the module. These folds
 //! borrow its layout token, or run through a function patch during a pass.
 
+use crate::layout_token::ConstantPublication;
 use core::num::NonZeroU32;
 use std::collections::HashMap;
 
@@ -186,19 +187,20 @@ pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     mode: DenormalMode,
     side: DenormalModeSide,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(operand.module.id())?;
+    let publication = key.admit_fold(operand.module.id())?;
     if unresolved(operand) {
         return Ok(None);
     }
-    flush_fp_constant_resolved(operand, mode, side)
+    flush_fp_constant_resolved(publication, operand, mode, side)
 }
 
 fn flush_fp_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     operand: Constant<'ctx, B, C>,
     mode: DenormalMode,
     side: DenormalModeSide,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    if let Ok(fp) = ConstantFloatValue::<FloatDyn, B, C>::try_from(operand) {
+    if let Ok(fp) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(operand) {
         let apf = fp.ap_float();
         if !apf.is_denormal() {
             return Ok(Some(operand));
@@ -223,12 +225,14 @@ fn flush_fp_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // flushed here too.
     if let Ok(vector_ty) = VectorType::<ElemDyn, LenDyn, B, C>::try_from(operand.ty())
         && let Some(splat) = operand.splat_value(false)
-        && ConstantFloatValue::<FloatDyn, B, C>::try_from(splat).is_ok()
+        && ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(splat).is_ok()
     {
-        let Some(folded) = flush_fp_constant_resolved(splat, mode, side)? else {
+        let Some(folded) = flush_fp_constant_resolved(publication, splat, mode, side)? else {
             return Ok(None);
         };
-        return Ok(Some(vector_ty.fold_splat(folded)?.as_constant()));
+        return Ok(Some(
+            vector_ty.fold_splat(publication, folded)?.as_constant(),
+        ));
     }
 
     // `if (isa<ConstantExpr>(Operand)) return Operand;`
@@ -264,12 +268,14 @@ fn flush_fp_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             // `ConstantFP *CFP = dyn_cast<ConstantFP>(Element); if (!CFP)
             // return nullptr;` — a constant-expression lane among them, which
             // the whole-operand `isa<ConstantExpr>` return above never sees.
-            if ConstantFloatValue::<FloatDyn, B, C>::try_from(element).is_err() {
+            if ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(element).is_err() {
                 return Ok(None);
             }
             // `flushDenormalConstantFP(CFP, Inst, IsOutput)`: the scalar arm
             // at the head of this routine.
-            let Some(flushed_element) = flush_fp_constant_resolved(element, mode, side)? else {
+            let Some(flushed_element) =
+                flush_fp_constant_resolved(publication, element, mode, side)?
+            else {
                 return Ok(None);
             };
             flushed.push(flushed_element);
@@ -279,7 +285,7 @@ fn flush_fp_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         };
         return Ok(Some(
             vector_ty
-                .fold_vector::<Constant<'ctx, B, C>, _>(flushed)?
+                .fold_vector::<Constant<'ctx, B, C>, _>(publication, flushed)?
                 .as_constant(),
         ));
     }
@@ -365,13 +371,13 @@ pub fn constant_fold_load_from_const_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     offset: ApInt,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(pointer.module.id())?;
+    let publication = key.admit_fold(pointer.module.id())?;
     // Boundary: the caller's load type, admitted against `pointer`'s module.
     ty.slot_in(pointer.module.id())?;
     if unresolved(pointer) {
         return Ok(None);
     }
-    constant_fold_load_from_const_ptr_trusting_same_module(pointer, ty, offset, dl)
+    constant_fold_load_from_const_ptr_trusting_same_module(publication, pointer, ty, offset, dl)
 }
 
 /// [`constant_fold_load_from_const_ptr`] for a pointer and type of one module.
@@ -380,6 +386,7 @@ pub(crate) fn constant_fold_load_from_const_ptr_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     pointer: Constant<'ctx, B, C>,
     ty: Type<'ctx, B, C>,
     offset: ApInt,
@@ -418,8 +425,13 @@ pub(crate) fn constant_fold_load_from_const_ptr_trusting_same_module<
     );
 
     if stripped == object
-        && let Some(result) =
-            constant_fold_load_from_const_trusting_same_module(initializer, ty, offset, dl)?
+        && let Some(result) = constant_fold_load_from_const_trusting_same_module(
+            publication,
+            initializer,
+            ty,
+            offset,
+            dl,
+        )?
     {
         return Ok(Some(result));
     }
@@ -427,6 +439,7 @@ pub(crate) fn constant_fold_load_from_const_ptr_trusting_same_module<
     // If this load comes from anywhere in a uniform constant global, the value
     // is always the same, regardless of the loaded offset.
     Ok(constant_fold_load_from_uniform_value_trusting_same_module(
+        publication,
         initializer,
         ty,
         dl,
@@ -444,13 +457,13 @@ pub fn constant_fold_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     offset: ApInt,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(constant.module.id())?;
+    let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's load type, admitted against `constant`'s module.
     ty.slot_in(constant.module.id())?;
     if unresolved(constant) {
         return Ok(None);
     }
-    constant_fold_load_from_const_trusting_same_module(constant, ty, offset, dl)
+    constant_fold_load_from_const_trusting_same_module(publication, constant, ty, offset, dl)
 }
 
 /// [`constant_fold_load_from_const`] for a constant and type of one module.
@@ -459,6 +472,7 @@ pub(crate) fn constant_fold_load_from_const_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     ty: Type<'ctx, B, C>,
     offset: ApInt,
@@ -468,7 +482,7 @@ pub(crate) fn constant_fold_load_from_const_trusting_same_module<
     // `llvm/lib/Analysis/ConstantFolding.cpp`, step for step.
     if let Some(at_offset) = constant_at_offset(constant, &offset, dl)
         && let Some(folded) =
-            constant_fold_load_through_bitcast_trusting_same_module(at_offset, ty, dl)?
+            constant_fold_load_through_bitcast_trusting_same_module(publication, at_offset, ty, dl)?
     {
         return Ok(Some(folded));
     }
@@ -488,14 +502,14 @@ pub(crate) fn constant_fold_load_from_const_trusting_same_module<
 
     // Try an offset-independent fold of a uniform value.
     if let Some(folded) =
-        constant_fold_load_from_uniform_value_trusting_same_module(constant, ty, dl)
+        constant_fold_load_from_uniform_value_trusting_same_module(publication, constant, ty, dl)
     {
         return Ok(Some(folded));
     }
 
     // Try hard to fold loads from bitcasted strange and non-type-safe things.
     match offset.try_sext_i64() {
-        Some(offset) => fold_reinterpret_load_from_const(constant, ty, offset, dl),
+        Some(offset) => fold_reinterpret_load_from_const(publication, constant, ty, offset, dl),
         None => Ok(None),
     }
 }
@@ -519,6 +533,7 @@ fn offset_sge(offset: &ApInt, size: u64) -> bool {
 /// struct of fixed size with a scalable field reaches. It declines
 /// (`docs/divergences.md` D24).
 fn read_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     byte_offset: u64,
     out: &mut [u8],
@@ -575,17 +590,17 @@ fn read_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                 | ApFloatSemantics::PpcDoubleDouble => return Ok(false),
             };
             let int_ty = int_type(constant.module, bits)?.as_type();
-            match fold_bitcast_with_layout(constant, int_ty, dl)? {
-                Some(bits) => read_data_from_global(bits, byte_offset, out, dl),
+            match fold_bitcast_with_layout(publication, constant, int_ty, dl)? {
+                Some(bits) => read_data_from_global(publication, bits, byte_offset, out, dl),
                 None => Ok(false),
             }
         }
         ConstantKind::Aggregate(ConstantAggregateKind::Struct) => {
-            read_struct_data_from_global(constant, byte_offset, out, dl)
+            read_struct_data_from_global(publication, constant, byte_offset, out, dl)
         }
         ConstantKind::Aggregate(ConstantAggregateKind::Array | ConstantAggregateKind::Vector)
         | ConstantKind::Data(ConstantDataKind::Sequential(_)) => {
-            read_sequence_data_from_global(constant, byte_offset, out, dl)
+            read_sequence_data_from_global(publication, constant, byte_offset, out, dl)
         }
         ConstantKind::Expr(ConstantExprOpcode::IntToPtr) => {
             let Some(expr) = constant_expr_data(constant) else {
@@ -600,7 +615,7 @@ fn read_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             if operand.ty() != int_ptr_type(constant.ty(), dl)? {
                 return Ok(false);
             }
-            read_data_from_global(operand, byte_offset, out, dl)
+            read_data_from_global(publication, operand, byte_offset, out, dl)
         }
         // Otherwise, unknown initializer type.
         ConstantKind::Data(
@@ -620,6 +635,7 @@ fn read_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
 /// The `ConstantStruct` arm of [`read_data_from_global`].
 fn read_struct_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     byte_offset: u64,
     out: &mut [u8],
@@ -662,7 +678,9 @@ fn read_struct_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         else {
             return Ok(false);
         };
-        if byte_offset < element_size && !read_data_from_global(element, byte_offset, out, dl)? {
+        if byte_offset < element_size
+            && !read_data_from_global(publication, element, byte_offset, out, dl)?
+        {
             return Ok(false);
         }
 
@@ -699,6 +717,7 @@ fn read_struct_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// The `ConstantArray`, `ConstantVector` and `ConstantDataSequential` arm of
 /// [`read_data_from_global`].
 fn read_sequence_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     byte_offset: u64,
     out: &mut [u8],
@@ -747,7 +766,7 @@ fn read_sequence_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         else {
             return Ok(false);
         };
-        if !read_data_from_global(element, offset, out, dl)? {
+        if !read_data_from_global(publication, element, offset, out, dl)? {
             return Ok(false);
         }
 
@@ -768,6 +787,7 @@ fn read_sequence_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
 /// Mirrors `FoldReinterpretLoadFromConst` (`ConstantFolding.cpp`), step for step.
 fn fold_reinterpret_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     load_ty: Type<'ctx, B, C>,
     offset: i64,
@@ -780,7 +800,7 @@ fn fold_reinterpret_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
     // If this isn't an integer load we can't fold it directly.
     let Ok(int_ty) = IntType::<IntDyn, B, C>::try_from(load_ty) else {
-        return fold_reinterpret_load_as_integer(constant, load_ty, offset, dl);
+        return fold_reinterpret_load_as_integer(publication, constant, load_ty, offset, dl);
     };
 
     let bytes_loaded = int_ty.bit_width().div_ceil(8);
@@ -818,6 +838,7 @@ fn fold_reinterpret_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
     // If we're loading off the beginning of the global, some bytes may be valid.
     let read = read_data_from_global(
+        publication,
         constant,
         offset.max(0).cast_unsigned(),
         &mut raw_bytes[skipped..bytes_loaded],
@@ -849,6 +870,7 @@ fn fold_reinterpret_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// be folded as an integer load and then bitcast, which is useful for union
 /// cases. Address spaces don't matter here, since no new load results.
 fn fold_reinterpret_load_as_integer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     load_ty: Type<'ctx, B, C>,
     offset: i64,
@@ -878,7 +900,8 @@ fn fold_reinterpret_load_as_integer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         return Ok(None);
     };
     let map_ty = int_type(constant.module, bits)?.as_type();
-    let Some(res) = fold_reinterpret_load_from_const(constant, map_ty, offset, dl)? else {
+    let Some(res) = fold_reinterpret_load_from_const(publication, constant, map_ty, offset, dl)?
+    else {
         return Ok(None);
     };
     if res.is_null_value() && !matches!(load_ty.data(), TypeData::X86Amx) {
@@ -890,7 +913,7 @@ fn fold_reinterpret_load_as_integer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     } else {
         load_ty
     };
-    let Some(res) = fold_bitcast_with_layout(res, cast_ty, dl)? else {
+    let Some(res) = fold_bitcast_with_layout(publication, res, cast_ty, dl)? else {
         return Ok(None);
     };
     if !is_pointer {
@@ -908,7 +931,8 @@ fn fold_reinterpret_load_as_integer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
     constant
         .module
-        .constant_expr(
+        .expressions(publication)
+        .create(
             load_ty,
             ConstantExprOpcode::IntToPtr,
             [res.as_erased()],
@@ -967,14 +991,17 @@ pub fn constant_fold_load_from_uniform_value<'ctx, B: ModuleBrand + 'ctx, C: Cap
     ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(constant.module.id())?;
+    let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's load type, admitted against `constant`'s module.
     ty.slot_in(constant.module.id())?;
     if unresolved(constant) {
         return Ok(None);
     }
     Ok(constant_fold_load_from_uniform_value_trusting_same_module(
-        constant, ty, dl,
+        publication,
+        constant,
+        ty,
+        dl,
     ))
 }
 
@@ -985,6 +1012,7 @@ pub(crate) fn constant_fold_load_from_uniform_value_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     ty: Type<'ctx, B, C>,
     dl: &DataLayout,
@@ -1008,7 +1036,7 @@ pub(crate) fn constant_fold_load_from_uniform_value_trusting_same_module<
     }
     if constant.is_all_ones_value() && (ty.is_int_or_int_vector() || ty.is_float_or_float_vector())
     {
-        return all_ones_constant_for_type(ty);
+        return all_ones_constant_for_type(publication, ty);
     }
     None
 }
@@ -1025,14 +1053,14 @@ pub fn constant_fold_cast_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(operand.module.id())?;
+    let publication = key.admit_fold(operand.module.id())?;
     // Boundary: the caller's destination type, admitted against `operand`'s
     // module.
     dest_ty.slot_in(operand.module.id())?;
     if unresolved(operand) {
         return Ok(None);
     }
-    constant_fold_cast_operand_trusting_same_module(opcode, operand, dest_ty, dl)
+    constant_fold_cast_operand_trusting_same_module(publication, opcode, operand, dest_ty, dl)
 }
 
 /// [`constant_fold_cast_operand`] for an operand and type of one module.
@@ -1041,6 +1069,7 @@ pub(crate) fn constant_fold_cast_operand_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
@@ -1057,14 +1086,28 @@ pub(crate) fn constant_fold_cast_operand_trusting_same_module<
             Some(dl),
         )
     {
-        return constant_fold_cast_operand_trusting_same_module(new_opcode, source, dest_ty, dl);
+        return constant_fold_cast_operand_trusting_same_module(
+            publication,
+            new_opcode,
+            source,
+            dest_ty,
+            dl,
+        );
     }
 
     match opcode {
         CastOpcode::PtrToAddr | CastOpcode::PtrToInt => {
-            if let Some(folded_value) = fold_pointer_to_integer_operand(opcode, operand, dl)? {
+            if let Some(folded_value) =
+                fold_pointer_to_integer_operand(publication, opcode, operand, dl)?
+            {
                 // Do a zext or trunc to get to the ptrtoint/ptrtoaddr dest size.
-                return fold_integer_cast_constant(folded_value, dest_ty, Signedness::Unsigned, dl);
+                return fold_integer_cast_constant(
+                    publication,
+                    folded_value,
+                    dest_ty,
+                    Signedness::Unsigned,
+                    dl,
+                );
             }
         }
         CastOpcode::IntToPtr => {
@@ -1077,7 +1120,7 @@ pub(crate) fn constant_fold_cast_operand_trusting_same_module<
                 && operand.ty().scalar_size_in_bits() >= dl.pointer_size_in_bits(source_space)
                 && Some(source_space) == pointer_address_space(dest_ty.scalar_type())
             {
-                return fold_bitcast_with_layout(source, dest_ty, dl);
+                return fold_bitcast_with_layout(publication, source, dest_ty, dl);
             }
         }
         CastOpcode::Trunc
@@ -1090,13 +1133,14 @@ pub(crate) fn constant_fold_cast_operand_trusting_same_module<
         | CastOpcode::FpToUi
         | CastOpcode::FpToSi
         | CastOpcode::AddrSpaceCast => {}
-        CastOpcode::BitCast => return fold_bitcast_with_layout(operand, dest_ty, dl),
+        CastOpcode::BitCast => return fold_bitcast_with_layout(publication, operand, dest_ty, dl),
     }
 
     if let Some(expr_opcode) = ConstantExprOpcode::from_cast_opcode(opcode) {
         return operand
             .module
-            .constant_expr(
+            .expressions(publication)
+            .create(
                 dest_ty,
                 expr_opcode,
                 [operand.as_erased()],
@@ -1106,12 +1150,13 @@ pub(crate) fn constant_fold_cast_operand_trusting_same_module<
             )
             .map(Some);
     }
-    constant_fold_cast_instruction_trusting_same_module(opcode, operand, dest_ty)
+    constant_fold_cast_instruction_trusting_same_module(publication, opcode, operand, dest_ty)
 }
 
 /// The `PtrToAddr` / `PtrToInt` case of `ConstantFoldCastOperand`, to its
 /// `FoldedValue`, which is `None` where upstream's is null.
 fn fold_pointer_to_integer_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dl: &DataLayout,
@@ -1128,7 +1173,7 @@ fn fold_pointer_to_integer_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         } else {
             int_ptr_type(operand.ty(), dl)?
         };
-        return fold_integer_cast_constant(source, mid_ty, Signedness::Unsigned, dl);
+        return fold_integer_cast_constant(publication, source, mid_ty, Signedness::Unsigned, dl);
     }
 
     let Some(gep) = GepOperator::of(operand.as_erased()) else {
@@ -1193,7 +1238,7 @@ fn fold_pointer_to_integer_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Some(cast_opcode) = ConstantExprOpcode::from_cast_opcode(opcode) else {
         return Ok(None);
     };
-    let cast = module.constant_expr(
+    let cast = module.expressions(publication).create(
         int_index_ty,
         cast_opcode,
         [ptr.as_erased()],
@@ -1202,7 +1247,8 @@ fn fold_pointer_to_integer_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         ConstantExprFlags::none(),
     )?;
     module
-        .constant_expr(
+        .expressions(publication)
+        .create(
             int_index_ty,
             ConstantExprOpcode::Sub,
             [cast.as_erased(), subtrahend.as_erased()],
@@ -1224,14 +1270,14 @@ pub fn constant_fold_integer_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     signedness: Signedness,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(constant.module.id())?;
+    let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's destination type, admitted against `constant`'s
     // module.
     dest_ty.slot_in(constant.module.id())?;
     if unresolved(constant) {
         return Ok(None);
     }
-    constant_fold_integer_cast_trusting_same_module(constant, dest_ty, signedness, dl)
+    constant_fold_integer_cast_trusting_same_module(publication, constant, dest_ty, signedness, dl)
 }
 
 /// [`constant_fold_integer_cast`] for a constant and type of one module.
@@ -1240,12 +1286,13 @@ pub(crate) fn constant_fold_integer_cast_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     signedness: Signedness,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    fold_integer_cast_constant(constant, dest_ty, signedness, dl)
+    fold_integer_cast_constant(publication, constant, dest_ty, signedness, dl)
 }
 
 /// Fold an instruction using DataLayout-aware analysis rules.
@@ -1260,11 +1307,17 @@ where
     C: Capability,
 {
     instruction.slot_in(key.module().id())?;
-    constant_fold_instruction_in(instruction, dl, tli)
+    constant_fold_instruction_in(
+        ConstantPublication::from_folder(key.fold_writer()),
+        instruction,
+        dl,
+        tli,
+    )
 }
 
 /// The instruction is live and its owner has lent a writer to this operation.
 pub(crate) fn constant_fold_instruction_in<'ctx, B, C>(
+    publication: ConstantPublication<'_>,
     instruction: &InstructionView<'ctx, B, C>,
     dl: &DataLayout,
     tli: Option<&TargetLibraryInfo>,
@@ -1306,7 +1359,12 @@ where
             let Some(constant) = constant_from_id(value.module, arg) else {
                 return Ok(None);
             };
-            args.push(constant_fold_constant_resolved(constant, dl, Some(tli))?);
+            args.push(constant_fold_constant_resolved(
+                publication,
+                constant,
+                dl,
+                Some(tli),
+            )?);
         }
         return constant_fold_call_trusting_same_module(
             lib_func,
@@ -1322,10 +1380,16 @@ where
         let Some(constant) = constant_from_id(value.module, id) else {
             return Ok(None);
         };
-        operands.push(constant_fold_constant_resolved(constant, dl, tli)?);
+        operands.push(constant_fold_constant_resolved(
+            publication,
+            constant,
+            dl,
+            tli,
+        )?);
     }
 
     constant_fold_inst_operands_trusting_same_module(
+        publication,
         instruction,
         &operands,
         dl,
@@ -1337,27 +1401,39 @@ where
 /// Fold a constant using DataLayout-aware analysis rules.
 ///
 /// Ports `llvm::ConstantFoldConstant`, which hands `ConstantFoldConstantImpl`
-/// a fresh `FoldedOps` map.
+/// a fresh `FoldedOps` map. A pending forward reference or a constant
+/// containing one is returned unchanged. An identity retired by replacement
+/// yields [`IrError::ErasedValueId`].
 pub fn constant_fold_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     dl: &DataLayout,
     tli: Option<&TargetLibraryInfo>,
 ) -> IrResult<Constant<'ctx, B, C>> {
-    key.admit_fold(constant.module.id())?;
+    let publication = key.admit_fold(constant.module.id())?;
     if unresolved(constant) {
+        // Only this fold returns the input itself on an unresolved operand.
+        // The unresolved set also retains the identities retired by RAUW.
+        if constant
+            .module
+            .context()
+            .retired_constant(constant.slot_trusting_same_module())
+        {
+            return Err(IrError::ErasedValueId);
+        }
         return Ok(constant);
     }
-    constant_fold_constant_resolved(constant, dl, tli)
+    constant_fold_constant_resolved(publication, constant, dl, tli)
 }
 
 fn constant_fold_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dl: &DataLayout,
     tli: Option<&TargetLibraryInfo>,
 ) -> IrResult<Constant<'ctx, B, C>> {
     let mut folded_ops = HashMap::new();
-    constant_fold_constant_impl(constant, dl, tli, &mut folded_ops)
+    constant_fold_constant_impl(publication, constant, dl, tli, &mut folded_ops)
 }
 
 /// `isa<ConstantVector>(C) || isa<ConstantExpr>(C)`: the constants
@@ -1389,6 +1465,7 @@ fn is_constant_vector_or_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// `SymbolicallyEvaluateGEP`'s canonical `i8` form and
 /// `SymbolicallyEvaluateBinop`'s refusal of two distinct globals, not run).
 fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dl: &DataLayout,
     tli: Option<&TargetLibraryInfo>,
@@ -1421,7 +1498,7 @@ fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             if let Some(&folded) = folded_ops.get(&id) {
                 folded
             } else {
-                let folded = constant_fold_constant_impl(old, dl, tli, folded_ops)?;
+                let folded = constant_fold_constant_impl(publication, old, dl, tli, folded_ops)?;
                 folded_ops.insert(id, folded);
                 folded
             }
@@ -1436,10 +1513,15 @@ fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // /*AllowNonDeterministic=*/true)) return Res; return
     // const_cast<Constant *>(C); }`
     if let ValueKindData::Constant(ConstantData::Expr(expr)) = data {
-        return Ok(
-            constant_fold_constant_expr_operands(constant, expr, &ops, dl, tli)?
-                .unwrap_or(constant),
-        );
+        return Ok(constant_fold_constant_expr_operands(
+            publication,
+            constant,
+            expr,
+            &ops,
+            dl,
+            tli,
+        )?
+        .unwrap_or(constant));
     }
 
     // `assert(isa<ConstantVector>(C)); return ConstantVector::get(Ops);`
@@ -1448,6 +1530,7 @@ fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if let (ValueKindData::Constant(ConstantData::Splat { .. }), [folded]) = (data, ops.as_slice())
     {
         let id = crate::constants::intern_canonical_aggregate(
+            publication,
             module.module(),
             ty,
             crate::constant::splat_canonical(module, folded.slot_trusting_same_module()),
@@ -1460,7 +1543,7 @@ fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         .iter()
         .map(|op| op.slot_trusting_same_module())
         .collect::<Box<[_]>>();
-    let id = crate::constants::intern_element_list(module.module(), ty, ids);
+    let id = crate::constants::intern_element_list(publication, module.module(), ty, ids);
     Ok(Constant::from_parts(Value::from_parts(id, module, ty)))
 }
 
@@ -1479,7 +1562,7 @@ pub fn constant_fold_inst_operands<'ctx, B, C: Capability>(
 where
     B: ModuleBrand + 'ctx,
 {
-    key.fold_writer().admit(*instruction)?;
+    let publication = key.fold_writer().admit(*instruction)?;
     // Boundary: the caller's operands, admitted against `instruction`'s
     // module.
     let owner = instruction.as_erased().module.id();
@@ -1490,6 +1573,7 @@ where
         return Ok(None);
     }
     constant_fold_inst_operands_trusting_same_module(
+        publication,
         instruction,
         operands,
         dl,
@@ -1500,6 +1584,7 @@ where
 
 /// [`constant_fold_inst_operands`] for operands of the instruction's module.
 pub(crate) fn constant_fold_inst_operands_trusting_same_module<'ctx, B, C: Capability>(
+    publication: ConstantPublication<'_>,
     instruction: &InstructionView<'ctx, B, C>,
     operands: &[Constant<'ctx, B, C>],
     dl: &DataLayout,
@@ -1527,16 +1612,22 @@ where
                 | BinaryOpcode::Frem
         ) {
             constant_fold_fp_inst_operands_trusting_same_module(
+                publication,
                 opcode,
-                *lhs,
-                *rhs,
+                [*lhs, *rhs],
                 dl,
                 denormal_mode_for_instruction(data.parent.get(), value.module, value.ty()),
                 binary_op_fmf(&data.kind),
                 allow_non_deterministic,
             )
         } else {
-            constant_fold_binary_op_operands_trusting_same_module(opcode, *lhs, *rhs, dl)
+            constant_fold_binary_op_operands_trusting_same_module(
+                publication,
+                opcode,
+                *lhs,
+                *rhs,
+                dl,
+            )
         };
     }
 
@@ -1545,13 +1636,20 @@ where
             let [operand] = operands else {
                 return Ok(None);
             };
-            constant_fold_cast_operand_trusting_same_module(cast.kind, *operand, value.ty(), dl)
+            constant_fold_cast_operand_trusting_same_module(
+                publication,
+                cast.kind,
+                *operand,
+                value.ty(),
+                dl,
+            )
         }
         InstructionKindData::Icmp(cmp) => {
             let [lhs, rhs] = operands else {
                 return Ok(None);
             };
             constant_fold_compare_inst_operands_trusting_same_module(
+                publication,
                 CmpPredicate::Int(cmp.predicate),
                 *lhs,
                 *rhs,
@@ -1564,6 +1662,7 @@ where
                 return Ok(None);
             };
             constant_fold_compare_inst_operands_trusting_same_module(
+                publication,
                 CmpPredicate::Float(cmp.predicate),
                 *lhs,
                 *rhs,
@@ -1579,13 +1678,14 @@ where
             let [operand] = operands else {
                 return Ok(None);
             };
-            fold_resolved_unary(UnaryOpcode::Fneg, *operand)
+            fold_resolved_unary(publication, UnaryOpcode::Fneg, *operand)
         }
         InstructionKindData::Select(_) => {
             let [condition, true_value, false_value] = operands else {
                 return Ok(None);
             };
             constant_fold_select_instruction_trusting_same_module(
+                publication,
                 *condition,
                 *true_value,
                 *false_value,
@@ -1595,19 +1695,33 @@ where
             let [vector, index] = operands else {
                 return Ok(None);
             };
-            constant_fold_extract_element_instruction_trusting_same_module(*vector, *index)
+            constant_fold_extract_element_instruction_trusting_same_module(
+                publication,
+                *vector,
+                *index,
+            )
         }
         InstructionKindData::InsertElement(_) => {
             let [vector, value, index] = operands else {
                 return Ok(None);
             };
-            constant_fold_insert_element_instruction_trusting_same_module(*vector, *value, *index)
+            constant_fold_insert_element_instruction_trusting_same_module(
+                publication,
+                *vector,
+                *value,
+                *index,
+            )
         }
         InstructionKindData::ShuffleVector(shuffle) => {
             let [lhs, rhs] = operands else {
                 return Ok(None);
             };
-            constant_fold_shuffle_vector_instruction_trusting_same_module(*lhs, *rhs, &shuffle.mask)
+            constant_fold_shuffle_vector_instruction_trusting_same_module(
+                publication,
+                *lhs,
+                *rhs,
+                &shuffle.mask,
+            )
         }
         InstructionKindData::ExtractValue(extract) => {
             let [aggregate] = operands else {
@@ -1623,6 +1737,7 @@ where
                 return Ok(None);
             };
             constant_fold_insert_value_instruction_trusting_same_module(
+                publication,
                 *aggregate,
                 *value,
                 &insert.indices,
@@ -1638,12 +1753,18 @@ where
             if source_ty.is_scalable() {
                 return Ok(None);
             }
-            if let Some(folded) =
-                symbolically_evaluate_gep(source_ty, *pointer, indices, gep.flags, None, dl)?
-            {
+            if let Some(folded) = symbolically_evaluate_gep(
+                publication,
+                source_ty,
+                *pointer,
+                indices,
+                gep.flags,
+                None,
+                dl,
+            )? {
                 return Ok(Some(folded));
             }
-            constant_fold_get_element_ptr_trusting_same_module(*pointer, indices, None)
+            constant_fold_get_element_ptr_trusting_same_module(publication, *pointer, indices, None)
         }
         InstructionKindData::Load(load) => {
             if load.volatile {
@@ -1656,6 +1777,7 @@ where
                 return Ok(None);
             };
             constant_fold_load_from_const_ptr_trusting_same_module(
+                publication,
                 *pointer,
                 value.ty(),
                 ApInt::zero(index_bits),
@@ -1776,13 +1898,20 @@ pub fn constant_fold_compare_inst_operands<'ctx, B: ModuleBrand + 'ctx, C: Capab
     dl: &DataLayout,
     denormal_mode: Option<DenormalMode>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(lhs.module.id())?;
+    let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
     if unresolved(lhs) || unresolved(rhs) {
         return Ok(None);
     }
-    constant_fold_compare_inst_operands_trusting_same_module(predicate, lhs, rhs, dl, denormal_mode)
+    constant_fold_compare_inst_operands_trusting_same_module(
+        publication,
+        predicate,
+        lhs,
+        rhs,
+        dl,
+        denormal_mode,
+    )
 }
 
 /// [`constant_fold_compare_inst_operands`] for operands of one module.
@@ -1791,6 +1920,7 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     predicate: CmpPredicate,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -1798,11 +1928,14 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
     denormal_mode: Option<DenormalMode>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     if is_constant_expr_like(lhs) {
-        if let Some(result) = fold_ptr_int_cast_vs_null(predicate, lhs, rhs, dl, denormal_mode)? {
+        if let Some(result) =
+            fold_ptr_int_cast_vs_null(publication, predicate, lhs, rhs, dl, denormal_mode)?
+        {
             return Ok(result);
         }
         if is_constant_expr_like(rhs)
-            && let Some(result) = fold_matching_cast_pair(predicate, lhs, rhs, dl, denormal_mode)?
+            && let Some(result) =
+                fold_matching_cast_pair(publication, predicate, lhs, rhs, dl, denormal_mode)?
         {
             return Ok(result);
         }
@@ -1817,6 +1950,7 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
         // If RHS is a constant expression, but the left side isn't, swap the
         // operands and try again.
         return constant_fold_compare_inst_operands_trusting_same_module(
+            publication,
             swap_cmp_predicate(predicate),
             rhs,
             lhs,
@@ -1827,7 +1961,8 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
 
     let lhs = if lhs.ty().is_floating_point() {
         if let Some(mode) = denormal_mode {
-            let Some(flushed) = flush_fp_constant_resolved(lhs, mode, DenormalModeSide::Input)?
+            let Some(flushed) =
+                flush_fp_constant_resolved(publication, lhs, mode, DenormalModeSide::Input)?
             else {
                 return Ok(None);
             };
@@ -1840,7 +1975,8 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
     };
     let rhs = if rhs.ty().is_floating_point() {
         if let Some(mode) = denormal_mode {
-            let Some(flushed) = flush_fp_constant_resolved(rhs, mode, DenormalModeSide::Input)?
+            let Some(flushed) =
+                flush_fp_constant_resolved(publication, rhs, mode, DenormalModeSide::Input)?
             else {
                 return Ok(None);
             };
@@ -1851,7 +1987,7 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
     } else {
         rhs
     };
-    constant_fold_compare_instruction_trusting_same_module(predicate, lhs, rhs)
+    constant_fold_compare_instruction_trusting_same_module(publication, predicate, lhs, rhs)
 }
 
 /// `dyn_cast<ConstantExpr>(V) != nullptr`, extended to llvmkit's compact
@@ -1892,6 +2028,7 @@ fn constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// which the caller must return as-is rather than trying more folds,
 /// mirroring upstream's unconditional `return` inside the `if`.
 fn fold_ptr_int_cast_vs_null<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     predicate: CmpPredicate,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -1912,12 +2049,17 @@ fn fold_ptr_int_cast_vs_null<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         && let Some(addr_space) = pointer_address_space(lhs.ty())
     {
         let int_ptr_ty = int_type(module, dl.pointer_size_in_bits(addr_space))?;
-        if let Some(casted) =
-            fold_integer_cast_constant(operand, int_ptr_ty.as_type(), Signedness::Unsigned, dl)?
-        {
+        if let Some(casted) = fold_integer_cast_constant(
+            publication,
+            operand,
+            int_ptr_ty.as_type(),
+            Signedness::Unsigned,
+            dl,
+        )? {
             let null = int_ptr_ty.const_zero().as_constant();
             return Ok(Some(
                 constant_fold_compare_inst_operands_trusting_same_module(
+                    publication,
                     predicate,
                     casted,
                     null,
@@ -1943,6 +2085,7 @@ fn fold_ptr_int_cast_vs_null<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         let null = ptr_ty.const_null().as_constant();
         return Ok(Some(
             constant_fold_compare_inst_operands_trusting_same_module(
+                publication,
                 predicate,
                 operand,
                 null,
@@ -1965,6 +2108,7 @@ fn fold_ptr_int_cast_vs_null<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// constant expressions. Same "commit once the precondition holds" contract
 /// as [`fold_ptr_int_cast_vs_null`].
 fn fold_matching_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     predicate: CmpPredicate,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
@@ -1992,17 +2136,22 @@ fn fold_matching_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         let int_ptr_ty = int_type(module, dl.pointer_size_in_bits(addr_space))?;
         // Convert both integer values to the right size to ensure we get
         // the proper extension or truncation.
-        if let Some(c0) =
-            fold_integer_cast_constant(lhs_operand, int_ptr_ty.as_type(), Signedness::Unsigned, dl)?
-            && let Some(c1) = fold_integer_cast_constant(
-                rhs_operand,
-                int_ptr_ty.as_type(),
-                Signedness::Unsigned,
-                dl,
-            )?
-        {
+        if let Some(c0) = fold_integer_cast_constant(
+            publication,
+            lhs_operand,
+            int_ptr_ty.as_type(),
+            Signedness::Unsigned,
+            dl,
+        )? && let Some(c1) = fold_integer_cast_constant(
+            publication,
+            rhs_operand,
+            int_ptr_ty.as_type(),
+            Signedness::Unsigned,
+            dl,
+        )? {
             return Ok(Some(
                 constant_fold_compare_inst_operands_trusting_same_module(
+                    publication,
                     predicate,
                     c0,
                     c1,
@@ -2029,6 +2178,7 @@ fn fold_matching_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     {
         return Ok(Some(
             constant_fold_compare_inst_operands_trusting_same_module(
+                publication,
                 predicate,
                 lhs_operand,
                 rhs_operand,
@@ -2131,13 +2281,13 @@ pub fn constant_fold_binary_op_operands<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     rhs: Constant<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(lhs.module.id())?;
+    let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
     if unresolved(lhs) || unresolved(rhs) {
         return Ok(None);
     }
-    constant_fold_binary_op_operands_trusting_same_module(opcode, lhs, rhs, dl)
+    constant_fold_binary_op_operands_trusting_same_module(publication, opcode, lhs, rhs, dl)
 }
 
 /// [`constant_fold_binary_op_operands`] for operands of one module.
@@ -2146,12 +2296,15 @@ pub(crate) fn constant_fold_binary_op_operands_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    if let Some(folded) = constant_fold_binary_instruction_trusting_same_module(opcode, lhs, rhs)? {
+    if let Some(folded) =
+        constant_fold_binary_instruction_trusting_same_module(publication, opcode, lhs, rhs)?
+    {
         return Ok(Some(folded));
     }
     let _ = dl;
@@ -2163,7 +2316,8 @@ pub(crate) fn constant_fold_binary_op_operands_trusting_same_module<
         return Ok(None);
     }
     lhs.module
-        .constant_expr(
+        .expressions(publication)
+        .create(
             lhs.ty(),
             expr_opcode,
             [lhs.as_erased(), rhs.as_erased()],
@@ -2187,16 +2341,16 @@ pub fn constant_fold_fp_inst_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability
     fmf: FastMathFlags,
     allow_non_deterministic: FoldNonDeterminism,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(lhs.module.id())?;
+    let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
     if unresolved(lhs) || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_fp_inst_operands_trusting_same_module(
+        publication,
         opcode,
-        lhs,
-        rhs,
+        [lhs, rhs],
         dl,
         denormal_mode,
         fmf,
@@ -2210,18 +2364,22 @@ pub(crate) fn constant_fold_fp_inst_operands_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     opcode: BinaryOpcode,
-    lhs: Constant<'ctx, B, C>,
-    rhs: Constant<'ctx, B, C>,
+    [lhs, rhs]: [Constant<'ctx, B, C>; 2],
     dl: &DataLayout,
     denormal_mode: DenormalMode,
     fmf: FastMathFlags,
     allow_non_deterministic: FoldNonDeterminism,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    let Some(lhs) = flush_fp_constant_resolved(lhs, denormal_mode, DenormalModeSide::Input)? else {
+    let Some(lhs) =
+        flush_fp_constant_resolved(publication, lhs, denormal_mode, DenormalModeSide::Input)?
+    else {
         return Ok(None);
     };
-    let Some(rhs) = flush_fp_constant_resolved(rhs, denormal_mode, DenormalModeSide::Input)? else {
+    let Some(rhs) =
+        flush_fp_constant_resolved(publication, rhs, denormal_mode, DenormalModeSide::Input)?
+    else {
         return Ok(None);
     };
     // Mirrors `ConstantFoldFPInstOperands`'s non-determinism guard in
@@ -2238,11 +2396,13 @@ pub(crate) fn constant_fold_fp_inst_operands_trusting_same_module<
     {
         return Ok(None);
     }
-    let Some(folded) = constant_fold_binary_op_operands_trusting_same_module(opcode, lhs, rhs, dl)?
+    let Some(folded) =
+        constant_fold_binary_op_operands_trusting_same_module(publication, opcode, lhs, rhs, dl)?
     else {
         return Ok(None);
     };
-    let Some(folded) = flush_fp_constant_resolved(folded, denormal_mode, DenormalModeSide::Output)?
+    let Some(folded) =
+        flush_fp_constant_resolved(publication, folded, denormal_mode, DenormalModeSide::Output)?
     else {
         return Ok(None);
     };
@@ -2307,14 +2467,14 @@ pub fn constant_fold_load_through_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capabi
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    key.admit_fold(constant.module.id())?;
+    let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's destination type, admitted against `constant`'s
     // module.
     dest_ty.slot_in(constant.module.id())?;
     if unresolved(constant) {
         return Ok(None);
     }
-    constant_fold_load_through_bitcast_trusting_same_module(constant, dest_ty, dl)
+    constant_fold_load_through_bitcast_trusting_same_module(publication, constant, dest_ty, dl)
 }
 
 /// [`constant_fold_load_through_bitcast`] for a constant and type of one
@@ -2324,6 +2484,7 @@ pub(crate) fn constant_fold_load_through_bitcast_trusting_same_module<
     B: ModuleBrand + 'ctx,
     C: Capability,
 >(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
@@ -2344,9 +2505,12 @@ pub(crate) fn constant_fold_load_through_bitcast_trusting_same_module<
         if !TypeSize::is_known_ge(src_size, dest_size) {
             return Ok(None);
         }
-        if let Some(folded) =
-            constant_fold_load_from_uniform_value_trusting_same_module(value, dest_ty, dl)
-        {
+        if let Some(folded) = constant_fold_load_from_uniform_value_trusting_same_module(
+            publication,
+            value,
+            dest_ty,
+            dl,
+        ) {
             return Ok(Some(folded));
         }
         // Mirrors `ConstantFoldLoadThroughBitcast`: the all-zero/uniform case
@@ -2358,7 +2522,13 @@ pub(crate) fn constant_fold_load_through_bitcast_trusting_same_module<
         {
             let opcode = load_through_bitcast_opcode(value.ty(), dest_ty);
             if cast_is_valid(opcode, value.ty(), dest_ty) {
-                return constant_fold_cast_operand_trusting_same_module(opcode, value, dest_ty, dl);
+                return constant_fold_cast_operand_trusting_same_module(
+                    publication,
+                    opcode,
+                    value,
+                    dest_ty,
+                    dl,
+                );
             }
         }
         current = aggregate_first_element(value, dl);
@@ -2377,7 +2547,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     cast_op: CastOpcode,
     dl: &DataLayout,
 ) -> IrResult<Option<(Constant<'ctx, B, C>, PreservedCastFlags)>> {
-    key.admit_fold(constant.module.id())?;
+    let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's type, admitted against `constant`'s module before
     // either is read. `lossless_unsigned_trunc` and `lossless_signed_trunc`
     // forward their caller's pair here unread, so this is their check too.
@@ -2388,6 +2558,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     match cast_op {
         CastOpcode::BitCast => {
             let Some(folded) = constant_fold_cast_operand_trusting_same_module(
+                publication,
                 CastOpcode::BitCast,
                 constant,
                 inv_cast_to,
@@ -2400,6 +2571,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         }
         CastOpcode::Trunc => {
             let Some(zext) = constant_fold_cast_operand_trusting_same_module(
+                publication,
                 CastOpcode::Zext,
                 constant,
                 inv_cast_to,
@@ -2410,6 +2582,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             };
             let mut flags = PreservedCastFlags::none().no_unsigned_wrap();
             if constant_fold_cast_operand_trusting_same_module(
+                publication,
                 CastOpcode::Sext,
                 constant,
                 inv_cast_to,
@@ -2422,6 +2595,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         }
         CastOpcode::Zext | CastOpcode::Sext => {
             let Some(inv) = constant_fold_cast_operand_trusting_same_module(
+                publication,
                 CastOpcode::Trunc,
                 constant,
                 inv_cast_to,
@@ -2430,8 +2604,13 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             else {
                 return Ok(None);
             };
-            let Some(recast) =
-                constant_fold_cast_operand_trusting_same_module(cast_op, inv, constant.ty(), dl)?
+            let Some(recast) = constant_fold_cast_operand_trusting_same_module(
+                publication,
+                cast_op,
+                inv,
+                constant.ty(),
+                dl,
+            )?
             else {
                 return Ok(None);
             };
@@ -2441,6 +2620,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             let mut flags = PreservedCastFlags::none();
             if cast_op == CastOpcode::Zext
                 && constant_fold_cast_operand_trusting_same_module(
+                    publication,
                     CastOpcode::Sext,
                     inv,
                     constant.ty(),
@@ -2572,7 +2752,7 @@ fn fold_sqrt_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let [operand] = operands else {
         return Ok(None);
     };
-    let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from(*operand) else {
+    let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(*operand) else {
         return Ok(None);
     };
     if src.ty().as_type() != result_ty {
@@ -2715,7 +2895,7 @@ fn constant_gep_index<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 ) -> Option<ApInt> {
     let constant = constant_from_id(module, id)?;
     Some(
-        ConstantIntValue::<IntDyn, B, C>::try_from(constant)
+        ConstantIntValue::<IntDyn, B, C>::try_from_admitted(constant)
             .ok()?
             .ap_int(),
     )
@@ -2769,6 +2949,7 @@ fn scaled_offset(index: &ApInt, scale: u64, index_bits: u32) -> ApInt {
 ///    produced no-wrap flags can be weaker (missing an inferable `inbounds`)
 ///    than upstream's, never wrong.
 fn symbolically_evaluate_gep<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     source_ty: Type<'ctx, B, C>,
     pointer: Constant<'ctx, B, C>,
     indices: &[Constant<'ctx, B, C>],
@@ -2845,7 +3026,7 @@ fn symbolically_evaluate_gep<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         nw |= GepNoWrapFlags::NUW;
     }
 
-    build_canonical_i8_gep(ptr, &offset, nw)
+    build_canonical_i8_gep(publication, ptr, &offset, nw)
 }
 
 /// Return the no-wrap flags of `ptr` if it is GEP-shaped — either llvmkit's
@@ -2980,7 +3161,7 @@ fn is_null_or_inttoptr_nonzero_base<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Some(operand) = constant_from_id(module, *operand_id) else {
         return false;
     };
-    let Ok(operand_int) = ConstantIntValue::<IntDyn, B, C>::try_from(operand) else {
+    let Ok(operand_int) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(operand) else {
         return false;
     };
     !operand_int.ap_int().is_zero()
@@ -3007,6 +3188,7 @@ fn is_null_or_inttoptr_nonzero_base<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// conservative" principle no-wrap flags rely on everywhere else — never
 /// mis-annotates it.
 fn build_canonical_i8_gep<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     ptr: Constant<'ctx, B, C>,
     offset: &ApInt,
     nw: GepNoWrapFlags,
@@ -3027,11 +3209,8 @@ fn build_canonical_i8_gep<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         && let Some(off) = offset.try_sext_i64()
     {
         let ptr_ty = ptr.ty();
-        let id = module.context().intern_constant_gep_offset(
-            ptr_ty.slot_trusting_same_module(),
-            *value,
-            off,
-        );
+        let id =
+            publication.intern_constant_gep_offset(ptr_ty.slot_trusting_same_module(), *value, off);
         return Ok(Some(Constant::from_parts(Value::from_parts(
             id,
             module,
@@ -3043,7 +3222,8 @@ fn build_canonical_i8_gep<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let i8_ty = int_type(module, 8)?;
     let offset_const = idx_ty.const_ap_int(offset)?.as_constant();
     module
-        .constant_expr_with_options(
+        .expressions(publication)
+        .create_with_options(
             ptr.ty(),
             ConstantExprOpcode::GetElementPtr,
             [ptr.as_erased(), offset_const.as_erased()],
@@ -3169,6 +3349,7 @@ fn gep_index_for_offset<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 fn constant_fold_constant_expr_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     original: Constant<'ctx, B, C>,
     expr: &ConstantExprData,
     operands: &[Constant<'ctx, B, C>],
@@ -3181,7 +3362,13 @@ fn constant_fold_constant_expr_operands<'ctx, B: ModuleBrand + 'ctx, C: Capabili
             let [lhs, rhs] = operands else {
                 return Ok(None);
             };
-            constant_fold_binary_op_operands_trusting_same_module(opcode, *lhs, *rhs, dl)
+            constant_fold_binary_op_operands_trusting_same_module(
+                publication,
+                opcode,
+                *lhs,
+                *rhs,
+                dl,
+            )
         }
         ConstantExprShape::GetElementPtr => {
             let Some(source_ty) = expr.source_ty else {
@@ -3195,36 +3382,62 @@ fn constant_fold_constant_expr_operands<'ctx, B: ModuleBrand + 'ctx, C: Capabili
                 ConstantExprFlags::Gep(flags) => (flags.no_wrap(), flags.in_range()),
                 _ => (GepNoWrapFlags::empty(), None),
             };
-            if let Some(folded) =
-                symbolically_evaluate_gep(source_ty, *pointer, indices, nw, in_range, dl)?
-            {
+            if let Some(folded) = symbolically_evaluate_gep(
+                publication,
+                source_ty,
+                *pointer,
+                indices,
+                nw,
+                in_range,
+                dl,
+            )? {
                 return Ok(Some(folded));
             }
-            constant_fold_get_element_ptr_trusting_same_module(*pointer, indices, in_range)
+            constant_fold_get_element_ptr_trusting_same_module(
+                publication,
+                *pointer,
+                indices,
+                in_range,
+            )
         }
         ConstantExprShape::ShuffleVector => {
             let [lhs, rhs, mask] = operands else {
                 return Ok(None);
             };
-            crate::constant_fold::constant_fold_shuffle_vector_with_mask_constant(*lhs, *rhs, *mask)
+            crate::constant_fold::constant_fold_shuffle_vector_with_mask_constant(
+                publication,
+                *lhs,
+                *rhs,
+                *mask,
+            )
         }
         ConstantExprShape::InsertElement => {
             let [vector, value, index] = operands else {
                 return Ok(None);
             };
-            constant_fold_insert_element_instruction_trusting_same_module(*vector, *value, *index)
+            constant_fold_insert_element_instruction_trusting_same_module(
+                publication,
+                *vector,
+                *value,
+                *index,
+            )
         }
         ConstantExprShape::ExtractElement => {
             let [vector, index] = operands else {
                 return Ok(None);
             };
-            constant_fold_extract_element_instruction_trusting_same_module(*vector, *index)
+            constant_fold_extract_element_instruction_trusting_same_module(
+                publication,
+                *vector,
+                *index,
+            )
         }
         ConstantExprShape::Cast(opcode) => {
             let [operand] = operands else {
                 return Ok(None);
             };
             constant_fold_cast_operand_trusting_same_module(
+                publication,
                 opcode,
                 *operand,
                 Type::new(expr.result_ty, original.module),
@@ -3339,13 +3552,14 @@ fn aggregate_first_element<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 fn constant_is_nan<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     constant: Constant<'ctx, B, C>,
 ) -> bool {
-    ConstantFloatValue::<FloatDyn, B, C>::try_from(constant)
+    ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(constant)
         .is_ok_and(|value| value.ap_float().is_nan())
 }
 
 /// Ports `ConstantFoldIntegerCast`. Upstream asserts on a pair `castIsValid`
 /// refuses, and a public caller can hand one over, so that declines.
 fn fold_integer_cast_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     signedness: Signedness,
@@ -3366,20 +3580,21 @@ fn fold_integer_cast_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     if !cast_is_valid(opcode, src_ty, dest_ty) {
         return Ok(None);
     }
-    constant_fold_cast_operand_trusting_same_module(opcode, constant, dest_ty, dl)
+    constant_fold_cast_operand_trusting_same_module(publication, opcode, constant, dest_ty, dl)
 }
 
 /// `ConstantExpr::getBitCast`: `constant` itself at its own type, otherwise
 /// whatever `getFoldedCast` makes of it, which is a fold or a `bitcast`
 /// constant expression.
 fn constant_expr_bit_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
 ) -> IrResult<Constant<'ctx, B, C>> {
     if constant.ty() == dest_ty {
         return Ok(constant);
     }
-    constant.module.constant_expr(
+    constant.module.expressions(publication).create(
         dest_ty,
         ConstantExprOpcode::BitCast,
         [constant.as_erased()],
@@ -3427,7 +3642,7 @@ fn fold_const_vector_to_ap_int<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             result = result.shl(bit_shift);
             continue;
         }
-        let element = ConstantIntValue::<IntDyn, B, C>::try_from(element?).ok()?;
+        let element = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(element?).ok()?;
         result = result.shl(bit_shift);
         result = result.bitor(&element.ap_int().zext_or_trunc(result_bits));
     }
@@ -3437,6 +3652,7 @@ fn fold_const_vector_to_ap_int<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// The vector-to-scalar arm of [`fold_bitcast_with_layout`]: `dest_ty` is an
 /// integer or a float.
 fn fold_vector_to_scalar_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     src_elt_ty: Type<'ctx, B, C>,
@@ -3452,7 +3668,7 @@ fn fold_vector_to_scalar_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             num_src_elts,
         )?;
         // Ask IR to do the conversion now that #elts line up.
-        constant_expr_bit_cast(constant, src_iv_ty)?
+        constant_expr_bit_cast(publication, constant, src_iv_ty)?
     } else {
         constant
     };
@@ -3469,12 +3685,12 @@ fn fold_vector_to_scalar_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // `foldConstVectorToAPInt`'s own answer for a lane it cannot read, rather
     // than shift every lane into the result (`docs/divergences.md` D40).
     if !may_walk_lanes(constant, u64::from(num_src_elts.get())) {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     }
     let Some(result) =
         fold_const_vector_to_ap_int(result_bits, constant, src_elt_ty, num_src_elts.get(), dl)
     else {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     };
 
     if let Ok(int_ty) = IntType::<IntDyn, B, C>::try_from(dest_ty) {
@@ -3491,6 +3707,7 @@ fn fold_vector_to_scalar_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// a lane that is no `ConstantInt`, which the caller answers with the `bitcast`
 /// expression.
 fn merge_vector_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dst_elt_ty: Type<'ctx, B, C>,
     src_bit_size: u32,
@@ -3538,6 +3755,7 @@ fn merge_vector_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
             // Zero extend the element to the right size.
             let Some(src) = constant_fold_cast_operand_trusting_same_module(
+                publication,
                 CastOpcode::Zext,
                 src,
                 dst_elt_ty,
@@ -3551,6 +3769,7 @@ fn merge_vector_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             let amount = ApInt::from_words(dst_int_ty.bit_width(), &[u64::from(shift_amt)]);
             let amount = dst_int_ty.const_ap_int(&amount)?.as_constant();
             let Some(src) = constant_fold_binary_op_operands_trusting_same_module(
+                publication,
                 BinaryOpcode::Shl,
                 src,
                 amount,
@@ -3568,6 +3787,7 @@ fn merge_vector_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
             // Mix it in.
             let Some(mixed) = constant_fold_binary_op_operands_trusting_same_module(
+                publication,
                 BinaryOpcode::Or,
                 elt,
                 src,
@@ -3617,7 +3837,7 @@ fn split_vector_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             continue;
         }
 
-        let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from(element) else {
+        let Ok(src) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(element) else {
             return Ok(None);
         };
 
@@ -3649,6 +3869,7 @@ fn split_vector_lanes<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// answers a constant, which may be a constant expression if unfoldable. `None`
 /// is a pair upstream asserts on: the public entries can be handed one.
 fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
@@ -3658,9 +3879,12 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
 
     // Catch the obvious splat cases.
-    if let Some(folded) =
-        constant_fold_load_from_uniform_value_trusting_same_module(constant, dest_ty, dl)
-    {
+    if let Some(folded) = constant_fold_load_from_uniform_value_trusting_same_module(
+        publication,
+        constant,
+        dest_ty,
+        dl,
+    ) {
         return Ok(Some(folded));
     }
 
@@ -3670,12 +3894,19 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         && (dest_ty.is_integer() || dest_ty.is_floating_point())
     {
         let src_elt_ty = Type::new(src_elt_ty, module);
-        return fold_vector_to_scalar_bitcast(constant, dest_ty, src_elt_ty, num_src_elts, dl);
+        return fold_vector_to_scalar_bitcast(
+            publication,
+            constant,
+            dest_ty,
+            src_elt_ty,
+            num_src_elts,
+            dl,
+        );
     }
 
     // The code below only handles casts to vectors currently.
     let Some((dst_elt_ty, num_dst_elt, _)) = dest_ty.data().as_vector() else {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     };
 
     // If this is a scalar -> vector cast, convert the input into a <1 x scalar>
@@ -3687,14 +3918,14 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         )
     {
         let vector_ty = vector_type_with_scalability(module, constant.ty(), lanes::<1>(), false);
-        let vector = vector_ty.fold_vector::<Constant<'ctx, B, C>, _>([constant])?;
-        return fold_bitcast_with_layout(vector.as_constant(), dest_ty, dl);
+        let vector = vector_ty.fold_vector::<Constant<'ctx, B, C>, _>(publication, [constant])?;
+        return fold_bitcast_with_layout(publication, vector.as_constant(), dest_ty, dl);
     }
 
     // Some of what follows may extend to cover scalable vectors but the current
     // implementation is fixed length specific.
     let Some((src_elt_ty, num_src_elt, false)) = constant.ty().data().as_vector() else {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     };
 
     // If this is a bitcast from constant vector -> vector, fold it.
@@ -3706,12 +3937,12 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                 | ConstantDataKind::Float(_)
         ) | ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ) {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     }
 
     // If the element types match, IR can fold it.
     if num_dst_elt == num_src_elt {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     }
 
     let src_elt_ty = Type::new(src_elt_ty, module);
@@ -3732,12 +3963,12 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         let dest_iv_ty =
             integer_vector_type(module, dst_elt_ty.scalar_size_in_bits(), num_dst_elt)?;
         // Recursively handle this integer conversion, if possible.
-        let Some(recast) = fold_bitcast_with_layout(constant, dest_iv_ty, dl)? else {
+        let Some(recast) = fold_bitcast_with_layout(publication, constant, dest_iv_ty, dl)? else {
             return Ok(None);
         };
 
         // Finally, IR can handle this now that #elts line up.
-        return constant_expr_bit_cast(recast, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, recast, dest_ty).map(Some);
     }
 
     // Okay, we know the destination is integer, if the input is FP, convert it
@@ -3745,7 +3976,7 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let constant = if src_elt_ty.is_floating_point() {
         let src_iv_ty = integer_vector_type(module, src_elt_ty.scalar_size_in_bits(), num_src_elt)?;
         // Ask IR to do the conversion now that #elts line up.
-        constant_expr_bit_cast(constant, src_iv_ty)?
+        constant_expr_bit_cast(publication, constant, src_iv_ty)?
     } else {
         constant
     };
@@ -3760,7 +3991,7 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         constant,
         u64::from(num_dst_elt.get().max(num_src_elt.get())),
     ) {
-        return constant_expr_bit_cast(constant, dest_ty).map(Some);
+        return constant_expr_bit_cast(publication, constant, dest_ty).map(Some);
     }
 
     // Now we know that the input and output vectors are both integer vectors
@@ -3769,6 +4000,7 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // elements.
     let result = if num_dst_elt < num_src_elt {
         merge_vector_lanes(
+            publication,
             constant,
             dst_elt_ty,
             src_elt_ty.scalar_size_in_bits(),
@@ -3786,8 +4018,8 @@ fn fold_bitcast_with_layout<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         )?
     };
     match result {
-        Some(lanes) => constant_aggregate_from_elements(dest_ty, lanes),
-        None => constant_expr_bit_cast(constant, dest_ty).map(Some),
+        Some(lanes) => constant_aggregate_from_elements(publication, dest_ty, lanes),
+        None => constant_expr_bit_cast(publication, constant, dest_ty).map(Some),
     }
 }
 

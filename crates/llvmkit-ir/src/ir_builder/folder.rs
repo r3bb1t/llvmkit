@@ -32,16 +32,24 @@ pub struct FoldWriter<'edit, B: ModuleBrand> {
     owner: ModuleRef<'edit, B, ReadOnly>,
 }
 
-impl<B: ModuleBrand> FoldWriter<'_, B> {
+impl<'edit, B: ModuleBrand> FoldWriter<'edit, B> {
+    #[inline]
+    pub(crate) fn owner(self) -> ModuleRef<'edit, B, ReadOnly> {
+        self.owner
+    }
+
     /// A custom folder may forward a different leading operand. Admit the
     /// operand before the built-in folder reads or publishes anything.
     #[inline]
-    pub(crate) fn admit<'ctx>(self, operand: impl IsValue<'ctx, B>) -> IrResult<()> {
+    pub(crate) fn admit<'ctx>(
+        self,
+        operand: impl IsValue<'ctx, B>,
+    ) -> IrResult<crate::layout_token::ConstantPublication<'edit>> {
         operand.slot_in(self.owner.id())?;
         // slot_in already checked coherence. A fold that interns a constant
         // user can change reverse uses without publishing an instruction.
         self.owner.module().require_no_assembly_observation()?;
-        Ok(())
+        Ok(crate::layout_token::ConstantPublication::from_folder(self))
     }
 }
 
@@ -606,6 +614,7 @@ pub trait TrustedFolder<'ctx, B: ModuleBrand + 'ctx>:
     #[doc(hidden)]
     fn fold_field_insert(
         &self,
+        writer: crate::FoldWriter<'_, B>,
         aggregate: Value<'ctx, B>,
         value: Value<'ctx, B>,
         index: u32,

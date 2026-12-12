@@ -47,9 +47,9 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
         // `FnPatch::done` reports everything-preserved if nothing changed (the
         // dirty flag witnesses it) and the CFG-preserved floor otherwise.
         let dominators = cx.analysis::<DominatorTreeAnalysis, _>().clone();
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
         let data_layout = patch.function().module().data_layout();
-        let scope = patch.worklist();
+        let mut scope = patch.worklist();
         while let Some(inst) = scope.step() {
             let view = inst.as_view();
             // `for (BasicBlock &BB : F) { if (!SQ.DT->isReachableFromEntry(&BB))
@@ -84,7 +84,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
             // `simplifyPHINode` answers `poison`.
             let replacement = match simplify_phi_node(&view, &dominators, &data_layout)? {
                 Some(value) => Some(value),
-                None => patch
+                None => scope
                     .constant_fold_instruction(&view, &data_layout, None)?
                     .map(Constant::as_erased),
             };
@@ -94,9 +94,9 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
                 // re-simplifies within the one run; erasing the now-use-less
                 // instruction cannot change the CFG, so the `PatchBody` floor
                 // still holds.
-                patch.replace_all_uses(&view, replacement)?; // auto-pushes users
+                scope.replace_all_uses(&view, replacement)?; // auto-pushes users
                 if is_trivially_dead(&view) {
-                    patch.erase(&inst)?;
+                    scope.erase(&inst)?;
                 }
             }
         }

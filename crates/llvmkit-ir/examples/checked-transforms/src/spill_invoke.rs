@@ -33,6 +33,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
         let Some(InstructionKind::Phi(phi)) = phi.kind() else {
             unreachable!("the join's block parameter is a PHI");
         };
+        let incoming = phi.incoming_target(self.normal, value.as_erased().id())?;
         let entry = function.entry_block().expect("sample entry block");
         let anchor = entry.first_insertion_anchor().expect("entry terminator");
         let slot = editor
@@ -53,12 +54,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
         let reload = builder.typed_load(slot, "reload")?;
 
         // The forwarding block dominates %normal. The bypass input is 7.
-        editor.replace_phi_incoming_erased(
-            &phi,
-            self.normal,
-            value.as_erased().id(),
-            reload.as_erased().id(),
-        )?;
+        editor.replace_phi_incoming_erased(&incoming, reload.as_erased().id())?;
         Ok(editor.done())
     }
 }

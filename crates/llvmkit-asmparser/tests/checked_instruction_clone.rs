@@ -46,7 +46,10 @@ entry:
                 let view =
                     InstructionView::try_from(editor.module().resolve(cloned).expect("live ID"))?;
                 let zero = editor.module().i32_type().const_zero().as_erased().id();
-                editor.replace_operand_erased(view.operand_use(1).unwrap(), zero)?;
+                editor.replace_operand_erased(
+                    &view.as_non_terminator().unwrap().operand_target(1)?,
+                    zero,
+                )?;
                 assert_eq!(base_value.users().count(), 3);
                 assert_eq!(original.operand(1).unwrap().id(), base_value.id());
                 assert_eq!(view.operand(1).unwrap().id(), zero);
@@ -126,12 +129,24 @@ entry:
                 let ret = instructions.next().unwrap().placed().unwrap();
                 let a = sum.operand(0).unwrap().id();
                 let b = sum.operand(1).unwrap().id();
-                editor.replace_operand_erased(sum.operand_use(0).unwrap(), b)?;
+                editor.replace_operand_erased(
+                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    b,
+                )?;
                 let matched = sum.as_computation().unwrap().edit_target()?;
-                editor.replace_operand_erased(other.operand_use(0).unwrap(), b)?;
+                editor.replace_operand_erased(
+                    &other.as_non_terminator().unwrap().operand_target(0)?,
+                    b,
+                )?;
                 editor.clone_target_before(&matched, ret, "unrelated")?;
-                editor.replace_operand_erased(sum.operand_use(0).unwrap(), a)?;
-                editor.replace_operand_erased(sum.operand_use(0).unwrap(), b)?;
+                editor.replace_operand_erased(
+                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    a,
+                )?;
+                editor.replace_operand_erased(
+                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    b,
+                )?;
                 assert!(matches!(
                     editor.clone_target_before(&matched, ret, "stale"),
                     Err(IrError::InstructionClone(
@@ -388,6 +403,11 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
         .unwrap();
     let original = layout.module().metadata_get(leaf).unwrap();
     let before = computation.edit_target()?;
+    let operand = computation
+        .instruction()
+        .as_non_terminator()
+        .unwrap()
+        .operand_target(0)?;
     layout.metadata_set(leaf, MetadataKind::Null)?;
     let changed = computation.edit_target()?;
     layout.metadata_set(leaf, original)?;
@@ -406,6 +426,12 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
                         ))
                     ));
                 }
+                // The user and its direct attachment never changed. The
+                // reachable node still invalidates the occurrence.
+                assert!(matches!(
+                    editor.replace_operand_erased(&operand, instruction),
+                    Err(IrError::OperandEdit(llvmkit_ir::OperandEditError::StaleUse))
+                ));
                 // A fresh match gets as far as the attachment policy.
                 assert!(matches!(
                     editor.clone_target_before(&current, ret, "current"),
@@ -452,7 +478,10 @@ entry:
                 let ret = instructions.next().unwrap().placed().unwrap();
                 let a = other.operand(0).unwrap().id();
                 let b = other.operand(1).unwrap().id();
-                editor.replace_operand_erased(other.operand_use(0).unwrap(), b)?;
+                editor.replace_operand_erased(
+                    &other.as_non_terminator().unwrap().operand_target(0)?,
+                    b,
+                )?;
                 let condition = comparison.as_computation().unwrap().edit_target()?;
                 let chosen = select
                     .as_computation()
@@ -461,7 +490,15 @@ entry:
                     .depending_on(condition);
                 let direct = sum.as_computation().unwrap().edit_target()?;
                 let dependent = direct.clone().depending_on(chosen);
-                editor.replace_operand_erased(other.operand_use(0).unwrap(), a)?;
+                let use_target = sum
+                    .as_non_terminator()
+                    .unwrap()
+                    .operand_target(0)?
+                    .depending_on(dependent.clone());
+                editor.replace_operand_erased(
+                    &other.as_non_terminator().unwrap().operand_target(0)?,
+                    a,
+                )?;
                 editor.clone_target_before(&dependent, ret, "current")?;
                 // Predicates are immutable on published comparisons.
                 // Substitute a comparison with the same operands and the
@@ -471,6 +508,10 @@ entry:
                     .clone()
                     .depending_on(select.as_computation().unwrap().edit_target()?);
                 editor.replace_all_uses(&alternate, comparison.to_erased())?;
+                assert!(matches!(
+                    editor.replace_operand_erased(&use_target, a),
+                    Err(IrError::OperandEdit(llvmkit_ir::OperandEditError::StaleUse))
+                ));
                 for stale in [&dependent, &swapped] {
                     assert!(matches!(
                         editor.clone_target_before(stale, ret, "condition"),
@@ -491,8 +532,14 @@ entry:
                 );
                 let x = comparison.operand(0).unwrap().id();
                 let y = comparison.operand(1).unwrap().id();
-                editor.replace_operand_erased(comparison.operand_use(0).unwrap(), y)?;
-                editor.replace_operand_erased(comparison.operand_use(0).unwrap(), x)?;
+                editor.replace_operand_erased(
+                    &comparison.as_non_terminator().unwrap().operand_target(0)?,
+                    y,
+                )?;
+                editor.replace_operand_erased(
+                    &comparison.as_non_terminator().unwrap().operand_target(0)?,
+                    x,
+                )?;
                 assert!(matches!(
                     editor.clone_target_before(&dependent, ret, "stale"),
                     Err(IrError::InstructionClone(
@@ -532,11 +579,11 @@ entry:
                 let mut instructions = editor.function().entry_block().unwrap().instructions();
                 let other = instructions.nth(1).unwrap();
                 editor.replace_operand_erased(
-                    other.operand_use(0).unwrap(),
+                    &other.as_non_terminator().unwrap().operand_target(0)?,
                     other.operand(1).unwrap().id(),
                 )
             })?;
-            let (direct, dependent) = phases.read(
+            let (direct, dependent, occurrence) = phases.read(
                 |function: FunctionView<'_, DynBrand>,
                  read: VerifiedRead<'_, DynBrand>,
                  dominance: Dominators<'_, DynBrand>| {
@@ -554,13 +601,35 @@ entry:
                         Err(IrError::ForeignValueId)
                     ));
                     let dependent = target.clone().with_analysis(read)?;
-                    IrResult::Ok((target, dependent))
+                    let occurrence = entry
+                        .instructions()
+                        .nth(1)
+                        .unwrap()
+                        .as_non_terminator()
+                        .unwrap()
+                        .operand_target(0)?;
+                    assert!(matches!(
+                        occurrence.clone().with_analysis(foreign.verified_read()),
+                        Err(IrError::ForeignValueId)
+                    ));
+                    IrResult::Ok((target, dependent, occurrence.with_analysis(read)?))
                 },
             )??;
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
                 let ret = entry.instructions().last().unwrap().placed().unwrap();
                 editor.clone_target_before(&dependent, ret, "verified")?;
+                let replacement = entry
+                    .instructions()
+                    .nth(1)
+                    .unwrap()
+                    .operand(0)
+                    .unwrap()
+                    .id();
+                assert!(matches!(
+                    editor.replace_operand_erased(&occurrence, replacement),
+                    Err(IrError::OperandEdit(llvmkit_ir::OperandEditError::StaleUse))
+                ));
                 assert!(matches!(
                     editor.clone_target_before(&dependent, ret, "stale"),
                     Err(IrError::InstructionClone(
@@ -612,7 +681,7 @@ entry:
                 let sum = instructions.next().unwrap().as_computation().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
                 editor.replace_operand_erased(
-                    left.operand_use(0).unwrap(),
+                    &left.as_non_terminator().unwrap().operand_target(0)?,
                     left.operand(1).unwrap().id(),
                 )?;
                 let before = sum.edit_target()?;

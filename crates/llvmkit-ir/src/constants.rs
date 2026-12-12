@@ -54,6 +54,7 @@ use super::instructions::cast_is_valid;
 use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{DynBrand, ModuleBrand, ModuleCore, ModuleRef, PendingSemanticEdit};
+use crate::layout_token::ConstantPublication;
 use crate::support::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
 use crate::support::ap_int::ApInt;
 // `Type::getScalarType` / `isIntOrIntVectorTy` / `isPtrOrPtrVectorTy` are
@@ -179,6 +180,7 @@ macro_rules! decl_constant_handle {
         impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> TryFrom<Constant<'ctx, B, Cap>> for $name<'ctx, B, Cap> {
             type Error = IrError;
             fn try_from(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
+                c.as_erased().live_data()?;
                 let pred: fn(&TypeData) -> bool = $pred;
                 let ty = c.ty();
                 if pred(ty.data()) {
@@ -391,6 +393,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, Cap: Capability> TryFrom<Constan
 {
     type Error = IrError;
     fn try_from(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
+        c.as_erased().live_data()?;
         // As the `decl_constant_handle!` form did: the pointer type is
         // checked (and, for `Space<N>`, its address space); the constant's
         // kind is not.
@@ -568,8 +571,21 @@ impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> TryFrom<Constant<'ctx, B, Cap
 {
     type Error = IrError;
     fn try_from(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
+        Self::from_kind(c, &c.as_erased().live_data()?.kind)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> ConstantIntValue<'ctx, IntDyn, B, Cap> {
+    /// Check only the payload once the caller has admitted the constant.
+    #[inline]
+    pub(crate) fn try_from_admitted(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
+        Self::from_kind(c, &c.as_erased().data().kind)
+    }
+
+    #[inline]
+    fn from_kind(c: Constant<'ctx, B, Cap>, kind: &ValueKindData) -> IrResult<Self> {
         let ty = c.ty();
-        match (ty.data(), &c.as_erased().data().kind) {
+        match (ty.data(), kind) {
             (TypeData::Integer { .. }, ValueKindData::Constant(ConstantData::Int(_))) => {
                 Ok(Self::from_parts_typed(c))
             }
@@ -592,7 +608,7 @@ macro_rules! impl_constant_int_static_try_from {
             type Error = IrError;
             fn try_from(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
                 let ty = c.ty();
-                match (ty.data(), &c.as_erased().data().kind) {
+                match (ty.data(), &c.as_erased().live_data()?.kind) {
                     (TypeData::Integer { bits }, ValueKindData::Constant(ConstantData::Int(_)))
                         if *bits == $bits =>
                     {
@@ -777,8 +793,21 @@ impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> TryFrom<Constant<'ctx, B, Cap
 {
     type Error = IrError;
     fn try_from(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
+        Self::from_kind(c, &c.as_erased().live_data()?.kind)
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> ConstantFloatValue<'ctx, FloatDyn, B, Cap> {
+    /// Check only the payload once the caller has admitted the constant.
+    #[inline]
+    pub(crate) fn try_from_admitted(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
+        Self::from_kind(c, &c.as_erased().data().kind)
+    }
+
+    #[inline]
+    fn from_kind(c: Constant<'ctx, B, Cap>, kind: &ValueKindData) -> IrResult<Self> {
         let ty = c.ty();
-        match (ty.data(), &c.as_erased().data().kind) {
+        match (ty.data(), kind) {
             (
                 TypeData::Half
                 | TypeData::Bfloat
@@ -815,7 +844,7 @@ macro_rules! impl_constant_float_static_try_from {
             type Error = IrError;
             fn try_from(c: Constant<'ctx, B, Cap>) -> IrResult<Self> {
                 let ty = c.ty();
-                match (ty.data(), &c.as_erased().data().kind) {
+                match (ty.data(), &c.as_erased().live_data()?.kind) {
                     (TypeData::$variant, ValueKindData::Constant(ConstantData::Float(_))) => {
                         Ok(Self::from_parts_typed(c))
                     }
@@ -1167,11 +1196,16 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, Cap: Capability>
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
-        self.as_type().slot_in(writer.module()?.id())?;
-        self.fold_array(elements)
+        let (owner, publication) = writer.admit_user()?;
+        self.as_type().slot_in(owner.id())?;
+        self.fold_array(publication, elements)
     }
 
-    pub(crate) fn fold_array<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub(crate) fn fold_array<C, I>(
+        self,
+        publication: ConstantPublication<'_>,
+        elements: I,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
@@ -1197,7 +1231,11 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, Cap: Capability>
                 rhs: u32::try_from(ids.len()).unwrap_or(u32::MAX),
             });
         }
-        Ok(intern_aggregate(self.as_type(), ids.into_boxed_slice()))
+        Ok(intern_aggregate(
+            publication,
+            self.as_type(),
+            ids.into_boxed_slice(),
+        ))
     }
 }
 
@@ -1216,11 +1254,16 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, Cap: Capability>
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
-        self.as_type().slot_in(writer.module()?.id())?;
-        self.fold_struct(elements)
+        let (owner, publication) = writer.admit_user()?;
+        self.as_type().slot_in(owner.id())?;
+        self.fold_struct(publication, elements)
     }
 
-    pub(crate) fn fold_struct<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub(crate) fn fold_struct<C, I>(
+        self,
+        publication: ConstantPublication<'_>,
+        elements: I,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
@@ -1249,7 +1292,11 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, Cap: Capability>
                 rhs: u32::try_from(ids.len()).unwrap_or(u32::MAX),
             });
         }
-        Ok(intern_aggregate(self.as_type(), ids.into_boxed_slice()))
+        Ok(intern_aggregate(
+            publication,
+            self.as_type(),
+            ids.into_boxed_slice(),
+        ))
     }
 }
 
@@ -1283,11 +1330,16 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
     {
-        self.as_type().slot_in(writer.module()?.id())?;
-        self.fold_vector(elements)
+        let (owner, publication) = writer.admit_user()?;
+        self.as_type().slot_in(owner.id())?;
+        self.fold_vector(publication, elements)
     }
 
-    pub(crate) fn fold_vector<C, I>(self, elements: I) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub(crate) fn fold_vector<C, I>(
+        self,
+        publication: ConstantPublication<'_>,
+        elements: I,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         I: IntoIterator<Item = C>,
         C: IntoConstantValue<'ctx, B>,
@@ -1319,7 +1371,11 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
         {
             return Err(IrError::Constant(ConstantError::ScalableVectorNotSplat));
         }
-        Ok(intern_aggregate(self.as_type(), ids.into_boxed_slice()))
+        Ok(intern_aggregate(
+            publication,
+            self.as_type(),
+            ids.into_boxed_slice(),
+        ))
     }
 
     /// `<N x T> splat (T V)`. Mirrors `ConstantVector::getSplat(ElementCount,
@@ -1341,11 +1397,16 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
         Cap: CanMutate,
         C: IntoConstantValue<'ctx, B>,
     {
-        self.as_type().slot_in(writer.module()?.id())?;
-        self.fold_splat(element)
+        let (owner, publication) = writer.admit_user()?;
+        self.as_type().slot_in(owner.id())?;
+        self.fold_splat(publication, element)
     }
 
-    pub(crate) fn fold_splat<C>(self, element: C) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
+    pub(crate) fn fold_splat<C>(
+        self,
+        publication: ConstantPublication<'_>,
+        element: C,
+    ) -> IrResult<ConstantAggregate<'ctx, B, Cap>>
     where
         C: IntoConstantValue<'ctx, B>,
     {
@@ -1360,6 +1421,7 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
         let module = ty.module;
         let slot = ty.slot_trusting_same_module();
         let id = intern_canonical_aggregate(
+            publication,
             module.module(),
             slot,
             splat_canonical(module, value.slot_trusting_same_module()),
@@ -1423,9 +1485,14 @@ impl<'ctx, B: ModuleBrand> ConstantExprOptions<'ctx, B> {
 // The constant constructors retain the module reference's capability (R12).
 // A fresh constant user adds reverse edges. Materializing folds therefore
 // require a writer even when the operand's reference is read-only.
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
+pub(crate) struct ConstantExpressions<'loan, 'ctx, B: ModuleBrand, C: Capability> {
+    module: ModuleRef<'ctx, B, C>,
+    publication: ConstantPublication<'loan>,
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ConstantExpressions<'_, 'ctx, B, C> {
     /// Construct a parser-needed LLVM `ConstantExpr`.
-    pub(crate) fn constant_expr<Operands, Indices, Mask>(
+    pub(crate) fn create<Operands, Indices, Mask>(
         self,
         result_ty: Type<'ctx, B, impl Capability>,
         opcode: ConstantExprOpcode,
@@ -1439,7 +1506,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         Indices: IntoIterator<Item = u32>,
         Mask: IntoIterator<Item = i32>,
     {
-        self.constant_expr_with_options(
+        self.create_with_options(
             result_ty,
             opcode,
             operands,
@@ -1451,7 +1518,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
 
     /// Construct a parser-needed LLVM `ConstantExpr` with options such as an
     /// explicit `getelementptr` source element type.
-    pub(crate) fn constant_expr_with_options<Operands, Indices, Mask>(
+    pub(crate) fn create_with_options<Operands, Indices, Mask>(
         self,
         result_ty: Type<'ctx, B, impl Capability>,
         opcode: ConstantExprOpcode,
@@ -1465,10 +1532,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         Indices: IntoIterator<Item = u32>,
         Mask: IntoIterator<Item = i32>,
     {
+        let Self {
+            module,
+            publication,
+        } = self;
         // Every caller handle is admitted before anything is canonicalized,
         // folded or interned in this module.
-        let owner = self.id();
-        let result_ty = result_ty.admitted_at(self)?;
+        let owner = module.id();
+        let result_ty = result_ty.admitted_at(module)?;
         // Internal: admitted on the line above.
         let result_ty_slot = result_ty.slot_trusting_same_module();
         let source_ty_id = options
@@ -1478,7 +1549,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         let mut ids = Vec::new();
         for operand in operands {
             let slot = operand.slot_in(owner)?;
-            if !is_constant_value(self.module(), slot) {
+            if !is_constant_value(module.module(), slot) {
                 return Err(ConstantError::NonConstantOperand.into());
             }
             ids.push(slot);
@@ -1492,17 +1563,32 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             mask: mask.into_iter().collect::<Vec<_>>().into_boxed_slice(),
             flags: canonical_constant_expr_flags(options.constant_flags().clone()),
         };
-        canonicalize_constant_expr_data(self.module(), &mut data)?;
-        if let Some(folded) = fold_constant_expr_data(self, result_ty, &data)? {
+        canonicalize_constant_expr_data(publication, module.module(), &mut data)?;
+        if let Some(folded) = fold_constant_expr_data(publication, module, result_ty, &data)? {
             return Ok(folded);
         }
-        let id = intern_constant_expr_or_splat(self.module(), data);
-        Ok(constant_handle::<B, _, _>(id, self, result_ty_slot))
+        let id = intern_constant_expr_or_splat(publication, module.module(), data);
+        Ok(constant_handle::<B, _, _>(id, module, result_ty_slot))
+    }
+}
+
+impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
+    /// Pair an admitted fold's module capability with its active writer.
+    #[inline]
+    pub(crate) fn expressions<'loan>(
+        self,
+        publication: ConstantPublication<'loan>,
+    ) -> ConstantExpressions<'loan, 'ctx, B, C> {
+        ConstantExpressions {
+            module: self,
+            publication,
+        }
     }
 
     /// `blockaddress(@function, %block)`.
     pub(crate) fn block_address<R, S, FunctionCapability, BlockCapability>(
         self,
+        publication: ConstantPublication<'_>,
         function: FunctionValue<'ctx, R, B, FunctionCapability>,
         block: &BasicBlock<'ctx, R, S, B, BlockParamsDyn, BlockCapability>,
     ) -> IrResult<Constant<'ctx, B, C>>
@@ -1528,9 +1614,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             .ptr_type(function.address_space())
             .as_type()
             .slot_trusting_same_module();
-        let id = self
-            .context()
-            .intern_constant_block_address(ty, function_slot, block_slot);
+        let id = publication.intern_constant_block_address(ty, function_slot, block_slot);
         Ok(constant_handle::<B, _, _>(id, self, ty))
     }
 
@@ -1538,6 +1622,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     /// `DSOLocalEquivalent::DSOLocalEquivalent`, typed `GV->getType()`.
     pub(crate) fn dso_local_equivalent<FunctionCapability: Capability>(
         self,
+        publication: ConstantPublication<'_>,
         function: FunctionValue<'ctx, Dyn, B, FunctionCapability>,
     ) -> IrResult<Constant<'ctx, B, C>> {
         let function_slot = function.slot_in(self.id())?;
@@ -1545,14 +1630,13 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             .ptr_type(function.address_space())
             .as_type()
             .slot_trusting_same_module();
-        let id = self
-            .context()
-            .intern_constant_dso_local_equivalent(ty, function_slot);
+        let id = publication.intern_constant_dso_local_equivalent(ty, function_slot);
         Ok(constant_handle::<B, _, _>(id, self, ty))
     }
     /// `dso_local_equivalent` over a function, alias-to-function, or ifunc.
     pub(crate) fn dso_local_equivalent_global(
         self,
+        publication: ConstantPublication<'_>,
         global: Constant<'ctx, B, C>,
     ) -> IrResult<Constant<'ctx, B, C>> {
         // Admitted before this module's arena is read at its slot.
@@ -1578,9 +1662,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             return Err(IrError::Constant(ConstantError::DsoLocalEquivalentTarget));
         }
         let ty = global_value_type(value).slot_trusting_same_module();
-        let id = self
-            .context()
-            .intern_constant_dso_local_equivalent(ty, value_slot);
+        let id = publication.intern_constant_dso_local_equivalent(ty, value_slot);
         Ok(constant_handle::<B, _, _>(id, self, ty))
     }
 
@@ -1588,6 +1670,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     /// `GV->getType()`.
     pub(crate) fn no_cfi<FunctionCapability: Capability>(
         self,
+        publication: ConstantPublication<'_>,
         function: FunctionValue<'ctx, Dyn, B, FunctionCapability>,
     ) -> IrResult<Constant<'ctx, B, C>> {
         let function_slot = function.slot_in(self.id())?;
@@ -1595,13 +1678,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             .ptr_type(function.address_space())
             .as_type()
             .slot_trusting_same_module();
-        let id = self.context().intern_constant_no_cfi(ty, function_slot);
+        let id = publication.intern_constant_no_cfi(ty, function_slot);
         Ok(constant_handle::<B, _, _>(id, self, ty))
     }
 
     /// `no_cfi` over any global value reference.
     pub(crate) fn no_cfi_global(
         self,
+        publication: ConstantPublication<'_>,
         global: Constant<'ctx, B, C>,
     ) -> IrResult<Constant<'ctx, B, C>> {
         // Admitted before this module's arena is read at its slot.
@@ -1623,13 +1707,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             }
         }
         let ty = global_value_type(value).slot_trusting_same_module();
-        let id = self.context().intern_constant_no_cfi(ty, value_slot);
+        let id = publication.intern_constant_no_cfi(ty, value_slot);
         Ok(constant_handle::<B, _, _>(id, self, ty))
     }
 
     /// `ptrauth (ptr <pointer>, i32 <key>, i64 <discriminator>, ptr <addr-discriminator>, ptr <deactivation-symbol>)`.
     pub(crate) fn ptr_auth<Pointer, Key, Discriminator, AddrDiscriminator, DeactivationSymbol>(
         self,
+        publication: ConstantPublication<'_>,
         pointer: Pointer,
         key: Key,
         discriminator: Discriminator,
@@ -1656,6 +1741,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         let addr_discriminator_slot = addr_discriminator.slot_in(owner)?;
         let deactivation_symbol_slot = deactivation_symbol.slot_in(owner)?;
         self.ptr_auth_admitted(
+            publication,
             pointer_slot,
             key_slot,
             discriminator_slot,
@@ -1668,6 +1754,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     // admission mid-rewrite would mistake our guard for an interruption.
     fn ptr_auth_admitted(
         self,
+        publication: ConstantPublication<'_>,
         pointer_slot: ValueSlot,
         key_slot: ValueSlot,
         discriminator_slot: ValueSlot,
@@ -1702,7 +1789,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
             return Err(PtrAuthRequirement::DeactivationSymbolValue.into());
         }
         let ty = self.value_data(pointer_slot).ty;
-        let id = self.context().intern_constant_ptrauth(
+        let id = publication.intern_constant_ptrauth(
             ty,
             pointer_slot,
             key_slot,
@@ -1769,6 +1856,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
 }
 
 fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
     module: ModuleRef<'ctx, B, C>,
     result_ty: Type<'ctx, B, C>,
     data: &ConstantExprData,
@@ -1781,13 +1869,18 @@ fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             let [lhs, rhs] = operands.as_slice() else {
                 return Ok(None);
             };
-            constant_fold_binary_instruction_trusting_same_module(opcode, *lhs, *rhs)
+            constant_fold_binary_instruction_trusting_same_module(publication, opcode, *lhs, *rhs)
         }
         ConstantExprShape::Cast(opcode) => {
             let [operand] = operands.as_slice() else {
                 return Ok(None);
             };
-            constant_fold_cast_instruction_trusting_same_module(opcode, *operand, result_ty)
+            constant_fold_cast_instruction_trusting_same_module(
+                publication,
+                opcode,
+                *operand,
+                result_ty,
+            )
         }
         ConstantExprShape::GetElementPtr => {
             // An expression without a source type is not one
@@ -1802,25 +1895,44 @@ fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                 ConstantExprFlags::Gep(flags) => flags.in_range(),
                 _ => None,
             };
-            constant_fold_get_element_ptr_trusting_same_module(*base, indices, in_range)
+            constant_fold_get_element_ptr_trusting_same_module(
+                publication,
+                *base,
+                indices,
+                in_range,
+            )
         }
         ConstantExprShape::ExtractElement => {
             let [vector, index] = operands.as_slice() else {
                 return Ok(None);
             };
-            constant_fold_extract_element_instruction_trusting_same_module(*vector, *index)
+            constant_fold_extract_element_instruction_trusting_same_module(
+                publication,
+                *vector,
+                *index,
+            )
         }
         ConstantExprShape::InsertElement => {
             let [vector, element, index] = operands.as_slice() else {
                 return Ok(None);
             };
-            constant_fold_insert_element_instruction_trusting_same_module(*vector, *element, *index)
+            constant_fold_insert_element_instruction_trusting_same_module(
+                publication,
+                *vector,
+                *element,
+                *index,
+            )
         }
         ConstantExprShape::ShuffleVector => {
             let [lhs, rhs, mask] = operands.as_slice() else {
                 return Ok(None);
             };
-            crate::constant_fold::constant_fold_shuffle_vector_with_mask_constant(*lhs, *rhs, *mask)
+            crate::constant_fold::constant_fold_shuffle_vector_with_mask_constant(
+                publication,
+                *lhs,
+                *rhs,
+                *mask,
+            )
         }
     }
 }
@@ -1828,14 +1940,18 @@ fn fold_constant_expr_data<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// `ConstantExpr::getWithOperands` for an expression whose operands changed:
 /// canonicalised and validated as a constructor would, folded where it folds,
 /// and otherwise interned ([`intern_constant_expr_or_splat`]).
-fn reinterned_expression(module: &ModuleCore, mut expr: ConstantExprData) -> IrResult<ValueSlot> {
-    canonicalize_constant_expr_data(module, &mut expr)?;
+fn reinterned_expression(
+    publication: ConstantPublication<'_>,
+    module: &ModuleCore,
+    mut expr: ConstantExprData,
+) -> IrResult<ValueSlot> {
+    canonicalize_constant_expr_data(publication, module, &mut expr)?;
     let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
     let result_ty = Type::new(expr.result_ty, module_ref);
-    if let Some(folded) = fold_constant_expr_data(module_ref, result_ty, &expr)? {
+    if let Some(folded) = fold_constant_expr_data(publication, module_ref, result_ty, &expr)? {
         return Ok(folded.slot_trusting_same_module());
     }
-    Ok(intern_constant_expr_or_splat(module, expr))
+    Ok(intern_constant_expr_or_splat(publication, module, expr))
 }
 
 /// Intern the expression `data`, unless it is the expression
@@ -1843,14 +1959,19 @@ fn reinterned_expression(module: &ModuleCore, mut expr: ConstantExprData) -> IrR
 /// that splat ([`ConstantData::Splat`]). Upstream's `getSplat` and the same
 /// expression written out are one uniqued `ConstantExpr`, so the two must be
 /// one constant here.
-fn intern_constant_expr_or_splat(module: &ModuleCore, data: ConstantExprData) -> ValueSlot {
+fn intern_constant_expr_or_splat(
+    publication: ConstantPublication<'_>,
+    module: &ModuleCore,
+    data: ConstantExprData,
+) -> ValueSlot {
     match scalable_get_splat_element(module, &data) {
         Some(element) => intern_canonical_aggregate(
+            publication,
             module,
             data.result_ty,
             splat_canonical(ModuleRef::<DynBrand, ReadOnly>::new(module), element),
         ),
-        None => module.context().intern_constant_expr(data),
+        None => publication.intern_constant_expr(data),
     }
 }
 
@@ -1904,8 +2025,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> Type<'ctx, B, Cap> {
         self,
         key: &mut LayoutToken<'ctx, B>,
     ) -> IrResult<Option<Constant<'ctx, B, Cap>>> {
-        key.admit_fold(self.module.id())?;
-        Ok(crate::constant_fold::all_ones_constant_for_type(self))
+        let publication = key.admit_fold(self.module.id())?;
+        Ok(crate::constant_fold::all_ones_constant_for_type(
+            publication,
+            self,
+        ))
     }
 
     /// The all-zero constant of this type, or `None` for a type that has
@@ -2008,6 +2132,7 @@ fn canonical_constant_expr_flags(flags: ConstantExprFlags) -> ConstantExprFlags 
 /// Admit the constructor's canonical operands before publishing any splats.
 /// A verifier instead validates the stored operands exactly as written.
 fn canonicalize_constant_expr_data(
+    publication: ConstantPublication<'_>,
     module: &ModuleCore,
     data: &mut ConstantExprData,
 ) -> IrResult<()> {
@@ -2015,7 +2140,7 @@ fn canonicalize_constant_expr_data(
         && let Some(source_ty) = data.source_ty
         && let Some(count) = module.context().type_data(data.result_ty).element_count()
     {
-        return canonicalize_gep_operands(module, data, source_ty, count);
+        return canonicalize_gep_operands(publication, module, data, source_ty, count);
     }
     validate_constant_expr_data(module, data)
 }
@@ -2024,6 +2149,7 @@ fn canonicalize_constant_expr_data(
 /// splats scalar sequential indices. Record where to splat while walking
 /// the path, since creating a splat can change an existing value's uses.
 fn canonicalize_gep_operands(
+    publication: ConstantPublication<'_>,
     module: &ModuleCore,
     data: &mut ConstantExprData,
     mut current: TypeSlot,
@@ -2082,8 +2208,12 @@ fn canonicalize_gep_operands(
             result_count.min,
             result_count.scalable,
         );
-        data.operands[position] =
-            intern_canonical_aggregate(module, vector_ty, splat_canonical(module_ref, scalar));
+        data.operands[position] = intern_canonical_aggregate(
+            publication,
+            module,
+            vector_ty,
+            splat_canonical(module_ref, scalar),
+        );
     }
     Ok(())
 }
@@ -2402,8 +2532,13 @@ fn replace_constant_operand(
         return Ok(());
     }
     let fresh_from = module.context().value_count();
-    let Some(rewritten_id) =
-        constant_with_replaced_operand(module, user_id, from_id, replacement_id)?
+    let Some(rewritten_id) = constant_with_replaced_operand(
+        ConstantPublication::during_edit(edit),
+        module,
+        user_id,
+        from_id,
+        replacement_id,
+    )?
     else {
         return Ok(());
     };
@@ -2597,6 +2732,7 @@ fn move_users_in_place(
 }
 
 fn constant_with_replaced_operand(
+    publication: ConstantPublication<'_>,
     module: &ModuleCore,
     user_id: ValueSlot,
     from_id: ValueSlot,
@@ -2613,6 +2749,7 @@ fn constant_with_replaced_operand(
                 return Ok(None);
             }
             Ok(Some(aggregate_with_replaced_operand(
+                publication,
                 module,
                 ty,
                 elements,
@@ -2634,6 +2771,7 @@ fn constant_with_replaced_operand(
             }
             let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
             Ok(Some(intern_canonical_aggregate(
+                publication,
                 module,
                 ty,
                 splat_canonical(module_ref, replacement_id),
@@ -2654,7 +2792,7 @@ fn constant_with_replaced_operand(
             let Some(expr) = module.context().get_splat_shuffle(ty, replacement_id) else {
                 return Ok(None);
             };
-            reinterned_expression(module, expr).map(Some)
+            reinterned_expression(publication, module, expr).map(Some)
         }
         ConstantData::Expr(expr) => {
             if !expr.operands.contains(&from_id) {
@@ -2666,7 +2804,7 @@ fn constant_with_replaced_operand(
                     *operand = replacement_id;
                 }
             }
-            reinterned_expression(module, expr).map(Some)
+            reinterned_expression(publication, module, expr).map(Some)
         }
         ConstantData::PtrAuth {
             pointer,
@@ -2698,6 +2836,7 @@ fn constant_with_replaced_operand(
             }
             let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
             let rebuilt = module_ref.ptr_auth_admitted(
+                publication,
                 pointer,
                 key,
                 discriminator,
@@ -2739,6 +2878,7 @@ fn constant_with_replaced_operand(
 /// not, so a struct of nulls that are not all the replacement is updated in
 /// place and stays a `ConstantStruct`.
 fn aggregate_with_replaced_operand(
+    publication: ConstantPublication<'_>,
     module: &ModuleCore,
     ty: TypeSlot,
     elements: &[ValueSlot],
@@ -2769,12 +2909,12 @@ fn aggregate_with_replaced_operand(
     }
     if matches!(type_data, TypeData::Struct(_)) {
         // Update to the new value.
-        return context.intern_constant_aggregate(ty, values);
+        return publication.intern_constant_aggregate(ty, values);
     }
     // Check for any other type of constant-folding: `if (Constant *C =
     // getImpl(getType(), Values)) return C;` — `ConstantVector`'s asks
     // `getImpl(Values)`. Then update to the new value.
-    intern_element_list(module, ty, values)
+    intern_element_list(publication, module, ty, values)
 }
 
 pub(crate) fn advance_gep_index_type(
@@ -3493,12 +3633,13 @@ fn intern_poison<'ctx, B: ModuleBrand + 'ctx, Cap: Capability>(
 /// `ConstantArray::get`, `ConstantStruct::get` and `ConstantVector::get`
 /// (`const_array`, `const_struct`, `const_vector`).
 pub(super) fn intern_aggregate<'ctx, B: ModuleBrand + 'ctx, Cap: Capability>(
+    publication: ConstantPublication<'_>,
     ty: Type<'ctx, B, Cap>,
     ids: Box<[ValueSlot]>,
 ) -> ConstantAggregate<'ctx, B, Cap> {
     let module = ty.module;
     let slot = ty.slot_trusting_same_module();
-    let id = intern_element_list(module.module(), slot, ids);
+    let id = intern_element_list(publication, module.module(), slot, ids);
     ConstantAggregate::from_parts(constant_handle(id, module, slot))
 }
 
@@ -3507,6 +3648,7 @@ pub(super) fn intern_aggregate<'ctx, B: ModuleBrand + 'ctx, Cap: Capability>(
 /// names ([`canonical_aggregate`]), and otherwise the list, uniqued — the
 /// `getOrCreate` that follows `getImpl`.
 pub(crate) fn intern_element_list(
+    publication: ConstantPublication<'_>,
     module: &ModuleCore,
     ty: TypeSlot,
     elements: Box<[ValueSlot]>,
@@ -3514,13 +3656,14 @@ pub(crate) fn intern_element_list(
     let context = module.context();
     let module_ref = ModuleRef::<DynBrand, ReadOnly>::new(module);
     match canonical_aggregate(module_ref, context.type_data(ty), &elements) {
-        Some(canonical) => intern_canonical_aggregate(module, ty, canonical),
-        None => context.intern_constant_aggregate(ty, elements),
+        Some(canonical) => intern_canonical_aggregate(publication, module, ty, canonical),
+        None => publication.intern_constant_aggregate(ty, elements),
     }
 }
 
 /// The uniqued constant `canonical` names, at type `ty`.
 pub(crate) fn intern_canonical_aggregate(
+    publication: ConstantPublication<'_>,
     module: &ModuleCore,
     ty: TypeSlot,
     canonical: CanonicalAggregate,
@@ -3530,7 +3673,7 @@ pub(crate) fn intern_canonical_aggregate(
         CanonicalAggregate::Zero => context.intern_constant_aggregate_zero(ty),
         CanonicalAggregate::Undefined(Undefined::Undef) => context.intern_constant_undef(ty),
         CanonicalAggregate::Undefined(Undefined::Poison) => context.intern_constant_poison(ty),
-        CanonicalAggregate::Splat(element) => context.intern_constant_splat(ty, element),
+        CanonicalAggregate::Splat(element) => publication.intern_constant_splat(ty, element),
     }
 }
 
@@ -3697,7 +3840,9 @@ mod tests {
             ConstantExprFlags::none(),
         )?;
         let replacement = i64_ty.const_zero().as_constant();
+        let (_, publication) = key.constants().admit_user()?;
         let rewritten = constant_with_replaced_operand(
+            publication,
             m.core_ref(),
             expr.slot_trusting_same_module(),
             ptr_as_int.slot_trusting_same_module(),

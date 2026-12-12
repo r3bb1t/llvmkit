@@ -167,17 +167,32 @@ whether repeated incoming edges count separately. For `callbr`, use
 accepts inline-assembly label edges. Targets requiring
 `llvm.callbr.landingpad` remain direct destinations.
 
-Use `FnPatch::replace_phi_incoming_erased` to change the value contributed
-by one predecessor. It checks the expected old value and the new value's
-type and availability. Parallel edges from that predecessor receive the
-same replacement.
+Capture an owned target while reading the instruction. A target can leave
+a read phase without borrowing the IR. An ordinary `Use` records the
+endpoints and index for inspection, but cannot prove they stayed current.
 
-Use `replace_operand_erased` with the observed `Use` from a supported
-instruction to edit one occurrence. It checks the original operand and
-the replacement's exact type and dominance before updating the use lists.
-This entry supports binary arithmetic, floating-point negation and
-comparison, and load and store operands. For a memory access, the
-replacement must satisfy the alignment and access flags on the instruction.
+- For a binary operation, floating-point negation, floating-point comparison,
+  load or store, capture `let target = non_terminator.operand_target(index)?;`.
+  Apply `editor.replace_operand_erased(&target, replacement)?;` to edit
+  exactly that occurrence. The editor checks the original operand and
+  the replacement's exact type and dominance. A replacement must respect
+  the alignment and access flags of a memory instruction.
+- For a PHI, capture `let target = phi.incoming_target(predecessor, old)?;`.
+  Apply `editor.replace_phi_incoming_erased(&target, replacement)?;`.
+  The editor checks availability on the predecessor edge and changes
+  all parallel contributions from that predecessor together.
+
+The editor checks the user's identity, placement and revision before writing.
+Changing the instruction and restoring its old operand still expires the
+observation. Acquire a new target for a second edit of the same instruction.
+A no-op leaves the target current.
+
+During a worklist walk, apply either target through the mutable
+`WorklistScope` returned by `editor.worklist()`. This exclusively borrows the patch. Call
+`step`, `erase`, `replace_all_uses` and `constant_fold_instruction` on the
+scope until the traversal finishes. Its replacement methods
+use the same checks and schedule the user and previous definition again
+when the operand changes.
 
 Use `repair_ssa_erased` on a body or CFG editor to compute a value from
 `SsaDefinition`s. Choose `SsaPosition::EndOfBlock` for a block-end value and

@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use super::{DebugUses, would_be_trivially_dead};
+
 use crate::analysis::value_tracking::pointer_analysis::GepOperator;
 use crate::capability::Capability;
 use crate::di_expression_optimizer::{ExpressionOpcode, fold_constant_math};
@@ -28,10 +30,42 @@ enum Salvage<'module, B: ModuleBrand, C: Capability> {
     NeedsOtherOperands,
 }
 
-pub(crate) fn can_salvage<B: ModuleBrand, C: Capability>(
-    instruction: &InstructionView<'_, B, C>,
-) -> bool {
-    !matches!(salvage(instruction), Salvage::NeedsOtherOperands)
+/// Decide on the rewrite while the graph is coherent. In particular,
+/// constant operands and GEP offsets must be inspected before arming
+/// the publication guard. Nothing can call out between planning and
+/// applying the rewrite in the editor.
+pub(crate) struct DeadInstruction<'module, B: ModuleBrand, C: Capability> {
+    value: Value<'module, B, C>,
+    replacement: Salvage<'module, B, C>,
+}
+
+pub(crate) fn prepare_dead_instruction<'module, B: ModuleBrand, C: Capability>(
+    instruction: &InstructionView<'module, B, C>,
+) -> Option<DeadInstruction<'module, B, C>> {
+    let value = instruction.to_erased();
+    let uses = value
+        .module
+        .context()
+        .use_list_of(value.slot_trusting_same_module())
+        .borrow();
+    if uses
+        .iter()
+        .any(|edge| !matches!(edge, ValueUse::DebugRecord { .. }))
+    {
+        return None;
+    }
+    if !would_be_trivially_dead(instruction, DebugUses::Salvage) {
+        return None;
+    }
+    let replacement = if uses.is_empty() {
+        Salvage::Kill
+    } else {
+        salvage(instruction)
+    };
+    if matches!(replacement, Salvage::NeedsOtherOperands) {
+        return None;
+    }
+    Some(DeadInstruction { value, replacement })
 }
 
 // Local.cpp::salvageDebugInfoImpl and getSalvageOpsForBinOp. The typed
@@ -265,20 +299,12 @@ struct RecordUse {
 
 pub(crate) fn salvage_debug_info<B: ModuleBrand>(
     edit: &PendingSemanticEdit<'_>,
-    instruction: &InstructionView<'_, B>,
+    plan: DeadInstruction<'_, B, crate::Mutable>,
 ) {
     let core = edit.core();
-    let value = instruction.to_erased();
+    let DeadInstruction { value, replacement } = plan;
     let from = value.slot_trusting_same_module();
-    let users = record_users(core, from);
-    if users.is_empty() {
-        return;
-    }
-    let replacement = salvage(instruction);
-    if matches!(replacement, Salvage::NeedsOtherOperands) {
-        return;
-    }
-    for user in users {
+    for user in record_users(core, from) {
         let ValueKindData::Instruction(anchor) = &core.context().value_data(user.anchor).kind
         else {
             continue;

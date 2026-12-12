@@ -33,11 +33,23 @@ use crate::r#type::{Type, TypeKind};
 use crate::value::{FloatValue, IntValue, IntoPointerValue, PointerValue, Value, ValueSlotAccess};
 use crate::value_id::{TypedFunctionId, TypedVarArgsFunctionId};
 
+/// A signature may be requested on its own or as part of a value
+/// publication that needs a fresh revision after the last registration.
+pub(crate) enum SignatureTarget {
+    TypeOnly,
+    PublishValue,
+}
+
 /// What minting signature `Ret (Params...)` would answer, creating nothing: one
 /// plan over the return and every parameter, in the order
 /// [`FunctionReturn::ir_type`] and [`FunctionParamList::ir_types`] mint them, so
-/// a later refusal leaves no earlier struct behind.
-pub(crate) fn plan_signature_mint<'ctx, Ret, Params, B>(module: ModuleRef<'ctx, B>) -> IrResult<()>
+/// a later planned refusal leaves no earlier struct behind. Return whether
+/// this signature would register any named types. A custom schema can also
+/// explicitly request a separate registration during its callback.
+pub(crate) fn plan_signature_mint<'ctx, Ret, Params, B>(
+    module: ModuleRef<'ctx, B>,
+    target: SignatureTarget,
+) -> IrResult<bool>
 where
     Ret: FunctionReturn,
     Params: FunctionParamList,
@@ -45,7 +57,14 @@ where
 {
     let mut plan = MintPlan::new();
     Ret::plan_mint(module.read_only(), &mut plan, CrateOnly(()))?;
-    Params::plan_mints(module.read_only(), &mut plan, CrateOnly(()))
+    Params::plan_mints(module.read_only(), &mut plan, CrateOnly(()))?;
+    if plan.registrations() == 0 {
+        return Ok(false);
+    }
+    module
+        .module()
+        .check_signature_capacity(plan.registrations(), target)?;
+    Ok(true)
 }
 
 /// Preflight a typed declaration or call before its first semantic write.

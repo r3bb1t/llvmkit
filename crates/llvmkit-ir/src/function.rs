@@ -27,7 +27,8 @@
 //! basic blocks and to any [`IrBuilder`](crate::IrBuilder) positioned
 //! inside them, so the builder's `ret` can be statically typed.
 
-use core::cell::{Cell, RefCell};
+use crate::layout_token::ConstantPublication;
+use core::cell::Cell;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
@@ -1144,9 +1145,9 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             .label_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let bb_id = edit.core().context().push_value(ValueData {
+        let bb_id = edit.push_value(ValueData {
             ty: label_ty,
-            name: RefCell::new(None),
+            name: PublicationStorage::new(None),
             debug_loc: None,
             kind: ValueKindData::BasicBlock(BasicBlockData::new(Some(self.id))),
             use_list: UseListStorage::new(),
@@ -1364,9 +1365,11 @@ impl<'ctx, B: ModuleBrand> Globals<'_, 'ctx, B> {
             .ptr_type(addr_space)
             .as_type()
             .slot_trusting_same_module();
-        let id = owner
-            .context()
-            .intern_constant_gep_offset(ptr_ty, function.id, 0);
+        let id = ConstantPublication::from_globals(self).intern_constant_gep_offset(
+            ptr_ty,
+            function.id,
+            0,
+        );
         Ok(Constant::from_parts(Value::from_parts(id, owner, ptr_ty)))
     }
 }
@@ -1662,7 +1665,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        match &v.data().kind {
+        match &v.live_data()?.kind {
             ValueKindData::Function(f) => Ok(Self {
                 // Internal: a re-wrap that keeps `v`'s own module.
                 id: v.slot_trusting_same_module(),

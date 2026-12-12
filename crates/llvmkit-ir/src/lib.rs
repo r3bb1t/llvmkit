@@ -275,8 +275,8 @@ pub use instr_types::{
 };
 pub use instruction::{
     CastKind, Classified, ComputationInstruction, ComputationTarget, Instruction, InstructionKind,
-    InstructionView, NonTerminator, PhiKind, PlacedInstruction, ReplaceableTerminator,
-    TerminatorKind,
+    InstructionView, NonTerminator, OperandTarget, PhiIncomingTarget, PhiKind, PlacedInstruction,
+    ReplaceableTerminator, TerminatorKind,
 };
 pub use instructions::{
     AddInst, AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst,

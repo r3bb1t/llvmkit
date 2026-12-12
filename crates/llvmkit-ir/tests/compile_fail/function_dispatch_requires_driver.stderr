@@ -1,0 +1,47 @@
+error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+  --> tests/compile_fail/function_dispatch_requires_driver.rs:20:9
+   |
+20 |         <PatchBody as FnMemberExec>::run_member::<DynBrand, (), P>(&mut pass, token, function, fam);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ --------- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+   |
+note: associated function defined here
+  --> src/pass_manager.rs
+   |
+   |     fn run_member<'m, 'ctx, B, R, P>(
+   |        ^^^^^^^^^^
+help: provide the argument
+   |
+20 |         <PatchBody as FnMemberExec>::run_member::<DynBrand, (), P>(/* llvmkit_ir::crate_only::CrateOnly */, &mut pass, token, function, fam);
+   |                                                                    ++++++++++++++++++++++++++++++++++++++++
+
+error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+  --> tests/compile_fail/function_dispatch_requires_driver.rs:22:9
+   |
+22 |         FunctionPipelineMember::<DynBrand, LeafMember>::run_member(&mut pass, token, function, fam);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^            ----- argument #2 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+   |
+note: method defined here
+  --> src/pass_manager.rs
+   |
+   |     fn run_member<'m>(
+   |        ^^^^^^^^^^
+help: provide the argument
+   |
+22 |         FunctionPipelineMember::<DynBrand, LeafMember>::run_member(&mut pass, /* llvmkit_ir::crate_only::CrateOnly */, token, function, fam);
+   |                                                                               ++++++++++++++++++++++++++++++++++++++++
+
+error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+  --> tests/compile_fail/function_dispatch_requires_driver.rs:24:9
+   |
+24 |         FunctionPassList::<DynBrand, (LeafMember,)>::run_all(&mut (pass,), token, function, fam);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^               ----- argument #2 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+   |
+note: method defined here
+  --> src/pass_manager.rs
+   |
+   |     fn run_all<'m>(
+   |        ^^^^^^^
+help: provide the argument
+   |
+24 |         FunctionPassList::<DynBrand, (LeafMember,)>::run_all(&mut (pass,), /* llvmkit_ir::crate_only::CrateOnly */, token, function, fam);
+   |                                                                            ++++++++++++++++++++++++++++++++++++++++

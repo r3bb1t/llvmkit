@@ -51,7 +51,10 @@ join:
                 let repaired =
                     editor.repair_ssa_erased(position, user.ty(), "merged", &definitions)?;
                 assert_eq!(repaired.inserted_phis(), &[repaired.value()]);
-                editor.replace_operand_erased(user.operand_use(1).unwrap(), repaired.value())?;
+                editor.replace_operand_erased(
+                    &user.as_non_terminator().unwrap().operand_target(1)?,
+                    repaired.value(),
+                )?;
                 let repeated =
                     editor.repair_ssa_erased(position, user.ty(), "again", &definitions)?;
                 assert_eq!(repeated.value(), repaired.value());
@@ -126,7 +129,10 @@ dead:
                     phi.incomings()
                         .any(|(value, block)| block == loop_block.id() && value.id() == local.id())
                 );
-                editor.replace_operand_erased(first.operand_use(0).unwrap(), result.value())?;
+                editor.replace_operand_erased(
+                    &first.as_non_terminator().unwrap().operand_target(0)?,
+                    result.value(),
+                )?;
                 let no_definition = editor.repair_ssa_erased(
                     SsaPosition::EndOfBlock(dead.id()),
                     first.ty(),

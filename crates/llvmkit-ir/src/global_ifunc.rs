@@ -332,7 +332,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
     type Error = IrError;
 
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        match &v.data().kind {
+        match &v.live_data()?.kind {
             ValueKindData::GlobalIfunc(_) => Ok(Self {
                 // Internal: a re-wrap that keeps `v`'s own module.
                 id: v.slot_trusting_same_module(),

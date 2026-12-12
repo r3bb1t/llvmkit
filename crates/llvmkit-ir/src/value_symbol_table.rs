@@ -13,22 +13,23 @@
 //! value — functions, global variables, aliases and ifuncs alike
 //! (`Module::getValueSymbolTable`).
 
-use core::cell::{Cell, RefCell};
+use core::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
-use super::module::PendingSemanticEdit;
+use super::module::{ModuleCore, PendingSemanticEdit};
+use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::value::ValueSlot;
 use crate::{IrError, IrResult, NamedPublicationError};
 
-/// Flat name → value-id table. Wrapped in `RefCell` so the same
-/// `&'ctx Function<'ctx>` borrow can read and write it.
-#[derive(Debug, Default)]
+/// A binding, its spelling on the value and the suffix counter change
+/// under one edit. Selecting a name reads the counter without advancing it.
+#[derive(Debug)]
 pub(crate) struct ValueSymbolTable {
-    by_name: RefCell<HashMap<String, ValueSlot>>,
-    last_unique: Cell<u32>,
+    by_name: PublicationStorage<HashMap<String, ValueSlot>>,
+    last_unique: PublicationCell<u32>,
     // Let a unit test fill the suffix space without allocating billions of names.
     #[cfg(test)]
-    test_suffix_mask: Cell<Option<u32>>,
+    test_suffix_mask: PublicationCell<Option<u32>>,
 }
 
 fn unique_spelling(requested: &str, suffix: u32, append_dot: bool) -> String {
@@ -61,7 +62,7 @@ impl PreparedLocalName<'_> {
     /// it had in another table, hence the identity check on removal.
     pub(super) fn publish(self, edit: &PendingSemanticEdit<'_>, id: ValueSlot) {
         let value = edit.core().context().value_data(id);
-        let mut current = value.name.borrow_mut();
+        let mut current = value.name.write(edit);
         let next = if self.spelling.is_empty() {
             None
         } else {
@@ -145,7 +146,7 @@ impl ParameterNames {
         table: &ValueSymbolTable,
         args: &[ValueSlot],
     ) {
-        table.last_unique.set(self.suffix);
+        table.last_unique.set(edit, self.suffix);
         for (index, name) in self.names {
             // The declaration used the exact signature admitted in prepare.
             table.bind_fresh(edit, args[index], &name);
@@ -153,11 +154,14 @@ impl ParameterNames {
     }
 }
 
-type PendingInsertion<'a, T> = (ValueSlot, (T, PendingSemanticEdit<'a>));
-
 impl ValueSymbolTable {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            by_name: PublicationStorage::new(HashMap::new()),
+            last_unique: PublicationCell::new(0),
+            #[cfg(test)]
+            test_suffix_mask: PublicationCell::new(None),
+        }
     }
 
     pub(super) fn validate_name(requested: &str) -> Result<(), NamedPublicationError> {
@@ -241,38 +245,47 @@ impl ValueSymbolTable {
     pub(super) fn bind_fresh(&self, edit: &PendingSemanticEdit<'_>, id: ValueSlot, name: &str) {
         if !name.is_empty() {
             self.bind(edit, name.to_owned(), id, self.last_unique.get());
-            *edit.core().context().value_data(id).name.borrow_mut() = Some(name.to_owned());
+            *edit.core().context().value_data(id).name.write(edit) = Some(name.to_owned());
         }
     }
 
-    fn bind(&self, _edit: &PendingSemanticEdit<'_>, name: String, id: ValueSlot, suffix: u32) {
-        self.by_name.borrow_mut().insert(name, id);
-        self.last_unique.set(suffix);
+    fn bind(&self, edit: &PendingSemanticEdit<'_>, name: String, id: ValueSlot, suffix: u32) {
+        self.by_name.write(edit).insert(name, id);
+        self.last_unique.set(edit, suffix);
     }
 
-    /// The closure must hand back the pending edit alongside the inserted
-    /// instruction. Completion is possible only after binding the name.
-    pub(super) fn insert_local_name<'a, T, E: From<NamedPublicationError>>(
+    /// Reserve the publication before handing the spelling to the
+    /// instruction allocator. No nested publication can claim this name
+    /// between selection and binding. Callers finish user conversions first.
+    pub(super) fn insert_local_name<T, E: From<NamedPublicationError>>(
         &self,
+        owner: &ModuleCore,
+        writer: Option<&Cell<u64>>,
         requested: &str,
-        insert: impl FnOnce(String) -> Result<PendingInsertion<'a, T>, E>,
-    ) -> Result<(T, PendingSemanticEdit<'a>), E> {
+        insert: impl FnOnce(&PendingSemanticEdit<'_>, String) -> Result<(ValueSlot, T), E>,
+    ) -> Result<T, E> {
         let name = self.prepare_local_name(requested)?;
-        let (slot, (value, edit)) = insert(name.spelling.clone())?;
+        let edit = owner
+            .begin_publication(writer)
+            .map_err(NamedPublicationError::from)?;
+        let (slot, value) = insert(&edit, name.spelling.clone())?;
         self.bind(&edit, name.spelling, slot, name.suffix);
-        Ok((value, edit))
+        edit.complete();
+        Ok(value)
     }
 
     #[cfg(test)]
-    fn create_value_name(&self, requested: &str, id: ValueSlot, append_dot: bool) -> String {
+    fn create_value_name(
+        &self,
+        owner: &ModuleCore,
+        requested: &str,
+        id: ValueSlot,
+        append_dot: bool,
+    ) -> String {
         let name = self
             .prepare_name(requested, append_dot)
             .expect("available spelling");
-        let owner = crate::Module::dynamic("table");
-        let edit = owner
-            .core_ref()
-            .begin_semantic_edit()
-            .expect("fresh revision");
+        let edit = owner.begin_semantic_edit().expect("fresh revision");
         self.bind(&edit, name.spelling.clone(), id, name.suffix);
         edit.complete();
         name.spelling
@@ -292,8 +305,8 @@ impl ValueSymbolTable {
         }
     }
 
-    fn remove_value_name(&self, _edit: &PendingSemanticEdit<'_>, name: &str, id: ValueSlot) {
-        let mut map = self.by_name.borrow_mut();
+    fn remove_value_name(&self, edit: &PendingSemanticEdit<'_>, name: &str, id: ValueSlot) {
+        let mut map = self.by_name.write(edit);
         if map.get(name).copied() == Some(id) {
             map.remove(name);
         }
@@ -319,25 +332,31 @@ mod tests {
     /// counter steps by one.
     #[test]
     fn the_unique_name_counter_wraps_like_upstreams_uint32_t() {
+        let owner = crate::Module::dynamic("instruction-name");
+        let core = owner.core_ref();
         let table = ValueSymbolTable::new();
         assert_eq!(
-            table.create_value_name("a", ValueSlot::from_index(0), true),
+            table.create_value_name(core, "a", ValueSlot::from_index(0), true),
             "a"
         );
 
-        table.last_unique.set(41);
+        let edit = core.begin_semantic_edit().expect("test suffix");
+        table.last_unique.set(&edit, 41);
+        edit.complete();
         assert_eq!(
-            table.create_value_name("a", ValueSlot::from_index(1), true),
+            table.create_value_name(core, "a", ValueSlot::from_index(1), true),
             "a.42"
         );
 
-        table.last_unique.set(u32::MAX - 1);
+        let edit = core.begin_semantic_edit().expect("test suffix");
+        table.last_unique.set(&edit, u32::MAX - 1);
+        edit.complete();
         assert_eq!(
-            table.create_value_name("a", ValueSlot::from_index(2), true),
+            table.create_value_name(core, "a", ValueSlot::from_index(2), true),
             "a.4294967295"
         );
         assert_eq!(
-            table.create_value_name("a", ValueSlot::from_index(3), true),
+            table.create_value_name(core, "a", ValueSlot::from_index(3), true),
             "a.0"
         );
         assert_eq!(table.last_unique.get(), 0);
@@ -347,16 +366,23 @@ mod tests {
     /// `llvm/lib/IR/ValueSymbolTable.cpp::ValueSymbolTable::makeUniqueName`.
     #[test]
     fn checked_name_publication_preserves_the_next_suffix_on_refusal() {
+        let owner = crate::Module::dynamic("instruction-name");
+        let core = owner.core_ref();
         let table = ValueSymbolTable::new();
         let original = ValueSlot::from_index(0);
         let collision = ValueSlot::from_index(1);
         let emitted = ValueSlot::from_index(2);
-        assert_eq!(table.create_value_name("sum", original, false), "sum");
-        assert_eq!(table.create_value_name("sum0", collision, false), "sum0");
-        table.last_unique.set(u32::MAX);
+        assert_eq!(table.create_value_name(core, "sum", original, false), "sum");
+        assert_eq!(
+            table.create_value_name(core, "sum0", collision, false),
+            "sum0"
+        );
+        let edit = core.begin_semantic_edit().expect("test suffix");
+        table.last_unique.set(&edit, u32::MAX);
+        edit.complete();
 
         assert!(matches!(
-            table.insert_local_name::<(), IrError>("sum\0", |_| {
+            table.insert_local_name::<(), IrError>(core, None, "sum\0", |_, _| {
                 panic!("invalid names must be refused before insertion")
             }),
             Err(IrError::InvalidValueName {
@@ -364,24 +390,24 @@ mod tests {
                 ..
             })
         ));
-        assert!(matches!(
-            table.insert_local_name::<(), IrError>("sum", |spelling| {
-                assert_eq!(spelling, "sum1");
-                Err(IrError::EditRevisionExhausted)
-            }),
-            Err(IrError::EditRevisionExhausted)
-        ));
+        core.with_assembly_observation(|| {
+            assert!(matches!(
+                table.insert_local_name::<(), IrError>(core, None, "sum", |_, _| {
+                    panic!("refused publication must precede allocation")
+                }),
+                Err(IrError::MutationWhilePrinting)
+            ));
+            Ok(())
+        })
+        .expect("observe the table during refusal");
         assert_eq!(table.last_unique.get(), u32::MAX);
         assert_eq!(table.lookup("sum1"), None);
 
-        let owner = crate::Module::dynamic("instruction-name");
-        let (spelling, edit) = table
-            .insert_local_name("sum", |spelling| {
-                let edit = owner.core_ref().begin_semantic_edit()?;
-                Ok::<_, IrError>((emitted, (spelling, edit)))
+        let spelling = table
+            .insert_local_name(core, None, "sum", |_, spelling| {
+                Ok::<_, IrError>((emitted, spelling))
             })
             .expect("emit into the selected vacancy");
-        edit.complete();
         assert_eq!(spelling, "sum1");
         assert_eq!(table.last_unique.get(), 1);
         assert_eq!(table.lookup("sum"), Some(original));

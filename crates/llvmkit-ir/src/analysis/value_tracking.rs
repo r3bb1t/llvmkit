@@ -49,6 +49,7 @@ use crate::pass_manager::analysis_manager::{
     FunctionAnalysisQueries, FunctionAnalysisResult, FunctionAnalysisVacancy, PrefetchableAnalysis,
     PreservedAnalyses,
 };
+use crate::publication_cell::PublicationCell;
 use crate::support::alignment::Align;
 use crate::support::ap_int::Signedness;
 // `Type::getScalarType` is ported once, at the slot layer, in `type.rs`;
@@ -59,7 +60,7 @@ use crate::r#type::{
 };
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::{ApInt, IrError, IrResult, KnownBits, ShiftAmountKnowledge};
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use core::cmp::Ordering;
 use core::marker::PhantomData;
 use core::ops::Not;
@@ -1320,7 +1321,7 @@ fn intrinsic_semantic_for_callee<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 fn intrinsic_known_bits<'a, 'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     anchor: Value<'ctx, B, C>,
     semantic: IntrinsicSemantic,
-    args: &[Cell<ValueSlot>],
+    args: &[PublicationCell<ValueSlot>],
     query: &ValueTrackingQuery<'a, 'ctx, B>,
     depth: u32,
     stack: &mut HashSet<ValueSlot>,
@@ -3155,7 +3156,7 @@ fn is_known_to_be_a_power_of_two_inner<'a, 'ctx, B: ModuleBrand + 'ctx, C: Capab
         return Ok(false);
     }
     let depth = depth + 1;
-    let operand = |slot: &Cell<ValueSlot>| value_from_slot(value, slot.get());
+    let operand = |slot: &PublicationCell<ValueSlot>| value_from_slot(value, slot.get());
     let recurse = |operand: Value<'ctx, B, C>, or_zero: bool| {
         is_known_to_be_a_power_of_two_inner(operand, or_zero, query, depth)
     };
@@ -7559,7 +7560,7 @@ mod tests {
         let edit = core
             .begin_semantic_edit()
             .expect("test fixture publication");
-        let id = core.context().push_value(value);
+        let id = core.context().push_unlinked_fixture(value);
         for op in operand_ids {
             edit.add_use(op, crate::value::ValueUse::Instruction(id));
         }

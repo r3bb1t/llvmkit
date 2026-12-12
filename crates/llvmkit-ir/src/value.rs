@@ -26,7 +26,7 @@
 
 use crate::Branded;
 use crate::analysis::value_tracking::pointer_analysis::global_value_or_self;
-use core::cell::RefCell;
+use crate::publication_cell::PublicationStorage;
 use core::iter::FusedIterator;
 use core::num::NonZeroUsize;
 
@@ -140,7 +140,9 @@ impl ValueSlot {
 #[derive(Debug)]
 pub(super) struct ValueData {
     pub(super) ty: TypeSlot,
-    pub(super) name: RefCell<Option<String>>,
+    /// Fresh payloads can supply the initial spelling. Renames after
+    /// insertion require the same publication guard as the symbol table.
+    pub(super) name: PublicationStorage<Option<String>>,
     pub(super) debug_loc: Option<DebugLoc>,
     pub(super) kind: ValueKindData,
     /// Reverse-direction use-list: every structural user that references this
@@ -457,6 +459,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     #[inline]
     pub(super) fn data(self) -> &'ctx ValueData {
         self.module.value_data(self.id)
+    }
+
+    /// Admit a fresh narrowing of a retained handle in its own module.
+    /// The arena keeps a retired value's type and category for historical
+    /// observations, so neither proves that the value is still live.
+    #[inline]
+    pub(super) fn live_data(self) -> IrResult<&'ctx ValueData> {
+        self.module.live_value_data(self.id)
     }
 
     /// This value's use list. An interned `ptr @g` wrapper reads the list of
@@ -1075,7 +1085,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// Scalar only — vector splats are not unwrapped here.
     pub fn to_const_int(self) -> Option<ApInt> {
         let constant = Constant::try_from(self).ok()?;
-        let int: ConstantIntValue<'_, IntDyn, B, C> = ConstantIntValue::try_from(constant).ok()?;
+        let int: ConstantIntValue<'_, IntDyn, B, C> =
+            ConstantIntValue::try_from_admitted(constant).ok()?;
         Some(int.ap_int())
     }
 }
@@ -1226,7 +1237,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> AdmittedRename<'ctx, B, C> {
                     .context()
                     .value_data(self.value.id)
                     .name
-                    .borrow_mut() = name;
+                    .write(edit) = name;
             }
         }
         self.value.update_after_name_change(edit);
@@ -1567,6 +1578,7 @@ macro_rules! decl_value_handle {
         {
             type Error = IrError;
             fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+                v.live_data()?;
                 let pred: fn(&TypeData) -> bool = $pred;
                 let ty = v.ty();
                 if pred(ty.data()) {
@@ -1869,6 +1881,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ct
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        v.live_data()?;
         PointerType::<A, B, C>::try_from(v.ty())?;
         Ok(Self::from_value_unchecked(v))
     }
@@ -2154,6 +2167,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        v.live_data()?;
         let ty = v.ty();
         if matches!(ty.data(), TypeData::Array { .. }) {
             Ok(Self {
@@ -2216,6 +2230,7 @@ where
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        v.live_data()?;
         let ty = v.ty();
         match ty.data() {
             TypeData::Array { elem, n } => {
@@ -2416,6 +2431,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        v.live_data()?;
         let ty = v.ty();
         if matches!(ty.data(), TypeData::Struct(_)) {
             Ok(Self {
@@ -2697,6 +2713,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        v.live_data()?;
         let ty = v.ty();
         if matches!(
             ty.data(),
@@ -2761,6 +2778,7 @@ where
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        v.live_data()?;
         let ty = v.ty();
         match ty.data() {
             TypeData::FixedVector { elem, n } => {
@@ -2871,6 +2889,28 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> fmt::Debug
 }
 
 impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> IntValue<'ctx, W, B, C> {
+    /// Check the marker of an already admitted value, including results
+    /// returned directly by the native constant folder.
+    #[inline]
+    pub(crate) fn narrow_admitted(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        let ty = v.ty();
+        let TypeData::Integer { bits } = ty.data() else {
+            return Err(IrError::TypeMismatch {
+                expected: TypeKindLabel::Integer,
+                got: ty.kind_label(),
+            });
+        };
+        if let Some(expected) = W::static_bits()
+            && expected != *bits
+        {
+            return Err(IrError::OperandWidthMismatch {
+                lhs: expected,
+                rhs: *bits,
+            });
+        }
+        Ok(Self::from_value_unchecked(v))
+    }
+
     /// Crate-internal: wrap a [`Value`] **claimed** to have type `iN` with
     /// width `W`, without checking that it does.
     ///
@@ -3076,20 +3116,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        let ty = v.ty();
-        if matches!(ty.data(), TypeData::Integer { .. }) {
-            Ok(Self {
-                id: v.id,
-                module: v.module,
-                ty: v.ty,
-                _w: PhantomData,
-            })
-        } else {
-            Err(IrError::TypeMismatch {
-                expected: TypeKindLabel::Integer,
-                got: ty.kind_label(),
-            })
-        }
+        v.live_data()?;
+        Self::narrow_admitted(v)
     }
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Argument<'ctx, B, C>>
@@ -3122,29 +3150,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> TryFrom<Instruction<'ctx, Attached, B>>
 
 /// Per-static-width narrowing.
 macro_rules! impl_int_value_static_try_from {
-    ($marker:ident, $bits:expr) => {
+    ($marker:ident) => {
         impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
             for IntValue<'ctx, $marker, B, C>
         {
             type Error = IrError;
             fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-                let ty = v.ty();
-                match ty.data() {
-                    TypeData::Integer { bits } if *bits == $bits => Ok(Self {
-                        id: v.id,
-                        module: v.module,
-                        ty: v.ty,
-                        _w: PhantomData,
-                    }),
-                    TypeData::Integer { bits } => Err(IrError::OperandWidthMismatch {
-                        lhs: $bits,
-                        rhs: *bits,
-                    }),
-                    _ => Err(IrError::TypeMismatch {
-                        expected: TypeKindLabel::Integer,
-                        got: ty.kind_label(),
-                    }),
-                }
+                v.live_data()?;
+                Self::narrow_admitted(v)
             }
         }
         impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Argument<'ctx, B, C>>
@@ -3192,36 +3205,22 @@ macro_rules! impl_int_value_static_try_from {
         }
     };
 }
-impl_int_value_static_try_from!(bool, 1);
-impl_int_value_static_try_from!(i8, 8);
-impl_int_value_static_try_from!(i16, 16);
-impl_int_value_static_try_from!(i32, 32);
-impl_int_value_static_try_from!(i64, 64);
-impl_int_value_static_try_from!(i128, 128);
+impl_int_value_static_try_from!(bool);
+impl_int_value_static_try_from!(i8);
+impl_int_value_static_try_from!(i16);
+impl_int_value_static_try_from!(i32);
+impl_int_value_static_try_from!(i64);
+impl_int_value_static_try_from!(i128);
 // Const-generic narrowing: `Value` / `Argument` / `Constant` /
 // `Instruction` / `IntValue<'ctx, IntDyn>` -> `IntValue<'ctx,
-// Width<N>>`. Pattern matches `impl_int_value_static_try_from!` but
-// the bit-count comes from the const generic `N` instead of a
-// macro literal.
+// Width<N>>`. The marker supplies its bit count through `IntWidth`.
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability, const N: u32> TryFrom<Value<'ctx, B, C>>
     for IntValue<'ctx, Width<N>, B, C>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        let ty = v.ty();
-        match ty.data() {
-            TypeData::Integer { bits } if *bits == N => Ok(Self {
-                id: v.id,
-                module: v.module,
-                ty: v.ty,
-                _w: PhantomData,
-            }),
-            TypeData::Integer { bits } => Err(IrError::OperandWidthMismatch { lhs: N, rhs: *bits }),
-            _ => Err(IrError::TypeMismatch {
-                expected: TypeKindLabel::Integer,
-                got: ty.kind_label(),
-            }),
-        }
+        v.live_data()?;
+        Self::narrow_admitted(v)
     }
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability, const N: u32> TryFrom<Argument<'ctx, B, C>>
@@ -3320,6 +3319,25 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> fmt::Debug
 }
 
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FloatValue<'ctx, K, B, C> {
+    /// Check the marker of an already admitted value, including results
+    /// returned directly by the native constant folder.
+    #[inline]
+    pub(crate) fn narrow_admitted(v: Value<'ctx, B, C>) -> IrResult<Self> {
+        let ty = v.ty();
+        let expected = K::ieee_kind();
+        let matches = match expected {
+            Some(kind) => ty.kind_label() == kind,
+            None => ty.is_floating_point(),
+        };
+        if !matches {
+            return Err(IrError::TypeMismatch {
+                expected: expected.unwrap_or(TypeKindLabel::Float),
+                got: ty.kind_label(),
+            });
+        }
+        Ok(Self::from_value_unchecked(v))
+    }
+
     /// Crate-internal: wrap a [`Value`] **claimed** to have a float type of
     /// kind `K`, without checking that it does.
     ///
@@ -3484,29 +3502,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 {
     type Error = IrError;
     fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-        let ty = v.ty();
-        if matches!(
-            ty.data(),
-            TypeData::Half
-                | TypeData::Bfloat
-                | TypeData::Float
-                | TypeData::Double
-                | TypeData::X86Fp80
-                | TypeData::Fp128
-                | TypeData::PpcFp128
-        ) {
-            Ok(Self {
-                id: v.id,
-                module: v.module,
-                ty: v.ty,
-                _k: PhantomData,
-            })
-        } else {
-            Err(IrError::TypeMismatch {
-                expected: TypeKindLabel::Float,
-                got: ty.kind_label(),
-            })
-        }
+        v.live_data()?;
+        Self::narrow_admitted(v)
     }
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Argument<'ctx, B, C>>
@@ -3535,25 +3532,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> TryFrom<Instruction<'ctx, Attached, B>>
 }
 
 macro_rules! impl_float_value_static_try_from {
-    ($marker:ident, $variant:ident, $label:ident) => {
+    ($marker:ident) => {
         impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
             for FloatValue<'ctx, $marker, B, C>
         {
             type Error = IrError;
             fn try_from(v: Value<'ctx, B, C>) -> IrResult<Self> {
-                let ty = v.ty();
-                match ty.data() {
-                    TypeData::$variant => Ok(Self {
-                        id: v.id,
-                        module: v.module,
-                        ty: v.ty,
-                        _k: PhantomData,
-                    }),
-                    _ => Err(IrError::TypeMismatch {
-                        expected: TypeKindLabel::$label,
-                        got: ty.kind_label(),
-                    }),
-                }
+                v.live_data()?;
+                Self::narrow_admitted(v)
             }
         }
         impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Argument<'ctx, B, C>>
@@ -3598,13 +3584,13 @@ macro_rules! impl_float_value_static_try_from {
         }
     };
 }
-impl_float_value_static_try_from!(Half, Half, Half);
-impl_float_value_static_try_from!(Bfloat, Bfloat, Bfloat);
-impl_float_value_static_try_from!(f32, Float, Float);
-impl_float_value_static_try_from!(f64, Double, Double);
-impl_float_value_static_try_from!(Fp128, Fp128, Fp128);
-impl_float_value_static_try_from!(X86Fp80, X86Fp80, X86Fp80);
-impl_float_value_static_try_from!(PpcFp128, PpcFp128, PpcFp128);
+impl_float_value_static_try_from!(Half);
+impl_float_value_static_try_from!(Bfloat);
+impl_float_value_static_try_from!(f32);
+impl_float_value_static_try_from!(f64);
+impl_float_value_static_try_from!(Fp128);
+impl_float_value_static_try_from!(X86Fp80);
+impl_float_value_static_try_from!(PpcFp128);
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> fmt::Display for Value<'ctx, B, C> {
     /// Print as `<type> <ref>`. Mirrors LLVM's `Value::print`.

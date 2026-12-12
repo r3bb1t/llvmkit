@@ -599,3 +599,48 @@ fn function_body_requires_its_own_operand_writer_to_finish() -> IrResult<()> {
     ));
     Ok(())
 }
+
+/// llvmkit-specific lifetime check for llvm/lib/Analysis/ConstantFolding.cpp
+/// ConstantFoldConstant. LLVM deletes a sentinel after Value::doRAUW. The
+/// retained handles of both the sentinel and its old vector must stop folding.
+#[test]
+fn analysis_preserves_pending_constants_and_refuses_retired_ones() -> IrResult<()> {
+    use llvmkit_ir::{DataLayout, constant_fold_constant, shufflevector_mask_from_constant};
+
+    let mut module = Module::dynamic("fold-retired");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let forward = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
+    let pending = forward.as_constant();
+    let zero = ty.const_zero().as_constant();
+    let vector = ir.vector_type_n::<i32, 2>();
+    let mask = vector
+        .const_vector(layout.constants(), [zero, pending])?
+        .as_constant();
+    let dl = DataLayout::default();
+    for incomplete in [pending, mask] {
+        assert_eq!(
+            constant_fold_constant(&mut layout, incomplete, &dl, None)?,
+            incomplete
+        );
+    }
+    assert!(shufflevector_mask_from_constant(mask).is_none());
+    let one = ty.const_int(1_i32).as_constant();
+    forward.replace_all_uses_with(&mut layout, one.as_erased())?;
+    for retired in [pending, mask] {
+        assert!(matches!(
+            constant_fold_constant(&mut layout, retired, &dl, None),
+            Err(IrError::ErasedValueId)
+        ));
+    }
+    assert!(shufflevector_mask_from_constant(mask).is_none());
+    let live = vector
+        .const_vector(layout.constants(), [zero, one])?
+        .as_constant();
+    assert_eq!(constant_fold_constant(&mut layout, live, &dl, None)?, live);
+    assert!(shufflevector_mask_from_constant(live).is_some());
+    Ok(())
+}

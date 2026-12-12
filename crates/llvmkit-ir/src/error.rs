@@ -2689,14 +2689,22 @@ pub enum PhiEditError {
     #[error("the block is not an incoming predecessor of the phi")]
     MissingPredecessor,
     /// The incoming has changed since the caller observed it.
-    #[error("the phi incoming no longer references the expected value")]
+    #[error("the observed phi incoming changed")]
     StaleIncomingValue,
 }
 
 /// A checked replacement for one instruction operand was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum OperandEditError {
-    /// The observed operand no longer occupies the index for this user.
+    /// The selected role is outside this instruction's operand list.
+    #[error("operand index {index} out of range (have {count})")]
+    OutOfRange {
+        /// The requested operand slot.
+        index: u32,
+        /// The number of operands on this instruction.
+        count: usize,
+    },
+    /// The observed occurrence is no longer current.
     #[error("the observed instruction operand changed")]
     StaleUse,
     /// The requested opcode requires a more specific editor.

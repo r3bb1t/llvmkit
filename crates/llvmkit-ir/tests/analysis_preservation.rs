@@ -100,6 +100,77 @@ fn reshape_pass_preserves_and_repairs_dominator_tree() -> Result<(), IrError> {
     Ok(())
 }
 
+/// llvmkit-specific replay check for llvm/include/llvm/IR/PassManagerImpl.h,
+/// PassManager::run and AnalysisManager::invalidate. A body-only report
+/// retained from another pass cannot preserve old block dominance after a split.
+#[test]
+fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
+    use llvmkit_ir::{
+        Dominators, DynBrand, Module, ModuleEditor, ModuleView, NoFolder, for_each_function,
+        function_pipeline, inspect_function, inspect_then_rewrite, module_pipeline,
+    };
+    use std::cell::Cell;
+
+    struct Replay<'a>(&'a Cell<Option<FnReport<DynBrand>>>);
+
+    impl FunctionPass<DynBrand> for Replay<'_> {
+        type Access = ReshapeCfg;
+        type Requires = (DominatorTreeAnalysis,);
+        const NAME: &'static str = "replay";
+
+        fn run<'m, 'ctx>(
+            &mut self,
+            cx: FnCx<'m, '_, 'ctx, DynBrand, ReshapeCfg, Self::Requires>,
+        ) -> IrResult<FnReport<DynBrand>>
+        where
+            'ctx: 'm,
+            Self: 'ctx,
+        {
+            SplitEntryPass.run(cx)?;
+            Ok(self.0.take().expect("saved body report"))
+        }
+    }
+
+    let mut module = Module::dynamic("stale-report");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.function_type_no_parameters(ir.i32_type())?;
+    let f = layout
+        .globals()
+        .add_function_dyn("f", ty, Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::with_folder(&mut layout, NoFolder).try_position_at_end(entry)?;
+    let _ = builder.int_add::<i32, _, _, _>(1i32, 2i32, "dead")?;
+    builder.ret(ir.i32_type().const_zero())?;
+
+    let saved = Cell::new(None);
+    let save = inspect_then_rewrite(
+        |_: ModuleView<'_, DynBrand>| Some(()),
+        |editor: &mut ModuleEditor<'_, DynBrand>, ()| {
+            let mut cursor = editor.patch_functions();
+            let patch = cursor.step().expect("definition");
+            let dead = patch.body_instructions().next().expect("unused add");
+            patch.erase(&dead)?;
+            saved.set(Some(patch.done()));
+            Ok(())
+        },
+    );
+    let check = inspect_function(|tree: Dominators<'_, DynBrand>| {
+        let split = tree
+            .function()
+            .basic_blocks()
+            .find(|block| block.name().as_deref() == Some("entry.split"))
+            .expect("the reshape was published");
+        assert!(tree.result().is_reachable_from_entry(split));
+    });
+    let functions = for_each_function(function_pipeline((Replay(&saved), check)));
+    let mut pipeline = module_pipeline((save, functions));
+    pipeline
+        .run(module.verify()?, &mut Analyses::new())?
+        .verify()?;
+    Ok(())
+}
+
 /// Package 4 / phi-guarantees wave 1, task 1: `split_block` must carry its own
 /// phi maintenance — the live bug this test exists to kill.
 ///
@@ -1520,5 +1591,177 @@ fn redirect_then_keeps_surviving_parallel_edge_phi_incoming() -> Result<(), IrEr
         printed.contains("[ %kv, %keep ]"),
         "shared's phi must keep its keep incoming, got:\n{printed}"
     );
+    Ok(())
+}
+
+/// llvmkit-specific repair boundary for llvm/lib/IR/Verifier.cpp,
+/// Verifier::verifyDominatesUse. The return still uses the bypassed definition.
+fn repair_fixture() -> IrResult<llvmkit_ir::Module<llvmkit_ir::DynBrand, llvmkit_ir::Verified>> {
+    let mut module = llvmkit_ir::Module::dynamic("verify-before-repair");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let signature = ir.function_type(ty, [ty.as_type()])?;
+    let f = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let function = ir.resolve(f)?;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let def = function.append_basic_block(&mut layout, "def")?;
+    let out = function.append_basic_block(&mut layout, "out")?;
+    let input: IntValue<'_, i32, _> = function.param(0)?.try_into()?;
+    IrBuilder::new_for::<Dyn>(&mut layout)
+        .try_position_at_end(entry)?
+        .br(def.id())?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut layout).try_position_at_end(def)?;
+    let value = builder.int_add(input, 1i32, "value")?;
+    builder.br(out.id())?;
+    IrBuilder::new_for::<Dyn>(&mut layout)
+        .try_position_at_end(out)?
+        .ret(value)?;
+    module.verify()
+}
+
+/// llvmkit-specific repair boundary for llvm/lib/IR/Verifier.cpp,
+/// Verifier::verifyDominatesUse. A hand-written pass can restore the path
+/// after a refused read, then obtain a repaired analysis.
+#[test]
+fn mid_reshape_verifies_dominance_before_invoking_repair() -> IrResult<()> {
+    use llvmkit_ir::{
+        CfgIncremental, CfgUpdate, DynBrand, FunctionAnalysis, FunctionAnalysisQueries,
+        FunctionAnalysisResult, FunctionView, PrefetchableAnalysis, RepairOutcome,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Clone)]
+    struct Probe(Rc<Cell<usize>>);
+
+    impl<'ctx> FunctionAnalysisResult<'ctx, DynBrand> for Probe {}
+    impl<'ctx> PrefetchableAnalysis<'ctx, DynBrand> for Probe {}
+
+    impl<'ctx> FunctionAnalysis<'ctx, DynBrand> for Probe {
+        type Result = Self;
+
+        fn run<'v>(
+            &self,
+            _: FunctionView<'v, DynBrand>,
+            _: FunctionAnalysisQueries<'_, 'ctx, DynBrand>,
+        ) -> IrResult<Self>
+        where
+            'ctx: 'v,
+        {
+            Ok(self.clone())
+        }
+    }
+
+    impl<'ctx> CfgIncremental<'ctx, DynBrand> for Probe {
+        fn apply_updates<'v>(
+            &mut self,
+            _: &[CfgUpdate<DynBrand>],
+            _: FunctionView<'v, DynBrand>,
+        ) -> RepairOutcome
+        where
+            'ctx: 'v,
+        {
+            self.0.set(self.0.get() + 1);
+            RepairOutcome::Repaired
+        }
+
+        fn recompute<'v>(_: FunctionView<'v, DynBrand>) -> Self
+        where
+            'ctx: 'v,
+        {
+            unreachable!("the hook always accepts")
+        }
+    }
+
+    struct BypassDefinition;
+
+    impl FunctionPass<DynBrand> for BypassDefinition {
+        type Access = ReshapeCfg;
+        type Requires = (Probe,);
+        const NAME: &'static str = "bypass-definition";
+
+        fn run<'m, 'ctx>(
+            &mut self,
+            cx: FnCx<'m, '_, 'ctx, DynBrand, ReshapeCfg, Self::Requires>,
+        ) -> IrResult<FnReport<DynBrand>>
+        where
+            'ctx: 'm,
+            Self: 'ctx,
+        {
+            let calls = Rc::clone(&cx.analysis::<Probe, _>().0);
+            let mut editor = cx.mutate();
+            let mut blocks = editor.function().basic_blocks();
+            let entry = blocks.next().unwrap().id();
+            let def = blocks.next().unwrap().id();
+            let out = blocks.next().unwrap().id();
+
+            editor.edit_br(entry)?.redirect(out, &[])?;
+            let invalid = editor.analysis_repaired::<Probe, _>();
+            assert_eq!(calls.get(), 0, "the repair hook saw invalid IR");
+            assert!(matches!(invalid, Err(IrError::VerifierFailure { .. })));
+
+            editor.edit_br(entry)?.redirect(def, &[])?;
+            editor.analysis_repaired::<Probe, _>()?;
+            assert_eq!(calls.get(), 1);
+            Ok(editor.done())
+        }
+    }
+
+    let module = repair_fixture()?;
+    let f = module.as_view().functions().next().unwrap().id();
+    let mut analyses = Analyses::new();
+    analyses.register_cfg_analysis(Probe(Rc::new(Cell::new(0))));
+    run_function_pass(BypassDefinition, module, f, &mut analyses)?.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific cache parity for llvm/include/llvm/IR/PassManagerImpl.h,
+/// PassManager::run and llvm/lib/IR/Verifier.cpp, Verifier::verifyDominatesUse.
+/// A nonempty CFG log must hit the same verifier boundary with or without a tree.
+#[test]
+fn cfg_verification_is_independent_of_cached_analyses() -> IrResult<()> {
+    use llvmkit_ir::{
+        Dominators, DynBrand, FunctionPhases, iterative_function, require_dominator_tree,
+    };
+
+    for warm in [false, true] {
+        let module = repair_fixture()?;
+        let function = module.as_view().functions().next().unwrap();
+        let f = function.id();
+        let (entry, def, out) = {
+            let mut blocks = function.basic_blocks();
+            (
+                blocks.next().unwrap().id(),
+                blocks.next().unwrap().id(),
+                blocks.next().unwrap().id(),
+            )
+        };
+        let mut analyses = Analyses::new();
+        let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+            if warm {
+                phases.read(|_: Dominators<'_, DynBrand>| ())?;
+            }
+            let changed = phases.edit(|editor| editor.edit_br(entry)?.redirect(out, &[]));
+            assert!(matches!(changed, Err(IrError::VerifierFailure { .. })));
+            // A verifier refusal preserves the completed redirect. A subsequent
+            // editor can repair it before requesting any analysis.
+            phases.edit(|editor| editor.edit_br(entry)?.redirect(def, &[]))
+        });
+        let mut module = run_function_pass(pass, module, f, &mut analyses)?.verify()?;
+        if warm {
+            module = run_function_pass(require_dominator_tree(), module, f, &mut analyses)?;
+        }
+        let pass = RedirectBr {
+            from_name: "entry",
+            new_to: out,
+            phi_values: vec![],
+        };
+        assert!(matches!(
+            run_function_pass(pass, module, f, &mut analyses),
+            Err(IrError::VerifierFailure { .. })
+        ));
+    }
     Ok(())
 }

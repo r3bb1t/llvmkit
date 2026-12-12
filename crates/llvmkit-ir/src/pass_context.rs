@@ -61,6 +61,7 @@
 
 #![deny(missing_docs)]
 
+use crate::layout_token::ConstantPublication;
 use crate::{Branded, CrateOnly};
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
@@ -82,7 +83,8 @@ use super::instr_types::{BranchInstData, BranchKind, Opcode};
 use super::instruction::InstructionKindData;
 use super::instruction::{
     ComputationInstruction, ComputationTarget, Instruction, InstructionView, NonTerminator,
-    PhiKind, PlacedInstruction, ReplaceableTerminator, TerminatorKind, state,
+    OperandTarget, PhiIncomingTarget, PlacedInstruction, ReplaceableTerminator, TerminatorKind,
+    state,
 };
 use super::intrinsics::IntrinsicId;
 use super::ir_builder::constant_folder::ConstantFolder;
@@ -90,7 +92,9 @@ use super::ir_builder::folder::IrBuilderFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
 use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
-use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
+use super::module::{
+    AnalysisRevision, Module, ModuleBrand, ModuleId, ModuleRef, ModuleView, Unverified,
+};
 use super::pass_access::{
     FnAccess, ModAccess, MutatingFn, MutatingModule, PatchBody, ReshapeCfg, RewriteModule,
 };
@@ -110,8 +114,8 @@ use crate::pass_manager::analysis_manager::{
 };
 use crate::support::cfg_update::CfgUpdate;
 use crate::transforms::utils::instruction_worklist::Worklist;
-use crate::transforms::utils::local::{is_trivially_dead_after_debug_salvage, salvage_debug_info};
-use crate::{IntWidth, MetadataAttachmentKind, TailCallKind, Use, User};
+use crate::transforms::utils::local::{prepare_dead_instruction, salvage_debug_info};
+use crate::{IntWidth, MetadataAttachmentKind, TailCallKind, User};
 
 /// Read-only view of a basic block under its owning module brand.
 ///
@@ -604,63 +608,79 @@ impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for ModuleFunctionViews<'ctx, B>
 // capability-graded pass API — function report, entry context, and mutators
 // ==========================================================================
 
-/// The value a function pass returns. Wraps the driver-derived
-/// [`PreservedAnalyses`]. Its constructors are `pub(crate)`: an external author
-/// can *name* the type (it appears in a pass's `run` return) but can only
-/// *obtain* one from an [`FnCx`] or a mutator, never fabricate it. That is what
-/// makes over-claiming preservation unspellable — the report always carries the
-/// floor the consumed capability rung structurally allows, not an author's
-/// optimistic guess (D1; D8).
+/// The preservation and CFG edits witnessed when a function pass finishes.
 ///
-/// The honesty guarantee comes from the consuming transition
-/// ([`FnCx::mutate`] discards the "all preserved" shortcut), not from a type
-/// tag. The brand `B` is the module's: the report carries a reshape pass's
-/// [`CfgUpdate<B>`] log to the driver of that module, the way
-/// [`FnReshape::pending_cfg_updates`] hands it out, so the log never leaves
-/// its brand (D7). It is a distinct type from the module report
-/// ([`ModReport`]), so a function pass cannot return a module report by
-/// mistake.
+/// Consuming [`FnCx::mutate`] fixes the editor's preservation floor. A
+/// report is owned, so a pass could return one saved from an earlier run.
+/// The driver checks the function and final analysis revision before
+/// using the report to carry any cached result forward.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct FnReport<B: ModuleBrand> {
+    function: FunctionId<Dyn, B>,
+    revision: AnalysisRevision,
     pa: PreservedAnalyses,
-    /// The reshape mutator's witnessed [`CfgUpdate`] log, carried out to the
-    /// driver so its `done()`-flush can offer these edits to cached CFG
-    /// analyses (and mark preserved those that repair). Empty for a non-reshape
-    /// report. Not a preservation *claim* — the driver still witnesses each
-    /// analysis repair before preserving it.
     cfg_updates: Vec<CfgUpdate<B>>,
 }
 
 impl<B: ModuleBrand> FnReport<B> {
-    /// Wrap a driver-derived preservation set (no CFG-edit log). `pub(crate)` —
-    /// this is a sole construction path, so an external author can never
-    /// fabricate a report that over-claims preservation. THE honesty guarantee.
     #[inline]
-    pub(crate) fn from_pa(pa: PreservedAnalyses) -> Self {
+    pub(crate) fn from_pa(function: FunctionView<'_, B>, pa: PreservedAnalyses) -> Self {
         Self {
+            function: function.id(),
+            revision: function.module().analysis_revision(),
             pa,
             cfg_updates: Vec::new(),
         }
     }
 
-    /// Wrap a preservation set together with the reshape mutator's recorded
-    /// [`CfgUpdate`] log. `pub(crate)` — same honesty guarantee as
-    /// [`Self::from_pa`]; the log is witnessed, not author-claimed.
-    #[inline]
-    pub(crate) fn from_pa_with_cfg_updates(
-        pa: PreservedAnalyses,
+    fn from_editor<A: FnAccess>(
+        function: FunctionView<'_, B>,
+        before: AnalysisRevision,
         cfg_updates: Vec<CfgUpdate<B>>,
     ) -> Self {
-        Self { pa, cfg_updates }
+        let revision = function.module().analysis_revision();
+        let pa = if revision == before {
+            PreservedAnalyses::all()
+        } else if before.same_shared_state(revision) {
+            A::preserved_floor()
+        } else {
+            // A new constant user may change reverse uses beyond this body.
+            PreservedAnalyses::none()
+        };
+        Self {
+            function: function.id(),
+            revision,
+            pa,
+            cfg_updates,
+        }
     }
 
-    /// Consume the report into its preservation set and recorded CFG-edit log.
-    /// The function drivers read both: the log drives the `done()`-flush, then
-    /// the (possibly-augmented) set drives invalidation. Tests that only want
-    /// the set take `.into_parts().0`.
-    #[inline]
-    pub(crate) fn into_parts(self) -> (PreservedAnalyses, Vec<CfgUpdate<B>>) {
+    /// The driver observed `before` at entry, fencing the first write.
+    /// A report predating a write cannot name the resulting revision.
+    /// With no write, a nonempty log would replay a previous transition.
+    pub(crate) fn for_run(
+        mut self,
+        function: FunctionView<'_, B>,
+        before: AnalysisRevision,
+    ) -> (PreservedAnalyses, Vec<CfgUpdate<B>>) {
+        if self.function != function.id()
+            || !function.module().matches_analysis_revision(self.revision)
+            || (self.revision == before && !self.cfg_updates.is_empty())
+        {
+            return (PreservedAnalyses::none(), Vec::new());
+        }
+        // The entire run can include several editor loans. Shared changes
+        // invalidate across functions. Keep the log for CFG verification.
+        if !before.same_shared_state(self.revision)
+            || (self.revision != before && self.pa.are_all_preserved())
+        {
+            self.pa = PreservedAnalyses::none();
+        }
+        self.into_parts()
+    }
+
+    fn into_parts(self) -> (PreservedAnalyses, Vec<CfgUpdate<B>>) {
         (self.pa, self.cfg_updates)
     }
 }
@@ -674,13 +694,9 @@ impl<B: ModuleBrand> FnReport<B> {
 /// and `'ctx` bound by `run` itself — the driver, not the pass impl, picks the
 /// region it borrows the module for.
 ///
-/// The typestate that makes a preservation lie unspellable: to change the IR a
-/// pass must call [`FnCx::mutate`], which **consumes** the context and returns a
-/// rung-specific mutator. Before `mutate()`, [`FnCx::done`] yields an
-/// all-preserved report; after it, the context is gone, so the only report left
-/// is the mutator's `done()` → the rung's derived preservation floor. This is
-/// the same consuming-handle discipline the crate already uses for terminated
-/// blocks (D1) and erased instructions (D2).
+/// A pass can finish through [`FnCx::done`] before consuming the context
+/// or call [`FnCx::mutate`] and finish through the resulting editor. The
+/// driver checks the returned [`FnReport`] against this run.
 ///
 /// The module `token` (`'m`) and the
 /// prefetched `results` (`'r`) carry distinct lifetimes: the token borrows the
@@ -773,7 +789,7 @@ where
     /// rung ("I inspected / changed nothing"). Consumes the context.
     #[inline]
     pub fn done(self) -> FnReport<B> {
-        FnReport::from_pa(PreservedAnalyses::all())
+        FnReport::from_pa(self.function, PreservedAnalyses::all())
     }
 }
 
@@ -792,8 +808,7 @@ where
     /// floor. This is the core honesty mechanism.
     #[inline]
     pub fn mutate(self) -> <A as MutatingFn>::Mutator<'m, 'r, 'ctx, B, R> {
-        self.function.module().mark_edited();
-        A::into_mutator(self.token, self.function, self.results)
+        A::into_mutator(CrateOnly(()), self.token, self.function, self.results)
     }
 }
 
@@ -816,13 +831,9 @@ where
     module: &'m Module<B, Unverified>,
     function: FunctionView<'m, B>,
     results: R::ResultRefs<'r>,
-    /// Witnessed dirty flag: set by every mutating method, read by
-    /// [`Self::done`]. A run that touches nothing reports everything
-    /// preserved; a run that mutates reports the rung floor. This is a
-    /// *fact the mutator observes*, not a claim the author makes — a `Cell`
-    /// so mutating methods can flip it through a shared `&self` (mutation
-    /// itself flows through the interior-mutable module token).
-    dirty: core::cell::Cell<bool>,
+    /// The observed key at editor entry covers body edits and constant
+    /// users created by folds. Comparing it never fences the next write.
+    start: AnalysisRevision,
     writer_revision: core::cell::Cell<u64>,
     /// Opt-in instruction worklist. When `Some`, [`Self::erase`] /
     /// [`Self::replace_all_uses`] maintain it (push cascade + self-remove), so a
@@ -849,7 +860,7 @@ where
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FnPatch")
             .field("function", &self.function.name())
-            .field("dirty", &self.dirty.get())
+            .field("dirty", &self.is_dirty())
             .field("worklist", &worklist_summary(&self.worklist))
             .finish()
     }
@@ -905,22 +916,18 @@ where
             module,
             function,
             results,
-            dirty: core::cell::Cell::new(false),
+            start: function.module().analysis_revision(),
             writer_revision: core::cell::Cell::new(0),
             worklist: core::cell::RefCell::new(None),
         }
     }
 
-    /// Whether any mutation has been performed through this mutator.
+    /// Whether a publication changed the analysis key during this loan.
+    /// This includes fresh constant users. Lending a builder and reusing a
+    /// cached constant leave the key alone.
     #[inline]
     pub fn is_dirty(&self) -> bool {
-        self.dirty.get()
-    }
-
-    /// Record edits made through internal instruction helpers that have already
-    /// checked the body-patch restriction.
-    pub(crate) fn record_body_edit(&self) {
-        self.dirty.set(true);
+        !self.function.module().matches_analysis_revision(self.start)
     }
 
     /// Insert a group of complete phis without changing the CFG. Declarations
@@ -940,12 +947,11 @@ where
             declarations,
             &self.writer_revision,
         )?;
-        if !values.is_empty() {
-            self.record_body_edit();
-            if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
-                for &value in &values {
-                    worklist.push(value);
-                }
+        if !values.is_empty()
+            && let Some(worklist) = self.worklist.borrow_mut().as_mut()
+        {
+            for &value in &values {
+                worklist.push(value);
             }
         }
         Ok(values)
@@ -994,7 +1000,6 @@ where
             load.replace_and_erase_in(&edit, previous);
         }
         edit.complete();
-        self.record_body_edit();
         Ok(())
     }
 
@@ -1078,67 +1083,74 @@ where
             unreachable!("source was admitted as an instruction");
         };
         let core = self.module.core_ref();
-        let insert = |binding| -> IrResult<_> {
-            let edit = core.begin_publication(Some(&self.writer_revision))?;
+        let writer = Some(&self.writer_revision);
+        let insert = |edit: &crate::module::PendingSemanticEdit<'_>, binding| -> IrResult<_> {
             let id = super::instruction::push_instruction(
-                &edit,
+                edit,
                 source.ty().slot_trusting_same_module(),
                 Some(block.slot_trusting_same_module()),
                 instruction.kind.clone(),
                 binding,
             );
-            super::instruction::copy_debug_location(&edit, source_slot, id);
-            block.insert_instruction_before(&edit, id, before_slot)?;
-            Ok((id, (id, edit)))
+            super::instruction::copy_debug_location(edit, source_slot, id);
+            block.insert_instruction_before(edit, id, before_slot)?;
+            Ok(id)
         };
-        let (id, edit) = if name.is_empty() {
-            insert(None)?.1
+        let id = if name.is_empty() {
+            let edit = core.begin_publication(writer)?;
+            let id = insert(&edit, None)?;
+            edit.complete();
+            id
         } else {
-            function
-                .data()
-                .symbol_table
-                .insert_local_name(name, |binding| insert(Some(binding)))?
+            function.data().symbol_table.insert_local_name(
+                core,
+                writer,
+                name,
+                |edit, binding| -> IrResult<_> {
+                    let id = insert(edit, Some(binding))?;
+                    Ok((id, id))
+                },
+            )?
         };
-        edit.complete();
         let id = ValueId::from_raw(module.id(), id);
         if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
             worklist.push(id);
         }
-        self.record_body_edit();
         Ok(id)
     }
 
-    /// Replace the value at one observed operand occurrence.
+    /// Replace the occurrence retained by [`NonTerminator::operand_target`].
     ///
-    /// Supports binary operations, floating-point negation and comparisons,
-    /// and load and store operands. The editor checks ownership, type, the
-    /// expected operand, dominance, and the swifterror rule for stores before
-    /// changing the use. Memory alignment and access flags are carried over.
+    /// The editor checks the user, placement, revision, exact old operand,
+    /// type, dominance and the swifterror rule for stores before changing
+    /// any uses. Memory alignment and access flags are carried over.
     /// PHIs use [`Self::replace_phi_incoming_erased`].
-    pub fn replace_operand_erased<C: Capability>(
-        &self,
-        observed: Use<'m, B, C>,
+    ///
+    /// A borrowed [`crate::Use`] can be historical, even if its operand
+    /// still matches. It cannot be handed to the editor.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{BodyEditor, DynBrand, IrResult, ReadOnly, Use, ValueId};
+    /// fn apply<'a>(
+    ///     editor: &mut BodyEditor<'a, DynBrand>,
+    ///     old: Use<'a, DynBrand, ReadOnly>,
+    ///     new: ValueId<DynBrand>,
+    /// ) -> IrResult<()> {
+    ///     editor.replace_operand_erased(old, new)
+    /// }
+    /// ```
+    pub fn replace_operand_erased(
+        &mut self,
+        observed: &OperandTarget<B>,
         replacement: ValueId<B>,
     ) -> IrResult<()> {
-        let user = InstructionView::try_from(observed.user())?;
-        let user_slot = self.admit_instruction(&user)?;
-        let opcode = user.opcode();
-        if !opcode.is_binary_op()
-            && !matches!(
-                opcode,
-                Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store
-            )
-        {
-            return Err(OperandEditError::UnsupportedOpcode { opcode }.into());
-        }
-        let current = user
-            .operand_use(observed.index())
-            .ok_or(OperandEditError::StaleUse)?;
-        if current.operand().id() != observed.operand().id() {
-            return Err(OperandEditError::StaleUse.into());
-        }
-        let old = current.operand();
         let module = self.module.capability_ref();
+        let admitted = observed.admit(module)?;
+        let user = admitted.user;
+        self.require_local_instruction(&user)?;
+        let user_slot = user.slot_trusting_same_module();
+        let current = admitted.edge;
+        let old = current.operand();
         let replacement = replacement.resolve_checked(module)?;
         if old.id() == replacement.id() {
             return Ok(());
@@ -1164,11 +1176,12 @@ where
         if let InstructionKindData::Store(store) = &instruction.kind {
             // Verifier::verifySwiftErrorValue requires any swifterror user
             // that is a store to use that value as its address.
-            let invalid = if observed.index() == 0 {
+            let invalid = if current.index() == 0 {
                 replacement.is_swift_error() && store.ptr.get() != to
             } else {
-                let stored = user.operand(0).expect("store has a value operand");
-                stored.id() != replacement.id() && stored.is_swift_error()
+                let slot = store.value.get();
+                let stored = Value::from_parts(slot, module, context.value_data(slot).ty);
+                slot != to && stored.is_swift_error()
             };
             if invalid {
                 return Err(OperandEditError::SwiftErrorStoreOperand.into());
@@ -1183,7 +1196,7 @@ where
             instruction,
             from,
             to,
-            super::instruction::OperandSelection::One(observed.index()),
+            super::instruction::OperandSelection::One(current.index()),
         );
         edit.remove_use(from, ValueUse::Instruction(user_slot));
         edit.add_use(to, ValueUse::Instruction(user_slot));
@@ -1192,7 +1205,6 @@ where
             worklist.push(old.id());
             worklist.push(ValueId::from_raw(module.id(), user_slot));
         }
-        self.record_body_edit();
         Ok(())
     }
 
@@ -1200,23 +1212,19 @@ where
     /// the result type, predecessor multiset, and incoming order. Parallel
     /// edges from that predecessor receive the same value.
     ///
-    /// `expected` identifies the observed incoming value. A stale
+    /// Obtain the target with [`crate::PhiKind::incoming_target`]. A stale
     /// observation or unavailable replacement is rejected before mutation.
-    pub fn replace_phi_incoming_erased<C: Capability>(
-        &self,
-        phi: &PhiKind<'m, B, C>,
-        predecessor: BlockId<Dyn, B>,
-        expected: ValueId<B>,
+    pub fn replace_phi_incoming_erased(
+        &mut self,
+        observed: &PhiIncomingTarget<B>,
         replacement: ValueId<B>,
     ) -> IrResult<()> {
-        let view = match phi {
-            PhiKind::Int(phi) => phi.as_view(),
-            PhiKind::Fp(phi) => phi.as_view(),
-            PhiKind::Ptr(phi) => phi.as_view(),
-            PhiKind::Other(phi) => phi.as_view(),
-        };
-        let result = self.admit_instruction(&view)?;
         let module = self.module.capability_ref();
+        let view = observed.admit(module)?;
+        self.require_local_instruction(&view)?;
+        let result = view.slot_trusting_same_module();
+        let predecessor = observed.predecessor();
+        let expected = observed.expected();
         let predecessor = predecessor.into_basic_block_label(module)?;
         let predecessor_slot = predecessor.slot_trusting_same_module();
         let old = expected.slot_in(module)?;
@@ -1241,10 +1249,11 @@ where
                 .iter()
                 .filter(|(_, block)| *block == predecessor_slot)
         };
-        if values().next().is_none() {
-            return Err(PhiEditError::MissingPredecessor.into());
-        }
-        if values().any(|(value, _)| value.get() != old) {
+        if incoming
+            .get(observed.first_index())
+            .is_none_or(|(value, block)| *block != predecessor_slot || value.get() != old)
+            || values().any(|(value, _)| value.get() != old)
+        {
             return Err(PhiEditError::StaleIncomingValue.into());
         }
         if old == replacement_slot {
@@ -1267,6 +1276,7 @@ where
             .module
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
+        instruction.invalidate_match();
         for (value, _) in values() {
             // Mirrors PHINode::setIncomingValue and Use::set.
             value.set(&edit, replacement_slot);
@@ -1278,7 +1288,6 @@ where
             worklist.push(expected);
             worklist.push(ValueId::from_raw(module.id(), result));
         }
-        self.record_body_edit();
         Ok(())
     }
 
@@ -1333,7 +1342,7 @@ where
     /// terminator, which at this rung would change the CFG the rung reports
     /// preserved.
     ///
-    /// Witnesses the dirty flag on success, for [`Self::builder_at`]'s reason.
+    /// As with [`Self::builder_at`], only published changes affect preservation.
     ///
     /// # Errors
     ///
@@ -1350,11 +1359,8 @@ where
         self.lend(builder)
     }
 
-    /// Lend `builder`, positioned by the caller over this context's module:
-    /// refuse it unless it inserts into this function, witness the dirty
-    /// flag, and put it in the [`InPass`] state so it stays in the function's
-    /// body. The one check behind every builder a function-pass context hands
-    /// out.
+    /// Check that the insertion point belongs to this function and restrict
+    /// the lent builder to its body.
     fn lend<'s, P, R2>(
         &'s mut self,
         builder: IrBuilder<'s, 'm, B, ConstantFolder, P, R2>,
@@ -1368,7 +1374,6 @@ where
         if builder.insert_block().parent_id() != Some(own_function) {
             return Err(BlockError::BlockNotInFunction.into());
         }
-        self.dirty.set(true);
         Ok(builder.lent_to_pass())
     }
 
@@ -1382,16 +1387,9 @@ where
     /// [`BlockError::BlockNotInFunction`]: a function pass builds into its own
     /// function and no other. The builder borrows this context `&mut`.
     ///
-    /// Handing out a positioned builder over the mutable module token is
-    /// intent-to-mutate, so the dirty flag is witnessed here on success. Unlike
-    /// [`Self::erase`] / [`Self::replace_all_uses`], a raw builder does not flip
-    /// the flag as it inserts, and `done()` would otherwise report
-    /// everything-preserved after a pass built through it — over-claiming the
-    /// body-analysis floor. Setting it here is conservative (a builder taken but
-    /// unused reports the rung floor rather than all-preserved) but never
-    /// dishonest, matching the doctrine that a report may lose precision, never
-    /// honesty. Set only after `restore_insert_point` succeeds: a rejected
-    /// insert point hands out no builder, so no mutation is possible.
+    /// The builder borrows the editor until it is released. An unused loan
+    /// preserves analyses. The editor observes publications through the same
+    /// revision used by the analysis managers.
     #[inline]
     pub fn builder_at<R2, Saved>(
         &mut self,
@@ -1451,7 +1449,6 @@ where
             wl.remove(ValueId::from_raw(tag, id));
         }
         inst.erase_from_parent_in(edit);
-        self.dirty.set(true);
     }
 
     /// Erase an instruction after checking its liveness and salvaging its
@@ -1464,19 +1461,18 @@ where
     ) -> IrResult<bool> {
         let id = self.admit_instruction(&target.as_view())?;
         let instruction = InstructionView::from_parts(id, self.module.capability_ref());
-        if !is_trivially_dead_after_debug_salvage(&instruction) {
+        let Some(plan) = prepare_dead_instruction(&instruction) else {
             return Ok(false);
-        }
+        };
         // A debug record may be the only remaining use. Reserve before
         // changing *any* record and guard the entire salvage and unlink.
         let edit = self
             .module
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
-        salvage_debug_info(&edit, &instruction);
+        salvage_debug_info(&edit, plan);
         if instruction.to_erased().has_uses() {
             // Never retire an identity still named by a record.
-            self.dirty.set(true);
             edit.complete();
             return Ok(false);
         }
@@ -1557,7 +1553,6 @@ where
                 wl.push(user_id);
             }
         }
-        self.dirty.set(true);
         Ok(())
     }
 
@@ -1570,7 +1565,12 @@ where
         tli: Option<&crate::TargetLibraryInfo>,
     ) -> IrResult<Option<crate::Constant<'m, B, ReadOnly>>> {
         self.admit_instruction(instruction)?;
-        crate::analysis::constant_folding::constant_fold_instruction_in(instruction, dl, tli)
+        crate::analysis::constant_folding::constant_fold_instruction_in(
+            ConstantPublication::from_patch(self),
+            instruction,
+            dl,
+            tli,
+        )
     }
 
     fn admit_instruction<C2: Capability>(
@@ -1578,6 +1578,15 @@ where
         instruction: &InstructionView<'m, B, C2>,
     ) -> IrResult<ValueSlot> {
         let slot = instruction.slot_in(self.module.id())?;
+        self.require_local_instruction(instruction)?;
+        Ok(slot)
+    }
+
+    // The editor has already admitted the user ID or view in its module.
+    fn require_local_instruction<C2: Capability>(
+        &self,
+        instruction: &InstructionView<'m, B, C2>,
+    ) -> IrResult<()> {
         let value = instruction.to_erased();
         let parent = value
             .local_parent_function_id()
@@ -1585,56 +1594,36 @@ where
         if parent != self.function.as_function().slot_trusting_same_module() {
             return Err(BlockError::BlockNotInFunction.into());
         }
-        Ok(slot)
+        Ok(())
     }
 
-    /// Begin a worklist-driven fixpoint transform: activate a [`Worklist`] on this
-    /// mutator, seeded with every non-terminator of the function body in program
-    /// order. Drive it with `while let Some(inst) = scope.step() { ... }`, mutating
-    /// through `self` (`erase`/`replace_all_uses`) — those mutations maintain the
-    /// worklist automatically (cascade + self-remove). The worklist deactivates
-    /// when the returned scope drops.
-    ///
-    /// Only one [`WorklistScope`] may be active on a given `FnPatch` at a time;
-    /// creating a second while one is live panics.
-    pub fn worklist(&self) -> WorklistScope<'_, 'm, 'r, 'ctx, B, R> {
-        // Reject re-entry: the shared slot holds one worklist, and either
-        // scope's `Drop` resets it to `None`, so a nested scope would silently
-        // reseed and leave the outer scope inert. Fail loudly instead. The
-        // `borrow()` is a temporary released before the `borrow_mut()` below;
-        // `body_instructions()` does not touch `self.worklist`, so no overlap.
-        assert!(
-            self.worklist.borrow().is_none(),
-            "a WorklistScope is already active on this FnPatch; nested worklist scopes are not supported"
-        );
+    /// Seed a fixpoint traversal with the function's non-terminators.
+    /// The scope exclusively borrows this patch until dropped. Drive it
+    /// with [`WorklistScope::step`] and edit through the scope to schedule
+    /// dependent instructions. A subsequent traversal starts with a new seed.
+    pub fn worklist(&mut self) -> WorklistScope<'_, 'm, 'r, 'ctx, B, R> {
         let mut wl = Worklist::new();
         for inst in self.body_instructions() {
             wl.push(inst.to_erased().id());
         }
-        *self.worklist.borrow_mut() = Some(wl);
+        *self.worklist.get_mut() = Some(wl);
         WorklistScope { patch: self }
     }
 
-    /// Finish: report the [`PatchBody`] preservation floor (CFG analyses
-    /// preserved) if anything was mutated, or everything-preserved if the
-    /// run was a no-op. Consumes the mutator. The all-preserved case is
-    /// *witnessed* by the dirty flag, so it needs no read-only pre-scan.
+    /// A body edit preserves CFG analyses. Publishing a constant user
+    /// discards that guarantee. An unchanged loan preserves every analysis.
     #[inline]
     pub fn done(self) -> FnReport<B> {
-        if self.dirty.get() {
-            FnReport::from_pa(<PatchBody as FnAccess>::preserved_floor())
-        } else {
-            FnReport::from_pa(PreservedAnalyses::all())
-        }
+        FnReport::from_editor::<PatchBody>(self.function, self.start, Vec::new())
     }
 }
 
 /// RAII handle activating a [`Worklist`] on an [`FnPatch`] for the duration of
 /// a fixpoint transform. Created by [`FnPatch::worklist`]: it seeds the
 /// worklist with every non-terminator of the function body and, on drop,
-/// deactivates it. [`Self::step`] pops the next instruction to process; the
-/// pass mutates through the `FnPatch` directly, and those mutations maintain
-/// the worklist (push cascade, self-remove) automatically.
+/// deactivates it. [`Self::step`] pops the next instruction to process.
+/// Erasure, use replacement and checked operand edits update the active
+/// worklist. Nested traversal of this patch is excluded by the loan.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct WorklistScope<'p, 'm, 'r, 'ctx, B, R>
@@ -1644,7 +1633,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    patch: &'p FnPatch<'m, 'r, 'ctx, B, R>,
+    patch: &'p mut FnPatch<'m, 'r, 'ctx, B, R>,
 }
 
 impl<'p, 'm, 'r, 'ctx, B, R> WorklistScope<'p, 'm, 'r, 'ctx, B, R>
@@ -1654,13 +1643,66 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
+    /// Fold the current instruction under this patch's permission.
+    pub fn constant_fold_instruction(
+        &mut self,
+        instruction: &InstructionView<'m, B, ReadOnly>,
+        dl: &crate::DataLayout,
+        tli: Option<&crate::TargetLibraryInfo>,
+    ) -> IrResult<Option<crate::Constant<'m, B, ReadOnly>>> {
+        self.patch.constant_fold_instruction(instruction, dl, tli)
+    }
+
+    /// Revisit the former users of a replaced instruction.
+    pub fn replace_all_uses<V: IntoErasedValue<'m, B>, C: Capability>(
+        &mut self,
+        view: &InstructionView<'m, B, C>,
+        replacement: V,
+    ) -> IrResult<()> {
+        self.patch.replace_all_uses(view, replacement)
+    }
+
+    /// Erase the instruction and schedule its operand definitions.
+    pub fn erase<C: Capability>(&mut self, target: &NonTerminator<'m, B, C>) -> IrResult<()> {
+        self.patch.erase(target)
+    }
+
+    /// Salvage debug information and erase a trivially dead instruction.
+    pub fn erase_trivially_dead<C: Capability>(
+        &mut self,
+        target: &NonTerminator<'m, B, C>,
+    ) -> IrResult<bool> {
+        self.patch.erase_trivially_dead(target)
+    }
+
+    /// Apply [`FnPatch::replace_operand_erased`] while this scope holds
+    /// the worklist. A changed operand schedules the user and previous definition.
+    pub fn replace_operand_erased(
+        &mut self,
+        observed: &OperandTarget<B>,
+        replacement: ValueId<B>,
+    ) -> IrResult<()> {
+        self.patch.replace_operand_erased(observed, replacement)
+    }
+
+    /// Apply [`FnPatch::replace_phi_incoming_erased`] while this scope holds
+    /// the worklist. A changed operand schedules the user and previous definition.
+    pub fn replace_phi_incoming_erased(
+        &mut self,
+        observed: &PhiIncomingTarget<B>,
+        replacement: ValueId<B>,
+    ) -> IrResult<()> {
+        self.patch
+            .replace_phi_incoming_erased(observed, replacement)
+    }
+
     /// Pop the next instruction to process, or `None` when the fixpoint is
     /// reached. Skips terminators and erased ids (the latter never surface —
     /// `erase` removes them).
     #[inline]
-    pub fn step(&self) -> Option<NonTerminator<'m, B, ReadOnly>> {
+    pub fn step(&mut self) -> Option<NonTerminator<'m, B, ReadOnly>> {
         let module = self.patch.module.module_ref();
-        self.patch.worklist.borrow_mut().as_mut()?.pop(module)
+        self.patch.worklist.get_mut().as_mut()?.pop(module)
     }
 }
 
@@ -1673,7 +1715,7 @@ where
 {
     #[inline]
     fn drop(&mut self) {
-        *self.patch.worklist.borrow_mut() = None;
+        *self.patch.worklist.get_mut() = None;
     }
 }
 
@@ -1767,14 +1809,8 @@ where
     'ctx: 'r,
 {
     patch: FnPatch<'m, 'r, 'ctx, B, R>,
-    /// Witnessed CFG-edit log: every structural edit method appends its own
-    /// [`CfgUpdate`] decomposition here as it runs. The driver drains this at
-    /// `done()` (and a future mid-pass repair reads it) to offer each cached
-    /// CFG analysis exactly the edits it must absorb — so preservation is
-    /// *observed*, never author-claimed. A [`RefCell`](core::cell::RefCell) for
-    /// the same reason [`FnPatch`]'s `dirty` flag is a `Cell`: the recording
-    /// edit methods append through a shared `&self` while IR mutation flows
-    /// through the interior-mutable module token.
+    /// Structural edits append their updates through the shared editor.
+    /// Mid-pass reads borrow the log, and the driver consumes it on completion.
     cfg_updates: core::cell::RefCell<Vec<CfgUpdate<B>>>,
     /// Graveyard of freshly-repaired/recomputed analysis results produced by
     /// [`Self::analysis_repaired`]. Each mid-pass repair pushes its owned result
@@ -1834,18 +1870,13 @@ where
         &mut self,
         plan: crate::CfgEditPlan<B>,
     ) -> IrResult<crate::CfgEditResult<B>> {
-        let changed = !plan.is_empty();
-        let result = crate::cfg_edit_plan::apply(
+        crate::cfg_edit_plan::apply(
             self.patch.module_mut(),
             self.function(),
             plan,
             self.cfg_updates.get_mut(),
             &self.patch.writer_revision,
-        )?;
-        if changed {
-            self.patch.record_body_edit();
-        }
-        Ok(result)
+        )
     }
 
     /// Clone a single-entry computation region and branch to the clone when
@@ -1865,7 +1896,7 @@ where
         condition: IntValueId<bool, B>,
         suffix: &str,
     ) -> IrResult<crate::ClonedRegion<B>> {
-        let result = super::region_clone::clone_region(
+        super::region_clone::clone_region(
             self.patch.module_mut(),
             self.function(),
             blocks,
@@ -1873,9 +1904,7 @@ where
             condition,
             suffix,
             self.cfg_updates.get_mut(),
-        )?;
-        self.patch.record_body_edit();
-        Ok(result)
+        )
     }
 
     fn split_selected_edge<C: Capability>(
@@ -2028,6 +2057,7 @@ where
                 .iter_mut()
                 .find(|(_, predecessor)| *predecessor == source)
             {
+                data.invalidate_match();
                 *predecessor = forwarding_slot;
             }
         }
@@ -2039,7 +2069,6 @@ where
         updates.push(CfgUpdate::delete(raw_id(source), raw_id(target)));
         updates.push(CfgUpdate::insert(raw_id(source), forwarding.id()));
         updates.push(CfgUpdate::insert(forwarding.id(), raw_id(target)));
-        self.patch.dirty.set(true);
         edit.complete();
         Ok(forwarding.id())
     }
@@ -2212,7 +2241,6 @@ where
         // Appending is infallible and lets erasure transfer debug records.
         block.append_instruction(&edit, id);
         Instruction::<state::Attached, B>::from_parts(old, module_ref).erase_from_parent_in(&edit);
-        self.patch.record_body_edit();
         edit.complete();
         Ok(new.to_erased().id())
     }
@@ -2321,9 +2349,9 @@ where
 
     /// Replace one observed operand, as in
     /// [`FnPatch::replace_operand_erased`], using the current CFG.
-    pub fn replace_operand_erased<C: Capability>(
-        &self,
-        observed: Use<'m, B, C>,
+    pub fn replace_operand_erased(
+        &mut self,
+        observed: &OperandTarget<B>,
         replacement: ValueId<B>,
     ) -> IrResult<()> {
         self.patch.replace_operand_erased(observed, replacement)
@@ -2332,15 +2360,13 @@ where
     /// Replace the value contributed to a PHI by one predecessor, as in
     /// [`FnPatch::replace_phi_incoming_erased`]. Checks availability against
     /// the current CFG, including edits made earlier in this pass.
-    pub fn replace_phi_incoming_erased<C: Capability>(
-        &self,
-        phi: &PhiKind<'m, B, C>,
-        predecessor: BlockId<Dyn, B>,
-        expected: ValueId<B>,
+    pub fn replace_phi_incoming_erased(
+        &mut self,
+        observed: &PhiIncomingTarget<B>,
         replacement: ValueId<B>,
     ) -> IrResult<()> {
         self.patch
-            .replace_phi_incoming_erased(phi, predecessor, expected, replacement)
+            .replace_phi_incoming_erased(observed, replacement)
     }
 
     /// Replace every use of `view`'s result with `replacement`. Delegated from
@@ -2369,8 +2395,12 @@ where
     /// erase): a stale read cannot be written down. To read again after an edit,
     /// call this again — it re-derives from the freshly recorded edits.
     ///
-    /// Mechanism: the recorded [`CfgUpdate`]s are drained and offered to a
-    /// working copy of the cached result through
+    /// Verification precedes the repair hook, including when the update
+    /// log is empty. A refused read leaves completed edits and their log
+    /// available for correction. An interrupted publication prevents reuse.
+    ///
+    /// The recorded [`CfgUpdate`]s are offered to a working
+    /// copy of the cached result through
     /// [`CfgIncremental::apply_updates`]. If the analysis absorbs them
     /// ([`RepairOutcome::Repaired`]) that copy is used; otherwise
     /// ([`RepairOutcome::PreferRecompute`]) the result is recomputed from
@@ -2382,33 +2412,32 @@ where
     /// analysis" marker: value analyses (which a reshape edit cannot make stale)
     /// have no such hook and are not read through here.
     #[inline]
-    pub fn analysis_repaired<A, I>(&mut self) -> &A::Result
+    pub fn analysis_repaired<A, I>(&mut self) -> IrResult<&A::Result>
     where
         A: FunctionAnalysis<'ctx, B>,
         A::Result: CfgIncremental<'ctx, B> + Clone,
         R: AnalysisSelector<'ctx, B, A, I>,
     {
-        // Snapshot (do NOT drain) the recorded edits: the log must survive for
-        // the driver's `done()`-flush, which repairs the FAM-cached result the
-        // same way. Recompute-based repair makes reading a snapshot each time
-        // correct regardless of call order.
-        let updates: Vec<CfgUpdate<B>> = self.cfg_updates.get_mut().clone();
         let function = self.patch.function();
+        function.module().verify_for_pass()?;
+        // Keep the log for the driver's repair of the cached result.
+        let updates = self.cfg_updates.get_mut();
         // Offer the recorded edits to a working copy of the cached result; fall
         // back to a from-scratch recompute when the analysis declines them.
         let mut working = R::select(&self.patch.results).clone();
-        let fresh = match working.apply_updates(&updates, function) {
+        let fresh = match working.apply_updates(updates, function) {
             RepairOutcome::Repaired => working,
             RepairOutcome::PreferRecompute => {
                 <A::Result as CfgIncremental<'ctx, B>>::recompute(function)
             }
         };
         self.repaired.push(Box::new(fresh));
-        self.repaired
+        Ok(self
+            .repaired
             .last()
             .expect("just pushed a result")
             .downcast_ref::<A::Result>()
-            .expect("pushed value is A::Result")
+            .expect("pushed value is A::Result"))
     }
 
     /// Resolve a caller-supplied [`BlockId`] into the block the mutator's
@@ -2508,7 +2537,6 @@ where
             log.push(CfgUpdate::insert(new_id, succ_id));
         }
         log.push(CfgUpdate::insert(source_id, new_id));
-        self.patch.dirty.set(true);
         Ok(new_block.id())
     }
 
@@ -2581,6 +2609,9 @@ where
                     }
                 });
             }
+            if !dropped_values.is_empty() {
+                inst.invalidate_match();
+            }
             for val_id in dropped_values {
                 edit.remove_use(val_id, ValueUse::Instruction(inst_id));
             }
@@ -2623,8 +2654,8 @@ where
     /// Mechanical body of the typed handles' edge-removal ops
     /// ([`CondBrEdit::remove_then`]/[`CondBrEdit::remove_else`]/
     /// [`SwitchEdit::remove_successor`]): perform the terminator mutation
-    /// selected by `slot`, drop the removed target's `from`-incoming phis, log
-    /// the [`CfgUpdate::delete`], and mark dirty. The edge preconditions are
+    /// selected by `slot`, drop the removed target's `from`-incoming phis and
+    /// log the [`CfgUpdate::delete`]. The edge preconditions are
     /// witnessed by the handle before the slot is built, so this helper does no
     /// validation; a `SwitchDefault`/`BrUncond` slot is unremovable (no handle
     /// method builds one) and never reaches here.
@@ -2743,7 +2774,6 @@ where
             BlockId::from_raw(module_id, from_id),
             BlockId::from_raw(module_id, target_id),
         ));
-        self.patch.dirty.set(true);
         edit.complete();
         Ok(())
     }
@@ -2752,8 +2782,8 @@ where
     /// reject `from` already reaching
     /// `new_to`, validate `phi_values` against `new_to`'s leading phis,
     /// retarget the single edge selected by `slot` onto `new_to`, drop the old
-    /// target's `from`-incomings, seed `new_to`'s phis, log the [`CfgUpdate`]
-    /// pair, and mark dirty.
+    /// target's `from`-incomings, seed `new_to`'s phis and log the [`CfgUpdate`]
+    /// pair.
     ///
     /// This is the single validated mutation path, so both the "`from` already
     /// reaches `new_to`" edge precondition and the `phi_values` arity/type
@@ -2973,7 +3003,6 @@ where
             log.push(CfgUpdate::delete(block(from_id), block(old_id)));
             log.push(CfgUpdate::insert(block(from_id), block(new_id)));
         }
-        self.patch.dirty.set(true);
         edit.complete();
         Ok(())
     }
@@ -3281,8 +3310,8 @@ where
     /// The borrow of the dominator tree is `&mut self`-tied, so it is read and
     /// every dominance verdict is settled *before* any IR mutation; the phi is
     /// created only once all obligations are witnessed. A phi insertion adds no
-    /// CFG edge, so no [`CfgUpdate`] is recorded — but the module changed, so the
-    /// mutator is marked dirty.
+    /// CFG edge. Its publication changes the module revision without adding
+    /// a [`CfgUpdate`].
     ///
     /// The pass must declare [`DominatorTreeAnalysis`] in its `Requires`: the
     /// `R: AnalysisSelector<.., DominatorTreeAnalysis, _>` bound below is
@@ -3401,7 +3430,7 @@ where
         // (3) SSA dominance, witnessed before any IR mutation.
         let owner = self.function().as_function().slot_trusting_same_module();
         {
-            let dt = self.analysis_repaired::<DominatorTreeAnalysis, _>();
+            let dt = self.analysis_repaired::<DominatorTreeAnalysis, _>()?;
             for (value, pred) in incomings {
                 check_incoming_availability(
                     dt,
@@ -3437,29 +3466,18 @@ where
             );
         }
         edit.complete();
-        self.patch.dirty.set(true);
         Ok(phi_val)
     }
 
-    /// Finish: report the [`ReshapeCfg`] preservation floor (`none()` — nothing
-    /// preserved) if anything was mutated, or everything-preserved if the run
-    /// was a no-op. Consumes the mutator; the no-op case is witnessed by the
-    /// dirty flag.
-    ///
-    /// The recorded [`CfgUpdate`] log rides out with the report so the driver's
-    /// `done()`-flush can offer it to cached CFG analyses — a floor of `none()`
-    /// is the *starting* point, and the framework then adds back exactly the
-    /// analyses it witnesses repair (never an author claim).
+    /// An unchanged loan preserves every analysis. After an edit the driver
+    /// can preserve a cached CFG analysis if it repairs the recorded updates.
     #[inline]
     pub fn done(self) -> FnReport<B> {
-        let dirty = self.patch.is_dirty();
-        let updates = self.cfg_updates.into_inner();
-        let pa = if dirty {
-            <ReshapeCfg as FnAccess>::preserved_floor()
-        } else {
-            PreservedAnalyses::all()
-        };
-        FnReport::from_pa_with_cfg_updates(pa, updates)
+        FnReport::from_editor::<ReshapeCfg>(
+            self.patch.function,
+            self.patch.start,
+            self.cfg_updates.into_inner(),
+        )
     }
 }
 
@@ -3710,7 +3728,7 @@ where
     /// gain a `(phi_values[i], from)` incoming for each redirected case,
     /// with a corresponding use-list entry per incoming.
     ///
-    /// Records a [`CfgUpdate`] delete + insert pair and marks the mutator dirty.
+    /// Records a [`CfgUpdate`] delete + insert pair for the driver.
     ///
     /// Errors: [`CfgEditError::NotACaseSuccessor`] / [`CfgEditError::AlreadyReaches`] if `old_to` is not a case successor
     /// of this switch or `from` already reaches `new_to`;
@@ -3779,7 +3797,7 @@ where
     /// legal textual form, so the module would not round-trip — is replaced with
     /// poison of its own type and erased.
     ///
-    /// Records a [`CfgUpdate`] delete and marks the mutator dirty.
+    /// Records a [`CfgUpdate`] delete for the driver.
     ///
     /// Errors: [`CfgEditError::RemoveSwitchDefault`] if `old_to` is the
     /// switch's default edge (a `switch` must keep its default), or
@@ -4013,6 +4031,7 @@ impl MutatingFn for PatchBody {
 
     #[inline]
     fn into_mutator<'m, 'r, 'ctx, B, R>(
+        _: CrateOnly,
         token: Self::Token<'m, B>,
         function: FunctionView<'m, B>,
         results: R::ResultRefs<'r>,
@@ -4045,6 +4064,7 @@ impl MutatingFn for ReshapeCfg {
 
     #[inline]
     fn into_mutator<'m, 'r, 'ctx, B, R>(
+        _: CrateOnly,
         token: Self::Token<'m, B>,
         function: FunctionView<'m, B>,
         results: R::ResultRefs<'r>,
@@ -4070,40 +4090,44 @@ impl MutatingFn for ReshapeCfg {
 // capability-graded pass API — module report, entry context, and mutator
 // ==========================================================================
 
-/// The value a module pass returns. The module-level mirror of [`FnReport`]:
-/// wraps the driver-derived [`PreservedAnalyses`]. Its sole fabrication vector,
-/// `Self::from_pa`, is `pub(crate)`, so an external author can *name* the type
-/// (it appears in a module pass's `run` return) but can only *obtain* one from a
-/// [`ModCx`] or a [`ModuleEditor`], never mint one that over-claims preservation.
-/// That is what makes "rewrote the module but declared everything preserved"
-/// unspellable — the report always carries the floor the consumed capability
-/// rung structurally allows (D1; D8).
-///
-/// A distinct type from [`FnReport`], so a module pass cannot return a function
-/// report by mistake and vice versa.
+/// The preservation witnessed when a module pass finishes. As with
+/// [`FnReport`], a saved report for a different owner or an earlier
+/// revision cannot establish preservation.
 #[derive(Debug)]
 pub struct ModReport {
+    module: ModuleId,
+    revision: AnalysisRevision,
     pa: PreservedAnalyses,
 }
 
 impl ModReport {
-    /// Wrap a driver-derived preservation set. `pub(crate)` — this is the sole
-    /// construction path, so an external author can never fabricate a report that
-    /// over-claims preservation. THE honesty guarantee (mirrors
-    /// [`FnReport::from_pa`]).
     #[inline]
-    pub(crate) fn from_pa(pa: PreservedAnalyses) -> Self {
-        Self { pa }
+    pub(crate) fn from_pa<B: ModuleBrand>(
+        module: ModuleView<'_, B>,
+        pa: PreservedAnalyses,
+    ) -> Self {
+        Self {
+            module: module.id(),
+            revision: module.analysis_revision(),
+            pa,
+        }
     }
 
-    /// Consume the report and yield its preservation set. The driver-facing seam
-    /// ([`crate::pass_manager::run_module_pass`] reads this to drive
-    /// invalidation). `pub(crate)`: the single-pass driver is its sole caller,
-    /// and reading the set out of a report cannot mint a dishonest one — unlike
-    /// [`Self::from_pa`].
-    #[inline]
-    pub(crate) fn into_pa(self) -> PreservedAnalyses {
-        self.pa
+    pub(crate) fn into_pa<B: ModuleBrand>(
+        self,
+        module: ModuleView<'_, B>,
+        before: AnalysisRevision,
+    ) -> PreservedAnalyses {
+        // A module rewrite has no preservation floor beyond an unchanged
+        // key. A matching completion key alone says nothing about entry.
+        if self.module == module.id()
+            && self.revision == before
+            && module.matches_analysis_revision(self.revision)
+        {
+            self.pa
+        } else {
+            PreservedAnalyses::none()
+        }
     }
 }
 
@@ -4117,13 +4141,9 @@ impl ModReport {
 /// `ModCx<'m, '_, '_, 'ctx, B, Self::Access, Self::Requires>`, with both `'m` and
 /// `'ctx` bound by `run` itself (see [`FnCx`]).
 ///
-/// The typestate that makes a preservation lie unspellable: to change the module
-/// a pass must call [`ModCx::mutate`], which **consumes** the context and returns
-/// a [`ModuleEditor`]. Before `mutate()`, [`ModCx::done`] yields an
-/// all-preserved report; after it, the context is gone, so the only report left
-/// is the mutator's `done()` → the [`RewriteModule`] floor (`none()` — a module
-/// rewrite is the heaviest rung and preserves nothing by default). `Inspect`
-/// module passes have no `mutate()` at all.
+/// A pass may finish through [`ModCx::done`] before consuming the context.
+/// A rewrite instead calls [`ModCx::mutate`] and finishes through its editor.
+/// The driver checks the [`ModReport`] against the resulting module.
 ///
 /// The module `token` (`'m`) borrows the
 /// long-lived pipeline module, the prefetched `results` (`'r`) borrow the module
@@ -4249,7 +4269,7 @@ where
     /// rung ("I inspected / changed nothing"). Consumes the context.
     #[inline]
     pub fn done(self) -> ModReport {
-        ModReport::from_pa(PreservedAnalyses::all())
+        ModReport::from_pa(self.module, PreservedAnalyses::all())
     }
 }
 
@@ -4271,8 +4291,7 @@ where
     /// floor. This is the core honesty mechanism.
     #[inline]
     pub fn mutate(self) -> <A as MutatingModule>::Mutator<'m, B> {
-        self.module.mark_edited();
-        A::into_mutator(self.token)
+        A::into_mutator(CrateOnly(()), self.token)
     }
 }
 
@@ -4366,11 +4385,12 @@ impl<'ctx, B: ModuleBrand> PatchFunctions<'_, 'ctx, B> {
     }
 }
 
-/// Module-level mutator for the [`RewriteModule`] rung — the heaviest rung, so
-/// its `done()` floor is `none()` (nothing preserved). Borrow [`Self::globals`]
-/// to declare and update globals, or lend a function cursor.
+/// Module-level mutator. Borrow [`Self::globals`] to declare and update
+/// globals, or lend a function cursor. A publication in either scope
+/// invalidates the module's analyses.
 pub struct ModuleEditor<'m, B: ModuleBrand> {
     token: &'m Module<B, Unverified>,
+    before: AnalysisRevision,
 }
 
 impl<B: ModuleBrand> core::fmt::Debug for ModuleEditor<'_, B> {
@@ -4384,7 +4404,14 @@ impl<B: ModuleBrand> core::fmt::Debug for ModuleEditor<'_, B> {
 impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     #[inline]
     pub(crate) fn new(token: &'m Module<B, Unverified>) -> Self {
-        Self { token }
+        Self {
+            token,
+            before: token.as_view().analysis_revision(),
+        }
+    }
+
+    pub(crate) fn start_revision(&self) -> AnalysisRevision {
+        self.before
     }
 
     /// Read-only module view.
@@ -4409,7 +4436,7 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     /// let m = rewrite.module_mut();          // fetched first: `&'m Module`
     /// let mut functions = rewrite.patch_functions();
     /// while let Some(patch) = functions.step() {
-    ///     // one `FnPatch` at a time; `m` stays usable for module-level edits
+    ///     // The shared module can still supply types for the current function.
     /// }
     /// ```
     ///
@@ -4441,13 +4468,9 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     /// mutator — the CFG-editing twin of [`Self::patch_functions`], with the
     /// same one-at-a-time lending, snapshot and skip-declarations semantics.
     ///
-    /// A yielded [`FnReshape`]'s recorded [`CfgUpdate`] log does not reach the
-    /// driver's witnessed flush: this rung's own [`Self::done`] floor is already
-    /// `none()`, which evicts every CFG analysis anyway, so the log could only
-    /// have *added* preservation precision, never honesty. Reclaiming it would
-    /// mean raising this floor above `none()`, which is unavailable while
-    /// [`Self::module_mut`] hands out unwitnessed module-structural mutation —
-    /// deliberately, since that is the [`RewriteModule`] rung's reason to exist.
+    /// A function's CFG change log is local to this cursor. After the first
+    /// publication this module pass discards the module's analysis results,
+    /// including the cached function analyses.
     #[inline]
     pub fn reshape_functions(&mut self) -> ReshapeFunctions<'_, 'm, B> {
         ReshapeFunctions {
@@ -4457,11 +4480,16 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
         }
     }
 
-    /// Finish: report the [`RewriteModule`] preservation floor (`none()` —
-    /// nothing preserved). Consumes the mutator.
+    /// A loan without a publication preserves the input analyses.
     #[inline]
     pub fn done(self) -> ModReport {
-        ModReport::from_pa(<RewriteModule as ModAccess>::preserved_floor())
+        let module = self.module();
+        let preserved = if module.matches_analysis_revision(self.before) {
+            PreservedAnalyses::all()
+        } else {
+            <RewriteModule as ModAccess>::preserved_floor()
+        };
+        ModReport::from_pa(module, preserved)
     }
 }
 
@@ -4529,7 +4557,10 @@ impl MutatingModule for RewriteModule {
     type Mutator<'m, B: ModuleBrand> = ModuleEditor<'m, B>;
 
     #[inline]
-    fn into_mutator<'m, B: ModuleBrand>(token: Self::Token<'m, B>) -> Self::Mutator<'m, B> {
+    fn into_mutator<'m, B: ModuleBrand>(
+        _: CrateOnly,
+        token: Self::Token<'m, B>,
+    ) -> Self::Mutator<'m, B> {
         ModuleEditor::new(token)
     }
 }
@@ -4661,7 +4692,7 @@ mod tests {
     /// available at the body-patching rung through the read-only
     /// [`super::FnPatch::module`] view: interning a type touches the context's
     /// type table, never a function or a global, so it can invalidate nothing.
-    /// The witnessed dirty flag agrees — a run that only names a type and mints
+    /// The revision agrees — a run that only names a type and mints
     /// a constant still reports everything preserved. The module's
     /// *declaration* surface is what this rung cannot reach (pinned by the
     /// `function_rung_cannot_declare_globals` trybuild fixture).
@@ -4699,7 +4730,7 @@ mod tests {
         assert_eq!(seven.value_zext_u128(), Some(7));
 
         // Nothing structural happened: no global appeared, and the
-        // witnessed dirty flag never flipped — so the honest report is
+        // observed key never changed — so the honest report is
         // still "everything preserved", not the rung floor.
         assert_eq!(m.globals().len(), 0);
         assert!(!patch.is_dirty());
@@ -4707,13 +4738,9 @@ mod tests {
         Ok(())
     }
 
-    /// Taking a positioned builder through [`super::FnPatch::builder_at`] is
-    /// intent-to-mutate, so it witnesses the dirty flag: a `PatchBody` pass that
-    /// builds through it can no longer `done()` an everything-preserved report
-    /// and thereby over-claim the body-analysis floor. (A raw builder does not
-    /// flip the flag as it inserts, unlike `erase`/`replace_all_uses`, so
-    /// `builder_at` sets it on the author's behalf.) llvmkit-specific
-    /// capability-context lock.
+    /// llvmkit-specific publication check for llvm/include/llvm/IR/IRBuilder.h,
+    /// IRBuilderBase::restoreIP. Lending an unused builder leaves preservation
+    /// intact. A subsequent insertion through the same saved position changes it.
     #[test]
     fn patchbody_builder_at_witnesses_dirty() -> Result<(), IrError> {
         let mut owned = crate::module_new!("patch-builder-dirty")?;
@@ -4745,24 +4772,21 @@ mod tests {
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
         let mut patch = cx.mutate();
 
-        // Before: nothing mutated, the report would be all-preserved.
         assert!(!patch.is_dirty());
-        // Taking the positioned builder alone flips the witness…
-        let _builder = patch.builder_at(ip)?;
+        let ip = patch.builder_at(ip)?.save_insert_point();
+        assert!(!patch.is_dirty());
+        assert!(patch.done().into_parts().0.are_all_preserved());
+
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let mut patch = cx.mutate();
+        patch.builder_at(ip)?.alloca(i32_ty, "slot")?;
         assert!(patch.is_dirty());
-        // …so `done()` reports the rung floor, never everything-preserved —
-        // even though the pass has not (yet) inserted anything.
         assert!(!patch.done().into_parts().0.are_all_preserved());
         Ok(())
     }
 
-    /// [`super::FnPatch::builder_before`] — the `PatchBody` implementation the
-    /// [`super::FnReshape`] twin shares — builds in front of one of the
-    /// function's own instructions, and witnesses the dirty flag as
-    /// [`super::FnPatch::builder_at`] does, so a `PatchBody` pass that builds
-    /// through it cannot `done()` an everything-preserved report. Mirrors
-    /// constructing `IRBuilder<> B(I)` inside a pass. llvmkit-specific
-    /// capability-context lock.
+    /// Mirrors constructing `IRBuilder<> B(I)` inside a pass. An emitted
+    /// alloca through [`super::FnPatch::builder_before`] changes the key.
     #[test]
     fn patchbody_builder_before_builds_in_front_and_witnesses_dirty() -> Result<(), IrError> {
         let mut owned = crate::module_new!("patch-builder-before")?;
@@ -4920,7 +4944,7 @@ mod tests {
 
     /// An [`super::FnReshape`] (`ReshapeCfg` rung) `done()` reports nothing
     /// preserved — not even the CFG set — *once it has actually mutated* (the
-    /// dirty flag is set). llvmkit-specific capability-context lock (no upstream
+    /// revision changes). llvmkit-specific capability-context lock (no upstream
     /// analog).
     #[test]
     fn reshape_cfg_floor_is_none() -> Result<(), IrError> {
@@ -4945,7 +4969,7 @@ mod tests {
 
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
         let reshape = cx.mutate();
-        // Erase the dead instruction so the dirty flag is set; only then
+        // Erase the dead instruction so the revision changes; only then
         // does `done()` report the ReshapeCfg floor.
         let dead_view = InstructionView::try_from(m.resolve(dead)?.as_erased())?;
         reshape.erase(
@@ -4962,7 +4986,7 @@ mod tests {
     }
 
     /// A witnessed no-op `ReshapeCfg` run — `mutate()` then `done()` with no
-    /// edit — reports everything preserved (the dirty flag saw nothing), so the
+    /// edit — reports everything preserved (the key stayed unchanged), so the
     /// mutating rung's floor is *not* forced on a run that changed nothing.
     #[test]
     fn reshape_cfg_noop_preserves_everything() -> Result<(), IrError> {
@@ -5107,6 +5131,13 @@ mod tests {
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
         let mut reshape = cx.mutate();
 
+        // This hand-built editor has never been through pass admission.
+        // Repair must establish the initial witness even with an empty log.
+        assert!(!function.module().verified_for_pass());
+        let initial = reshape.analysis_repaired::<DominatorTreeAnalysis, _>()?;
+        assert!(initial.is_reachable_from_entry(next_label));
+        assert!(function.module().verified_for_pass());
+
         let entry_view = function
             .entry_block()
             .expect("definition has an entry block");
@@ -5119,8 +5150,54 @@ mod tests {
         // The repaired tree recomputed from the current CFG, in which
         // `entry.split` dominates `next` — proving it is not the stale cache,
         // which has never seen `entry.split`.
-        let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>();
+        let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>()?;
         assert!(dt.dominates_block(new_block, next_label));
+
+        // A later interrupted publication blocks repair even when the pass
+        // still holds its original prefetched analysis.
+        let _pending = m.core_ref().begin_semantic_edit()?;
+        assert!(matches!(
+            reshape.analysis_repaired::<DominatorTreeAnalysis, _>(),
+            Err(IrError::MutationInterrupted)
+        ));
+        Ok(())
+    }
+
+    /// llvmkit-specific verification boundary for the repair offered during
+    /// llvm/include/llvm/IR/PassManagerImpl.h, AnalysisManager::invalidate.
+    /// Verifier::visitBasicBlock must run before a cached tree sees this CFG.
+    #[test]
+    fn cfg_repair_refuses_a_malformed_body() -> Result<(), IrError> {
+        let mut owned = crate::module_new!("malformed-cfg")?;
+        let mut key = owned.layout_token();
+        let m = key.module();
+        let ty = m.function_type_no_parameters(m.i32_type())?;
+        let f = key.globals().add_function_dyn("f", ty, Linkage::External)?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        IrBuilder::new_for::<Dyn>(&mut key)
+            .position_at_end(entry)?
+            .ret(m.i32_type().const_zero())?;
+        let function = FunctionView::from(m.resolve(f)?);
+        let mut fam = FunctionAnalysisManager::new();
+        function.module().verify_for_pass()?;
+        let before = function.module().analysis_revision();
+        Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
+        let results = Reqs::collect(CrateOnly(()), &fam, function)?;
+        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
+        let reshape = cx.mutate();
+        let entry = function.entry_block().unwrap();
+        let ret = entry.instructions().next().unwrap();
+        reshape.split_block(entry.id(), &ret, "split")?;
+        let (mut preservation, changes) = reshape.done().into_parts();
+        assert!(!changes.is_empty());
+
+        // Simulate an incomplete CFG at repair time after a completed edit.
+        m.resolve(f)?.append_basic_block(&mut key, "unfinished")?;
+        assert!(matches!(
+            fam.flush_cfg_updates(function, before, &changes, &mut preservation),
+            Err(IrError::VerifierFailure { .. })
+        ));
+        assert!(!preservation.checker::<DominatorTreeAnalysis>().preserved());
         Ok(())
     }
 
@@ -5166,7 +5243,11 @@ mod tests {
 
         // An inspect module context can only report "all preserved".
         let report = cx.done();
-        assert!(report.into_pa().are_all_preserved());
+        assert!(
+            report
+                .into_pa(module, module.analysis_revision())
+                .are_all_preserved()
+        );
         Ok(())
     }
 
@@ -5195,6 +5276,7 @@ mod tests {
 
         // No globals yet.
         assert_eq!(module.globals().len(), 0);
+        let before = module.analysis_revision();
 
         let cx: ModCx<'_, '_, '_, '_, _, RewriteModule, ()> =
             ModCx::new(module, m, (), &mam, &mut fam);
@@ -5205,7 +5287,7 @@ mod tests {
         assert_eq!(module.globals().len(), 1);
 
         let rep = r.done();
-        let pa = rep.into_pa();
+        let pa = rep.into_pa(module, before);
         let checker = pa.checker::<DominatorTreeAnalysis>();
         // A module rewrite preserves nothing — the heaviest rung's floor.
         assert!(!checker.preserved());
@@ -5334,14 +5416,14 @@ mod tests {
 
         let function = FunctionView::from(m.resolve(f)?);
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
 
         // Seed + drain once: only `c` is dead initially, but erasing it makes
         // `b` dead, then `a`. One drain removes all three.
-        let scope = patch.worklist();
+        let mut scope = patch.worklist();
         while let Some(inst) = scope.step() {
             if crate::transforms::utils::local::is_trivially_dead(&inst.as_view()) {
-                patch.erase(&inst)?;
+                scope.erase(&inst)?;
             }
         }
         drop(scope);
@@ -5381,12 +5463,12 @@ mod tests {
 
         let function = FunctionView::from(m.resolve(f)?);
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
 
         // Seed [a, b]; drain the seed WITHOUT erasing, saving `b`'s handle.
         // LIFO pops `b` first, then `a`; then the worklist is empty and both
         // instructions are still attached.
-        let scope = patch.worklist();
+        let mut scope = patch.worklist();
         let first = scope.step().expect("seed pops b first (LIFO)");
         assert_eq!(
             first.to_erased().slot_trusting_same_module(),
@@ -5400,7 +5482,7 @@ mod tests {
         // Erase `b` through the active worklist: this must push `b`'s
         // operand defs, including the instruction `%a` (the constant `1` is
         // skipped by the panic-safe pop).
-        patch.erase(&first)?;
+        scope.erase(&first)?;
 
         // `%a` resurfaces ONLY because `erase` re-pushed it. Without the
         // push loop this is `None`.
@@ -5415,53 +5497,6 @@ mod tests {
         drop(scope);
         let _ = patch.done();
         Ok(())
-    }
-
-    /// A second [`super::FnPatch::worklist`] call while an earlier
-    /// [`super::WorklistScope`] is still live panics rather than silently
-    /// clobbering the shared slot (which would leave the outer scope inert and
-    /// its `Drop` reset the inner's worklist). llvmkit-specific pass-authoring
-    /// guardrail (no upstream analog).
-    #[test]
-    #[should_panic(expected = "already active")]
-    fn nested_worklist_scopes_panic() {
-        // `#[should_panic]` forbids a `Result`-returning test body, so the
-        // setup that used to ride the closure's `?` reports by `expect`.
-        let mut owned = crate::module_new!("wl-nested").expect("fresh module");
-        let mut key = owned.layout_token();
-        let m = key.module();
-        let i32_ty = m.i32_type();
-        let fn_ty = m
-            .function_type(i32_ty, [i32_ty.as_type()])
-            .expect("valid function type");
-        let f = key
-            .globals()
-            .add_function_dyn("f", fn_ty, Linkage::External)
-            .expect("function");
-        let entry = m
-            .resolve(f)
-            .expect("live ID")
-            .append_basic_block(&mut key, "entry")
-            .expect("append block");
-        let b = IrBuilder::with_folder(&mut key, NoFolder)
-            .position_at_end(entry)
-            .expect("open block");
-        let x: IntValue<'_, i32, _> = m
-            .resolve(f)
-            .expect("live ID")
-            .param(0)
-            .expect("param")
-            .try_into()
-            .expect("i32 param");
-        let _a = b.int_add(x, 1_i32, "a").expect("add");
-        b.ret(x).expect("ret");
-
-        let function = FunctionView::from(m.resolve(f).expect("live ID"));
-        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
-        let patch = cx.mutate();
-
-        let _s1 = patch.worklist();
-        let _s2 = patch.worklist(); // must panic: a scope is already active
     }
 
     /// Iterating a [`ModuleView`] (`for f in module`) yields exactly what the

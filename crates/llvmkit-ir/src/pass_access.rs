@@ -127,11 +127,10 @@ where
 pub trait FnAccess: access_sealed::Sealed + 'static {
     /// Type-level contribution to a pipeline's verified/unverified verdict.
     type Verdict: PipelineVerdict;
-    /// The module capability this rung's context holds. `()` for read-only
-    /// ([`Inspect`]) — no unverify needed, the module stays `Verified`;
-    /// `&Module<Unverified>` for the mutating rungs — the interior-mutability
-    /// mutation token that [`crate::pass_manager::run_function_pass`] builds from
-    /// `module.unverify()`.
+    /// Driver storage for a pass invocation. [`Inspect`] carries `()`. The
+    /// mutating rungs carry a shared borrow of the driver's unverified module.
+    /// Only the driver can pair this borrow with the selected function and
+    /// its analyses. Obtain an editor through [`crate::FnCx::mutate`].
     ///
     /// `'m` is the DRIVER's borrow of the module value it owns; the token and
     /// every handle minted through it live at that one region. It is deliberately
@@ -148,11 +147,9 @@ pub trait FnAccess: access_sealed::Sealed + 'static {
 pub trait ModAccess: access_sealed::Sealed + 'static {
     /// Type-level contribution to a pipeline's verified/unverified verdict.
     type Verdict: PipelineVerdict;
-    /// The module capability this rung's context holds. `()` for read-only
-    /// ([`Inspect`]); `&Module<Unverified>` for [`RewriteModule`], the mutation
-    /// token [`crate::pass_manager::run_module_pass`] builds from
-    /// `module.unverify()` and hands to [`crate::pass_context::ModCx`]. `'m` is
-    /// the driver's module borrow — see [`FnAccess::Token`].
+    /// Driver storage for a module pass. [`Inspect`] carries `()` and
+    /// [`RewriteModule`] carries the driver's module borrow. Obtain an
+    /// editor through [`crate::ModCx::mutate`]. See [`FnAccess::Token`].
     type Token<'m, B: ModuleBrand + 'm>: Copy;
     /// Preservation floor the driver applies after a mutating run at this rung.
     /// DERIVED, never author-supplied; always a SAFE under-approximation.
@@ -211,9 +208,8 @@ impl ModAccess for RewriteModule {
 /// what removes `mutate()` from a read-only context (read-only is
 /// structural, not checked; D1). Sealed through the [`FnAccess`] supertrait.
 ///
-/// The mutator itself (`FnPatch`/`FnReshape`) carries the mutation token and the
-/// prefetched analysis results, so a transform can read analyses *while* it
-/// edits; see [`crate::pass_context`].
+/// Read prefetched analyses before consuming the context. A reshape can
+/// request [`crate::FnReshape::analysis_repaired`] after an edit.
 pub trait MutatingFn: FnAccess {
     /// The rung-specific mutator [`crate::pass_context::FnCx::mutate`] hands out
     /// once it has consumed the entry context. `'m` borrows the module token,
@@ -224,11 +220,11 @@ pub trait MutatingFn: FnAccess {
         'ctx: 'm,
         'ctx: 'r;
 
-    /// Build the mutator from the consumed context's parts. Internal plumbing
-    /// for [`crate::pass_context::FnCx::mutate`]; hidden from authors (the rung
-    /// impls live next to the mutator definitions in `pass_context`).
+    /// The driver admits the function and its results together. A shared
+    /// module borrow alone cannot establish that they belong to it.
     #[doc(hidden)]
     fn into_mutator<'m, 'r, 'ctx, B, R>(
+        _: CrateOnly,
         token: Self::Token<'m, B>,
         function: FunctionView<'m, B>,
         results: R::ResultRefs<'r>,
@@ -259,11 +255,12 @@ pub trait MutatingModule: ModAccess {
     /// once it has consumed the entry context. `'m` borrows the module token.
     type Mutator<'m, B: ModuleBrand>;
 
-    /// Build the mutator from the consumed context's parts. Internal plumbing for
-    /// [`crate::pass_context::ModCx::mutate`]; hidden from authors (the rung impl
-    /// lives next to the mutator definition in `pass_context`).
+    /// Only a driver-issued context may lend a module editor.
     #[doc(hidden)]
-    fn into_mutator<'m, B: ModuleBrand>(token: Self::Token<'m, B>) -> Self::Mutator<'m, B>;
+    fn into_mutator<'m, B: ModuleBrand>(
+        _: CrateOnly,
+        token: Self::Token<'m, B>,
+    ) -> Self::Mutator<'m, B>;
 }
 
 #[cfg(test)]

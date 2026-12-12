@@ -1,7 +1,7 @@
 error[E0502]: cannot borrow `reshape` as immutable because it is also borrowed as mutable
   --> tests/compile_fail/reshape_stale_cfg_analysis_across_edit.rs:40:17
    |
-37 |         let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>();
+37 |         let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>()?;
    |                  ------- mutable borrow occurs here
 ...
 40 |         let _ = reshape.split_block(entry.id(), &before, "split");
