@@ -1,6 +1,6 @@
 use llvmkit_ir::{
-    BinaryOpcode, BuilderError, DynBrand, IrBuilder, IrBuilderFolder, IrError, IrResult, Linkage,
-    Module, NoFolder, OverflowFlags, Value,
+    BinaryOpcode, BuilderError, DynBrand, InlineAsmOptions, IntValue, IrBuilder, IrBuilderFolder,
+    IrError, IrResult, Linkage, Module, NoFolder, OverflowFlags, Value,
 };
 
 struct Reuse<'context>(Value<'context, DynBrand>);
@@ -98,4 +98,59 @@ fn ordinary_folds_reject_proven_non_dominance() -> IrResult<()> {
 #[test]
 fn ordinary_folds_preserve_the_substitute_when_dominance_is_unknown() -> IrResult<()> {
     check_substitute(Cfg::Open)
+}
+
+/// llvmkit-specific fold admission for LLVM's callbr dominance rule.
+/// See `llvm/lib/IR/Dominators.cpp::DominatorTree::dominates` and the
+/// semantics of callbr in `llvm/docs/LangRef.rst`.
+#[test]
+fn ordinary_folds_use_closed_cfg_evidence_for_callbr_results() -> IrResult<()> {
+    for bypass in [false, true] {
+        let mut module = Module::dynamic("custom-callbr-fold");
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let function = ir.view(ir.add_typed_function::<i32, (bool,), _>("f", Linkage::External)?);
+        let (cond,) = function.params();
+        let entry = function.append_basic_block(ir, "entry");
+        let definition = function.append_basic_block(ir, "definition");
+        let direct = function.append_basic_block(ir, "direct");
+        let indirect = function.append_basic_block(ir, "indirect");
+        let merge = function.append_basic_block(ir, "merge");
+
+        let branch = IrBuilder::at_end(&mut layout, entry)?;
+        if bypass {
+            branch.cond_br(cond, definition.id(), merge.id())?;
+        } else {
+            branch.br(definition.id())?;
+        }
+        let asm_ty = ir.function_type_no_parameters(ir.i32_type())?;
+        let asm = ir.inline_asm(asm_ty, "", "=r,!i", InlineAsmOptions::new());
+        let (_, callbr) = IrBuilder::at_end(&mut layout, definition)?
+            .inline_asm_callbr::<i32, _, _, _, _, _, _>(
+                asm,
+                std::iter::empty::<Value<'_, DynBrand>>(),
+                direct.id(),
+                [indirect.id()],
+                "value",
+            )?;
+        IrBuilder::at_end(&mut layout, direct)?.br(merge.id())?;
+        IrBuilder::at_end(&mut layout, indirect)?.br(merge.id())?;
+        let (merge, _) = IrBuilder::at_end(&mut layout, merge)?.ret(0i32)?;
+        let prior = callbr.as_view().to_erased();
+        let input: IntValue<'_, i32, DynBrand> = prior.try_into()?;
+        let anchor = merge.placed_instructions().last().expect("return");
+        let builder = IrBuilder::<_, _, _, i32>::with_folder(&mut layout, Reuse(prior))
+            .position_before(anchor)?;
+        let folded = builder.int_add(input, 0i32, "reuse");
+        if bypass {
+            assert!(matches!(
+                folded,
+                Err(IrError::Builder(BuilderError::OperandUnavailable))
+            ));
+        } else {
+            assert_eq!(folded?, input.id());
+        }
+        module.verify()?;
+    }
+    Ok(())
 }

@@ -313,9 +313,8 @@ where
         {
             return Availability::Unavailable;
         }
-        // The protected loan proves local availability only. Callbr results
-        // also need the verifier's dedicated edge checks.
-        if S::CHECK_AVAILABILITY || definition.opcode() == Opcode::CallBr {
+        // The protected loan proves local availability only.
+        if S::CHECK_AVAILABILITY {
             return Availability::Unknown;
         }
         let blocks: HashSet<_> = function
