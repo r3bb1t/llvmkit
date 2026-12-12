@@ -1342,7 +1342,7 @@ pub(crate) fn global_is_dso_local<B: ModuleBrand>(
     id: ValueSlot,
 ) -> bool {
     match &module.context().value_data(id).kind {
-        ValueKindData::GlobalVariable(data) => data.dso_local.get(),
+        ValueKindData::GlobalVariable(data) => data.is_dso_local(),
         ValueKindData::Function(data) => data.is_dso_local(),
         ValueKindData::GlobalAlias(data) => data.dso_local.get(),
         ValueKindData::GlobalIfunc(data) => data.dso_local.get(),

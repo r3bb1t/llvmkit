@@ -158,7 +158,7 @@ mod emission_tests {
             panic!("interrupted emission");
         }));
         assert!(result.is_err());
-        assert_eq!(core.edit_revision.get(), 1);
+        assert_eq!(core.edit_revision.get(), 2);
         module.as_view().mark_edited();
         assert!(matches!(
             module.as_view().verify_for_pass(),
@@ -1606,6 +1606,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     pub(crate) fn mark_edited(self) {
+        self.core.legacy_edit_possible.set(true);
         if self.core.verification_state.get() == PassVerification::Current {
             self.core.verification_state.set(PassVerification::Required);
         }
@@ -1631,7 +1632,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
 
     pub(crate) fn restore_verified_for_pass(self) {
         if self.core.verification_state.get() != PassVerification::Interrupted {
-            self.core.edited_since_verification.set(false);
             self.core.verification_state.set(PassVerification::Current);
         }
     }
@@ -1640,7 +1640,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     pub(crate) fn analysis_revision(self) -> AnalysisRevision {
         AnalysisRevision {
             verification: self.core.verification_generation,
-            shared: self.core.shared_revision.get(),
+            edit: self.core.edit_revision.get(),
         }
     }
 
@@ -2437,7 +2437,7 @@ pub(crate) struct VerificationGeneration(u64);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AnalysisRevision {
     verification: VerificationGeneration,
-    shared: u64,
+    edit: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2469,28 +2469,14 @@ impl ModuleCore {
     // A caller that exits at any point before complete leaves a restricted owner.
     pub(super) fn begin_semantic_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
         self.require_coherent()?;
-        if !self.edited_since_verification.get() {
-            let next_revision = self
-                .edit_revision
-                .get()
-                .checked_add(1)
-                .ok_or(IrError::EditRevisionExhausted)?;
-            self.edit_revision.set(next_revision);
-            self.edited_since_verification.set(true);
-        }
-        self.verification_state.set(PassVerification::Interrupted);
-        Ok(PendingSemanticEdit(self))
-    }
-
-    pub(super) fn begin_shared_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
-        let next = self
-            .shared_revision
+        let next_revision = self
+            .edit_revision
             .get()
             .checked_add(1)
             .ok_or(IrError::EditRevisionExhausted)?;
-        let edit = self.begin_semantic_edit()?;
-        self.shared_revision.set(next);
-        Ok(edit)
+        self.edit_revision.set(next_revision);
+        self.verification_state.set(PassVerification::Interrupted);
+        Ok(PendingSemanticEdit(self))
     }
 }
 
@@ -2502,8 +2488,7 @@ pub(super) struct ModuleCore {
     verification_generation: VerificationGeneration,
     verification_state: Cell<PassVerification>,
     edit_revision: Cell<u64>,
-    shared_revision: Cell<u64>,
-    edited_since_verification: Cell<bool>,
+    legacy_edit_possible: Cell<bool>,
     name: String,
     /// `source_filename = "..."` directive. Optional; upstream stores an
     /// empty string for absence, but `Option` keeps the missing directive
@@ -2686,8 +2671,7 @@ impl<'ctx> ModuleCore {
             verification_generation: VerificationGeneration(0),
             verification_state: Cell::new(PassVerification::Required),
             edit_revision: Cell::new(0),
-            shared_revision: Cell::new(0),
-            edited_since_verification: Cell::new(false),
+            legacy_edit_possible: Cell::new(false),
             name: name.into(),
             source_filename: core::cell::RefCell::new(None),
             ctx: Context::new(),
@@ -6479,6 +6463,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
             .checked_add(1)
             .ok_or(IrError::VerificationGenerationExhausted)?;
         self.core.verification_generation = VerificationGeneration(next_generation);
+        self.core.legacy_edit_possible.set(false);
         self.as_view().restore_verified_for_pass();
         Ok(Module {
             core: self.core,
@@ -6509,6 +6494,28 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<B: ModuleBrand> Module<B, Unverified> {
+    /// Recover the proof carried into a managed edit only when it still
+    /// describes the original state. A legacy writer is conservatively dirty
+    /// as soon as its authority escapes to a pass.
+    pub(crate) fn recover_verification(
+        self,
+        before: AnalysisRevision,
+    ) -> Result<Module<B, Verified>, Self> {
+        let view = self.as_view();
+        if self.core.legacy_edit_possible.get()
+            || view.analysis_revision() != before
+            || !view.verified_for_pass()
+        {
+            return Err(self);
+        }
+        Ok(Module {
+            core: self.core,
+            registration: self.registration,
+            _brand: PhantomData,
+            _state: PhantomData,
+        })
+    }
+
     /// The permission to change this module's layout: which instructions are
     /// in which block and in what order. Every builder, and every edit that
     /// can invalidate a position (inserting, erasing, detaching or moving an

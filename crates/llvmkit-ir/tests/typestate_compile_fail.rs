@@ -68,6 +68,9 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/available_cannot_escape.rs");
     t.compile_fail("tests/compile_fail/available_proof_cannot_be_forged.rs");
     t.compile_fail("tests/compile_fail/available_width_cannot_change.rs");
+    t.compile_fail("tests/compile_fail/protected_position_refuses_erased_emission.rs");
+    t.compile_fail("tests/compile_fail/protected_position_views_are_read_only.rs");
+    t.compile_fail("tests/compile_fail/protected_availability_requires_typed_value.rs");
     t.compile_fail("tests/compile_fail/memory_ssa_rejects_another_function_scope.rs");
     // An unpositioned builder has no insert point to save, so a snapshot
     // always names a block. Primary error is rustc's stable `E0277`, the
@@ -411,4 +414,16 @@ fn handler_compile_fail() {
     t.compile_fail("tests/compile_fail/handler_function_cannot_request_module_input.rs");
     t.compile_fail("tests/compile_fail/handler_read_only_module_cannot_edit.rs");
     t.compile_fail("tests/compile_fail/module_analysis_wrong_brand.rs");
+}
+
+/// llvmkit-specific separation of provider queries and registration. The
+/// closest LLVM APIs are `AnalysisManager::registerPass` and `getResult`
+/// in `llvm/include/llvm/IR/PassManager.h`.
+#[test]
+fn analysis_provider_compile_fail() {
+    let tests = trybuild::TestCases::new();
+    tests.compile_fail("tests/compile_fail/function_provider_cannot_register.rs");
+    tests.compile_fail("tests/compile_fail/module_provider_cannot_register.rs");
+    tests.compile_fail("tests/compile_fail/bundle_registration_requires_owner.rs");
+    tests.compile_fail("tests/compile_fail/prefetch_cannot_replace_provider.rs");
 }

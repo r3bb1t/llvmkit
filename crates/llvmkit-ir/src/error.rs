@@ -1952,6 +1952,13 @@ pub enum IrError {
     /// A MemorySSA graph disagrees with verified IR.
     #[error(transparent)]
     MemorySsaVerification(#[from] MemorySsaViolation),
+    /// A provider requested a result that is already being computed on
+    /// this subject, directly or through a dependency.
+    #[error("analysis {name} depends on its own unfinished result")]
+    AnalysisDependencyCycle {
+        /// Type name of the provider whose query closed the cycle.
+        name: &'static str,
+    },
     /// While invalidating, a result's `invalidate` hook asked, directly or
     /// through the results it asked in turn, whether its own analysis's
     /// result is invalidated: a dependency cycle. Upstream asserts on it
@@ -2476,6 +2483,7 @@ impl IrError {
             | Self::MemorySsaOutput { .. }
             | Self::AnalysisNotRegistered { .. }
             | Self::AnalysisNotCached { .. }
+            | Self::AnalysisDependencyCycle { .. }
             | Self::AnalysisInvalidationCycle { .. } => Blame::UsageError,
 
             // IR the caller built, parsed, or asked a pass to insert breaks a

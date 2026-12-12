@@ -348,6 +348,7 @@ version = "0.0.4"
 dependencies = [
  "bitflags",
  "boxcar",
+ "itoa",
  "llvmkit-macros",
  "llvmkit-tablegen",
  "llvmkit-transforms",

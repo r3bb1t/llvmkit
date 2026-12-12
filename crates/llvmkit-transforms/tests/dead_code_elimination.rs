@@ -146,9 +146,7 @@ fn optimizer_pipeline_skips_optional_passes_on_optnone() -> IrResult<()> {
     callbacks.register_after_pass_callback(move |name, _| {
         observed.borrow_mut().push(name.to_owned());
     });
-    analyses
-        .function_manager_mut()
-        .set_instrumentation(callbacks);
+    analyses.set_function_instrumentation(callbacks);
 
     let module = parse_module_pass_pipeline("function(function(dce,require<domtree>))")?
         .run(module, &mut analyses)?

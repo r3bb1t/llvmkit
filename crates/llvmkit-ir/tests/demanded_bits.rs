@@ -625,9 +625,8 @@ fn simplify_demanded_bits_pass_folds_known_demanded_low_bits() -> Result<(), IrE
 
     let verified = module.verify()?;
     let mut analyses = Analyses::new();
-    let manager = analyses.function_manager_mut();
-    manager.register_pass(DemandedBitsAnalysis);
-    manager.result::<DemandedBitsAnalysis, _>(verified.view(f))?;
+    analyses.register_function_analysis(DemandedBitsAnalysis);
+    analyses.function_result::<DemandedBitsAnalysis, _>(verified.view(f))?;
 
     let unverified = run_function_pass(simplify_demanded_bits_pass(), verified, f, &mut analyses)?;
     assert!(

@@ -3,11 +3,11 @@
 use super::{
     BasicBlock, BuilderError, BuilderPositionState, CrateOnly, InsertionPlace, IntValue,
     IntValueId, IntWidth, IntoIntValue, IrBuilder, IrBuilderFolder, IrError, IrResult, ModuleBrand,
-    ModuleRef, Positioning, ReturnMarker, TailCallKind, TypeSlotAccess, Value, ValueKindData,
-    ValueSlotAccess, ViewIn, state_sealed,
+    ModuleRef, OrdinaryPosition, Positioning, ReadOnly, ReturnMarker, TypeSlotAccess, Value,
+    ValueKindData, ValueSlotAccess, ViewIn, state_sealed,
 };
-use crate::InstructionKind;
 use crate::instr_types::Opcode;
+use crate::{AddrSpace, FloatKind, FloatValueId, IsValue, PointerValueId};
 use core::marker::PhantomData;
 
 type Invariant<'point> = PhantomData<fn(&'point ()) -> &'point ()>;
@@ -34,6 +34,14 @@ impl<S: Positioning> state_sealed::Sealed for At<'_, S> {}
 
 impl<S: Positioning> BuilderPositionState for At<'_, S> {
     type Place = Self;
+    type ViewCapability = ReadOnly;
+
+    fn view_ref<B: ModuleBrand>(
+        module: ModuleRef<'_, B>,
+        _: CrateOnly,
+    ) -> ModuleRef<'_, B, ReadOnly> {
+        module.read_only()
+    }
 }
 
 impl<'point, S: Positioning> Positioning for At<'point, S> {
@@ -50,6 +58,32 @@ impl<'point, S: Positioning> Positioning for At<'point, S> {
 
 mod operand {
     pub trait Sealed<'context, W, B, S> {}
+}
+
+mod available_id {
+    pub trait Sealed {}
+}
+
+/// A typed SSA value ID supported by a protected insertion position.
+#[doc(hidden)]
+pub trait AvailabilityValueId<'context, B: ModuleBrand>:
+    ViewIn<'context, B, View<ReadOnly>: IsValue<'context, B, Capability = ReadOnly>>
+    + available_id::Sealed
+{
+}
+
+macro_rules! available_ids {
+    ($($id:ident<$marker:ident: $bound:ident>),+ $(,)?) => {$(
+        impl<$marker: $bound, B: ModuleBrand> available_id::Sealed for $id<$marker, B> {}
+        impl<'context, $marker: $bound, B: ModuleBrand> AvailabilityValueId<'context, B>
+            for $id<$marker, B> {}
+    )+};
+}
+
+available_ids! {
+    IntValueId<W: IntWidth>,
+    FloatValueId<K: FloatKind>,
+    PointerValueId<A: AddrSpace>,
 }
 
 /// An integer operand understood by this builder state. Ordinary typed
@@ -130,6 +164,7 @@ where
     /// position cannot be moved or used to build a terminator.
     pub fn with_position<T, Handler>(&mut self, handler: Handler) -> IrResult<T>
     where
+        S: OrdinaryPosition,
         S::Place: InsertionPlace,
         Handler: for<'point, 'loan> FnOnce(
             &mut IrBuilder<'loan, 'context, B, &'loan F, At<'point, S>, R>,
@@ -137,7 +172,7 @@ where
     {
         self.module.require_coherent()?;
         self.require_ordinary_insertion()?;
-        let block = self.insert_block();
+        let block = self.positioned_block();
         let block_value = block.to_erased();
         let insert_block = BasicBlock::from_parts(
             block_value.slot_trusting_same_module(),
@@ -156,17 +191,17 @@ where
     }
 
     pub(super) fn require_ordinary_insertion(&self) -> IrResult<()> {
-        let block = self.insert_block();
+        let block = self.positioned_block();
         if self.insert_before.is_none()
             && block.terminator().is_some_and(|last| last.is_terminator())
         {
             return Err(BuilderError::PositionAfterTerminator.into());
         }
         let view = |slot| crate::InstructionView::from_parts(slot, self.mutable_ref());
-        if self.insert_before.is_some_and(|anchor| {
-            let opcode = view(anchor).opcode();
-            opcode == Opcode::Phi || opcode.is_eh_pad()
-        }) {
+        if self
+            .insert_before
+            .is_some_and(|anchor| view(anchor).requires_block_prefix())
+        {
             return Err(BuilderError::IllegalInsertionPosition.into());
         }
         // LLVM permits a bitcast between musttail and ret. Keep both possible
@@ -177,20 +212,24 @@ where
         {
             predecessor = block.instruction_preceding(Some(slot));
         }
-        if predecessor.is_some_and(|slot| {
-            matches!(view(slot).kind(), Some(InstructionKind::Call(call))
-                if call.tail_call_kind() == TailCallKind::MustTail)
-        }) {
+        if predecessor.is_some_and(|slot| view(slot).is_must_tail_call()) {
             return Err(BuilderError::IllegalInsertionPosition.into());
         }
         Ok(())
     }
 
-    pub(super) fn require_available(&self, value: Value<'context, B>) -> IrResult<()> {
+    pub(super) fn require_available(
+        &self,
+        value: Value<'context, B, impl crate::Capability>,
+    ) -> IrResult<()> {
         let slot = value.slot_trusting_same_module();
-        let block = self.insert_block();
+        let block = self.positioned_block();
         match &self.module.context().value_data(slot).kind {
-            ValueKindData::Constant(_) => Ok(()),
+            ValueKindData::Constant(_)
+            | ValueKindData::Function(_)
+            | ValueKindData::GlobalVariable(_)
+            | ValueKindData::GlobalAlias(_)
+            | ValueKindData::GlobalIfunc(_) => Ok(()),
             ValueKindData::Argument { parent_fn, .. } if block.parent_id() == Some(*parent_fn) => {
                 Ok(())
             }
@@ -213,15 +252,14 @@ where
     S: Positioning,
     R: ReturnMarker,
 {
-    /// Admit a saved integer ID. Constants, parameters of the current
-    /// function and definitions earlier in this block are supported. This
-    /// admission works while the function's CFG is still being built.
-    pub fn admit<W: IntWidth>(
-        &self,
-        id: IntValueId<W, B>,
-    ) -> IrResult<Available<'point, IntValueId<W, B>>> {
-        let module: ModuleRef<'context, B> = self.mutable_ref();
-        let value = id.resolve_in(module).ok_or(IrError::ForeignValueId)?;
+    /// Resolve a typed integer, floating-point, or pointer ID that is
+    /// available at this position. Constants, globals, parameters of the
+    /// current function, and preceding definitions in the block are supported.
+    pub fn available_value<K>(&self, id: K) -> IrResult<Available<'point, K>>
+    where
+        K: AvailabilityValueId<'context, B>,
+    {
+        let value = self.try_view(id).ok_or(IrError::ForeignValueId)?;
         self.require_available(value.as_erased())?;
         Ok(At::<'point, S>::output(id, CrateOnly(())))
     }

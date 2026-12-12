@@ -948,8 +948,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     where
         C: CanMutate,
     {
-        let id = id.into_stored(module_token.id())?;
+        let owner = self.module.id();
+        if owner != module_token.id() {
+            return Err(IrError::ForeignValueId);
+        }
+        let id = id.into_stored(owner)?;
+        let edit = module_token.core_ref().begin_semantic_edit()?;
         self.data().metadata.borrow_mut().insert(kind, id);
+        edit.complete();
         Ok(())
     }
 
@@ -1086,6 +1092,24 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     #[inline]
     pub fn opcode(&self) -> Opcode {
         self.data().kind.opcode()
+    }
+
+    /// An ordinary instruction cannot be inserted before a PHI or pad.
+    /// The callbr landing-pad intrinsic additionally must be first in
+    /// its block, as specified by LLVM's `visitIntrinsicCall`.
+    pub(super) fn requires_block_prefix(&self) -> bool {
+        let kind = &self.data().kind;
+        let opcode = kind.opcode();
+        opcode == Opcode::Phi
+            || opcode.is_eh_pad()
+            || matches!(kind, InstructionKindData::Call(call)
+                if CallBaseParts::of_call(self.module.context(), call)
+                    .intrinsic_id(self.module)
+                    .is_some_and(IntrinsicId::requires_first_instruction))
+    }
+
+    pub(super) fn is_must_tail_call(&self) -> bool {
+        matches!(&self.data().kind, InstructionKindData::Call(call) if call.is_must_tail())
     }
 
     /// Read-only opcode discriminator for non-terminator opcodes.

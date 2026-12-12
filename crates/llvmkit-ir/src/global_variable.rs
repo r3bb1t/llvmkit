@@ -128,7 +128,7 @@ pub(super) struct GlobalVariableData {
     pub(super) initializer: Cell<Option<ValueSlot>>,
     pub(super) linkage: Cell<Linkage>,
     /// `GlobalValue::IsDSOLocal`. See [`GlobalVariable::is_dso_local`].
-    pub(super) dso_local: Cell<bool>,
+    dso_local: Cell<bool>,
     pub(super) visibility: Cell<Visibility>,
     pub(super) dll_storage_class: Cell<DllStorageClass>,
     pub(super) thread_local_mode: Cell<ThreadLocalMode>,
@@ -145,6 +145,26 @@ pub(super) struct GlobalVariableData {
 }
 
 // Construction goes through `GlobalBuilder::into_data`.
+
+impl GlobalVariableData {
+    pub(super) fn is_dso_local(&self) -> bool {
+        self.dso_local.get()
+    }
+}
+
+impl<B: ModuleBrand> Module<B, Unverified> {
+    /// Set the DSO-local bit of a global in this module.
+    pub fn set_global_dso_local(&mut self, id: GlobalId<B>, dso_local: bool) -> IrResult<()> {
+        let global = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        if global.is_dso_local() == dso_local {
+            return self.core_ref().require_coherent();
+        }
+        let edit = self.core_ref().begin_semantic_edit()?;
+        global.data().dso_local.set(dso_local);
+        edit.complete();
+        Ok(())
+    }
+}
 
 // --------------------------------------------------------------------------
 // Public handle
@@ -514,12 +534,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
 
     /// Whether the global resolves within its own linkage unit. Mirrors
     /// `GlobalValue::isDSOLocal`: one bit, which `dso_local` and
-    /// [`Self::set_dso_local`] set, and [`Self::set_linkage`] and
+    /// [`Module::set_global_dso_local`] sets, and [`Self::set_linkage`] and
     /// [`Self::set_visibility`] set too when [`Self::is_implicit_dso_local`]
     /// holds.
     #[inline]
     pub fn is_dso_local(self) -> bool {
-        self.data().dso_local.get()
+        self.data().is_dso_local()
     }
 
     /// Mirrors `GlobalValue::isImplicitDSOLocal`: a local linkage, or a
@@ -527,15 +547,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     #[inline]
     pub fn is_implicit_dso_local(self) -> bool {
         is_implicit_dso_local(self.linkage(), self.visibility())
-    }
-
-    /// Mirrors `GlobalValue::setDSOLocal`.
-    #[inline]
-    pub fn set_dso_local(self, _module: &'ctx Module<B, Unverified>, dso_local: bool)
-    where
-        C: CanMutate,
-    {
-        self.data().dso_local.set(dso_local);
     }
 
     /// Update the linkage. Mirrors `GlobalValue::setLinkage`: a local linkage

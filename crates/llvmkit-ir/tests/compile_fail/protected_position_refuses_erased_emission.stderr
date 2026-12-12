@@ -1,0 +1,13 @@
+error[E0599]: the method `int_cmp_erased` exists for mutable reference `&mut IrBuilder<'_, '_, DynBrand, &NoFolder, llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>, Dyn>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/protected_position_refuses_erased_emission.rs:11:18
+   |
+11 |         position.int_cmp_erased(IntPredicate::Eq, value, value, IcmpFlags::new(), "compare")?;
+   |                  ^^^^^^^^^^^^^^
+   |
+  ::: src/ir_builder/position.rs
+   |
+   | pub struct At<'point, S>(Invariant<'point>, PhantomData<S>);
+   | ------------------------ doesn't satisfy `_: OrdinaryPosition`
+   |
+   = note: the following trait bounds were not satisfied:
+           `llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>: llvmkit_ir::ir_builder::OrdinaryPosition`

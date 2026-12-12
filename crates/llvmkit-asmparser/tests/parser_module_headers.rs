@@ -76,7 +76,8 @@ fn the_dso_local_bit_outlives_what_set_it() {
         .expect("parser constructs")
         .parse_module()
         .expect("module parses");
-    let g = module.view(module.global("g").expect("@g is defined"));
+    let id = module.global("g").expect("@g is defined");
+    let g = module.view(id);
     assert!(!g.is_dso_local());
 
     g.set_linkage(&module, Linkage::Internal);
@@ -85,7 +86,8 @@ fn the_dso_local_bit_outlives_what_set_it() {
     assert!(g.is_dso_local(), "the bit stays when the linkage goes");
     assert!(format!("{module}").contains("@g = dso_local global i32 0"));
 
-    g.set_dso_local(&module, false);
+    module.set_global_dso_local(id, false).unwrap();
+    let g = module.view(id);
     assert!(!g.is_dso_local());
     g.set_visibility(&module, Visibility::Hidden);
     assert!(g.is_dso_local(), "a hidden visibility sets the bit");

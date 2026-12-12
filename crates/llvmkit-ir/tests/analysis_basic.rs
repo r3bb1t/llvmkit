@@ -12,9 +12,10 @@ use llvmkit_ir::pass_manager::analysis_manager::{
 };
 use llvmkit_ir::{
     AllAnalysesOnFunction, AllAnalysesOnModule, CfgAnalyses, DominatorTreeAnalysis,
-    FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult, FunctionView, IrBuilder,
-    IrError, IrResult, Linkage, Module, ModuleAnalysis, ModuleAnalysisManager,
-    ModuleAnalysisResult, ModuleBrand, ModuleView, PreservedAnalyses, Value,
+    FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisQueries, FunctionAnalysisResult,
+    FunctionView, IrBuilder, IrError, IrResult, Linkage, Module, ModuleAnalysis,
+    ModuleAnalysisManager, ModuleAnalysisQueries, ModuleAnalysisResult, ModuleBrand, ModuleView,
+    PreservedAnalyses, Value,
 };
 use llvmkit_ir::{DynBrand, Unverified};
 
@@ -34,7 +35,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CountFunctionAna
     fn run<'v>(
         &self,
         function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -79,7 +80,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for CountModuleAnalysi
     fn run<'v>(
         &self,
         module: ModuleView<'v, B>,
-        _am: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -118,7 +119,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DependsOnMissing
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -157,7 +158,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for AlwaysStaleFunct
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -193,7 +194,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for AlwaysStaleModuleA
     fn run<'v>(
         &self,
         _module: ModuleView<'v, B>,
-        _am: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -229,7 +230,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DefaultHookFunct
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -253,7 +254,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for DefaultHookModuleA
     fn run<'v>(
         &self,
         _module: ModuleView<'v, B>,
-        _am: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -299,7 +300,7 @@ where
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -345,7 +346,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CountedHookAnaly
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -388,7 +389,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CycleA {
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -403,7 +404,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CycleB {
     fn run<'v>(
         &self,
         _function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,

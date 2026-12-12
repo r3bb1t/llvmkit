@@ -7,7 +7,7 @@ use llvmkit_ir::{
     AAResults, AliasResult, Analyses, BlockError, BodyEditor, CfgEditor, DominatorTreeAnalysis,
     Dominators, Dyn, DynBrand, FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView,
     Inspect, IrError, IrResult, ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput,
-    ModuleAnalysisManager, ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView,
+    ModuleAnalysisQueries, ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView,
     PassInstrumentationCallbacks, PatchBody, ValueId, Verified, VerifiedRead, function_pipeline,
     inspect_function, inspect_module, inspect_module_with_functions, inspect_then_patch,
     inspect_then_reshape, inspect_then_rewrite, iterative_function, iterative_module,
@@ -16,6 +16,58 @@ use llvmkit_ir::{
 use llvmkit_transforms::parse_function_pass_pipeline;
 
 const SOURCE: &str = "define i32 @f(i32 %x) { entry: %dead = add i32 %x, 1\n ret i32 %x\n }";
+
+/// Adapts `llvm/test/Verifier/callbr.ll`'s
+/// `test_callbr_landingpad_not_first_inst`: begin with the invalid first
+/// call removed. Exercise llvmkit's insertion proof at each side of the
+/// mandatory landing-pad call.
+#[test]
+fn protected_position_preserves_the_callbr_landingpad_prefix() -> IrResult<()> {
+    let source = "
+declare i32 @llvm.callbr.landingpad.i32(i32)
+define i32 @test_callbr_landingpad_not_first_inst() {
+entry:
+  %0 = callbr i32 asm \"\", \"=r,!i\"()
+          to label %asm.fallthrough [label %landingpad]
+
+asm.fallthrough:
+  ret i32 42
+
+landingpad:
+  %out = call i32 @llvm.callbr.landingpad.i32(i32 %0)
+  ret i32 %out
+}";
+    let mut module = parse_dynamic(source).expect("upstream fixture parses");
+    let mut key = module.layout_token();
+    let block = key
+        .module()
+        .as_view()
+        .functions()
+        .last()
+        .unwrap()
+        .basic_blocks()
+        .last()
+        .unwrap();
+    let (landingpad, ret) = {
+        let mut sites = block.placed_instructions();
+        (sites.next().unwrap(), sites.next().unwrap())
+    };
+    let folder = llvmkit_ir::NoFolder;
+    let mut builder = llvmkit_ir::IrBuilder::<_, _, _, Dyn>::with_folder(&mut key, folder)
+        .position_before(landingpad)?;
+    assert!(matches!(
+        builder.with_position(|position| position.int_add(1i32, 2i32, "invalid").map(|_| ())),
+        Err(IrError::Builder(
+            llvmkit_ir::BuilderError::IllegalInsertionPosition
+        ))
+    ));
+    let mut builder = llvmkit_ir::IrBuilder::<_, _, _, Dyn>::with_folder(&mut key, folder)
+        .position_before(ret)?;
+    builder.with_position(|position| position.int_add(1i32, 2i32, "valid").map(|_| ()))?;
+    let ir = module.verify()?.to_string();
+    assert!(ir.contains("%out = call i32 @llvm.callbr.landingpad.i32(i32 %0)\n  %valid = add"));
+    Ok(())
+}
 
 fn fixture() -> (Module<DynBrand, Verified>, FunctionId<Dyn, DynBrand>) {
     let module = parse_dynamic(SOURCE).unwrap().verify().unwrap();
@@ -28,9 +80,7 @@ fn count_analyses(analyses: &mut Analyses<'_, DynBrand>) -> Rc<Cell<u32>> {
     let observed = Rc::clone(&count);
     let callbacks = PassInstrumentationCallbacks::new();
     callbacks.register_before_analysis_callback(move |_| observed.set(observed.get() + 1));
-    analyses
-        .function_manager_mut()
-        .set_instrumentation(callbacks);
+    analyses.set_function_instrumentation(callbacks);
     count
 }
 
@@ -77,9 +127,7 @@ fn require_domtree_runs_through_both_pipeline_forms() -> IrResult<()> {
         false
     });
     callbacks.register_before_analysis_callback(move |_| observed.set(observed.get() + 1));
-    analyses
-        .function_manager_mut()
-        .set_instrumentation(callbacks);
+    analyses.set_function_instrumentation(callbacks);
     let _: Module<_, Verified> =
         function_pipeline((require_dominator_tree(),)).run(module, function, &mut analyses)?;
     assert_eq!(count.get(), 1);
@@ -400,7 +448,7 @@ impl<'ctx> ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
     fn run<'read>(
         &self,
         module: ModuleView<'read, DynBrand>,
-        _: &mut ModuleAnalysisManager<'ctx, DynBrand>,
+        _: ModuleAnalysisQueries<'_, 'ctx, DynBrand>,
     ) -> IrResult<Count>
     where
         'ctx: 'read,
@@ -584,13 +632,7 @@ fn function_pipeline_edit_expires_module_summary() -> IrResult<()> {
     let (module, function) = fixture();
     let mut analyses = Analyses::new();
     analyses.register_module_analysis(InstructionCount);
-    assert_eq!(
-        analyses
-            .module_manager_mut()
-            .result::<InstructionCount>(&module)?
-            .0,
-        2,
-    );
+    assert_eq!(analyses.module_result::<InstructionCount>(&module)?.0, 2);
     let module: Module<_, Verified> =
         function_pipeline((require_dominator_tree(),)).run(module, function, &mut analyses)?;
     assert!(
@@ -613,13 +655,7 @@ fn function_pipeline_edit_expires_module_summary() -> IrResult<()> {
     );
 
     let module = module.verify()?;
-    assert_eq!(
-        analyses
-            .module_manager_mut()
-            .result::<InstructionCount>(&module)?
-            .0,
-        1,
-    );
+    assert_eq!(analyses.module_result::<InstructionCount>(&module)?.0, 1);
     Ok(())
 }
 
@@ -646,9 +682,7 @@ fn observers_enter_in_order_and_finish_in_reverse() -> IrResult<()> {
             failed.borrow_mut().push((label, "error"));
         });
     }
-    analyses
-        .function_manager_mut()
-        .set_instrumentation(callbacks);
+    analyses.set_function_instrumentation(callbacks);
     let module = run_function_pass(require_dominator_tree(), module, function, &mut analyses)?;
     let failing = inspect_then_patch(find_dead, |editor, id| {
         erase_dead(editor, id)?;

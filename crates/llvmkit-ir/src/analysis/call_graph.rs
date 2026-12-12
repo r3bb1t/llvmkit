@@ -10,7 +10,7 @@ use crate::attributes::AttrKind;
 use crate::function::address_taken::{AddressTakenQuery, address_is_taken};
 use crate::pass_manager::analysis_manager::{ModuleAnalysis, ModuleAnalysisResult};
 use crate::{
-    Branded, Dyn, FunctionId, FunctionValue, IrResult, ModuleAnalysisInput, ModuleAnalysisManager,
+    Branded, Dyn, FunctionId, FunctionValue, IrResult, ModuleAnalysisInput, ModuleAnalysisQueries,
     ModuleBrand, ModuleId, ModuleView, ReturnMarker, ValueId, VerifiedRead,
 };
 
@@ -217,7 +217,7 @@ impl<'ctx, B: ModuleBrand> ModuleAnalysis<'ctx, B> for CallGraphAnalysis {
     fn run<'read>(
         &self,
         module: ModuleView<'read, B>,
-        _manager: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'read,

@@ -3505,10 +3505,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
 
         // `void Verifier::visitCallInst(CallInst &CI) { visitCallBase(CI);
         //  if (CI.isMustTailCall()) verifyMustTailCall(CI); }`
-        if matches!(
-            c.tail_kind.get(),
-            crate::instr_types::TailCallKind::MustTail
-        ) {
+        if c.is_must_tail() {
             self.verify_must_tail_call(f, bb, inst, c, position)?;
         }
 
@@ -4741,7 +4738,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         // `switch (ID) { ... }`. Only the `Intrinsic::callbr_landingpad` arm is
         // ported; `docs/divergences.md` entry 132 names the rest.
-        if descriptor_id == IntrinsicId::CALLBR_LANDINGPAD {
+        if descriptor_id.requires_first_instruction() {
             self.check_callbr_landingpad_intrinsic(f, bb, instruction, args, cx)?;
         }
         for index in descriptor.immarg_operand_indices() {
@@ -5646,13 +5643,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         else {
             return false;
         };
-        matches!(
-            instruction.kind,
-            InstructionKindData::LandingPad(_)
-                | InstructionKindData::CatchPad(_)
-                | InstructionKindData::CleanupPad(_)
-                | InstructionKindData::CatchSwitch(_)
-        )
+        instruction.kind.opcode().is_eh_pad()
     }
 
     /// `isa<LandingPadInst>(V)`.

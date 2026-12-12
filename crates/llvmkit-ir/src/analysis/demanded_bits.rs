@@ -20,8 +20,8 @@ use crate::pass_context::FunctionView;
 use crate::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
 use crate::pass_manager::FunctionPass;
 use crate::pass_manager::analysis_manager::{
-    AllAnalysesOnFunction, FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisManager,
-    FunctionAnalysisResult, PrefetchableAnalysis, PreservedAnalyses,
+    AllAnalysesOnFunction, FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisQueries,
+    FunctionAnalysisResult, FunctionAnalysisVacancy, PrefetchableAnalysis, PreservedAnalyses,
 };
 use crate::r#type::{Type, TypeKind, TypeSlotAccess};
 use crate::value::{IntValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
@@ -817,7 +817,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DemandedBitsAnal
     fn run<'v>(
         &self,
         function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -830,8 +830,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DemandedBitsAnal
 
 impl<'ctx, B: ModuleBrand + 'ctx> PrefetchableAnalysis<'ctx, B> for DemandedBitsAnalysis {
     #[inline]
-    fn ensure_registered(fam: &mut FunctionAnalysisManager<'ctx, B>) {
-        fam.ensure_registered_default::<Self>();
+    fn register_default(vacancy: FunctionAnalysisVacancy<'_, 'ctx, B, Self>) {
+        vacancy.insert(Self);
     }
 }
 

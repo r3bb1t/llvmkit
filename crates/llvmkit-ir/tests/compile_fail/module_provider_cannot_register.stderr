@@ -1,0 +1,5 @@
+error[E0599]: no method named `register_pass` found for struct `ModuleAnalysisQueries<'read, 'ctx, B>` in the current scope
+  --> tests/compile_fail/module_provider_cannot_register.rs:20:17
+   |
+20 |         queries.register_pass(Provider);
+   |                 ^^^^^^^^^^^^^ method not found in `ModuleAnalysisQueries<'_, 'context, DynBrand>`

@@ -1,12 +1,16 @@
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::ir_builder::IntoPositionedIntValue;
 use llvmkit_ir::{
-    Analyses, BinaryOpcode, BuilderError, Dominators, Dyn, DynBrand, FnCx, FnReport,
-    FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult, FunctionPass, FunctionView,
-    InFunction, InstructionView, IntValue, IntValueId, IrBuilder, IrBuilderFolder, IrError,
-    IrResult, Linkage, MemorySsaRead, Module, ModuleBrand, ModuleEditor, ModuleView, OverflowFlags,
-    PatchBody, Positioning, RecoveredModule, ReturnMarker, Value, inspect_function,
-    inspect_then_rewrite, run_function_pass, run_function_pass_recover, run_module_pass_recover,
+    Analyses, Available, BinaryOpcode, BuilderError, Dominators, Dyn, DynBrand, FloatValue,
+    FloatValueId, FnCx, FnReport, FunctionAnalysis, FunctionAnalysisManager,
+    FunctionAnalysisQueries, FunctionAnalysisResult, FunctionPass, FunctionView, InFunction,
+    InstructionView, IntValue, IntValueId, IrBuilder, IrBuilderFolder, IrError, IrResult, Linkage,
+    MemorySsaRead, MetadataAttachmentKind, ModCx, ModReport, Module, ModuleAnalysis,
+    ModuleAnalysisManager, ModuleAnalysisQueries, ModuleAnalysisResult, ModuleBrand, ModuleEditor,
+    ModulePass, ModuleView, OverflowFlags, PatchBody, PointerValue, PointerValueId, Positioning,
+    PrefetchableAnalysis, RecoveredModule, ReturnMarker, RewriteModule, Space, Value,
+    inspect_function, inspect_then_rewrite, run_function_pass, run_function_pass_recover,
+    run_module_pass_recover,
 };
 use std::cell::Cell;
 
@@ -61,7 +65,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for ConfiguredValue {
     fn run<'read>(
         &self,
         function: FunctionView<'read, DynBrand>,
-        _: &mut FunctionAnalysisManager<'context, DynBrand>,
+        _: FunctionAnalysisQueries<'_, 'context, DynBrand>,
     ) -> IrResult<ConfiguredValueResult>
     where
         'context: 'read,
@@ -89,20 +93,8 @@ fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
     second.register_function_analysis(ConfiguredValue(2));
     let function_id = function;
     let function = module.view(function_id);
-    assert_eq!(
-        first
-            .function_manager_mut()
-            .result::<ConfiguredValue, _>(function)?
-            .0,
-        1
-    );
-    assert_eq!(
-        second
-            .function_manager_mut()
-            .result::<ConfiguredValue, _>(function)?
-            .0,
-        2
-    );
+    assert_eq!(first.function_result::<ConfiguredValue, _>(function)?.0, 1);
+    assert_eq!(second.function_result::<ConfiguredValue, _>(function)?.0, 2);
     first.register_function_analysis(ConfiguredValue(3));
     assert!(
         first
@@ -117,13 +109,7 @@ fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
             .map(|result| result.0),
         Some(2)
     );
-    assert_eq!(
-        first
-            .function_manager_mut()
-            .result::<ConfiguredValue, _>(function)?
-            .0,
-        3
-    );
+    assert_eq!(first.function_result::<ConfiguredValue, _>(function)?.0, 3);
     let mut module = module.unverify();
     module.set_function_dso_local(function_id, true)?;
     let function = module.view(function_id);
@@ -133,13 +119,7 @@ fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
             .cached_result::<ConfiguredValue, _>(function)
             .is_none()
     );
-    assert_eq!(
-        first
-            .function_manager_mut()
-            .result::<ConfiguredValue, _>(function)?
-            .0,
-        4
-    );
+    assert_eq!(first.function_result::<ConfiguredValue, _>(function)?.0, 4);
     Ok(())
 }
 
@@ -161,7 +141,7 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
         .try_position_at_end(entry)?;
     let (sum, equal): (IntValueId<i32, _>, IntValueId<bool, _>) =
         builder.with_position(|position| {
-            let input = position.admit(input)?;
+            let input = position.available_value(input)?;
             let sum = position.int_add(input, 1i32, "sum")?;
             assert_eq!(calls.get(), 1);
             assert_eq!(position.view(sum.id()).name().as_deref(), Some("sum"));
@@ -259,12 +239,16 @@ fn scoped_admission_checks_where_a_custom_fold_result_is_defined() -> IrResult<(
     let mut builder =
         IrBuilder::<_, _, _, Dyn>::with_folder(&mut layout, Substitute(ir.view(late).as_erased()))
             .position_before(before)?;
+    assert!(matches!(
+        builder.int_add(input, input, "refused"),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
     builder.with_position(|position| {
         assert!(matches!(
-            position.admit(anchor),
+            position.available_value(anchor),
             Err(IrError::Builder(BuilderError::OperandUnavailable))
         ));
-        let input = position.admit(input.id())?;
+        let input = position.available_value(input.id())?;
         assert!(matches!(
             position.int_add(input, input, "refused"),
             Err(IrError::Builder(BuilderError::OperandUnavailable))
@@ -289,19 +273,8 @@ fn scoped_emission_preserves_a_musttail_suffix() -> IrResult<()> {
         .as_function()
         .append_basic_block(ir, "entry");
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
-    let result = builder.with_position(|position| {
-        let call = position
-            .typed_call_builder(callee, ())
-            .must_tail()
-            .build()?;
-        let result = position.view(call).result().id();
-        let operand = position.admit(result)?;
-        assert!(matches!(
-            position.int_add(operand, 1i32, "refused"),
-            Err(IrError::Builder(BuilderError::IllegalInsertionPosition))
-        ));
-        Ok(result)
-    })?;
+    let call = builder.typed_call_builder(callee, ()).must_tail().build()?;
+    let result = builder.view(call).result().id();
     assert!(matches!(
         builder.with_position(|_| Ok(())),
         Err(IrError::Builder(BuilderError::IllegalInsertionPosition))
@@ -341,7 +314,7 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
             let anchor = entry.placed_instructions().last().expect("terminator");
             let mut builder = editor.builder_before(anchor)?;
             builder.with_position(|position| {
-                let input = position.admit(self.input)?;
+                let input = position.available_value(self.input)?;
                 let folded = position.int_add(1i32, 2i32, "sum")?;
                 assert!(position.view(folded.id()).name().is_none());
                 let sum = position.int_add(input, 1i32, "sum")?;
@@ -388,6 +361,11 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
         panic!("foreign admission must return a verified module");
     };
     assert_eq!(module.id(), module_id);
+    let mut independent = FunctionAnalysisManager::new();
+    independent.register_pass(CountInstructions);
+    let count = independent
+        .result::<CountInstructions, _>(FunctionView::from(module.view(function.as_function())))?
+        .0;
     let failure = run_function_pass_recover(
         Instrument {
             function_calls: 0,
@@ -401,10 +379,298 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     let RecoveredModule::Modified(module) = failure.module else {
         panic!("the driver must return the actual edited module");
     };
+    let function = FunctionView::from(module.as_view().view(function.as_function()));
+    assert!(
+        independent
+            .cached_result::<CountInstructions, _>(function)
+            .is_none()
+    );
+    assert_eq!(
+        independent.result::<CountInstructions, _>(function)?.0,
+        count + 2
+    );
     let printed = format!("{}", module.verify()?);
     assert!(printed.contains("%sum = add i32 %0, 1"));
     assert!(printed.contains("%zero1 = icmp eq i32 %sum, 0"));
     assert!(printed.contains("ret i32 %0"));
+    Ok(())
+}
+
+struct CountInstructions;
+struct InstructionCount(usize);
+
+impl<'context> FunctionAnalysisResult<'context, DynBrand> for InstructionCount {}
+impl<'context> ModuleAnalysisResult<'context, DynBrand> for InstructionCount {}
+impl<'context> PrefetchableAnalysis<'context, DynBrand> for CountInstructions {}
+
+fn instruction_count(function: FunctionView<'_, DynBrand>) -> usize {
+    function
+        .basic_blocks()
+        .map(|block| block.instructions().count())
+        .sum()
+}
+
+impl<'context> FunctionAnalysis<'context, DynBrand> for CountInstructions {
+    type Result = InstructionCount;
+
+    fn run<'read>(
+        &self,
+        function: FunctionView<'read, DynBrand>,
+        _: FunctionAnalysisQueries<'_, 'context, DynBrand>,
+    ) -> IrResult<InstructionCount>
+    where
+        'context: 'read,
+    {
+        Ok(InstructionCount(instruction_count(function)))
+    }
+}
+
+impl<'context> ModuleAnalysis<'context, DynBrand> for CountInstructions {
+    type Result = InstructionCount;
+
+    fn run<'read>(
+        &self,
+        module: ModuleView<'read, DynBrand>,
+        _: ModuleAnalysisQueries<'_, 'context, DynBrand>,
+    ) -> IrResult<InstructionCount>
+    where
+        'context: 'read,
+    {
+        Ok(InstructionCount(
+            module.functions().map(instruction_count).sum(),
+        ))
+    }
+}
+
+/// llvmkit-specific cache stamp test. LLVM's corresponding cache coverage is
+/// `llvm/unittests/IR/PassManagerTest.cpp`.
+#[test]
+fn each_checked_write_expires_independent_results() -> IrResult<()> {
+    let mut module = Module::dynamic("revisions");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let view = ir.view(function);
+    let (param,) = view.params();
+    let parameter = param.id();
+    let block = view.append_basic_block(ir, "entry");
+    IrBuilder::at_end(&mut layout, block)?.ret(param)?;
+    let mut function_cache = FunctionAnalysisManager::new();
+    function_cache.register_pass(CountInstructions);
+    let mut module_cache = ModuleAnalysisManager::new();
+    module_cache.register_pass(CountInstructions);
+    let verified = module.verify()?;
+    assert_eq!(module_cache.result::<CountInstructions>(&verified)?.0, 1);
+    let mut module = verified.unverify();
+    for (before, name) in [(1, "first"), (2, "second")] {
+        let view = FunctionView::from(module.as_view().view(function.as_function()));
+        assert_eq!(
+            function_cache.result::<CountInstructions, _>(view)?.0,
+            before
+        );
+        {
+            let mut layout = module.layout_token();
+            let view = layout.module().view(function.as_function());
+            let anchor = view
+                .entry_block()
+                .unwrap()
+                .placed_instructions()
+                .last()
+                .unwrap();
+            let builder = IrBuilder::<_, _, _, Dyn>::new(&mut layout).position_before(anchor)?;
+            builder.int_add(parameter, 1i32, name)?;
+        }
+        let view = FunctionView::from(module.as_view().view(function.as_function()));
+        assert!(
+            function_cache
+                .cached_result::<CountInstructions, _>(view)
+                .is_none()
+        );
+        assert!(
+            module_cache
+                .cached_result::<CountInstructions, _>(module.as_view())
+                .is_none()
+        );
+        assert_eq!(
+            function_cache.result::<CountInstructions, _>(view)?.0,
+            before + 1
+        );
+    }
+    let module = module.verify()?;
+    assert_eq!(module_cache.result::<CountInstructions>(&module)?.0, 3);
+    Ok(())
+}
+
+/// llvmkit-specific verification recovery lock for a missing requirement.
+/// The closest LLVM driver tests are in `llvm/unittests/IR/PassManagerTest.cpp`.
+#[test]
+fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<()> {
+    struct MustPrefetch;
+
+    impl FunctionPass<DynBrand> for MustPrefetch {
+        type Access = PatchBody;
+        type Requires = (CountInstructions,);
+        const NAME: &'static str = "function-prefetch";
+
+        fn run<'edit, 'context>(
+            &mut self,
+            _: FnCx<'edit, '_, 'context, DynBrand, PatchBody, Self::Requires>,
+        ) -> IrResult<FnReport<DynBrand>>
+        where
+            'context: 'edit,
+            Self: 'context,
+        {
+            unreachable!("the missing requirement refuses entry")
+        }
+    }
+
+    // The module driver supplies defaults for its required providers.
+    // Let a default provider request the missing configured dependency.
+    #[derive(Default)]
+    struct NeedsCount;
+
+    impl<'context> ModuleAnalysis<'context, DynBrand> for NeedsCount {
+        type Result = InstructionCount;
+
+        fn run<'read>(
+            &self,
+            _: ModuleView<'read, DynBrand>,
+            mut queries: ModuleAnalysisQueries<'_, 'context, DynBrand>,
+        ) -> IrResult<InstructionCount>
+        where
+            'context: 'read,
+        {
+            Ok(InstructionCount(queries.result::<CountInstructions>()?.0))
+        }
+    }
+
+    impl ModulePass<DynBrand> for MustPrefetch {
+        type Access = RewriteModule;
+        type Requires = (NeedsCount,);
+        const NAME: &'static str = "module-prefetch";
+
+        fn run<'edit, 'context>(
+            &mut self,
+            _: ModCx<'edit, '_, '_, 'context, DynBrand, RewriteModule, Self::Requires>,
+        ) -> IrResult<ModReport>
+        where
+            'context: 'edit,
+            Self: 'context,
+        {
+            unreachable!("the missing requirement refuses entry")
+        }
+    }
+
+    let module = Module::dynamic("prefetch");
+    let function = module.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let original = module.id();
+    let mut analyses = Analyses::new();
+    let error = run_function_pass_recover(
+        MustPrefetch,
+        module.verify()?,
+        function.as_function(),
+        &mut analyses,
+    )
+    .expect_err("missing function provider");
+    assert!(matches!(
+        *error.cause,
+        IrError::AnalysisNotRegistered { .. }
+    ));
+    let RecoveredModule::Unchanged(module) = error.module else {
+        panic!("prefetch refusal must preserve verification");
+    };
+    let error = run_module_pass_recover(MustPrefetch, module, &mut analyses)
+        .expect_err("missing module provider");
+    assert!(matches!(
+        *error.cause,
+        IrError::AnalysisNotRegistered { .. }
+    ));
+    let RecoveredModule::Unchanged(module) = error.module else {
+        panic!("prefetch refusal must preserve verification");
+    };
+    assert_eq!(module.id(), original);
+    Ok(())
+}
+
+/// llvmkit-specific lock for the typed availability projection. The closest
+/// upstream placement rule is `llvm/lib/IR/Verifier.cpp::verifyDominatesUse`.
+#[test]
+fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
+    let mut module = Module::dynamic("typed-availability");
+    let other = Module::dynamic("foreign");
+    let pointer = |module: &Module<DynBrand>| -> IrResult<PointerValueId<Space<5>, DynBrand>> {
+        Ok(PointerValue::<Space<5>, _>::try_from(
+            module.ptr_type_in::<5>().const_null().as_erased(),
+        )?
+        .id())
+    };
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = ir.view(function);
+    let (argument,) = function.params();
+    let float = FloatValue::<f32, _>::try_from(ir.f32_type().const_float(1.0).as_erased())?.id();
+    let pointer_id = pointer(ir)?;
+    let foreign = pointer(&other)?;
+    let block = function.append_basic_block(ir, "entry");
+    let mut builder = IrBuilder::at_end(&mut layout, block)?;
+    let result = builder.with_position(|position| {
+        let integer: Available<'_, IntValueId<i32, _>> = position.available_value(argument.id())?;
+        let float_proof: Available<'_, FloatValueId<f32, _>> = position.available_value(float)?;
+        let pointer_proof: Available<'_, PointerValueId<Space<5>, _>> =
+            position.available_value(pointer_id)?;
+        assert_eq!(float_proof.id(), float);
+        assert_eq!(pointer_proof.id(), pointer_id);
+        assert!(matches!(
+            position.available_value(foreign),
+            Err(IrError::ForeignValueId)
+        ));
+        Ok(position.int_add(integer, 1i32, "next")?.id())
+    })?;
+    builder.ret(result)?;
+    module.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific owner checks for LLVM's `GlobalValue::setDSOLocal`
+/// and `Instruction::setMetadata` in the matching IR classes.
+#[test]
+fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
+    let mut module = Module::dynamic("owner");
+    let mut foreign = Module::dynamic("foreign");
+    let global = module.add_global("target", 0i32)?;
+    assert!(matches!(
+        foreign.set_global_dso_local(global, true),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(!module.view(global).is_dso_local());
+    module.set_global_dso_local(global, true)?;
+    assert!(module.view(global).is_dso_local());
+
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let block = ir
+        .view(function)
+        .as_function()
+        .as_dyn()
+        .append_basic_block(ir, "entry");
+    let (_, instruction) = IrBuilder::at_end(&mut layout, block)?.ret_void()?;
+    let kind = MetadataAttachmentKind::Custom("example".to_owned());
+    let foreign_id = foreign.metadata_tuple([])?;
+    let owned_id = ir.metadata_tuple([])?;
+    assert!(matches!(
+        instruction.set_metadata(&foreign, kind.clone(), foreign_id),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        instruction.set_metadata(ir, kind.clone(), foreign_id),
+        Err(IrError::ForeignMetadataId)
+    ));
+    assert!(instruction.metadata().is_empty());
+    instruction.set_metadata(ir, kind, owned_id)?;
+    assert!(!instruction.metadata().is_empty());
+    module.verify()?;
     Ok(())
 }
 

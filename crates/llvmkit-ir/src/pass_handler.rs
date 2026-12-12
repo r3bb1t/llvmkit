@@ -16,7 +16,7 @@ use crate::pass_context::{
 use crate::pass_manager::analysis_manager::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
 };
-use crate::pass_manager::{FunctionPass, ModulePass};
+use crate::pass_manager::{FunctionPass, ManagedPassToken, ModulePass};
 use crate::passes::pass_pipeline::{
     AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, PRINT_MEMORYSSA, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
 };
@@ -170,7 +170,7 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
-        AAManager::ensure_registered(fam);
+        fam.ensure_registered::<AAManager>();
         fam.result::<AAManager, _>(function)?;
         Ok(())
     }
@@ -205,7 +205,7 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
-        MemorySsaAnalysis::ensure_registered(manager);
+        manager.ensure_registered::<MemorySsaAnalysis>();
         manager.result::<MemorySsaAnalysis, _>(function)?;
         Ok(())
     }
@@ -281,7 +281,7 @@ where
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
         if fam.cached_result::<A, _>(function).is_none() {
-            A::ensure_registered(fam);
+            fam.ensure_registered::<A>();
             fam.result::<A, _>(function)?;
         }
         Ok(())
@@ -843,7 +843,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        _: (),
+        _: ManagedPassToken<()>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnReport<B>>
@@ -873,7 +873,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: Access::Token<'m, B>,
+        token: ManagedPassToken<Access::Token<'m, B>>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnReport<B>>
@@ -889,7 +889,8 @@ where
         else {
             return Ok(FnReport::from_pa(PreservedAnalyses::all()));
         };
-        let mut editor = Access::into_mutator::<B, ()>(token, function, ());
+        function.module().mark_edited();
+        let mut editor = Access::into_mutator::<B, ()>(token.0, function, ());
         (self.apply)(&mut editor, plan)?;
         Ok(Access::finish_editor::<B>(CrateOnly(()), editor))
     }
@@ -908,7 +909,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: Access::Token<'m, B>,
+        token: ManagedPassToken<Access::Token<'m, B>>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnReport<B>>
@@ -917,7 +918,7 @@ where
         Self: 'ctx,
     {
         let mut phases = FunctionPhases {
-            token,
+            token: token.0,
             function,
             fam,
             preserved: PreservedAnalyses::all(),
@@ -1281,7 +1282,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        _: (),
+        _: ManagedPassToken<()>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         _: &mut FunctionAnalysisManager<'ctx, B>,
@@ -1310,7 +1311,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: &'m Module<B, Unverified>,
+        token: ManagedPassToken<&'m Module<B, Unverified>>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         _: &mut FunctionAnalysisManager<'ctx, B>,
@@ -1327,7 +1328,8 @@ where
         else {
             return Ok(ModReport::from_pa(PreservedAnalyses::all()));
         };
-        let mut editor = ModuleEditor::new(token);
+        module.mark_edited();
+        let mut editor = ModuleEditor::new(token.0);
         (self.apply)(&mut editor, plan)?;
         Ok(editor.done())
     }
@@ -1346,7 +1348,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: Access::Token<'m, B>,
+        token: ManagedPassToken<Access::Token<'m, B>>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -1356,7 +1358,7 @@ where
         Self: 'ctx,
     {
         let mut phases = ModulePhases {
-            token,
+            token: token.0,
             module,
             mam,
             fam,

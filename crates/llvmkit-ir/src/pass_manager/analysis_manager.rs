@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 use std::any::{Any, TypeId, type_name};
+use std::collections::hash_map::{Entry, VacantEntry};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -316,12 +317,98 @@ impl PreservedAnalysisChecker<'_> {
     }
 }
 
+// Dependency queries stay on one manager and subject. A borrowed chain of
+// provider types suffices to detect recursive misses, with no mutable state
+// to clear after an error or unwinding and no work on a cache hit.
+struct ProviderCall<'read> {
+    analysis: TypeId,
+    caller: Option<&'read Self>,
+}
+
+impl<'read> ProviderCall<'read> {
+    fn enter<A: 'static>(caller: Option<&'read Self>) -> IrResult<Self> {
+        let analysis = TypeId::of::<A>();
+        let mut ancestor = caller;
+        while let Some(call) = ancestor {
+            if call.analysis == analysis {
+                return Err(IrError::AnalysisDependencyCycle {
+                    name: type_name::<A>(),
+                });
+            }
+            ancestor = call.caller;
+        }
+        Ok(Self { analysis, caller })
+    }
+}
+
+/// Dependency queries lent to a module provider for its current subject.
+///
+/// The driver admits the module before it lends this value. Keeping the
+/// subject here lets a provider ask for another result without presenting
+/// a new verification witness or gaining access to provider registration.
+pub struct ModuleAnalysisQueries<'read, 'ctx, B: ModuleBrand> {
+    module: ModuleView<'read, B>,
+    manager: &'read mut ModuleAnalysisManager<'ctx, B>,
+    call: ProviderCall<'read>,
+}
+
+impl<'ctx, B: ModuleBrand> ModuleAnalysisQueries<'_, 'ctx, B> {
+    /// Fetch a registered dependency on the current module, computing it on a miss.
+    pub fn result<A: ModuleAnalysis<'ctx, B>>(&mut self) -> IrResult<&A::Result> {
+        self.manager.query::<A>(self.module, Some(&self.call))
+    }
+
+    /// Borrow an existing dependency without running its provider.
+    pub fn cached_result<A: ModuleAnalysis<'ctx, B>>(&self) -> Option<&A::Result> {
+        self.manager.cached_result::<A, _>(self.module)
+    }
+
+    /// Built-in dependencies may supply a default when the owner supplied none.
+    pub(crate) fn builtin_result<A: ModuleAnalysis<'ctx, B> + Default>(
+        &mut self,
+    ) -> IrResult<&A::Result> {
+        self.manager.ensure_registered_default::<A>();
+        self.result::<A>()
+    }
+}
+
+/// Dependency queries lent to a function provider for its current subject.
+///
+/// Nested queries share the owner's cache and instrumentation. Keeping the
+/// manager private prevents a running provider from replacing itself or a
+/// dependency before the driver publishes its result.
+pub struct FunctionAnalysisQueries<'read, 'ctx, B: ModuleBrand> {
+    function: FunctionView<'read, B>,
+    manager: &'read mut FunctionAnalysisManager<'ctx, B>,
+    call: ProviderCall<'read>,
+}
+
+impl<'ctx, B: ModuleBrand> FunctionAnalysisQueries<'_, 'ctx, B> {
+    /// Fetch a registered dependency on the current function, computing it on a miss.
+    pub fn result<A: FunctionAnalysis<'ctx, B>>(&mut self) -> IrResult<&A::Result> {
+        self.manager.query::<A>(self.function, Some(&self.call))
+    }
+
+    /// Borrow an existing dependency without running its provider.
+    pub fn cached_result<A: FunctionAnalysis<'ctx, B>>(&self) -> Option<&A::Result> {
+        self.manager.cached_result::<A, _>(self.function)
+    }
+
+    /// Preserve built-in prefetch policies, including incremental CFG repair.
+    pub(crate) fn builtin_result<A: PrefetchableAnalysis<'ctx, B>>(
+        &mut self,
+    ) -> IrResult<&A::Result> {
+        self.manager.ensure_registered::<A>();
+        self.result::<A>()
+    }
+}
+
 /// A module analysis pass.
 pub trait ModuleAnalysis<'ctx, B: ModuleBrand>: 'static {
     /// The cached result value this analysis produces.
     type Result: ModuleAnalysisResult<'ctx, B> + 'static;
 
-    /// Compute the analysis over `module`, using `am` to fetch any analyses it
+    /// Compute the analysis over `module`, using `queries` to fetch any analyses it
     /// depends on.
     ///
     /// The view region `'v` is the *caller's*, chosen per call and only required
@@ -331,7 +418,7 @@ pub trait ModuleAnalysis<'ctx, B: ModuleBrand>: 'static {
     fn run<'v>(
         &self,
         module: ModuleView<'v, B>,
-        am: &mut ModuleAnalysisManager<'ctx, B>,
+        queries: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v;
@@ -362,7 +449,7 @@ pub trait FunctionAnalysis<'ctx, B: ModuleBrand>: 'static {
     /// The cached result value this analysis produces.
     type Result: FunctionAnalysisResult<'ctx, B> + 'static;
 
-    /// Compute the analysis over `function`, using `am` to fetch any analyses
+    /// Compute the analysis over `function`, using `queries` to fetch any analyses
     /// it depends on.
     ///
     /// The view region `'v` is the *caller's*, chosen per call and only required
@@ -370,34 +457,45 @@ pub trait FunctionAnalysis<'ctx, B: ModuleBrand>: 'static {
     fn run<'v>(
         &self,
         function: FunctionView<'v, B>,
-        am: &mut FunctionAnalysisManager<'ctx, B>,
+        queries: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v;
 }
 
-/// How a function analysis registers itself for prefetching, so a typed
-/// `Requires` list need not bound its members `Default`. A `Default` analysis
-/// auto-registers (delegating to
-/// [`FunctionAnalysisManager::ensure_registered_default`]); a parameterized /
-/// non-`Default` analysis declares its own strategy — typically a no-op that
-/// assumes the caller pre-registered an instance via
-/// [`FunctionAnalysisManager::register_pass`].
+/// The vacant registration for one required function analysis. The type
+/// parameter fixes the provider that may fill it. Prefetching cannot
+/// overwrite a configured provider or change an unrelated registration.
+pub struct FunctionAnalysisVacancy<'slot, 'ctx, B: ModuleBrand, A> {
+    entry: VacantEntry<'slot, TypeId, FunctionOps<'ctx, B>>,
+    marker: PhantomData<fn(A) -> A>,
+}
+
+impl<'ctx, B: ModuleBrand, A: FunctionAnalysis<'ctx, B>> FunctionAnalysisVacancy<'_, 'ctx, B, A> {
+    /// Supply this analysis's default instance.
+    pub fn insert(self, provider: A) {
+        self.entry.insert(Rc::new(FunctionOpsOf(provider)));
+    }
+
+    /// Supply an instance whose cached result supports incremental CFG repair.
+    pub fn insert_cfg(self, provider: A)
+    where
+        A::Result: CfgIncremental<'ctx, B>,
+    {
+        self.entry.insert(Rc::new(CfgFunctionOpsOf(provider)));
+    }
+}
+
+/// Lazy registration for a typed `Requires` list or handler input.
 ///
-/// Every analysis usable in a typed `Requires` list must implement this. There
-/// is deliberately no blanket `impl<A: Default>`: a blanket plus a manual impl
-/// for a non-`Default` analysis would overlap under coherence (Rust does no
-/// negative reasoning over `Default`), which is exactly the case this trait
-/// exists to support. The explicit one-line impls are the cost of dropping the
-/// `Default` straitjacket — and they double as the seam where a CFG analysis can
-/// opt into incremental preservation (see `register_cfg_pass`).
-///
-/// No upstream analog: LLVM registers analyses by runtime
-/// `AnalysisManager::registerPass` calls with no compile-time `Requires` list.
-pub trait PrefetchableAnalysis<'ctx, B: ModuleBrand>: FunctionAnalysis<'ctx, B> {
-    /// Ensure this analysis is registered in `fam`, so a following `result`
-    /// cannot fail with [`IrError::AnalysisNotRegistered`].
-    fn ensure_registered(fam: &mut FunctionAnalysisManager<'ctx, B>);
+/// The default leaves configuration to the owner. An analysis needing no
+/// configuration can fill its own vacancy with [`FunctionAnalysisVacancy::insert`]
+/// or [`FunctionAnalysisVacancy::insert_cfg`]. LLVM's `AnalysisManager::registerPass`
+/// has no corresponding typed prefetch callback.
+pub trait PrefetchableAnalysis<'ctx, B: ModuleBrand>: FunctionAnalysis<'ctx, B> + Sized {
+    /// Supply a provider only when none is registered. Leaving the slot
+    /// vacant makes a subsequent request return [`IrError::AnalysisNotRegistered`].
+    fn register_default(_vacancy: FunctionAnalysisVacancy<'_, 'ctx, B, Self>) {}
 }
 
 /// Cached function-analysis result.
@@ -491,8 +589,7 @@ trait FunctionAnalysisOps<'ctx, B: ModuleBrand + 'ctx> {
     /// Run the analysis and box its result together with a clone of these ops.
     fn run_erased<'v>(
         &self,
-        function: FunctionView<'v, B>,
-        am: &mut FunctionAnalysisManager<'ctx, B>,
+        queries: FunctionAnalysisQueries<'v, 'ctx, B>,
     ) -> IrResult<Box<dyn Any>>
     where
         'ctx: 'v;
@@ -529,11 +626,7 @@ trait FunctionAnalysisOps<'ctx, B: ModuleBrand + 'ctx> {
 
 /// Module-level mirror of [`FunctionAnalysisOps`].
 trait ModuleAnalysisOps<'ctx, B: ModuleBrand + 'ctx> {
-    fn run_erased<'v>(
-        &self,
-        module: ModuleView<'v, B>,
-        am: &mut ModuleAnalysisManager<'ctx, B>,
-    ) -> IrResult<Box<dyn Any>>
+    fn run_erased<'v>(&self, queries: ModuleAnalysisQueries<'v, 'ctx, B>) -> IrResult<Box<dyn Any>>
     where
         'ctx: 'v;
 
@@ -560,13 +653,12 @@ where
 {
     fn run_erased<'v>(
         &self,
-        function: FunctionView<'v, B>,
-        am: &mut FunctionAnalysisManager<'ctx, B>,
+        queries: FunctionAnalysisQueries<'v, 'ctx, B>,
     ) -> IrResult<Box<dyn Any>>
     where
         'ctx: 'v,
     {
-        Ok(Box::new(self.0.run(function, am)?))
+        Ok(Box::new(self.0.run(queries.function, queries)?))
     }
 
     fn analysis_name(&self) -> &'static str {
@@ -599,13 +691,12 @@ where
 {
     fn run_erased<'v>(
         &self,
-        function: FunctionView<'v, B>,
-        am: &mut FunctionAnalysisManager<'ctx, B>,
+        queries: FunctionAnalysisQueries<'v, 'ctx, B>,
     ) -> IrResult<Box<dyn Any>>
     where
         'ctx: 'v,
     {
-        Ok(Box::new(self.0.run(function, am)?))
+        Ok(Box::new(self.0.run(queries.function, queries)?))
     }
 
     fn analysis_name(&self) -> &'static str {
@@ -646,15 +737,11 @@ where
     B: ModuleBrand + 'ctx,
     A: ModuleAnalysis<'ctx, B>,
 {
-    fn run_erased<'v>(
-        &self,
-        module: ModuleView<'v, B>,
-        am: &mut ModuleAnalysisManager<'ctx, B>,
-    ) -> IrResult<Box<dyn Any>>
+    fn run_erased<'v>(&self, queries: ModuleAnalysisQueries<'v, 'ctx, B>) -> IrResult<Box<dyn Any>>
     where
         'ctx: 'v,
     {
-        Ok(Box::new(self.0.run(module, am)?))
+        Ok(Box::new(self.0.run(queries.module, queries)?))
     }
 
     fn analysis_name(&self) -> &'static str {
@@ -966,32 +1053,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         drop(results);
     }
 
-    /// Register `A` with its `Default` value unless an instance is already registered.
-    ///
-    /// The typed pipeline runner calls this from `FunctionAnalysisList::prefetch`
-    /// so declared `Requires` entries never hit `IrError::AnalysisNotRegistered`.
-    pub fn ensure_registered_default<A>(&mut self)
-    where
-        A: FunctionAnalysis<'ctx, B> + Default,
-    {
-        self.analyses
-            .entry(TypeId::of::<A>())
-            .or_insert_with(|| Rc::new(FunctionOpsOf(A::default())));
-    }
-
-    /// [`Self::ensure_registered_default`] for a CFG-incremental analysis: uses
-    /// [`Self::register_cfg_pass`] so the cached result carries its
-    /// [`CfgIncremental`] repair hook. A CFG analysis's
-    /// [`PrefetchableAnalysis::ensure_registered`] calls this so that, once
-    /// prefetched, it participates in framework-witnessed preservation.
-    pub fn ensure_cfg_registered_default<A>(&mut self)
-    where
-        A: FunctionAnalysis<'ctx, B> + Default,
-        A::Result: CfgIncremental<'ctx, B>,
-    {
-        self.analyses
-            .entry(TypeId::of::<A>())
-            .or_insert_with(|| Rc::new(CfgFunctionOpsOf(A::default())));
+    pub(crate) fn ensure_registered<A: PrefetchableAnalysis<'ctx, B>>(&mut self) {
+        if let Entry::Vacant(entry) = self.analyses.entry(TypeId::of::<A>()) {
+            A::register_default(FunctionAnalysisVacancy {
+                entry,
+                marker: PhantomData,
+            });
+        }
     }
 
     /// Offer the recorded reshape `updates` to every cached CFG-incremental
@@ -1038,7 +1106,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         'ctx: 'v,
         'v: 'r,
     {
-        let function = function.into();
+        self.query::<A>(function.into(), None)
+    }
+
+    fn query<'read, 'view, A>(
+        &'read mut self,
+        function: FunctionView<'view, B>,
+        caller: Option<&ProviderCall<'_>>,
+    ) -> IrResult<&'read A::Result>
+    where
+        A: FunctionAnalysis<'ctx, B>,
+        'ctx: 'view,
+        'view: 'read,
+    {
         function.module().core_ref().require_coherent()?;
         let key = function_key::<A, B>(function);
         let revision = function.module().analysis_revision();
@@ -1053,10 +1133,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
                     name: type_name::<A>(),
                 });
             };
+            let call = ProviderCall::enter::<A>(caller)?;
             if let Some(callbacks) = &self.instrumentation {
                 callbacks.run_before_analysis(type_name::<A>());
             }
-            let result = ops.run_erased(function, self)?;
+            let result = ops.run_erased(FunctionAnalysisQueries {
+                function,
+                manager: self,
+                call,
+            })?;
             self.results.insert(
                 key,
                 CachedFunctionResult {
@@ -1277,7 +1362,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     ///
     /// The typed pipeline runner calls this from `ModuleAnalysisList::prefetch`
     /// so declared `Requires` entries never hit `IrError::AnalysisNotRegistered`.
-    pub fn ensure_registered_default<A>(&mut self)
+    pub(crate) fn ensure_registered_default<A>(&mut self)
     where
         A: ModuleAnalysis<'ctx, B> + Default,
     {
@@ -1303,13 +1388,24 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     }
 
     /// [`Self::result`] variant for callers that already hold a [`ModuleView`]
-    /// rather than a `&Module<Verified>` (the typed pipeline runner keys its
-    /// [`ModuleRunner`] by `ModuleView` already). Not part of the public API:
-    /// [`ModuleAnalysisList::prefetch`] is the only caller.
+    /// rather than a `&Module<Verified>`. The typed pipeline driver uses
+    /// this path to prefetch its declared dependencies.
     pub(crate) fn result_view<'v, A>(&mut self, module: ModuleView<'v, B>) -> IrResult<&A::Result>
     where
         A: ModuleAnalysis<'ctx, B>,
         'ctx: 'v,
+    {
+        self.query::<A>(module, None)
+    }
+
+    fn query<'view, A>(
+        &mut self,
+        module: ModuleView<'view, B>,
+        caller: Option<&ProviderCall<'_>>,
+    ) -> IrResult<&A::Result>
+    where
+        A: ModuleAnalysis<'ctx, B>,
+        'ctx: 'view,
     {
         module.core_ref().require_coherent()?;
         let key = module_key::<A, B>(module);
@@ -1325,10 +1421,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
                     name: type_name::<A>(),
                 });
             };
+            let call = ProviderCall::enter::<A>(caller)?;
             if let Some(callbacks) = &self.instrumentation {
                 callbacks.run_before_analysis(type_name::<A>());
             }
-            let result = ops.run_erased(module, self)?;
+            let result = ops.run_erased(ModuleAnalysisQueries {
+                module,
+                manager: self,
+                call,
+            })?;
             self.results.insert(
                 key,
                 CachedModuleResult {
@@ -1488,6 +1589,17 @@ impl<'ctx, B: ModuleBrand + 'ctx> Analyses<'ctx, B> {
         drop(module_results);
     }
 
+    /// Register a function analysis with CFG repair and expire dependent results.
+    pub fn register_cfg_analysis<A>(&mut self, analysis: A)
+    where
+        A: FunctionAnalysis<'ctx, B>,
+        A::Result: CfgIncremental<'ctx, B>,
+    {
+        let module_results = core::mem::take(&mut self.module.results);
+        self.function.register_cfg_pass(analysis);
+        drop(module_results);
+    }
+
     /// Register a module analysis and expire dependent results in this bundle.
     pub fn register_module_analysis<A: ModuleAnalysis<'ctx, B>>(&mut self, analysis: A) {
         let function_results = core::mem::take(&mut self.function.results);
@@ -1495,13 +1607,50 @@ impl<'ctx, B: ModuleBrand + 'ctx> Analyses<'ctx, B> {
         drop(function_results);
     }
 
-    /// Escape hatches for advanced callers who need a manager directly.
+    /// Fetch or compute a registered function analysis in this bundle.
+    pub fn function_result<'read, 'view, A, F>(
+        &'read mut self,
+        function: F,
+    ) -> IrResult<&'read A::Result>
+    where
+        A: FunctionAnalysis<'ctx, B>,
+        F: Into<FunctionView<'view, B>>,
+        'ctx: 'view,
+        'view: 'read,
+    {
+        self.function.result::<A, _>(function)
+    }
+
+    /// Fetch or compute a registered module analysis in this bundle.
+    pub fn module_result<'read, A>(
+        &'read mut self,
+        module: &'read Module<B, Verified>,
+    ) -> IrResult<&'read A::Result>
+    where
+        A: ModuleAnalysis<'ctx, B>,
+        'ctx: 'read,
+    {
+        self.module.result::<A>(module)
+    }
+
+    /// Observe function passes and analysis queries in this bundle.
+    pub fn set_function_instrumentation(&mut self, callbacks: PassInstrumentationCallbacks) {
+        self.function.set_instrumentation(callbacks);
+    }
+
+    /// Observe module passes and analysis queries in this bundle.
+    pub fn set_module_instrumentation(&mut self, callbacks: PassInstrumentationCallbacks) {
+        self.module.set_instrumentation(callbacks);
+    }
+
+    /// Inspect the function analysis cache without computing a result.
     pub fn function_manager(&self) -> &FunctionAnalysisManager<'ctx, B> {
         &self.function
     }
 
-    /// Mutable access to the inner function analysis manager.
-    pub fn function_manager_mut(&mut self) -> &mut FunctionAnalysisManager<'ctx, B> {
+    // The drivers need mutable access for invalidation. An owner replacing
+    // a provider must go through the bundle so the sibling cache expires.
+    pub(super) fn function_manager_mut(&mut self) -> &mut FunctionAnalysisManager<'ctx, B> {
         &mut self.function
     }
 
@@ -1510,15 +1659,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Analyses<'ctx, B> {
         &self.module
     }
 
-    /// Mutable access to the inner module analysis manager.
-    pub fn module_manager_mut(&mut self) -> &mut ModuleAnalysisManager<'ctx, B> {
+    pub(super) fn module_manager_mut(&mut self) -> &mut ModuleAnalysisManager<'ctx, B> {
         &mut self.module
     }
 
     /// KEY split-borrow the module driver needs: both managers mutably at once.
     /// A single method returning both is how Rust lets you borrow two distinct
     /// fields mutably together (you cannot call two separate `&mut` methods).
-    pub(crate) fn managers_mut(
+    pub(super) fn managers_mut(
         &mut self,
     ) -> (
         &mut ModuleAnalysisManager<'ctx, B>,
@@ -1629,7 +1777,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DominatorTreeAna
     fn run<'v>(
         &self,
         function: FunctionView<'v, B>,
-        _am: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -1640,10 +1788,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DominatorTreeAna
 
 impl<'ctx, B: ModuleBrand + 'ctx> PrefetchableAnalysis<'ctx, B> for DominatorTreeAnalysis {
     #[inline]
-    fn ensure_registered(fam: &mut FunctionAnalysisManager<'ctx, B>) {
-        // CFG-incremental: register WITH the repair hook so a prefetched dom
-        // tree can be witnessed-preserved across a reshape instead of evicted.
-        fam.ensure_cfg_registered_default::<Self>();
+    fn register_default(vacancy: FunctionAnalysisVacancy<'_, 'ctx, B, Self>) {
+        vacancy.insert_cfg(Self);
     }
 }
 
@@ -1852,7 +1998,7 @@ macro_rules! impl_function_analysis_list {
                 'ctx: 'v,
             {
                 $(
-                    <$member as PrefetchableAnalysis<'ctx, B>>::ensure_registered(fam);
+                    fam.ensure_registered::<$member>();
                     fam.result::<$member, _>(function)?;
                 )+
                 Ok(())
@@ -2198,7 +2344,7 @@ mod tests {
         fn run<'v>(
             &self,
             _function: FunctionView<'v, B>,
-            _am: &mut FunctionAnalysisManager<'ctx, B>,
+            _: FunctionAnalysisQueries<'_, 'ctx, B>,
         ) -> IrResult<Self::Result>
         where
             'ctx: 'v,
@@ -2208,12 +2354,7 @@ mod tests {
             })
         }
     }
-    impl<'ctx, B: ModuleBrand + 'ctx> PrefetchableAnalysis<'ctx, B> for ThresholdAnalysis {
-        fn ensure_registered(_fam: &mut FunctionAnalysisManager<'ctx, B>) {
-            // No-op: a non-`Default` analysis must be pre-registered by the
-            // caller (there is nothing to auto-construct).
-        }
-    }
+    impl<'ctx, B: ModuleBrand + 'ctx> PrefetchableAnalysis<'ctx, B> for ThresholdAnalysis {}
 
     /// A `Requires` list member need not be `Default`: a parameterized analysis
     /// works as long as the caller pre-registered a configured instance, and the

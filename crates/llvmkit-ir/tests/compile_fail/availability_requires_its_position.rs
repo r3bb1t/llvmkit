@@ -7,7 +7,7 @@ fn cross<'context>(
     id: IntValueId<i32, DynBrand>,
 ) -> IrResult<()> {
     first.with_position(|first| {
-        let value = first.admit(id)?;
+        let value = first.available_value(id)?;
         second.with_position(|second| {
             second.int_add(value, value, "wrong-position")?;
             Ok(())

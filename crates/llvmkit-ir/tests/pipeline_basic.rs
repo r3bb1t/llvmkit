@@ -506,9 +506,7 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
 
     // Register and compute the dominator tree, then confirm it is cached.
     analyses.register_function_analysis(DominatorTreeAnalysis);
-    let _dt = analyses
-        .function_manager_mut()
-        .result::<DominatorTreeAnalysis, _>(verified.view(f))?;
+    let _dt = analyses.function_result::<DominatorTreeAnalysis, _>(verified.view(f))?;
     assert!(
         analyses
             .function_manager()
@@ -547,9 +545,7 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
     );
 
     // The still-registered analysis recomputes on demand.
-    let dt = analyses
-        .function_manager_mut()
-        .result::<DominatorTreeAnalysis, _>(unverified.view(f))?;
+    let dt = analyses.function_result::<DominatorTreeAnalysis, _>(unverified.view(f))?;
     let entry = unverified
         .view(f)
         .entry_block()

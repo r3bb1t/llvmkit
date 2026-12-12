@@ -23,7 +23,7 @@ use crate::value::{ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::{
     AddrSpace, AddressSpace, Branded, Dyn, FunctionId, FunctionValue, GlobalId, GlobalVariable,
     IntrinsicId, IrError, IrResult, MemoryInstruction, MemoryLocation, ModuleAnalysisInput,
-    ModuleAnalysisManager, ModuleBrand, ModuleId, ModuleView, PreservedAnalyses, ReadOnly,
+    ModuleAnalysisQueries, ModuleBrand, ModuleId, ModuleView, PreservedAnalyses, ReadOnly,
     ReturnMarker, SizedType, Type, Value, ValueId, VerifiedRead,
 };
 
@@ -766,14 +766,13 @@ impl<'ctx, B: ModuleBrand> ModuleAnalysis<'ctx, B> for GlobalsModRefAnalysis {
     fn run<'read>(
         &self,
         module: ModuleView<'read, B>,
-        manager: &mut ModuleAnalysisManager<'ctx, B>,
+        mut queries: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'read,
     {
         let read = VerifiedRead::for_pass(module)?;
-        manager.ensure_registered_default::<CallGraphAnalysis>();
-        let graph = manager.result_view::<CallGraphAnalysis>(module)?;
+        let graph = queries.builtin_result::<CallGraphAnalysis>()?;
         Ok(GlobalsModRef::analyze(read, graph))
     }
 }

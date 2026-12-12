@@ -12,7 +12,8 @@ use crate::instruction::TerminatorKind::{CallBr, Invoke};
 use crate::module::ModuleBrand;
 use crate::pass_context::FunctionView;
 use crate::pass_manager::analysis_manager::{
-    FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisResult, PrefetchableAnalysis,
+    FunctionAnalysis, FunctionAnalysisQueries, FunctionAnalysisResult, FunctionAnalysisVacancy,
+    PrefetchableAnalysis,
 };
 use crate::support::atomic_ordering::AtomicOrdering::{Monotonic, NotAtomic, Unordered};
 use crate::value_id::FunctionId;
@@ -111,7 +112,7 @@ impl<'ctx, B: ModuleBrand> FunctionAnalysis<'ctx, B> for AAManager {
     fn run<'v>(
         &self,
         _: FunctionView<'v, B>,
-        _: &mut FunctionAnalysisManager<'ctx, B>,
+        _: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
@@ -123,8 +124,8 @@ impl<'ctx, B: ModuleBrand> FunctionAnalysis<'ctx, B> for AAManager {
 }
 
 impl<'ctx, B: ModuleBrand> PrefetchableAnalysis<'ctx, B> for AAManager {
-    fn ensure_registered(fam: &mut FunctionAnalysisManager<'ctx, B>) {
-        fam.ensure_registered_default::<Self>();
+    fn register_default(vacancy: FunctionAnalysisVacancy<'_, 'ctx, B, Self>) {
+        vacancy.insert(Self::default());
     }
 }
 

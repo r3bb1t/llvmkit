@@ -1,0 +1,21 @@
+error[E0624]: method `function_manager_mut` is private
+ --> tests/compile_fail/bundle_registration_requires_owner.rs:6:10
+  |
+6 |         .function_manager_mut()
+  |          ^^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/pass_manager/analysis_manager.rs
+  |
+  |     pub(super) fn function_manager_mut(&mut self) -> &mut FunctionAnalysisManager<'ctx, B> {
+  |     -------------------------------------------------------------------------------------- private method defined here
+
+error[E0624]: method `module_manager_mut` is private
+ --> tests/compile_fail/bundle_registration_requires_owner.rs:9:10
+  |
+9 |         .module_manager_mut()
+  |          ^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/pass_manager/analysis_manager.rs
+  |
+  |     pub(super) fn module_manager_mut(&mut self) -> &mut ModuleAnalysisManager<'ctx, B> {
+  |     ---------------------------------------------------------------------------------- private method defined here

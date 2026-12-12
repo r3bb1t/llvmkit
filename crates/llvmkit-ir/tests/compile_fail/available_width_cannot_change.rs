@@ -7,8 +7,8 @@ fn mix<'context>(
     flag: IntValueId<bool, DynBrand>,
 ) -> IrResult<()> {
     builder.with_position(|position| {
-        let integer = position.admit(integer)?;
-        let flag = position.admit(flag)?;
+        let integer = position.available_value(integer)?;
+        let flag = position.available_value(flag)?;
         position.int_add(integer, flag, "width-mismatch")?;
         Ok(())
     })

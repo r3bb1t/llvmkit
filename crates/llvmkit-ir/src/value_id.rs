@@ -699,7 +699,7 @@ impl<W: IntWidth, B: ModuleBrand> IntValueId<W, B> {
         S: crate::Positioning,
         R: ReturnMarker,
     {
-        let module = builder.insert_block().to_erased().module;
+        let module = builder.mutable_ref();
         let slot = proof.id().slot;
         let ty = module.value_data(slot).ty;
         IntValue::from_value_unchecked(Value::from_parts(slot, module, ty))

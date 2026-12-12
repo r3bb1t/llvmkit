@@ -3322,6 +3322,11 @@ pub(crate) struct CallInstData {
 }
 
 impl CallInstData {
+    /// `CallInst::isMustTailCall` in LLVM.
+    pub(super) fn is_must_tail(&self) -> bool {
+        self.tail_kind.get() == TailCallKind::MustTail
+    }
+
     pub(crate) fn new<Args>(
         callee: ValueSlot,
         fn_ty: crate::r#type::TypeSlot,

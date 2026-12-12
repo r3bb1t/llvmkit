@@ -69,7 +69,7 @@ use super::instruction::{Instruction, state::Attached};
 use super::int_width::{IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth};
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::folder::IrBuilderFolder;
-use super::ir_builder::{IntoReturnValue, PositionedAtEnd, PositionedBefore, Positioning};
+use super::ir_builder::{IntoReturnValue, OrdinaryPosition, PositionedAtEnd, PositionedBefore};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{Invariant, Module, ModuleBrand, ModuleId, ModuleRef, Unverified};
 use super::r#type::TypeSlot;
@@ -1521,7 +1521,7 @@ fn build_typed_phi<'m, 'ctx, B, F, S, R>(
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     let id = match category {

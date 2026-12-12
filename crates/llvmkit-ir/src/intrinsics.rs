@@ -313,6 +313,11 @@ const fn checked_intrinsic_id(raw: u32) -> IntrinsicId {
 }
 
 impl IntrinsicId {
+    /// The placement rule of LLVM's `Verifier::visitIntrinsicCall`.
+    pub(super) fn requires_first_instruction(self) -> bool {
+        self == Self::CALLBR_LANDINGPAD
+    }
+
     pub const LIFETIME_START: Self = checked_intrinsic_id(generated::SEMANTIC_LIFETIME_START);
     pub const LIFETIME_END: Self = checked_intrinsic_id(generated::SEMANTIC_LIFETIME_END);
     pub const MEMCPY: Self = checked_intrinsic_id(generated::SEMANTIC_MEMCPY);

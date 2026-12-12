@@ -14,8 +14,8 @@ use crate::instruction::{
 };
 use crate::intrinsics::IntrinsicId;
 use crate::pass_manager::analysis_manager::{
-    FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisManager, FunctionAnalysisResult,
-    PrefetchableAnalysis, PreservedAnalyses,
+    FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisQueries, FunctionAnalysisResult,
+    FunctionAnalysisVacancy, PrefetchableAnalysis, PreservedAnalyses,
 };
 use crate::support::atomic_ordering::AtomicOrdering::{NotAtomic, Unordered};
 use crate::value::ValueSlotAccess;
@@ -95,25 +95,23 @@ impl<'ctx, B: ModuleBrand> FunctionAnalysis<'ctx, B> for MemorySsaAnalysis {
     fn run<'read>(
         &self,
         function: FunctionView<'read, B>,
-        manager: &mut FunctionAnalysisManager<'ctx, B>,
+        mut queries: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'read,
     {
         let read = VerifiedRead::for_pass(function.module())?;
-        AAManager::ensure_registered(manager);
-        let alias = manager
-            .result::<AAManager, _>(function)?
+        let alias = queries
+            .builtin_result::<AAManager>()?
             .for_read(&read, function.id())?;
-        DominatorTreeAnalysis::ensure_registered(manager);
-        let dominators = manager.result::<DominatorTreeAnalysis, _>(function)?;
+        let dominators = queries.builtin_result::<DominatorTreeAnalysis>()?;
         MemorySsa::build(&alias, dominators)
     }
 }
 
 impl<'ctx, B: ModuleBrand> PrefetchableAnalysis<'ctx, B> for MemorySsaAnalysis {
-    fn ensure_registered(manager: &mut FunctionAnalysisManager<'ctx, B>) {
-        manager.ensure_registered_default::<Self>();
+    fn register_default(vacancy: FunctionAnalysisVacancy<'_, 'ctx, B, Self>) {
+        vacancy.insert(Self);
     }
 }
 

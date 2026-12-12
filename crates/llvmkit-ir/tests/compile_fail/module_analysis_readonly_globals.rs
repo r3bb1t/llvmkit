@@ -10,7 +10,7 @@
 //! missing on a read-only view, rather than an incidental signature mismatch.
 
 use llvmkit_ir::{
-    IrResult, Linkage, ModuleAnalysis, ModuleAnalysisInvalidator, ModuleAnalysisManager,
+    IrResult, Linkage, ModuleAnalysis, ModuleAnalysisInvalidator, ModuleAnalysisQueries,
     ModuleAnalysisResult, ModuleBrand, ModuleView, PreservedAnalyses,
 };
 
@@ -23,7 +23,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for MutatingGlobalAnal
     fn run<'v>(
         &self,
         module: ModuleView<'v, B>,
-        _am: &mut ModuleAnalysisManager<'ctx, B>,
+        _: ModuleAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,

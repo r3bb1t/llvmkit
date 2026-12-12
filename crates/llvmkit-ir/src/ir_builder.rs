@@ -342,19 +342,42 @@ pub trait BuilderPositionState: state_sealed::Sealed {
     /// [`InsertPoint`] saved from it restores to. A lent [`InPass<P>`]
     /// builder's is `P`; every other state's is itself.
     type Place: BuilderPositionState;
+
+    /// Capability of values observed through this builder.
+    type ViewCapability: Capability;
+
+    #[doc(hidden)]
+    fn view_ref<B: ModuleBrand>(
+        module: ModuleRef<'_, B>,
+        evidence: CrateOnly,
+    ) -> ModuleRef<'_, B, Self::ViewCapability>;
+}
+
+macro_rules! mutable_builder_views {
+    () => {
+        type ViewCapability = Mutable;
+
+        fn view_ref<B: ModuleBrand>(module: ModuleRef<'_, B>, _: CrateOnly) -> ModuleRef<'_, B> {
+            module
+        }
+    };
 }
 
 impl BuilderPositionState for Unpositioned {
     type Place = Unpositioned;
+    mutable_builder_views!();
 }
 impl BuilderPositionState for PositionedAtEnd {
     type Place = PositionedAtEnd;
+    mutable_builder_views!();
 }
 impl BuilderPositionState for PositionedBefore {
     type Place = PositionedBefore;
+    mutable_builder_views!();
 }
 impl<P: InsertionPlace> BuilderPositionState for InPass<P> {
     type Place = P;
+    mutable_builder_views!();
 }
 
 /// The positioned states: [`PositionedAtEnd`], [`PositionedBefore`] and a
@@ -396,7 +419,16 @@ impl<P: InsertionPlace> Positioning for InPass<P> {
 }
 
 mod position;
-pub use position::{At, Available, IntoPositionedIntValue};
+pub use position::{At, AvailabilityValueId, Available, IntoPositionedIntValue};
+
+/// Positioned builders with the general LLVM construction surface.
+/// A protected position exposes checked emission only.
+#[doc(hidden)]
+pub trait OrdinaryPosition: Positioning + BuilderPositionState<ViewCapability = Mutable> {}
+
+impl OrdinaryPosition for PositionedAtEnd {}
+impl OrdinaryPosition for PositionedBefore {}
+impl<P: InsertionPlace> OrdinaryPosition for InPass<P> {}
 
 /// The states a builder can be moved from: [`Unpositioned`],
 /// [`PositionedAtEnd`] and [`PositionedBefore`], every state but a pass's
@@ -416,7 +448,7 @@ impl Repositionable for PositionedBefore {}
 
 /// The two places a builder inserts at, [`PositionedAtEnd`] and
 /// [`PositionedBefore`], free of a pass's scope. Sealed.
-pub trait InsertionPlace: Positioning + Repositionable {}
+pub trait InsertionPlace: OrdinaryPosition + Repositionable {}
 
 impl InsertionPlace for PositionedAtEnd {}
 impl InsertionPlace for PositionedBefore {}
@@ -435,7 +467,7 @@ impl InsertionPlace for PositionedBefore {}
             changes the CFG through its context's `split_block`, `edit_terminator` and \
             `redirect_*`"
 )]
-pub trait Terminating: Positioning {}
+pub trait Terminating: OrdinaryPosition {}
 
 impl Terminating for PositionedAtEnd {}
 impl Terminating for PositionedBefore {}
@@ -973,11 +1005,11 @@ where
     /// Panics if the id belongs to a different module (foreign tag) or its slot
     /// is absent. Use [`try_view`](Self::try_view) for the fallible form.
     #[inline]
-    pub fn view<I>(&self, id: I) -> I::View<Mutable>
+    pub fn view<I>(&self, id: I) -> I::View<S::ViewCapability>
     where
         I: ViewIn<'ctx, B>,
     {
-        id.resolve_in(self.mutable_ref()).unwrap_or_else(|| {
+        self.try_view(id).unwrap_or_else(|| {
             panic!(
                 "IrBuilder::view: id does not resolve in this module \
                  (foreign module tag or absent/tombstoned slot)"
@@ -993,11 +1025,11 @@ where
     /// only; a tombstoned-but-in-range slot is not detected (no cheap liveness
     /// flag exists).
     #[inline]
-    pub fn try_view<I>(&self, id: I) -> Option<I::View<Mutable>>
+    pub fn try_view<I>(&self, id: I) -> Option<I::View<S::ViewCapability>>
     where
         I: ViewIn<'ctx, B>,
     {
-        id.resolve_in(self.mutable_ref())
+        id.resolve_in(S::view_ref(self.mutable_ref(), CrateOnly(())))
     }
 
     /// The builder's [`ModuleView`], which is how it reaches the
@@ -1325,7 +1357,7 @@ where
     /// lent one.
     pub fn save_insert_point(&self) -> InsertPoint<'static, R, B, S::Place>
     where
-        S: Positioning,
+        S: OrdinaryPosition,
         S::Place: InsertionPlace,
     {
         InsertPoint {
@@ -1422,6 +1454,7 @@ where
         block: Block,
     ) -> IrResult<()>
     where
+        S: BuilderPositionState<ViewCapability = Mutable>,
         RBb: ReturnMarker,
         Phi: IntoErasedValue<'ctx, B>,
         Val: IntoErasedValue<'ctx, B>,
@@ -1739,7 +1772,7 @@ impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Drop the insertion point. Mirrors
@@ -1780,14 +1813,10 @@ where
         Ok(StructType::new(ty.slot_trusting_same_module(), module))
     }
 
-    /// Current insertion block. Always populated in either positioned
-    /// state.
+    /// The current insertion block of an ordinary builder.
     #[inline]
     pub fn insert_block(&self) -> &BasicBlock<'ctx, R, Unterminated, B> {
-        match self.insert_block.as_ref() {
-            Some(bb) => bb,
-            None => unreachable!("a positioned builder always has an insertion block (invariant)"),
-        }
+        self.positioned_block()
     }
 
     /// Consume this positioned builder without emitting a terminator,
@@ -1876,7 +1905,15 @@ where
     // `IntoCallArg`, so it drops straight into the next builder's operand
     // slot -- while a *read* (`.ty()`, `.as_erased()`, `{}`) goes through
     // `IrBuilder::view` / `Module::view`.
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     /// Produce `add lhs, rhs`. Mirrors `IRBuilder::CreateAdd`.
     ///
     /// Operands share width `W` -- enforced at compile time by the
@@ -1908,7 +1945,15 @@ where
     {
         self.int_add_with_flags::<W, Lhs, Rhs, Name>(lhs, rhs, AddFlags::new(), name)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+{
     /// Produce `sub lhs, rhs`. Mirrors `IRBuilder::CreateSub`.
     pub fn int_sub<W, Lhs, Rhs, Name>(
         &self,
@@ -2200,7 +2245,15 @@ where
         self.int_binop(BinaryOpcode::Xor, lhs, rhs, name, InstructionKindData::Xor)
             .map(|v| v.id())
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     /// Produce `add lhs, rhs` with explicit [`crate::AddFlags`]. Mirrors
     /// `IRBuilder::CreateAdd` plus the `nuw`/`nsw` knobs. The flag
     /// set type only exposes flags LLVM accepts on `add`, so
@@ -2231,7 +2284,15 @@ where
         )
         .map(|value| S::output(value.id(), CrateOnly(())))
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+{
     /// Produce `sub lhs, rhs` with explicit [`crate::SubFlags`].
     pub fn int_sub_with_flags<W, Lhs, Rhs, Name>(
         &self,
@@ -2470,13 +2531,17 @@ where
         self.module.require_coherent()?;
         let lhs = lhs.into_int_value(self.mutable_ref())?;
         let rhs = rhs.into_int_value(self.mutable_ref())?;
-        if S::CHECK_AVAILABILITY {
-            self.require_available(lhs.as_erased())?;
-            self.require_available(rhs.as_erased())?;
-        }
         self.int_binop_values(opcode, lhs, rhs, name, flags, kind_ctor)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     fn int_binop_values<W, Flags, Kind, Name>(
         &self,
         opcode: BinaryOpcode,
@@ -2529,14 +2594,19 @@ where
         };
         if let Some(folded) = folded {
             let folded = self.accept_folded_int(folded, lhs)?;
-            if S::CHECK_AVAILABILITY {
-                self.require_available(folded.as_erased())?;
-            }
             return Ok(folded);
         }
         self.append_checked_integer(lhs.ty(), kind_ctor(payload), name.as_ref())
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+{
     /// Crate-internal helper: emit a binary op given a callback that
     /// wraps the payload into an [`InstructionKindData`] variant.
     /// All integer binary opcodes route through the folder before materialising
@@ -2617,10 +2687,6 @@ where
         N: AsRef<str>,
     {
         self.module.require_coherent()?;
-        if S::CHECK_AVAILABILITY {
-            self.require_available(lhs)?;
-            self.require_available(rhs)?;
-        }
         if lhs.ty() != rhs.ty() {
             return Err(BuilderError::OperandTypesDiffer {
                 operation: OperandCheck::IntegerBinaryOperator,
@@ -2661,9 +2727,6 @@ where
         };
         if let Some(folded) = folded {
             let folded = self.checked_folded_value(folded, lhs.ty().slot_trusting_same_module())?;
-            if S::CHECK_AVAILABILITY {
-                self.require_available(folded)?;
-            }
             return Ok(folded);
         }
         // Internal: both operands were admitted by their lifts.
@@ -8292,7 +8355,15 @@ where
         let offset_v = offset.into_int_value(self.mutable_ref())?;
         self.inbounds_gep(i8_ty, p, core::iter::once(offset_v.as_dyn()), name)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     // ---- Integer comparison ----
     //
     // `icmp` yields `i1`, so every builder in this family -- and the `fcmp`
@@ -8355,9 +8426,6 @@ where
         }
         if let Some(folded) = self.folder.fold_int_cmp(predicate, lhs, rhs)? {
             let folded = self.accept_folded_compare(folded)?;
-            if S::CHECK_AVAILABILITY {
-                self.require_available(folded.as_erased())?;
-            }
             return Ok(S::output(folded.id(), CrateOnly(())));
         }
         let mut payload = CmpInstData::new(
@@ -8579,7 +8647,15 @@ where
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Sge, lhs, rhs, name)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+{
     // ---- Phi ----
 
     /// Produce `phi <ty>` with no initial incoming edges. Marker-only
@@ -10359,7 +10435,7 @@ impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Produce `landingpad <ty>`. Mirrors `IRBuilder::CreateLandingPad`.
@@ -10419,7 +10495,7 @@ impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Produce `cleanuppad within <parent> [<args>]`. Mirrors
@@ -10735,7 +10811,7 @@ impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     // ---- Internal helpers ----
@@ -10757,7 +10833,7 @@ where
         name: N,
     ) -> Instruction<'ctx, Attached, B> {
         let name = name.as_ref();
-        let instruction = self.link_instruction(ty, kind);
+        let instruction = self.link_instruction(ty, kind, None);
         if !name.is_empty()
             && !Type::<B, ReadOnly>::new(ty, self.module).is_void()
             && let Some(parent_fn_id) = self.insert_block().parent_id()
@@ -10767,6 +10843,24 @@ where
             parent_fn.set_local_value_name(instruction.slot_trusting_same_module(), Some(name));
         }
         instruction
+    }
+}
+
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
+    /// Current insertion block. Always populated in either positioned
+    /// state.
+    #[inline]
+    fn positioned_block(&self) -> &BasicBlock<'ctx, R, Unterminated, B> {
+        match self.insert_block.as_ref() {
+            Some(bb) => bb,
+            None => unreachable!("a positioned builder always has an insertion block (invariant)"),
+        }
     }
 
     fn append_checked_integer<W: IntWidth>(
@@ -10789,21 +10883,23 @@ where
         if S::CHECK_AVAILABILITY {
             self.require_ordinary_insertion()?;
         }
-        let name = if !requested.is_empty()
-            && let Some(parent) = self.insert_block().parent_id()
+        let insert = |name| {
+            let edit = self.module.begin_semantic_edit()?;
+            let instruction = self.link_instruction(ty, kind, name);
+            Ok((instruction.slot_trusting_same_module(), (instruction, edit)))
+        };
+        let (instruction, edit) = if !requested.is_empty()
+            && let Some(parent) = self.positioned_block().parent_id()
         {
             let function =
                 FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
-            Some(function.data().symbol_table.prepare_local_name(requested)?)
+            function
+                .data()
+                .symbol_table
+                .insert_local_name(requested, |name| insert(Some(name)))?
         } else {
-            None
+            insert(None)?.1
         };
-        let edit = self.module.begin_semantic_edit()?;
-        let instruction = self.link_instruction(ty, kind);
-        if let Some(name) = name {
-            let slot = instruction.slot_trusting_same_module();
-            name.install(slot, self.module.context().value_data(slot));
-        }
         edit.complete();
         Ok(instruction)
     }
@@ -10812,8 +10908,9 @@ where
         &self,
         ty: TypeSlot,
         kind: InstructionKindData,
+        name: Option<String>,
     ) -> Instruction<'ctx, Attached, B> {
-        let bb = self.insert_block();
+        let bb = self.positioned_block();
         // The insert block came from an infallible positioning call, which
         // cannot refuse a block of another module.
         // boundary (F1): refused by Task 26
@@ -10821,7 +10918,7 @@ where
         // The operands' uses are registered as the instruction is created,
         // and its name is entered in the function's table below, once it is
         // in a block.
-        let id = push_instruction(self.module, ty, Some(bb_id), kind, None);
+        let id = push_instruction(self.module, ty, Some(bb_id), kind, name);
         match self.insert_before {
             Some(anchor) => {
                 // Mirrors `IRBuilder::SetInsertPoint(Instruction*)`: new
@@ -10837,7 +10934,15 @@ where
         }
         Instruction::from_parts(id, self.mutable_ref())
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+{
     /// Append a floating-point result using the admitted operand's type.
     fn append_fp_like<K: FloatKind, N: AsRef<str>>(
         &self,
@@ -11062,9 +11167,18 @@ where
         // against this module before its type is compared or it is returned.
         folded.slot_in(self.module.id())?;
         Type::new(expected_ty, self.mutable_ref()).require_match(folded.ty())?;
+        self.require_available(folded)?;
         Ok(folded)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
     /// Accept a typed fold result, checking the payload's runtime type
     /// against the operand's for **every** marker — static ones included.
     ///
@@ -11093,6 +11207,7 @@ where
         like.as_erased()
             .ty()
             .require_match(folded.as_erased().ty())?;
+        self.require_available(folded.as_erased())?;
         Ok(folded)
     }
 
@@ -11106,9 +11221,18 @@ where
         // Boundary: a custom folder's result is its own handle, admitted
         // against this module before it is returned.
         folded.slot_in(self.module.id())?;
+        self.require_available(folded.as_erased())?;
         Ok(folded)
     }
+}
 
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+{
     /// Mirrors [`Self::accept_folded_int`] for float kinds — including its
     /// reason for checking every marker rather than only the erased
     /// `FloatDyn` one: `FloatValue::from_value_unchecked` forges a static
@@ -11386,7 +11510,7 @@ pub struct CallBuilder<'a, 'm, 'ctx, B, F, S, RP, RC>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
     RC: ReturnMarker,
 {
@@ -11428,7 +11552,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP, RC> core::fmt::Debug for CallBuilder<'a, 'm, 'ct
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
     RC: ReturnMarker,
 {
@@ -11450,7 +11574,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP, RC> CallBuilder<'a, 'm, 'ctx, B, F, S, RP, RC>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
     RC: ReturnMarker,
 {
@@ -11613,7 +11737,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP> CallBuilder<'a, 'm, 'ctx, B, F, S, RP, Dyn>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
 {
     /// Override the call site's function type so it no longer derives from
@@ -11649,7 +11773,7 @@ pub struct TypedCallBuilder<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
     Ret: FunctionReturn,
     Params: FunctionParamList,
@@ -11683,7 +11807,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A> core::fmt::Debug
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
     Ret: FunctionReturn,
     Params: FunctionParamList,
@@ -11712,7 +11836,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP, Ret, Params, A>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
     Ret: FunctionReturn,
     Params: FunctionParamList,
@@ -11813,7 +11937,7 @@ pub struct IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, S, RP>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
 {
     inner: CallBuilder<'a, 'm, 'ctx, B, F, S, RP, Dyn>,
@@ -11826,7 +11950,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP> core::fmt::Debug for IntrinsicCallBuilder<'a, 'm
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11840,7 +11964,7 @@ impl<'a, 'm, 'ctx, B, F, S, RP> IntrinsicCallBuilder<'a, 'm, 'ctx, B, F, S, RP>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     RP: ReturnMarker,
 {
     /// Add an argument. Statically dispatched per `V: IntoErasedValue` so
@@ -11963,7 +12087,7 @@ pub struct LoadBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     parent: &'a IrBuilder<'m, 'ctx, B, F, S, R>,
@@ -11985,7 +12109,7 @@ impl<'a, 'm, 'ctx, B, F, S, R> core::fmt::Debug for LoadBuilder<'a, 'm, 'ctx, B,
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -12003,7 +12127,7 @@ impl<'a, 'm, 'ctx, B, F, S, R> LoadBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Mark the load `volatile`. Mirrors `LoadInst::setVolatile(true)`.
@@ -12149,7 +12273,7 @@ pub struct StoreBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     parent: &'a IrBuilder<'m, 'ctx, B, F, S, R>,
@@ -12169,7 +12293,7 @@ impl<'a, 'm, 'ctx, B, F, S, R> core::fmt::Debug for StoreBuilder<'a, 'm, 'ctx, B
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -12187,7 +12311,7 @@ impl<'a, 'm, 'ctx, B, F, S, R> StoreBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Mark the store `volatile`. Mirrors `StoreInst::setVolatile(true)`.
@@ -12254,7 +12378,7 @@ pub struct AllocaBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     parent: &'a IrBuilder<'m, 'ctx, B, F, S, R>,
@@ -12279,7 +12403,7 @@ impl<'a, 'm, 'ctx, B, F, S, R> core::fmt::Debug for AllocaBuilder<'a, 'm, 'ctx, 
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -12298,7 +12422,7 @@ impl<'a, 'm, 'ctx, B, F, S, R> AllocaBuilder<'a, 'm, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Allocate `num_elements` of the type instead of one:
@@ -12541,7 +12665,7 @@ impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Produce `select i1 <cond>, <ty> <true>, <ty> <false>`.

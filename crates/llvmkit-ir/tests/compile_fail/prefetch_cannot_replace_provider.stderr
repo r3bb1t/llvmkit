@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/compile_fail/prefetch_cannot_replace_provider.rs:27:24
+   |
+27 |         vacancy.insert(DominatorTreeAnalysis);
+   |                 ------ ^^^^^^^^^^^^^^^^^^^^^ expected `Provider`, found `DominatorTreeAnalysis`
+   |                 |
+   |                 arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/pass_manager/analysis_manager.rs
+   |
+   |     pub fn insert(self, provider: A) {
+   |            ^^^^^^

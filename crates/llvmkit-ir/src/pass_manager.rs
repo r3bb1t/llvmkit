@@ -99,7 +99,9 @@ pub mod analysis_manager;
 use crate::attributes::AttrKind;
 use crate::capability::ModuleState;
 use crate::marker::Dyn;
-use crate::module::{Module, ModuleBrand, ModuleId, ModuleView, Unverified, Verified};
+use crate::module::{
+    AnalysisRevision, Module, ModuleBrand, ModuleId, ModuleView, Unverified, Verified,
+};
 use crate::pass_access::{
     Downgrades, FnAccess, Inspect, ModAccess, PatchBody, PipelineVerdict, ReshapeCfg,
     RewriteModule, StaysVerified, VerdictFold,
@@ -113,6 +115,11 @@ use crate::pass_manager::analysis_manager::{
 use crate::passes::pass_pipeline::{MAX_COMPOSED_PASS_PIPELINE_NESTING, PipelineNestingBound};
 use crate::value_id::FunctionId;
 use crate::{CrateOnly, IrError, IrResult};
+
+/// Driver-only token passed to phased adapters. The raw mutation token is
+/// private to the driver and crate-owned adapters.
+#[doc(hidden)]
+pub struct ManagedPassToken<T>(pub(crate) T);
 
 /// A pass over one function body at capability rung [`Self::Access`].
 ///
@@ -181,7 +188,7 @@ pub trait FunctionPass<B: ModuleBrand> {
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: <Self::Access as FnAccess>::Token<'m, B>,
+        token: ManagedPassToken<<Self::Access as FnAccess>::Token<'m, B>>,
         function: FunctionView<'m, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
     ) -> IrResult<FnReport<B>>
@@ -192,7 +199,7 @@ pub trait FunctionPass<B: ModuleBrand> {
     {
         Self::Requires::prefetch(fam, function)?;
         let results = Self::Requires::collect(fam, function)?;
-        self.run(FnCx::new(token, function, results))
+        self.run(FnCx::new(token.0, function, results))
     }
 }
 
@@ -230,7 +237,7 @@ pub trait ModulePass<B: ModuleBrand> {
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: <Self::Access as ModAccess>::Token<'m, B>,
+        token: ManagedPassToken<<Self::Access as ModAccess>::Token<'m, B>>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -242,7 +249,7 @@ pub trait ModulePass<B: ModuleBrand> {
     {
         Self::Requires::prefetch(mam, module)?;
         let results = Self::Requires::collect(mam, module)?;
-        self.run(ModCx::new(module, token, results, mam, fam))
+        self.run(ModCx::new(module, token.0, results, mam, fam))
     }
 }
 
@@ -306,7 +313,7 @@ impl<M> PassFailure<M> {
 #[derive(crate::Branded)]
 #[branded(Debug)]
 pub enum RecoveredModule<B: ModuleBrand> {
-    /// Admission failed before calling the pass.
+    /// The original verified state survived admission or pass execution.
     Unchanged(Module<B, Verified>),
     /// The pass was called and may have changed the IR. Verify it anew before
     /// running another verified pass.
@@ -328,7 +335,11 @@ impl<B: ModuleBrand> InterruptedModule<B> {
 }
 
 impl<B: ModuleBrand> RecoveredModule<B> {
-    fn after_pass(module: Module<B, Unverified>) -> Self {
+    fn after_pass(module: Module<B, Unverified>, before: AnalysisRevision) -> Self {
+        let module = match module.recover_verification(before) {
+            Ok(module) => return Self::Unchanged(module),
+            Err(module) => module,
+        };
         match module.core_ref().require_coherent() {
             Ok(()) => Self::Modified(module),
             Err(_) => Self::Interrupted(InterruptedModule(module)),
@@ -477,12 +488,16 @@ where
     if let Err(cause) = view_in(&module, function) {
         return Err(PassFailure::new(RecoveredModule::Unchanged(module), cause));
     }
+    let before = module.as_view().analysis_revision();
     let module = module.into_pass_token();
     let report = view_in(&module, function)
         .and_then(|view| run_function_member::<B, A, R, P>(pass, &module, view, fam));
     match report {
         Ok(report) => Ok((report, module)),
-        Err(cause) => Err(PassFailure::new(RecoveredModule::after_pass(module), cause)),
+        Err(cause) => Err(PassFailure::new(
+            RecoveredModule::after_pass(module, before),
+            cause,
+        )),
     }
 }
 
@@ -542,12 +557,13 @@ impl ModRungExecute for RewriteModule {
         R: ModuleAnalysisList<'ctx, B>,
         P: ModulePass<B, Access = RewriteModule, Requires = R> + 'ctx,
     {
+        let before = module.as_view().analysis_revision();
         let unverified = module.into_pass_token();
         let view = unverified.as_view();
         match run_module_member::<B, Self, R, P>(pass, &unverified, view, mam, fam) {
             Ok(report) => Ok((report, unverified)),
             Err(cause) => Err(PassFailure::new(
-                RecoveredModule::after_pass(unverified),
+                RecoveredModule::after_pass(unverified, before),
                 cause,
             )),
         }
@@ -783,7 +799,7 @@ where
         return Ok(PreservedAnalyses::all());
     }
     let outcome = (|| {
-        let report = pass.run_managed(CrateOnly(()), token, function, fam)?;
+        let report = pass.run_managed(CrateOnly(()), ManagedPassToken(token), function, fam)?;
         function.module().core_ref().require_coherent()?;
         let (mut pa, updates) = report.into_parts();
         if !pa.are_all_preserved() {
@@ -796,7 +812,6 @@ where
         Ok(pa)
     })();
     if outcome.is_err() {
-        function.module().mark_edited();
         fam.clear_function(function);
     }
     if let Some(callbacks) = callbacks {
@@ -1185,7 +1200,7 @@ where
         return Ok(PreservedAnalyses::all());
     }
     let outcome = pass
-        .run_managed(CrateOnly(()), token, module, mam, fam)
+        .run_managed(CrateOnly(()), ManagedPassToken(token), module, mam, fam)
         .and_then(|report| {
             module.core_ref().require_coherent()?;
             Ok(report.into_pa())
@@ -1203,7 +1218,7 @@ fn finish_module_member<'ctx, B: ModuleBrand>(
     mam: &mut ModuleAnalysisManager<'ctx, B>,
     fam: &mut FunctionAnalysisManager<'ctx, B>,
 ) -> IrResult<PreservedAnalyses> {
-    if !matches!(&outcome, Ok(pa) if pa.are_all_preserved()) {
+    if matches!(&outcome, Ok(pa) if !pa.are_all_preserved()) {
         module.mark_edited();
     }
     let outcome = outcome.and_then(|pa| {

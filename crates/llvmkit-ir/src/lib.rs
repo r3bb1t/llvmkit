@@ -340,10 +340,10 @@ pub use pass_manager::analysis_manager::{
     AllAnalysesOnFunction, AllAnalysesOnModule, Analyses, AnalysisKeyId, AnalysisSelector,
     AnalysisSetKeyId, CfgAnalyses, CfgIncremental, FunctionAnalysis, FunctionAnalysisInvalidator,
     FunctionAnalysisList, FunctionAnalysisManager, FunctionAnalysisManagerModuleProxy,
-    FunctionAnalysisResult, Idx0, Idx1, Idx2, Idx3, Idx4, Idx5, Idx6, Idx7, ModuleAnalysis,
-    ModuleAnalysisInvalidator, ModuleAnalysisList, ModuleAnalysisManager, ModuleAnalysisResult,
-    ModuleAnalysisSelector, PrefetchableAnalysis, PreservedAnalyses, PreservedAnalysisChecker,
-    RepairOutcome,
+    FunctionAnalysisQueries, FunctionAnalysisResult, FunctionAnalysisVacancy, Idx0, Idx1, Idx2,
+    Idx3, Idx4, Idx5, Idx6, Idx7, ModuleAnalysis, ModuleAnalysisInvalidator, ModuleAnalysisList,
+    ModuleAnalysisManager, ModuleAnalysisQueries, ModuleAnalysisResult, ModuleAnalysisSelector,
+    PrefetchableAnalysis, PreservedAnalyses, PreservedAnalysisChecker, RepairOutcome,
 };
 pub use pass_manager::{
     DynFunctionPipeline, DynModulePipeline, DynReadOnlyFunctionPipeline, DynReadOnlyModulePipeline,

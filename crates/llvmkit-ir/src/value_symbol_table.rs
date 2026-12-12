@@ -15,6 +15,7 @@
 
 use core::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use crate::value::{ValueData, ValueSlot};
 use crate::{BuilderError, InvalidValueNameReason, IrError, IrResult};
@@ -27,33 +28,18 @@ pub(crate) struct ValueSymbolTable {
     last_unique: Cell<u32>,
 }
 
-pub(super) struct FreshValueName<'table> {
-    table: &'table ValueSymbolTable,
-    spelling: String,
-    suffix: Option<u32>,
-}
-
-impl FreshValueName<'_> {
-    /// The caller holds the insertion loan and invokes no external code
-    /// between selecting this spelling and installing the instruction.
-    pub(super) fn install(self, slot: ValueSlot, value: &ValueData) {
-        self.table
-            .by_name
-            .borrow_mut()
-            .insert(self.spelling.clone(), slot);
-        if let Some(suffix) = self.suffix {
-            self.table.last_unique.set(suffix);
-        }
-        *value.name.borrow_mut() = Some(self.spelling);
-    }
-}
-
 fn unique_spelling(requested: &str, suffix: u32, append_dot: bool) -> String {
-    let mut candidate = requested.to_owned();
+    // Like LLVM's SmallString, format the suffix without a temporary heap
+    // string. Size the final spelling once for the exact suffix and prefix.
+    let mut digits = itoa::Buffer::new();
+    let decimal = digits.format(suffix);
+    let mut candidate =
+        String::with_capacity(requested.len() + decimal.len() + usize::from(append_dot));
+    candidate.push_str(requested);
     if append_dot {
         candidate.push('.');
     }
-    candidate.push_str(&suffix.to_string());
+    candidate.push_str(decimal);
     candidate
 }
 
@@ -62,32 +48,41 @@ impl ValueSymbolTable {
         Self::default()
     }
 
-    pub(super) fn prepare_local_name(&self, requested: &str) -> IrResult<FreshValueName<'_>> {
+    /// Validate and reserve a fresh instruction's nonempty name before inserting it.
+    ///
+    /// The private insertion closure puts the selected name directly in the
+    /// new value. It must leave the table alone and retain the edit guard
+    /// until this method returns. A failed insertion leaves the bindings
+    /// and suffix counter unchanged.
+    pub(super) fn insert_local_name<T>(
+        &self,
+        requested: &str,
+        insert: impl FnOnce(String) -> IrResult<(ValueSlot, T)>,
+    ) -> IrResult<T> {
         if requested.contains('\0') {
             return Err(IrError::InvalidValueName {
                 name: requested.to_owned(),
                 reason: InvalidValueNameReason::ContainsNul,
             });
         }
-        let names = self.by_name.borrow();
-        if !names.contains_key(requested) {
-            return Ok(FreshValueName {
-                table: self,
-                spelling: requested.to_owned(),
-                suffix: None,
-            });
+        let mut names = self.by_name.borrow_mut();
+        // Avoid allocating an owned key for the unchanged spelling on collisions.
+        if !names.contains_key(requested)
+            && let Entry::Vacant(entry) = names.entry(requested.to_owned())
+        {
+            let (slot, value) = insert(entry.key().clone())?;
+            entry.insert(slot);
+            return Ok(value);
         }
         let starting_suffix = self.last_unique.get();
         let mut suffix = starting_suffix;
         loop {
             suffix = suffix.wrapping_add(1);
-            let spelling = unique_spelling(requested, suffix, false);
-            if !names.contains_key(&spelling) {
-                return Ok(FreshValueName {
-                    table: self,
-                    spelling,
-                    suffix: Some(suffix),
-                });
+            if let Entry::Vacant(entry) = names.entry(unique_spelling(requested, suffix, false)) {
+                let (slot, value) = insert(entry.key().clone())?;
+                entry.insert(slot);
+                self.last_unique.set(suffix);
+                return Ok(value);
             }
             if suffix == starting_suffix {
                 return Err(BuilderError::InstructionNameExhausted.into());
@@ -189,6 +184,7 @@ impl ValueSymbolTable {
 mod tests {
     use super::ValueSymbolTable;
     use crate::value::ValueSlot;
+    use crate::{InvalidValueNameReason, IrError};
 
     /// The uniquing counter wraps past `u32::MAX` instead of stopping.
     /// `ValueSymbolTable::makeUniqueName` writes `++LastUnique`, and
@@ -211,11 +207,56 @@ mod tests {
             "a.42"
         );
 
-        table.last_unique.set(u32::MAX);
+        table.last_unique.set(u32::MAX - 1);
         assert_eq!(
             table.create_value_name("a", ValueSlot::from_index(2), true),
+            "a.4294967295"
+        );
+        assert_eq!(
+            table.create_value_name("a", ValueSlot::from_index(3), true),
             "a.0"
         );
         assert_eq!(table.last_unique.get(), 0);
+    }
+
+    /// llvmkit-specific reservation test. The naming order follows
+    /// `llvm/lib/IR/ValueSymbolTable.cpp::ValueSymbolTable::makeUniqueName`.
+    #[test]
+    fn checked_name_publication_preserves_the_next_suffix_on_refusal() {
+        let table = ValueSymbolTable::new();
+        let original = ValueSlot::from_index(0);
+        let collision = ValueSlot::from_index(1);
+        let emitted = ValueSlot::from_index(2);
+        assert_eq!(table.create_value_name("sum", original, false), "sum");
+        assert_eq!(table.create_value_name("sum0", collision, false), "sum0");
+        table.last_unique.set(u32::MAX);
+
+        assert!(matches!(
+            table.insert_local_name("sum\0", |_| -> crate::IrResult<(ValueSlot, ())> {
+                panic!("invalid names must be refused before insertion")
+            }),
+            Err(IrError::InvalidValueName {
+                reason: InvalidValueNameReason::ContainsNul,
+                ..
+            })
+        ));
+        assert!(matches!(
+            table.insert_local_name("sum", |spelling| {
+                assert_eq!(spelling, "sum1");
+                Err::<(ValueSlot, ()), _>(IrError::EditRevisionExhausted)
+            }),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(table.last_unique.get(), u32::MAX);
+        assert_eq!(table.lookup("sum1"), None);
+
+        let spelling = table
+            .insert_local_name("sum", |spelling| Ok((emitted, spelling)))
+            .expect("emit into the selected vacancy");
+        assert_eq!(spelling, "sum1");
+        assert_eq!(table.last_unique.get(), 1);
+        assert_eq!(table.lookup("sum"), Some(original));
+        assert_eq!(table.lookup("sum0"), Some(collision));
+        assert_eq!(table.lookup(&spelling), Some(emitted));
     }
 }

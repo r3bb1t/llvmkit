@@ -1,0 +1,5 @@
+error[E0599]: no method named `register_pass` found for struct `FunctionAnalysisQueries<'read, 'ctx, B>` in the current scope
+  --> tests/compile_fail/function_provider_cannot_register.rs:21:17
+   |
+21 |         queries.register_pass(Provider);
+   |                 ^^^^^^^^^^^^^ method not found in `FunctionAnalysisQueries<'_, 'context, DynBrand>`

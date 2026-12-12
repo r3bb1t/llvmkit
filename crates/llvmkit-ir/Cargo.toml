@@ -24,6 +24,7 @@ macros = []
 [dependencies]
 bitflags  = "2"
 boxcar    = "0.2"
+itoa      = "1"
 llvmkit-macros = { workspace = true }
 thiserror = { workspace = true }
 

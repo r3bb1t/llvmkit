@@ -476,9 +476,7 @@ fn a_function_adaptor_invalidates_as_its_parameter_says() -> Result<(), IrError>
     let mut analyses = Analyses::new();
     analyses.register_function_analysis(DominatorTreeAnalysis);
     let verified = module.verify()?;
-    analyses
-        .function_manager_mut()
-        .result::<DominatorTreeAnalysis, _>(verified.view(f))?;
+    analyses.function_result::<DominatorTreeAnalysis, _>(verified.view(f))?;
 
     let mut from_report: DynModulePipeline<'_, DynBrand> =
         parse_module_pass_pipeline("function(no-op-function)")?;

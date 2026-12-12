@@ -46,7 +46,8 @@ use crate::operator::fp_math_operator_flags;
 use crate::pass_context::FunctionView;
 use crate::pass_manager::analysis_manager::{
     AllAnalysesOnFunction, CfgAnalyses, FunctionAnalysis, FunctionAnalysisInvalidator,
-    FunctionAnalysisManager, FunctionAnalysisResult, PrefetchableAnalysis, PreservedAnalyses,
+    FunctionAnalysisQueries, FunctionAnalysisResult, FunctionAnalysisVacancy, PrefetchableAnalysis,
+    PreservedAnalyses,
 };
 use crate::support::alignment::Align;
 use crate::support::ap_int::Signedness;
@@ -195,14 +196,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for KnownBitsAnalysi
     fn run<'v>(
         &self,
         function: FunctionView<'v, B>,
-        am: &mut FunctionAnalysisManager<'ctx, B>,
+        queries: FunctionAnalysisQueries<'_, 'ctx, B>,
     ) -> IrResult<Self::Result>
     where
         'ctx: 'v,
     {
-        let dominator_tree = am
-            .cached_result_by_type::<DominatorTreeAnalysis, DominatorTree, _>(function)
-            .cloned();
+        let dominator_tree = queries.cached_result::<DominatorTreeAnalysis>().cloned();
         Ok(KnownBitsAnalysisResult {
             data_layout: function.module().data_layout_shared(),
             max_depth: MAX_ANALYSIS_RECURSION_DEPTH,
@@ -214,8 +213,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for KnownBitsAnalysi
 
 impl<'ctx, B: ModuleBrand + 'ctx> PrefetchableAnalysis<'ctx, B> for KnownBitsAnalysis {
     #[inline]
-    fn ensure_registered(fam: &mut FunctionAnalysisManager<'ctx, B>) {
-        fam.ensure_registered_default::<Self>();
+    fn register_default(vacancy: FunctionAnalysisVacancy<'_, 'ctx, B, Self>) {
+        vacancy.insert(Self);
     }
 }
 

@@ -147,7 +147,7 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         {
             return self.core_ref().require_coherent();
         }
-        let edit = self.core_ref().begin_shared_edit()?;
+        let edit = self.core_ref().begin_semantic_edit()?;
         if reset_visibility {
             *function.data().visibility.borrow_mut() = Visibility::Default;
             *function.data().dll_storage_class.borrow_mut() = DllStorageClass::Default;
@@ -173,7 +173,7 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         if visibility == function.visibility() && !set_dso_local {
             return self.core_ref().require_coherent();
         }
-        let edit = self.core_ref().begin_shared_edit()?;
+        let edit = self.core_ref().begin_semantic_edit()?;
         *function.data().visibility.borrow_mut() = visibility;
         if set_dso_local {
             function.data().dso_local.set(true);
@@ -193,7 +193,7 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         if function.is_dso_local() == dso_local {
             return self.core_ref().require_coherent();
         }
-        let edit = self.core_ref().begin_shared_edit()?;
+        let edit = self.core_ref().begin_semantic_edit()?;
         function.data().dso_local.set(dso_local);
         edit.complete();
         Ok(())
