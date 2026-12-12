@@ -287,17 +287,28 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
     }
 }
 
+pub(super) struct RegionSelection<'a, B: ModuleBrand> {
+    pub(super) blocks: &'a [BlockId<Dyn, B>],
+    pub(super) dispatch: BlockId<Dyn, B>,
+    pub(super) condition: IntValueId<bool, B>,
+}
+
 pub(super) fn clone_region<'m, B: ModuleBrand>(
     module: &'m Module<B, Unverified>,
     function: FunctionView<'m, B>,
-    blocks: &[BlockId<Dyn, B>],
-    dispatch: BlockId<Dyn, B>,
-    condition: IntValueId<bool, B>,
+    selection: RegionSelection<'_, B>,
     suffix: &str,
     updates: &mut Vec<CfgUpdate<B>>,
+    writer_revision: &core::cell::Cell<u64>,
 ) -> IrResult<ClonedRegion<B>> {
     module.core_ref().require_coherent()?;
-    let region = ValidatedRegion::new(module, function, blocks, dispatch, condition)?;
+    let region = ValidatedRegion::new(
+        module,
+        function,
+        selection.blocks,
+        selection.dispatch,
+        selection.condition,
+    )?;
     let function = module.resolve(function.id())?;
     let core = module.core_ref();
     let context = core.context();
@@ -325,7 +336,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         planned.push((source.slot_trusting_same_module(), block, body));
     }
 
-    let edit = core.begin_semantic_edit()?;
+    let edit = core.begin_publication(Some(writer_revision))?;
     // CloneBasicBlock (CloneFunction.cpp): clone the payloads and assign
     // fresh identities first. Register uses after the remap pass, so a
     // forward reference never enters an original value's reverse-use list.
@@ -401,12 +412,10 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     for source in &region.blocks {
         let origin = source.slot_trusting_same_module();
         let cloned = block_map[&origin];
-        let original_edges = successor_ids(source);
-        let mut patched_exits = HashSet::new();
-        for target in original_edges {
+        for target in crate::cfg::distinct_successors(successor_ids(source)) {
             let new_target = block_map.get(&target).copied().unwrap_or(target);
             updates.push(CfgUpdate::insert(raw_block(cloned), raw_block(new_target)));
-            if new_target != target || !patched_exits.insert(target) {
+            if new_target != target {
                 continue;
             }
             let destination =

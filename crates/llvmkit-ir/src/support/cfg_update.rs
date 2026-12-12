@@ -1,9 +1,12 @@
 //! CFG-edit vocabulary for *framework-witnessed* analysis preservation.
 //!
 //! A `ReshapeCfg` pass reshapes control flow through the mutator's structural
-//! edit methods (today just [`split_block`]). Each such method records the exact
-//! edge decomposition of its own edit as a queue of [`CfgUpdate`]s on the
-//! mutator. The driver later drains that queue and offers it to each cached
+//! edit methods, such as [`split_block`]. Each records changes in adjacency
+//! as [`CfgUpdate`]s. The first occurrence of a destination adds an edge,
+//! and removing the last deletes it (`cfg::LegalizeUpdates` in
+//! `llvm/include/llvm/Support/CFGUpdate.h`). PHIs and reverse uses still
+//! count every occurrence.
+//! The driver offers the resulting log to each cached
 //! CFG-shaped analysis through the [`CfgIncremental`] hook (`analysis.rs`), so an
 //! analysis is only ever marked preserved because the framework *watched* it
 //! absorb the recorded edits — never because the author claimed it.
@@ -79,7 +82,9 @@ impl<B: ModuleBrand> CfgEdge<B> {
 /// vocabulary (`cfg::Update`'s `UpdateKind::Insert` / `Delete`). The reshape
 /// mutator records these as it edits; a
 /// [`CfgIncremental`](crate::pass_manager::analysis_manager::CfgIncremental) analysis consumes a slice of them to
-/// repair its cached result.
+/// repair its cached result. Each update represents the first insertion or
+/// last deletion for one source and destination. An analysis that depends on
+/// parallel edge counts must inspect the current terminator as well.
 ///
 /// Exhaustive by design (no `#[non_exhaustive]`): a future update kind must
 /// break every analysis's repair `match`, because silently ignoring an

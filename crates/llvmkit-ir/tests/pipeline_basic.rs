@@ -179,7 +179,7 @@ impl<B: ModuleBrand> FunctionPass<B> for MutatingReshape {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let dead: Vec<_> = reshape
             .function()
             .basic_blocks()

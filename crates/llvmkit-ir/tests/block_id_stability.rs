@@ -108,7 +108,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectAllPreds<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         for &from in &self.from {
             reshape.edit_br(from)?.redirect(self.new_to, &[])?;
         }

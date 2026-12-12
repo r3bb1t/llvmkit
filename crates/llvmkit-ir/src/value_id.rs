@@ -67,7 +67,7 @@ use crate::function_signature::{
 use crate::global_alias::GlobalAlias;
 use crate::global_ifunc::GlobalIfunc;
 use crate::global_variable::GlobalVariable;
-use crate::instruction::InstructionKindData;
+use crate::instruction::{InstructionKindData, NonTerminator};
 use crate::instructions::{
     AtomicCmpXchgInst, AtomicRmwInst, CallInst, FpPhiInst, FreezeInst, OtherPhiInst, PhiInst,
     PointerPhiInst, TypedCallInst, VaArgInst,
@@ -211,6 +211,20 @@ impl<B: ModuleBrand> ValueId<B> {
     #[inline]
     pub(crate) fn slot_in<C: Capability>(self, owner: ModuleRef<'_, B, C>) -> IrResult<ValueSlot> {
         live_data(self.tag, self.slot, owner).map(|_| self.slot)
+    }
+
+    /// Worklist entries can be any value. Check the tag before asking
+    /// the shared non-terminator constructor to admit the local slot.
+    #[inline]
+    pub(super) fn resolve_non_terminator<'ctx, C: Capability>(
+        self,
+        owner: ModuleRef<'ctx, B, C>,
+    ) -> Option<NonTerminator<'ctx, B, C>>
+    where
+        B: 'ctx,
+    {
+        let slot = slot_admitted_by(self.tag, self.slot, owner.id())?;
+        NonTerminator::try_from_slot(slot, owner)
     }
 
     /// Historical graph queries only. A matching owner allows a lookup in
@@ -847,7 +861,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FunctionI
 
 /// Resolve a *typed function facade* id: reuse [`FunctionId`]'s resolver for
 /// the tag check, the `Function` value-category check and the signature
-/// recovery, then re-validate the full schema through the facade's own
+/// recovery, then re-validate the full schema through the same checks as
 /// `try_from_function`. Shared by [`TypedFunctionId`] and
 /// [`TypedVarArgsFunctionId`], which differ only in that facade — and it is
 /// the facade check that separates them (fixed-arity vs `...`), so it cannot
@@ -878,7 +892,7 @@ macro_rules! impl_view_in_for_typed_function_id {
             ) -> IrResult<Self::View<C>> {
                 let function =
                     FunctionId::<Ret::Marker, B>::from_raw(self.tag, self.slot).resolve_checked(module)?;
-                $facade::try_from_function(function)
+                $facade::try_from_live_function(function)
             }
         }
 

@@ -1,4 +1,4 @@
-//! Admission for the separate schema and value publications of one signature.
+//! Admission for the separate schema and value publications of one operation.
 
 use super::*;
 
@@ -113,6 +113,116 @@ fn typed_block_refuses_before_registering_a_parameter_type() -> IrResult<()> {
     assert_eq!(f.basic_blocks().len(), 0);
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
     core.require_coherent()
+}
+
+/// llvmkit-specific. IRBuilderBase::CreateAlloca and CreateLoad require
+/// a ready type. A rejected instruction cannot spend the last revision
+/// on an implicit layout.
+#[test]
+fn typed_memory_checks_publication_before_registering_the_layout() -> IrResult<()> {
+    let mut module = Module::dynamic("typed-memory");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    layout.types().get_or_insert_struct_of::<Other>()?;
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(id)?.append_basic_block(&mut layout, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let slot = builder.typed_alloca::<i64, _>("slot")?;
+    let ptr = slot.as_pointer_value().with_pointee::<Leaf>();
+    let core = ir.core_ref();
+    let count = core.context().value_count();
+    core.edit_revision.set(u64::MAX - 1);
+    assert!(matches!(
+        builder.typed_alloca::<Container, _>(""),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(ir.named_struct("Container").is_none());
+    assert!(ir.named_struct("Leaf").is_none());
+    assert!(matches!(
+        builder.typed_load(ptr, ""),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(matches!(
+        builder.typed_load_with_align(ptr, crate::Align::ONE, ""),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(matches!(
+        builder.load_from(ptr).typed::<Leaf>(""),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(ir.named_struct("Container").is_none());
+    assert!(ir.named_struct("Leaf").is_none());
+    assert_eq!(core.context().value_count(), count);
+    assert_eq!(core.edit_revision.get(), u64::MAX - 1);
+    builder.typed_alloca::<Other, _>("")?;
+    assert_eq!(core.edit_revision.get(), u64::MAX);
+    assert_eq!(builder.into_insert_block().instructions().count(), 2);
+    core.require_coherent()
+}
+
+/// llvmkit-specific. A raw identified body has no schema witness yet.
+/// A refused instruction must leave StructType::setName available.
+#[test]
+fn refused_typed_alloca_does_not_hold_an_existing_body() -> IrResult<()> {
+    let mut module = Module::dynamic("schema-hold");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let raw = layout.types().get_or_insert_named_struct("Leaf")?;
+    layout.types().set_struct_body_dyn(
+        raw,
+        std::iter::empty::<crate::Type<'_, crate::DynBrand>>(),
+        false,
+    )?;
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(id)?.append_basic_block(&mut layout, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let before = ir.core_ref().edit_revision.get();
+    assert!(matches!(
+        builder.typed_alloca::<Leaf, _>("bad\0name"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(matches!(
+        builder.typed_alloca::<Other, _>("bad\0name"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(ir.named_struct("Other").is_none());
+    assert_eq!(ir.core_ref().edit_revision.get(), before);
+    builder.ret_void()?;
+    layout.types().set_struct_name(raw, "Renamed")?;
+    assert_eq!(raw.name(), Some("Renamed"));
+    ir.core_ref().require_coherent()
+}
+
+/// llvmkit-specific. A typed block with a rejected name cannot permanently
+/// bind a matching StructType to the parameter schema.
+#[test]
+fn rejected_typed_block_keeps_the_parameter_type_renameable() -> IrResult<()> {
+    let mut module = Module::dynamic("parameter-hold");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let raw = layout.types().get_or_insert_named_struct("Leaf")?;
+    layout.types().set_struct_body_dyn(
+        raw,
+        std::iter::empty::<crate::Type<'_, crate::DynBrand>>(),
+        false,
+    )?;
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = ir.resolve(id.as_function())?;
+    let builder = crate::IrBuilder::new_for::<()>(&mut layout);
+    assert!(matches!(
+        builder.append_block_typed::<(Leaf,), _, _>(f, "bad\0name"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert_eq!(f.basic_blocks().len(), 0);
+    layout.types().set_struct_name(raw, "Renamed")?;
+    assert_eq!(raw.name(), Some("Renamed"));
+    Ok(())
 }
 
 /// llvmkit-specific. An unwind inside StructType::setBodyOrError leaves

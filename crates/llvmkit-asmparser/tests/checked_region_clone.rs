@@ -119,3 +119,52 @@ fn refuses_an_escaping_definition_without_changing_the_function() -> IrResult<()
     assert_eq!(output.to_string(), original);
     Ok(())
 }
+
+/// llvmkit-specific topology reporting around CloneBasicBlock
+/// (llvm/lib/Transforms/Utils/CloneFunction.cpp). Both cloned exits
+/// feed the PHI but cfg::LegalizeUpdates sees one new path to the exit.
+#[test]
+fn cloned_parallel_exits_report_one_new_path() -> IrResult<()> {
+    let source = r"
+define i32 @f(i1 %condition, i32 %value) {
+entry:
+  br label %body
+body:
+  br i1 %condition, label %join, label %join
+join:
+  %result = phi i32 [ %value, %body ], [ %value, %body ]
+  ret i32 %result
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let mut blocks = function.basic_blocks();
+            let dispatch = blocks.next().unwrap().id();
+            let body = blocks.next().unwrap().id();
+            let exit = blocks.next().unwrap();
+            let condition = editor
+                .module()
+                .resolve(function.id())?
+                .param(0)?
+                .as_erased();
+            let cloned = editor.clone_computation_region(
+                &[body],
+                dispatch,
+                IntValue::<bool, _, _>::try_from(condition)?.id(),
+                ".copy",
+            )?;
+            let copy = cloned.block(body).unwrap();
+            assert_eq!(editor.pending_cfg_updates().len(), 2);
+            let Some(InstructionKind::Phi(phi)) = exit.instructions().next().unwrap().kind() else {
+                panic!("expected exit PHI");
+            };
+            assert_eq!(phi.incomings().filter(|(_, pred)| *pred == copy).count(), 2);
+            Ok(())
+        })
+    });
+    run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    Ok(())
+}

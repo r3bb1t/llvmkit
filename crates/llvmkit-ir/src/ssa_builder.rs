@@ -56,7 +56,6 @@
 use crate::Branded;
 use crate::capability::Capability;
 use core::marker::PhantomData;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::addr_space::AddrSpace;
@@ -460,7 +459,7 @@ pub struct SsaState<B: ModuleBrand> {
     /// Braun `currentDef`: `(block, var) -> definition value`.
     current_def: HashMap<(ValueSlot, VarIndex), ValueSlot>,
     /// Trivial-phi forwarding (path-compressed on read).
-    resolved: RefCell<HashMap<ValueSlot, ValueSlot>>,
+    resolved: HashMap<ValueSlot, ValueSlot>,
     /// Recorded CFG edges, duplicates preserved (phi operand order).
     preds: HashMap<ValueSlot, Vec<ValueSlot>>,
     sealed: HashSet<ValueSlot>,
@@ -525,7 +524,7 @@ impl<B: ModuleBrand> SsaState<B> {
             },
             vars: Vec::new(),
             current_def: HashMap::new(),
-            resolved: RefCell::new(HashMap::new()),
+            resolved: HashMap::new(),
             preds: HashMap::new(),
             sealed: HashSet::new(),
             filled: HashSet::new(),
@@ -1168,7 +1167,26 @@ where
     /// What *did* change in cycle D is only the failure mode: an
     /// unpositioned builder used to be a different type (so this was an
     /// `E0599`), and now reports [`IrError::SsaUnpositioned`].
+    ///
+    /// The positioned builder borrows the session until its last use.
+    /// Finish using it before borrowing the session's cursor again.
+    ///
+    /// ```compile_fail,E0499
+    /// use llvmkit_ir::{DynBrand, IrResult, SsaBuilder};
+    /// fn overlap(builder: &mut SsaBuilder<'_, '_, DynBrand>) -> IrResult<()> {
+    ///     let first = builder.ins()?;
+    ///     let _second = builder.ins()?;
+    ///     let _ = first.insert_block();
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn ins(
+        &mut self,
+    ) -> IrResult<&super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>> {
+        self.positioned()
+    }
+
+    fn positioned(
         &self,
     ) -> IrResult<&super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>> {
         self.module.core_ref().require_coherent()?;
@@ -1181,7 +1199,7 @@ where
     /// is empty.
     pub fn current_block(&self) -> IrResult<SsaBlock<R, B>> {
         Ok(SsaBlock {
-            id: self.ins()?.insert_block().id(),
+            id: self.positioned()?.insert_block().id(),
             owner: self.state.id,
         })
     }
@@ -1190,7 +1208,10 @@ where
     /// block key.
     #[inline]
     fn current_block_id(&self) -> IrResult<ValueSlot> {
-        Ok(self.ins()?.insert_block().slot_trusting_same_module())
+        Ok(self
+            .positioned()?
+            .insert_block()
+            .slot_trusting_same_module())
     }
 
     /// Braun `writeVariable`: pure bookkeeping, no IR emitted.
@@ -1358,7 +1379,7 @@ where
         for &target in &targets {
             self.require_predecessors(target)?;
         }
-        let cursor = self.ins()?;
+        let cursor = self.positioned()?;
         let src = cursor.insert_block().slot_trusting_same_module();
         let edit = self
             .module
@@ -1401,7 +1422,7 @@ where
     {
         let then_bb = self.admit_target(&then_dest)?;
         let else_bb = self.admit_target(&else_dest)?;
-        self.ins()?;
+        self.positioned()?;
         let cond = cond
             .into_int_value(self.module_ref())?
             .slot_in(self.module.id())?;
@@ -1471,7 +1492,7 @@ where
     where
         V: IntoReturnValue<'ctx, R, B>,
     {
-        self.ins()?;
+        self.positioned()?;
         let value = super::ir_builder::admit_return::<R, _, _>(value, self.module_ref(), || {
             Ok(self.function.return_type())
         })?;
@@ -1569,8 +1590,8 @@ impl<K: FloatKind, B: ModuleBrand> From<VarHandle<B>> for FloatVariable<K, B> {
 // block) and `try_remove_trivial_phi` (into other layer-created phis whose
 // operand list became trivial as a side effect) -- are bounded by
 // construction: each phi is created at most once per (block, var) pair
-// (`write_variable` immediately records the fresh phi as the block's
-// current definition, breaking cycles per the paper's "mark" step), and
+// (`emit_operandless_phi` records the fresh PHI as the block's current
+// definition, breaking cycles per the paper's "mark" step), and
 // `try_remove_trivial_phi` only re-examines phis already present in
 // `created_phis`, a strictly shrinking set (each successful removal pops
 // its entry before recursing into its users). So recursion depth is
@@ -1597,7 +1618,7 @@ where
     /// block the chase passed through. `chased` accumulates those
     /// intermediate blocks (never the origin block itself, which either
     /// already had a `current_def` hit -- nothing to write -- or is about
-    /// to receive its OWN fresh entry via `write_variable`/`add_phi_operands`
+    /// to receive its OWN fresh entry via `emit_operandless_phi`
     /// below); whichever branch below resolves the read writes the same
     /// resolved id back to every block in `chased` before returning, so a
     /// second read from any point on the chain is O(1) instead of
@@ -1621,12 +1642,6 @@ where
                 // Incomplete CFG: operandless phi at the head, completed
                 // once the block is sealed (see `Self::seal_block`).
                 let phi = self.emit_operandless_phi(var, block)?;
-                self.state
-                    .incomplete_phis
-                    .entry(block)
-                    .or_default()
-                    .push((var, phi));
-                self.write_variable(var, block, phi);
                 self.memoize_chase(var, &chased, phi);
                 return Ok(phi);
             }
@@ -1658,12 +1673,6 @@ where
                 }
                 _ => {
                     let phi = self.emit_operandless_phi(var, block)?;
-                    self.write_variable(var, block, phi); // breaks cycles
-                    self.state
-                        .incomplete_phis
-                        .entry(block)
-                        .or_default()
-                        .push((var, phi));
                     self.complete_block(block)?;
                     let resolved = self.resolve(phi);
                     self.memoize_chase(var, &chased, resolved);
@@ -1800,7 +1809,7 @@ where
         handle.replace_and_erase_in(&edit, replacement);
         self.state.phi_var.remove(&phi);
         self.state.created_phis.remove(&phi);
-        self.state.resolved.borrow_mut().insert(phi, replacement);
+        self.state.resolved.insert(phi, replacement);
         edit.complete();
         for user in users {
             if self.state.created_phis.contains(&user) {
@@ -1813,10 +1822,10 @@ where
     /// Path-compressed forwarding lookup: chase the `resolved` chain built
     /// by [`Self::try_remove_trivial_phi`] and flatten it so future
     /// lookups are O(1).
-    fn resolve(&self, mut v: ValueSlot) -> ValueSlot {
+    fn resolve(&mut self, mut v: ValueSlot) -> ValueSlot {
         let mut chain = Vec::new();
         loop {
-            let next = self.state.resolved.borrow().get(&v).copied();
+            let next = self.state.resolved.get(&v).copied();
             match next {
                 Some(next) => {
                     chain.push(v);
@@ -1825,11 +1834,8 @@ where
                 None => break,
             }
         }
-        if !chain.is_empty() {
-            let mut resolved = self.state.resolved.borrow_mut();
-            for id in chain {
-                resolved.insert(id, v);
-            }
+        for id in chain {
+            self.state.resolved.insert(id, v);
         }
         v
     }
@@ -1855,6 +1861,14 @@ where
         name.publish(&edit, phi);
         self.state.created_phis.insert(phi);
         self.state.phi_var.insert(phi, var);
+        // Mark this definition before a predecessor read can revisit the
+        // variable. The unfilled PHI and its completion record are one write.
+        self.state.current_def.insert((block, var), phi);
+        self.state
+            .incomplete_phis
+            .entry(block)
+            .or_default()
+            .push((var, phi));
         edit.complete();
         Ok(phi)
     }

@@ -133,6 +133,8 @@ use crate::support::ap_int::ApInt;
 #[cfg(test)]
 mod brand_registry_tests;
 #[cfg(test)]
+mod identity_admission_tests;
+#[cfg(test)]
 mod signature_publication_tests;
 
 mod identified_types;
@@ -1006,6 +1008,50 @@ mod emission_tests {
         ir.core_ref().require_coherent()
     }
 
+    /// llvmkit-specific reservation around BasicBlock::splitBasicBlock
+    /// and CloneBasicBlock (llvm/lib/Transforms/Utils/CloneFunction.cpp).
+    /// Both operations belong to one editor. A subsequent observation
+    /// prevents the next clone from reusing its last revision.
+    #[test]
+    fn region_clone_shares_the_reshape_revision_until_observation() -> IrResult<()> {
+        let mut module = Module::dynamic("clone");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let id = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let f = ir.resolve(id)?;
+        let entry = f.append_basic_block(&mut key, "entry")?;
+        let exit = f.append_basic_block(&mut key, "exit")?;
+        let start = entry.id().as_dyn();
+        let end = exit.id().as_dyn();
+        let (_, branch) = crate::IrBuilder::at_end(&mut key, entry)?.br(exit.id())?;
+        crate::IrBuilder::at_end(&mut key, exit)?.ret_void()?;
+        let cond =
+            crate::IntValue::<bool, _, _>::try_from(ir.bool_type().const_int(true).as_erased())?
+                .id();
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let dispatch = editor.split_block(start, &branch.as_view(), "dispatch")?;
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        let cloned = editor.clone_computation_region(&[end], dispatch, cond, ".copy")?;
+        let copy = cloned.block(end).expect("exit was cloned");
+        let edges = editor.pending_cfg_updates().collect::<Vec<_>>();
+        assert_eq!(edges.len(), 4);
+        let observed = ir.as_view().analysis_revision();
+        let body = ir.to_string();
+        assert!(matches!(
+            editor.clone_computation_region(&[dispatch, end, copy], start, cond, ".again"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(ir.to_string(), body);
+        assert!(editor.pending_cfg_updates().eq(edges));
+        assert!(ir.as_view().matches_analysis_revision(observed));
+        module.verify().map(|_| ())
+    }
+
     /// llvmkit-specific reservation before SplitCriticalEdge and
     /// BranchInst::setSuccessor. The log describes only committed edges.
     #[test]
@@ -1033,12 +1079,11 @@ mod emission_tests {
 
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX);
-        let editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
         let before = ir.to_string();
         let entry = entry.id().as_dyn();
         let left = left.id().as_dyn();
-        let stale = editor.edit_cond_br(entry)?;
-        let edge = editor.edit_br(left)?;
+        let mut edge = editor.edit_br(left)?;
         assert!(matches!(
             edge.split("new"),
             Err(IrError::EditRevisionExhausted)
@@ -1059,7 +1104,14 @@ mod emission_tests {
         let after = ir.to_string();
         let committed = editor.pending_cfg_updates().len();
         assert!(committed > 0);
-        assert!(stale.remove_then().is_err());
+        // The collapse consumed the old handle. Narrowing again observes
+        // the surviving unconditional branch.
+        assert!(matches!(
+            editor.edit_cond_br(entry),
+            Err(IrError::CfgEdit(
+                crate::CfgEditError::TerminatorKindMismatch { .. }
+            ))
+        ));
         assert_eq!(editor.pending_cfg_updates().len(), committed);
         assert_eq!(ir.to_string(), after);
         module.verify().map(|_| ())
@@ -1682,12 +1734,13 @@ mod emission_tests {
         module.verify().map(|_| ())
     }
 
-    /// llvmkit-specific capacity check. The type and typed-pointer tables
-    /// are indexed by usize. An existing slot must survive conversion.
+    /// llvmkit-specific capacity check. The type, typed-pointer and value
+    /// tables use usize indices. An existing slot must survive conversion.
     #[cfg(target_pointer_width = "64")]
     #[test]
     fn arena_slots_preserve_indices_beyond_the_u32_boundary() {
         let index = usize::try_from(u32::MAX).unwrap();
+        assert_eq!(ValueSlot::from_index(index).arena_index(), index);
         assert_eq!(TypeSlot::from_index(index).arena_index(), index);
         assert_eq!(
             crate::r#type::TypedPointerSlot::from_index(index).table_index(),
@@ -2820,7 +2873,20 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// creates nothing gives the mint's answer first, so a refusal at any depth
     /// leaves the module as it was.
     pub(crate) fn mint_layout<L: FieldLayout>(self) -> IrResult<Type<'ctx, B>> {
-        L::plan_mint(self.read_only(), &mut MintPlan::new(), CrateOnly(()))?;
+        self.mint_layout_after::<L>(|_| Ok(()))
+    }
+
+    /// Apply the enclosing operation's read-only preflight before this
+    /// layout defines a body or permanently holds an existing name.
+    pub(super) fn mint_layout_after<L: FieldLayout>(
+        self,
+        preflight: impl FnOnce(u64) -> IrResult<()>,
+    ) -> IrResult<Type<'ctx, B>> {
+        let mut plan = MintPlan::new();
+        L::plan_mint(self.read_only(), &mut plan, CrateOnly(()))?;
+        if plan.changes_schema() {
+            preflight(plan.registrations())?;
+        }
         let mut publication = crate::struct_schema::SchemaPublication::new(self.core);
         let ty = L::mint_type(self, &mut publication)?;
         publication.complete();
@@ -5504,9 +5570,9 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         // Boundary: the caller's type, admitted against this module whether or
         // not a global holds the name, so a foreign one is never answered.
         let module = self.module();
-        module.module().require_coherent()?;
+        let named = module.module().named_global(name)?;
         value_type.as_type().slot_in(module.id())?;
-        match module.module().named_global(name) {
+        match named {
             Some(id) => Ok(id),
             None => self.global_builder(name, value_type).build(),
         }
@@ -5699,11 +5765,11 @@ impl<B: ModuleBrand> Globals<'_, '_, B> {
 }
 
 impl<'ctx> ModuleCore {
-    fn named_global<B: ModuleBrand>(&self, name: &str) -> Option<GlobalId<B>> {
-        let slot = self.named_value_of_kind(name, |kind| {
-            matches!(kind, ValueKindData::GlobalVariable(_))
-        })?;
-        Some(GlobalId::from_raw(self.id, slot))
+    fn named_global<B: ModuleBrand>(&self, name: &str) -> IrResult<Option<GlobalId<B>>> {
+        let Some((slot, ValueKindData::GlobalVariable(_))) = self.named_value_data(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(GlobalId::from_raw(self.id, slot)))
     }
 
     /// The global value named `name`, of any kind. Mirrors
@@ -5712,17 +5778,15 @@ impl<'ctx> ModuleCore {
         self.symbol_table.lookup(name)
     }
 
-    /// The global value named `name` if `is_kind` accepts its kind:
-    /// `dyn_cast_or_null<Kind>(getNamedValue(Name))`, the body of
-    /// `Module::getFunction`, `getNamedGlobal`, `getNamedAlias` and
-    /// `getNamedIFunc`.
-    fn named_value_of_kind(
-        &self,
-        name: &str,
-        is_kind: impl Fn(&ValueKindData) -> bool,
-    ) -> Option<ValueSlot> {
-        self.named_value(name)
-            .filter(|&slot| is_kind(&self.ctx.value_data(slot).kind))
+    /// Admit a public lookup before consulting the symbol table, even on
+    /// a miss. Only globals can occupy this table and they are never retired.
+    /// The caller matches the kind as LLVM's `dyn_cast_or_null` does in
+    /// `Module::getFunction`, `getNamedGlobal`, `getNamedAlias` and `getNamedIFunc`.
+    fn named_value_data(&self, name: &str) -> IrResult<Option<(ValueSlot, &ValueKindData)>> {
+        self.require_coherent()?;
+        Ok(self
+            .named_value(name)
+            .map(|slot| (slot, &self.ctx.value_data(slot).kind)))
     }
 
     /// Bind a global whose caller refused duplicate names before allocation.
@@ -6432,11 +6496,13 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     ///
     /// The id borrows nothing, so this takes `&self` rather than `&'ctx self` —
     /// a lookup can be interleaved with other borrows of the module.
+    /// An interrupted symbol table yields [`None`].
     pub fn function_dyn(&self, name: &str) -> Option<FunctionId<Dyn, B>> {
-        let slot = self
-            .core()
-            .named_value_of_kind(name, |kind| matches!(kind, ValueKindData::Function(_)))?;
-        Some(FunctionId::from_raw(self.core().id, slot))
+        let core = self.core();
+        let Some((slot, ValueKindData::Function(_))) = core.named_value_data(name).ok()? else {
+            return None;
+        };
+        Some(FunctionId::from_raw(core.id, slot))
     }
 
     /// Look up a function by name and narrow to a specific return marker,
@@ -6444,19 +6510,19 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     ///
     /// Symmetric with the `add_*` family. The marker check is unchanged: a
     /// signature that does not match `R` is
-    /// [`IrError::ReturnTypeMismatch`], not a silently-widened id.
+    /// [`IrError::ReturnTypeMismatch`]. An interrupted symbol table returns
+    /// [`IrError::MutationInterrupted`], including when the name is absent.
     pub fn function<R>(&self, name: &str) -> IrResult<Option<FunctionId<R, B>>>
     where
         R: ReturnMarker,
     {
-        self.function_dyn(name)
-            .map(|id| {
-                self.as_view()
-                    .resolve(id)?
-                    .with_return_marker::<R>()
-                    .map(|function| function.id())
-            })
-            .transpose()
+        let core = self.core();
+        let Some((slot, ValueKindData::Function(f))) = core.named_value_data(name)? else {
+            return Ok(None);
+        };
+        let signature = FunctionType::new(f.signature, ModuleRef::<B, ReadOnly>::new(core));
+        super::function::require_return_marker::<R, _>(signature.return_type())?;
+        Ok(Some(FunctionId::from_raw(core.id, slot)))
     }
 
     /// Verify the module's structural invariants without consuming it.
@@ -6526,27 +6592,32 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// [`resolve`](Self::resolve).
     ///
     /// The id borrows nothing, so this takes `&self`.
+    /// An interrupted symbol table yields [`None`].
     pub fn global(&self, name: &str) -> Option<GlobalId<B>> {
-        self.core().named_global(name)
+        self.core().named_global(name).ok().flatten()
     }
 
     /// Look up a global alias by name, returning its storable
     /// [`GlobalAliasId`]. Symmetric with
     /// [`Globals::alias_builder`]'s `build()`.
+    /// An interrupted symbol table yields [`None`].
     pub fn alias(&self, name: &str) -> Option<GlobalAliasId<B>> {
-        let slot = self
-            .core()
-            .named_value_of_kind(name, |kind| matches!(kind, ValueKindData::GlobalAlias(_)))?;
-        Some(GlobalAliasId::from_raw(self.core().id, slot))
+        let core = self.core();
+        let Some((slot, ValueKindData::GlobalAlias(_))) = core.named_value_data(name).ok()? else {
+            return None;
+        };
+        Some(GlobalAliasId::from_raw(core.id, slot))
     }
 
     /// Look up an ifunc by name, returning its storable [`GlobalIfuncId`].
     /// Symmetric with [`Globals::ifunc_builder`]'s `build()`.
+    /// An interrupted symbol table yields [`None`].
     pub fn ifunc(&self, name: &str) -> Option<GlobalIfuncId<B>> {
-        let slot = self
-            .core()
-            .named_value_of_kind(name, |kind| matches!(kind, ValueKindData::GlobalIfunc(_)))?;
-        Some(GlobalIfuncId::from_raw(self.core().id, slot))
+        let core = self.core();
+        let Some((slot, ValueKindData::GlobalIfunc(_))) = core.named_value_data(name).ok()? else {
+            return None;
+        };
+        Some(GlobalIfuncId::from_raw(core.id, slot))
     }
 
     /// Look up a comdat by name.

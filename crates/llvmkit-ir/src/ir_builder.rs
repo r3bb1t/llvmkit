@@ -1886,6 +1886,24 @@ where
         self.mutable_ref().mint_layout::<T::Layout>()
     }
 
+    /// Alloca and load always insert. Check their name and the separate
+    /// instruction revision before registering or holding a schema. GEP
+    /// may fold without claiming either resource.
+    fn memory_instruction_type<T: IrField>(&self, name: &str) -> IrResult<Type<'ctx, B>> {
+        self.mutable_ref()
+            .mint_layout_after::<T::Layout>(|registrations| {
+                if !name.is_empty()
+                    && let Some(parent) = self.positioned_block().parent_id()
+                {
+                    let function =
+                        FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
+                    function.data().symbol_table.prepare_local_name(name)?;
+                }
+                self.module
+                    .check_signature_capacity(registrations, SignatureTarget::PublishValue)
+            })
+    }
+
     /// Schema `Sch`'s struct type, minted in this builder's module.
     #[inline]
     fn schema_struct_type<Sch>(&self) -> IrResult<StructType<'ctx, StructBodyDyn, B>>
@@ -5956,7 +5974,8 @@ where
         T: IrField,
         Name: AsRef<str>,
     {
-        let ty = self.schema_ir_type::<T>()?;
+        let name = name.as_ref();
+        let ty = self.memory_instruction_type::<T>(name)?;
         let ptr = self.resolve(self.alloca(ty, name)?)?;
         Ok(ptr.with_pointee::<T>())
     }
@@ -6193,7 +6212,8 @@ where
     {
         // Lifted first: a refused pointer mints no part of `T`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let ty = self.schema_ir_type::<T>()?;
+        let name = name.as_ref();
+        let ty = self.memory_instruction_type::<T>(name)?;
         let raw = self.resolve(self.load(ty, ptr, name)?)?;
         // A load's result has the type it loads: the layout's.
         Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
@@ -6216,7 +6236,8 @@ where
     {
         // Lifted first: a refused pointer mints no part of `T`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let ty = self.schema_ir_type::<T>()?;
+        let name = name.as_ref();
+        let ty = self.memory_instruction_type::<T>(name)?;
         let raw = self.resolve(self.load_with_align(ty, ptr, align, name)?)?;
         // A load's result has the type it loads: the layout's.
         Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
@@ -12584,7 +12605,7 @@ where
         if let Err(error) = &self.ptr {
             return Err(error.clone());
         }
-        let ty = parent.schema_ir_type::<T>()?;
+        let ty = parent.memory_instruction_type::<T>(name)?;
         let payload = self.payload(ty.slot_trusting_same_module())?;
         let inst = parent.load_inner(payload, name)?;
         // A load's result has the type it loads: the layout's.

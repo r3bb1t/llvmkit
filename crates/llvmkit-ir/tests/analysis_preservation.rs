@@ -31,7 +31,7 @@ impl<B: ModuleBrand> FunctionPass<B> for SplitEntryPass {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()
@@ -148,7 +148,7 @@ fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
         |_: ModuleView<'_, DynBrand>| Some(()),
         |editor: &mut ModuleEditor<'_, DynBrand>, ()| {
             let mut cursor = editor.patch_functions();
-            let patch = cursor.step().expect("definition");
+            let mut patch = cursor.step().expect("definition");
             let dead = patch.body_instructions().next().expect("unused add");
             patch.erase(&dead)?;
             saved.set(Some(patch.done()));
@@ -236,7 +236,7 @@ fn split_block_rewrites_successor_phi_incoming() -> Result<(), IrError> {
             'ctx: 'm,
             Self: 'ctx,
         {
-            let reshape = cx.mutate();
+            let mut reshape = cx.mutate();
             let entry = reshape
                 .function()
                 .entry_block()
@@ -296,7 +296,7 @@ fn split_block_refuses_an_instruction_of_another_block_without_mutating() -> Res
             'ctx: 'm,
             Self: 'ctx,
         {
-            let reshape = cx.mutate();
+            let mut reshape = cx.mutate();
             let mut blocks = reshape.function().basic_blocks();
             let entry = blocks.next().expect("entry was appended first");
             let next = blocks.next().expect("next was appended second");
@@ -712,7 +712,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectSwitchCase<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()
@@ -959,7 +959,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectCondBrThen<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()
@@ -991,7 +991,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectBr<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()
@@ -1021,7 +1021,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveCondBrElse {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()
@@ -1049,7 +1049,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveCondBrThen {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()

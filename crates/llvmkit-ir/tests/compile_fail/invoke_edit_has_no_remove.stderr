@@ -8,7 +8,7 @@ help: there is a method `redirect_normal` with a similar name, but with differen
   --> src/pass_context.rs
    |
    | /     pub fn redirect_normal(
-   | |         &self,
+   | |         &mut self,
    | |         new_to: BlockId<Dyn, B>,
    | |         phi_values: &[ValueId<B>],
    | |     ) -> IrResult<()> {

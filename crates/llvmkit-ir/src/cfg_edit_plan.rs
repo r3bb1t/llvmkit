@@ -1046,8 +1046,8 @@ pub(super) fn apply<B: ModuleBrand>(
                 .erase_from_parent_in(&edit);
         }
         let id = |slot| BlockId::from_raw(module.id(), slot);
-        let mut unmatched = new_successors;
-        for target in old_successors {
+        let mut unmatched = crate::cfg::distinct_successors(new_successors);
+        for target in crate::cfg::distinct_successors(old_successors) {
             if let Some(index) = unmatched.iter().position(|&candidate| candidate == target) {
                 unmatched.remove(index);
             } else {
@@ -1093,7 +1093,7 @@ pub(super) fn apply<B: ModuleBrand>(
     }
     for slot in plan.removals {
         let block = BasicBlock::<Dyn, crate::Unterminated, B>::from_parts(slot, module_ref, label);
-        for successor in crate::cfg::successor_ids(&block) {
+        for successor in crate::cfg::distinct_successors(crate::cfg::successor_ids(&block)) {
             let id = |slot| BlockId::from_raw(module.id(), slot);
             updates.push(CfgUpdate::delete(id(slot), id(successor)));
         }

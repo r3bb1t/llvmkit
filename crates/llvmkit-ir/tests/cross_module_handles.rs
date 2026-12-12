@@ -3592,7 +3592,7 @@ impl<'s> FunctionPass<DynBrand> for ReplaceUsesOfForeignView<'s> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
         patch.replace_all_uses(&self.view, self.replacement)?;
         Ok(patch.done())
     }

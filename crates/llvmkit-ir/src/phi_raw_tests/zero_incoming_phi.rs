@@ -48,7 +48,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveEdge {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()
@@ -78,7 +78,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectEmptyEdge<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()

@@ -1655,19 +1655,23 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C2: Capability,
     {
         key.admit(self.module.id())?;
-        self.split_at_in(key.module(), before, name.into(), None)
+        let (block, edit) = self.split_at_in(key.module(), before, name.into(), None)?;
+        edit.complete();
+        Ok(block)
     }
 
-    /// Crate-internal body of [`split_at`](Self::split_at), for a caller that
-    /// already holds the module's layout permission further up (a pass
-    /// context, which a pass reaches only through `&mut` borrows of it).
-    pub(crate) fn split_at_in<C2>(
+    /// Leave publication open until the caller has recorded the split in
+    /// its CFG update log. Both callers hold this owner's layout authority.
+    pub(super) fn split_at_in<C2>(
         self,
         module_token: &'ctx Module<B, Unverified>,
         before: &InstructionView<'ctx, B, C2>,
         name: String,
         writer_revision: Option<&Cell<u64>>,
-    ) -> IrResult<BasicBlock<'ctx, R, Terminated, B>>
+    ) -> IrResult<(
+        BasicBlock<'ctx, R, Terminated, B>,
+        PendingSemanticEdit<'ctx>,
+    )>
     where
         C: CanMutate,
         C2: Capability,
@@ -1742,8 +1746,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
 
         // New->replaceSuccessorsPhiUsesWith(this, New);
         new_block.replace_successors_phi_uses_with(&edit, self.id, new_id);
-        edit.complete();
-        Ok(new_block.retag_termination::<Terminated>())
+        Ok((new_block.retag_termination::<Terminated>(), edit))
     }
 
     /// Split this block in two before `before` and return the new block, which

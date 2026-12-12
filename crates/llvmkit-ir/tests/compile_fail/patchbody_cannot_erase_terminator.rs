@@ -22,7 +22,7 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseTerminator {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
         let terminator = patch
             .function()
             .entry_block()

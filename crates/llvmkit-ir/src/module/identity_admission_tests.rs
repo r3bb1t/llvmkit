@@ -1,0 +1,237 @@
+//! Admission for typed identities recovered from retained views and names.
+
+use super::*;
+
+/// llvmkit-specific. LLVM Function::getReturnType and Function::isVarArg
+/// inspect an immutable signature. Recovery of a new typed view also needs
+/// a coherent owner, even for an empty parameter list.
+#[test]
+fn interrupted_owner_refuses_fresh_signature_evidence() -> IrResult<()> {
+    let mut module = Module::dynamic("signature");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let fixed = key
+        .globals()
+        .add_typed_function::<i32, (), _>("fixed", Linkage::External)?;
+    let variadic = key
+        .globals()
+        .add_typed_varargs_function::<i32, (), _>("variadic", Linkage::External)?;
+    let dynamic = ir.resolve(ir.function_dyn("fixed").expect("declared"))?;
+    let f = ir.resolve(fixed.as_function())?;
+    let v = ir.resolve(variadic.as_function())?;
+    assert_eq!(dynamic.with_return_marker::<i32>()?.id(), f.id());
+    assert_eq!(f.with_typed_params::<()>()?, fixed);
+    assert_eq!(f.with_typed_signature::<fn() -> i32>()?, fixed);
+    assert_eq!(
+        TypedVarArgsFunctionValue::<i32, (), _>::try_from_function(v)?.id(),
+        variadic
+    );
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert!(matches!(
+        dynamic.with_return_marker::<i32>(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        f.with_typed_params::<()>(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        f.with_typed_signature::<fn() -> i32>(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        TypedVarArgsFunctionValue::<i32, (), _>::try_from_function(v),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.resolve(fixed),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.resolve(variadic),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
+/// llvmkit-specific. Module::getNamedValue in llvm/lib/IR/Module.cpp reads
+/// the shared symbol table. An interrupted table cannot issue fresh IDs
+/// or distinguish a missing function from a failed lookup.
+#[test]
+fn interrupted_symbol_table_cannot_issue_named_ids() -> IrResult<()> {
+    let mut module = Module::dynamic("names");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let ty = ir.i32_type();
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    let g = key.globals().add_global_uninitialized("g", ty)?;
+    let alias = key
+        .globals()
+        .alias_builder("a", ty.as_type(), ir.resolve(g)?)
+        .build()?;
+    let ifunc = key
+        .globals()
+        .ifunc_builder("i", ty.as_type(), ir.resolve(g)?)
+        .build()?;
+    assert_eq!(ir.function::<i32>("f")?, Some(f.as_function()));
+    assert!(matches!(
+        ir.function::<i64>("f"),
+        Err(IrError::ReturnTypeMismatch { .. })
+    ));
+    assert!(ir.function::<i32>("g")?.is_none());
+    assert!(ir.function::<i32>("missing")?.is_none());
+    assert_eq!(ir.global("g"), Some(g));
+    assert_eq!(ir.alias("a"), Some(alias));
+    assert_eq!(ir.ifunc("i"), Some(ifunc));
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert!(ir.function_dyn("f").is_none());
+    assert!(matches!(
+        ir.function::<i32>("f"),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.function::<i32>("missing"),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(ir.global("g").is_none());
+    assert!(ir.alias("a").is_none());
+    assert!(ir.ifunc("i").is_none());
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM Instruction::removeFromParent keeps the instruction
+/// alive. Once destroyed, its historical opcode cannot authorize a fresh
+/// erasure or cloning handle.
+#[test]
+fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
+    let mut module = Module::dynamic("instruction");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = ir.resolve(f)?;
+    let (arg,) = function.params();
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut key, entry)?;
+    let _ = builder.int_add(arg, 1i32, "dead")?;
+    let _ = builder.int_add(arg, 2i32, "live")?;
+    let (dead, cursor) = crate::iter::BlockCursor::at_start(builder.into_insert_block())
+        .step()
+        .expect("first add");
+    let (live, _) = cursor.step().expect("second add");
+    let view = dead.as_view();
+    let opcode = view.opcode();
+    let detached = dead.detach_from_parent(&mut key)?;
+    assert!(view.placed().is_none());
+    assert!(view.as_non_terminator().is_some());
+    assert!(view.as_computation().is_some());
+    let mut list = crate::Worklist::new();
+    list.push(view.to_erased().id());
+    detached.drop_detached(&mut key)?;
+    assert!(list.pop(ir.capability_ref()).is_none());
+    assert_eq!(view.opcode(), opcode);
+    assert!(view.as_non_terminator().is_none());
+    assert!(view.as_computation().is_none());
+    let live = live.as_view();
+    assert!(live.placed().is_some());
+    list.push(live.to_erased().id());
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert!(list.pop(ir.capability_ref()).is_none());
+    assert!(live.placed().is_none());
+    assert!(live.as_non_terminator().is_none());
+    assert!(live.as_computation().is_none());
+    Ok(())
+}
+
+/// llvmkit-specific. Function::getFunctionType has no schema callbacks.
+/// A custom validator can run user code before a typed ID is returned.
+#[test]
+fn interrupted_signature_callback_cannot_finish_narrowing() -> IrResult<()> {
+    use crate::function_signature::{SignatureTypes, token::ValidatedFunctionParams};
+
+    struct Interrupt;
+    impl FunctionParamList for Interrupt {
+        const ARITY: u32 = 0;
+        type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
+
+        fn ir_types<'ctx, B: ModuleBrand + 'ctx>(
+            _module: &mut SignatureTypes<'ctx, B>,
+        ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>> {
+            Ok(Vec::new())
+        }
+
+        fn validate<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx>(
+            function: FunctionValue<'ctx, R, B, ReadOnly>,
+        ) -> IrResult<()> {
+            let _unfinished = function.module.module().begin_semantic_edit()?;
+            Ok(())
+        }
+
+        fn values<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability>(
+            _validated: &ValidatedFunctionParams<Self, FunctionValue<'ctx, R, B, C>>,
+        ) -> Self::Values<'ctx, B, C> {
+        }
+
+        fn values_from_phi_values<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+            _validated: &ValidatedFunctionParams<Self, &[Value<'ctx, B, C>]>,
+        ) -> Self::Values<'ctx, B, C> {
+        }
+    }
+
+    let mut module = Module::dynamic("callback");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let id = key
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    let f = ir.resolve(id.as_function())?;
+    assert!(matches!(
+        f.with_typed_params::<Interrupt>(),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM InstructionWorklist::removeOne takes pointers.
+/// A tagged work item for another module cannot select the local slot.
+#[test]
+fn worklist_skips_a_foreign_instruction_at_the_same_slot() -> IrResult<()> {
+    fn seed(module: &mut Module<DynBrand, Unverified>) -> IrResult<ValueId<DynBrand>> {
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+        let function = ir.resolve(f)?;
+        let (arg,) = function.params();
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let builder = crate::IrBuilder::at_end(&mut key, entry)?;
+        let sum = builder.int_add(arg, 1i32, "sum")?;
+        Ok(ir.resolve(sum)?.as_erased().id())
+    }
+
+    let mut local = Module::dynamic("local");
+    let mut foreign = Module::dynamic("foreign");
+    let wanted = seed(&mut local)?;
+    let other = seed(&mut foreign)?;
+    assert_eq!(
+        wanted.slot_in(local.capability_ref())?,
+        other.slot_in(foreign.capability_ref())?,
+    );
+    let mut list = crate::Worklist::new();
+    list.push(wanted);
+    list.push(other);
+    let popped = list.pop(local.capability_ref()).expect("local add");
+    assert_eq!(popped.to_erased().id(), wanted);
+    assert!(list.is_empty());
+    Ok(())
+}

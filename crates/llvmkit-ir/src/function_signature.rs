@@ -44,8 +44,9 @@ pub(crate) enum SignatureTarget {
 /// plan over the return and every parameter, in the order
 /// [`FunctionReturn::ir_type`] and [`FunctionParamList::ir_types`] mint them, so
 /// a later planned refusal leaves no earlier struct behind. Return whether
-/// this signature would register any named types. A custom schema can also
-/// explicitly request a separate registration during its callback.
+/// this signature would register a named type or first hold an existing
+/// name. A custom schema can also request a separate registration during
+/// its callback.
 pub(crate) fn plan_signature_mint<'ctx, Ret, Params, B>(
     module: ModuleRef<'ctx, B>,
     target: SignatureTarget,
@@ -58,7 +59,7 @@ where
     let mut plan = MintPlan::new();
     Ret::plan_mint(module.read_only(), &mut plan, CrateOnly(()))?;
     Params::plan_mints(module.read_only(), &mut plan, CrateOnly(()))?;
-    if plan.registrations() == 0 {
+    if !plan.changes_schema() {
         return Ok(false);
     }
     module
@@ -471,7 +472,16 @@ where
 {
     /// Wrap an existing raw function after validating the complete schema.
     /// The facade keeps the function's capability.
+    /// Re-admit a retained handle before invoking any schema callbacks.
     pub fn try_from_function(function: FunctionValue<'ctx, Ret::Marker, B, C>) -> IrResult<Self> {
+        function.as_erased().live_data()?;
+        Self::try_from_live_function(function)
+    }
+
+    /// The caller just admitted the function or resolved its ID.
+    pub(super) fn try_from_live_function(
+        function: FunctionValue<'ctx, Ret::Marker, B, C>,
+    ) -> IrResult<Self> {
         if function.signature().is_var_arg() {
             return Err(IrError::UnexpectedVarArgsSignature);
         }
@@ -486,6 +496,9 @@ where
     ) -> IrResult<Self> {
         let return_type = function.return_type();
         Params::validate(function.read_only())?;
+        // A downstream schema callback can interrupt this owner. Check
+        // again before retaining types and issuing new evidence.
+        function.module.module().require_coherent()?;
         // The whole signature has passed, and the id this answers with carries
         // no capability, so a read-only check reaches a mutable view
         // (`docs/divergences.md` D23).
@@ -673,7 +686,16 @@ where
     /// Wrap an existing raw function after validating the fixed-prefix
     /// schema and the variadic marker. The facade keeps the function's
     /// capability.
+    /// Re-admit a retained handle before invoking any schema callbacks.
     pub fn try_from_function(function: FunctionValue<'ctx, Ret::Marker, B, C>) -> IrResult<Self> {
+        function.as_erased().live_data()?;
+        Self::try_from_live_function(function)
+    }
+
+    /// The caller just admitted the function or resolved its ID.
+    pub(super) fn try_from_live_function(
+        function: FunctionValue<'ctx, Ret::Marker, B, C>,
+    ) -> IrResult<Self> {
         if !function.signature().is_var_arg() {
             return Err(IrError::MissingVarArgsSignature);
         }
@@ -688,6 +710,9 @@ where
     ) -> IrResult<Self> {
         let return_type = function.return_type();
         Params::validate(function.read_only())?;
+        // A downstream schema callback can interrupt this owner. Check
+        // again before retaining types and issuing new evidence.
+        function.module.module().require_coherent()?;
         // As in `TypedFunctionValue::try_from_function`.
         Ret::hold_ir_type(return_type, CrateOnly(()));
         Params::hold(function.read_only(), CrateOnly(()))?;

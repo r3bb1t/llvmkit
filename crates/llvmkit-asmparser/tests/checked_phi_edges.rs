@@ -84,12 +84,14 @@ join:
         phases.edit(|editor| {
             let function = editor.function();
             let assembly = function.basic_blocks().nth(1).unwrap();
-            let call = editor.edit_callbr(assembly.id())?;
             assert!(matches!(
-                call.split_indirect(1, "absent"),
+                editor
+                    .edit_callbr(assembly.id())?
+                    .split_indirect(1, "absent"),
                 Err(IrError::CfgEdit(CfgEditError::MissingSuccessorOccurrence))
             ));
             assert!(!editor.is_dirty());
+            let mut call = editor.edit_callbr(assembly.id())?;
             call.split_default("forward.fallthrough")?;
             call.split_indirect(0, "forward.indirect")?;
             assert_eq!(editor.pending_cfg_updates().len(), 6);
@@ -162,7 +164,7 @@ indirect:
         let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let call = editor.edit_callbr(entry.id())?;
+                let mut call = editor.edit_callbr(entry.id())?;
                 let result = match edge {
                     Edge::Fallthrough => call.split_default("rejected"),
                     Edge::Indirect => call.split_indirect(0, "rejected"),
@@ -338,13 +340,16 @@ shared:
             };
             let first = block("first");
             let value = first.instructions().last().unwrap().to_erased();
-            let edit = editor.edit_invoke(first.id())?;
             assert!(matches!(
-                edit.redirect_unwind(block("shared").id(), &[value.id()]),
+                editor
+                    .edit_invoke(first.id())?
+                    .redirect_unwind(block("shared").id(), &[value.id()]),
                 Err(IrError::PhiIncomingNotDominating { .. })
             ));
             assert!(!editor.is_dirty());
-            edit.redirect_normal(block("join").id(), &[value.id()])
+            editor
+                .edit_invoke(first.id())?
+                .redirect_normal(block("join").id(), &[value.id()])
         })
     });
     let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
@@ -448,14 +453,17 @@ exit:
                 Err(IrError::CfgEdit(CfgEditError::ReplacementChangesSuccessors))
             ));
             assert!(!editor.is_dirty());
-            let switch_editor = editor.edit_switch(header.id())?;
             let absent_case = editor.module().i32_type().const_zero();
             assert!(matches!(
-                switch_editor.split_case(absent_case, "absent"),
+                editor
+                    .edit_switch(header.id())?
+                    .split_case(absent_case, "absent"),
                 Err(IrError::CfgEdit(CfgEditError::MissingSuccessorOccurrence))
             ));
             assert!(!editor.is_dirty());
-            let forward = switch_editor.split_case(case_constant, "forward")?;
+            let forward = editor
+                .edit_switch(header.id())?
+                .split_case(case_constant, "forward")?;
             let builder = editor.builder_before(terminator.placed().unwrap())?;
             let matches_case =
                 builder.int_cmp(IntPredicate::Eq, condition, case, "matches.case")?;
@@ -608,5 +616,92 @@ exit:
             Some(Opcode::Ret),
         ]
     );
+    Ok(())
+}
+
+/// BreakCriticalEdges.cpp::SplitKnownCriticalEdge records the deletion
+/// only when the old destination no longer occurs among the successors.
+/// The PHI and use list still count each branch arm separately.
+#[test]
+fn parallel_edits_log_only_changes_in_block_adjacency() -> IrResult<()> {
+    #[derive(Clone, Copy)]
+    enum Edit {
+        SplitEdge,
+        SplitBlock,
+        Remove,
+        Redirect,
+    }
+    let source = r"
+define i32 @f(i1 %condition, i32 %value) {
+entry:
+  br i1 %condition, label %join, label %join
+join:
+  %result = phi i32 [ %value, %entry ], [ %value, %entry ]
+  ret i32 %result
+other:
+  ret i32 0
+}
+";
+    for operation in [
+        Edit::SplitEdge,
+        Edit::SplitBlock,
+        Edit::Remove,
+        Edit::Redirect,
+    ] {
+        let module = parse_dynamic(source).unwrap().verify()?;
+        let function = module.function_dyn("f").unwrap();
+        let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+            phases.edit(|editor| {
+                let function = editor.function();
+                let mut blocks = function.basic_blocks();
+                let entry = blocks.next().unwrap();
+                let start = entry.id();
+                let join = blocks.next().unwrap().id();
+                let other = blocks.next().unwrap().id();
+                let observed = editor.pending_cfg_updates();
+                match operation {
+                    Edit::SplitEdge => {
+                        let forward = editor.edit_cond_br(start)?.split_then("edge")?;
+                        let mut changes = editor.pending_cfg_updates();
+                        assert_eq!(changes.len(), 2);
+                        assert!(changes.all(|update| update.is_insert()));
+                        assert!(function.basic_blocks().any(|block| block.id() == forward));
+                    }
+                    Edit::SplitBlock => {
+                        let term = entry.instructions().next().unwrap();
+                        let forward = editor.split_block(start, &term, "body")?;
+                        let changes: Vec<_> = editor
+                            .pending_cfg_updates()
+                            .map(|u| (u.is_insert(), u.edge().from(), u.edge().to()))
+                            .collect();
+                        assert_eq!(
+                            changes,
+                            [
+                                (false, start, join),
+                                (true, forward, join),
+                                (true, start, forward)
+                            ]
+                        );
+                    }
+                    Edit::Remove => {
+                        editor.edit_cond_br(start)?.remove_then()?;
+                        assert_eq!(editor.pending_cfg_updates().len(), 0);
+                    }
+                    Edit::Redirect => {
+                        editor.edit_cond_br(start)?.redirect_then(other, &[])?;
+                        let mut changes = editor.pending_cfg_updates();
+                        assert_eq!(changes.len(), 1);
+                        let update = changes.next().unwrap();
+                        assert!(update.is_insert());
+                        assert_eq!(update.edge().to(), other);
+                    }
+                }
+                assert!(editor.is_dirty());
+                assert_eq!(observed.len(), 0);
+                Ok(())
+            })
+        });
+        run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    }
     Ok(())
 }

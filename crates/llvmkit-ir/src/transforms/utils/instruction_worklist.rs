@@ -13,24 +13,19 @@
 //! The stored currency is the *tagged* [`ValueId<B>`], not the untagged
 //! internal `ValueSlot`: the worklist is a public
 //! type a pass author can hold, so a slot from a foreign module must not be
-//! able to enter it unnoticed. [`Worklist::pop`] resolves each id through
-//! [`ViewIn`], whose tag check is the same choke point
-//! [`Module::resolve`](crate::Module::resolve) uses — a foreign id simply never
-//! resolves and is skipped.
-//!
-//! Correctness against erased ids is by *remove-on-erase*, not a liveness scan:
-//! [`Worklist::pop`] does only a cheap O(1) kind-check (skipping terminators),
-//! never an O(block) "is it still in its block" walk that would reintroduce the
-//! O(n²) this type exists to remove.
+//! able to enter it unnoticed. [`Worklist::pop`] applies the same module
+//! and liveness checks as [`Module::resolve`](crate::Module::resolve) and
+//! tests the opcode with the same arena access. A foreign or retired
+//! instruction is skipped without walking its former block.
 
 #![deny(missing_docs)]
 
 use std::collections::HashSet;
 
 use crate::capability::Capability;
-use crate::instruction::{InstructionView, NonTerminator};
+use crate::instruction::NonTerminator;
 use crate::module::{ModuleBrand, ModuleRef};
-use crate::value_id::{ValueId, ViewIn};
+use crate::value_id::ValueId;
 
 /// A dedup LIFO worklist of instruction ids for fixpoint transforms.
 ///
@@ -82,9 +77,8 @@ impl<B: ModuleBrand> Worklist<B> {
         self.queued.contains(&id)
     }
 
-    /// Push `id` unless it is already queued (dedup). Callers push only
-    /// instruction ids (users are instructions; operand pushes are filtered),
-    /// so [`Self::pop`]'s reconstruction is sound.
+    /// Push `id` unless it is already queued. [`Self::pop`] checks its
+    /// owner, liveness and category when resolving it.
     #[inline]
     pub fn push(&mut self, id: ValueId<B>) {
         if self.queued.insert(id) {
@@ -106,13 +100,9 @@ impl<B: ModuleBrand> Worklist<B> {
     /// id that no longer resolves to a non-terminator instruction — a
     /// terminator pushed as a user, a non-instruction operand (a constant or
     /// parameter pushed by the erase cascade), a foreign-module id, or a
-    /// defensively-stale slot. The id is resolved through [`ViewIn`] (tag check
-    /// included) and then narrowed by [`InstructionView`]'s non-panicking
-    /// `TryFrom`, so a non-instruction id is *skipped*, never fed to the
-    /// `unreachable!` kind check on the instruction payload. Releases the popped
-    /// id from the dedup set so a later [`Self::push`] can re-queue it —
-    /// required for the cascade. `None` when drained. The instruction comes
-    /// back at `module`'s capability.
+    /// stale slot. Releases each popped id from the dedup set so a later
+    /// [`Self::push`] can re-queue it. Returns [`None`] when drained.
+    /// The instruction keeps `module`'s capability.
     #[inline]
     pub fn pop<'ctx, C: Capability>(
         &mut self,
@@ -123,18 +113,7 @@ impl<B: ModuleBrand> Worklist<B> {
     {
         while let Some(id) = self.stack.pop() {
             self.queued.remove(&id);
-            // `resolve_in` tag-checks and reads only the value's `ty`, sound for
-            // any value id; the `TryFrom` then confirms it is really an
-            // instruction before we touch the instruction payload, so a
-            // constant/parameter id is skipped rather than hitting the
-            // `unreachable!` kind check.
-            let Some(value) = id.resolve_in(module) else {
-                continue;
-            };
-            if let Some(nt) = InstructionView::try_from(value)
-                .ok()
-                .and_then(InstructionView::as_non_terminator)
-            {
+            if let Some(nt) = id.resolve_non_terminator(module) {
                 return Some(nt);
             }
         }
@@ -271,8 +250,8 @@ mod tests {
         Ok(())
     }
 
-    // A terminator *is* an instruction, so it passes the `TryFrom<Value>` check
-    // and reaches the distinct `as_non_terminator() -> None` branch. It must
+    // A terminator passes the instruction check but fails the distinct
+    // opcode check in the shared non-terminator constructor. It must
     // never surface from `pop` as a `NonTerminator` (mutators erase only
     // non-terminators) and must not panic. This is a different skip path from
     // the non-instruction case above.

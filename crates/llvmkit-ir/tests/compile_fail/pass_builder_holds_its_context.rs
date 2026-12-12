@@ -4,10 +4,10 @@
 //! `FnPatch::builder_before` takes `&mut self` and its builder carries that
 //! borrow. Erasing the builder's anchor through `patch.erase` while the
 //! builder is alive would leave it inserting before an instruction no longer
-//! in its block; here it is `E0502` (`erase` borrows the context shared). The builds of a positioned builder are
-//! infallible because of this borrow (`append_instruction` refuses nothing),
-//! so this fixture is what fails if a context's builder entry ever stops
-//! borrowing it. The top-level twin is `erase_anchor_while_builder_lives.rs`.
+//! in its block. Here both methods require exclusive access (E0499).
+//! The loan keeps the anchor in place independently of other publication
+//! errors. This fixture catches a builder that stops borrowing its context.
+//! The top-level twin is `erase_anchor_while_builder_lives.rs`.
 //! No upstream counterpart: upstream's `IRBuilder` keeps a raw iterator, and
 //! erasing its instruction leaves it dangling.
 

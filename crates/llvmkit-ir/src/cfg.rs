@@ -332,6 +332,19 @@ where
         .collect()
 }
 
+/// CFG repair records a pair of blocks once even when several successor
+/// slots name the same destination. Preserve first occurrence order and
+/// avoid a hash table for ordinary branches.
+pub(super) fn distinct_successors<T: Copy + Eq + core::hash::Hash>(mut targets: Vec<T>) -> Vec<T> {
+    if targets.len() <= 2 {
+        targets.dedup();
+    } else {
+        let mut seen = std::collections::HashSet::with_capacity(targets.len());
+        targets.retain(|slot| seen.insert(*slot));
+    }
+    targets
+}
+
 pub(super) fn successor_ids<'ctx, R, S, B, Params, C>(
     block: &BasicBlock<'ctx, R, S, B, Params, C>,
 ) -> Vec<ValueSlot>
@@ -578,11 +591,13 @@ pub(super) fn replace_successor_with(
 /// X, X` registers two entries on `X` of which collapsing one arm must
 /// leave one. New entries go to the **head**, as `Use::set` does; which of
 /// several identical entries is dropped is unobservable.
+///
+/// Return the post-edit multiplicity for the PHIs and the CFG update log.
 pub(super) fn sync_block_uses(
     edit: &crate::module::PendingSemanticEdit<'_>,
     terminator: ValueSlot,
     block: ValueSlot,
-) {
+) -> usize {
     let module = edit.core().context();
     let wanted = match &module.value_data(terminator).kind {
         ValueKindData::Instruction(data) => kind_successor_ids(&data.kind)
@@ -609,4 +624,5 @@ pub(super) fn sync_block_uses(
             edit.add_use(block, edge);
         }
     }
+    wanted
 }

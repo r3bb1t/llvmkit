@@ -815,9 +815,8 @@ where
 /// Instruction-level mutator for the [`PatchBody`] rung — the workhorse. Edits
 /// instructions within existing blocks; it has **no** terminator or CFG method,
 /// which is exactly what makes its `done()` floor ("CFG analyses preserved")
-/// sound by construction. Mutation flows through the shared
-/// `&Module<Unverified>` token via interior mutability (never `&mut Module`),
-/// the same discipline the DCE pass uses.
+/// sound by construction. Editing requires a mutable borrow of this patch.
+/// Read handles identify the values involved in an edit.
 ///
 /// Analysis results are available in the read phase before this editor opens.
 /// CFG editors use the prefetched tree internally when preparing repairs.
@@ -839,17 +838,13 @@ where
     /// [`Self::replace_all_uses`] maintain it (push cascade + self-remove), so a
     /// worklist pass reaches a fixpoint without a restart-scan. `None` (the
     /// default) is exactly today's behavior — no overhead, no behavior change.
-    worklist: core::cell::RefCell<Option<Worklist<B>>>,
+    worklist: Option<Worklist<B>>,
 }
 
 /// Prints the mutator's *state*, not its contents: which function it is
 /// patching, whether it has witnessed a mutation, and whether the optional
 /// worklist is disabled, drained, or still pending. The prefetched analysis
-/// results
-/// (`R::ResultRefs`) are an associated type with no `Debug` bound, and the
-/// worklist is behind a `RefCell` a mutating method may be holding open —
-/// hence `try_borrow`, so `Debug` degrades to a marker rather than panicking
-/// mid-debug-session.
+/// results (`R::ResultRefs`) are an associated type with no `Debug` bound.
 impl<'m, 'r, 'ctx, B, R> core::fmt::Debug for FnPatch<'m, 'r, 'ctx, B, R>
 where
     B: ModuleBrand + 'ctx,
@@ -861,23 +856,18 @@ where
         f.debug_struct("FnPatch")
             .field("function", &self.function.name())
             .field("dirty", &self.is_dirty())
-            .field("worklist", &worklist_summary(&self.worklist))
+            .field("worklist", &worklist_summary(self.worklist.as_ref()))
             .finish()
     }
 }
 
 /// The optional worklist's state for [`FnPatch`]'s `Debug`, without printing
 /// the ids themselves (a fixpoint pass's worklist is arbitrarily long).
-fn worklist_summary<B: ModuleBrand>(
-    cell: &core::cell::RefCell<Option<Worklist<B>>>,
-) -> WorklistSummary {
-    match cell.try_borrow() {
-        Ok(slot) => match slot.as_ref() {
-            None => WorklistSummary::Disabled,
-            Some(list) if list.is_empty() => WorklistSummary::Drained,
-            Some(_) => WorklistSummary::Pending,
-        },
-        Err(_) => WorklistSummary::Borrowed,
+fn worklist_summary<B: ModuleBrand>(worklist: Option<&Worklist<B>>) -> WorklistSummary {
+    match worklist {
+        None => WorklistSummary::Disabled,
+        Some(list) if list.is_empty() => WorklistSummary::Drained,
+        Some(_) => WorklistSummary::Pending,
     }
 }
 
@@ -885,7 +875,6 @@ enum WorklistSummary {
     Disabled,
     Drained,
     Pending,
-    Borrowed,
 }
 
 impl core::fmt::Debug for WorklistSummary {
@@ -894,7 +883,6 @@ impl core::fmt::Debug for WorklistSummary {
             Self::Disabled => "disabled",
             Self::Drained => "drained",
             Self::Pending => "pending",
-            Self::Borrowed => "<borrowed>",
         })
     }
 }
@@ -918,7 +906,7 @@ where
             results,
             start: function.module().analysis_revision(),
             writer_revision: core::cell::Cell::new(0),
-            worklist: core::cell::RefCell::new(None),
+            worklist: None,
         }
     }
 
@@ -938,8 +926,8 @@ where
     /// dominance before inserting anything. Blocks authored with block
     /// parameters are refused to preserve their argument schema.
     pub fn insert_phi_batch_erased(
-        &self,
-        declarations: &[PhiInsertion<'m, B>],
+        &mut self,
+        declarations: &[PhiInsertion<'_, B>],
     ) -> IrResult<Vec<ValueId<B>>> {
         let values = insert_phi_batch(
             self.module_mut(),
@@ -948,7 +936,7 @@ where
             &self.writer_revision,
         )?;
         if !values.is_empty()
-            && let Some(worklist) = self.worklist.borrow_mut().as_mut()
+            && let Some(worklist) = self.worklist.as_mut()
         {
             for &value in &values {
                 worklist.push(value);
@@ -962,7 +950,7 @@ where
     /// A query before a local definition merges the values from its
     /// predecessors. Paths with no reaching definition contribute poison.
     pub fn repair_ssa_erased(
-        &self,
+        &mut self,
         position: crate::SsaPosition<B>,
         result_type: Type<'m, B, ReadOnly>,
         name: &str,
@@ -1113,7 +1101,7 @@ where
             )?
         };
         let id = ValueId::from_raw(module.id(), id);
-        if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+        if let Some(worklist) = self.worklist.as_mut() {
             worklist.push(id);
         }
         Ok(id)
@@ -1201,7 +1189,7 @@ where
         edit.remove_use(from, ValueUse::Instruction(user_slot));
         edit.add_use(to, ValueUse::Instruction(user_slot));
         edit.complete();
-        if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+        if let Some(worklist) = self.worklist.as_mut() {
             worklist.push(old.id());
             worklist.push(ValueId::from_raw(module.id(), user_slot));
         }
@@ -1284,7 +1272,7 @@ where
             edit.add_use(replacement_slot, ValueUse::Instruction(result));
         }
         edit.complete();
-        if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
+        if let Some(worklist) = self.worklist.as_mut() {
             worklist.push(expected);
             worklist.push(ValueId::from_raw(module.id(), result));
         }
@@ -1418,8 +1406,20 @@ where
     /// `target` may be of any capability — one a [`BasicBlockView`] walk hands
     /// out is [`ReadOnly`]: naming the instruction is not mutating it, and this
     /// context carries the authority to erase.
+    ///
+    /// The editor must be exclusively borrowed even for a single deletion.
+    ///
+    /// ```compile_fail,E0596
+    /// use llvmkit_ir::{BodyEditor, DynBrand, IrResult, NonTerminator, ReadOnly};
+    /// fn erase<'m>(
+    ///     editor: &BodyEditor<'m, DynBrand>,
+    ///     dead: &NonTerminator<'m, DynBrand, ReadOnly>,
+    /// ) -> IrResult<()> {
+    ///     editor.erase(dead)
+    /// }
+    /// ```
     #[inline]
-    pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
+    pub fn erase<C2: Capability>(&mut self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
         let id = self.admit_instruction(&target.as_view())?;
         if target.to_erased().has_uses() {
             return Err(IrError::InstructionStillUsed);
@@ -1435,13 +1435,13 @@ where
 
     // The caller has admitted an attached non-terminator, armed publication
     // and ruled out every remaining use, including debug records.
-    fn erase_unused_in(&self, edit: &crate::module::PendingSemanticEdit<'_>, id: ValueSlot) {
+    fn erase_unused_in(&mut self, edit: &crate::module::PendingSemanticEdit<'_>, id: ValueSlot) {
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
         // Capture operand ids before erasing (erase drops their uses). Push them
         // all unconditionally — `Worklist::pop` is panic-safe and skips any id that
         // is not an instruction (constant/param operands), so no filter is needed
         // here. Then remove `id` itself so the erased instruction never surfaces.
-        if let Some(wl) = self.worklist.borrow_mut().as_mut() {
+        if let Some(wl) = self.worklist.as_mut() {
             let tag = self.module.id();
             for op_id in inst.as_view().operand_ids() {
                 wl.push(ValueId::from_raw(tag, op_id));
@@ -1456,7 +1456,7 @@ where
     ///
     /// Returns whether the instruction was erased.
     pub fn erase_trivially_dead<C2: Capability>(
-        &self,
+        &mut self,
         target: &NonTerminator<'m, B, C2>,
     ) -> IrResult<bool> {
         let id = self.admit_instruction(&target.as_view())?;
@@ -1501,10 +1501,7 @@ where
             .as_function()
             .basic_blocks()
             .flat_map(move |block| block.instruction_ids())
-            .filter_map(move |id| {
-                let id = module.require_live(id).ok()?;
-                InstructionView::from_parts(id, module).as_non_terminator()
-            })
+            .filter_map(move |id| NonTerminator::try_from_slot(id, module))
     }
 
     /// Replace every use of `view`'s result with `replacement`, leaving the
@@ -1521,7 +1518,7 @@ where
     /// `view` may be of any capability, as on [`Self::erase`].
     #[inline]
     pub fn replace_all_uses<V, C2>(
-        &self,
+        &mut self,
         view: &InstructionView<'m, B, C2>,
         replacement: V,
     ) -> IrResult<()>
@@ -1532,11 +1529,8 @@ where
         let id = self.admit_instruction(view)?;
         let replacement = replacement.into_erased_value(self.module.capability_ref())?;
         // Capture the former users only when a worklist is active — the
-        // inactive path must stay allocation-free (the field's zero-overhead
-        // promise). The `borrow()` is a let-RHS temporary, released before the
-        // later `borrow_mut()`. Users must be captured *before* the RAUW rewires
-        // them.
-        let users: Vec<ValueId<B>> = if self.worklist.borrow().is_some() {
+        // inactive path stays allocation-free. RAUW rewires these users.
+        let users: Vec<ValueId<B>> = if self.worklist.is_some() {
             view.as_erased()
                 .users()
                 .map(|u| u.to_erased().id())
@@ -1548,7 +1542,7 @@ where
         if !inst.replace_all_uses_in(self.module, Some(&self.writer_revision), replacement)? {
             return Ok(());
         }
-        if let Some(wl) = self.worklist.borrow_mut().as_mut() {
+        if let Some(wl) = self.worklist.as_mut() {
             for user_id in users {
                 wl.push(user_id);
             }
@@ -1559,7 +1553,7 @@ where
     /// Fold a live instruction of this function. The patch grants authority
     /// to publish constant users even when the worklist exposes read handles.
     pub fn constant_fold_instruction(
-        &self,
+        &mut self,
         instruction: &InstructionView<'m, B, ReadOnly>,
         dl: &crate::DataLayout,
         tli: Option<&crate::TargetLibraryInfo>,
@@ -1606,7 +1600,7 @@ where
         for inst in self.body_instructions() {
             wl.push(inst.to_erased().id());
         }
-        *self.worklist.get_mut() = Some(wl);
+        self.worklist = Some(wl);
         WorklistScope { patch: self }
     }
 
@@ -1702,7 +1696,7 @@ where
     #[inline]
     pub fn step(&mut self) -> Option<NonTerminator<'m, B, ReadOnly>> {
         let module = self.patch.module.module_ref();
-        self.patch.worklist.get_mut().as_mut()?.pop(module)
+        self.patch.worklist.as_mut()?.pop(module)
     }
 }
 
@@ -1715,7 +1709,7 @@ where
 {
     #[inline]
     fn drop(&mut self) {
-        *self.patch.worklist.get_mut() = None;
+        self.patch.worklist = None;
     }
 }
 
@@ -1809,9 +1803,8 @@ where
     'ctx: 'r,
 {
     patch: FnPatch<'m, 'r, 'ctx, B, R>,
-    /// Structural edits append their updates through the shared editor.
-    /// Mid-pass reads borrow the log, and the driver consumes it on completion.
-    cfg_updates: core::cell::RefCell<Vec<CfgUpdate<B>>>,
+    /// Mid-pass repairs borrow the log. The driver consumes it on completion.
+    cfg_updates: Vec<CfgUpdate<B>>,
     /// Graveyard of freshly-repaired/recomputed analysis results produced by
     /// [`Self::analysis_repaired`]. Each mid-pass repair pushes its owned result
     /// here and hands back a borrow into it whose lifetime is tied to the
@@ -1838,7 +1831,7 @@ where
     ) -> Self {
         Self {
             patch: FnPatch::new(module, function, results),
-            cfg_updates: core::cell::RefCell::new(Vec::new()),
+            cfg_updates: Vec::new(),
             repaired: Vec::new(),
         }
     }
@@ -1850,17 +1843,16 @@ where
     /// preserved (via the [`CfgIncremental`](crate::pass_manager::analysis_manager) hook); exposed
     /// here so tests and the driver can inspect it.
     ///
-    /// A snapshot, not a borrow: the log lives behind a
-    /// [`RefCell`](core::cell::RefCell) that every recording edit method
-    /// appends to through `&self`, so reading it hands back an owning iterator
-    /// — one that cannot be alive across the next edit's `borrow_mut`. The
-    /// `use<..>` bound keeps `&self` out of the opaque type accordingly.
+    /// Each update describes the first edge added or last edge removed for
+    /// an ordered pair of blocks. The iterator owns a snapshot that can
+    /// be retained across further edits. The `use<..>` bound keeps `&self`
+    /// out of the opaque type.
     #[inline]
     pub fn pending_cfg_updates(
         &self,
     ) -> impl ExactSizeIterator<Item = CfgUpdate<B>> + DoubleEndedIterator + FusedIterator + use<B, R>
     {
-        self.cfg_updates.borrow().clone().into_iter()
+        self.cfg_updates.clone().into_iter()
     }
 
     /// Apply a group of new blocks and terminator changes in one checked edit.
@@ -1874,7 +1866,7 @@ where
             self.patch.module_mut(),
             self.function(),
             plan,
-            self.cfg_updates.get_mut(),
+            &mut self.cfg_updates,
             &self.patch.writer_revision,
         )
     }
@@ -1899,16 +1891,19 @@ where
         super::region_clone::clone_region(
             self.patch.module_mut(),
             self.function(),
-            blocks,
-            dispatch,
-            condition,
+            super::region_clone::RegionSelection {
+                blocks,
+                dispatch,
+                condition,
+            },
             suffix,
-            self.cfg_updates.get_mut(),
+            &mut self.cfg_updates,
+            &self.patch.writer_revision,
         )
     }
 
     fn split_selected_edge<C: Capability>(
-        &self,
+        &mut self,
         terminator: &InstructionView<'m, B, C>,
         occurrence: SplitSuccessor,
         name: &str,
@@ -2061,20 +2056,24 @@ where
                 *predecessor = forwarding_slot;
             }
         }
-        crate::cfg::sync_block_uses(&edit, terminator_slot, target);
+        let surviving = crate::cfg::sync_block_uses(&edit, terminator_slot, target);
         crate::cfg::sync_block_uses(&edit, terminator_slot, forwarding_slot);
 
         let raw_id = |slot| BlockId::from_raw(module.id(), slot);
-        let mut updates = self.cfg_updates.borrow_mut();
-        updates.push(CfgUpdate::delete(raw_id(source), raw_id(target)));
+        let updates = &mut self.cfg_updates;
+        // SplitKnownCriticalEdge installs the new path first. A sibling
+        // occurrence keeps the original block-to-block edge alive.
         updates.push(CfgUpdate::insert(raw_id(source), forwarding.id()));
         updates.push(CfgUpdate::insert(forwarding.id(), raw_id(target)));
+        if surviving == 0 {
+            updates.push(CfgUpdate::delete(raw_id(source), raw_id(target)));
+        }
         edit.complete();
         Ok(forwarding.id())
     }
 
     fn split_edited_edge(
-        &self,
+        &mut self,
         from: &BasicBlockView<'m, B>,
         expected_terminator: ValueSlot,
         occurrence: SplitSuccessor,
@@ -2091,7 +2090,7 @@ where
     /// Reserve after admission and expire retained CFG plans before the
     /// first write. A subsequent inverse edit cannot revive their evidence.
     fn begin_terminator_edit(
-        &self,
+        &mut self,
         id: ValueSlot,
     ) -> Result<crate::module::PendingSemanticEdit<'m>, crate::PublicationError> {
         let edit = self
@@ -2104,7 +2103,7 @@ where
     }
 
     fn forwarding_block(
-        &self,
+        &mut self,
         source: ValueSlot,
         source_terminator: ValueSlot,
         target: ValueSlot,
@@ -2319,7 +2318,7 @@ where
     /// Erase a non-terminator instruction. Delegated from the inner [`FnPatch`];
     /// an in-block erase preserves the CFG, so it records no [`CfgUpdate`].
     #[inline]
-    pub fn erase<C2: Capability>(&self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
+    pub fn erase<C2: Capability>(&mut self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
         self.patch.erase(target)
     }
 
@@ -2337,7 +2336,7 @@ where
     /// Resolve a value from block-end definitions in the current CFG, as in
     /// [`FnPatch::repair_ssa_erased`].
     pub fn repair_ssa_erased(
-        &self,
+        &mut self,
         position: crate::SsaPosition<B>,
         result_type: Type<'m, B, ReadOnly>,
         name: &str,
@@ -2374,7 +2373,7 @@ where
     /// id, exactly as [`FnPatch::replace_all_uses`] does.
     #[inline]
     pub fn replace_all_uses<V, C2>(
-        &self,
+        &mut self,
         view: &InstructionView<'m, B, C2>,
         replacement: V,
     ) -> IrResult<()>
@@ -2421,7 +2420,7 @@ where
         let function = self.patch.function();
         function.module().verify_for_pass()?;
         // Keep the log for the driver's repair of the cached result.
-        let updates = self.cfg_updates.get_mut();
+        let updates = &self.cfg_updates;
         // Offer the recorded edits to a working copy of the cached result; fall
         // back to a from-scratch recompute when the analysis declines them.
         let mut working = R::select(&self.patch.results).clone();
@@ -2501,7 +2500,7 @@ where
     /// takes no token (the context holds the module's mutation authority).
     #[inline]
     pub fn split_block<Name, C2>(
-        &self,
+        &mut self,
         block: BlockId<Dyn, B>,
         before: &InstructionView<'m, B, C2>,
         name: Name,
@@ -2510,8 +2509,7 @@ where
         Name: Into<String>,
         C2: Capability,
     {
-        // A caller-supplied conversion can re-enter this editor. Take every
-        // layout observation after it has returned, including the CFG log.
+        // Finish the caller's conversion before any layout observation.
         let name = name.into();
         // Capture the successors of `block`'s terminator *before* the split
         // moves that terminator into the new block. The split's effect on the
@@ -2521,9 +2519,9 @@ where
         // Internal: `source` was resolved against this module, and the split
         // mints `new_block` there; the successors are `source`'s own.
         let source_id = source.id().as_dyn();
-        let successors = crate::cfg::block_successors(&source);
+        let successors = crate::cfg::distinct_successors(crate::cfg::block_successors(&source));
 
-        let new_block = source.split_at_in(
+        let (new_block, edit) = source.split_at_in(
             self.patch.module_mut(),
             before,
             name,
@@ -2531,13 +2529,14 @@ where
         )?;
         let new_id = new_block.id().as_dyn();
 
-        let mut log = self.cfg_updates.borrow_mut();
+        let log = &mut self.cfg_updates;
         for &succ_id in &successors {
             log.push(CfgUpdate::delete(source_id, succ_id));
             log.push(CfgUpdate::insert(new_id, succ_id));
         }
         log.push(CfgUpdate::insert(source_id, new_id));
-        Ok(new_block.id())
+        edit.complete();
+        Ok(new_id)
     }
 
     /// Drop `block`'s leading-phi incomings whose predecessor is `pred_id`,
@@ -2636,7 +2635,7 @@ where
         }
     }
 
-    // A second typed handle can survive a split or a branch collapse.
+    // Confirm the source still ends in the selected terminator.
     fn admit_terminator(
         &self,
         block: &BasicBlock<'m, Dyn, Terminated, B>,
@@ -2654,8 +2653,8 @@ where
     /// Mechanical body of the typed handles' edge-removal ops
     /// ([`CondBrEdit::remove_then`]/[`CondBrEdit::remove_else`]/
     /// [`SwitchEdit::remove_successor`]): perform the terminator mutation
-    /// selected by `slot`, drop the removed target's `from`-incoming phis and
-    /// log the [`CfgUpdate::delete`]. The edge preconditions are
+    /// selected by `slot`, drop the corresponding PHI inputs and record a
+    /// deletion when the last parallel edge disappears. The preconditions are
     /// witnessed by the handle before the slot is built, so this helper does no
     /// validation; a `SwitchDefault`/`BrUncond` slot is unremovable (no handle
     /// method builds one) and never reaches here.
@@ -2668,7 +2667,7 @@ where
     /// is `to` for the switch case and the named arm's current destination for
     /// the branch, read off the terminator before the collapse.
     fn remove_slot(
-        &self,
+        &mut self,
         from: &BasicBlockView<'m, B>,
         term_id: ValueSlot,
         slot: EditSlot,
@@ -2682,7 +2681,6 @@ where
         let ctx = self.patch.module_mut().core_ref().context();
 
         // Reserve only once the occurrence is known to be current.
-        let begin = || self.begin_terminator_edit(term_id);
         let edit;
         let target_id = match slot {
             EditSlot::SwitchCase(id) => {
@@ -2696,7 +2694,7 @@ where
                 // each dropped case-value's use-list (the case value is an SSA
                 // operand of the switch).
                 let mut dropped_case_values: Vec<ValueSlot> = Vec::new();
-                edit = begin()?;
+                edit = self.begin_terminator_edit(term_id)?;
                 switch.cases.write(&edit).retain(|(case_val, dest)| {
                     if *dest == id {
                         dropped_case_values.push(case_val.get());
@@ -2736,7 +2734,7 @@ where
                         _ => unreachable!("remove_slot: outer arm restricts slot to a branch arm"),
                     }
                 };
-                edit = begin()?;
+                edit = self.begin_terminator_edit(term_id)?;
                 *branch.kind.write(&edit) = BranchKind::Unconditional(surviving);
                 edit.remove_use(cond_id, ValueUse::Instruction(term_id));
                 removed
@@ -2761,19 +2759,17 @@ where
         // module ref and label type as the target.
         let target_block =
             BasicBlock::<Dyn, Terminated, B>::from_parts(target_id, from_block.module, from.ty);
-        let surviving = crate::cfg::successor_ids(&from_block)
-            .iter()
-            .filter(|succ| **succ == target_id)
-            .count();
-        crate::cfg::sync_block_uses(&edit, term_id, target_id);
+        let surviving = crate::cfg::sync_block_uses(&edit, term_id, target_id);
         self.drop_incoming_from_pred(&edit, &target_block, from_id, surviving);
 
         // Internal: both are blocks of the function under edit.
         let module_id = from_block.module_ref().id();
-        self.cfg_updates.borrow_mut().push(CfgUpdate::delete(
-            BlockId::from_raw(module_id, from_id),
-            BlockId::from_raw(module_id, target_id),
-        ));
+        if surviving == 0 {
+            self.cfg_updates.push(CfgUpdate::delete(
+                BlockId::from_raw(module_id, from_id),
+                BlockId::from_raw(module_id, target_id),
+            ));
+        }
         edit.complete();
         Ok(())
     }
@@ -2781,9 +2777,8 @@ where
     /// Mechanical body of every typed terminator-edit handle's `redirect_*`:
     /// reject `from` already reaching
     /// `new_to`, validate `phi_values` against `new_to`'s leading phis,
-    /// retarget the single edge selected by `slot` onto `new_to`, drop the old
-    /// target's `from`-incomings, seed `new_to`'s phis and log the [`CfgUpdate`]
-    /// pair.
+    /// retarget each occurrence selected by `slot` onto `new_to`, update
+    /// both destinations' PHIs and log the changes in block adjacency.
     ///
     /// This is the single validated mutation path, so both the "`from` already
     /// reaches `new_to`" edge precondition and the `phi_values` arity/type
@@ -2802,7 +2797,7 @@ where
     /// off the current terminator; for `SwitchCase(old)` it is carried in the
     /// slot.
     fn redirect_slot(
-        &self,
+        &mut self,
         from: &BasicBlockView<'m, B>,
         term_id: ValueSlot,
         slot: EditSlot,
@@ -2893,8 +2888,7 @@ where
             }
         }
 
-        // A shared typed editor can outlive a change of branch kind.
-        // Match the current payload and check the indirect index before
+        // Match the current occurrence and check the indirect index before
         // reserving the revision. No fallible admission follows the write.
         let ValueKindData::Instruction(instruction) = &ctx.value_data(term_id).kind else {
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
@@ -2920,11 +2914,10 @@ where
             crate::instr_types::HungOffOperands::Phi
                 .require_room(phi.payload.incoming.borrow().len(), redirected)?;
         }
-        let begin = || self.begin_terminator_edit(term_id);
         let edit;
         let old_id = match (&instruction.kind, slot) {
             (InstructionKindData::Switch(switch), EditSlot::SwitchCase(old)) => {
-                edit = begin()?;
+                edit = self.begin_terminator_edit(term_id)?;
                 for (_, target) in switch.cases.write(&edit).iter_mut() {
                     if *target == old {
                         *target = new_id;
@@ -2940,7 +2933,7 @@ where
                     (BranchKind::Conditional { else_bb, .. }, EditSlot::BrElse) => else_bb,
                     _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
-                edit = begin()?;
+                edit = self.begin_terminator_edit(term_id)?;
                 let old = core::mem::replace(destination, new_id);
                 *branch.kind.write(&edit) = kind;
                 old
@@ -2969,7 +2962,7 @@ where
                     }
                     _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
-                edit = begin()?;
+                edit = self.begin_terminator_edit(term_id)?;
                 destination.replace(&edit, new_id)
             }
         };
@@ -2977,9 +2970,7 @@ where
         // Count the surviving parallel edges in the new CFG.
         let old_block =
             BasicBlock::<Dyn, Terminated, B>::from_parts(old_id, from_block.module, from.ty);
-        let successors = crate::cfg::successor_ids(&from_block);
-        let surviving = successors.iter().filter(|succ| **succ == old_id).count();
-        crate::cfg::sync_block_uses(&edit, term_id, old_id);
+        let surviving = crate::cfg::sync_block_uses(&edit, term_id, old_id);
         crate::cfg::sync_block_uses(&edit, term_id, new_id);
         // Publish the new uses first. If removing an old incoming empties
         // its PHI, replacement with poison must reach these uses too.
@@ -2999,8 +2990,10 @@ where
             // Internal: all three are blocks of the function under edit.
             let module_id = from_block.module_ref().id();
             let block = |slot| BlockId::<Dyn, B>::from_raw(module_id, slot);
-            let mut log = self.cfg_updates.borrow_mut();
-            log.push(CfgUpdate::delete(block(from_id), block(old_id)));
+            let log = &mut self.cfg_updates;
+            if surviving == 0 {
+                log.push(CfgUpdate::delete(block(from_id), block(old_id)));
+            }
             log.push(CfgUpdate::insert(block(from_id), block(new_id)));
         }
         edit.complete();
@@ -3051,13 +3044,10 @@ where
     /// `unreachable`, `indirectbr`, and the exception-handling terminators)
     /// come back as [`TermEdit::Uneditable`] carrying the raw view.
     ///
-    /// Single-use: a handle (this factory's result and the [`Self::edit_switch`]
-    /// / [`Self::edit_cond_br`] / [`Self::edit_br`] / [`Self::edit_invoke`] /
-    /// [`Self::edit_callbr`] narrows) caches `from`'s terminator id. Obtain a
-    /// handle, perform one edit; do not retain a handle across an intervening op
-    /// that replaces `from`'s terminator (e.g. a `remove_*` collapse, or a later
-    /// narrow) and then reuse it — the cached id is stale and an edge op on it
-    /// would hit an `unreachable!`. Re-narrow with a fresh `edit_*` instead.
+    /// An editable handle exclusively borrows this editor. Reuse it for
+    /// successive edits to the same terminator. Collapsing a conditional
+    /// branch consumes its handle. Obtain a new handle after the collapse
+    /// or after returning to the editor for other operations.
     ///
     /// `from` is a storable [`BlockId`] — the whole CFG-edit surface speaks one
     /// currency: block ids in (`from`, `new_to`, `old_to`), value ids for the
@@ -3069,7 +3059,7 @@ where
     /// if `from` has no terminator.
     #[inline]
     pub fn edit_terminator<'e>(
-        &'e self,
+        &'e mut self,
         from: BlockId<Dyn, B>,
     ) -> IrResult<TermEdit<'e, 'm, 'r, 'ctx, B, R>> {
         let from_block = self.resolve_basic_block(from)?;
@@ -3129,7 +3119,7 @@ where
     /// `switch`.
     #[inline]
     pub fn edit_switch<'e>(
-        &'e self,
+        &'e mut self,
         from: BlockId<Dyn, B>,
     ) -> IrResult<SwitchEdit<'e, 'm, 'r, 'ctx, B, R>> {
         match self.edit_terminator(from)? {
@@ -3149,7 +3139,7 @@ where
     /// `cond_br`.
     #[inline]
     pub fn edit_cond_br<'e>(
-        &'e self,
+        &'e mut self,
         from: BlockId<Dyn, B>,
     ) -> IrResult<CondBrEdit<'e, 'm, 'r, 'ctx, B, R>> {
         match self.edit_terminator(from)? {
@@ -3170,7 +3160,7 @@ where
     /// unconditional `br`.
     #[inline]
     pub fn edit_br<'e>(
-        &'e self,
+        &'e mut self,
         from: BlockId<Dyn, B>,
     ) -> IrResult<BrEdit<'e, 'm, 'r, 'ctx, B, R>> {
         match self.edit_terminator(from)? {
@@ -3190,7 +3180,7 @@ where
     /// `invoke`.
     #[inline]
     pub fn edit_invoke<'e>(
-        &'e self,
+        &'e mut self,
         from: BlockId<Dyn, B>,
     ) -> IrResult<InvokeEdit<'e, 'm, 'r, 'ctx, B, R>> {
         match self.edit_terminator(from)? {
@@ -3210,7 +3200,7 @@ where
     /// `callbr`.
     #[inline]
     pub fn edit_callbr<'e>(
-        &'e self,
+        &'e mut self,
         from: BlockId<Dyn, B>,
     ) -> IrResult<CallBrEdit<'e, 'm, 'r, 'ctx, B, R>> {
         match self.edit_terminator(from)? {
@@ -3473,11 +3463,7 @@ where
     /// can preserve a cached CFG analysis if it repairs the recorded updates.
     #[inline]
     pub fn done(self) -> FnReport<B> {
-        FnReport::from_editor::<ReshapeCfg>(
-            self.patch.function,
-            self.patch.start,
-            self.cfg_updates.into_inner(),
-        )
+        FnReport::from_editor::<ReshapeCfg>(self.patch.function, self.patch.start, self.cfg_updates)
     }
 }
 
@@ -3516,7 +3502,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    reshape: &'e FnReshape<'m, 'r, 'ctx, B, R>,
+    reshape: &'e mut FnReshape<'m, 'r, 'ctx, B, R>,
     from: BasicBlockView<'m, B>,
     term_id: ValueSlot,
 }
@@ -3530,7 +3516,7 @@ where
 {
     /// Insert a forwarding block and retarget the destination's PHI incomings.
     /// A terminator carrying loop metadata requires a specialized edit.
-    pub fn split(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split(&mut self, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape.split_edited_edge(
             &self.from,
             self.term_id,
@@ -3544,7 +3530,7 @@ where
     /// path; see [`SwitchEdit::redirect_successor`] for the phi-values contract
     /// and errors.
     #[inline]
-    pub fn redirect(&self, new_to: BlockId<Dyn, B>, phi_values: &[ValueId<B>]) -> IrResult<()> {
+    pub fn redirect(&mut self, new_to: BlockId<Dyn, B>, phi_values: &[ValueId<B>]) -> IrResult<()> {
         self.reshape.redirect_slot(
             &self.from,
             self.term_id,
@@ -3568,7 +3554,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    reshape: &'e FnReshape<'m, 'r, 'ctx, B, R>,
+    reshape: &'e mut FnReshape<'m, 'r, 'ctx, B, R>,
     from: BasicBlockView<'m, B>,
     term_id: ValueSlot,
 }
@@ -3582,14 +3568,14 @@ where
 {
     /// Insert a forwarding block on the true edge and retarget its PHIs.
     /// A terminator carrying loop metadata requires a specialized edit.
-    pub fn split_then(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split_then(&mut self, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape
             .split_edited_edge(&self.from, self.term_id, SplitSuccessor::Then, name)
     }
 
     /// Insert a forwarding block on the false edge and retarget its PHIs.
     /// A terminator carrying loop metadata requires a specialized edit.
-    pub fn split_else(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split_else(&mut self, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape
             .split_edited_edge(&self.from, self.term_id, SplitSuccessor::Else, name)
     }
@@ -3599,7 +3585,7 @@ where
     /// phi-values contract and errors.
     #[inline]
     pub fn redirect_then(
-        &self,
+        &mut self,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
     ) -> IrResult<()> {
@@ -3617,7 +3603,7 @@ where
     /// phi-values contract and errors.
     #[inline]
     pub fn redirect_else(
-        &self,
+        &mut self,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
     ) -> IrResult<()> {
@@ -3664,7 +3650,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    reshape: &'e FnReshape<'m, 'r, 'ctx, B, R>,
+    reshape: &'e mut FnReshape<'m, 'r, 'ctx, B, R>,
     from: BasicBlockView<'m, B>,
     term_id: ValueSlot,
 }
@@ -3678,7 +3664,7 @@ where
 {
     /// Insert a forwarding block on the default edge and retarget its PHIs.
     /// A terminator carrying loop metadata requires a specialized edit.
-    pub fn split_default(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split_default(&mut self, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape.split_edited_edge(
             &self.from,
             self.term_id,
@@ -3691,7 +3677,7 @@ where
     /// constant. Other cases with the same destination keep their edges.
     /// A terminator carrying loop metadata requires a specialized edit.
     pub fn split_case<W: IntWidth, C: Capability>(
-        &self,
+        &mut self,
         case: ConstantIntValue<'_, W, B, C>,
         name: &str,
     ) -> IrResult<BlockId<Dyn, B>> {
@@ -3728,7 +3714,8 @@ where
     /// gain a `(phi_values[i], from)` incoming for each redirected case,
     /// with a corresponding use-list entry per incoming.
     ///
-    /// Records a [`CfgUpdate`] delete + insert pair for the driver.
+    /// Records one insertion for the driver, and a deletion when the old
+    /// destination loses its last edge from this source.
     ///
     /// Errors: [`CfgEditError::NotACaseSuccessor`] / [`CfgEditError::AlreadyReaches`] if `old_to` is not a case successor
     /// of this switch or `from` already reaches `new_to`;
@@ -3736,7 +3723,7 @@ where
     /// mis-sized or mistyped `phi_values`.
     #[inline]
     pub fn redirect_successor(
-        &self,
+        &mut self,
         old_to: BlockId<Dyn, B>,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
@@ -3770,7 +3757,7 @@ where
     /// contract and errors.
     #[inline]
     pub fn redirect_default(
-        &self,
+        &mut self,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
     ) -> IrResult<()> {
@@ -3803,7 +3790,7 @@ where
     /// switch's default edge (a `switch` must keep its default), or
     /// [`CfgEditError::NotACaseSuccessor`] if it is not a case successor.
     #[inline]
-    pub fn remove_successor(&self, old_to: BlockId<Dyn, B>) -> IrResult<()> {
+    pub fn remove_successor(&mut self, old_to: BlockId<Dyn, B>) -> IrResult<()> {
         let old_id = old_to
             .into_basic_block_label(self.reshape.patch.module_mut().module_ref())?
             // Internal: admitted by `into_basic_block_label` just above.
@@ -3837,7 +3824,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    reshape: &'e FnReshape<'m, 'r, 'ctx, B, R>,
+    reshape: &'e mut FnReshape<'m, 'r, 'ctx, B, R>,
     from: BasicBlockView<'m, B>,
     term_id: ValueSlot,
 }
@@ -3855,7 +3842,7 @@ where
     /// original destination keep their incoming values and name the forwarding
     /// block as the predecessor for this edge. The unwind edge is left intact.
     /// Loop metadata requires a metadata-aware edit and is refused.
-    pub fn split_normal(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split_normal(&mut self, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape
             .split_edited_edge(&self.from, self.term_id, SplitSuccessor::InvokeNormal, name)
     }
@@ -3865,7 +3852,7 @@ where
     /// the phi-values contract and errors.
     #[inline]
     pub fn redirect_normal(
-        &self,
+        &mut self,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
     ) -> IrResult<()> {
@@ -3883,7 +3870,7 @@ where
     /// phi-values contract and errors.
     #[inline]
     pub fn redirect_unwind(
-        &self,
+        &mut self,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
     ) -> IrResult<()> {
@@ -3909,7 +3896,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    reshape: &'e FnReshape<'m, 'r, 'ctx, B, R>,
+    reshape: &'e mut FnReshape<'m, 'r, 'ctx, B, R>,
     from: BasicBlockView<'m, B>,
     term_id: ValueSlot,
 }
@@ -3926,7 +3913,7 @@ where
     ///
     /// A target shared with an indirect edge that begins with
     /// `llvm.callbr.landingpad` needs a specialized edit.
-    pub fn split_default(&self, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split_default(&mut self, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape.split_edited_edge(
             &self.from,
             self.term_id,
@@ -3941,7 +3928,7 @@ where
     /// The index is zero-based among the indirect destinations only.
     /// Intrinsic terminators and targets with `llvm.callbr.landingpad`
     /// require an editor that preserves their placement contracts.
-    pub fn split_indirect(&self, index: usize, name: &str) -> IrResult<BlockId<Dyn, B>> {
+    pub fn split_indirect(&mut self, index: usize, name: &str) -> IrResult<BlockId<Dyn, B>> {
         self.reshape.split_edited_edge(
             &self.from,
             self.term_id,
@@ -3955,7 +3942,7 @@ where
     /// the phi-values contract and errors.
     #[inline]
     pub fn redirect_default(
-        &self,
+        &mut self,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
     ) -> IrResult<()> {
@@ -3974,7 +3961,7 @@ where
     /// the phi-values contract.
     #[inline]
     pub fn redirect_indirect(
-        &self,
+        &mut self,
         index: usize,
         new_to: BlockId<Dyn, B>,
         phi_values: &[ValueId<B>],
@@ -4663,7 +4650,7 @@ mod tests {
         );
 
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
         patch.erase(
             &dead_view
                 .as_non_terminator()
@@ -4920,7 +4907,7 @@ mod tests {
 
         let function = FunctionView::from(m.resolve(f)?);
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
 
         // Two non-terminators visited; the ret is never yielded. Erase each as
         // it is yielded — early-inc means the walk is unperturbed.
@@ -4968,7 +4955,7 @@ mod tests {
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         // Erase the dead instruction so the revision changes; only then
         // does `done()` report the ReshapeCfg floor.
         let dead_view = InstructionView::try_from(m.resolve(dead)?.as_erased())?;
@@ -5058,7 +5045,7 @@ mod tests {
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
 
         // Nothing recorded before any structural edit.
         assert!(reshape.pending_cfg_updates().next().is_none());
@@ -5184,7 +5171,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = function.entry_block().unwrap();
         let ret = entry.instructions().next().unwrap();
         reshape.split_block(entry.id(), &ret, "split")?;
@@ -5359,7 +5346,7 @@ mod tests {
         let mut visited = Vec::new();
         let mut functions = r.patch_functions();
         let mut i = 0_usize;
-        while let Some(p) = functions.step() {
+        while let Some(mut p) = functions.step() {
             let fv = p.function();
             visited.push(id_of(fv));
             for (f, dead) in &dead_by_fn {

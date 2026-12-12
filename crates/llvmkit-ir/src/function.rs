@@ -587,11 +587,17 @@ impl<'ctx, B: ModuleBrand, C: Capability> FunctionValue<'ctx, Dyn, B, C> {
     ///
     /// # Errors
     ///
-    /// Returns [`IrError::ReturnTypeMismatch`] when the IR return type disagrees with `R`.
+    /// An interrupted owner cannot issue fresh evidence. A live function
+    /// whose return type disagrees with `R` gives [`IrError::ReturnTypeMismatch`].
     pub fn with_return_marker<R: ReturnMarker>(self) -> IrResult<FunctionValue<'ctx, R, B, C>> {
-        let ty = self.return_type();
-        require_return_marker::<R, _>(ty)?;
-        Ok(FunctionValue::from_parts_unchecked(self.id, self.module))
+        self.module.require_live(self.id)?;
+        require_return_marker::<R, _>(self.return_type())?;
+        Ok(FunctionValue {
+            id: self.id,
+            module: self.module,
+            signature: self.signature,
+            _r: PhantomData,
+        })
     }
 }
 

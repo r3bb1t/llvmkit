@@ -77,12 +77,12 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectInvokeEdge<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()
             .expect("definition has entry");
-        let invoke = reshape.edit_invoke(entry.id())?;
+        let mut invoke = reshape.edit_invoke(entry.id())?;
         match self.which {
             InvokeArm::Normal => invoke.redirect_normal(self.new_to, &[])?,
             InvokeArm::Unwind => invoke.redirect_unwind(self.new_to, &[])?,
@@ -241,12 +241,12 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectCallBrEdge<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()
             .expect("definition has entry");
-        let callbr = reshape.edit_callbr(entry.id())?;
+        let mut callbr = reshape.edit_callbr(entry.id())?;
         let redirected = match self.edge {
             CallBrEdge::Default => callbr.redirect_default(self.new_to, &[]),
             CallBrEdge::Indirect(index) => callbr.redirect_indirect(index, self.new_to, &[]),
@@ -418,7 +418,7 @@ impl<B: ModuleBrand> FunctionPass<B> for NarrowAs<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let refused = match self.kind {
             EditedTerminator::Switch => reshape.edit_switch(self.block).err(),
             EditedTerminator::ConditionalBranch => reshape.edit_cond_br(self.block).err(),
@@ -775,7 +775,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveCondBrArm {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()
@@ -889,12 +889,12 @@ impl<B: ModuleBrand> FunctionPass<B> for SwitchCaseOp<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()
             .expect("definition has entry");
-        let switch = reshape.edit_switch(entry.id())?;
+        let mut switch = reshape.edit_switch(entry.id())?;
         if self.remove {
             switch.remove_successor(self.case0)?;
         } else {
@@ -1028,12 +1028,12 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectSwitchSuccessor<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()
             .expect("definition has entry");
-        let switch = reshape.edit_switch(entry.id())?;
+        let mut switch = reshape.edit_switch(entry.id())?;
         switch.redirect_successor(self.old_to, self.new_to, &self.phi_values)?;
         Ok(reshape.done())
     }
@@ -1181,7 +1181,7 @@ impl<B: ModuleBrand> FunctionPass<B> for AssertUneditable {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let entry = reshape
             .function()
             .entry_block()

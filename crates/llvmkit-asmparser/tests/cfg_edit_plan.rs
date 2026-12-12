@@ -127,6 +127,9 @@ result:
                 },
             )?;
             let edit = editor.apply_cfg_edit(plan)?;
+            // Both switch cases reach the same block. cfg::LegalizeUpdates
+            // requires one insertion for that pair of endpoints.
+            assert_eq!(editor.pending_cfg_updates().len(), 6);
             assert_eq!(
                 function.basic_blocks().nth(1).unwrap().id(),
                 edit.block(dispatch_id).unwrap()
@@ -329,8 +332,8 @@ replacement:
 }
 
 /// llvmkit-specific. BasicBlock::splitBasicBlock in llvm/lib/IR/BasicBlock.cpp
-/// assumes a current iterator. A Rust name conversion can re-enter the editor
-/// and retire the split point before publication.
+/// assumes a current iterator. The editor must reject a retired split point
+/// even after converting the name supplied by the caller.
 #[test]
 fn split_observes_layout_after_name_conversion() -> IrResult<()> {
     struct Name<F>(F);
@@ -354,16 +357,17 @@ entry:
             let entry = editor.function().entry_block().unwrap();
             let before = entry.instructions().next().unwrap();
             let unused = before.as_non_terminator().unwrap();
+            editor.erase(&unused)?;
+            let converted = std::cell::Cell::new(false);
             let name = Name(|| {
-                editor
-                    .erase(&unused)
-                    .expect("the existing instruction is unused");
+                converted.set(true);
                 String::from("tail")
             });
             assert!(matches!(
                 editor.split_block(entry.id(), &before, name),
                 Err(IrError::ErasedValueId)
             ));
+            assert!(converted.get());
             assert_eq!(editor.pending_cfg_updates().len(), 0);
             assert_eq!(editor.function().basic_blocks().count(), 1);
             assert_eq!(entry.instructions().count(), 1);

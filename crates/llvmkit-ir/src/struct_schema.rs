@@ -81,6 +81,9 @@ mod mint_plan {
         // One independent registration per new top-level layout. Its
         // nested schemas share the guard in SchemaPublication.
         pub(super) registrations: u64,
+        // Confirming a raw, matching body can permanently prevent renaming
+        // even when minting needs no fresh type revision.
+        pub(super) holds_name: bool,
     }
 }
 
@@ -135,6 +138,10 @@ impl MintPlan {
         self.registrations
     }
 
+    pub(crate) fn changes_schema(&self) -> bool {
+        self.registrations != 0 || self.holds_name
+    }
+
     /// Record a field naming the schema `name`, if the walk is inside it: a
     /// by-value cycle. The frame is left to refuse when it closes, because a mint
     /// sets bodies deepest first and that is where it would refuse.
@@ -176,7 +183,7 @@ impl MintPlan {
 
 /// Whether `%S` has a body by this point of the walk: one in the module or one
 /// the walk has planned, which is where a mint would have put it.
-fn has_body<'ctx, S, B>(module: ModuleRef<'ctx, B, ReadOnly>, plan: &MintPlan) -> bool
+fn has_body<'ctx, S, B>(module: ModuleRef<'ctx, B, ReadOnly>, plan: &mut MintPlan) -> bool
 where
     S: StructSchema,
     B: ModuleBrand + 'ctx,
@@ -184,7 +191,10 @@ where
     plan.planned(S::NAME).is_some()
         || module.context().named_struct(S::NAME).is_some_and(|slot| {
             match module.context().type_data(slot) {
-                TypeData::Struct(data) => data.body.borrow().is_some(),
+                TypeData::Struct(data) if data.body.borrow().is_some() => {
+                    plan.holds_name |= data.schema_held.get().is_none();
+                    true
+                }
                 _ => false,
             }
         })
@@ -257,9 +267,9 @@ pub trait FieldLayout: layout_sealed::Sealed + Sized + 'static {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability>: Copy;
 
     /// Build this layout's type in `module`, whose reference is [`Mutable`]
-    /// because a schema's struct is created and its body set here (D8). Only
-    /// [`ModuleRef::mint_layout`] calls this, after
-    /// [`plan_mint`](Self::plan_mint) has answered yes, so a mint is not refused.
+    /// because a schema's struct is created and its body set here (D8).
+    /// [`ModuleRef::mint_layout_after`] starts this walk after
+    /// [`plan_mint`](Self::plan_mint) and the caller's preflight succeed.
     #[doc(hidden)]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
         module: ModuleRef<'ctx, B>,

@@ -33,7 +33,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveSwitchEdge<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()
@@ -65,7 +65,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectSwitchEdge<B> {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let reshape = cx.mutate();
+        let mut reshape = cx.mutate();
         let from = reshape
             .function()
             .basic_blocks()

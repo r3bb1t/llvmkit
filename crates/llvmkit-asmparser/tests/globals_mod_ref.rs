@@ -160,7 +160,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
         assert_eq!(phases.read(query)??, ModRefInfo::ModRef);
         phases.edit(|editor| {
             let mut functions = editor.patch_functions();
-            let body = functions.step().expect("increment is first");
+            let mut body = functions.step().expect("increment is first");
             assert_eq!(body.function().id(), increment);
             let store = body
                 .function()

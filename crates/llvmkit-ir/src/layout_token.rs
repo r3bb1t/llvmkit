@@ -121,7 +121,7 @@ impl<'loan> ConstantPublication<'loan> {
 
     #[inline]
     pub(crate) fn from_patch<'m, 'r, 'ctx, B, R>(
-        writer: &'loan crate::FnPatch<'m, 'r, 'ctx, B, R>,
+        writer: &'loan mut crate::FnPatch<'m, 'r, 'ctx, B, R>,
     ) -> Self
     where
         B: ModuleBrand + 'ctx,

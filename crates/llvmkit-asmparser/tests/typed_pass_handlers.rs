@@ -508,7 +508,7 @@ fn inspect_count(
 
 fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> IrResult<()> {
     let mut functions = editor.patch_functions();
-    let body = functions.step().ok_or(IrError::ForeignValueId)?;
+    let mut body = functions.step().ok_or(IrError::ForeignValueId)?;
     let dead = body
         .function()
         .basic_blocks()
@@ -739,7 +739,7 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
         .unwrap()
     }
 
-    fn fold(patch: &FnPatch<'_, '_, '_, DynBrand, ()>, prior: usize) -> IrResult<()> {
+    fn fold(patch: &mut FnPatch<'_, '_, '_, DynBrand, ()>, prior: usize) -> IrResult<()> {
         let gep = patch
             .function()
             .entry_block()
@@ -768,12 +768,8 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
     analyses.set_module_instrumentation(callbacks);
     let input = module();
     let function = input.as_view().functions().next().unwrap().id();
-    let patch = |prior: usize| {
-        inspect_then_patch(
-            move |_: FunctionView<'_, DynBrand>| Some(prior),
-            |editor, count| fold(editor, count),
-        )
-    };
+    let patch =
+        |prior: usize| inspect_then_patch(move |_: FunctionView<'_, DynBrand>| Some(prior), fold);
     function_pipeline((patch(1), patch(2)))
         .run(input, function, &mut analyses)?
         .verify()?;
@@ -784,10 +780,10 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
         |_: ModuleView<'_, DynBrand>| Some(()),
         |editor, ()| {
             let mut cursor = editor.patch_functions();
-            let patch = cursor.step().expect("definition");
-            fold(&patch, 1)?;
+            let mut patch = cursor.step().expect("definition");
+            fold(&mut patch, 1)?;
             assert!(patch.is_dirty());
-            fold(&patch, 2)?;
+            fold(&mut patch, 2)?;
             assert!(patch.is_dirty());
             Ok(())
         },

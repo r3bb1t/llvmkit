@@ -1525,6 +1525,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         }
     }
 
+    /// Historical opcodes survive erasure. Only a live instruction can
+    /// yield a new placement, clone or edit handle.
+    #[inline]
+    fn live_data(&self) -> Option<&'ctx InstructionData> {
+        match &self.to_erased().live_data().ok()?.kind {
+            ValueKindData::Instruction(inst) => Some(inst),
+            _ => None,
+        }
+    }
+
     /// Re-admit a retained call-site handle before consulting the payload.
     /// The caller has already checked any independent inputs. There is no
     /// downstream callback or fallible work after publication starts.
@@ -1646,14 +1656,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     }
 
     /// This instruction paired with its block, for the entries that insert or
-    /// move relative to it — `None` while it is in no block.
+    /// move relative to it. Returns [`None`] without a parent or while
+    /// the owner is interrupted.
     ///
     /// The one checked mint of [`PlacedInstruction`]; read its docs for what
     /// the witness does and does not prove.
     #[inline]
     pub fn placed(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
-        self.parent()
-            .map(|block| PlacedInstruction::in_block(*self, block))
+        let parent = self.live_data()?.parent.get()?;
+        let block = BlockId::from_raw(self.module.id(), parent);
+        Some(PlacedInstruction::in_block(*self, block))
     }
 
     pub(crate) fn call_memory_effects(&self) -> Option<MemoryEffects> {
@@ -1892,9 +1904,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         }
     }
 
-    /// Classify an instruction for checked computation cloning.
+    /// Classify a live instruction for checked computation cloning.
     pub fn as_computation(&self) -> Option<ComputationInstruction<'ctx, B, C>> {
-        super::region_clone::is_computation(self.opcode())
+        super::region_clone::is_computation(self.live_data()?.kind.opcode())
             .then_some(ComputationInstruction { view: *self })
     }
 
@@ -1977,12 +1989,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         }
     }
 
-    /// Narrow to a [`NonTerminator`] if this instruction is not a
-    /// terminator. The narrowed handle is the only thing pass mutators
-    /// accept for erasure, so a terminator can never be handed to `erase`.
+    /// Narrow a live instruction to a [`NonTerminator`] for a pass
+    /// mutator. Historical classification remains available via [`Self::classify`].
     #[inline]
     pub fn as_non_terminator(self) -> Option<NonTerminator<'ctx, B, C>> {
-        (!self.is_terminator()).then(|| NonTerminator::from_view_unchecked(self))
+        NonTerminator::try_from_slot(self.id, self.module)
     }
 
     /// Operand value-ids in declaration order. Crate-internal helper
@@ -3487,8 +3498,8 @@ impl<B: ModuleBrand, C: Capability> CapabilityOf for Classified<'_, B, C> {
 }
 
 /// An instruction view statically known **not** to be a terminator. The
-/// only way to build one is [`InstructionView::as_non_terminator`], which
-/// checks once; pass mutators (`FnPatch::erase`) then accept only this, so
+/// checked constructor behind [`InstructionView::as_non_terminator`] also
+/// serves pass iterators and worklists. Pass mutators accept only this, so
 /// erasing a terminator is a *compile* error rather than a runtime
 /// rejection — a terminator-erase that would break a `PatchBody` pass's
 /// "CFG preserved" floor is unrepresentable.
@@ -3520,10 +3531,21 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> NonTerminator<'ctx, B, C> {
         self.view.to_erased()
     }
 
-    /// Crate-internal: wrap a view already known to be a non-terminator.
+    /// The caller has admitted the owner. Check liveness, category and
+    /// opcode with one arena access, including for a queued value ID.
     #[inline]
-    pub(crate) fn from_view_unchecked(view: InstructionView<'ctx, B, C>) -> Self {
-        Self { view }
+    pub(super) fn try_from_slot(id: ValueSlot, module: ModuleRef<'ctx, B, C>) -> Option<Self> {
+        let data = module.live_value_data(id).ok()?;
+        let ValueKindData::Instruction(inst) = &data.kind else {
+            return None;
+        };
+        (!inst.kind.is_terminator()).then_some(Self {
+            view: InstructionView {
+                id,
+                module,
+                ty: data.ty,
+            },
+        })
     }
 }
 

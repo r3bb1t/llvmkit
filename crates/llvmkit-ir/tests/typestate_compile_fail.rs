@@ -272,6 +272,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/uncond_br_edit_has_no_remove.rs");
     t.compile_fail("tests/compile_fail/switch_edit_has_no_remove_default.rs");
     t.compile_fail("tests/compile_fail/cond_br_edit_remove_consumes.rs");
+    t.compile_fail("tests/compile_fail/one_live_terminator_edit.rs");
     // BP Slice 3 (typed `BlockCall` edge): `BasicBlockLabel::call` carries a
     // `CallArgs<Params>` bound, so seeding a typed block's head-phis with the
     // wrong arity or a wrong-typed argument is a compile error. Each fixture's

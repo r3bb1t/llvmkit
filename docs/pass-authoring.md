@@ -136,6 +136,11 @@ into the entry block, surviving references such as `blockaddress`, and PHIs that
 would lose their last incoming. EH and metadata changes that require
 specialized repair use separate editing paths.
 
+A typed terminator editor exclusively borrows the CFG editor. Obtain the
+IDs and constants you need before taking the loan. You can apply several
+edits through one mutable handle. Collapsing a conditional branch consumes
+the handle. Finish using it before inspecting or editing through the parent.
+
 The typed terminator editors split an edge by adding a forwarding block
 and moving that occurrence's PHI predecessor entries. Use
 `edit_br(block)?.split(name)` or `edit_cond_br(block)?.split_then(name)` and

@@ -222,7 +222,7 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
         assert_eq!(phases.read(query)??, 2);
         phases.edit(|editor| {
             let mut functions = editor.patch_functions();
-            let body = functions.step().expect("caller is the first definition");
+            let mut body = functions.step().expect("caller is the first definition");
             assert_eq!(body.function().id(), caller);
             let call = body
                 .function()
