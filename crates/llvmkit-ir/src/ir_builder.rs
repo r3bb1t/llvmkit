@@ -418,6 +418,8 @@ impl<P: InsertionPlace> Positioning for InPass<P> {
     persistent_position!();
 }
 
+#[cfg(test)]
+mod emission_fault_tests;
 mod position;
 pub use folder::PositionFolder;
 pub use position::{At, AvailabilityValueId, Available, IntoPositionedIntValue};
@@ -10923,6 +10925,10 @@ where
         // and its name is entered in the function's table below, once it is
         // in a block.
         let id = push_instruction(self.module, ty, Some(bb_id), kind, name);
+        #[cfg(test)]
+        if self.module.require_coherent().is_err() {
+            emission_fault_tests::interrupt_publication(self.module.id());
+        }
         match self.insert_before {
             Some(anchor) => {
                 // Mirrors `IRBuilder::SetInsertPoint(Instruction*)`: new
