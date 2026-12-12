@@ -71,5 +71,5 @@ fn main() {
     block()
         .parent_function()
         .expect("attached")
-        .set_linkage(&other, Linkage::Internal);
+        .set_calling_conv(&other, llvmkit_ir::CallingConv::default());
 }

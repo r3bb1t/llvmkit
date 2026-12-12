@@ -131,6 +131,44 @@ use crate::support::ap_int::ApInt;
 #[cfg(test)]
 mod brand_registry_tests;
 
+#[cfg(test)]
+mod emission_tests {
+    use super::*;
+
+    /// llvmkit-specific owner-side interruption lock. The closest upstream
+    /// insertion reference is `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::Insert`.
+    #[test]
+    fn interrupted_emission_cannot_publish_verification() -> IrResult<()> {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let module = Module::dynamic("interruption");
+        let core = module.core_ref();
+        core.edit_revision.set(u64::MAX);
+        assert!(matches!(
+            core.begin_semantic_edit(),
+            Err(IrError::EditRevisionExhausted),
+        ));
+        assert!(core.require_coherent().is_ok());
+        core.edit_revision.set(0);
+        core.begin_semantic_edit()?.complete();
+        assert_eq!(core.edit_revision.get(), 1);
+        let result = catch_unwind(AssertUnwindSafe(|| -> IrResult<()> {
+            let _edit = core.begin_semantic_edit()?;
+            module.add_global("partial", 1i32)?;
+            panic!("interrupted emission");
+        }));
+        assert!(result.is_err());
+        assert_eq!(core.edit_revision.get(), 1);
+        module.as_view().mark_edited();
+        assert!(matches!(
+            module.as_view().verify_for_pass(),
+            Err(IrError::MutationInterrupted),
+        ));
+        assert!(matches!(module.verify(), Err(IrError::MutationInterrupted)));
+        Ok(())
+    }
+}
+
 fn reject_reserved_intrinsic_name(name: &str) -> IrResult<()> {
     match resolve_intrinsic_name(name) {
         IntrinsicNameResolution::NonIntrinsic => Ok(()),
@@ -1568,15 +1606,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     pub(crate) fn mark_edited(self) {
-        self.core.verification_state.set(PassVerification::Required);
+        if self.core.verification_state.get() == PassVerification::Current {
+            self.core.verification_state.set(PassVerification::Required);
+        }
     }
 
     pub(crate) fn verify_for_pass(self) -> IrResult<()> {
         // The driver starts with verified IR and discards this witness when
         // an edit phase can change it. Public unverify also discards it.
-        if self.core.verification_state.get() == PassVerification::Required {
-            Verifier::new(self).run()?;
-            self.restore_verified_for_pass();
+        match self.core.verification_state.get() {
+            PassVerification::Current => {}
+            PassVerification::Required => {
+                Verifier::new(self).run()?;
+                self.restore_verified_for_pass();
+            }
+            PassVerification::Interrupted => return Err(IrError::MutationInterrupted),
         }
         Ok(())
     }
@@ -1586,12 +1630,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     pub(crate) fn restore_verified_for_pass(self) {
-        self.core.verification_state.set(PassVerification::Current);
+        if self.core.verification_state.get() != PassVerification::Interrupted {
+            self.core.edited_since_verification.set(false);
+            self.core.verification_state.set(PassVerification::Current);
+        }
     }
 
     #[inline]
-    pub(crate) fn verification_generation(self) -> VerificationGeneration {
-        self.core.verification_generation
+    pub(crate) fn analysis_revision(self) -> AnalysisRevision {
+        AnalysisRevision {
+            verification: self.core.verification_generation,
+            shared: self.core.shared_revision.get(),
+        }
     }
 
     #[inline]
@@ -2385,9 +2435,63 @@ impl<B: ModuleBrand> core::fmt::Display for ModuleView<'_, B> {
 pub(crate) struct VerificationGeneration(u64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AnalysisRevision {
+    verification: VerificationGeneration,
+    shared: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum PassVerification {
     Required,
     Current,
+    Interrupted,
+}
+
+/// A pending semantic store. Only the completed write can clear interruption.
+#[must_use = "complete the edit after its storage is coherent"]
+pub(super) struct PendingSemanticEdit<'owner>(&'owner ModuleCore);
+
+impl PendingSemanticEdit<'_> {
+    pub(super) fn complete(self) {
+        self.0.verification_state.set(PassVerification::Required);
+    }
+}
+
+impl ModuleCore {
+    pub(super) fn require_coherent(&self) -> IrResult<()> {
+        if self.verification_state.get() == PassVerification::Interrupted {
+            return Err(IrError::MutationInterrupted);
+        }
+        Ok(())
+    }
+
+    // Called after preflight and immediately before the first semantic store.
+    // A caller that exits at any point before complete leaves a restricted owner.
+    pub(super) fn begin_semantic_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
+        self.require_coherent()?;
+        if !self.edited_since_verification.get() {
+            let next_revision = self
+                .edit_revision
+                .get()
+                .checked_add(1)
+                .ok_or(IrError::EditRevisionExhausted)?;
+            self.edit_revision.set(next_revision);
+            self.edited_since_verification.set(true);
+        }
+        self.verification_state.set(PassVerification::Interrupted);
+        Ok(PendingSemanticEdit(self))
+    }
+
+    pub(super) fn begin_shared_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
+        let next = self
+            .shared_revision
+            .get()
+            .checked_add(1)
+            .ok_or(IrError::EditRevisionExhausted)?;
+        let edit = self.begin_semantic_edit()?;
+        self.shared_revision.set(next);
+        Ok(edit)
+    }
 }
 
 /// Top-level IR container.
@@ -2397,6 +2501,9 @@ pub(super) struct ModuleCore {
     // Managed passes preserve results inside one generation via their reports.
     verification_generation: VerificationGeneration,
     verification_state: Cell<PassVerification>,
+    edit_revision: Cell<u64>,
+    shared_revision: Cell<u64>,
+    edited_since_verification: Cell<bool>,
     name: String,
     /// `source_filename = "..."` directive. Optional; upstream stores an
     /// empty string for absence, but `Option` keeps the missing directive
@@ -2578,6 +2685,9 @@ impl<'ctx> ModuleCore {
             id: ModuleId::fresh(),
             verification_generation: VerificationGeneration(0),
             verification_state: Cell::new(PassVerification::Required),
+            edit_revision: Cell::new(0),
+            shared_revision: Cell::new(0),
+            edited_since_verification: Cell::new(false),
             name: name.into(),
             source_filename: core::cell::RefCell::new(None),
             ctx: Context::new(),
@@ -6358,6 +6468,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// is also why `Module` must never grow a `Drop` impl — moving a field out
     /// of a `Drop` type is E0509.)
     pub fn verify(mut self) -> IrResult<Module<B, Verified>> {
+        self.core.require_coherent()?;
         // A *short* view, not `as_view()`: `self` is about to be moved from, so
         // it cannot lend a `'ctx`-long borrow of itself.
         Verifier::new(ModuleView::<B>::new(self.core())).run()?;

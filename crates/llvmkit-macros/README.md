@@ -38,11 +38,6 @@ nothing to the built artifact.
   wrapper. Helper attributes: `#[llvmkit(name = "...")]`, `#[llvmkit(packed)]`,
   `#[llvmkit(crate = path::to::ir)]`.
 
-- **`#[function_pass]` / `#[module_pass]`** — ergonomics sugar for the
-  capability-graded pass API. Each expands an inherent `impl Pass { fn run(..) }`
-  block into exactly the `FunctionPass` / `ModulePass` trait impl you could
-  hand-write, hiding the impl header, the associated-item block, and the `run`
-  lifetimes. Zero runtime cost: the output *is* that impl.
 
 ## Documentation
 

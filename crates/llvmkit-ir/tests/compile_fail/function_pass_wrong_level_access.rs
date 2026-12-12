@@ -8,24 +8,24 @@
 //! a whole-module capability onto a function pass. Upstream LLVM has no such
 //! level/capability distinction on its pass types.
 //!
-//! Primary error: `RewriteModule: FnAccess` is not satisfied (surfaced through
-//! the `#[function_pass]`-generated `type Access = RewriteModule` and the
-//! `FnCx<.., RewriteModule, ..>` context).
-
-use llvmkit_ir::function_pass;
+use llvmkit_ir::{DynBrand, FnCx, FnReport, FunctionPass, IrResult, RewriteModule};
 
 struct WrongLevel;
 
-// `RewriteModule` is a `ModAccess` rung; used as a `FunctionPass` `Access` it
-// fails the `FnAccess` bound. The `cx: FnCx<Self>` is the macro's readability
-// sentinel (full-path so the fixture needs no extra imports).
-#[function_pass(name = "wrong-level", access = RewriteModule)]
-impl WrongLevel {
-    fn run(
+impl FunctionPass<DynBrand> for WrongLevel {
+    type Access = RewriteModule;
+    type Requires = ();
+    const NAME: &'static str = "wrong-level";
+
+    fn run<'edit, 'context>(
         &mut self,
-        cx: llvmkit_ir::FnCx<Self>,
-    ) -> llvmkit_ir::IrResult<llvmkit_ir::FnReport> {
-        Ok(cx.done())
+        context: FnCx<'edit, '_, 'context, DynBrand, RewriteModule, ()>,
+    ) -> IrResult<FnReport<DynBrand>>
+    where
+        'context: 'edit,
+        Self: 'context,
+    {
+        Ok(context.done())
     }
 }
 

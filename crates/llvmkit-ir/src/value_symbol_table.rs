@@ -17,6 +17,7 @@ use core::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::value::{ValueData, ValueSlot};
+use crate::{BuilderError, InvalidValueNameReason, IrError, IrResult};
 
 /// Flat name → value-id table. Wrapped in `RefCell` so the same
 /// `&'ctx Function<'ctx>` borrow can read and write it.
@@ -26,9 +27,72 @@ pub(crate) struct ValueSymbolTable {
     last_unique: Cell<u32>,
 }
 
+pub(super) struct FreshValueName<'table> {
+    table: &'table ValueSymbolTable,
+    spelling: String,
+    suffix: Option<u32>,
+}
+
+impl FreshValueName<'_> {
+    /// The caller holds the insertion loan and invokes no external code
+    /// between selecting this spelling and installing the instruction.
+    pub(super) fn install(self, slot: ValueSlot, value: &ValueData) {
+        self.table
+            .by_name
+            .borrow_mut()
+            .insert(self.spelling.clone(), slot);
+        if let Some(suffix) = self.suffix {
+            self.table.last_unique.set(suffix);
+        }
+        *value.name.borrow_mut() = Some(self.spelling);
+    }
+}
+
+fn unique_spelling(requested: &str, suffix: u32, append_dot: bool) -> String {
+    let mut candidate = requested.to_owned();
+    if append_dot {
+        candidate.push('.');
+    }
+    candidate.push_str(&suffix.to_string());
+    candidate
+}
+
 impl ValueSymbolTable {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn prepare_local_name(&self, requested: &str) -> IrResult<FreshValueName<'_>> {
+        if requested.contains('\0') {
+            return Err(IrError::InvalidValueName {
+                name: requested.to_owned(),
+                reason: InvalidValueNameReason::ContainsNul,
+            });
+        }
+        let names = self.by_name.borrow();
+        if !names.contains_key(requested) {
+            return Ok(FreshValueName {
+                table: self,
+                spelling: requested.to_owned(),
+                suffix: None,
+            });
+        }
+        let starting_suffix = self.last_unique.get();
+        let mut suffix = starting_suffix;
+        loop {
+            suffix = suffix.wrapping_add(1);
+            let spelling = unique_spelling(requested, suffix, false);
+            if !names.contains_key(&spelling) {
+                return Ok(FreshValueName {
+                    table: self,
+                    spelling,
+                    suffix: Some(suffix),
+                });
+            }
+            if suffix == starting_suffix {
+                return Err(BuilderError::InstructionNameExhausted.into());
+            }
+        }
     }
 
     pub(crate) fn create_value_name(
@@ -50,11 +114,7 @@ impl ValueSymbolTable {
             let next_unique = self.last_unique.get().wrapping_add(1);
             self.last_unique.set(next_unique);
 
-            let mut candidate = requested.to_owned();
-            if append_dot {
-                candidate.push('.');
-            }
-            candidate.push_str(&next_unique.to_string());
+            let candidate = unique_spelling(requested, next_unique, append_dot);
             if !map.contains_key(&candidate) {
                 map.insert(candidate.clone(), id);
                 return candidate;

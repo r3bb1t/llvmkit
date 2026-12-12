@@ -288,7 +288,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `Check(!Resolver->isDeclarationForLinker(), …)` —
         // `hasAvailableExternallyLinkage() || isDeclaration()`, and a
         // function's `isDeclaration()` is an empty block list.
-        if *resolver_function.linkage.borrow() == Linkage::AvailableExternally
+        if resolver_function.linkage() == Linkage::AvailableExternally
             || resolver_function.basic_blocks.borrow().is_empty()
         {
             return Err(fail(

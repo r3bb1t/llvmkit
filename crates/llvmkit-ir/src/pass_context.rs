@@ -20,18 +20,27 @@
 //!
 //! A `RewriteModule` module pass reaches the raw module token through its
 //! mutator and adds a global; because the rung mutates, the driver returns
-//! `Module<Unverified>`. The `#[module_pass]` macro expands this to the raw
-//! [`ModulePass`](crate::ModulePass) impl — `ModCx<Self>`/`ModReport` in the
-//! signature are sentinels the macro rewrites, so they are not imported.
+//! `Module<Unverified>`.
 //!
 //! ```
-//! use llvmkit_ir::{Analyses, IrError, Module, Unverified, module_new, module_pass, run_module_pass};
+//! use llvmkit_ir::{Analyses, IrError, IrResult, ModCx, ModReport, Module, ModuleBrand,
+//!     ModulePass, RewriteModule, Unverified, module_new, run_module_pass};
 //!
 //! struct AddMarkerGlobal;
 //!
-//! #[module_pass(name = "add-marker-global", access = RewriteModule)]
-//! impl AddMarkerGlobal {
-//!     fn run(&mut self, cx: ModCx<Self>) -> IrResult<ModReport> {
+//! impl<B: ModuleBrand> ModulePass<B> for AddMarkerGlobal {
+//!     type Access = RewriteModule;
+//!     type Requires = ();
+//!     const NAME: &'static str = "add-marker-global";
+//!
+//!     fn run<'edit, 'context>(
+//!         &mut self,
+//!         cx: ModCx<'edit, '_, '_, 'context, B, RewriteModule, ()>,
+//!     ) -> IrResult<ModReport>
+//!     where
+//!         'context: 'edit,
+//!         Self: 'context,
+//!     {
 //!         let rewrite = cx.mutate(); // consumes `cx`; no all-preserved report left
 //!         rewrite.module_mut().add_global("marker", 0i32)?; // literal initializer
 //!         Ok(rewrite.done()) // RewriteModule floor: nothing preserved
@@ -112,10 +121,11 @@ use crate::{IntWidth, MetadataAttachmentKind, TailCallKind, Use, User};
 /// included — cannot call a setter on them. A mutating rung edits through its
 /// context's own entries, which take ids and witnesses of any capability.
 #[derive(Branded)]
-pub struct BasicBlockView<'ctx, B: ModuleBrand> {
+pub struct BasicBlockView<'ctx, B: ModuleBrand, Scope = ()> {
     id: ValueSlot,
     module: ModuleRef<'ctx, B, ReadOnly>,
     ty: TypeSlot,
+    scope: PhantomData<fn(Scope) -> Scope>,
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> BasicBlockView<'ctx, B> {
@@ -128,9 +138,26 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlockView<'ctx, B> {
             id: block.slot_trusting_same_module(),
             module: block.module.read_only(),
             ty: block.to_erased().ty().slot_trusting_same_module(),
+            scope: PhantomData,
         }
     }
+}
 
+impl<'context, B: ModuleBrand> BasicBlockView<'context, B> {
+    pub(super) fn with_function_scope<'module, 'function>(
+        self,
+        _: crate::InFunction<'module, 'function>,
+    ) -> BasicBlockView<'context, B, crate::InFunction<'module, 'function>> {
+        BasicBlockView {
+            id: self.id,
+            module: self.module,
+            ty: self.ty,
+            scope: PhantomData,
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     /// Underlying basic-block handle, at [`ReadOnly`].
     #[inline]
     pub(super) fn as_basic_block(
@@ -185,7 +212,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlockView<'ctx, B> {
     ) -> impl ExactSizeIterator<Item = InstructionView<'ctx, B, ReadOnly>>
     + DoubleEndedIterator
     + FusedIterator
-    + use<'ctx, B> {
+    + use<'ctx, B, Scope> {
         let module = self.module;
         let ids = self.as_basic_block().instruction_ids();
         ids.into_iter()
@@ -211,7 +238,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlockView<'ctx, B> {
     ) -> impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, ReadOnly>>
     + DoubleEndedIterator
     + FusedIterator
-    + use<'ctx, B> {
+    + use<'ctx, B, Scope> {
         self.as_basic_block().placed_instructions()
     }
 
@@ -277,7 +304,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for BlockInstructionViews<'ctx, 
 /// the innermost level of the idiomatic optimizer walk
 /// `for f in module { for bb in f { for inst in bb } }`. Sugar beside the
 /// named [`BasicBlockView::instructions`], not a replacement.
-impl<'ctx, B: ModuleBrand + 'ctx> IntoIterator for BasicBlockView<'ctx, B> {
+impl<'ctx, B: ModuleBrand, Scope> IntoIterator for BasicBlockView<'ctx, B, Scope> {
     type Item = InstructionView<'ctx, B, ReadOnly>;
     type IntoIter = BlockInstructionViews<'ctx, B>;
 

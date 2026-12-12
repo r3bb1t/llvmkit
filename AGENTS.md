@@ -267,7 +267,7 @@ derived cases can use the original fixture's stem as a subdirectory.
 | `crates/llvmkit-transforms/src/` | LLVM transformation ports and textual pass registry |
 | `crates/llvmkit-asmparser/src/` | Textual IR lexer and parser |
 | `crates/llvmkit-tablegen/` | Build-time intrinsic emitter and vendored TableGen inputs |
-| `crates/llvmkit-macros/src/` | `Branded`, `IrStruct`, and pass macros |
+| `crates/llvmkit-macros/src/` | `Branded` and `IrStruct` derives |
 | `crates/llvmkit-support/src/` | Spans and source locations |
 
 Crate examples live in Cargo projects under `examples/<name>/`. Each has a

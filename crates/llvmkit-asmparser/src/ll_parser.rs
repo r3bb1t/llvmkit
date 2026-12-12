@@ -11772,25 +11772,21 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // placeholder RAUW'd below.
         let f = self
             .module
-            .add_function_dyn(&name, fn_ty, linkage)
+            .function_builder::<Dyn, _>(name.as_str(), fn_ty)
+            .linkage(linkage)
+            .dso_local(dso_local)
+            .visibility(visibility)
+            .dll_storage_class(dll_storage_class)
+            .calling_conv(calling_conv)
+            .unnamed_addr(unnamed_addr)
+            .address_space(address_space)
+            .attribute_storage(attrs)
+            .build()
             .map_err(|e| ParseError::Expected {
                 expected: format!("valid function declaration: {e}").into(),
                 loc: decl_loc,
             })?;
         let f = self.module.view(f);
-        // `Fn->setLinkage(Linkage); maybeSetDSOLocal(DSOLocal, *Fn);
-        // Fn->setVisibility(Visibility); Fn->setDLLStorageClass(...)` — the
-        // linkage went in with the function, and `maybeSetDSOLocal` only ever
-        // sets the bit.
-        if dso_local {
-            f.set_dso_local(self.module, true);
-        }
-        f.set_visibility(self.module, visibility);
-        f.set_dll_storage_class(self.module, dll_storage_class);
-        f.set_calling_conv(self.module, calling_conv);
-        f.set_unnamed_addr(self.module, unnamed_addr);
-        f.set_address_space(self.module, address_space);
-        f.set_attributes(self.module, attrs);
         for (slot, name) in param_names.into_iter().enumerate() {
             if let Some(name) = name {
                 let slot = u32::try_from(slot).map_err(|_| ParseError::Expected {
@@ -11993,25 +11989,21 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // not reach this far into `parseFunctionHeader`.
         let f = self
             .module
-            .add_function_dyn(&name, fn_ty, linkage)
+            .function_builder::<Dyn, _>(name.as_str(), fn_ty)
+            .linkage(linkage)
+            .dso_local(dso_local)
+            .visibility(visibility)
+            .dll_storage_class(dll_storage_class)
+            .calling_conv(calling_conv)
+            .unnamed_addr(unnamed_addr)
+            .address_space(address_space)
+            .attribute_storage(attrs)
+            .build()
             .map_err(|e| ParseError::Expected {
                 expected: format!("valid function definition: {e}").into(),
                 loc: decl_loc,
             })?;
         let f = self.module.view(f);
-        // `Fn->setLinkage(Linkage); maybeSetDSOLocal(DSOLocal, *Fn);
-        // Fn->setVisibility(Visibility); Fn->setDLLStorageClass(...)` — the
-        // linkage went in with the function, and `maybeSetDSOLocal` only ever
-        // sets the bit.
-        if dso_local {
-            f.set_dso_local(self.module, true);
-        }
-        f.set_visibility(self.module, visibility);
-        f.set_dll_storage_class(self.module, dll_storage_class);
-        f.set_calling_conv(self.module, calling_conv);
-        f.set_unnamed_addr(self.module, unnamed_addr);
-        f.set_address_space(self.module, address_space);
-        f.set_attributes(self.module, attrs);
         for (slot, p) in param_names.iter().enumerate() {
             if let Some(n) = p {
                 let slot_u32 = u32::try_from(slot).map_err(|_| ParseError::Expected {

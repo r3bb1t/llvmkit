@@ -6,5 +6,5 @@ error[E0505]: cannot move out of `owned` because it is borrowed
 ...
 13 |     let _verified = owned.verify()?;
    |                     ^^^^^ move out of `owned` occurs here
-14 |     function.set_linkage(&module, Linkage::Internal);
-   |                          ------- borrow later used here
+14 |     function.set_calling_conv(&module, llvmkit_ir::CallingConv::default());
+   |                               ------- borrow later used here

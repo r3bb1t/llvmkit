@@ -18,7 +18,7 @@ workspace = true
 default = ["macros"]
 # The dependency itself is unconditional: the crate's own types use
 # `#[derive(Branded)]`. This feature gates only the user-facing macro
-# re-exports (`IrStruct`, `#[function_pass]`, `#[module_pass]`).
+# re-export for `IrStruct`.
 macros = []
 
 [dependencies]

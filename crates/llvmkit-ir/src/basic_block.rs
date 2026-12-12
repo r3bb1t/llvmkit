@@ -920,6 +920,29 @@ impl<
         self.data().instructions.borrow().next(instruction)
     }
 
+    pub(super) fn contains_instruction_before(
+        &self,
+        instruction: ValueSlot,
+        anchor: Option<ValueSlot>,
+    ) -> bool {
+        let instructions = self.data().instructions.borrow();
+        match anchor {
+            Some(anchor) => instructions
+                .iter()
+                .take_while(|slot| *slot != anchor)
+                .any(|slot| slot == instruction),
+            None => instructions.contains(instruction),
+        }
+    }
+
+    pub(super) fn instruction_preceding(&self, anchor: Option<ValueSlot>) -> Option<ValueSlot> {
+        let instructions = self.data().instructions.borrow();
+        match anchor {
+            Some(anchor) => instructions.prev(anchor),
+            None => instructions.last(),
+        }
+    }
+
     /// Iterate read-only instruction views in program order.
     ///
     /// The `use<..>` bound keeps `&self` *out* of the returned opaque type.

@@ -1,0 +1,145 @@
+# IR ownership feasibility slice
+
+Revision 3.3, approved on December 11, 2026. This document governs M0–M4
+of the ownership redesign. The December 6 handoff and subsequent review
+remain historical evidence. Follow the repository's D1–D11 doctrines.
+
+## Construction
+
+Emit immediately through the existing typed builder and its LLVM folding,
+operand-registration, insertion and naming paths. Successful calls produce
+real typed values. A later error preserves earlier successful calls. A
+compound operation such as CFG rewiring and PHI repair should validate the
+complete change before writing wherever practical.
+
+Keep the ordinary builder's persistent ID outputs. A protected position
+returns `Available<'point, K>` for the supported typed operations. This is
+an invariant marker over a real ID `K`, with private construction and an
+infallible `.id()` projection. Admission checks ownership, liveness, kind
+and availability at the actual position. A successful scoped result can be
+fed back to the same position without repeating those checks. A protected
+builder keeps the anchor and proof dependencies live, and cannot reposition
+or terminate. A helper can return a tuple of ordinary typed IDs.
+
+```rust,ignore
+let sum = builder.int_add(input, 1i32, "sum")?;
+let zero = builder.icmp_eq(sum, 0i32, "zero")?;
+```
+
+For repeated operands at one position, the same methods use the proof-bearing
+output selected by `Positioning::Output<K>`.
+
+```rust,ignore
+let (sum, zero) = builder.with_position(|position| {
+    let input = position.admit(input)?;
+    let sum = position.int_add(input, 1i32, "sum")?;
+    let zero = position.icmp_eq(sum, 0i32, "zero")?;
+    Ok((sum.id(), zero.id()))
+})?;
+```
+
+The callback runs with the existing builder at a fresh position identity.
+Its results are real IR as soon as the individual calls return. A callback
+error follows the same recovery rules as ordinary emission.
+
+Keep `Result` for real failures, including custom folders, representational
+capacity and semantic validation. Keep LLVM operation-family hooks, static
+type markers and instruction names. Both built-in folders and downstream
+folders share emission. The target folder contract has one associated error
+type capable of carrying `IrError`, and the default built-in error is
+`IrError`. A folded substitution must have the promised type and be
+available at the position. Reusing an existing value consumes no instruction
+name or body revision.
+
+## Mutation and observation
+
+Keep persistent IDs independent of generative module and function membership.
+An observation takes a real borrow. A writer needs exclusive authority and
+holds its admitted target internally. Keep mutation leaves private and
+expose read projections without writable cells. Begin with the paths
+exercised by the slice. Broader claims require migration of the other writers.
+
+Before a semantic write, check the revision successors the operation needs.
+Record interruption before the first potentially partial storage change.
+Complete publication only when storage is coherent. Keep the module-side
+state independent of destructor execution. A coherent refusal before writing
+can leave the current writer usable. An interrupted writer cannot publish a
+verified observation. First-write revision accounting distinguishes whole
+module, shared disruptive and body-local effects.
+
+Use ordinary adapted handlers and direct stateful pass implementations.
+The driver supplies shared generative membership when two injected analyses
+exchange operands. Keep the capability rungs, instrumentation and
+verification typestate. A failed driver returns the actual module. Preserve
+verified evidence when the committed state still supports it. Return coherent
+modified IR as unverified, and restrict recovery from interrupted mutation.
+
+Independent analysis bundles have separate provider configurations. A
+configuration change expires dependent results in its own bundle. At
+acquisition, check verification, subject and revision dependencies. A
+currently admitted query needs no per-operand revision check. Preserve
+audited body-local results across unrelated edits, and invalidate module
+summaries on a local edit.
+
+## Acceptance
+
+- M0 removes the pass-authoring attributes and exercises an ordinary adapter
+  and a direct stateful pass through the native drivers.
+- M1 exercises a private write leaf with wrong-owner admission, checked
+  revision reservation, a clean refusal, and caught unwinding after the
+  first write. The interrupted owner cannot mint a verified phase.
+- M2 exercises named typed addition and comparison with ordinary and scoped
+  operands, at block end and before an anchor. Test reuse of results, typed
+  tuple output, constant folding and a custom folder failure after a
+  successful instruction. Compile-fail cases cover proof escape, wrong
+  position, incompatible width, forging and destructive edits during a loan.
+- M3 exercises typed analysis exchange, provider replacement and independent
+  managers around an edit, with recoverable driver errors.
+- M4 runs the construction and pass tests on real IR and checks emitted LLVM
+  text, use lists, verification and rejected inputs. Use Rust 1.96.0 and
+  LLVM 22.1.4 fixture provenance. Compare release runs of lifting, scoped and
+  ordinary arithmetic, instrumentation and warm queries. Use at least 20
+  paired samples per workload, matching inputs and verified output. Report
+  timing distributions and allocations, and investigate a paired 95 percent
+  upper confidence bound above 1.05 for core workload time ratios.
+
+Evaluate contiguous `Vec<ValueData>` storage separately. Identity is a slot
+index and therefore survives relocation. Storage references must end before
+an exclusive write. Measure locality, relocation, allocation and peak memory
+on real modules before adopting a different arena backend. The writer and
+scope contracts apply with either backend.
+
+M5–M7, including workspace-wide mutation migration and persistent SSA
+redesign, follow review of the feasibility results.
+
+## Implementation boundaries
+
+The slice exercises integer addition and comparisons in the existing
+builder, ordinary and scoped analysis injection, a receiver-based
+DSO-local write, and recovery through single-pass drivers. Position
+admission supports integer constants, parameters of the current function
+and earlier definitions in the insertion block. Cross-block proofs need
+an observation backed by current CFG evidence.
+
+The checked write path reserves a revision at the first covered edit
+since verification and stores interruption before the first structural
+write. Function linkage, visibility and DSO-local setters also advance a
+shared revision used at both manager boundaries. Reuse across independently
+edited bodies needs the full dependency stamps. Bundle registration expires
+both caches outside provider execution. Completing the configuration
+boundary requires separating queries from registration in provider callbacks.
+
+The slice retains legacy setters, the existing arena and the existing
+folder error type. The recovering drivers are
+`run_function_pass_recover` and `run_module_pass_recover`. A mutating pass
+that returns an error after entry is conservatively classified as possibly
+modified, including a failure during prefetch. The drivers can return a
+verified module after a proven admission refusal. Pipeline recovery and
+complete leaf encapsulation still require implementation.
+
+Run the end-to-end case and structural regressions with the pinned toolchain.
+
+```sh
+cargo +1.96.0 test --locked -p llvmkit-ir --lib --test ownership_feasibility --test typestate_compile_fail --test upstream_registry_drift
+cargo +1.96.0 test --locked -p llvmkit-asmparser --test parser_corpus --test parser_module_headers --test typed_pass_handlers
+```

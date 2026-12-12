@@ -17,7 +17,7 @@ workspace = true
 [features]
 default = ["macros"]
 # Forwards to `llvmkit-ir/macros`: the user-facing macro re-exports
-# (`IrStruct`, `#[function_pass]`, `#[module_pass]`). The proc-macro crate is
+# for `IrStruct`. The proc-macro crate is
 # compiled either way; this only gates the re-export surface.
 macros = ["llvmkit-ir/macros"]
 

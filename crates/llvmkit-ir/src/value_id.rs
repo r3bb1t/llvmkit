@@ -689,6 +689,23 @@ impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
 }
 
 impl<W: IntWidth, B: ModuleBrand> sealed::Sealed for IntValueId<W, B> {}
+impl<W: IntWidth, B: ModuleBrand> IntValueId<W, B> {
+    pub(crate) fn resolve_available<'context, 'point, F, S, R>(
+        proof: crate::Available<'point, Self>,
+        builder: &crate::IrBuilder<'_, 'context, B, F, crate::ir_builder::At<'point, S>, R>,
+    ) -> IntValue<'context, W, B>
+    where
+        F: crate::IrBuilderFolder<'context, B>,
+        S: crate::Positioning,
+        R: ReturnMarker,
+    {
+        let module = builder.insert_block().to_erased().module;
+        let slot = proof.id().slot;
+        let ty = module.value_data(slot).ty;
+        IntValue::from_value_unchecked(Value::from_parts(slot, module, ty))
+    }
+}
+
 impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntValueId<W, B> {
     type View<C: Capability> = IntValue<'ctx, W, B, C>;
 

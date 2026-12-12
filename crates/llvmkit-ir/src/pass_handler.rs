@@ -10,7 +10,8 @@ use crate::analysis::memory_ssa::{MemorySsaAnalysis, MemorySsaRead};
 use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
 use crate::pass_access::{ModAccess, MutatingFn};
 use crate::pass_context::{
-    FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport, ModuleEditor,
+    BasicBlockView, FnCx, FnPatch, FnReport, FnReshape, FunctionView, ModCx, ModReport,
+    ModuleEditor,
 };
 use crate::pass_manager::analysis_manager::{
     FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
@@ -24,10 +25,18 @@ use crate::{
     PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, Unverified, VerifiedRead,
 };
 
+type Invariant<'identity> = PhantomData<fn(&'identity ()) -> &'identity ()>;
+
+/// Shared membership of function inputs extracted in one handler invocation.
+#[derive(Clone, Copy)]
+pub struct InFunction<'module, 'function>(Invariant<'module>, Invariant<'function>);
+
 /// An analysis result lent to a read handler for one invocation.
-pub struct FunctionAnalysisInput<'read, B: ModuleBrand, A, R> {
+pub struct FunctionAnalysisInput<'read, B: ModuleBrand, A, R, Scope = ()> {
     result: &'read R,
     marker: PhantomData<fn(B, A) -> B>,
+    function: FunctionView<'read, B>,
+    scope: Scope,
 }
 
 impl<B: ModuleBrand, A, R> FunctionAnalysisInput<'_, B, A, R> {
@@ -37,9 +46,30 @@ impl<B: ModuleBrand, A, R> FunctionAnalysisInput<'_, B, A, R> {
     }
 }
 
+impl<'read, B: ModuleBrand, A, R, Scope> FunctionAnalysisInput<'read, B, A, R, Scope> {
+    /// The function whose result was lent by the driver.
+    pub fn function(&self) -> FunctionView<'read, B> {
+        self.function
+    }
+}
+
 /// The forward dominator tree of the current function.
-pub type Dominators<'read, B> =
-    FunctionAnalysisInput<'read, B, DominatorTreeAnalysis, DominatorTree>;
+pub type Dominators<'read, B, Scope = ()> =
+    FunctionAnalysisInput<'read, B, DominatorTreeAnalysis, DominatorTree, Scope>;
+
+impl<'read, 'module, 'function, B: ModuleBrand>
+    Dominators<'read, B, InFunction<'module, 'function>>
+{
+    /// Walk reachable blocks with the membership shared by this invocation's inputs.
+    pub fn reachable_blocks(
+        &self,
+    ) -> impl Iterator<Item = BasicBlockView<'read, B, InFunction<'module, 'function>>> + '_ {
+        self.function
+            .basic_blocks()
+            .filter(|&block| self.result.is_reachable_from_entry(block))
+            .map(|block| block.with_function_scope(self.scope))
+    }
+}
 
 /// Editor lent to the application half of a body patch.
 pub type BodyEditor<'edit, B> = FnPatch<'edit, 'edit, 'edit, B, ()>;
@@ -59,7 +89,7 @@ mod sealed {
 /// Plumbing for argument inference. Only the driver can lend an input.
 #[doc(hidden)]
 pub trait FunctionInput<B: ModuleBrand>: sealed::Input {
-    type Read<'read>;
+    type Read<'read, 'module, 'function>;
 
     fn prefetch<'ctx>(
         _: CrateOnly,
@@ -67,11 +97,12 @@ pub trait FunctionInput<B: ModuleBrand>: sealed::Input {
         function: FunctionView<'_, B>,
     ) -> IrResult<()>;
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         _: CrateOnly,
         fam: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        _: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read;
 }
@@ -79,7 +110,7 @@ pub trait FunctionInput<B: ModuleBrand>: sealed::Input {
 impl<B: ModuleBrand> sealed::Input for FunctionView<'static, B> {}
 
 impl<B: ModuleBrand> FunctionInput<B> for FunctionView<'static, B> {
-    type Read<'read> = FunctionView<'read, B>;
+    type Read<'read, 'module, 'function> = FunctionView<'read, B>;
 
     fn prefetch<'ctx>(
         _: CrateOnly,
@@ -89,11 +120,12 @@ impl<B: ModuleBrand> FunctionInput<B> for FunctionView<'static, B> {
         Ok(())
     }
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         _: CrateOnly,
         _: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        _: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
@@ -104,7 +136,7 @@ impl<B: ModuleBrand> FunctionInput<B> for FunctionView<'static, B> {
 impl<B: ModuleBrand> sealed::Input for VerifiedRead<'static, B> {}
 
 impl<B: ModuleBrand> FunctionInput<B> for VerifiedRead<'static, B> {
-    type Read<'read> = VerifiedRead<'read, B>;
+    type Read<'read, 'module, 'function> = VerifiedRead<'read, B>;
 
     fn prefetch<'ctx>(
         _: CrateOnly,
@@ -114,11 +146,12 @@ impl<B: ModuleBrand> FunctionInput<B> for VerifiedRead<'static, B> {
         Ok(())
     }
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         _: CrateOnly,
         _: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        _: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
@@ -129,7 +162,7 @@ impl<B: ModuleBrand> FunctionInput<B> for VerifiedRead<'static, B> {
 impl<B: ModuleBrand> sealed::Input for AAResults<'static, B> {}
 
 impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
-    type Read<'read> = AAResults<'read, B>;
+    type Read<'read, 'module, 'function> = AAResults<'read, B>;
 
     fn prefetch<'ctx>(
         _: CrateOnly,
@@ -142,11 +175,12 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
         Ok(())
     }
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         _: CrateOnly,
         fam: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        _: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
@@ -163,7 +197,7 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
 impl<B: ModuleBrand> sealed::Input for MemorySsaRead<'static, B> {}
 
 impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
-    type Read<'read> = MemorySsaRead<'read, B>;
+    type Read<'read, 'module, 'function> = MemorySsaRead<'read, B>;
 
     fn prefetch<'ctx>(
         _: CrateOnly,
@@ -176,11 +210,12 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
         Ok(())
     }
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         token: CrateOnly,
         manager: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        scope: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
@@ -189,7 +224,7 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
             .ok_or(IrError::AnalysisNotCached {
                 name: type_name::<MemorySsaAnalysis>(),
             })?;
-        let alias = AAResults::extract(token, manager, function)?;
+        let alias = AAResults::extract(token, manager, function, scope)?;
         let dominators = manager
             .cached_result::<DominatorTreeAnalysis, _>(function)
             .ok_or(IrError::AnalysisNotCached {
@@ -199,6 +234,7 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
             graph,
             alias,
             dominators,
+            scope: PhantomData,
         })
     }
 }
@@ -206,7 +242,7 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
 impl<B: ModuleBrand> sealed::Input for ForwardIdfCalculator<'static, B> {}
 
 impl<B: ModuleBrand> FunctionInput<B> for ForwardIdfCalculator<'static, B> {
-    type Read<'read> = ForwardIdfCalculator<'read, B>;
+    type Read<'read, 'module, 'function> = ForwardIdfCalculator<'read, B>;
 
     fn prefetch<'ctx>(
         token: CrateOnly,
@@ -214,18 +250,19 @@ impl<B: ModuleBrand> FunctionInput<B> for ForwardIdfCalculator<'static, B> {
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
-        Dominators::prefetch(token, manager, function)
+        Dominators::<B>::prefetch(token, manager, function)
     }
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         token: CrateOnly,
         manager: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        scope: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
-        let dominators = Dominators::extract(token, manager, function)?;
+        let dominators = Dominators::<B>::extract(token, manager, function, scope)?;
         Ok(Self::Read::new(function, dominators.result()))
     }
 }
@@ -236,7 +273,7 @@ impl<B: ModuleBrand, A, R: 'static> FunctionInput<B> for FunctionAnalysisInput<'
 where
     A: for<'ctx> PrefetchableAnalysis<'ctx, B, Result = R>,
 {
-    type Read<'read> = FunctionAnalysisInput<'read, B, A, R>;
+    type Read<'read, 'module, 'function> = FunctionAnalysisInput<'read, B, A, R>;
 
     fn prefetch<'ctx>(
         _: CrateOnly,
@@ -250,11 +287,12 @@ where
         Ok(())
     }
 
-    fn extract<'read, 'ctx>(
+    fn extract<'read, 'ctx, 'module, 'function>(
         _: CrateOnly,
         fam: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-    ) -> IrResult<Self::Read<'read>>
+        _: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
@@ -266,6 +304,70 @@ where
         Ok(FunctionAnalysisInput {
             result,
             marker: PhantomData,
+            function,
+            scope: (),
+        })
+    }
+}
+
+impl<B: ModuleBrand> sealed::Input for Dominators<'static, B, InFunction<'static, 'static>> {}
+impl<B: ModuleBrand> FunctionInput<B> for Dominators<'static, B, InFunction<'static, 'static>> {
+    type Read<'read, 'module, 'function> = Dominators<'read, B, InFunction<'module, 'function>>;
+
+    fn prefetch<'ctx>(
+        token: CrateOnly,
+        manager: &mut FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'_, B>,
+    ) -> IrResult<()> {
+        Dominators::<B>::prefetch(token, manager, function)
+    }
+
+    fn extract<'read, 'ctx, 'module, 'function>(
+        token: CrateOnly,
+        manager: &'read FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'read, B>,
+        scope: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
+    where
+        'ctx: 'read,
+    {
+        let input = Dominators::<B>::extract(token, manager, function, scope)?;
+        Ok(FunctionAnalysisInput {
+            result: input.result,
+            marker: PhantomData,
+            function,
+            scope,
+        })
+    }
+}
+
+impl<B: ModuleBrand> sealed::Input for MemorySsaRead<'static, B, InFunction<'static, 'static>> {}
+impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B, InFunction<'static, 'static>> {
+    type Read<'read, 'module, 'function> = MemorySsaRead<'read, B, InFunction<'module, 'function>>;
+
+    fn prefetch<'ctx>(
+        token: CrateOnly,
+        manager: &mut FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'_, B>,
+    ) -> IrResult<()> {
+        MemorySsaRead::<B>::prefetch(token, manager, function)
+    }
+
+    fn extract<'read, 'ctx, 'module, 'function>(
+        token: CrateOnly,
+        manager: &'read FunctionAnalysisManager<'ctx, B>,
+        function: FunctionView<'read, B>,
+        scope: InFunction<'module, 'function>,
+    ) -> IrResult<Self::Read<'read, 'module, 'function>>
+    where
+        'ctx: 'read,
+    {
+        let input = MemorySsaRead::<B>::extract(token, manager, function, scope)?;
+        Ok(MemorySsaRead {
+            graph: input.graph,
+            alias: input.alias,
+            dominators: input.dominators,
+            scope: PhantomData,
         })
     }
 }
@@ -324,12 +426,44 @@ macro_rules! handler_arities {
     };
 }
 
-handler_arities!(
-    FunctionHandler,
-    FunctionInput,
-    FunctionView,
-    FunctionAnalysisManager
-);
+fn in_function<T, Handler>(handler: Handler) -> IrResult<T>
+where
+    Handler: for<'module, 'function> FnOnce(InFunction<'module, 'function>) -> IrResult<T>,
+{
+    handler(InFunction(PhantomData, PhantomData))
+}
+
+macro_rules! function_handler_tuple {
+    ($($arg:ident),*) => {
+        impl<B, H, O, $($arg,)*> FunctionHandler<B, ($($arg,)*), O> for H
+        where
+            B: ModuleBrand,
+            $($arg: FunctionInput<B>,)*
+            H: FnMut($($arg),*) -> O
+                + for<'read, 'module, 'function> FnMut($($arg::Read<'read, 'module, 'function>),*) -> O,
+        {
+            fn invoke<'read, 'ctx>(
+                &mut self,
+                _: CrateOnly,
+                _function: FunctionView<'read, B>,
+                _manager: &'read mut FunctionAnalysisManager<'ctx, B>,
+            ) -> IrResult<O>
+            where 'ctx: 'read
+            {
+                $($arg::prefetch(CrateOnly(()), _manager, _function)?;)*
+                in_function(|_scope| {
+                    Ok((self)($($arg::extract(CrateOnly(()), _manager, _function, _scope)?),*))
+                })
+            }
+        }
+    };
+}
+
+function_handler_tuple!();
+function_handler_tuple!(P1);
+function_handler_tuple!(P1, P2);
+function_handler_tuple!(P1, P2, P3);
+function_handler_tuple!(P1, P2, P3, P4);
 handler_arities!(
     ModuleHandler,
     ModuleInput,

@@ -1,6 +1,6 @@
 //! Function-scoped memory def-use graph from LLVM's `Analysis/MemorySSA.h`.
 
-use core::fmt;
+use core::{fmt, marker::PhantomData};
 use std::collections::{HashMap, HashSet};
 
 use crate::analysis::iterated_dominance_frontier::{DominatorTraversal, ForwardIdfCalculator};
@@ -134,24 +134,17 @@ impl<'ctx, B: ModuleBrand> FunctionAnalysisResult<'ctx, B> for MemorySsa<B> {
 }
 
 /// A verified function handler's live MemorySSA query.
-pub struct MemorySsaRead<'read, B: ModuleBrand> {
+pub struct MemorySsaRead<'read, B: ModuleBrand, Scope = ()> {
     pub(crate) graph: &'read MemorySsa<B>,
     pub(crate) alias: AAResults<'read, B>,
     pub(crate) dominators: &'read DominatorTree,
+    pub(crate) scope: PhantomData<fn(Scope) -> Scope>,
 }
 
-impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
+impl<'read, B: ModuleBrand, Scope> MemorySsaRead<'read, B, Scope> {
     /// The function represented by this graph.
     pub fn function(&self) -> FunctionView<'read, B> {
         self.alias.function()
-    }
-
-    /// Ordered memory accesses for a block in this graph.
-    pub fn accesses(&self, block: BlockId<Dyn, B>) -> Option<&[MemoryAccess<B>]> {
-        self.graph
-            .blocks
-            .get(&block)
-            .map(|data| data.accesses.as_slice())
     }
 
     /// Incoming edges of the block's memory phi, if present.
@@ -168,6 +161,25 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
     /// each CFG edge of every memory phi.
     pub fn verify(&self) -> IrResult<()> {
         self.graph.verify(&self.alias, self.dominators)
+    }
+}
+
+impl<'module, 'function, B: ModuleBrand>
+    MemorySsaRead<'_, B, crate::InFunction<'module, 'function>>
+{
+    /// Ordered memory accesses for a block from this function invocation.
+    pub fn accesses(
+        &self,
+        block: crate::BasicBlockView<'_, B, crate::InFunction<'module, 'function>>,
+    ) -> Option<&[MemoryAccess<B>]> {
+        self.graph.block_accesses(block.id())
+    }
+}
+
+impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
+    /// Ordered memory accesses for a saved block ID.
+    pub fn accesses(&self, block: BlockId<Dyn, B>) -> Option<&[MemoryAccess<B>]> {
+        self.graph.block_accesses(block)
     }
 
     pub(crate) fn assembly(&self) -> IrResult<impl fmt::Display + '_> {
@@ -418,6 +430,10 @@ fn phi_predecessors<B: ModuleBrand>(
 }
 
 impl<B: ModuleBrand> MemorySsa<B> {
+    fn block_accesses(&self, block: BlockId<Dyn, B>) -> Option<&[MemoryAccess<B>]> {
+        self.blocks.get(&block).map(|data| data.accesses.as_slice())
+    }
+
     fn access(&self, instruction: ValueId<B>) -> Option<&MemoryAccess<B>> {
         let position = self.positions.get(&instruction)?;
         self.blocks

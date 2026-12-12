@@ -9,34 +9,24 @@
 //!
 //! # Writing a pass
 //!
-//! A pass is one `impl` block. Declare a capability *rung* (`type Access`) — how
-//! much of the IR it may touch — plus the analyses it needs; the driver derives
-//! preservation and whether the output module stays [`Verified`]. Over-claiming
-//! what a pass preserves is a compile error, not a stale-analysis miscompile.
+//! Adapt an ordinary handler for typed analysis injection, or implement
+//! [`FunctionPass`] or [`ModulePass`] directly when a pass owns state.
 //!
 //! ```
-//! use llvmkit_ir::{function_pass, DominatorTreeAnalysis, IrResult};
+//! use llvmkit_ir::{Dominators, IrResult, ModuleBrand, inspect_function};
 //!
-//! struct EntryReachable;
-//!
-//! #[function_pass(name = "entry-reachable", access = Inspect, requires = [DominatorTreeAnalysis])]
-//! impl EntryReachable {
-//!     fn run(&mut self, cx: FnCx<Self>) -> IrResult<FnReport> {
-//!         let dt = cx.analysis::<DominatorTreeAnalysis, _>();
-//!         if let Some(entry) = cx.function().entry_block() {
-//!             let _reachable = dt.is_reachable_from_entry(entry);
-//!         }
-//!         Ok(cx.done()) // `Inspect` has no `cx.mutate()`; the module stays Verified
-//!     }
+//! fn inspect<B: ModuleBrand>(dominators: Dominators<'_, B>) -> IrResult<()> {
+//!     let _entry = dominators.function().entry_block();
+//!     Ok(())
 //! }
+//! let _pass = inspect_function(inspect::<llvmkit_ir::DynBrand>);
 //! ```
 //!
 //! Run one pass with [`run_function_pass`] / [`run_module_pass`], compose several
 //! at compile time with [`function_pipeline`] / [`module_pipeline`], or assemble
 //! one at run time with [`DynFunctionPipeline`]. **The full pass guide — the
 //! capability rungs, the three run modes, and mutating passes — is in the
-//! [`pass_manager`] module docs**; the `#[function_pass]` / `#[module_pass]`
-//! sugar is documented on [`macro@function_pass`]. Runnable end-to-end demos are
+//! [`pass_manager`] module docs**. Runnable end-to-end demos are
 //! in the umbrella crate's `llvmkit/examples/` (`pass_manager_demo`, `authored_pass`).
 //!
 //! # Where to look
@@ -305,9 +295,10 @@ pub use ir_builder::constant_folder::ConstantFolder;
 pub use ir_builder::folder::{IrBuilderFolder, TrustedFolder};
 pub use ir_builder::no_folder::NoFolder;
 pub use ir_builder::{
-    AllocaBuilder, BuilderPositionState, CallBuilder, CallSiteConfig, InPass, InsertPoint,
-    InsertionPlace, IrBuilder, LoadBuilder, PastAllocas, PositionedAtEnd, PositionedBefore,
-    Positioning, Repositionable, SelectArm, SelectNarrow, StoreBuilder, Terminating, Unpositioned,
+    AllocaBuilder, Available, BuilderPositionState, CallBuilder, CallSiteConfig, InPass,
+    InsertPoint, InsertionPlace, IrBuilder, LoadBuilder, PastAllocas, PositionedAtEnd,
+    PositionedBefore, Positioning, Repositionable, SelectArm, SelectNarrow, StoreBuilder,
+    Terminating, Unpositioned,
 };
 pub use layout_token::LayoutToken;
 pub use marker::{Dyn, Ptr, ReturnMarker};
@@ -337,11 +328,12 @@ pub use pass_context::{
     PatchFunctions, ReshapeFunctions, SwitchEdit, TermEdit,
 };
 pub use pass_handler::{
-    BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, ModuleAnalysisInput,
-    ModulePhases, alias_evaluator, alias_evaluator_with_queries, inspect_function, inspect_module,
-    inspect_module_with_functions, inspect_then_patch, inspect_then_reshape, inspect_then_rewrite,
-    iterative_function, iterative_module, iterative_patch, no_op_function, no_op_module,
-    print_memory_ssa, require_dominator_tree, verify_memory_ssa,
+    BodyEditor, CfgEditor, Dominators, FunctionAnalysisInput, FunctionPhases, InFunction,
+    ModuleAnalysisInput, ModulePhases, alias_evaluator, alias_evaluator_with_queries,
+    inspect_function, inspect_module, inspect_module_with_functions, inspect_then_patch,
+    inspect_then_reshape, inspect_then_rewrite, iterative_function, iterative_module,
+    iterative_patch, no_op_function, no_op_module, print_memory_ssa, require_dominator_tree,
+    verify_memory_ssa,
 };
 pub use pass_instrumentation::{PassInstrumentationAnalysis, PassInstrumentationCallbacks};
 pub use pass_manager::analysis_manager::{
@@ -356,10 +348,11 @@ pub use pass_manager::analysis_manager::{
 pub use pass_manager::{
     DynFunctionPipeline, DynModulePipeline, DynReadOnlyFunctionPipeline, DynReadOnlyModulePipeline,
     ForEachFunction, FunctionAdaptorInvalidation, FunctionPass, FunctionPassList, FunctionPipeline,
-    FunctionPipelineExecute, FunctionPipelineMember, ModulePass, ModulePassList, ModulePipeline,
-    ModulePipelineExecute, ModulePipelineMember, PassExecution, PipelineOutline, ProvidesToken,
-    ReadOnlyFn, ReadOnlyMod, VerdictCarry, for_each_function, function_pipeline, module_pipeline,
-    run_function_pass, run_module_pass,
+    FunctionPipelineExecute, FunctionPipelineMember, InterruptedModule, ModulePass, ModulePassList,
+    ModulePipeline, ModulePipelineExecute, ModulePipelineMember, PassExecution, PassFailure,
+    PipelineOutline, ProvidesToken, ReadOnlyFn, ReadOnlyMod, RecoveredModule, VerdictCarry,
+    for_each_function, function_pipeline, module_pipeline, run_function_pass,
+    run_function_pass_recover, run_module_pass, run_module_pass_recover,
 };
 pub use passes::optimization_level::{
     OptLevelO0, OptLevelO1, OptLevelO2, OptLevelO3, OptLevelOs, OptLevelOz, OptimizationLevel,
@@ -533,7 +526,7 @@ pub use vec_len::{Len, LenDyn, StaticVecLen, VecLen};
 // `bool`/`i8`/`i16`/`i32`/`i64`/`i128` are std types — no re-export.
 
 #[cfg(feature = "macros")]
-pub use llvmkit_macros::{IrStruct, function_pass, module_pass};
+pub use llvmkit_macros::IrStruct;
 
 /// Derive standard traits on branded analysis results without adding bounds on the brand.
 pub use llvmkit_macros::Branded;

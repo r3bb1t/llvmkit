@@ -64,6 +64,11 @@ fn typestate_compile_fail() {
     // cannot erase its anchor under it. Primary error is rustc's stable
     // `E0502`.
     t.compile_fail("tests/compile_fail/pass_builder_holds_its_context.rs");
+    t.compile_fail("tests/compile_fail/availability_requires_its_position.rs");
+    t.compile_fail("tests/compile_fail/available_cannot_escape.rs");
+    t.compile_fail("tests/compile_fail/available_proof_cannot_be_forged.rs");
+    t.compile_fail("tests/compile_fail/available_width_cannot_change.rs");
+    t.compile_fail("tests/compile_fail/memory_ssa_rejects_another_function_scope.rs");
     // An unpositioned builder has no insert point to save, so a snapshot
     // always names a block. Primary error is rustc's stable `E0277`, the
     // unmet `S::Place: InsertionPlace` bound.
@@ -216,7 +221,6 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/inspect_pass_cannot_mutate.rs");
     t.compile_fail("tests/compile_fail/undeclared_analysis_in_pass_body.rs");
     t.compile_fail("tests/compile_fail/mutating_pass_cannot_enter_readonly_dyn.rs");
-    t.compile_fail("tests/compile_fail/function_pass_missing_name.rs");
     t.compile_fail("tests/compile_fail/function_pass_wrong_level_access.rs");
     t.compile_fail("tests/compile_fail/claim_preserved_after_mutate.rs");
     // Cycle D slice D.2 (rung honesty, module surface): the module's

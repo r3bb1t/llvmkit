@@ -1906,6 +1906,12 @@ pub enum IrError {
     /// The module's cache generation counter has no successor.
     #[error("module verification generation is exhausted")]
     VerificationGenerationExhausted,
+    /// The IR edit revision has no successor.
+    #[error("module edit revision is exhausted")]
+    EditRevisionExhausted,
+    /// A structural change began but failed to complete.
+    #[error("an interrupted IR mutation must be repaired before continuing")]
+    MutationInterrupted,
     /// Synthetic debug information exhausted its LLVM-sized numbering.
     #[error("synthetic debug information numbering is exhausted")]
     DebugifyCounterExhausted,
@@ -2462,6 +2468,8 @@ impl IrError {
             // `AnalysisResultMissingAfterCaching`, above.
             Self::PassRequiresManagedExecution
             | Self::VerificationGenerationExhausted
+            | Self::EditRevisionExhausted
+            | Self::MutationInterrupted
             | Self::DebugifyCounterExhausted
             | Self::DebugifyOutput { .. }
             | Self::AliasEvaluationOutput { .. }
@@ -2821,6 +2829,16 @@ pub enum GepConstantError {
 /// text the condition was reported with, upstream's own where one exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum BuilderError {
+    /// The position would place an ordinary instruction before a required
+    /// leading instruction or within a required terminator sequence.
+    #[error("cannot emit ordinary instructions at this insertion position")]
+    IllegalInsertionPosition,
+    /// An operand's definition has no availability proof at this position.
+    #[error("value is unavailable at this insertion position")]
+    OperandUnavailable,
+    /// The requested local name and all LLVM numeric suffixes are occupied.
+    #[error("no unique spelling remains for the requested instruction name")]
+    InstructionNameExhausted,
     /// `position_at_end_dyn` of a block that already ends in a terminator
     /// (the typed `position_at_end` takes only an `Unterminated` block, so it
     /// cannot ask this).

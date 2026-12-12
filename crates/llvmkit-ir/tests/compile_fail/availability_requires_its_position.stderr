@@ -1,0 +1,28 @@
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/compile_fail/availability_requires_its_position.rs:12:13
+   |
+10 |         let value = first.admit(id)?;
+   |             ----- `value` declared here, outside of the closure body
+11 |         second.with_position(|second| {
+   |                               ------ `second` is a reference that is only valid in the closure body
+12 |             second.int_add(value, value, "wrong-position")?;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `second` escapes the closure body here
+   |
+   = note: requirement occurs because of the type `Available<'_, IntValueId<i32, DynBrand>>`, which makes the generic argument `'_` invariant
+   = note: the struct `Available<'point, K>` is invariant over the parameter `'point`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/compile_fail/availability_requires_its_position.rs:12:13
+   |
+ 9 |     first.with_position(|first| {
+   |                          -----
+   |                          |
+   |                          `first` is a reference that is only valid in the closure body
+   |                          has type `&mut IrBuilder<'_, '_, DynBrand, &ConstantFolder, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
+...
+12 |             second.int_add(value, value, "wrong-position")?;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |             |
+   |             `first` escapes the closure body here
+   |             argument requires that `'1` must outlive `'static`

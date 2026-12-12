@@ -11,6 +11,6 @@ fn main() -> IrResult<()> {
         .ret_void()?;
 
     let _verified = owned.verify()?;
-    function.set_linkage(&module, Linkage::Internal);
+    function.set_calling_conv(&module, llvmkit_ir::CallingConv::default());
     Ok(())
 }

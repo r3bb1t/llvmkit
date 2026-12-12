@@ -1343,7 +1343,7 @@ pub(crate) fn global_is_dso_local<B: ModuleBrand>(
 ) -> bool {
     match &module.context().value_data(id).kind {
         ValueKindData::GlobalVariable(data) => data.dso_local.get(),
-        ValueKindData::Function(data) => data.dso_local.get(),
+        ValueKindData::Function(data) => data.is_dso_local(),
         ValueKindData::GlobalAlias(data) => data.dso_local.get(),
         ValueKindData::GlobalIfunc(data) => data.dso_local.get(),
         _ => false,
@@ -1372,7 +1372,7 @@ fn global_has_external_weak_linkage<B: ModuleBrand>(
 fn global_linkage<B: ModuleBrand>(module: ModuleView<'_, B>, id: ValueSlot) -> Option<Linkage> {
     match &module.context().value_data(id).kind {
         ValueKindData::GlobalVariable(data) => Some(data.linkage.get()),
-        ValueKindData::Function(data) => Some(*data.linkage.borrow()),
+        ValueKindData::Function(data) => Some(data.linkage()),
         ValueKindData::GlobalAlias(data) => Some(data.linkage.get()),
         ValueKindData::GlobalIfunc(data) => Some(data.linkage.get()),
         _ => None,

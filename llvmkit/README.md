@@ -14,8 +14,7 @@ here, and every name below is a plain re-export.
   ConstantExpr construction/folding, the default ConstantFolder for the modeled
   LLVM 22.1.4 IR surface, `ApInt` / `ApFloat`, `DataLayout`, CFG, dominance,
   value-tracking queries, the auto-SSA frontend, the capability-graded
-  analysis / pass layer, and the `#[derive(IrStruct)]` / `#[function_pass]` /
-  `#[module_pass]` macros.
+  analysis and pass layer, and `#[derive(IrStruct)]`.
 - `llvmkit::asmparser` — textual LLVM IR (`.ll`) lexer and parser.
 - `llvmkit::support` — shared source-location utilities (`Span`, `Spanned`,
   `SourceMap`).

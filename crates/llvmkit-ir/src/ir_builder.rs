@@ -337,7 +337,7 @@ mod state_sealed {
 /// [`SsaBuilder`](crate::SsaBuilder) used to be such a caller; since 0.0.4
 /// cycle D it is one type whose cursor is data, and always stores a
 /// `PositionedAtEnd` inner builder.)
-pub trait BuilderPositionState: state_sealed::Sealed + 'static {
+pub trait BuilderPositionState: state_sealed::Sealed {
     /// Where the builder inserts, without a pass's lending: the state an
     /// [`InsertPoint`] saved from it restores to. A lent [`InPass<P>`]
     /// builder's is `P`; every other state's is itself.
@@ -360,11 +360,43 @@ impl<P: InsertionPlace> BuilderPositionState for InPass<P> {
 /// The positioned states: [`PositionedAtEnd`], [`PositionedBefore`] and a
 /// pass's lent [`InPass`] builder. The bound of every build an [`IrBuilder`]
 /// can make in any of them. Sealed.
-pub trait Positioning: BuilderPositionState {}
+pub trait Positioning: BuilderPositionState {
+    /// Persistent ID by default, or a scoped availability proof within a
+    /// protected position.
+    type Output<K: Copy>: Copy;
 
-impl Positioning for PositionedAtEnd {}
-impl Positioning for PositionedBefore {}
-impl<P: InsertionPlace> Positioning for InPass<P> {}
+    #[doc(hidden)]
+    fn output<K: Copy>(id: K, evidence: CrateOnly) -> Self::Output<K>;
+
+    #[doc(hidden)]
+    const CHECK_AVAILABILITY: bool;
+}
+
+macro_rules! persistent_position {
+    () => {
+        type Output<K: Copy> = K;
+        const CHECK_AVAILABILITY: bool = false;
+
+        fn output<K: Copy>(id: K, _: CrateOnly) -> K {
+            id
+        }
+    };
+}
+
+impl Positioning for PositionedAtEnd {
+    persistent_position!();
+}
+
+impl Positioning for PositionedBefore {
+    persistent_position!();
+}
+
+impl<P: InsertionPlace> Positioning for InPass<P> {
+    persistent_position!();
+}
+
+mod position;
+pub use position::{At, Available, IntoPositionedIntValue};
 
 /// The states a builder can be moved from: [`Unpositioned`],
 /// [`PositionedAtEnd`] and [`PositionedBefore`], every state but a pass's
@@ -1867,22 +1899,14 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<W, B>>
+    ) -> IrResult<S::Output<IntValueId<W, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
-        self.int_binop_flagged(
-            BinaryOpcode::Add,
-            lhs,
-            rhs,
-            name,
-            AddFlags::new(),
-            InstructionKindData::Add,
-        )
-        .map(|v| v.id())
+        self.int_add_with_flags::<W, Lhs, Rhs, Name>(lhs, rhs, AddFlags::new(), name)
     }
 
     /// Produce `sub lhs, rhs`. Mirrors `IRBuilder::CreateSub`.
@@ -2187,14 +2211,17 @@ where
         rhs: Rhs,
         flags: AddFlags,
         name: Name,
-    ) -> IrResult<IntValueId<W, B>>
+    ) -> IrResult<S::Output<IntValueId<W, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
-        self.int_binop_flagged(
+        self.module.require_coherent()?;
+        let lhs = lhs.lift(self, CrateOnly(()))?;
+        let rhs = rhs.lift(self, CrateOnly(()))?;
+        self.int_binop_values(
             BinaryOpcode::Add,
             lhs,
             rhs,
@@ -2202,7 +2229,7 @@ where
             flags,
             InstructionKindData::Add,
         )
-        .map(|v| v.id())
+        .map(|value| S::output(value.id(), CrateOnly(())))
     }
 
     /// Produce `sub lhs, rhs` with explicit [`crate::SubFlags`].
@@ -2440,8 +2467,37 @@ where
         Kind: FnOnce(BinaryOpData) -> InstructionKindData,
         N: AsRef<str>,
     {
+        self.module.require_coherent()?;
         let lhs = lhs.into_int_value(self.mutable_ref())?;
         let rhs = rhs.into_int_value(self.mutable_ref())?;
+        if S::CHECK_AVAILABILITY {
+            self.require_available(lhs.as_erased())?;
+            self.require_available(rhs.as_erased())?;
+        }
+        self.int_binop_values(opcode, lhs, rhs, name, flags, kind_ctor)
+    }
+
+    fn int_binop_values<W, Flags, Kind, Name>(
+        &self,
+        opcode: BinaryOpcode,
+        lhs: IntValue<'ctx, W, B>,
+        rhs: IntValue<'ctx, W, B>,
+        name: Name,
+        flags: Flags,
+        kind_ctor: Kind,
+    ) -> IrResult<IntValue<'ctx, W, B>>
+    where
+        W: IntWidth,
+        Flags: WriteBinopFlags,
+        Kind: FnOnce(BinaryOpData) -> InstructionKindData,
+        Name: AsRef<str>,
+    {
+        if W::static_bits().is_none() && lhs.ty() != rhs.ty() {
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::IntegerBinaryOperator,
+            }
+            .into());
+        }
         let mut payload = BinaryOpData::new(
             lhs.slot_trusting_same_module(),
             rhs.slot_trusting_same_module(),
@@ -2472,9 +2528,13 @@ where
             _ => self.folder.fold_int_bin_op(opcode, lhs, rhs)?,
         };
         if let Some(folded) = folded {
-            return self.accept_folded_int(folded, lhs);
+            let folded = self.accept_folded_int(folded, lhs)?;
+            if S::CHECK_AVAILABILITY {
+                self.require_available(folded.as_erased())?;
+            }
+            return Ok(folded);
         }
-        Ok(self.append_int_like(lhs, kind_ctor(payload), name))
+        self.append_checked_integer(lhs.ty(), kind_ctor(payload), name.as_ref())
     }
 
     /// Crate-internal helper: emit a binary op given a callback that
@@ -2496,16 +2556,7 @@ where
         F2: FnOnce(BinaryOpData) -> InstructionKindData,
         N: AsRef<str>,
     {
-        let lhs = lhs.into_int_value(self.mutable_ref())?;
-        let rhs = rhs.into_int_value(self.mutable_ref())?;
-        if let Some(folded) = self.folder.fold_int_bin_op(opcode, lhs, rhs)? {
-            return self.accept_folded_int(folded, lhs);
-        }
-        let payload = BinaryOpData::new(
-            lhs.slot_trusting_same_module(),
-            rhs.slot_trusting_same_module(),
-        );
-        Ok(self.append_int_like(lhs, kind_ctor(payload), name))
+        self.int_binop_flagged(opcode, lhs, rhs, name, IntBinOpFlags::new(), kind_ctor)
     }
 
     // ---- Type-erased integer binops (scalar OR integer-vector operands) ----
@@ -2565,6 +2616,11 @@ where
         F2: FnOnce(BinaryOpData) -> InstructionKindData,
         N: AsRef<str>,
     {
+        self.module.require_coherent()?;
+        if S::CHECK_AVAILABILITY {
+            self.require_available(lhs)?;
+            self.require_available(rhs)?;
+        }
         if lhs.ty() != rhs.ty() {
             return Err(BuilderError::OperandTypesDiffer {
                 operation: OperandCheck::IntegerBinaryOperator,
@@ -2604,7 +2660,11 @@ where
             _ => self.folder.fold_bin_op_dyn(opcode, lhs, rhs)?,
         };
         if let Some(folded) = folded {
-            return self.checked_folded_value(folded, lhs.ty().slot_trusting_same_module());
+            let folded = self.checked_folded_value(folded, lhs.ty().slot_trusting_same_module())?;
+            if S::CHECK_AVAILABILITY {
+                self.require_available(folded)?;
+            }
+            return Ok(folded);
         }
         // Internal: both operands were admitted by their lifts.
         let mut payload = BinaryOpData::new(
@@ -2612,11 +2672,11 @@ where
             rhs.slot_trusting_same_module(),
         );
         accepted.apply(&mut payload);
-        let inst = self.append_instruction(
+        let inst = self.append_checked_value(
             lhs.ty().slot_trusting_same_module(),
             kind_ctor(payload),
-            name,
-        );
+            name.as_ref(),
+        )?;
         Ok(inst.to_erased())
     }
 
@@ -8251,27 +8311,14 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
-        let lhs = lhs.into_int_value(self.mutable_ref())?;
-        let rhs = rhs.into_int_value(self.mutable_ref())?;
-        let i1 = self.mutable_ref().bool_type();
-        if let Some(folded) = self.folder.fold_int_cmp(pred, lhs, rhs)? {
-            return self.accept_folded_compare(folded).map(|folded| folded.id());
-        }
-        let payload = CmpInstData::new(
-            pred,
-            lhs.slot_trusting_same_module(),
-            rhs.slot_trusting_same_module(),
-        );
-        Ok(self
-            .append_int_at(i1, InstructionKindData::Icmp(payload), name)
-            .id())
+        self.int_cmp_with_flags::<W, Lhs, Rhs, Name>(pred, lhs, rhs, IcmpFlags::new(), name)
     }
 
     /// `icmp samesign` with explicit [`crate::IcmpFlags`]. Mirrors
@@ -8290,18 +8337,28 @@ where
         rhs: Rhs,
         flags: IcmpFlags,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
-        let lhs = lhs.into_int_value(self.mutable_ref())?;
-        let rhs = rhs.into_int_value(self.mutable_ref())?;
-        let i1 = self.mutable_ref().bool_type();
+        self.module.require_coherent()?;
+        let lhs = lhs.lift(self, CrateOnly(()))?;
+        let rhs = rhs.lift(self, CrateOnly(()))?;
+        if W::static_bits().is_none() && lhs.ty() != rhs.ty() {
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::IntegerCompare,
+            }
+            .into());
+        }
         if let Some(folded) = self.folder.fold_int_cmp(predicate, lhs, rhs)? {
-            return self.accept_folded_compare(folded).map(|folded| folded.id());
+            let folded = self.accept_folded_compare(folded)?;
+            if S::CHECK_AVAILABILITY {
+                self.require_available(folded.as_erased())?;
+            }
+            return Ok(S::output(folded.id(), CrateOnly(())));
         }
         let mut payload = CmpInstData::new(
             predicate,
@@ -8309,9 +8366,10 @@ where
             rhs.slot_trusting_same_module(),
         );
         payload.samesign = flags.samesign;
-        Ok(self
-            .append_int_at(i1, InstructionKindData::Icmp(payload), name)
-            .id())
+        let i1 = self.mutable_ref().bool_type();
+        let value =
+            self.append_checked_integer(i1, InstructionKindData::Icmp(payload), name.as_ref())?;
+        Ok(S::output(value.id(), CrateOnly(())))
     }
 
     /// `icmp samesign` with explicit [`crate::IcmpFlags`]. Both operands
@@ -8324,27 +8382,13 @@ where
         rhs: Rhs,
         flags: IcmpFlags,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
-        Lhs: IntoIntValue<'ctx, IntDyn, B>,
-        Rhs: IntoIntValue<'ctx, IntDyn, B>,
+        Lhs: IntoPositionedIntValue<'ctx, IntDyn, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, IntDyn, B, S>,
     {
-        let lhs = lhs.into_int_value(self.mutable_ref())?;
-        let rhs = rhs.into_int_value(self.mutable_ref())?;
-        let i1 = self.mutable_ref().bool_type();
-        if let Some(folded) = self.folder.fold_int_cmp(pred, lhs, rhs)? {
-            return self.accept_folded_compare(folded).map(|folded| folded.id());
-        }
-        let mut payload = CmpInstData::new(
-            pred,
-            lhs.slot_trusting_same_module(),
-            rhs.slot_trusting_same_module(),
-        );
-        payload.samesign = flags.samesign;
-        Ok(self
-            .append_int_at(i1, InstructionKindData::Icmp(payload), name)
-            .id())
+        self.int_cmp_with_flags::<IntDyn, Lhs, Rhs, Name>(pred, lhs, rhs, flags, name)
     }
 
     // Per-predicate convenience wrappers. Mirror the LLVM C++
@@ -8364,12 +8408,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Eq, lhs, rhs, name)
     }
@@ -8382,12 +8426,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Ne, lhs, rhs, name)
     }
@@ -8400,12 +8444,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Ult, lhs, rhs, name)
     }
@@ -8418,12 +8462,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Ule, lhs, rhs, name)
     }
@@ -8436,12 +8480,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Ugt, lhs, rhs, name)
     }
@@ -8454,12 +8498,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Uge, lhs, rhs, name)
     }
@@ -8472,12 +8516,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Slt, lhs, rhs, name)
     }
@@ -8490,12 +8534,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Sle, lhs, rhs, name)
     }
@@ -8508,12 +8552,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Sgt, lhs, rhs, name)
     }
@@ -8526,12 +8570,12 @@ where
         lhs: Lhs,
         rhs: Rhs,
         name: Name,
-    ) -> IrResult<IntValueId<bool, B>>
+    ) -> IrResult<S::Output<IntValueId<bool, B>>>
     where
         Name: AsRef<str>,
         W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
+        Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+        Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
     {
         self.int_cmp::<W, Lhs, Rhs, _>(IntPredicate::Sge, lhs, rhs, name)
     }
@@ -10713,6 +10757,62 @@ where
         name: N,
     ) -> Instruction<'ctx, Attached, B> {
         let name = name.as_ref();
+        let instruction = self.link_instruction(ty, kind);
+        if !name.is_empty()
+            && !Type::<B, ReadOnly>::new(ty, self.module).is_void()
+            && let Some(parent_fn_id) = self.insert_block().parent_id()
+        {
+            let parent_fn =
+                FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, self.mutable_ref());
+            parent_fn.set_local_value_name(instruction.slot_trusting_same_module(), Some(name));
+        }
+        instruction
+    }
+
+    fn append_checked_integer<W: IntWidth>(
+        &self,
+        ty: IntType<'ctx, W, B>,
+        kind: InstructionKindData,
+        requested: &str,
+    ) -> IrResult<IntValue<'ctx, W, B>> {
+        let instruction =
+            self.append_checked_value(ty.slot_trusting_same_module(), kind, requested)?;
+        Ok(IntValue::from_value_unchecked(instruction.to_erased()))
+    }
+
+    fn append_checked_value(
+        &self,
+        ty: TypeSlot,
+        kind: InstructionKindData,
+        requested: &str,
+    ) -> IrResult<Instruction<'ctx, Attached, B>> {
+        if S::CHECK_AVAILABILITY {
+            self.require_ordinary_insertion()?;
+        }
+        let name = if !requested.is_empty()
+            && let Some(parent) = self.insert_block().parent_id()
+        {
+            let function =
+                FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
+            Some(function.data().symbol_table.prepare_local_name(requested)?)
+        } else {
+            None
+        };
+        let edit = self.module.begin_semantic_edit()?;
+        let instruction = self.link_instruction(ty, kind);
+        if let Some(name) = name {
+            let slot = instruction.slot_trusting_same_module();
+            name.install(slot, self.module.context().value_data(slot));
+        }
+        edit.complete();
+        Ok(instruction)
+    }
+
+    fn link_instruction(
+        &self,
+        ty: TypeSlot,
+        kind: InstructionKindData,
+    ) -> Instruction<'ctx, Attached, B> {
         let bb = self.insert_block();
         // The insert block came from an infallible positioning call, which
         // cannot refuse a block of another module.
@@ -10735,37 +10835,10 @@ where
             }
             None => bb.append_instruction(id),
         }
-        if !name.is_empty()
-            && !Type::<B, ReadOnly>::new(ty, self.module).is_void()
-            && let Some(parent_fn_id) = bb.parent_id()
-        {
-            let parent_fn =
-                FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, self.mutable_ref());
-            parent_fn.set_local_value_name(id, Some(name));
-        }
         Instruction::from_parts(id, self.mutable_ref())
     }
 
-    /// Append `kind` at `like`'s type and wrap the result as width-`W`.
-    ///
-    /// Sound by construction: the instruction is created AT `like.ty()`, and
-    /// `like: IntValue<'ctx, W, B>` is W-typed, so the result is W-typed. This is the
-    /// only sanctioned way to attach an `IntValue<W>` marker to a freshly-appended
-    /// instruction whose type comes from an operand -- it removes the `from_value_unchecked`
-    /// assertion at the call site (see docs/design/unforgeable-markers-design.md, census pattern 1).
-    fn append_int_like<W: IntWidth, N: AsRef<str>>(
-        &self,
-        like: IntValue<'ctx, W, B>,
-        kind: InstructionKindData,
-        name: N,
-    ) -> IntValue<'ctx, W, B> {
-        // Internal: `like` is an operand its caller has already admitted.
-        let inst = self.append_instruction(like.ty().slot_trusting_same_module(), kind, name);
-        IntValue::<W, B>::from_value_unchecked(inst.to_erased())
-    }
-
-    /// Float analogue of `append_int_like`. Sound by construction: appended at `like.ty()`,
-    /// `like: FloatValue<'ctx, K, B>` is K-typed.
+    /// Append a floating-point result using the admitted operand's type.
     fn append_fp_like<K: FloatKind, N: AsRef<str>>(
         &self,
         like: FloatValue<'ctx, K, B>,

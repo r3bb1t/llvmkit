@@ -1,0 +1,9 @@
+error[E0451]: fields `id` and `point` of struct `Available` are private
+ --> tests/compile_fail/available_proof_cannot_be_forged.rs:7:9
+  |
+6 |     Available {
+  |     --------- in this type
+7 |         id,
+  |         ^^ private field
+8 |         point: PhantomData,
+  |         ^^^^^ private field

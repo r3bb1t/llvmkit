@@ -1,0 +1,33 @@
+error: lifetime may not live long enough
+ --> tests/compile_fail/memory_ssa_rejects_another_function_scope.rs:8:18
+  |
+4 | fn foreign<'module, 'left, 'right>(
+  |                     -----  ------ lifetime `'right` defined here
+  |                     |
+  |                     lifetime `'left` defined here
+...
+8 |     for block in dom.reachable_blocks() {
+  |                  ^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'right` must outlive `'left`
+  |
+  = help: consider adding the following bound: `'right: 'left`
+  = note: requirement occurs because of the type `FunctionAnalysisInput<'_, DynBrand, DominatorTreeAnalysis, DominatorTree, InFunction<'_, '_>>`, which makes the generic argument `DynBrand` invariant
+  = note: the struct `FunctionAnalysisInput<'read, B, A, R, Scope>` is invariant over the parameter `B`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+ --> tests/compile_fail/memory_ssa_rejects_another_function_scope.rs:9:17
+  |
+4 | fn foreign<'module, 'left, 'right>(
+  |                     -----  ------ lifetime `'right` defined here
+  |                     |
+  |                     lifetime `'left` defined here
+...
+9 |         let _ = memory.accesses(block);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'left` must outlive `'right`
+  |
+  = help: consider adding the following bound: `'left: 'right`
+  = note: requirement occurs because of the type `MemorySsaRead<'_, DynBrand, InFunction<'_, '_>>`, which makes the generic argument `DynBrand` invariant
+  = note: the struct `MemorySsaRead<'read, B, Scope>` is invariant over the parameter `B`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+help: `'left` and `'right` must be the same: replace one with the other

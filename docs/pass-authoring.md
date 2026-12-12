@@ -238,8 +238,8 @@ Rust callers can use `evaluate_aliases` for an owned report and
 
 `FunctionPass` and `ModulePass` are the underlying traits. For a
 context-based implementation, `Access` chooses the capability and
-`Requires` names the prefetched analyses. The `#[function_pass]` and
-`#[module_pass]` macros reduce that trait boilerplate. See the
+`Requires` names the prefetched analyses. Implement the traits directly when
+a pass carries state across invocations or needs to specify `REQUIRED`. See the
 [function and module pass traits](../crates/llvmkit-ir/src/pass_manager.rs)
 and [capability example](../llvmkit/examples/pass_manager_demo/README.md).
 
@@ -247,3 +247,33 @@ and [capability example](../llvmkit/examples/pass_manager_demo/README.md).
 before-pass callback can skip optional passes. The traits' `REQUIRED`
 constant marks a pass that runs even when a callback requests a skip.
 See the [callback API](../crates/llvmkit-ir/src/pass_instrumentation.rs).
+
+Use the recovering driver when an application needs the module after a pass
+error. Successful builder calls take effect immediately.
+
+```rust,ignore
+match run_function_pass_recover(pass, module, function, &mut analyses) {
+    Ok(module) => use_result(module),
+    Err(failure) => handle_failure(failure.module, failure.cause),
+}
+```
+
+In an inspection handler, advanced consumers can share one function scope
+between independently injected analyses.
+
+```rust,ignore
+fn inspect<'module, 'function, B: ModuleBrand>(
+    dom: Dominators<'_, B, InFunction<'module, 'function>>,
+    memory: MemorySsaRead<'_, B, InFunction<'module, 'function>>,
+) -> IrResult<()> {
+    for block in dom.reachable_blocks() {
+        let accesses = memory.accesses(block);
+        inspect_accesses(accesses)?;
+    }
+    Ok(())
+}
+```
+
+Pass `inspect` to `inspect_function` as usual. The driver supplies the common
+identity for that invocation. Save a block's ID when you need to refer to it
+later.

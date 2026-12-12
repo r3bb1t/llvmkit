@@ -46,7 +46,7 @@ on user-visible API failure modes; D11's test-provenance rule is tracked in
 | Pass mutates IR but reports everything preserved | D8, D1 | Pass returns a hand-written `PreservedAnalyses`; over-claiming leaves stale analyses that later passes miscompile against, caught only if a verifier/analysis-checker pass is opted in | The driver derives preservation from the pass capability and observed edits. An inspect handler has no editor. An iterative handler's read views expire before editing |
 | Declare an analysis dependency | D8, D1 | `getResult` runs an analysis and `getCachedResult` can report a cache miss | A typed handler parameter requests the result, and the adapter lends it for the read phase |
 | External crate authoring a module pass | D8, D1 | `PassInfoMixin`, with plugin wiring when loading an external pass into `opt` | Wrap an ordinary Rust handler with `inspect_module`, `inspect_then_rewrite`, or `iterative_module` |
-| Author a pass with the wrong rung, no name, or an undeclared analysis | D1, D8 | `PassInfoMixin` + plugin registration; a wrong rung, missing name, or typo'd pipeline entry fails at plugin-load or run time, if at all | `#[function_pass]` / `#[module_pass]` expand to the trait impl and make each slip a pinpointed compile error (a module-only rung fails the `FnAccess` bound, a missing `name` is a `syn::Error`, an undeclared analysis fails a `#[diagnostic::on_unimplemented]` bound) |
+| Author a pass with the wrong rung, no name, or an undeclared analysis | D1, D8 | `PassInfoMixin` and plugin registration | Direct trait implementations require `NAME` and check the access rung and declared analyses during compilation. Typed adapters derive those properties from the handler. |
 
 ### The D7 rows have one carve-out (and one that closed)
 
@@ -1150,7 +1150,6 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/claim_preserved_after_mutate.rs");
     t.compile_fail("tests/compile_fail/undeclared_analysis_in_pass_body.rs");
     t.compile_fail("tests/compile_fail/function_pass_wrong_level_access.rs");
-    t.compile_fail("tests/compile_fail/function_pass_missing_name.rs");
     t.compile_fail("tests/compile_fail/mutating_pass_cannot_enter_readonly_dyn.rs");
     // Phi authoring: raw builders unnameable, typed block-call edge (section 9):
     t.compile_fail("tests/compile_fail/raw_phi_builder_is_unnameable.rs");

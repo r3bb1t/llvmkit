@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::dominators::{DominatorTree, DominatorTreeAnalysis};
-use crate::module::{Module, ModuleBrand, ModuleId, ModuleView, VerificationGeneration, Verified};
+use crate::module::{AnalysisRevision, Module, ModuleBrand, ModuleId, ModuleView, Verified};
 use crate::pass_context::FunctionView;
 use crate::pass_instrumentation::PassInstrumentationCallbacks;
 use crate::support::cfg_update::CfgUpdate;
@@ -679,13 +679,13 @@ type FunctionOps<'ctx, B> = Rc<dyn FunctionAnalysisOps<'ctx, B> + 'ctx>;
 type ModuleOps<'ctx, B> = Rc<dyn ModuleAnalysisOps<'ctx, B> + 'ctx>;
 
 struct CachedFunctionResult<'ctx, B: ModuleBrand + 'ctx> {
-    verification: VerificationGeneration,
+    revision: AnalysisRevision,
     result: Box<dyn Any>,
     ops: FunctionOps<'ctx, B>,
 }
 
 struct CachedModuleResult<'ctx, B: ModuleBrand + 'ctx> {
-    verification: VerificationGeneration,
+    revision: AnalysisRevision,
     result: Box<dyn Any>,
     ops: ModuleOps<'ctx, B>,
 }
@@ -943,7 +943,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     {
         let id = TypeId::of::<A>();
         let ops: FunctionOps<'ctx, B> = Rc::new(FunctionOpsOf(analysis));
-        self.analyses.insert(id, ops);
+        let results = core::mem::take(&mut self.results);
+        let previous = self.analyses.insert(id, ops);
+        drop(previous);
+        drop(results);
     }
 
     /// Register a function-analysis pass whose result is CFG-incremental, keyed
@@ -957,7 +960,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     {
         let id = TypeId::of::<A>();
         let ops: FunctionOps<'ctx, B> = Rc::new(CfgFunctionOpsOf(analysis));
-        self.analyses.insert(id, ops);
+        let results = core::mem::take(&mut self.results);
+        let previous = self.analyses.insert(id, ops);
+        drop(previous);
+        drop(results);
     }
 
     /// Register `A` with its `Default` value unless an instance is already registered.
@@ -968,9 +974,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
     where
         A: FunctionAnalysis<'ctx, B> + Default,
     {
-        if !self.analyses.contains_key(&TypeId::of::<A>()) {
-            self.register_pass(A::default());
-        }
+        self.analyses
+            .entry(TypeId::of::<A>())
+            .or_insert_with(|| Rc::new(FunctionOpsOf(A::default())));
     }
 
     /// [`Self::ensure_registered_default`] for a CFG-incremental analysis: uses
@@ -983,9 +989,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         A: FunctionAnalysis<'ctx, B> + Default,
         A::Result: CfgIncremental<'ctx, B>,
     {
-        if !self.analyses.contains_key(&TypeId::of::<A>()) {
-            self.register_cfg_pass(A::default());
-        }
+        self.analyses
+            .entry(TypeId::of::<A>())
+            .or_insert_with(|| Rc::new(CfgFunctionOpsOf(A::default())));
     }
 
     /// Offer the recorded reshape `updates` to every cached CFG-incremental
@@ -1009,7 +1015,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         for (key, cached) in &mut self.results {
             if key.0 != module_id
                 || key.2 != function_id
-                || cached.verification != function.module().verification_generation()
+                || cached.revision != function.module().analysis_revision()
             {
                 continue;
             }
@@ -1033,12 +1039,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         'v: 'r,
     {
         let function = function.into();
+        function.module().core_ref().require_coherent()?;
         let key = function_key::<A, B>(function);
-        let verification = function.module().verification_generation();
+        let revision = function.module().analysis_revision();
         if self
             .results
             .get(&key)
-            .is_none_or(|entry| entry.verification != verification)
+            .is_none_or(|entry| entry.revision != revision)
         {
             self.results.remove(&key);
             let Some(ops) = self.analyses.get(&key.1).cloned() else {
@@ -1055,7 +1062,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
                 CachedFunctionResult {
                     result,
                     ops,
-                    verification,
+                    revision,
                 },
             );
             if let Some(callbacks) = &self.instrumentation {
@@ -1088,9 +1095,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         'ctx: 'v,
     {
         let function = function.into();
+        function.module().core_ref().require_coherent().ok()?;
         self.results
             .get(&function_key::<A, B>(function))
-            .filter(|entry| entry.verification == function.module().verification_generation())?
+            .filter(|entry| entry.revision == function.module().analysis_revision())?
             .result
             .downcast_ref::<R>()
     }
@@ -1122,7 +1130,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         self.results.retain(|key, entry| {
             key.0 != module_id
                 || key.2 != function_slot
-                || entry.verification == function.module().verification_generation()
+                || entry.revision == function.module().analysis_revision()
         });
         // `AnalysisResultLists[&IR]`: this function's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
@@ -1259,7 +1267,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     {
         let id = TypeId::of::<A>();
         let ops: ModuleOps<'ctx, B> = Rc::new(ModuleOpsOf(analysis));
-        self.analyses.insert(id, ops);
+        let results = core::mem::take(&mut self.results);
+        let previous = self.analyses.insert(id, ops);
+        drop(previous);
+        drop(results);
     }
 
     /// Register `A` with its `Default` value unless an instance is already registered.
@@ -1270,9 +1281,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
     where
         A: ModuleAnalysis<'ctx, B> + Default,
     {
-        if !self.analyses.contains_key(&TypeId::of::<A>()) {
-            self.register_pass(A::default());
-        }
+        self.analyses
+            .entry(TypeId::of::<A>())
+            .or_insert_with(|| Rc::new(ModuleOpsOf(A::default())));
     }
 
     /// Fetch the module's result for analysis `A`, running the pass and caching
@@ -1300,12 +1311,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         A: ModuleAnalysis<'ctx, B>,
         'ctx: 'v,
     {
+        module.core_ref().require_coherent()?;
         let key = module_key::<A, B>(module);
-        let verification = module.verification_generation();
+        let revision = module.analysis_revision();
         if self
             .results
             .get(&key)
-            .is_none_or(|entry| entry.verification != verification)
+            .is_none_or(|entry| entry.revision != revision)
         {
             self.results.remove(&key);
             let Some(ops) = self.analyses.get(&key.0).cloned() else {
@@ -1322,7 +1334,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
                 CachedModuleResult {
                     result,
                     ops,
-                    verification,
+                    revision,
                 },
             );
             if let Some(callbacks) = &self.instrumentation {
@@ -1354,9 +1366,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         'ctx: 'v,
     {
         let module = module.into();
+        module.core_ref().require_coherent().ok()?;
         self.results
             .get(&module_key::<A, B>(module))
-            .filter(|entry| entry.verification == module.verification_generation())?
+            .filter(|entry| entry.revision == module.analysis_revision())?
             .result
             .downcast_ref::<A::Result>()
     }
@@ -1379,7 +1392,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysisManager<'ctx, B> {
         let module = module.into();
         let module_id = module.id();
         self.results.retain(|key, entry| {
-            key.1 != module_id || entry.verification == module.verification_generation()
+            key.1 != module_id || entry.revision == module.analysis_revision()
         });
         // `AnalysisResultLists[&IR]`: this module's cached analyses.
         let cached: Vec<(TypeId, &'static str)> = self
@@ -1468,14 +1481,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> Analyses<'ctx, B> {
         }
     }
 
-    /// Register a function analysis (delegates to the inner FAM's `register_pass`).
+    /// Register a function analysis and expire dependent results in this bundle.
     pub fn register_function_analysis<A: FunctionAnalysis<'ctx, B>>(&mut self, analysis: A) {
+        let module_results = core::mem::take(&mut self.module.results);
         self.function.register_pass(analysis);
+        drop(module_results);
     }
 
-    /// Register a module analysis.
+    /// Register a module analysis and expire dependent results in this bundle.
     pub fn register_module_analysis<A: ModuleAnalysis<'ctx, B>>(&mut self, analysis: A) {
+        let function_results = core::mem::take(&mut self.function.results);
         self.module.register_pass(analysis);
+        drop(function_results);
     }
 
     /// Escape hatches for advanced callers who need a manager directly.

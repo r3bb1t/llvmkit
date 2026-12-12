@@ -85,11 +85,11 @@ use crate::support::floating_point_mode::DenormalMode;
 #[derive(Debug)]
 pub(super) struct FunctionData {
     pub(super) signature: TypeSlot,
-    pub(super) linkage: RefCell<Linkage>,
-    pub(super) visibility: RefCell<Visibility>,
+    linkage: RefCell<Linkage>,
+    visibility: RefCell<Visibility>,
     pub(super) dll_storage_class: RefCell<DllStorageClass>,
     /// `GlobalValue::IsDSOLocal`. See [`FunctionValue::is_dso_local`].
-    pub(super) dso_local: Cell<bool>,
+    dso_local: Cell<bool>,
     pub(super) calling_conv: RefCell<CallingConv>,
     pub(super) unnamed_addr: RefCell<UnnamedAddr>,
     pub(super) address_space: RefCell<AddressSpace>,
@@ -122,7 +122,93 @@ pub(super) struct FunctionData {
     pub(super) symbol_table: ValueSymbolTable,
 }
 
+impl<B: ModuleBrand> Module<B, Unverified> {
+    /// Change the linkage of a function in this module. Local linkage resets
+    /// visibility and DLL storage class and sets the DSO-local bit.
+    pub fn set_function_linkage<R: ReturnMarker>(
+        &mut self,
+        id: FunctionId<R, B>,
+        linkage: Linkage,
+    ) -> IrResult<()> {
+        let function = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        let reset_visibility = linkage.is_local();
+        let visibility = if reset_visibility {
+            Visibility::Default
+        } else {
+            function.visibility()
+        };
+        let reset_storage =
+            reset_visibility && function.dll_storage_class() != DllStorageClass::Default;
+        let set_dso_local = is_implicit_dso_local(linkage, visibility) && !function.is_dso_local();
+        if linkage == function.linkage()
+            && visibility == function.visibility()
+            && !reset_storage
+            && !set_dso_local
+        {
+            return self.core_ref().require_coherent();
+        }
+        let edit = self.core_ref().begin_shared_edit()?;
+        if reset_visibility {
+            *function.data().visibility.borrow_mut() = Visibility::Default;
+            *function.data().dll_storage_class.borrow_mut() = DllStorageClass::Default;
+        }
+        *function.data().linkage.borrow_mut() = linkage;
+        if set_dso_local {
+            function.data().dso_local.set(true);
+        }
+        edit.complete();
+        Ok(())
+    }
+
+    /// Change the visibility of a function in this module and set the
+    /// DSO-local bit when implied by its linkage and new visibility.
+    pub fn set_function_visibility<R: ReturnMarker>(
+        &mut self,
+        id: FunctionId<R, B>,
+        visibility: Visibility,
+    ) -> IrResult<()> {
+        let function = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        let set_dso_local =
+            is_implicit_dso_local(function.linkage(), visibility) && !function.is_dso_local();
+        if visibility == function.visibility() && !set_dso_local {
+            return self.core_ref().require_coherent();
+        }
+        let edit = self.core_ref().begin_shared_edit()?;
+        *function.data().visibility.borrow_mut() = visibility;
+        if set_dso_local {
+            function.data().dso_local.set(true);
+        }
+        edit.complete();
+        Ok(())
+    }
+
+    /// Set the DSO-local bit of an admitted function through its owner.
+    /// A foreign or absent function is refused before any write.
+    pub fn set_function_dso_local<R: ReturnMarker>(
+        &mut self,
+        id: FunctionId<R, B>,
+        dso_local: bool,
+    ) -> IrResult<()> {
+        let function = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        if function.is_dso_local() == dso_local {
+            return self.core_ref().require_coherent();
+        }
+        let edit = self.core_ref().begin_shared_edit()?;
+        function.data().dso_local.set(dso_local);
+        edit.complete();
+        Ok(())
+    }
+}
+
 impl FunctionData {
+    pub(super) fn linkage(&self) -> Linkage {
+        *self.linkage.borrow()
+    }
+
+    pub(super) fn is_dso_local(&self) -> bool {
+        self.dso_local.get()
+    }
+
     pub(super) fn new(
         signature: TypeSlot,
         linkage: Linkage,
@@ -465,47 +551,12 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// Linkage of this function.
     #[inline]
     pub fn linkage(self) -> Linkage {
-        *self.data().linkage.borrow()
-    }
-
-    /// Update linkage. Mirrors `GlobalValue::setLinkage`: a local linkage
-    /// resets the visibility and the DLL storage class to their defaults, and
-    /// a linkage under which the function is implicitly DSO-local sets
-    /// [`Self::is_dso_local`].
-    #[inline]
-    pub fn set_linkage(self, _module: &'ctx Module<B, Unverified>, linkage: Linkage)
-    where
-        C: CanMutate,
-    {
-        if linkage.is_local() {
-            *self.data().visibility.borrow_mut() = Visibility::Default;
-            *self.data().dll_storage_class.borrow_mut() = DllStorageClass::Default;
-        }
-        *self.data().linkage.borrow_mut() = linkage;
-        if self.is_implicit_dso_local() {
-            self.data().dso_local.set(true);
-        }
+        self.data().linkage()
     }
 
     #[inline]
     pub fn visibility(self) -> Visibility {
         *self.data().visibility.borrow()
-    }
-
-    /// Update visibility. Mirrors `GlobalValue::setVisibility`, which sets
-    /// [`Self::is_dso_local`] when the visibility makes the function
-    /// implicitly DSO-local. Its assertion that a local linkage keeps the
-    /// default visibility is not ported as a crash: the visibility is stored
-    /// as given.
-    #[inline]
-    pub fn set_visibility(self, _module: &'ctx Module<B, Unverified>, visibility: Visibility)
-    where
-        C: CanMutate,
-    {
-        *self.data().visibility.borrow_mut() = visibility;
-        if self.is_implicit_dso_local() {
-            self.data().dso_local.set(true);
-        }
     }
 
     #[inline]
@@ -523,12 +574,12 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
 
     /// Whether the function resolves within its own linkage unit. Mirrors
     /// `GlobalValue::isDSOLocal`: one bit, which `dso_local` and
-    /// [`Self::set_dso_local`] set, and [`Self::set_linkage`] and
-    /// [`Self::set_visibility`] set too when [`Self::is_implicit_dso_local`]
+    /// [`Module::set_function_dso_local`] sets directly. The module's
+    /// linkage and visibility setters can also set it when [`Self::is_implicit_dso_local`]
     /// holds.
     #[inline]
     pub fn is_dso_local(self) -> bool {
-        self.data().dso_local.get()
+        self.data().is_dso_local()
     }
 
     /// Whether this function has a body whose semantics cannot be replaced
@@ -561,15 +612,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     #[inline]
     pub fn is_implicit_dso_local(self) -> bool {
         is_implicit_dso_local(self.linkage(), self.visibility())
-    }
-
-    /// Mirrors `GlobalValue::setDSOLocal`.
-    #[inline]
-    pub fn set_dso_local(self, _module: &'ctx Module<B, Unverified>, dso_local: bool)
-    where
-        C: CanMutate,
-    {
-        self.data().dso_local.set(dso_local);
     }
 
     /// Calling convention.

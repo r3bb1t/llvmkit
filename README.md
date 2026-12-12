@@ -138,7 +138,7 @@ textual pipelines, and the underlying trait API.
 | `llvmkit-asmparser` | LLVM assembly lexer and parser |
 | `llvmkit-transforms` | Optimization passes and textual pipeline construction |
 | `llvmkit-support` | Source locations and related utilities |
-| `llvmkit-macros` | Derives and pass macros |
+| `llvmkit-macros` | `Branded` and `IrStruct` derives |
 | `llvmkit-tablegen` | Build-time intrinsic table generation |
 
 See the [documentation index](docs/README.md), [contributor rules](AGENTS.md),
