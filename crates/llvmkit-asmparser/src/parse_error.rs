@@ -18,8 +18,8 @@ use std::borrow::Cow;
 
 use llvmkit_support::Span;
 
-use llvmkit_ir::ConstantError;
 use llvmkit_ir::metadata::{SpecializedMetadataField, SpecializedMetadataKind};
+use llvmkit_ir::{ConstantError, IrError};
 
 use crate::ll_lexer::LexError;
 use crate::numbered_values::AddError as SlotAddError;
@@ -255,6 +255,10 @@ pub enum ParseError {
     #[error("{error}")]
     Constant { error: ConstantError, loc: Span },
 
+    /// The IR refused to apply an instruction metadata attachment.
+    #[error("expected valid instruction metadata attachment: {source}")]
+    InstructionMetadataAttachment { source: Box<IrError>, loc: Span },
+
     /// `redefinition of <symbol>` — mirrors `LLParser::checkValueID` and
     /// the `"redefinition of "` diagnostic site in `LLParser.cpp`.
     #[error("redefinition of {kind} '{sigil}{id}'", sigil = .kind.sigil())]
@@ -427,6 +431,7 @@ impl ParseError {
             ParseError::Expected { loc, .. }
             | ParseError::Message { loc, .. }
             | ParseError::Constant { loc, .. }
+            | ParseError::InstructionMetadataAttachment { loc, .. }
             | ParseError::Redefinition { loc, .. }
             | ParseError::UndefinedSymbol { loc, .. }
             | ParseError::DefinedWithWrongType { loc, .. }

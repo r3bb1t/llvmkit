@@ -582,8 +582,8 @@ impl<B: ModuleBrand> PendingInstructionAttachment<B> {
     fn apply(self, layout: &mut LayoutToken<'_, B>) -> ParseResult<()> {
         layout
             .set_instruction_metadata(self.instruction, self.kind, self.node)
-            .map_err(|error| ParseError::Expected {
-                expected: format!("valid instruction metadata attachment: {error}").into(),
+            .map_err(|error| ParseError::InstructionMetadataAttachment {
+                source: Box::new(error),
                 loc: self.loc,
             })
     }
