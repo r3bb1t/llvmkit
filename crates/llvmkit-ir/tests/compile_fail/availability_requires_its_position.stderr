@@ -19,7 +19,7 @@ error[E0521]: borrowed data escapes outside of closure
    |                          -----
    |                          |
    |                          `first` is a reference that is only valid in the closure body
-   |                          has type `&mut IrBuilder<'_, '_, DynBrand, &ConstantFolder, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
+   |                          has type `&mut IrBuilder<'_, '_, DynBrand, llvmkit_ir::ir_builder::PositionFolder<'_, ConstantFolder>, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
 ...
 12 |             second.int_add(value, value, "wrong-position")?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

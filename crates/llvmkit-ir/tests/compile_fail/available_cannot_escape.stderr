@@ -5,7 +5,7 @@ error: lifetime may not live long enough
    |                            --------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
    |                            |       |
    |                            |       return type of closure is Result<Available<'2, IntValueId<i32, DynBrand>>, IrError>
-   |                            has type `&mut IrBuilder<'_, '_, DynBrand, &ConstantFolder, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
+   |                            has type `&mut IrBuilder<'_, '_, DynBrand, llvmkit_ir::ir_builder::PositionFolder<'_, ConstantFolder>, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
    |
    = note: requirement occurs because of the type `Available<'_, IntValueId<i32, DynBrand>>`, which makes the generic argument `'_` invariant
    = note: the struct `Available<'point, K>` is invariant over the parameter `'point`
