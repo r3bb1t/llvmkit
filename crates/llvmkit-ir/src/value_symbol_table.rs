@@ -26,6 +26,9 @@ use crate::{BuilderError, InvalidValueNameReason, IrError, IrResult};
 pub(crate) struct ValueSymbolTable {
     by_name: RefCell<HashMap<String, ValueSlot>>,
     last_unique: Cell<u32>,
+    // Let a unit test fill the suffix space without allocating billions of names.
+    #[cfg(test)]
+    test_suffix_mask: Option<u32>,
 }
 
 fn unique_spelling(requested: &str, suffix: u32, append_dot: bool) -> String {
@@ -78,6 +81,10 @@ impl ValueSymbolTable {
         let mut suffix = starting_suffix;
         loop {
             suffix = suffix.wrapping_add(1);
+            #[cfg(test)]
+            if let Some(mask) = self.test_suffix_mask {
+                suffix &= mask;
+            }
             if let Entry::Vacant(entry) = names.entry(unique_spelling(requested, suffix, false)) {
                 let (slot, value) = insert(entry.key().clone())?;
                 entry.insert(slot);
@@ -179,6 +186,10 @@ impl ValueSymbolTable {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "value_symbol_table_tests/exhaustion.rs"]
+mod exhaustion;
 
 #[cfg(test)]
 mod tests {
