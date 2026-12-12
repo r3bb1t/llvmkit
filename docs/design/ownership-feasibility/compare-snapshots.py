@@ -21,20 +21,28 @@ DIAGNOSTICS = re.compile(
 )
 
 
-def unexpected(path):
+def unexpected(path, *, candidate):
     log = Path(path).read_text()
     harnesses = dict(re.findall(
-        r"(?m)^test (handler_compile_fail|memory_read_compile_fail|typestate_compile_fail)"
-        r" \.\.\. (ok|FAILED)$", log,
+        r"(?m)^test (\w+_compile_fail) \.\.\. (ok|FAILED)$", log,
     ))
-    if harnesses != {
+    expected = {
         "handler_compile_fail": "ok",
         "memory_read_compile_fail": "ok",
         "typestate_compile_fail": "FAILED",
-    } or "test result: FAILED. 2 passed; 1 failed; 0 ignored;" not in log:
+    }
+    if candidate:
+        expected["analysis_provider_compile_fail"] = "ok"
+    summary = (
+        f"test result: FAILED. {len(expected) - 1} passed; 1 failed; "
+        "0 ignored; 0 measured; 0 filtered out;"
+    )
+    if harnesses != expected or summary not in log:
         raise ValueError(f"{path} has unexpected trybuild harness results")
+    # libtest may print several concurrent harness timers between trybuild's
+    # fixture name and its result. Leave the diagnostic blocks untouched.
     log = re.sub(
-        r"(?m)^(test tests/[^\n]+?\.\.\. )test \w+ has been running for over \d+ seconds\n",
+        r"(?m)^(test tests/[^\n]+?\.\.\. )(?:test \w+ has been running for over \d+ seconds\n)+",
         r"\1", log,
     )
     matches = list(CASE.finditer(log))
@@ -61,7 +69,7 @@ def additions(expected, actual):
 
 
 def main(baseline, candidate):
-    pairs = [unexpected(baseline), unexpected(candidate)]
+    pairs = [unexpected(baseline, candidate=False), unexpected(candidate, candidate=True)]
     for count, failures in pairs:
         if failures.keys() != EXPECTED.keys():
             raise ValueError(f"unexpected fixture set for {count} cases: {failures.keys()}")
