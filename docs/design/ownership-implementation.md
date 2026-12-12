@@ -368,6 +368,72 @@ and use-list checks. Strict Clippy, formatting and license checks passed.
 Binary checks and strict rustdoc passed. Doctests gave 59 passes and
 8 ignored. Performance comparisons remain pending.
 
+### M5 exclusive CFG and SSA edits
+
+Checkpoint `4b80a59530703c54f396465f6452d879946d24f7` requires a
+mutable pass editor for mutations, including `FnPatch` folding, worklist
+erasure and `FnReshape` terminator edits. The SSA insertion adapter borrows
+its builder exclusively. A held terminator editor prevents a second loan.
+The block adjacency log represents an edge only once even when several
+terminator operands have the same destination. PHIs still need one
+incoming per edge. Cloning a region shares analysis invalidation across
+publications. Each publication stays armed through its bookkeeping.
+
+Admission now covers function signature refinement across open callbacks,
+worklists, named lookups and fresh instruction edit handles. The reviewer
+found a separate gap in placement witnesses acquired through a retained
+block. Check this path before relying on placement after interruption.
+
+`MintPlan` accounts for a first permanent hold on an existing schema
+name as well as definitions. Typed allocation, typed loads and typed
+block parameters preflight relevant name and revision effects before
+publishing the schema. See `module::signature_publication_tests` for the
+last available revision, name refusal and held-name cases. In the
+[Record example](ownership-implementation/record.rs), schema definition
+and seven body instructions are separate publications. The two stores
+include initialization before the first load. The ordinary builder
+does not borrow a coalescing writer. The current GEP still requests
+`inbounds nuw`. No flag change is part of this checkpoint.
+
+**Focused checks.** Rust 1.96.0 tree
+`7e00dba913f1a6fa17aae4165432c9503420a37e` passed 715 tests, strict
+workspace Clippy with all targets and features, strict rustdoc and 61
+doctests with eight ignored. The final tree
+`56f8fccd390fca4ee39d290d5a5ec1cd7c7b4ff5` adds the reviewed diagnostics
+and corrects the editor-loan fixture comment. All four typestate groups
+passed without overwriting expectations. The compiler rejects overlapping
+mutable editor loans with E0499. These are slice checks.
+
+```sh
+cargo +1.96.0 test --offline --locked --workspace --all-features --lib \
+    --test checked_phi_edges --test analysis_preservation --test checked_region_clone \
+    --test cfg_edit_plan --test typed_pass_handlers --test typed_edit_surface \
+    --test ownership_feasibility --test ssa_publication --test checked_instruction_clone \
+    --test checked_operand_replacement --test checked_phi_replacement --test ssa_builder \
+    --test builder_typed_memory --test struct_schema --test ordinary_forward_folding \
+    --test dead_code_elimination --test upstream_registry_drift --test loose_type_ratchet
+cargo +1.96.0 test --locked --offline --workspace --all-features --test typestate_compile_fail
+```
+
+**Release comparison remains open.** See the [recipe and raw evidence](ownership-implementation/m5-cfg/README.md)
+for M4 against `7e00dba9`. Equal IR, folding and use-list checks passed.
+The main 24 pairs flagged lifting (median 1.1985, upper 1.2104), cloning
+(1.3121, 1.3261) and invoke spilling (1.2632, 1.2709). Further 48-pair
+runs gave 1.2148/1.2196, 1.3262/1.3315 and 1.2764/1.2868 respectively.
+The main allocation counts rose by 14,408, 78,156 and 65,395. The
+lifting driver alone measured 1.3481/1.3583. The pre-clone control
+measured 1.0376/1.0548. Both verification-only controls improved.
+Investigate repeated predecessor admission on resume and final verification
+after CFG repair. The 64-pair warm MemorySSA run measured 1.0410/1.0466.
+Acquisition alone still exceeded the threshold in both controls. Retain
+the earlier 1.0515 warm repeat and flagged lifting evidence below.
+
+The measured module, value, instruction view, stored ID, available ID
+and positioned builder remained 32, 24, 24, 16, 16 and 48 bytes respectively.
+The checked add probe contained 20 integer comparisons against M4's 11.
+The protected probe retained six. These counts describe the emitted helper
+bodies, not dynamic branch counts. Recheck the cost after migration.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -440,9 +506,9 @@ target.
 
 | Boundary | Next proof required |
 | --- | --- |
-| Owner and storage | Finish exclusive loans for shared CFG, SSA and pass editor entry points. Recheck storage and the restricted write paths from the public owner through each internal writer. |
-| Persistent identities | Exercise interrupted signature refinement and symbol lookup. Reject foreign worklist entries and fresh edit targets for retired instructions. Review teardown, type changes and graph rewrites. |
-| Publication | Preflight typed memory registration, first schema name holds and instruction publication together where required. Complete region and CFG updates under the same guard as the edit. Preserve parallel incoming and reverse edges while recording changes to block adjacency. |
+| Owner and storage | Recheck storage and the restricted write paths from the public owner through each internal writer. |
+| Persistent identities | Review retained block snapshots, teardown, type changes, indirect lookups and graph rewrites. |
+| Publication | Exercise reverse-use counts for parallel incoming edges, audit remaining compound paths and verify interruption recovery under nested edits. |
 | Targets | Audit the remaining writable payload and placement paths. Keep target premises separate from coalesced analysis invalidation. Exercise dependent edits through CFG and SSA updates. |
 | Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
 

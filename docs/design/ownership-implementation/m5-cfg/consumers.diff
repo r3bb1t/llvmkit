@@ -1,0 +1,112 @@
+--- a/base/isolated/warm.rs
++++ b/base/isolated/warm.rs
+@@ -35,0 +36,8 @@
++#[inline(never)]
++fn lookup<'r>(
++    memory: &'r MemorySsaRead<'_, DynBrand>,
++    id: llvmkit_ir::ValueId<DynBrand>,
++) -> Option<&'r llvmkit_ir::MemoryAccess<DynBrand>> {
++    memory.access(id)
++}
++
+@@ -39 +47 @@
+-            black_box(memory.access(instruction.to_erased().id()));
++            black_box(lookup(&memory, instruction.to_erased().id()));
+--- a/base/docs/design/ownership-implementation/record.rs
++++ b/base/docs/design/ownership-implementation/record.rs
+@@ -13,6 +13,4 @@
+-    let function = key
+-        .globals()
+-        .add_typed_function::<i64, (), _>("increment", Linkage::External)?;
+-    let view = ir.resolve(function)?;
+-    let entry = view.append_basic_block(&mut key, "entry")?;
+-    let builder = view.builder(&mut key).position_at_end(entry)?;
++    let function = ir.add_typed_function::<i64, (), _>("increment", Linkage::External)?;
++    let view = ir.view(function);
++    let entry = view.append_basic_block(ir, "entry");
++    let builder = view.builder(&mut key).position_at_end(entry);
+@@ -24 +22 @@
+-    builder.typed_store(builder.resolve(next)?, offset)?;
++    builder.typed_store(builder.view(next), offset)?;
+--- a/head/isolated/warm.rs
++++ b/head/isolated/warm.rs
+@@ -16,2 +16,6 @@
+-    let function = ir.add_typed_function::<i32, (), _>("memory", Linkage::External)?;
+-    let entry = ir.view(function).append_basic_block(ir, "entry");
++    let function = layout
++        .globals()
++        .add_typed_function::<i32, (), _>("memory", Linkage::External)?;
++    let entry = ir
++        .resolve(function)?
++        .append_basic_block(&mut layout, "entry")?;
+@@ -35,0 +40,8 @@
++#[inline(never)]
++fn lookup<'r>(
++    memory: &'r MemorySsaRead<'_, DynBrand>,
++    id: llvmkit_ir::ValueId<DynBrand>,
++) -> Option<&'r llvmkit_ir::MemoryAccess<DynBrand>> {
++    memory.access(id)
++}
++
+@@ -39 +51 @@
+-            black_box(memory.access(instruction.to_erased().id()));
++            black_box(lookup(&memory, instruction.to_erased().id()));
+--- a/head/docs/design/ownership-implementation/warm.rs
++++ b/head/docs/design/ownership-implementation/warm.rs
+@@ -16,2 +16,6 @@
+-    let function = ir.add_typed_function::<i32, (), _>("memory", Linkage::External)?;
+-    let entry = ir.view(function).append_basic_block(ir, "entry");
++    let function = layout
++        .globals()
++        .add_typed_function::<i32, (), _>("memory", Linkage::External)?;
++    let entry = ir
++        .resolve(function)?
++        .append_basic_block(&mut layout, "entry")?;
+--- a/head/docs/design/ownership-feasibility/measure.rs
++++ b/head/docs/design/ownership-feasibility/measure.rs
+@@ -64,2 +64,4 @@
+-    let function = ir.add_typed_function::<i32, (i32, i32), _>("arith", Linkage::External)?;
+-    let view = ir.view(function);
++    let function = layout
++        .globals()
++        .add_typed_function::<i32, (i32, i32), _>("arith", Linkage::External)?;
++    let view = ir.resolve(function)?;
+@@ -67 +69,4 @@
+-    let entry = view.as_function().as_dyn().append_basic_block(ir, "entry");
++    let entry = view
++        .as_function()
++        .as_dyn()
++        .append_basic_block(&mut layout, "entry")?;
+@@ -111,2 +116,6 @@
+-    let function = ir.add_typed_function::<i32, (), _>("memory", Linkage::External)?;
+-    let entry = ir.view(function).append_basic_block(ir, "entry");
++    let function = layout
++        .globals()
++        .add_typed_function::<i32, (), _>("memory", Linkage::External)?;
++    let entry = ir
++        .resolve(function)?
++        .append_basic_block(&mut layout, "entry")?;
+@@ -187,2 +196,4 @@
+-    let function = ir.add_typed_function::<i32, (i32,), _>("instrument", Linkage::External)?;
+-    let view = ir.view(function);
++    let function = layout
++        .globals()
++        .add_typed_function::<i32, (i32,), _>("instrument", Linkage::External)?;
++    let view = ir.resolve(function)?;
+@@ -191 +202,3 @@
+-    let entry = view.as_function().append_basic_block(ir, "entry");
++    let entry = view
++        .as_function()
++        .append_basic_block(&mut layout, "entry")?;
+@@ -211,2 +224,4 @@
+-    let function = ir.add_typed_function::<bool, (i32,), _>("fold", Linkage::External)?;
+-    let view = ir.view(function);
++    let function = layout
++        .globals()
++        .add_typed_function::<bool, (i32,), _>("fold", Linkage::External)?;
++    let view = ir.resolve(function)?;
+@@ -214 +229,3 @@
+-    let entry = view.as_function().append_basic_block(ir, "entry");
++    let entry = view
++        .as_function()
++        .append_basic_block(&mut layout, "entry")?;
