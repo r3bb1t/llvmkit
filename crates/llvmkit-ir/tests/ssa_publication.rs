@@ -335,7 +335,22 @@ fn resumed_predecessors_keep_duplicate_branch_edges() -> IrResult<()> {
     b.seal_block(join)?;
     let phi = b.use_int_var(x)?.id();
     b.ret_void()?;
+    // Visit enough blocks in one loan to spill the small validation cache.
+    for name in ["spare", "last"] {
+        let block = b.create_block(name)?;
+        b.switch_to_block(block)?;
+        b.unreachable()?;
+    }
     b.finish()?;
+    assert!(ir.try_view(phi).is_some());
+
+    // Use-list order is independent of the saved edge log. Reverse all three
+    // edges, then check every filled block under a fresh loan.
+    ir.resolve(join.id())?
+        .to_erased()
+        .sort_use_list(&mut key, &[2, 1, 0])
+        .expect("three predecessor uses");
+    SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?.finish()?;
     assert!(ir.try_view(phi).is_some());
     module.verify().map(|_| ())
 }

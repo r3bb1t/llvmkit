@@ -227,8 +227,8 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     }
 
     /// Instructions in program order, each already paired with this block as a
-    /// [`PlacedInstruction`] — the mint that needs no check, since the block is
-    /// the one being walked.
+    /// [`PlacedInstruction`]. Snapshot admission checks the block's liveness
+    /// and owner once. The walk needs no per-item placement check.
     ///
     /// The view twin of
     /// [`BasicBlock::placed_instructions`](crate::BasicBlock::placed_instructions),
@@ -242,10 +242,12 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     #[inline]
     pub fn placed_instructions(
         &self,
-    ) -> impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, ReadOnly>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + use<'ctx, B, Scope> {
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, ReadOnly>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + use<'ctx, B, Scope>,
+    > {
         self.as_basic_block().placed_instructions()
     }
 
@@ -3107,7 +3109,10 @@ where
             | TerminatorKind::CatchReturn(_)
             | TerminatorKind::CleanupReturn(_)
             | TerminatorKind::CatchSwitch(_)
-            | TerminatorKind::Unreachable(_) => TermEdit::Uneditable(term),
+            | TerminatorKind::Unreachable(_) => TermEdit::Uneditable(InstructionView::from_parts(
+                term_id,
+                term.module.read_only(),
+            )),
         })
     }
 
@@ -4004,7 +4009,7 @@ where
     /// A terminator this surface does not edge-edit (`ret`, `unreachable`,
     /// `indirectbr`, `resume`, `catchret`, `cleanupret`, `catchswitch`),
     /// carrying its raw read-only view.
-    Uneditable(InstructionView<'m, B>),
+    Uneditable(InstructionView<'m, B, ReadOnly>),
 }
 
 impl MutatingFn for PatchBody {
@@ -4801,7 +4806,7 @@ mod tests {
             .function()
             .entry_block()
             .expect("definition has entry")
-            .placed_instructions()
+            .placed_instructions()?
             .last()
             .expect("the entry block ends in its terminator");
 

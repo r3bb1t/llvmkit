@@ -33,7 +33,7 @@ impl<B: ModuleBrand> FunctionPass<B> for TerminateMidBlock {
             .function()
             .entry_block()
             .expect("definition")
-            .placed_instructions()
+            .placed_instructions()?
             .last()
             .expect("terminator");
         reshape.builder_before(terminator)?.unreachable();

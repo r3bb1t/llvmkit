@@ -535,7 +535,7 @@ impl<B: ModuleBrand> FunctionPass<B> for ReachOutsideFunction<B> {
                 let anchor = other
                     .entry_block()
                     .expect("@other has a body")
-                    .placed_instructions()
+                    .placed_instructions()?
                     .next()
                     .expect("@other's entry holds its `ret`");
                 reshape.builder_before(anchor).err()
@@ -723,7 +723,7 @@ impl<B: ModuleBrand> FunctionPass<B> for AllocaBeforeEntryTerminator {
             .function()
             .entry_block()
             .expect("definition has entry")
-            .placed_instructions()
+            .placed_instructions()?
             .last()
             .expect("the entry block ends in its terminator");
         let i32_ty = reshape.module().i32_type();
@@ -1187,10 +1187,10 @@ impl<B: ModuleBrand> FunctionPass<B> for AssertUneditable {
             .entry_block()
             .expect("definition has entry");
         let edit = reshape.edit_terminator(entry.id())?;
-        assert!(
-            matches!(edit, TermEdit::Uneditable(_)),
-            "a `ret` terminator must narrow to TermEdit::Uneditable"
-        );
+        let TermEdit::Uneditable(view) = edit else {
+            panic!("a ret terminator must narrow to TermEdit::Uneditable")
+        };
+        let _: llvmkit_ir::InstructionView<'_, B, llvmkit_ir::ReadOnly> = view;
         Ok(reshape.done())
     }
 }

@@ -758,7 +758,7 @@ fn derived_fields_keep_their_types_before_a_terminator() -> Result<(), IrError> 
     let (point,) = function.params();
     let entry = function.append_basic_block(&mut layout, "entry")?;
     let (block, _) = IrBuilder::at_end(&mut layout, entry)?.ret(point)?;
-    let anchor = block.placed_instructions().last().unwrap();
+    let anchor = block.placed_instructions()?.last().unwrap();
     let rect_type = layout.types().get_or_insert_struct_of::<Rect>()?;
     let builder = IrBuilder::<_, _, _, llvmkit_ir::Dyn>::with_folder(&mut layout, NoFolder)
         .position_before(anchor)?;

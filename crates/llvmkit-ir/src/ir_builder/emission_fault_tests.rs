@@ -43,7 +43,7 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
             let interrupted = catch_unwind(AssertUnwindSafe(|| {
                 phases.edit(|editor| {
                     let entry = editor.function().entry_block().expect("definition");
-                    let anchor = entry.placed_instructions().last().expect("return");
+                    let anchor = entry.placed_instructions()?.last().expect("return");
                     let builder = editor.builder_before(anchor)?;
                     builder.int_add(input, 1i32, "interrupted")?;
                     Ok(())

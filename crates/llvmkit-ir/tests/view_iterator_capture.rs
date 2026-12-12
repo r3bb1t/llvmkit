@@ -140,7 +140,7 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
     // outlives the `block` it came from, exactly as the view walk does.
     let walk: Vec<_> = f
         .basic_blocks()
-        .flat_map(|block| block.placed_instructions())
+        .flat_map(|block| block.placed_instructions().expect("live block"))
         .collect();
 
     let named: Vec<String> = walk

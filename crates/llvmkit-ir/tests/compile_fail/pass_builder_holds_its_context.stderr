@@ -5,5 +5,5 @@ error[E0499]: cannot borrow `patch` as mutable more than once at a time
    |                       ----- first mutable borrow occurs here
 39 |         patch.erase(&doomed);
    |         ^^^^^ second mutable borrow occurs here
-40 |         let _ = builder.fence(AtomicOrdering::SequentiallyConsistent, SyncScope::System, "");
+40 |         let _ = builder.fence(
    |                 ------- first borrow later used here

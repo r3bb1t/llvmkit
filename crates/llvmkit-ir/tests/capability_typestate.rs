@@ -624,7 +624,13 @@ fn block_view_routes<S: ModuleState>(m: &Module<DynBrand, S>) -> [(&'static str,
         ),
         (
             "BasicBlockView::placed_instructions",
-            capability(block.placed_instructions().next().expect("not empty")),
+            capability(
+                block
+                    .placed_instructions()
+                    .expect("live block")
+                    .next()
+                    .expect("not empty"),
+            ),
         ),
         (
             "BasicBlockView terminator",

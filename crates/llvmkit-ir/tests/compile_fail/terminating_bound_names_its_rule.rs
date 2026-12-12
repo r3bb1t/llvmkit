@@ -45,7 +45,7 @@ impl<B: ModuleBrand> FunctionPass<B> for CloseThroughHelper {
             .function()
             .entry_block()
             .expect("definition")
-            .placed_instructions()
+            .placed_instructions()?
             .last()
             .expect("terminator");
         close(reshape.builder_before(terminator)?);

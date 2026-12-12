@@ -49,7 +49,7 @@ landingpad:
         .last()
         .unwrap();
     let (landingpad, ret) = {
-        let mut sites = block.placed_instructions();
+        let mut sites = block.placed_instructions()?;
         (sites.next().unwrap(), sites.next().unwrap())
     };
     let folder = llvmkit_ir::NoFolder;

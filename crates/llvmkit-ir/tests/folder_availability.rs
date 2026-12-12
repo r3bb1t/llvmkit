@@ -64,7 +64,7 @@ fn check_substitute(cfg: Cfg) -> IrResult<()> {
         builder.ret(folded)?;
     } else {
         let (block, _) = IrBuilder::at_end(&mut layout, merge)?.ret(argument)?;
-        let anchor = block.placed_instructions().last().expect("return");
+        let anchor = block.placed_instructions()?.last().expect("return");
         let builder =
             IrBuilder::<_, _, _, i32>::with_folder(&mut layout, folder).position_before(anchor)?;
         let folded = builder.int_add(argument, 0i32, "folded");
@@ -147,7 +147,7 @@ fn ordinary_folds_use_closed_cfg_evidence_for_callbr_results() -> IrResult<()> {
         let (merge, _) = IrBuilder::at_end(&mut layout, merge)?.ret(0i32)?;
         let prior = callbr.as_view().to_erased();
         let input: IntValue<'_, i32, DynBrand> = prior.try_into()?;
-        let anchor = merge.placed_instructions().last().expect("return");
+        let anchor = merge.placed_instructions()?.last().expect("return");
         let builder = IrBuilder::<_, _, _, i32>::with_folder(&mut layout, Reuse(prior))
             .position_before(anchor)?;
         let folded = builder.int_add(input, 0i32, "reuse");

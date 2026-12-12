@@ -1049,12 +1049,9 @@ impl<
     /// with this block as a [`PlacedInstruction`] — the witness the entries
     /// that insert or move relative to an instruction take.
     ///
-    /// The mint that needs no check. [`instructions`](Self::instructions)
-    /// yields bare views, and turning one into a witness costs an
-    /// [`InstructionView::placed`] that answers `Option` because it reads the
-    /// instruction's own parent field. Here the block is the one being walked,
-    /// so every element of this list is in it by construction and there is
-    /// nothing to refuse.
+    /// Checks the block's liveness and its owner's coherence once before
+    /// taking the snapshot. Every instruction in the admitted list belongs
+    /// to this block, so there is no per-element parent lookup or failure.
     ///
     /// A snapshot, exactly as [`instructions`](Self::instructions) is: the ids
     /// are read out once and the iterator owns them, so an edit during the walk
@@ -1064,35 +1061,38 @@ impl<
     /// one re-read the current block and refuse a stale one with
     /// [`IrError::InstructionHasNoParent`].
     ///
-    /// Carries the same `use<..>` bound as
-    /// [`instructions`](Self::instructions), and for the same reason:
-    /// `blocks.flat_map(|block| block.placed_instructions())` would not
-    /// borrow-check without it.
+    /// The iterator owns the snapshot and can outlive the block handle,
+    /// as with [`instructions`](Self::instructions).
     ///
     /// No upstream counterpart: `BasicBlock::iterator` yields `Instruction &`,
     /// whose `getParent()` upstream's callers dereference without asking
     /// whether it is null.
     pub fn placed_instructions(
         &self,
-    ) -> impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, C>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + use<'ctx, R, Term, B, Params, C> {
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, C>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + use<'ctx, R, Term, B, Params, C>,
+    > {
         let module = self.module;
+        module.require_live(self.id)?;
         let block = BlockId::<Dyn, B>::from_raw(module.id(), self.id);
         let ids = self.instruction_ids();
-        ids.into_iter().map(move |id| {
+        Ok(ids.into_iter().map(move |id| {
             PlacedInstruction::in_block(InstructionView::from_parts(id, module), block)
-        })
+        }))
     }
 
     /// The instruction anchor after this block's leading PHIs and EH pad.
     ///
     /// Selects the instruction at LLVM's `BasicBlock::getFirstInsertionPt`.
     /// Returns `None` if that position is at the end of the block, including
-    /// when a `catchswitch` is both the pad and terminator. The anchor uses
+    /// when a `catchswitch` is both the pad and terminator. An interrupted
+    /// owner or retired block also has no available anchor. The anchor uses
     /// llvmkit's usual builder placement for any attached debug records.
     pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
+        self.module.require_live(self.id).ok()?;
         let list = self.data().instructions.borrow();
         let mut instructions = list
             .iter()

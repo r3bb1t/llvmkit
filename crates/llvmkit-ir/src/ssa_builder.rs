@@ -561,6 +561,40 @@ impl<B: ModuleBrand> SsaState<B> {
     }
 }
 
+/// The cache lasts only for this builder loan. A resumed cursor often
+/// touches just a few blocks before it is parked again.
+enum CheckedPredecessors {
+    Inline([Option<ValueSlot>; 4]),
+    Many(HashSet<ValueSlot>),
+}
+
+impl CheckedPredecessors {
+    fn contains(&self, slot: ValueSlot) -> bool {
+        match self {
+            Self::Inline(checked) => checked.contains(&Some(slot)),
+            Self::Many(checked) => checked.contains(&slot),
+        }
+    }
+
+    fn insert(&mut self, slot: ValueSlot) {
+        match self {
+            Self::Inline(checked) => {
+                if let Some(empty) = checked.iter_mut().find(|entry| entry.is_none()) {
+                    *empty = Some(slot);
+                    return;
+                }
+                let mut all = HashSet::with_capacity(checked.len() + 1);
+                all.extend(checked.iter().flatten().copied());
+                all.insert(slot);
+                *self = Self::Many(all);
+            }
+            Self::Many(checked) => {
+                checked.insert(slot);
+            }
+        }
+    }
+}
+
 /// Cranelift-`FunctionBuilder`-style layer on top of the typed
 /// [`IrBuilder`] implementing Braun et al.'s on-the-fly SSA construction
 /// (sealed blocks, incomplete phis, trivial-phi elimination). See the
@@ -602,7 +636,7 @@ where
     /// The builder's exclusive layout loan protects the checked sets,
     /// and `terminate` publishes its own new edges to both representations.
     /// A fresh builder knows all its blocks from construction.
-    checked_predecessors: Option<HashSet<ValueSlot>>,
+    checked_predecessors: Option<CheckedPredecessors>,
     declaration_scope: u64,
     writer_revision: core::cell::Cell<u64>,
     /// The borrow of the module's [`LayoutToken`](crate::LayoutToken), taken
@@ -678,7 +712,8 @@ where
             function,
             folder,
             cursor: None,
-            checked_predecessors: (!state.block_order.is_empty()).then(HashSet::new),
+            checked_predecessors: (!state.block_order.is_empty())
+                .then_some(CheckedPredecessors::Inline([None; 4])),
             state,
             declaration_scope: module.next_ssa_builder_id()?,
             writer_revision: core::cell::Cell::new(0),
@@ -916,13 +951,18 @@ where
         if block.owner != self.state.id {
             return Err(IrError::SsaForeignBlock);
         }
+        // BlockId::slot_in has checked both coherence and liveness.
         let slot = block.id.slot_in(self.module_ref())?;
-        self.require_block(slot)?;
+        self.require_membership(slot)?;
         Ok(slot)
     }
 
     fn require_block(&self, slot: ValueSlot) -> IrResult<()> {
         self.module_ref().require_live(slot)?;
+        self.require_membership(slot)
+    }
+
+    fn require_membership(&self, slot: ValueSlot) -> IrResult<()> {
         if !self.state.preds.contains_key(&slot)
             || !self.function.data().basic_blocks.borrow().contains(slot)
         {
@@ -939,7 +979,7 @@ where
         let Some(checked) = &mut self.checked_predecessors else {
             return Ok(());
         };
-        if checked.contains(&slot) {
+        if checked.contains(slot) {
             return Ok(());
         }
         let recorded = self
@@ -959,19 +999,8 @@ where
                 block: block_name(module, slot),
             });
         }
-        let mut current = crate::cfg::block_predecessors(block.to_erased());
-        if current.len() != recorded.len() {
+        if !crate::cfg::predecessors_match(block.to_erased(), recorded) {
             return Err(IrError::SsaPredecessorsChanged);
-        }
-        // Use lists normally run in reverse insertion order, but can
-        // be sorted independently. Compare edge multiplicities either way.
-        if !current.iter().rev().eq(recorded) {
-            let mut expected = recorded.clone();
-            current.sort_unstable();
-            expected.sort_unstable();
-            if current != expected {
-                return Err(IrError::SsaPredecessorsChanged);
-            }
         }
         checked.insert(slot);
         Ok(())
@@ -1584,7 +1613,7 @@ impl<K: FloatKind, B: ModuleBrand> From<VarHandle<B>> for FloatVariable<K, B> {
 // removed phi with the value it forwarded to.
 //
 // Recursion shape: `read_variable_in` chases a chain of single-predecessor
-// blocks *iteratively* (the `loop { ... block = preds[0] ... }` below), so
+// blocks *iteratively* (the `loop { ... block = *pred ... }` below), so
 // that path never grows the Rust call stack. The two procedures that *do*
 // recurse -- `add_phi_operands` (via `read_variable_in` on a multi-pred
 // block) and `try_remove_trivial_phi` (into other layer-created phis whose
@@ -1645,14 +1674,19 @@ where
                 self.memoize_chase(var, &chased, phi);
                 return Ok(phi);
             }
-            let preds = self.state.preds.get(&block).cloned().unwrap_or_default();
-            match preds.len() {
-                0 => {
+            let preds = self
+                .state
+                .preds
+                .get(&block)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            match preds {
+                [] => {
                     let resolved = self.undefined_read(var, block)?;
                     self.memoize_chase(var, &chased, resolved);
                     return Ok(resolved);
                 }
-                1 => {
+                [pred] => {
                     // A revisit means the chase entered a CLOSED cycle of
                     // sealed single-pred blocks with no def anywhere on it
                     // -- only constructible in an unreachable region (any
@@ -1669,7 +1703,7 @@ where
                     // but `block` is now part of the chain whose resolved
                     // value will be memoized once the chase terminates.
                     chased.push(block);
-                    block = preds[0];
+                    block = *pred;
                 }
                 _ => {
                     let phi = self.emit_operandless_phi(var, block)?;

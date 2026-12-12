@@ -192,8 +192,14 @@ impl MetadataVisits {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static MODULE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Module verifier. Each traversal has its own constant graph and
-/// per-function CFG caches. No evidence survives a verification run.
+/// per-function CFG caches. Only the successful verdict can be retained
+/// by the module. All traversal caches are local to this run.
 pub(crate) struct Verifier<'ctx, B: ModuleBrand> {
     visited_constants: RefCell<HashSet<ValueSlot>>,
     visited_metadata: RefCell<MetadataVisits>,
@@ -220,6 +226,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
     /// reports one failure per failing visitor — and verifies the functions
     /// first: `docs/divergences.md`, entry 142.
     pub(crate) fn run(self) -> IrResult<()> {
+        #[cfg(test)]
+        MODULE_WALKS.set(MODULE_WALKS.get() + 1);
         self.module.require_coherent()?;
         for g in self.module.iter_globals() {
             self.visit_global_variable(g)?;

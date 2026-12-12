@@ -277,17 +277,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
 pub(super) fn block_predecessors<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     block: Value<'ctx, B, C>,
 ) -> Vec<ValueSlot> {
-    let context = block.module().context();
-    block
-        .data()
-        .use_list
-        .borrow()
-        .iter()
+    predecessor_edges(block.module().context(), &block.data().use_list.borrow()).collect()
+}
+
+fn predecessor_edges<'a>(
+    context: &'a crate::llvm_context::Context,
+    uses: &'a crate::use_list::UseList,
+) -> impl Iterator<Item = ValueSlot> + 'a {
+    uses.iter()
         .filter_map(|edge| match edge {
             ValueUse::Instruction(user) => Some(user),
             _ => None,
         })
-        .filter_map(|user| {
+        .filter_map(move |user| {
             let ValueKindData::Instruction(instruction) = &context.value_data(user).kind else {
                 return None;
             };
@@ -297,7 +299,28 @@ pub(super) fn block_predecessors<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             // A terminator in no block is in no CFG either.
             instruction.parent.get()
         })
-        .collect()
+}
+
+/// A resumed SSA builder records edges in publication order. The live use
+/// list usually yields them newest first. Only a mismatch needs a snapshot
+/// to compare reordered uses, preserving parallel edge multiplicity.
+pub(super) fn predecessors_match<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    block: Value<'ctx, B, C>,
+    recorded: &[ValueSlot],
+) -> bool {
+    let uses = block.data().use_list.borrow();
+    let context = block.module().context();
+    if predecessor_edges(context, &uses).eq(recorded.iter().rev().copied()) {
+        return true;
+    }
+    let mut current: Vec<_> = predecessor_edges(context, &uses).collect();
+    if current.len() != recorded.len() {
+        return false;
+    }
+    let mut expected = recorded.to_vec();
+    current.sort_unstable();
+    expected.sort_unstable();
+    current == expected
 }
 
 /// Ports `BasicBlock::getSinglePredecessor` (`lib/IR/BasicBlock.cpp`): the

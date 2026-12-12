@@ -29,7 +29,7 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseUnderBuilder {
     {
         let mut patch = cx.mutate();
         let entry = patch.function().entry_block().expect("definition");
-        let anchor = entry.placed_instructions().next().expect("instruction");
+        let anchor = entry.placed_instructions()?.next().expect("instruction");
         let doomed = entry
             .instructions()
             .next()
@@ -37,7 +37,11 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseUnderBuilder {
             .expect("a non-terminator");
         let builder = patch.builder_before(anchor)?;
         patch.erase(&doomed);
-        let _ = builder.fence(AtomicOrdering::SequentiallyConsistent, SyncScope::System, "");
+        let _ = builder.fence(
+            AtomicOrdering::SequentiallyConsistent,
+            SyncScope::System,
+            "",
+        );
         Ok(patch.done())
     }
 }

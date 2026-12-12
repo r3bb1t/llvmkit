@@ -7,7 +7,7 @@ fn insert<B: ModuleBrand>(mut reshape: FnReshape<'_, '_, '_, B, ()>) -> IrResult
         .function()
         .entry_block()
         .expect("definition")
-        .placed_instructions()
+        .placed_instructions()?
         .last()
         .expect("terminator");
     let descriptor = IntrinsicDescriptor::<B>::new(IntrinsicId::DONOTHING, [])?;

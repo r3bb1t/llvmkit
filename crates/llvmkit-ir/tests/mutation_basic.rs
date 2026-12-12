@@ -929,11 +929,11 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
     let block_id = block.id();
 
     assert_eq!(
-        block.placed_instructions().len(),
+        block.placed_instructions()?.len(),
         2,
         "the walk covers the whole block"
     );
-    for placed in block.placed_instructions() {
+    for placed in block.placed_instructions()? {
         assert_eq!(
             placed.block(),
             block_id.as_dyn(),
@@ -942,7 +942,7 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
     }
     assert_eq!(
         block
-            .placed_instructions()
+            .placed_instructions()?
             .map(|placed| placed.instruction())
             .collect::<Vec<_>>(),
         block.instructions().collect::<Vec<_>>(),
@@ -951,7 +951,7 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
 
     // The mint needs no `ok_or`: `position_before` takes what the walk yields.
     let anchor = block
-        .placed_instructions()
+        .placed_instructions()?
         .next()
         .expect("entry holds two instructions");
     let positioned = IrBuilder::new_for::<Dyn>(&mut key).position_before(anchor)?;

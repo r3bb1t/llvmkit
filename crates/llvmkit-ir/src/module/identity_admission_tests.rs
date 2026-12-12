@@ -141,12 +141,21 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     assert!(view.as_computation().is_none());
     let live = live.as_view();
     assert!(live.placed().is_some());
+    let retained = function.as_function().entry_block().expect("definition");
+    let history = retained.placed_instructions()?;
+    assert!(retained.first_insertion_anchor().is_some());
     list.push(live.to_erased().id());
     {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
     }
     assert!(list.pop(ir.capability_ref()).is_none());
     assert!(live.placed().is_none());
+    assert_eq!(history.count(), 1);
+    assert!(matches!(
+        retained.placed_instructions(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(retained.first_insertion_anchor().is_none());
     assert!(live.as_non_terminator().is_none());
     assert!(live.as_computation().is_none());
     Ok(())
@@ -233,5 +242,79 @@ fn worklist_skips_a_foreign_instruction_at_the_same_slot() -> IrResult<()> {
     let popped = list.pop(local.capability_ref()).expect("local add");
     assert_eq!(popped.to_erased().id(), wanted);
     assert!(list.is_empty());
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM verifyModule performs a complete traversal.
+/// Managed driver exit can preserve a completed traversal across a move.
+/// Public unverify and later edits must discard that evidence.
+#[test]
+fn verified_pass_exit_reuses_only_current_walks() -> IrResult<()> {
+    use crate::verifier::MODULE_WALKS;
+    let start = MODULE_WALKS.get();
+    let module = Module::dynamic("walks").verify()?;
+    let module = module.into_pass_token();
+    module.core_ref().begin_semantic_edit()?.complete();
+    module.as_view().verify_for_pass()?;
+    assert_eq!(MODULE_WALKS.get(), start + 2);
+    let module = module.verify()?;
+    assert_eq!(MODULE_WALKS.get(), start + 2);
+    let module = module.unverify().verify()?;
+    assert_eq!(MODULE_WALKS.get(), start + 3);
+    let module = module.into_pass_token();
+    module.core_ref().begin_semantic_edit()?.complete();
+    let module = module.verify()?;
+    assert_eq!(MODULE_WALKS.get(), start + 4);
+    module.verify_borrowed()?;
+    assert_eq!(MODULE_WALKS.get(), start + 5);
+
+    let mut module = module.into_pass_token();
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let id = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    ir.as_view().verify_for_pass()?;
+    let _entry = ir.resolve(id)?.append_basic_block(&mut key, "unfinished")?;
+    assert!(matches!(
+        module.verify(),
+        Err(IrError::VerifierFailure {
+            rule: crate::VerifierRule::MissingTerminator,
+            ..
+        })
+    ));
+    assert_eq!(MODULE_WALKS.get(), start + 7);
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM ConstantArray::get may add an operand use without
+/// any CFG change. A repeated lookup of the same array adds no new use.
+#[test]
+fn verifier_witness_includes_constant_users() -> IrResult<()> {
+    use crate::verifier::MODULE_WALKS;
+    let mut module = Module::dynamic("constant-users")
+        .verify()?
+        .into_pass_token();
+    let start = MODULE_WALKS.get();
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let ty = ir.array_type_n::<i32, 1>();
+    assert!(ir.as_view().verified_for_pass());
+    let _ = ty.const_array(key.constants(), [7i32])?;
+    assert!(!ir.as_view().verified_for_pass());
+    ir.as_view().verify_for_pass()?;
+    assert_eq!(MODULE_WALKS.get(), start + 1);
+    let _ = ty.const_array(key.constants(), [7i32])?;
+    assert!(ir.as_view().verified_for_pass());
+    let module = module.verify()?;
+    assert_eq!(MODULE_WALKS.get(), start + 1);
+    let mut module = module.into_pass_token();
+    let mut key = module.layout_token();
+    let _ = key
+        .module()
+        .array_type_n::<i32, 1>()
+        .const_array(key.constants(), [8i32])?;
+    let _ = module.verify()?;
+    assert_eq!(MODULE_WALKS.get(), start + 2);
     Ok(())
 }

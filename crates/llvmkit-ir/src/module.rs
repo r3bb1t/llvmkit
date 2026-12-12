@@ -3330,7 +3330,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
 
     fn discard_verification(self) {
         self.core.revision_observed.set(true);
-        if self.core.verification_state.get() == PassVerification::Current {
+        if matches!(
+            self.core.verification_state.get(),
+            PassVerification::Current(_)
+        ) {
             self.core.verification_state.set(PassVerification::Required);
         }
     }
@@ -3340,8 +3343,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         // The driver starts with verified IR and discards this witness when
         // an edit phase can change it. Public unverify also discards it.
         match self.core.verification_state.get() {
-            PassVerification::Current => {}
-            PassVerification::Required => {
+            PassVerification::Current(user) if user == self.context().last_constant_user() => {}
+            PassVerification::Current(_) | PassVerification::Required => {
                 Verifier::new(self).run()?;
                 self.restore_verified_for_pass();
             }
@@ -3352,12 +3355,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
 
     pub(crate) fn verified_for_pass(self) -> bool {
         self.core.require_coherent().is_ok()
-            && self.core.verification_state.get() == PassVerification::Current
+            && self.core.verification_state.get()
+                == PassVerification::Current(self.context().last_constant_user())
     }
 
     fn restore_verified_for_pass(self) {
         if self.core.verification_state.get() != PassVerification::Interrupted {
-            self.core.verification_state.set(PassVerification::Current);
+            self.core.verification_state.set(PassVerification::Current(
+                self.context().last_constant_user(),
+            ));
         }
     }
 
@@ -4171,7 +4177,9 @@ impl AnalysisRevision {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PassVerification {
     Required,
-    Current,
+    // Semantic writes transition through Interrupted. Constant users can
+    // change address-taken checks without spending an edit revision.
+    Current(Option<ValueSlot>),
     Interrupted,
 }
 
@@ -7442,15 +7450,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
 
     /// Verify the module and consume it into the `Verified` state.
     ///
+    /// A completed pass verification covers this transition until the next
+    /// semantic edit or fresh constant user. Explicit unverify discards it.
     /// The owned core is **moved** into the new-state token; the `Unverified`
     /// token is gone, which is the whole point of the linear typestate. (This
     /// is also why `Module` must never grow a `Drop` impl — moving a field out
     /// of a `Drop` type is E0509.)
     pub fn verify(mut self) -> IrResult<Module<B, Verified>> {
-        self.core.require_coherent()?;
-        // A *short* view, not `as_view()`: `self` is about to be moved from, so
-        // it cannot lend a `'ctx`-long borrow of itself.
-        Verifier::new(ModuleView::<B>::new(self.core())).run()?;
+        // A managed CFG repair can already have verified this exact state.
+        // Consume its evidence before advancing the public generation.
+        ModuleView::<B>::new(self.core()).verify_for_pass()?;
         let next_generation = self
             .core
             .verification_generation
@@ -7458,7 +7467,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
             .checked_add(1)
             .ok_or(IrError::VerificationGenerationExhausted)?;
         self.core.verification_generation = VerificationGeneration(next_generation);
-        self.as_view().restore_verified_for_pass();
         Ok(Module {
             core: self.core,
             registration: self.registration,
