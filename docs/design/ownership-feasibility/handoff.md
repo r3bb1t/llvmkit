@@ -3,9 +3,106 @@
 The [ownership-feasibility specification](../ownership-feasibility.md)
 governs the slice. The [original M4 review](review.md) records the findings
 and samples for `645c2111`. Commit `85a6cfd2` supplied the implementation
-corrections and measured candidate. The M4 feasibility slice is ready
-for review and approval at `84574b82`. Workspace CI remains red on
-failures reproduced before the slice. M5–M7 require explicit M4 approval.
+corrections and measured candidate. The first M4 submission ended at
+`2ae4db22`. The independent review found gaps in the live analysis borrow
+and ordinary custom folding. The follow-up below records those corrections.
+M5–M7 require explicit M4 approval.
+
+## Independent review follow-up
+
+- Instruction metadata uses `set_instruction_metadata` on an exclusive
+  owner, layout token, or module editor. Standalone function acquisitions
+  and module cache peeks borrow an `AnalysisRead` as well as a manager.
+  The token borrows either a verified owner or an unverified layout token.
+  Owned historical facts can cross edits. Live results cannot.
+- Ordinary construction checks a fold substitution against current
+  dominance when its CFG is closed. For an incomplete CFG it preserves
+  the successful substitution and defers the dominance decision to
+  verification. Protected construction still requires local availability.
+- Derived aggregate helpers and downstream ordinary emitters use
+  `OrdinaryPosition`. The protected adapter forwards the typed addition
+  and comparison hooks to the original folder, including its defaults.
+- The recovery test catches an unwind inside a pass after a checked
+  instruction has reached the arena and use lists. The read fails and the
+  driver returns the interrupted owner.
+
+## Follow-up verification
+
+Run the focused regressions and keep the compiler log for the
+[snapshot comparison](#compiler-evidence).
+
+```sh
+cargo +1.96.0 test --locked --offline --all-features --no-fail-fast -p llvmkit-ir \
+  --lib --test folder_availability --test ownership_feasibility --test position_folder \
+  --test struct_schema --test analysis_basic --test loose_type_ratchet \
+  --test upstream_registry_drift --test typestate_compile_fail
+cargo +1.96.0 test --locked --offline --all-features --no-fail-fast -p llvmkit-asmparser \
+  --test parser_corpus --test di_assign_id_attachment --test parse_error_compile_fail \
+  --test typed_pass_handlers
+```
+
+The focused runtime cases cover live metadata acquisition, owned snapshots,
+closed and open CFG substitutions, protected folder dispatch, and recovery
+after a partial publication. The parser stages attachments in source order
+until the block builder yields the layout token. A refused write retains its
+typed IR cause and parsed location.
+
+The Rust 1.96.0 workspace sweep started before the final fixes and
+reproduced the 11 baseline runtime failures.
+The [affected-target commands below](#workspace-quality-gates) isolate those
+failures. The final parser rerun reproduced its share of the same assertions.
+The sweep also caught a new string diagnostic. At `ff1d6ce6` the typed
+replacement passes the existing loose-type ratchet. The sweep's registry
+binary embedded the old registry and read the newly added `callbr` test.
+The rebuilt registry check passed. The final snapshot updates at
+`95ee1e16` retain the borrow and bound errors. Running the
+[snapshot comparison](#compiler-evidence) with Rust sources installed
+finds identical deltas in 162 baseline and 175 candidate cases.
+
+The release comparison measured `602933ca` against `dcfd6dc0` using
+Rust 1.96.0 and LLVM 22.1.4. The harness emitted the same IR on both
+revisions for each workload. LLVM verified the modules and their use-list
+order, round-tripped the bitcode, and matched the constant-folded result
+through `instsimplify,verify`. The fallible nested schema example also
+emitted identical, verified IR. A separate verifier probe accepted a
+`callbr` result used in a dominated block and rejected the same use
+with a bypass path.
+
+The strict optimizer comparison in [the earlier procedure](#strict-upstream-optimizer-gate)
+used FileCheck 22.1.4 for this run. The two llvmkit driver logs matched
+byte for byte at 11 directives passed and 11 failed. LLVM passed 22.
+
+Run the release harness as documented in [benchmark reproduction](#benchmark-reproduction),
+using `--cpu 2 --pairs 24` for the first run. The table gives median time
+with the fifth through 95th percentiles in brackets. The upper bound
+comes from the median paired ratio bootstrap in `measure.py`.
+
+| Workload | Baseline ms, median [P5–P95] | Candidate ms, median [P5–P95] | Median ratio | 95% upper | Allocation calls, baseline → candidate |
+|---|---:|---:|---:|---:|---:|
+| Lifting | 47.66 [44.95–74.85] | 48.26 [43.90–69.59] | 1.0146 | 1.0596 | 453,866 → 453,866 |
+| Ordinary arithmetic | 190.44 [168.71–226.52] | 174.39 [152.30–230.39] | 0.9094 | 0.9810 | 1,200,850 → 921,662 |
+| Scoped arithmetic | 204.12 [169.81–277.69] | 170.75 [156.22–225.48] | 0.8683 | 0.9275 | 1,200,850 → 921,662 |
+| Ordinary instrumentation | 151.88 [139.78–203.41] | 154.01 [132.31–211.40] | 0.9518 | 1.0600 | 1,261,508 → 1,060,034 |
+| Scoped instrumentation | 187.20 [151.46–227.90] | 156.23 [139.72–206.41] | 0.8848 | 0.9433 | 1,261,508 → 1,060,034 |
+| Loop clone | 30.26 [26.99–42.16] | 29.57 [26.07–42.81] | 0.9876 | 1.0220 | 308,630 → 308,630 |
+| Invoke spill | 28.91 [26.42–40.24] | 27.75 [25.62–43.38] | 0.9675 | 1.0116 | 292,262 → 292,262 |
+| Warm MemorySSA | 30.18 [28.64–35.79] | 31.16 [28.88–36.45] | 1.0188 | 1.0490 | 19,404 → 19,212 |
+
+Lifting and ordinary instrumentation exceeded the 1.05 threshold in the
+first run. Repeat with the same binaries and `--cpu 4 --pairs 48 --case
+lifting --case instrument --case warm`. The median ratio and upper bound
+were 0.9673 and 0.9832 for lifting, 0.9667 and 1.0409 for instrumentation,
+and 1.0058 and 1.0197 for warm MemorySSA. Allocation counts repeated
+exactly. The threshold crossings did not reproduce. These measurements
+cover the standard workloads. Rebuilding dominance for a custom
+cross-block substitution on a closed CFG remains an unmeasured cost.
+
+[Raw first run](pairs-review-follow-up.csv) and
+[raw repeat](pairs-review-follow-up-repeat.csv) retain both results.
+
+The follow-up resolves the two independent review findings within the
+feasibility scope. M4 is ready for an explicit approval decision. The
+baseline Rust and optimizer failures still prevent a green workspace gate.
 
 | Milestone | Handoff status |
 |---|---|
@@ -13,7 +110,7 @@ failures reproduced before the slice. M5–M7 require explicit M4 approval.
 | M1 | Covered typed writes reserve an edit stamp and mark interruption at the shared publication leaf. Explicit global and function DSO-local writes use the owner. Instruction attachment checks the receiving owner and the metadata ID before writing. Legacy interior mutability remains outside these bounds. |
 | M2 | Protected views are read-only. Only the checked typed addition and comparison family has protected emission. `available_value` retains integer widths, float kinds and pointer spaces. The verified callbr and musttail regressions cover placement. Custom folds used by the checked integer path reject invalid local substitutes on ordinary and protected builders. |
 | M3 | Covered writes expire previous acquisitions in both manager kinds. Provider callbacks get subject-bound queries, and typed prefetch gets its own vacant registration. Test coverage includes replacement, dependency cycles and failed-pass recovery. A clean prefetch refusal returns the original verified module. A pass that could have exercised a legacy writer receives conservative recovery. |
-| M4 | The generated schema methods compile at ordinary positions. Protected calls fail at their position bounds. The LLVM differential and timing gate passed. See the outstanding workspace failures below. |
+| M4 | The generated schema methods compile at ordinary positions. Protected calls fail at their position bounds. See the follow-up verification and the outstanding workspace failures below. |
 
 ## Workspace quality gates
 

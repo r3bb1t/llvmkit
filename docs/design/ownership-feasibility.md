@@ -53,9 +53,10 @@ capacity and semantic validation. Keep LLVM operation-family hooks, static
 type markers and instruction names. Both built-in folders and downstream
 folders share emission. The target folder contract has one associated error
 type capable of carrying `IrError`, and the default built-in error is
-`IrError`. A folded substitution must have the promised type and be
-available at the position. Reusing an existing value consumes no instruction
-name or body revision.
+`IrError`. A folded substitution must have the promised type. Protected
+construction requires proof of availability and ordinary construction
+defers unknown dominance to verification. A successful substitution
+consumes no instruction name or body revision.
 
 ## Mutation and observation
 
@@ -134,10 +135,17 @@ in the insertion block. Cross-block proofs need current CFG evidence.
 interruption before a covered write. The callers in this slice are
 `IrBuilder::append_checked_value`, the owning function linkage and
 visibility setters, the owning function and global DSO-local setters,
-and instruction metadata attachment. The function and module managers
+and `set_instruction_metadata` on an exclusive module, layout token,
+or module editor. The function and module managers
 compare the module-wide revision on acquisition, even between
 verifications. This conservative stamp can expire results for unrelated
 bodies. Legacy writes outside these paths still need separate accounting.
+
+Standalone live acquisitions borrow the IR and their manager.
+`AnalysisRead` comes from a verified owner or a short borrow of a layout
+token. Raw views expose IR for inspection and cannot authorize a live
+analysis result. A copied or cloned fact kept across an edit is a
+historical snapshot. Query again to observe the edited IR.
 
 The provider correction separates registration from dependency queries.
 The owner configures an `Analyses` bundle or a standalone manager. Explicit
@@ -153,9 +161,14 @@ The layout loan and the sealed ordinary position bound keep legacy
 emitters and mutable views out of the protected scope. Prefix checks
 include `llvm.callbr.landingpad` and the musttail suffix. Checks at the
 write boundary remain necessary for call properties that a previously
-held legacy handle can still change. Shared fold validation covers local
-availability for checked integer operations and erased fold results.
-Ordinary explicit operands retain the parser's forward-reference path.
+held legacy handle can still change. Shared fold validation distinguishes
+proven availability, proven unavailability, and unknown dominance. When
+a same-function CFG is closed, ordinary construction can use its current
+dominance to accept or reject an instruction substitute. Ordinary construction
+keeps the folder's successful substitute when dominance is unknown and
+leaves its uses to verification. Protected construction still requires local
+availability. Ordinary explicit operands retain the parser's forward-reference
+path.
 
 `IrStruct` follows the same position boundary. Its generated fallible
 field accessors require `ir_builder::OrdinaryPosition`. The `try_build`
@@ -174,29 +187,32 @@ owner as possibly modified. Covered writes advance the revision and
 interrupted writes have restricted recovery. Pipeline recovery and complete
 leaf encapsulation remain later work.
 
+A unit test interrupts `append_checked_value` from inside a recovering
+pass after arena and use-list insertion, before the value joins its block.
+The next verified read returns `MutationInterrupted` and the driver
+returns the original module in its restricted recovery state.
+
 ## M4 verification
 
-At `d7e7af08`, the schema tests verify nested field types and insertion
-before a terminator. The compiler rejects construction and extraction
-inside a protected position. The release comparison with `dcfd6dc0`
-reproduced the emitted IR, LLVM 22.1.4 verification, use-list checks and
-folding results. The [timing distributions](ownership-feasibility/handoff.md#retained-timing-evidence)
-from `85a6cfd2` remain within the acceptance threshold.
+The schema tests verify nested field types and insertion before a
+terminator. Compiler tests reject protected schema emission and prevent a
+live analysis result from crossing metadata edits or an owner's
+verification state change. The runtime snapshot test checks that a
+subsequent acquisition sees the attachment edit. The checked writer also
+has a reduced-range name exhaustion test that verifies refusal before
+publication.
 
-At `84574b82` the checked writer also has a full-cycle name exhaustion
-test. The test shortens the suffix range only under `cfg(test)` and
-verifies refusal before publication. The generated bound and test
-changes leave the measured runtime paths intact. The
-[workspace gate results](ownership-feasibility/handoff.md#workspace-quality-gates)
-separate the remaining baseline failures from the M4 checks. Explicit
-review and approval of the slice are required before M5–M7.
+The [follow-up verification](ownership-feasibility/handoff.md#follow-up-verification)
+records current Rust and LLVM checks, performance against `dcfd6dc0`,
+and the baseline failures. Explicit review and approval of the slice are
+required before M5–M7.
 
 Run the end-to-end case and structural regressions with the pinned toolchain.
 For the source-dependent diagnostic comparison, follow the
 [compiler evidence](ownership-feasibility/handoff.md#compiler-evidence).
 
 ```sh
-cargo +1.96.0 test --locked -p llvmkit-macros -p llvmkit-ir --lib --test ownership_feasibility --test analysis_providers --test typestate_compile_fail --test upstream_registry_drift
+cargo +1.96.0 test --locked -p llvmkit-macros -p llvmkit-ir --lib --test ownership_feasibility --test analysis_providers --test folder_availability --test position_folder --test typestate_compile_fail --test upstream_registry_drift
 cargo +1.96.0 test --locked -p llvmkit-ir --test derived_struct_schema --test struct_schema --test struct_typestate --test custom_folder_struct_reads
 cargo +1.96.0 test --locked -p llvmkit-asmparser --test parser_corpus --test parser_module_headers --test typed_pass_handlers
 ```
