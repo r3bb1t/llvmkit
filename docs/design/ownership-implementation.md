@@ -238,6 +238,62 @@ Only the expected diagnostic for `verified_call_base_trait_is_read_only`
 changed. The fixture now supplies the required layout token, leaving the
 capability restriction as the reason for rejection.
 
+### M5 constant users, definitions and metadata
+
+Source revision `b117933dfcfc13a425a7dce8eb2f9e03504733bc`, tree
+`4d9692893167a8634c70d49ea4a0f44588fb1d24`. This remains a checkpoint.
+
+- Use `layout.constants()` when creating a constant with operands. Reverse
+  edges change even if no instruction is emitted. Use `layout.types()` to
+  define or rename an identified type, and `layout.metadata_declarations()`
+  to append metadata. A schema-bearing signature now takes a mutable
+  `SignatureTypes` loan. An open signature implementation cannot obtain
+  that authority from a module read. See `read_cannot_declare_signature_types`,
+  `type_edit_during_position` and `named_types_refuse_before_definition_or_rename`.
+- Standalone parsing takes a mutable layout. Within a function
+  `LayoutToken::into_function_body` splits block emission from append-only
+  operand construction. Resolving a forward reference needs both halves
+  or a complete layout. The downstream `constant_writer_exclusion` fixture
+  rejects replacement from inside an operand iterator. The parser can
+  still construct and then resolve incomplete IR.
+- An independent review found a second problem with nested constants.
+  After replacing `q` by `p` in `[p, add(q, 1)]`, resolving `p` to 2 left
+  a placeholder in the first position. Rewriting the expression changed
+  the aggregate while the traversal held an old list of users. Drain the
+  current head, transfer live edges and retire the superseded constants.
+  See `nested_rewrites_follow_the_current_constant_user` for the resulting
+  `[2, 3]` and `resolving_a_sentinel_retires_nested_constants` for old IDs.
+  The two findings were fixed. Independent review did not cover the
+  entire migration.
+- A saved lifecycle handle can outlast attachment. Its `parent` and
+  `placed` queries return an option. A cursor skips removed or relocated
+  instructions. SSA resumption checks predecessor multiplicity. Metadata,
+  reverse uses and identified body updates participate in publication.
+  See `interrupted_constant_use_publication_restricts_the_owner`,
+  `interrupted_metadata_replacement_stops_cached_and_fresh_writes`
+  and `older_predecessors_cannot_simplify_a_pending_phi`.
+- `MemorySsaRead::redundant_loads` returns an owned plan for a restricted
+  same-block case. `FnPatch::eliminate_redundant_loads` admits its function
+  and analysis premise before applying the group. In the parser crate see
+  `stale_load_replacements_are_refused_before_any_rewrite` and
+  `load_replacements_require_the_original_function`. This is evidence for
+  that rule. A generic computation target still needs the dependencies
+  specific to its transformation.
+
+**Checks.** With the [pinned commands](#rust-and-llvm-checks), summing
+the workspace `test result:` lines gave 3,642 passes, 11 failures and
+1 ignored. Failure names and normalized assertion bodies matched M4
+using the normalization above. Downstream compiler fixtures ran without
+overwriting diagnostics. Strict Clippy passed on
+`71d1c543b5fc41506fb6b82602967b285aa1038a`. Compare that tree to the
+source tree with `git diff --stat`. Only expected compiler output changed.
+Formatting, binary checks, strict rustdoc and license comparisons passed.
+Doctests gave 58 passes and 8 ignored. Record IR matched M4 byte for byte and
+passed LLVM assembly, verification and use-list checks. The release
+optimizer fixture logs matched M4 byte for byte (11 passed, 11 failed).
+LLVM 22.1.4 passed all 22 from the same runner. These checks do not
+replace the outstanding performance runs.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -310,9 +366,9 @@ target.
 
 | Boundary | Next proof required |
 | --- | --- |
-| Owner and storage | Migrate remaining shared paths for identified types, metadata nodes, use lists and constant users. Audit restricted edits and their storage leaves. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
+| Owner and storage | Check pass entry and editor exclusivity, operand and symbol-table storage, immutable interning and propagation of constant publication authority inside folds. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
 | Persistent identities | Audit remaining raw slots, historical assumptions, open conversions and marker admission. Check the typed ID boundary after handle erasure. Audit teardown, type changes and all graph rewrites. |
-| Publication | Finish remaining compound CFG, SSA and interning paths. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
+| Publication | Finish remaining compound CFG, SSA, signature and interning paths. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
 | Targets | Test predicate, flag and metadata changes on every writable computation path. Either exclude changes during a loan or expire the affected evidence. Attach separate dependencies for any analysis or transitive facts the rule used. |
 | Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
 
