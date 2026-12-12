@@ -166,6 +166,78 @@ diff -u <(grep '\.\.\. FAILED' "$OUT/baseline.log" | sort) \
         <(grep '\.\.\. FAILED' "$OUT/integration.log" | sort)
 ```
 
+### M5 publication and admission checkpoint
+
+Source revision `48f4e3a54c906cc209080d4164fe270f5514e792`. The earlier M5 and M4 measurements remain
+historical. This checkpoint does not close the M5 gate.
+
+- Move function declarations, function edits and COMDAT writes to
+  `layout.globals()` and its editor counterpart. Require the layout loan
+  for module directives, numbered attribute groups and detached calls.
+  Use `layout.set_source_filename("file.c")?` and `layout.set_data_layout(dl)?`.
+  File names and data layouts now return shared snapshots. A layout read
+  shares the existing struct cache. An old snapshot stays readable after
+  replacing the directive. See `directive_snapshots_survive_replacement_and_refusal`.
+- Guard function and call properties, attribute groups, named metadata
+  and flags. `PublicationStorage::write` ties the mutable borrow to a pending
+  edit. The call site must still select storage from that owner or admit it
+  first. Cross-module typed and range attributes are tested in `attribute_ownership`.
+- During assembly output refuse reentrant publication on that owner with
+  `PublicationError::PrintingAssembly`. Release the observation fence on
+  normal return, sink errors and unwinding. Formatting still stages fragments
+  for metadata and identified types pending their full migration. Include
+  this cost in performance work. See the assembly observation tests in
+  `asm_writer_basic`.
+- Keep the caller's type projection separate from the trusted lift.
+  `IntoCallArg` projects to a sealed operand. An explicit `CheckedCallArg`
+  needs exact argument admission. An open `IntoIrField` result needs
+  owner, liveness and layout admission before interpreting a slot or
+  publishing an insert or store. The shared admitted paths retain normal
+  folding, including checking a custom substitution. No inference of
+  nominal meaning follows from this layout check.
+- Check an explicit call-site type against a typed signature. A dynamic
+  invoke with an existing return marker still checks that marker. Use
+  `as_dyn()` for an explicitly different result interpretation. See
+  `explicit_call_site_type_respects_retained_evidence`.
+- Separate whole-list edge admission from per-occurrence publication.
+  Check the present PHIs, exact types and room for repeated destinations
+  before publishing incoming values. A conflicting duplicate predecessor
+  can still fail after earlier inputs were committed. Each incoming and
+  the final terminator arm individual interruption guards under one
+  unobserved writer revision. See
+  `seeded_edges_share_the_last_revision_after_shape_admission`,
+  `invoke_admission_precedes_edge_publication` and `block_args_terminators`.
+- Check counts using LLVM's operand representation. The operand limit
+  derives from `Value::NumUserOperandsBits`. `HungOffOperands` accounts for
+  fixed slots, and `CallOperands` also counts indirect destinations and
+  bundle inputs. Keep room for the return type in `FunctionType`.
+  See `hung_off_operand_limits_include_the_fixed_operands`,
+  `call_operand_limits_include_destinations_and_bundle_inputs` and
+  `function_parameter_limit_leaves_room_for_return_type`.
+- The new writer argument for user-producing folder hooks is a restricted
+  `FoldWriter`. The open hook remains fallible. Its return still needs
+  admission. This does not yet remove ordinary module-level constant
+  construction through shared loans.
+
+**Verification.** Use the [Rust and LLVM commands](#rust-and-llvm-checks)
+on source tree `541fe8bd5c894edd6cbe9f12500148de681fc6bf`.
+The workspace log summed to 3,600 passes, 11 failures and 1 ignored.
+The failure names and normalized assertion bodies matched the M4 run.
+Normalization removes the test thread number, Rust source coordinates and
+backtrace hint. The workspace run includes the downstream compile-fail
+fixtures without updating expected output. The strict release optimizer
+logs compared byte for byte with M4, with 11 passes and 11 failures for
+each. LLVM 22.1.4 passed 22 of 22. The Record text matched M4 and passed
+assembly, verification and use-list checks. License copies matched.
+No new performance conclusion follows from this checkpoint.
+
+Formatting, binary checking, strict Clippy, strict rustdoc and doctests
+used tree `c4470c08370d775f88813e2e99e28f542e5e9ef9`. Doctests reported
+58 passes and 8 ignored. Compare those trees with `git diff --stat`.
+Only the expected diagnostic for `verified_call_base_trait_is_read_only`
+changed. The fixture now supplies the required layout token, leaving the
+capability restriction as the reason for rejection.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -238,9 +310,9 @@ target.
 
 | Boundary | Next proof required |
 | --- | --- |
-| Owner and storage | Migrate remaining shared setters on functions, call sites, PHIs, metadata and module declarations. Audit restricted global edits and their storage leaves. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
+| Owner and storage | Migrate remaining shared paths for identified types, metadata nodes, use lists and constant users. Audit restricted edits and their storage leaves. Restrict internal cell access and any mutating folder or interner reachable through a read view. A capability bound alone cannot exclude overlapping borrows. |
 | Persistent identities | Audit remaining raw slots, historical assumptions, open conversions and marker admission. Check the typed ID boundary after handle erasure. Audit teardown, type changes and all graph rewrites. |
-| Publication | Finish variable-arity, compound CFG, SSA and interning paths. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
+| Publication | Finish remaining compound CFG, SSA and interning paths. Preflight before changes and explicitly carry a pending guard to each internal leaf of one publication. Exercise faults in independent domains and prevent a new verified read after interruption. |
 | Targets | Test predicate, flag and metadata changes on every writable computation path. Either exclude changes during a loan or expire the affected evidence. Attach separate dependencies for any analysis or transitive facts the rule used. |
 | Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
 
@@ -327,8 +399,8 @@ and payloads on 64-bit targets. Ordinary arena, vector, name and use-list
 allocation still has the allocator's usual behavior.
 
 **Signatures in this working change.** Typed void return,
-`unreachable` and `fence` retain `PublicationError` for interruption and
-revision exhaustion. The named catch-switch constructor also admits
+`unreachable` and `fence` retain `PublicationError` for interruption,
+reentrant assembly output and revision exhaustion. The named catch-switch constructor also admits
 `NamedPublicationError` cases for NUL and suffix exhaustion. Generated
 aggregate construction and field read/write with `UniqueBrand` and
 `TrustedFolder` retain `FieldEmissionError` because a held operand may
@@ -444,7 +516,9 @@ compile_probe() {
 }
 compile_probe "$HEAD_TARGET" "$review/record.rs" -o "$OUT/record"
 "$OUT/record" > "$OUT/record.ll"
-sed -e 's/ir.resolve(function)?/ir.view(function)/' \
+sed -e 's/let function = key$/let function = ir/' \
+    -e '/^        \.globals()$/d' \
+    -e 's/ir.resolve(function)?/ir.view(function)/' \
     -e 's/append_basic_block(\&mut key, "entry")?/append_basic_block(ir, "entry")/' \
     -e 's/position_at_end(entry)?/position_at_end(entry)/' \
     -e 's/builder.resolve(next)?/builder.view(next)/' "$review/record.rs" > "$OUT/base.rs"
