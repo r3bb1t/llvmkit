@@ -72,7 +72,7 @@ fn dominator_tree(module: &Module<DynBrand, Unverified>) -> DominatorTree {
         .map(|function| function.id())
         .collect();
     let id = *ids.first().expect("fixture defines a function body");
-    DominatorTree::new(module.view(id))
+    DominatorTree::new(module.resolve(id).expect("live ID"))
 }
 
 /// `TEST(ValueTracking, GuaranteedToTransferExecutionToSuccessor)` from
@@ -546,7 +546,8 @@ exit:
     let data_layout = module.data_layout();
     let function = module.function_dyn("test").expect("fixture defines @test");
     let a = module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .param(1)
         .expect("@test has a second parameter")
         .as_erased();
@@ -782,9 +783,9 @@ fn xor_chain_over_a_symbol_difference<'m>(
     let module = key.module();
     let a = module.global("a").expect("fixture defines @a");
     let b = module.global("b").expect("fixture defines @b");
-    let difference = module
-        .view(a)
-        .try_delta_from(module.view(b))
+    let difference = key
+        .globals()
+        .try_delta_from(a, b)
         .expect("@a and @b are globals of one module");
     let context = module
         .as_view()
@@ -806,7 +807,7 @@ fn xor_chain_over_a_symbol_difference<'m>(
     let x2 = builder.int_xor(x3, 1_i64, "x2").expect("builds");
     let x1 = builder.int_xor(x2, 1_i64, "x1").expect("builds");
     let x0 = builder.int_xor(x1, 1_i64, "x0").expect("builds");
-    (module.view(x0).as_erased(), context)
+    (module.resolve(x0).expect("live ID").as_erased(), context)
 }
 
 /// At the recursion limit, a dominating `switch` on a cast that a symbol
@@ -1077,7 +1078,8 @@ fn can_create_poison_or_undef() {
     let module = parse(&assembly_str);
     let function = module.function_dyn("f").expect("Bad assembly?");
     let block = module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .basic_blocks()
         .next()
         .expect("Bad assembly?");
@@ -1703,7 +1705,8 @@ fn instruction_in<'m>(
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .basic_blocks()
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -1724,7 +1727,7 @@ fn freeze_simplifies_to_its_operand(
     let id = module
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
-    let dominator_tree = DominatorTree::new(module.view(id));
+    let dominator_tree = DominatorTree::new(module.resolve(id).expect("live ID"));
     let data_layout = module.data_layout();
     let freeze = instruction_in(module, function, freeze);
     let operand = freeze.operand(0).expect("a freeze has an operand");

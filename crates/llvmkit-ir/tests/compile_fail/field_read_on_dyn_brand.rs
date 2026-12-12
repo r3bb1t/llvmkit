@@ -14,11 +14,13 @@ struct Point {
 }
 
 fn main() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m.add_typed_function::<(), (Point,), _>("f", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::with_folder(&mut key,NoFolder).try_position_at_end(entry)?;
-    let (point,) = m.view(f).params();
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
+    let (point,) = m.resolve(f)?.params();
     let _ = point.x(&b);
     Ok(())
 }

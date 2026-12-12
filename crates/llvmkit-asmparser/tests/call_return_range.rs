@@ -34,7 +34,8 @@ fn named_in<'m>(
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .basic_blocks()
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -204,7 +205,8 @@ define void @test(i32 range(i32 32, 64) %bounded, i32 %free) {
     );
     let function = module.function_dyn("test").expect("fixture defines @test");
     let mut arguments = module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .params()
         .map(|argument| argument.as_erased());
     let bounded = arguments.next().expect("@test has two parameters");

@@ -10,33 +10,78 @@ use super::constant::{Constant, IsConstant};
 use super::derived_types::PointerType;
 use super::error::{IrError, IrResult, TypeKindLabel, ValueCategoryLabel};
 use super::global_value::{
-    DllStorageClass, Linkage, ThreadLocalMode, Visibility, is_implicit_dso_local,
+    DllStorageClass, GlobalEditor, GlobalProperties, Linkage, ThreadLocalMode, Visibility,
+    is_implicit_dso_local,
 };
-use super::metadata::MetadataAttachmentSet;
-use super::metadata::{MetadataAttachmentKind, MetadataId, StoredBrand};
-use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
+use super::layout_token::LayoutToken;
+use super::metadata::{MetadataAttachmentSet, StoredBrand};
+use super::module::{ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
+use super::pass_context::Globals;
 use super::r#type::{IrType, Type, TypeKind, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
     GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData,
     ValueSlot, ValueSlotAccess, sealed,
 };
-use super::value_id::GlobalAliasId;
+use super::value_id::{GlobalAliasId, ViewIn};
 
 #[derive(Debug)]
 pub(super) struct GlobalAliasData {
     pub(super) value_type: TypeSlot,
     pub(super) address_space: AddressSpace,
-    pub(super) aliasee: Cell<ValueSlot>,
-    pub(super) linkage: Cell<Linkage>,
-    /// `GlobalValue::IsDSOLocal`. See [`GlobalAlias::is_dso_local`].
-    pub(super) dso_local: Cell<bool>,
-    pub(super) visibility: Cell<Visibility>,
-    pub(super) dll_storage_class: Cell<DllStorageClass>,
-    pub(super) thread_local_mode: Cell<ThreadLocalMode>,
-    pub(super) unnamed_addr: Cell<UnnamedAddr>,
-    pub(super) partition: RefCell<Option<String>>,
-    pub(super) metadata: RefCell<MetadataAttachmentSet<StoredBrand>>,
+    aliasee: Cell<ValueSlot>,
+    properties: RefCell<GlobalProperties>,
+}
+
+impl GlobalAliasData {
+    pub(super) fn aliasee(&self) -> ValueSlot {
+        self.aliasee.get()
+    }
+
+    // Both the setter and RAUW must already be publishing a checked edit.
+    pub(super) fn set_aliasee(&self, _: &PendingSemanticEdit<'_>, value: ValueSlot) {
+        self.aliasee.set(value);
+    }
+
+    pub(super) fn properties(&self) -> core::cell::Ref<'_, GlobalProperties> {
+        self.properties.borrow()
+    }
+}
+
+impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
+    /// Resolve a live [`GlobalAlias`] in this module and lend exclusive editing authority.
+    pub fn edit_alias(
+        self,
+        id: GlobalAliasId<B>,
+    ) -> IrResult<GlobalEditor<'edit, 'ctx, B, GlobalAlias<'ctx, B>>> {
+        let target = id.resolve_checked(self.module())?;
+        Ok(GlobalEditor::new(self, target, &target.data().properties))
+    }
+}
+
+impl<'ctx, B: ModuleBrand> GlobalEditor<'_, 'ctx, B, GlobalAlias<'ctx, B>> {
+    /// Replace the aliasee with a constant pointer in the same address space.
+    pub fn set_aliasee<C: IsConstant<'ctx, B>>(&mut self, aliasee: C) -> IrResult<()> {
+        let target = self.target();
+        let constant = aliasee.as_constant();
+        let slot = constant.as_erased().id().slot_in(target.module)?;
+        if pointer_address_space(constant.ty()) != Some(target.address_space()) {
+            return Err(IrError::TypeMismatch {
+                expected: TypeKindLabel::Pointer,
+                got: constant.ty().kind_label(),
+            });
+        }
+        let old = target.data().aliasee();
+        self.publish(|target, edit| {
+            edit.core().context().retarget_global_field_use(
+                target.id,
+                GlobalFieldKind::Aliasee,
+                Some(old),
+                Some(slot),
+            );
+            target.data().set_aliasee(edit, slot);
+        })
+    }
 }
 
 /// Module-level global alias handle. Mirrors `GlobalAlias *`.
@@ -75,7 +120,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalAlias<'ctx, B, C> {
     }
 
     /// Storable, module-tagged [`GlobalAliasId`] for this alias (0.0.4),
-    /// resolvable via [`Module::view`](crate::Module::view) /
+    /// resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view).
     #[inline]
     pub fn id(self) -> GlobalAliasId<B> {
@@ -136,88 +181,44 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalAlias<'ctx, B, C> {
     /// [`IrError::InvalidValueName`] for a name containing a NUL byte, which
     /// `Value::setNameImpl` asserts against; the alias keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this alias's module — reachable with
-    /// two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
 
     /// Leave this alias unnamed. Mirrors `Value::setName("")`.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this alias's module — reachable with
-    /// two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
 
     pub fn aliasee(self) -> Constant<'ctx, B, C> {
-        let id = self.data().aliasee.get();
+        let id = self.data().aliasee();
         let value_data = self.module.value_data(id);
         Constant::from_parts(Value::from_parts(id, self.module, value_data.ty))
     }
 
-    pub fn set_aliasee<Aliasee: IsConstant<'ctx, B>>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        aliasee: Aliasee,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        let constant = aliasee.as_constant();
-        // Only the slot is stored, so a constant from another module sharing
-        // this brand would silently name a different value here.
-        let aliasee = constant.slot_in(self.module.id())?;
-        let Some(addr_space) = pointer_address_space(constant.ty()) else {
-            return Err(IrError::TypeMismatch {
-                expected: TypeKindLabel::Pointer,
-                got: constant.ty().kind_label(),
-            });
-        };
-        if addr_space != self.address_space() {
-            return Err(IrError::TypeMismatch {
-                expected: TypeKindLabel::Pointer,
-                got: constant.ty().kind_label(),
-            });
-        }
-        self.module.module().context().retarget_global_field_use(
-            self.id,
-            GlobalFieldKind::Aliasee,
-            Some(self.data().aliasee.get()),
-            Some(aliasee),
-        );
-        self.data().aliasee.set(aliasee);
-        Ok(())
-    }
-
     #[inline]
     pub fn linkage(self) -> Linkage {
-        self.data().linkage.get()
+        self.data().properties().linkage
     }
 
     /// Whether the alias resolves within its own linkage unit. Mirrors
     /// `GlobalValue::isDSOLocal`: one bit, which `dso_local` and
-    /// [`Self::set_dso_local`] set, and [`Self::set_linkage`] and
-    /// [`Self::set_visibility`] set too when [`Self::is_implicit_dso_local`]
+    /// [`GlobalEditor::set_dso_local`] set, and [`GlobalEditor::set_linkage`] and
+    /// [`GlobalEditor::set_visibility`] set too when [`Self::is_implicit_dso_local`]
     /// holds.
     #[inline]
     pub fn is_dso_local(self) -> bool {
-        self.data().dso_local.get()
+        self.data().properties().dso_local
     }
 
     /// Mirrors `GlobalValue::isImplicitDSOLocal`: a local linkage, or a
@@ -227,95 +228,28 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalAlias<'ctx, B, C> {
         is_implicit_dso_local(self.linkage(), self.visibility())
     }
 
-    /// Mirrors `GlobalValue::setDSOLocal`.
-    #[inline]
-    pub fn set_dso_local(self, _module: &'ctx Module<B, Unverified>, dso_local: bool)
-    where
-        C: CanMutate,
-    {
-        self.data().dso_local.set(dso_local);
-    }
-
-    /// Mirrors `GlobalValue::setLinkage`: a local linkage resets the
-    /// visibility and the DLL storage class to their defaults, and a linkage
-    /// under which the alias is implicitly DSO-local sets
-    /// [`Self::is_dso_local`].
-    #[inline]
-    pub fn set_linkage(self, _module: &'ctx Module<B, Unverified>, linkage: Linkage)
-    where
-        C: CanMutate,
-    {
-        if linkage.is_local() {
-            self.data().visibility.set(Visibility::Default);
-            self.data().dll_storage_class.set(DllStorageClass::Default);
-        }
-        self.data().linkage.set(linkage);
-        if self.is_implicit_dso_local() {
-            self.data().dso_local.set(true);
-        }
-    }
-
     #[inline]
     pub fn visibility(self) -> Visibility {
-        self.data().visibility.get()
-    }
-
-    /// Mirrors `GlobalValue::setVisibility`, which sets
-    /// [`Self::is_dso_local`] when the visibility makes the alias implicitly
-    /// DSO-local. Its assertion that a local linkage keeps the default
-    /// visibility is not ported as a crash: the visibility is stored as given.
-    #[inline]
-    pub fn set_visibility(self, _module: &'ctx Module<B, Unverified>, visibility: Visibility)
-    where
-        C: CanMutate,
-    {
-        self.data().visibility.set(visibility);
-        if self.is_implicit_dso_local() {
-            self.data().dso_local.set(true);
-        }
+        self.data().properties().visibility
     }
 
     #[inline]
     pub fn dll_storage_class(self) -> DllStorageClass {
-        self.data().dll_storage_class.get()
-    }
-
-    #[inline]
-    pub fn set_dll_storage_class(self, _module: &'ctx Module<B, Unverified>, cls: DllStorageClass)
-    where
-        C: CanMutate,
-    {
-        self.data().dll_storage_class.set(cls);
+        self.data().properties().dll_storage_class
     }
 
     #[inline]
     pub fn thread_local_mode(self) -> ThreadLocalMode {
-        self.data().thread_local_mode.get()
-    }
-
-    #[inline]
-    pub fn set_thread_local_mode(self, _module: &'ctx Module<B, Unverified>, tlm: ThreadLocalMode)
-    where
-        C: CanMutate,
-    {
-        self.data().thread_local_mode.set(tlm);
+        self.data().properties().thread_local_mode
     }
 
     #[inline]
     pub fn unnamed_addr(self) -> UnnamedAddr {
-        self.data().unnamed_addr.get()
-    }
-
-    #[inline]
-    pub fn set_unnamed_addr(self, _module: &'ctx Module<B, Unverified>, value: UnnamedAddr)
-    where
-        C: CanMutate,
-    {
-        self.data().unnamed_addr.set(value);
+        self.data().properties().unnamed_addr
     }
 
     pub fn metadata(self) -> MetadataAttachmentSet<B> {
-        MetadataAttachmentSet::from_stored(&self.data().metadata.borrow())
+        MetadataAttachmentSet::from_stored(&self.data().properties().metadata)
     }
 
     /// Crate-internal: the stored attachment set, for the printer and the
@@ -323,45 +257,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalAlias<'ctx, B, C> {
     pub(crate) fn metadata_stored(
         self,
     ) -> core::cell::Ref<'ctx, MetadataAttachmentSet<StoredBrand>> {
-        self.data().metadata.borrow()
-    }
-
-    /// Set or replace one metadata attachment.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` when `id` was minted by another
-    /// module — the module token proves *which* module may be mutated, and the
-    /// id's tag is what proves the node belongs to it.
-    pub fn set_metadata(
-        self,
-        module: &'ctx Module<B, Unverified>,
-        kind: MetadataAttachmentKind,
-        id: MetadataId<B>,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        let id = id.into_stored(module.id())?;
-        self.data().metadata.borrow_mut().insert(kind, id);
-        Ok(())
+        core::cell::Ref::map(self.data().properties(), |data| &data.metadata)
     }
 
     pub fn partition(self) -> Option<String> {
-        self.data().partition.borrow().clone()
-    }
-
-    pub fn set_partition<P>(self, _module: &'ctx Module<B, Unverified>, partition: P)
-    where
-        P: Into<String>,
-        C: CanMutate,
-    {
-        *self.data().partition.borrow_mut() = Some(partition.into());
-    }
-
-    pub fn clear_partition(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().partition.borrow_mut() = None;
+        self.data().properties().partition.clone()
     }
 }
 
@@ -392,15 +292,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B> for GlobalAlia
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B> for GlobalAlias<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        GlobalAlias::set_name(self, module_token, name)
+        GlobalAlias::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        GlobalAlias::clear_name(self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        GlobalAlias::clear_name(self, key)
     }
 }
 impl<B: ModuleBrand + 'static, C: Capability> HasDebugLoc for GlobalAlias<'_, B, C> {
@@ -449,8 +349,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 
 #[derive(Branded)]
 #[branded(Debug)]
-pub struct GlobalAliasBuilder<'ctx, B: ModuleBrand> {
-    module: ModuleRef<'ctx, B>,
+pub struct GlobalAliasBuilder<'edit, 'ctx, B: ModuleBrand> {
+    globals: Globals<'edit, 'ctx, B>,
     name: String,
     /// Kept as the caller's handle, not its slot, at `ReadOnly`: a type of
     /// any capability is accepted, `build` admits it through the checked
@@ -470,19 +370,22 @@ pub struct GlobalAliasBuilder<'ctx, B: ModuleBrand> {
     partition: Option<String>,
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasBuilder<'ctx, B> {
-    pub(super) fn new<M, T, A, N>(module: M, name: N, value_type: T, aliasee: A) -> Self
+impl<'edit, 'ctx, B: ModuleBrand> GlobalAliasBuilder<'edit, 'ctx, B> {
+    pub(super) fn new<T, A, N>(
+        globals: Globals<'edit, 'ctx, B>,
+        name: N,
+        value_type: T,
+        aliasee: A,
+    ) -> Self
     where
-        M: Into<ModuleRef<'ctx, B>>,
         T: IrType<'ctx, B>,
         A: IsConstant<'ctx, B>,
         N: Into<String>,
     {
-        let module = module.into();
         let aliasee = aliasee.as_constant().read_only();
         let address_space = pointer_address_space(aliasee.ty()).unwrap_or(AddressSpace::DEFAULT);
         Self {
-            module,
+            globals,
             name: name.into(),
             value_type: value_type.as_type().read_only(),
             aliasee,
@@ -546,7 +449,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasBuilder<'ctx, B> {
 
     /// Materialise the alias, returning its storable [`GlobalAliasId`].
     /// Resolve the id back into a borrowing [`GlobalAlias`] with
-    /// [`Module::view`](crate::Module::view).
+    /// [`Module::resolve`](crate::Module::resolve).
     ///
     /// Errors with [`IrError::ForeignType`] when the value type, and with
     /// [`IrError::ForeignValueId`] when the aliasee, was minted by another
@@ -560,13 +463,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasBuilder<'ctx, B> {
         // Each handle's slot names a different type or value — or nothing — in
         // another module's arena, so both are admitted before this arena is
         // read at either.
-        let owner = self.module.id();
+        let module = self.globals.module();
+        let owner = module.id();
         let value_type = self.value_type.slot_in(owner)?;
-        let aliasee = self.aliasee.slot_in(owner)?;
+        let aliasee = self.aliasee.as_erased().id().slot_in(module)?;
         // The aliasee was admitted just above, so its type handle is this
         // module's too.
         let aliasee_type = self.aliasee.ty();
-        if self.module.module().context().value_data(aliasee).ty
+        if module.module().context().value_data(aliasee).ty
             != aliasee_type.slot_trusting_same_module()
         {
             return Err(IrError::AliaseeTypeChangedBeforeBuild);
@@ -577,11 +481,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasBuilder<'ctx, B> {
                 got: aliasee_type.kind_label(),
             });
         }
-        let module = self.module;
-        let (name, data, address_space) = self.into_data(value_type, aliasee);
-        module
-            .install_global_alias(name, data, address_space)
-            .map(|a| a.id())
+        let (globals, name, data) = self.into_data(value_type, aliasee);
+        globals.install_global_alias(name, data)
     }
 
     /// Lower the builder to its storage payload, holding the slots `build`
@@ -590,9 +491,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasBuilder<'ctx, B> {
         self,
         value_type: TypeSlot,
         aliasee: ValueSlot,
-    ) -> (String, GlobalAliasData, AddressSpace) {
+    ) -> (Globals<'edit, 'ctx, B>, String, GlobalAliasData) {
         let GlobalAliasBuilder {
-            module: _,
+            globals,
             name,
             value_type: _,
             aliasee: _,
@@ -609,18 +510,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasBuilder<'ctx, B> {
             value_type,
             address_space,
             aliasee: Cell::new(aliasee),
-            linkage: Cell::new(linkage),
-            // The bit `GlobalAlias::create`'s `setLinkage` and the parser's
-            // `setVisibility` leave, then `maybeSetDSOLocal`.
-            dso_local: Cell::new(dso_local || is_implicit_dso_local(linkage, visibility)),
-            visibility: Cell::new(visibility),
-            dll_storage_class: Cell::new(dll_storage_class),
-            thread_local_mode: Cell::new(thread_local_mode),
-            unnamed_addr: Cell::new(unnamed_addr),
-            partition: RefCell::new(partition),
-            metadata: RefCell::new(MetadataAttachmentSet::new()),
+            properties: RefCell::new(GlobalProperties {
+                linkage,
+                dso_local: dso_local || is_implicit_dso_local(linkage, visibility),
+                visibility,
+                dll_storage_class,
+                thread_local_mode,
+                unnamed_addr,
+                partition,
+                metadata: MetadataAttachmentSet::new(),
+            }),
         };
-        (name, data, address_space)
+        (globals, name, data)
     }
 }
 

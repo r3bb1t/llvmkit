@@ -45,7 +45,11 @@ fn returning<'ctx>(key: &mut LayoutToken<'ctx, DynBrand>, name: &str) -> Returni
         .add_typed_function::<(), (), _>(name, Linkage::External)
         .expect("declare")
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
     let (block, ret) = IrBuilder::new_for::<()>(key)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's")
@@ -89,8 +93,10 @@ fn every_keyed_edit_refuses_another_modules_token() {
         .expect("declare")
         .as_function();
     let open = edited
-        .view(open_function)
-        .append_basic_block(edited, "open");
+        .resolve(open_function)
+        .expect("live ID")
+        .append_basic_block(&mut edited_key, "open")
+        .expect("append block");
     let split_at = returning(&mut edited_key, "split_at");
     let split_before = returning(&mut edited_key, "split_before");
     let spliced = returning(&mut edited_key, "spliced");
@@ -187,8 +193,10 @@ fn a_foreign_token_is_named_before_a_foreign_second_handle() {
         .expect("declare")
         .as_function();
     let foreign_open = owner
-        .view(foreign_open_function)
-        .append_basic_block(owner, "foreign_open");
+        .resolve(foreign_open_function)
+        .expect("live ID")
+        .append_basic_block(&mut owner_key, "foreign_open")
+        .expect("append block");
     let foreign_split_point = returning(&mut owner_key, "foreign_split_point").ret;
 
     // The edited handles, of the other module.
@@ -289,20 +297,33 @@ fn builder_bindings_refuse_a_handle_of_another_module() {
     let mut owner_module = Module::dynamic("token-owner");
     let mut owner_key = owner_module.layout_token();
     let mut edited_module = Module::dynamic("edited");
-    let edited_key = edited_module.layout_token();
+    let mut edited_key = edited_module.layout_token();
     let edited = edited_key.module();
     let f = edited
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .expect("declare")
         .as_function();
-    let first = edited.view(f).append_basic_block(edited, "first");
-    let second = edited.view(f).append_basic_block(edited, "second");
-    let third = edited.view(f).append_basic_block(edited, "third");
+    let first = edited
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut edited_key, "first")
+        .expect("append block");
+    let second = edited
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut edited_key, "second")
+        .expect("append block");
+    let third = edited
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut edited_key, "third")
+        .expect("append block");
     let declared = edited
         .add_typed_function::<(), (), _>("declared", Linkage::External)
         .expect("declare")
         .as_function();
-    let mut state = SsaState::for_function(edited, edited.view(declared)).expect("a declaration");
+    let mut state = SsaState::for_function(edited, edited.resolve(declared).expect("live ID"))
+        .expect("a declaration");
 
     let outcomes: Vec<(&str, Option<IrError>)> = vec![
         (
@@ -318,13 +339,18 @@ fn builder_bindings_refuse_a_handle_of_another_module() {
         ),
         (
             "SsaBuilder::for_function",
-            SsaBuilder::for_function(&mut owner_key, edited.view(declared), &mut state).err(),
+            SsaBuilder::for_function(
+                &mut owner_key,
+                edited.resolve(declared).expect("live ID"),
+                &mut state,
+            )
+            .err(),
         ),
         (
             "SsaBuilder::with_folder_for_function",
             SsaBuilder::with_folder_for_function(
                 &mut owner_key,
-                edited.view(declared),
+                edited.resolve(declared).expect("live ID"),
                 &mut state,
                 ConstantFolder,
             )

@@ -1,6 +1,6 @@
 //! Public-surface coverage for the 0.0.4 value-id family (cycle A):
 //! `handle.id()` mints a storable, module-tagged id, and
-//! [`Module::view`] / [`Module::try_view`] resolve it back into a borrowing
+//! [`Module::resolve`] / [`Module::try_view`] resolve it back into a borrowing
 //! handle.
 //!
 //! llvmkit-specific: LLVM's C++ has no split between a borrowing handle and a
@@ -24,41 +24,48 @@ use llvmkit_ir::{
 /// global, and a block label — plus the erased `Value`.
 #[test]
 fn handles_round_trip_through_to_id_and_view() -> Result<(), IrError> {
-    let m = module_new!("id-round-trip")?;
+    let mut module = module_new!("id-round-trip")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
 
     // Int value (a function argument narrowed to its static width).
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let a_id: IntValueId<i32, _> = a.id();
-    assert_eq!(m.view(a_id), a, "IntValue did not survive id/view");
+    assert_eq!(m.resolve(a_id)?, a, "IntValue did not survive id/view");
 
     // Pointer value (the second argument).
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(1)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     let p_id: PointerValueId<llvmkit_ir::SpaceDyn, _> = p.id();
-    assert_eq!(m.view(p_id), p, "PointerValue did not survive id/view");
+    assert_eq!(m.resolve(p_id)?, p, "PointerValue did not survive id/view");
 
     // Function value.
-    let f_id: FunctionId<Dyn, _> = m.view(f).id();
+    let f_id: FunctionId<Dyn, _> = m.resolve(f)?.id();
     assert_eq!(
-        m.view(f_id),
-        m.view(f),
+        m.resolve(f_id)?,
+        m.resolve(f)?,
         "FunctionValue did not survive id/view"
     );
 
     // Global variable.
-    let g: GlobalVariable<'_, _> = m.view(m.add_global("g", i32_ty.const_int(0_u32))?);
+    let g: GlobalVariable<'_, _> =
+        m.resolve(key.globals().add_global("g", i32_ty.const_int(0_u32))?)?;
     let g_id: GlobalId<_> = g.id();
-    assert_eq!(m.view(g_id), g, "GlobalVariable did not survive id/view");
+    assert_eq!(
+        m.resolve(g_id)?,
+        g,
+        "GlobalVariable did not survive id/view"
+    );
 
     // Block label (via both the storable id and the linear block).
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b_id: BlockId<Dyn, _> = entry.id();
-    let label: BasicBlockLabel<Dyn, _> = m.view(b_id);
+    let label: BasicBlockLabel<Dyn, _> = m.resolve(b_id)?;
     assert_eq!(
-        m.view(b_id),
+        m.resolve(b_id)?,
         label,
         "BasicBlockLabel did not survive id/view"
     );
@@ -71,7 +78,7 @@ fn handles_round_trip_through_to_id_and_view() -> Result<(), IrError> {
     // Erased value id.
     let v: Value<'_, _> = a.as_erased();
     let v_id: ValueId<_> = v.id();
-    assert_eq!(m.view(v_id), v, "erased Value did not survive id/view");
+    assert_eq!(m.resolve(v_id)?, v, "erased Value did not survive id/view");
 
     Ok(())
 }
@@ -85,13 +92,13 @@ fn try_view_returns_some_for_owned_ids() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     assert_eq!(m.try_view(a.id()), Some(a));
-    assert_eq!(m.try_view(m.view(f).id()), Some(m.view(f)));
+    assert_eq!(m.try_view(m.resolve(f)?.id()), Some(m.resolve(f)?));
 
     // `view` and `try_view` agree on the resolvable case.
-    assert_eq!(m.view(a.id()), m.try_view(a.id()).expect("owned id"));
+    assert_eq!(m.resolve(a.id())?, m.try_view(a.id()).expect("owned id"));
     Ok(())
 }
 
@@ -100,23 +107,26 @@ fn try_view_returns_some_for_owned_ids() -> Result<(), IrError> {
 /// `Module<_, _, S>` for every state `S`.
 #[test]
 fn view_works_on_verified_module() -> Result<(), IrError> {
-    let m = module_new!("id-verified-view")?;
+    let mut module = module_new!("id-verified-view")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
-    let g: GlobalVariable<'_, _> = m.view(m.add_global("g", i32_ty.const_int(7_u32))?);
+    let g: GlobalVariable<'_, _> =
+        m.resolve(key.globals().add_global("g", i32_ty.const_int(7_u32))?)?;
     let g_id = g.id();
 
     let f = m.function_builder::<i32, _>("f", fn_ty).build()?;
-    let f_id: FunctionId<i32, _> = m.view(f).id();
+    let f_id: FunctionId<i32, _> = m.resolve(f)?.id();
 
-    let verified = m.verify()?;
+    let verified = module.verify()?;
     // The id — not the handle — is what crosses the `verify` move: `g`
     // borrows the token `verify` consumed. Re-resolving `g_id` against the
     // verified token must land on the same global.
-    assert_eq!(verified.view(g_id).id(), g_id);
+    assert_eq!(verified.resolve(g_id)?.id(), g_id);
     assert_eq!(
-        verified.view(f_id),
-        verified.view(f),
+        verified.resolve(f_id)?,
+        verified.resolve(f)?,
         "typed FunctionId<i32> round-trip"
     );
     Ok(())
@@ -151,7 +161,7 @@ fn id_debug_prints_tag_and_slot() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let rendered = format!("{:?}", a.id());
     assert!(rendered.contains("IntValueId"), "{rendered}");
     assert!(rendered.contains("tag"), "{rendered}");
@@ -178,7 +188,7 @@ fn try_view_returns_none_for_a_foreign_tag() -> Result<(), IrError> {
     let i32_ty = a.i32_type();
     let fn_ty = a.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = a.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let x: IntValue<'_, i32, _> = a.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = a.resolve(f)?.param(0)?.try_into()?;
     let x_id: IntValueId<i32, _> = x.id();
 
     // Compiles — same brand type on both sides — and is refused anyway.
@@ -191,35 +201,32 @@ fn try_view_returns_none_for_a_foreign_tag() -> Result<(), IrError> {
     Ok(())
 }
 
-/// The infallible twin, [`Module::view`], turns the same foreign tag into a
-/// panic — its documented contract, like indexing a slice out of bounds.
+/// llvmkit-specific. Owner admission gives the same refusal through the
+/// module, a pass-style read view and an unpositioned builder.
 #[test]
-#[should_panic(expected = "does not resolve in this module")]
-fn view_panics_on_a_foreign_tag() {
-    let a = Module::dynamic("panic-a");
-    let b = Module::dynamic("panic-b");
-
-    let i32_ty = a.i32_type();
-    let fn_ty = a
-        .function_type(i32_ty, [i32_ty.as_type()])
-        .expect("valid function type");
-    let f = a
-        .add_function_dyn("f", fn_ty, Linkage::External)
-        .expect("add");
-    let x: IntValue<'_, i32, _> = a
-        .view(f)
-        .param(0)
-        .expect("param")
-        .try_into()
-        .expect("narrow");
-
-    let _ = b.view(x.id());
+fn foreign_id_refusal_keeps_its_reason() -> Result<(), IrError> {
+    let source = Module::dynamic("source");
+    let mut other = Module::dynamic("other");
+    let integer = source.i32_type();
+    let signature = source.function_type(integer, [integer.as_type()])?;
+    let function = source.add_function_dyn("f", signature, Linkage::External)?;
+    let argument: IntValue<'_, i32, _> = source.resolve(function)?.param(0)?.try_into()?;
+    let id = argument.id();
+    assert!(matches!(other.resolve(id), Err(IrError::ForeignValueId)));
+    assert!(matches!(
+        other.as_view().resolve(id),
+        Err(IrError::ForeignValueId)
+    ));
+    let mut layout = other.layout_token();
+    let builder = IrBuilder::new_for::<Dyn>(&mut layout);
+    assert!(matches!(builder.resolve(id), Err(IrError::ForeignValueId)));
+    Ok(())
 }
 
-/// B1a: [`IrBuilder::view`] / [`IrBuilder::try_view`] are the builder-side
+/// B1a: [`IrBuilder::resolve`] / [`IrBuilder::try_view`] are the builder-side
 /// twins of the module pair — at a build site the `Module` token is often not
-/// in scope but the builder always is, so `b.view(id)` is the canonical read.
-/// Both must agree with `Module::view` / `Module::try_view` for the same id,
+/// in scope but the builder always is, so `b.resolve(id)?` is the canonical read.
+/// Both must agree with `Module::resolve` / `Module::try_view` for the same id,
 /// and both must work on an *unpositioned* builder (the methods live on the
 /// state-generic impl block).
 #[test]
@@ -232,22 +239,30 @@ fn builder_view_agrees_with_module_view() -> Result<(), IrError> {
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
 
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(1)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     let v: Value<'_, _> = a.as_erased();
 
     let b = IrBuilder::new(&mut key);
 
     assert_eq!(
-        b.view(a.id()),
-        m.view(a.id()),
+        b.resolve(a.id())?,
+        m.resolve(a.id())?,
         "builder view != module view"
     );
-    assert_eq!(b.view(p.id()), p, "PointerValueId did not survive b.view");
-    assert_eq!(b.view(v.id()), v, "erased ValueId did not survive b.view");
     assert_eq!(
-        b.view(b.view(f).id()),
-        b.view(f),
+        b.resolve(p.id())?,
+        p,
+        "PointerValueId did not survive b.view"
+    );
+    assert_eq!(
+        b.resolve(v.id())?,
+        v,
+        "erased ValueId did not survive b.view"
+    );
+    assert_eq!(
+        b.resolve(b.resolve(f)?.id())?,
+        b.resolve(f)?,
         "FunctionId did not survive b.view"
     );
 
@@ -277,9 +292,9 @@ fn typed_ids_lift_at_operand_positions() -> Result<(), IrError> {
     )?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
 
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let x: FloatValue<'_, f32, _> = m.view(f).param(1)?.try_into()?;
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(2)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(1)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(2)?.try_into()?;
 
     // A reference reached through the module's read view is `ReadOnly`, and
     // a lift comes back at its reference's capability, so each lifted handle
@@ -343,9 +358,9 @@ fn typed_ids_are_call_args() -> Result<(), IrError> {
         )
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let x: FloatValue<'_, f32, _> = m.view(f).param(1)?.try_into()?;
-    let p: PointerValue<'_, llvmkit_ir::Space<0>, _> = m.view(f).param(2)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(1)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::Space<0>, _> = m.resolve(f)?.param(2)?.try_into()?;
     assert_int_call_arg(&a.id());
     assert_float_call_arg(&x.id());
     assert_ptr_call_arg(&p.id());
@@ -370,14 +385,14 @@ fn operand_lifts_reject_a_foreign_tag() -> Result<(), IrError> {
     let a_i32 = a.i32_type();
     let a_fn_ty = a.function_type(a_i32, [a_i32.as_type()])?;
     let a_f = a.add_function_dyn("f", a_fn_ty, Linkage::External)?;
-    let a_param: IntValue<'_, i32, _> = a.view(a_f).param(0)?.try_into()?;
+    let a_param: IntValue<'_, i32, _> = a.resolve(a_f)?.param(0)?.try_into()?;
     let foreign: IntValueId<i32, _> = a_param.id();
 
     // A build site inside module B.
     let b_i32 = b.i32_type();
     let b_fn_ty = b.function_type(b_i32, [b_i32.as_type()])?;
     let b_f = b.add_function_dyn("f", b_fn_ty, Linkage::External)?;
-    let b_entry = b.view(b_f).append_basic_block(b, "entry");
+    let b_entry = b.resolve(b_f)?.append_basic_block(&mut b_key, "entry")?;
     let builder = IrBuilder::new_for::<Dyn>(&mut b_key).try_position_at_end(b_entry)?;
 
     let err = builder
@@ -387,7 +402,7 @@ fn operand_lifts_reject_a_foreign_tag() -> Result<(), IrError> {
 
     // The same slot accepts B's own id, so the rejection is about the tag and
     // nothing else.
-    let b_param: IntValue<'_, i32, _> = b.view(b_f).param(0)?.try_into()?;
+    let b_param: IntValue<'_, i32, _> = b.resolve(b_f)?.param(0)?.try_into()?;
     builder.int_add(b_param.id(), 1_i32, "good")?;
     Ok(())
 }
@@ -414,7 +429,9 @@ fn every_id_is_an_erased_operand() {
     {
     }
 
-    let m = module_new!("id-erased-operand").expect("fresh module");
+    let mut module = module_new!("id-erased-operand").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
     let ptr_ty = m.ptr_type_in::<0>();
@@ -425,27 +442,52 @@ fn every_id_is_an_erased_operand() {
         )
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-    let g: GlobalVariable<'_, _> = m.view(m.add_global("g", i32_ty.const_int(0_u32)).unwrap());
+    let g: GlobalVariable<'_, _> = m
+        .resolve(
+            key.globals()
+                .add_global("g", i32_ty.const_int(0_u32))
+                .unwrap(),
+        )
+        .expect("live ID");
 
-    let a: IntValue<'_, i32, _> = m.view(f).param(0).unwrap().try_into().unwrap();
-    let x: FloatValue<'_, f32, _> = m.view(f).param(1).unwrap().try_into().unwrap();
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(2).unwrap().try_into().unwrap();
+    let a: IntValue<'_, i32, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let x: FloatValue<'_, f32, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(1)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(2)
+        .unwrap()
+        .try_into()
+        .unwrap();
 
     assert_erased_operand(&a.as_erased().id());
     assert_erased_operand(&a.id());
     assert_erased_operand(&x.id());
     assert_erased_operand(&p.id());
-    assert_erased_operand(&m.view(f).id());
+    assert_erased_operand(&m.resolve(f).expect("live ID").id());
     assert_erased_operand(&g.id());
 
     // B1e: the alias / ifunc ids join the family — both handles are
     // `IsValue`s, so both widen at an erased-by-design operand slot.
-    let alias = m
+    let alias = key
+        .globals()
         .alias_builder("alias", i32_ty.as_type(), g)
         .build()
         .unwrap();
-    let ifunc = m
+    let ifunc = key
+        .globals()
         .ifunc_builder("ifunc", i32_ty.as_type(), g)
         .build()
         .unwrap();
@@ -466,9 +508,9 @@ fn ids_drive_erased_operand_slots_without_a_view() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let v = b.int_load::<i32, _, _>(p, "v")?;
     // `int_add` already hands back a storable id (cycle B1a).
@@ -477,7 +519,7 @@ fn ids_drive_erased_operand_slots_without_a_view() -> Result<(), IrError> {
     // Typed id straight into the erased *stored value* operand.
     b.store(n, p)?;
     // Erased id straight into `freeze`'s erased operand.
-    let erased: ValueId<_> = b.view(n).as_erased().id();
+    let erased: ValueId<_> = b.resolve(n)?.as_erased().id();
     b.freeze(erased, "fr")?;
     b.ret_void()?;
 
@@ -501,16 +543,22 @@ fn ids_drive_erased_operand_slots_without_a_view() -> Result<(), IrError> {
 /// `as_function`: both must name the same function.
 #[test]
 fn declaration_ids_round_trip_through_view_and_id() -> Result<(), IrError> {
-    let m = module_new!("id-declarations")?;
+    let mut module = module_new!("id-declarations")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
 
     // Erased function declaration, and the chainable builder's tail.
     let raw: FunctionId<Dyn, _> = m.add_function_dyn("raw", fn_ty, Linkage::External)?;
-    assert_eq!(m.view(raw).id(), raw, "FunctionId did not survive view/id");
+    assert_eq!(
+        m.resolve(raw)?.id(),
+        raw,
+        "FunctionId did not survive view/id"
+    );
     let built: FunctionId<i32, _> = m.function_builder::<i32, _>("built", fn_ty).build()?;
     assert_eq!(
-        m.view(built).id(),
+        m.resolve(built)?.id(),
         built,
         "FunctionBuilder::build's id did not survive view/id"
     );
@@ -519,13 +567,13 @@ fn declaration_ids_round_trip_through_view_and_id() -> Result<(), IrError> {
     let add: TypedFunctionId<i32, (i32, i32), _> =
         m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
     assert_eq!(
-        m.view(add).id(),
+        m.resolve(add)?.id(),
         add,
         "TypedFunctionId did not survive view/id"
     );
     assert_eq!(
-        m.view(add.as_function()),
-        m.view(add).as_function(),
+        m.resolve(add.as_function())?,
+        m.resolve(add)?.as_function(),
         "TypedFunctionId::as_function disagreed with the facade's as_function"
     );
 
@@ -533,29 +581,31 @@ fn declaration_ids_round_trip_through_view_and_id() -> Result<(), IrError> {
     let va: TypedVarArgsFunctionId<i32, (i32,), _> =
         m.add_typed_varargs_function::<i32, (i32,), _>("va", Linkage::External)?;
     assert_eq!(
-        m.view(va).id(),
+        m.resolve(va)?.id(),
         va,
         "TypedVarArgsFunctionId did not survive view/id"
     );
 
     // Global variable, alias and ifunc.
-    let g: GlobalId<_> = m.add_global("g", i32_ty.const_int(0_u32))?;
-    assert_eq!(m.view(g).id(), g, "GlobalId did not survive view/id");
+    let g: GlobalId<_> = key.globals().add_global("g", i32_ty.const_int(0_u32))?;
+    assert_eq!(m.resolve(g)?.id(), g, "GlobalId did not survive view/id");
 
-    let alias: GlobalAliasId<_> = m
-        .alias_builder("alias", i32_ty.as_type(), m.view(g))
+    let alias: GlobalAliasId<_> = key
+        .globals()
+        .alias_builder("alias", i32_ty.as_type(), m.resolve(g)?)
         .build()?;
     assert_eq!(
-        m.view(alias).id(),
+        m.resolve(alias)?.id(),
         alias,
         "GlobalAliasId did not survive view/id"
     );
 
-    let ifunc: GlobalIfuncId<_> = m
-        .ifunc_builder("ifunc", i32_ty.as_type(), m.view(g))
+    let ifunc: GlobalIfuncId<_> = key
+        .globals()
+        .ifunc_builder("ifunc", i32_ty.as_type(), m.resolve(g)?)
         .build()?;
     assert_eq!(
-        m.view(ifunc).id(),
+        m.resolve(ifunc)?.id(),
         ifunc,
         "GlobalIfuncId did not survive view/id"
     );

@@ -1137,10 +1137,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         F: IntoFunctionId<B>,
         'ctx: 'read,
     {
-        let function = read
-            .module
-            .try_view(function.into_function_id())
-            .ok_or(IrError::ForeignValueId)?;
+        let function = read.module.resolve(function.into_function_id())?;
         self.result_view::<A>(FunctionView::from(function))
     }
 
@@ -2356,12 +2353,12 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
         m.verify_borrowed()?;
 
-        let function: FunctionView<'_, _> = m.view(f).into();
+        let function: FunctionView<'_, _> = m.resolve(f)?.into();
         let mut fam = FunctionAnalysisManager::new();
         type Reqs = (DominatorTreeAnalysis,);
         <Reqs as FunctionAnalysisList<'_, _>>::prefetch(CrateOnly(()), &mut fam, function)?;
@@ -2394,22 +2391,22 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let next = m.view(f).append_basic_block(m, "next");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
         let entry_id = entry.id().as_dyn();
         let next_id = next.id().as_dyn();
         let next_label = next.id();
 
         // entry: br next    next: ret 0
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.br(next.id())?;
-        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
         b2.ret(i32_ty.const_int(0_u32))?;
 
-        let function: FunctionView<'_, _> = m.view(f).into();
+        let function: FunctionView<'_, _> = m.resolve(f)?.into();
 
         // Cache a dom tree before the edit: `entry` dominates `next`.
-        let mut dt = DominatorTree::new(m.view(f));
+        let mut dt = DominatorTree::new(m.resolve(f)?);
         assert!(dt.is_reachable_from_entry(next_label));
 
         // Edit the CFG: split the entry at its terminator. The `br next` (and
@@ -2417,7 +2414,7 @@ mod tests {
         // branch to it, so `entry.split` now dominates `next`.
         // The block to split comes from the unverified module itself: a
         // `FunctionView`'s blocks are `ReadOnly` and have no `split_at`.
-        let entry_bb = m.view(f).entry_block().expect("definition");
+        let entry_bb = m.resolve(f)?.entry_block().expect("definition");
         let terminator = entry_bb.terminator().expect("terminated");
         let new_bb = entry_bb.split_at(&mut key, &terminator, "entry.split")?;
         let new_label = new_bb.id();
@@ -2435,7 +2432,7 @@ mod tests {
             dt.apply_updates(&updates, function),
             RepairOutcome::Repaired
         );
-        let fresh = DominatorTree::new(m.view(f));
+        let fresh = DominatorTree::new(m.resolve(f)?);
         assert_eq!(
             dt.dominates_block(new_label, next_label),
             fresh.dominates_block(new_label, next_label)
@@ -2486,11 +2483,11 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
 
-        let function: FunctionView<'_, _> = m.view(f).into();
+        let function: FunctionView<'_, _> = m.resolve(f)?.into();
         type Reqs = (ThresholdAnalysis,);
 
         // Without pre-registration, prefetch fails: the no-op

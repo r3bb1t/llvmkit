@@ -39,7 +39,12 @@ fn named<'m>(module: &'m Module<DynBrand, Unverified>, name: &str) -> Value<'m, 
     module
         .as_view()
         .functions()
-        .flat_map(|function| module.view(function.id()).basic_blocks())
+        .flat_map(|function| {
+            module
+                .resolve(function.id())
+                .expect("live ID")
+                .basic_blocks()
+        })
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
@@ -654,7 +659,7 @@ define void @test(i32 %x, i32 %y) {
         .next()
         .expect("fixture defines a function")
         .id();
-    let params: Vec<_> = module.view(x).params().collect();
+    let params: Vec<_> = module.resolve(x).expect("live ID").params().collect();
     let b = named(&module, "b");
 
     // Index 1 is what `%b` inserted; index 0 came from `%a`.
@@ -695,18 +700,24 @@ define void @test(ptr %p) {
     let view = module.as_view();
     let call = |name: &str| {
         view.functions()
-            .flat_map(|function| module.view(function.id()).basic_blocks())
+            .flat_map(|function| {
+                module
+                    .resolve(function.id())
+                    .expect("live ID")
+                    .basic_blocks()
+            })
             .flat_map(|block| block.instructions())
             .find(|instruction| instruction.name().as_deref() == Some(name))
             .unwrap_or_else(|| panic!("fixture defines %{name}"))
     };
     let p = module
-        .view(
+        .resolve(
             view.functions()
                 .find(|function| function.name().as_deref() == Some("test"))
                 .expect("fixture defines @test")
                 .id(),
         )
+        .expect("live ID")
         .params()
         .next()
         .expect("@test takes a pointer")
@@ -747,7 +758,7 @@ define void @test(ptr %p) {
 /// through any `GEPOperator` with all-zero indices — a constant expression
 /// included. An `inrange` zero-index GEP survives folding
 /// (`ConstantFoldGetElementPtr`'s `IsNoOp`), and llvmkit's compact
-/// `getelementptr inbounds (i8, ptr @f, i64 0)` (`FunctionValue::as_aggregate_ptr`)
+/// `getelementptr inbounds (i8, ptr @f, i64 0)` (`Globals::as_aggregate_ptr`)
 /// is never folded, so `@__gxx_personality_v0` behind either is still the
 /// GNU C++ personality; a non-zero index stops the strip at the GEP, which is
 /// no `GlobalValue` (`Unknown`). Positive control: the plain
@@ -757,7 +768,7 @@ define void @test(ptr %p) {
 /// llvmkit-specific rule anchor.
 #[test]
 fn eh_personality_is_read_through_a_zero_index_constant_getelementptr() {
-    let module = parse(
+    let mut owner = parse(
         r#"
 declare i32 @__gxx_personality_v0(...)
 
@@ -778,12 +789,16 @@ define void @compact() {
 }
 "#,
     );
+    let mut key = owner.layout_token();
+    let module = key.module();
     let function = |name: &str| {
-        module.view(
-            module
-                .function_dyn(name)
-                .unwrap_or_else(|| panic!("fixture defines @{name}")),
-        )
+        module
+            .resolve(
+                module
+                    .function_dyn(name)
+                    .unwrap_or_else(|| panic!("fixture defines @{name}")),
+            )
+            .expect("live ID")
     };
     let text = format!("{module}");
     assert!(
@@ -792,8 +807,13 @@ define void @compact() {
     );
     function("compact")
         .set_personality_fn(
-            &module,
-            function("__gxx_personality_v0").as_aggregate_ptr(llvmkit_ir::AddressSpace::DEFAULT),
+            module,
+            key.globals()
+                .as_aggregate_ptr(
+                    function("__gxx_personality_v0").id(),
+                    llvmkit_ir::AddressSpace::DEFAULT,
+                )
+                .expect("a function pointer"),
         )
         .expect("a constant personality");
 
@@ -928,7 +948,8 @@ define void @f(ptr %ptr) {
         .next()
         .expect("the fixture defines @f");
     let ptr: Value<'_, DynBrand> = module
-        .view(function.id())
+        .resolve(function.id())
+        .expect("live ID")
         .param(0)
         .expect("@f takes a pointer")
         .as_erased();
@@ -959,7 +980,7 @@ define void @f(ptr %ptr) {
 /// fixed source is the positive control.
 #[test]
 fn a_getelementptr_of_a_scalable_source_is_not_constant_folded() {
-    let module = parse(
+    let mut owner = parse(
         r#"
 @g = constant [1024 x i8] zeroinitializer
 
@@ -976,10 +997,13 @@ define void @f() {
 }
 "#,
     );
+    let mut key = owner.layout_token();
+    let module = key.module();
     let data_layout = module.data_layout();
-    let fold = |name: &str| {
-        let instruction = InstructionView::try_from(named(&module, name)).expect("an instruction");
-        constant_fold_instruction(&instruction, &data_layout, None).expect("the fold succeeds")
+    let mut fold = |name: &str| {
+        let instruction = InstructionView::try_from(named(module, name)).expect("an instruction");
+        constant_fold_instruction(&mut key, &instruction, &data_layout, None)
+            .expect("the fold succeeds")
     };
 
     assert_eq!(fold("ptr"), None);
@@ -998,7 +1022,7 @@ define void @f() {
 /// control for that fold: it is large enough to be raised to 16.
 #[test]
 fn a_scalable_global_has_no_fixed_size_to_read() {
-    let module = parse(
+    let mut owner = parse(
         r#"
 @zero = constant <vscale x 1 x i8> zeroinitializer
 @large = global [32 x <vscale x 1 x i8>] zeroinitializer
@@ -1011,15 +1035,16 @@ define void @f() {
 }
 "#,
     );
+    let mut key = owner.layout_token();
+    let module = key.module();
     let data_layout = module.data_layout();
-    let fold = |name: &str| {
-        let instruction = InstructionView::try_from(named(&module, name)).expect("an instruction");
-        constant_fold_instruction(&instruction, &data_layout, None).expect("the fold succeeds")
+    let mut fold = |name: &str| {
+        let instruction = InstructionView::try_from(named(module, name)).expect("an instruction");
+        constant_fold_instruction(&mut key, &instruction, &data_layout, None)
+            .expect("the fold succeeds")
     };
 
-    assert!(
-        constant_data_array_info(global_pointer(&module, "zero"), 8, 0, &data_layout).is_none()
-    );
+    assert!(constant_data_array_info(global_pointer(module, "zero"), 8, 0, &data_layout).is_none());
     assert_eq!(fold("scalable"), None);
     assert!(fold("fixed").is_some());
 }
@@ -1057,7 +1082,11 @@ define ptr @r() {
     let data_layout = module.data_layout();
     let resolve = |name: &str| {
         let global = module.global(name).expect("fixture defines it");
-        let initializer = module.view(global).initializer().expect("it is defined");
+        let initializer = module
+            .resolve(global)
+            .expect("live ID")
+            .initializer()
+            .expect("it is defined");
         constant_offset_from_global(initializer, &data_layout)
     };
     let offset_of = |name: &str| {

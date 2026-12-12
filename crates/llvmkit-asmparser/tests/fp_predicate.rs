@@ -32,7 +32,7 @@ fn defined_function<'m>(
         .find(|function| function.basic_blocks().next().is_some())
         .expect("fixture defines a function")
         .id();
-    module.view(definition)
+    module.resolve(definition).expect("live ID")
 }
 
 /// The two operands of the `fcmp` named `%name`.
@@ -68,7 +68,8 @@ fn only_argument<'m>(
         .expect("fixture defines a function")
         .id();
     module
-        .view(definition)
+        .resolve(definition)
+        .expect("live ID")
         .params()
         .next()
         .expect("fixture's function takes an argument")

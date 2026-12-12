@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `PointValue<'_, Left>: IntoIrField<'_, Point, Right>` is not satisfied
-  --> tests/compile_fail/ir_struct_cross_module_brand.rs:36:48
+  --> tests/compile_fail/ir_struct_cross_module_brand.rs:40:48
    |
-36 |     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
+40 |     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
    |                     ------------               ^ unsatisfied trait bound
    |                     |
    |                     required by a bound introduced by this call

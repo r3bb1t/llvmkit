@@ -74,7 +74,15 @@ fn check_alloca_phi_blocks(source: &str, function_name: &str, expected: &[&str])
         let blocks = alloca_phi_blocks(allocation, &frontier)?.unwrap();
         let names: Vec<_> = blocks
             .iter()
-            .map(|&block| function.module().view(block).to_erased().name().unwrap())
+            .map(|&block| {
+                function
+                    .module()
+                    .resolve(block)
+                    .expect("live ID")
+                    .to_erased()
+                    .name()
+                    .unwrap()
+            })
             .collect();
         assert_eq!(names, expected);
         Ok(())
@@ -134,7 +142,12 @@ fn alloca_placement_rejects_another_function() -> IrResult<()> {
     let second = module.function_dyn("test2").unwrap();
     let check = |function: FunctionView<'_, DynBrand>,
                  frontier: ForwardIdfCalculator<'_, DynBrand>| {
-        let entry = function.module().view(second).entry_block().unwrap();
+        let entry = function
+            .module()
+            .resolve(second)
+            .expect("live ID")
+            .entry_block()
+            .unwrap();
         let allocation = find_alloca(entry.instructions());
         assert!(matches!(
             alloca_phi_blocks(allocation, &frontier),

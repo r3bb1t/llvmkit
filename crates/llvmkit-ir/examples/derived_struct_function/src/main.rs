@@ -45,9 +45,9 @@ fn main() -> Result<(), IrError> {
             "normalize_window_placement",
             Linkage::External,
         )?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let (placement,) = m.view(f).params();
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let (placement,) = m.resolve(f)?.params();
 
         let normal_position = placement.normal_position(&b)?;
         let min = normal_position.min(&b)?;

@@ -16,20 +16,36 @@
 //! literal) is used so the fixture unambiguously proves `IntoPointerValue` is
 //! the gate: a bare literal is `!IsValue` and would fail under either bound.
 
-use llvmkit_ir::{IrBuilder, IntValue, Linkage, Module};
+use llvmkit_ir::{IntValue, IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
-    let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()]).expect("valid function type");
+    let fn_ty = m
+        .function_type(void_ty.as_type(), [i32_ty.as_type()])
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
 
     // A typed non-pointer value handle: the `i32` function parameter
     // narrowed to `IntValue<i32>`.
-    let addr: IntValue<i32, _> = m.view(f).param(0).unwrap().try_into().unwrap();
-    let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key).try_position_at_end(entry).unwrap();
+    let addr: IntValue<i32, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
 
     // `IntValue<'_, i32, _>` does not implement `IntoPointerValue`, so it
     // cannot be an `indirectbr` address: `indirectbr` does not

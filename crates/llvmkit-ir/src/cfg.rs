@@ -15,7 +15,7 @@ use super::function::FunctionValue;
 use super::instr_types::{BranchInstData, BranchKind};
 use super::instruction::{InstructionKindData, InstructionView};
 use super::marker::{Dyn, ReturnMarker};
-use super::module::{ModuleBrand, ModuleRef};
+use super::module::ModuleBrand;
 use super::r#type::TypeSlotAccess;
 use super::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use super::value_id::{BlockId, FunctionId};
@@ -26,7 +26,7 @@ use crate::IrResult;
 /// insertion-capability handles.
 ///
 /// Lifetime-free like the ids it holds — resolve an endpoint with
-/// [`Module::view`](crate::Module::view) when you need to read the block.
+/// [`Module::resolve`](crate::Module::resolve) when you need to read the block.
 #[derive(Branded)]
 pub struct BasicBlockEdge<B: ModuleBrand> {
     start: BlockId<Dyn, B>,
@@ -123,7 +123,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
     /// A storable [`FunctionId`], not the borrowing handle: like the
     /// [`BlockId`]s [`Self::successors`] / [`Self::predecessors`] hand back,
     /// what leaves a CFG snapshot is id currency. View it with
-    /// [`Module::view`](crate::Module::view) to read the function.
+    /// [`Module::resolve`](crate::Module::resolve) to read the function.
     #[inline]
     pub fn function(&self) -> FunctionId<Dyn, B> {
         self.function.id()
@@ -186,10 +186,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
         self.predecessors.get(&block).map_or(&[], Vec::as_slice)
     }
 
-    /// Shared body of [`successors`](Self::successors) and
-    /// [`predecessors`](Self::predecessors): resolve `block` against this
-    /// CFG's module, then hand back the stored adjacency slice retagged as
-    /// ids. An unresolvable or absent block yields the empty slice.
+    /// Check the captured owner and membership. A later layout edit cannot
+    /// change this graph or turn its IDs into live labels.
     fn adjacent<'cfg, R, Block>(
         &'cfg self,
         table: &'cfg HashMap<ValueSlot, Vec<ValueSlot>>,
@@ -199,14 +197,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
         R: ReturnMarker,
         Block: IntoBasicBlockLabel<'ctx, R, B>,
     {
-        // The snapshot's own reference, at `ReadOnly`: resolving a block only
-        // reads.
-        let module = self.function.module;
-        let tag = module.id();
+        let tag = self.function.module.id();
         let slots: &'cfg [ValueSlot] = block
-            .into_basic_block_label(module)
-            .ok()
-            .and_then(|block| table.get(&block.to_erased().slot_trusting_same_module()))
+            .snapshot_block_slot(crate::CrateOnly(()), tag)
+            .and_then(|block| table.get(&block.0))
             .map_or(&[], Vec::as_slice);
         slots
             .iter()
@@ -577,11 +571,12 @@ pub(super) fn replace_successor_with(kind: &InstructionKindData, old: ValueSlot,
 /// X, X` registers two entries on `X` of which collapsing one arm must
 /// leave one. New entries go to the **head**, as `Use::set` does; which of
 /// several identical entries is dropped is unobservable.
-pub(super) fn sync_block_uses<'ctx, B: ModuleBrand + 'ctx>(
-    module: ModuleRef<'ctx, B>,
+pub(super) fn sync_block_uses(
+    edit: &crate::module::PendingSemanticEdit<'_>,
     terminator: ValueSlot,
     block: ValueSlot,
 ) {
+    let module = edit.core().context();
     let wanted = match &module.value_data(terminator).kind {
         ValueKindData::Instruction(data) => kind_successor_ids(&data.kind)
             .iter()

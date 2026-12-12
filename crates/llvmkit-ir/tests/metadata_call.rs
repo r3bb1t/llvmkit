@@ -66,12 +66,12 @@ fn call_with_metadata_argument() -> Result<(), IrError> {
     // define i64 @get_sp() { %rsp = call ...; call void ...; ret i64 %rsp }
     let host_ty = m.function_type(i64_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let host = m.add_function_dyn("get_sp", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let rsp = b.call_dyn(read, [md], "rsp")?;
     let rsp_val: llvmkit_ir::IntValue<'_, i64, _> = b
-        .view(rsp)
+        .resolve(rsp)?
         .return_value()
         .expect("read_register returns value")
         .try_into()?;
@@ -129,21 +129,21 @@ fn post_construction_function_attributes() -> Result<(), IrError> {
     // Forward declaration via `add_function_dyn` (no builder).
     let f = m.add_function_dyn("trampoline", fn_ty, Linkage::External)?;
     // Body is defined later; decorate the existing value.
-    m.view(f).add_attribute(
+    m.resolve(f)?.add_attribute(
         m,
         AttrIndex::Function,
         Attribute::enum_attr(AttrKind::NoRedZone).expect("flag attribute"),
     );
-    m.view(f).add_attribute(
+    m.resolve(f)?.add_attribute(
         m,
         AttrIndex::Function,
         Attribute::enum_attr(AttrKind::Naked).expect("flag attribute"),
     );
-    m.view(f)
+    m.resolve(f)?
         .set_string_attribute(m, AttrIndex::Function, "frame-pointer", "all");
 
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.ret_void()?;
 
     let text = format!("{m}");
@@ -187,8 +187,8 @@ fn metadata_string_as_value_prints_inline() -> Result<(), IrError> {
     let g = m.add_function_dyn("g", fn_ty, Linkage::External)?;
     let host_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f", host_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let s = m.metadata_string("rsp");
     let md = m.metadata_as_value(s)?;
     b.call_dyn(g, [md], "")?;
@@ -249,15 +249,15 @@ fn range_metadata_on_load_verifies_and_prints() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let ld = b.int_load::<i8, _, _>(p, "v")?;
     let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
     let hi = m.metadata_constant(i8_ty.const_int(0x20_u8))?;
     let range = m.metadata_tuple([lo, hi])?;
-    let instruction = b.view(ld).as_erased().id();
+    let instruction = b.resolve(ld)?.as_erased().id();
     b.ret(ld)?;
     key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
@@ -279,14 +279,14 @@ fn range_metadata_rejects_odd_operand_count() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let ld = b.int_load::<i8, _, _>(p, "v")?;
     let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
     let range = m.metadata_tuple([lo])?;
-    let instruction = b.view(ld).as_erased().id();
+    let instruction = b.resolve(ld)?.as_erased().id();
     b.ret(ld)?;
     key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
@@ -321,11 +321,13 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
 
     let call_host_ty = m.function_type(i8_ty, [ptr_ty.as_type()])?;
     let call_host = m.add_function_dyn("call_host", call_host_ty, Linkage::External)?;
-    let call_entry = m.view(call_host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(call_entry);
+    let call_entry = m
+        .resolve(call_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(call_entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(call_host).param(0)?.try_into()?;
-    let call = b.view(b.call_dyn(callee, [p.as_erased()], "v")?);
+        m.resolve(call_host)?.param(0)?.try_into()?;
+    let call = b.resolve(b.call_dyn(callee, [p.as_erased()], "v")?)?;
     let ret = call.return_int_value();
     b.ret(ret)?;
     key.set_instruction_metadata(
@@ -340,19 +342,25 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
     // pad, and `visitLandingPadInst` requires the function to carry a
     // `personality`. Neither is what this test is about; without them the
     // module is not IR `llvm-as` accepts.
-    m.view(invoke_host)
+    m.resolve(invoke_host)?
         .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
-    let entry = m.view(invoke_host).append_basic_block(m, "entry");
-    let normal = m.view(invoke_host).append_basic_block(m, "normal");
-    let unwind = m.view(invoke_host).append_basic_block(m, "unwind");
+    let entry = m
+        .resolve(invoke_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let normal = m
+        .resolve(invoke_host)?
+        .append_basic_block(&mut key, "normal")?;
+    let unwind = m
+        .resolve(invoke_host)?
+        .append_basic_block(&mut key, "unwind")?;
     let normal_label = normal.id();
     let unwind_label = unwind.id();
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(invoke_host).param(0)?.try_into()?;
+        m.resolve(invoke_host)?.param(0)?.try_into()?;
     let (_entry, invoke) = IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .invoke_dyn(
-            m.view(callee),
+            m.resolve(callee)?,
             [p.as_erased()],
             normal_label,
             unwind_label,
@@ -365,9 +373,9 @@ fn range_metadata_on_call_and_invoke_verifies() -> Result<(), IrError> {
     )?;
     let invoke_value: llvmkit_ir::IntValue<'_, i8, _> = invoke.to_erased().try_into()?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(normal)
+        .position_at_end(normal)?
         .ret(invoke_value)?;
-    let unwind_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(unwind);
+    let unwind_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(unwind)?;
     let _closed = unwind_b.landingpad(i8_ty.as_type(), true, "lp")?.finish();
     unwind_b.ret(i8_ty.const_zero())?;
 
@@ -384,13 +392,13 @@ fn range_metadata_rejects_non_load_call_invoke_user() -> Result<(), IrError> {
     let i8_ty = m.i8_type();
     let fn_ty = m.function_type(i8_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let add = b.int_add::<i8, _, _, _>(i8_ty.const_int(1_u8), i8_ty.const_int(2_u8), "sum")?;
     let lo = m.metadata_constant(i8_ty.const_int(0x10_u8))?;
     let hi = m.metadata_constant(i8_ty.const_int(0x20_u8))?;
     let range = m.metadata_tuple([lo, hi])?;
-    let instruction = b.view(add).as_erased().id();
+    let instruction = b.resolve(add)?.as_erased().id();
     b.ret(add)?;
     key.set_instruction_metadata(instruction, MetadataAttachmentKind::Range, range)?;
 
@@ -411,15 +419,20 @@ fn range_metadata_rejects_non_load_call_invoke_user() -> Result<(), IrError> {
 /// `!absolute_symbol !{i64 0, i64 0}` as an empty range.
 #[test]
 fn absolute_symbol_zero_zero_is_empty_range() -> Result<(), IrError> {
-    let m = module_new!("absolute_symbol_bad")?;
+    let mut module = module_new!("absolute_symbol_bad")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let i64_ty = m.i64_type();
-    let g = m.add_global("absolute_zero_zero", i8_ty.const_zero())?;
+    let g = key
+        .globals()
+        .add_global("absolute_zero_zero", i8_ty.const_zero())?;
     let lo = m.metadata_constant(i64_ty.const_int(0_i64))?;
     let hi = m.metadata_constant(i64_ty.const_int(0_i64))?;
     let range = m.metadata_tuple([lo, hi])?;
-    m.view(g)
-        .set_metadata(&m, MetadataAttachmentKind::AbsoluteSymbol, range)?;
+    key.globals()
+        .edit_global(g)?
+        .set_metadata(MetadataAttachmentKind::AbsoluteSymbol, range)?;
 
     let err = m
         .verify_borrowed()

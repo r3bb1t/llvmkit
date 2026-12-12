@@ -66,7 +66,8 @@ fn defined_function<'m>(module: &'m Module<DynBrand, Unverified>) -> FunctionVie
 /// The definition's parameter at `index`.
 fn parameter<'m>(module: &'m Module<DynBrand, Unverified>, index: usize) -> Value<'m, DynBrand> {
     module
-        .view(defined_function(module).id())
+        .resolve(defined_function(module).id())
+        .expect("live ID")
         .params()
         .nth(index)
         .expect("fixture has that many parameters")
@@ -731,7 +732,7 @@ if.else:
     );
     let data_layout = module.data_layout();
     let function = defined_function(&module);
-    let dominator_tree = DominatorTree::new(module.view(function.id()));
+    let dominator_tree = DominatorTree::new(module.resolve(function.id()).expect("live ID"));
     let mut conditions = DomConditionCache::new();
     let branch = function
         .basic_blocks()
@@ -795,7 +796,7 @@ if.end:
     );
     let data_layout = module.data_layout();
     let function = defined_function(&module);
-    let dominator_tree = DominatorTree::new(module.view(function.id()));
+    let dominator_tree = DominatorTree::new(module.resolve(function.id()).expect("live ID"));
     let mut conditions = DomConditionCache::new();
     let branch = function
         .basic_blocks()

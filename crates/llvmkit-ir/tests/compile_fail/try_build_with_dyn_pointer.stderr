@@ -1,7 +1,7 @@
 error[E0271]: type mismatch resolving `<PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand> as IntoPointerValue<'_, __LlvmkitGeneratedBrand>>::Space == Space<0>`
-  --> tests/compile_fail/try_build_with_dyn_pointer.rs:23:32
+  --> tests/compile_fail/try_build_with_dyn_pointer.rs:25:32
    |
-23 |     let _ = node.try_build(&b, slot, "n")?;
+25 |     let _ = node.try_build(&b, slot, "n")?;
    |                  ---------     ^^^^ expected `Space<0>`, found `SpaceDyn`
    |                  |
    |                  required by a bound introduced by this call

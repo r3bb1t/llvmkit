@@ -27,8 +27,8 @@ impl FunctionPass<DynBrand> for SpillInvoke {
     {
         let mut editor = context.mutate();
         let function = editor.function();
-        let value = editor.module().view(self.value);
-        let result = editor.module().view(self.result);
+        let value = editor.module().resolve(self.value)?;
+        let result = editor.module().resolve(self.result)?;
         let phi = InstructionView::try_from(result.as_erased())?;
         let Some(InstructionKind::Phi(phi)) = phi.kind() else {
             unreachable!("the join's block parameter is a PHI");
@@ -70,47 +70,47 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
     ir.set_source_filename("spill-invoke");
 
     let callee = ir.add_typed_function::<i32, (i32,), _>("callee", Linkage::Internal)?;
-    let callee = ir.view(callee);
+    let callee = ir.resolve(callee)?;
     callee.as_function().add_attribute(
         ir,
         AttrIndex::Function,
         Attribute::enum_attr(AttrKind::NoUnwind).expect("nounwind is an enum attribute"),
     );
     let (input,) = callee.params();
-    input.set_name(ir, "input")?;
+    input.set_name(&mut layout, "input")?;
     let builder = callee
         .as_function()
-        .append_basic_block(ir, "entry")
+        .append_basic_block(&mut layout, "entry")?
         .builder(&mut layout)?;
     let sum = builder.int_add(input, 2_i32, "sum")?;
     builder.ret(sum)?;
 
     let personality =
         ir.add_typed_varargs_function::<i32, (), _>("personality", Linkage::Internal)?;
-    let personality = ir.view(personality).as_function();
+    let personality = ir.resolve(personality)?.as_function();
     personality
-        .append_basic_block(ir, "entry")
+        .append_basic_block(&mut layout, "entry")?
         .builder(&mut layout)?
         .ret(0_i32)?;
 
     let main = ir.add_typed_function::<i32, (i32, Ptr), _>("main", Linkage::External)?;
-    let (argc, argv) = ir.view(main).params();
-    argc.set_name(ir, "argc")?;
-    argv.set_name(ir, "argv")?;
-    let function = ir.view(main).as_function();
+    let (argc, argv) = ir.resolve(main)?.params();
+    argc.set_name(&mut layout, "argc")?;
+    argv.set_name(&mut layout, "argv")?;
+    let function = ir.resolve(main)?.as_function();
     function.set_personality_fn(ir, personality.as_global_constant_ptr())?;
 
-    let entry = function.append_basic_block(ir, "entry");
+    let entry = function.append_basic_block(&mut layout, "entry")?;
     let (call, ()) =
         IrBuilder::new_for::<i32>(&mut layout).append_block_typed::<(), _, _>(function, "call")?;
     let call_id = call.id().as_dyn();
-    let normal = function.append_basic_block(ir, "normal");
+    let normal = function.append_basic_block(&mut layout, "normal")?;
     let normal_id = normal.id();
-    let unwind = function.append_basic_block(ir, "unwind");
+    let unwind = function.append_basic_block(&mut layout, "unwind")?;
     let unwind_id = unwind.id();
     let (join, (result,)) = IrBuilder::new_for::<i32>(&mut layout)
         .append_block_typed::<(i32,), _, _>(function, "join")?;
-    result.set_name(ir, "result")?;
+    result.set_name(&mut layout, "result")?;
 
     let builder = entry.builder(&mut layout)?;
     let condition = builder.trunc(argc, ir.bool_type(), "take_call")?;

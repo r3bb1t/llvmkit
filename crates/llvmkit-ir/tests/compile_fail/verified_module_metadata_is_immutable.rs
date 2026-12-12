@@ -35,12 +35,18 @@
 use llvmkit_ir::{Linkage, MetadataAttachmentKind, Module};
 
 fn main() {
-    let mut module = Module::dynamic("m"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let b = llvmkit_ir::IrBuilder::at_end(&mut key, entry).unwrap();
     b.ret_void();
     let node = m.metadata_string("attached");
@@ -50,15 +56,24 @@ fn main() {
 
     // A `Mutable` view, from an unverified module of the same brand, so only
     // the token can refuse the call below.
-    let mut n_module = Module::dynamic("n"); let mut n_key = n_module.layout_token(); let n = n_key.module();
+    let mut n_module = Module::dynamic("n");
+    let mut n_key = n_module.layout_token();
+    let n = n_key.module();
     let g = n
         .add_typed_function::<(), (), _>("g", Linkage::External)
         .unwrap()
         .as_function();
-    let n_entry = n.view(g).append_basic_block(&n, "entry");
-    llvmkit_ir::IrBuilder::at_end(&mut n_key, n_entry).unwrap().ret_void();
+    let n_entry = n
+        .resolve(g)
+        .expect("live ID")
+        .append_basic_block(&mut n_key, "entry")
+        .expect("append block");
+    llvmkit_ir::IrBuilder::at_end(&mut n_key, n_entry)
+        .unwrap()
+        .ret_void();
     let inst = n
-        .view(g)
+        .resolve(g)
+        .expect("live ID")
         .entry_block()
         .unwrap()
         .instructions()

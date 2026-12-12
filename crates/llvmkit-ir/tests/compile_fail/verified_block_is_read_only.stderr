@@ -4,7 +4,7 @@ error[E0277]: a `C` handle cannot mutate the module it reads
 32 |     let _ = block.call((seven,));
    |                   ^^^^ this handle was minted read-only
    |
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params, C>::call`
   --> src/basic_block.rs
    |
@@ -19,13 +19,13 @@ help: consider further restricting type parameter `C` with trait `CanMutate`
    |                                             +++++++++++++++++++++++
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:65:13
+  --> tests/compile_fail/verified_block_is_read_only.rs:85:13
    |
-65 |     block().set_name(&other, "renamed").expect("set");
+85 |     block().set_name(&mut other_key, "renamed").expect("set");
    |             ^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -34,20 +34,20 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params, C>::set_name`
   --> src/basic_block.rs
    |
-   |     pub fn set_name<Name>(
+   |     pub fn set_name<Name>(&self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
    |            -------- required by a bound in this associated function
 ...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Term, B, Params, C>::set_name`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:66:13
+  --> tests/compile_fail/verified_block_is_read_only.rs:86:13
    |
-66 |     block().clear_name(&other);
+86 |     block().clear_name(&mut other_key);
    |             ^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -56,22 +56,22 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params, C>::clear_name`
   --> src/basic_block.rs
    |
-   |     pub fn clear_name(&self, module_token: &'ctx Module<B, Unverified>)
+   |     pub fn clear_name(&self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
    |            ---------- required by a bound in this associated function
    |     where
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Term, B, Params, C>::clear_name`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:67:23
+  --> tests/compile_fail/verified_block_is_read_only.rs:87:23
    |
-67 |     SetName::set_name(block(), &other, "renamed").expect("set");
+87 |     SetName::set_name(block(), &mut other_key, "renamed").expect("set");
    |     ----------------- ^^^^^^^ this handle was minted read-only
    |     |
    |     required by a bound introduced by this call
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -80,13 +80,13 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::BasicBlock<'_, Dyn, Terminated, DynBrand, BlockParamsDyn, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:68:13
+  --> tests/compile_fail/verified_block_is_read_only.rs:88:13
    |
-68 |     block().splice_into(&mut other_key, dest).expect("splice");
+88 |     block().splice_into(&mut other_key, dest).expect("splice");
    |             ^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -102,13 +102,13 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params,
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Term, B, Params, C>::splice_into`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:69:21
+  --> tests/compile_fail/verified_block_is_read_only.rs:89:21
    |
-69 |     let _ = block().split_at(&mut other_key, &first, "tail");
+89 |     let _ = block().split_at(&mut other_key, &first, "tail");
    |                     ^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -124,13 +124,13 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Terminated, B, P
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Terminated, B, Params, C>::split_at`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:70:21
+  --> tests/compile_fail/verified_block_is_read_only.rs:90:21
    |
-70 |     let _ = block().split_before(&mut other_key, &first, "tail");
+90 |     let _ = block().split_before(&mut other_key, &first, "tail");
    |                     ^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -146,13 +146,13 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Terminated, B, P
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Terminated, B, Params, C>::split_before`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:74:10
+  --> tests/compile_fail/verified_block_is_read_only.rs:94:10
    |
-74 |         .set_calling_conv(&other, llvmkit_ir::CallingConv::default());
+94 |         .set_calling_conv(&other, llvmkit_ir::CallingConv::default());
    |          ^^^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |

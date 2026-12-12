@@ -43,7 +43,8 @@ fn named<'m>(
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     let found = module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .basic_blocks()
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name));
@@ -65,13 +66,15 @@ fn written_operand<'m>(
 /// What `ConstantFoldInstOperands` folds `%name` of `@function` to, handed
 /// `operands`.
 fn fold<'m>(
-    module: &'m Module<DynBrand, Unverified>,
+    key: &mut llvmkit_ir::LayoutToken<'m, DynBrand>,
     layout: &DataLayout,
     function: &str,
     name: &str,
     operands: &[Constant<'m, DynBrand>],
 ) -> Option<Constant<'m, DynBrand>> {
+    let module = key.module();
     constant_fold_inst_operands(
+        key,
         &named(module, function, name),
         operands,
         layout,
@@ -100,7 +103,7 @@ fn fold<'m>(
 /// operand `constant_fold_instruction` reads for it.
 #[test]
 fn inst_simplify_folds_a_freeze_of_a_well_defined_constant_expression() {
-    let module = parse(
+    let mut owner = parse(
         r#"
 @glb = constant i32 0
 
@@ -136,54 +139,59 @@ define <2 x i31> @vector_element_constant_expr() {
 }
 "#,
     );
+    let mut key = owner.layout_token();
+    let module = key.module();
     let layout = module.data_layout().clone();
-    let freeze_of_written = |function: &str| {
-        let operand = written_operand(&module, function, "r");
-        fold(&module, &layout, function, "r", &[operand]).map(|folded| folded.to_string())
+    let freeze_of_written = |key: &mut llvmkit_ir::LayoutToken<'_, DynBrand>, function: &str| {
+        let operand = written_operand(key.module(), function, "r");
+        fold(key, &layout, function, "r", &[operand]).map(|folded| folded.to_string())
     };
 
     assert_eq!(
-        freeze_of_written("constant_expr").as_deref(),
+        freeze_of_written(&mut key, "constant_expr").as_deref(),
         Some("float bitcast (i32 ptrtoint (ptr @g to i32) to float)")
     );
 
     let g = module
         .global("g")
         .expect("fixture defines @g as a global variable");
-    let global = module.view(g).as_global_constant_ptr();
+    let global = module.resolve(g).expect("live ID").as_global_constant_ptr();
     assert_eq!(
-        fold(&module, &layout, "constant_expr2", "r", &[global])
+        fold(&mut key, &layout, "constant_expr2", "r", &[global])
             .map(|folded| folded.to_string())
             .as_deref(),
         Some("ptr @g")
     );
 
     assert_eq!(
-        freeze_of_written("constant_expr3").as_deref(),
+        freeze_of_written(&mut key, "constant_expr3").as_deref(),
         Some("ptr getelementptr (i32, ptr @glb, i64 3)")
     );
 
-    let cast = |name: &str| {
-        constant_folding::constant_fold_instruction(&named(&module, "ptrdiff", name), &layout, None)
-            .expect("the fold succeeds")
-            .unwrap_or_else(|| panic!("%{name} casts a global, so it folds"))
+    let mut cast = |name: &str| {
+        constant_folding::constant_fold_instruction(
+            &mut key,
+            &named(module, "ptrdiff", name),
+            &layout,
+            None,
+        )
+        .expect("the fold succeeds")
+        .unwrap_or_else(|| panic!("%{name} casts a global, so it folds"))
     };
-    let difference = fold(
-        &module,
-        &layout,
-        "ptrdiff",
-        "diff",
-        &[cast("i"), cast("i2")],
-    )
-    .expect("a `sub` of two casts folds to an expression");
+    let operands = [cast("i"), cast("i2")];
+    let difference = fold(&mut key, &layout, "ptrdiff", "diff", &operands)
+        .expect("a `sub` of two casts folds to an expression");
     assert_eq!(
-        fold(&module, &layout, "ptrdiff", "r", &[difference])
+        fold(&mut key, &layout, "ptrdiff", "r", &[difference])
             .map(|folded| folded.to_string())
             .as_deref(),
         Some("i64 sub (i64 ptrtoint (ptr @g to i64), i64 ptrtoint (ptr @g2 to i64))")
     );
 
-    assert_eq!(freeze_of_written("vector_element_constant_expr"), None);
+    assert_eq!(
+        freeze_of_written(&mut key, "vector_element_constant_expr"),
+        None
+    );
 }
 
 /// Ports `test/Transforms/SCCP/freeze.ll::maybe_poison`, IR unchanged, whose
@@ -194,7 +202,7 @@ define <2 x i31> @vector_element_constant_expr() {
 /// routine does not look at its operands.
 #[test]
 fn sccp_keeps_a_freeze_of_an_expression_that_can_create_poison() {
-    let module = parse(
+    let mut owner = parse(
         r#"
 @g = global i64 0
 
@@ -204,15 +212,17 @@ define i64 @maybe_poison() {
 }
 "#,
     );
+    let mut key = owner.layout_token();
+    let module = key.module();
     let layout = module.data_layout().clone();
-    let operand = written_operand(&module, "maybe_poison", "fr");
+    let operand = written_operand(module, "maybe_poison", "fr");
     assert_eq!(
         operand.to_string(),
         "i64 add nuw (i64 ptrtoint (ptr @g to i64), i64 123)",
         "the parser keeps the expression and its flag"
     );
     assert_eq!(
-        fold(&module, &layout, "maybe_poison", "fr", &[operand]),
+        fold(&mut key, &layout, "maybe_poison", "fr", &[operand]),
         None
     );
 }

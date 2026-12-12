@@ -12,6 +12,7 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
+use super::layout_token::LayoutToken;
 use super::value_id::ViewIn;
 use crate::CrateOnly;
 use crate::addr_space::Space;
@@ -26,7 +27,7 @@ use crate::function::{FunctionValue, IntoCallee};
 use crate::int_width::{IntoIntValue, Width};
 use crate::ir_builder::{IrBuilder, Unpositioned, constant_folder::ConstantFolder};
 use crate::marker::{Ptr, ReturnMarker};
-use crate::module::{Module, ModuleBrand, ModuleRef, Unverified};
+use crate::module::{ModuleBrand, ModuleRef};
 use crate::struct_schema::MintPlan;
 use crate::r#type::{Type, TypeKind};
 use crate::value::{FloatValue, IntValue, IntoPointerValue, PointerValue, Value, ValueSlotAccess};
@@ -436,7 +437,7 @@ where
 
     /// Storable, module-tagged [`TypedFunctionId<Ret, Params>`] for this
     /// function (0.0.4), resolvable via
-    /// [`Module::view`](crate::Module::view) /
+    /// [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view). The full schema rides on
     /// the id, so the view re-mints this facade rather than a raw
     /// [`FunctionValue`].
@@ -460,14 +461,14 @@ where
     #[inline]
     pub fn append_basic_block<Name>(
         self,
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut LayoutToken<'ctx, B>,
         name: Name,
-    ) -> BasicBlock<'ctx, Ret::Marker, Unterminated, B>
+    ) -> IrResult<BasicBlock<'ctx, Ret::Marker, Unterminated, B>>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.function.append_basic_block(module, name)
+        self.function.append_basic_block(layout, name)
     }
 
     /// Construct a builder whose return typestate matches this function.
@@ -641,7 +642,7 @@ where
 
     /// Storable, module-tagged [`TypedVarArgsFunctionId<Ret, Params>`] for
     /// this function (0.0.4), resolvable via
-    /// [`Module::view`](crate::Module::view) /
+    /// [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view).
     #[inline]
     pub fn id(self) -> TypedVarArgsFunctionId<Ret, Params, B> {
@@ -663,14 +664,14 @@ where
     #[inline]
     pub fn append_basic_block<Name>(
         self,
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut LayoutToken<'ctx, B>,
         name: Name,
-    ) -> BasicBlock<'ctx, Ret::Marker, Unterminated, B>
+    ) -> IrResult<BasicBlock<'ctx, Ret::Marker, Unterminated, B>>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.function.append_basic_block(module, name)
+        self.function.append_basic_block(layout, name)
     }
 
     /// Construct a builder whose return typestate matches this function.
@@ -731,7 +732,7 @@ mod typed_callee_sealed {
 /// Resolution is module-checked and fallible — a [`TypedFunctionId`] minted in
 /// another module yields [`IrError::ForeignValueId`] — and re-validates the
 /// full schema through the facade's own `try_from_function`, exactly as
-/// [`Module::view`](crate::Module::view) does, so an id can never name a slot
+/// [`Module::resolve`](crate::Module::resolve) does, so an id can never name a slot
 /// whose signature has since stopped matching `Ret` / `Params`.
 pub trait IntoTypedCallee<'ctx, Ret, Params, B>: typed_callee_sealed::Sealed
 where
@@ -766,7 +767,7 @@ where
 
 /// Implement one typed-callee trait for its facade handle (infallible) and its
 /// id (module-checked through [`ViewIn`](crate::value_id::ViewIn), the same
-/// resolver [`Module::view`](crate::Module::view) uses).
+/// resolver [`Module::resolve`](crate::Module::resolve) uses).
 macro_rules! impl_into_typed_callee {
     ($trait:ident :: $method:ident => $facade:ident, $id:ident) => {
         impl<'ctx, Ret, Params, B, C> typed_callee_sealed::Sealed
@@ -824,7 +825,7 @@ macro_rules! impl_into_typed_callee {
                 self,
                 module: ModuleRef<'ctx, B>,
             ) -> IrResult<$facade<'ctx, Ret, Params, B>> {
-                ViewIn::resolve_in(self, module).ok_or(IrError::ForeignValueId)
+                self.resolve_checked(module)
             }
         }
     };
@@ -1808,9 +1809,9 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-        let (x, _rhs) = m.view(f).params();
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+        let (x, _rhs) = m.resolve(f)?.params();
 
         let ids =
             <(_, _) as CallArgs<'_, (i32, i32), _>>::lower((5_i32, x), m.into(), CrateOnly(()))?;

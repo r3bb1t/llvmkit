@@ -20,21 +20,33 @@ struct Right;
 impl ModuleBrand for Right {}
 
 fn main() {
-    let mut left_module = Module::branded::<Left, _>("left").unwrap(); let mut left_key = left_module.layout_token(); let left = left_key.module();
+    let mut left_module = Module::branded::<Left, _>("left").unwrap();
+    let mut left_key = left_module.layout_token();
+    let left = left_key.module();
     let i32_ty = left.i32_type();
     let f = left
         .add_typed_function::<i32, (), _>("left_f", Linkage::External)
         .unwrap()
         .as_function();
-    let entry = left.view(f).append_basic_block(&left, "entry");
-    let left_builder = IrBuilder::new_for::<i32>(&mut left_key).try_position_at_end(entry).unwrap();
-    let left_arm = left_builder.view(
-        left_builder
-            .int_add(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "left")
-            .unwrap(),
-    );
+    let entry = left
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut left_key, "entry")
+        .expect("append block");
+    let left_builder = IrBuilder::new_for::<i32>(&mut left_key)
+        .try_position_at_end(entry)
+        .unwrap();
+    let left_arm = left_builder
+        .resolve(
+            left_builder
+                .int_add(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "left")
+                .unwrap(),
+        )
+        .expect("live ID");
 
-    let mut right_module = Module::branded::<Right, _>("right").unwrap(); let mut right_key = right_module.layout_token(); let right = right_key.module();
+    let mut right_module = Module::branded::<Right, _>("right").unwrap();
+    let mut right_key = right_module.layout_token();
+    let right = right_key.module();
     let i1_ty = right.bool_type();
     let i32_ty = right.i32_type();
     let cond = i1_ty.const_int(true);
@@ -42,11 +54,17 @@ fn main() {
         .add_typed_function::<i32, (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
-    let entry = right.view(f).append_basic_block(&right, "entry");
-    let builder = IrBuilder::new_for::<i32>(&mut right_key).try_position_at_end(entry).unwrap();
+    let entry = right
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut right_key, "entry")
+        .expect("append block");
+    let builder = IrBuilder::new_for::<i32>(&mut right_key)
+        .try_position_at_end(entry)
+        .unwrap();
     let right_arm = builder
         .int_add(i32_ty.const_int(3_i32), i32_ty.const_int(4_i32), "right")
         .unwrap();
-    let right_arm = builder.view(right_arm);
+    let right_arm = builder.resolve(right_arm).expect("live ID");
     let _ = builder.select(cond, left_arm, right_arm, "bad");
 }

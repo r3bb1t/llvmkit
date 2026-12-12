@@ -32,15 +32,18 @@ fn null_kind_of<'m>(ty: Type<'m, DynBrand>) -> ConstantKind<'m, DynBrand> {
 /// The initializer of a global `name` built by `build` around one `i32`
 /// placeholder, read after the placeholder is replaced by `replacement`.
 fn initializer_after_replacing<'m>(
-    m: &'m Module<DynBrand>,
+    key: &mut llvmkit_ir::LayoutToken<'m, DynBrand>,
     name: &str,
     build: impl FnOnce(Constant<'m, DynBrand>) -> IrResult<Constant<'m, DynBrand>>,
     replacement: Constant<'m, DynBrand>,
 ) -> IrResult<Constant<'m, DynBrand>> {
+    let m = key.module();
     let placeholder = m.forward_ref_value_placeholder(m.i32_type().as_type())?;
-    let global = m.add_global(name, build(placeholder.as_constant())?)?;
+    let global = key
+        .globals()
+        .add_global(name, build(placeholder.as_constant())?)?;
     placeholder.replace_all_uses_with(replacement.as_erased())?;
-    Ok(m.view(global).initializer().expect("an initializer"))
+    Ok(m.resolve(global)?.initializer().expect("an initializer"))
 }
 
 /// llvmkit-specific, no upstream counterpart: the element count of a zero
@@ -405,7 +408,9 @@ fn a_zero_aggregate_answers_each_element_from_its_type() -> IrResult<()> {
 /// isolates these arms.
 #[test]
 fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<()> {
-    let m = Module::dynamic("operand-change");
+    let mut module = Module::dynamic("operand-change");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let pair = m.struct_type([i32_ty.as_type(), i32_ty.as_type()])?;
@@ -422,7 +427,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     };
 
     let struct_zero = initializer_after_replacing(
-        &m,
+        &mut key,
         "struct_zero",
         |p| Ok(pair.const_struct([p, p])?.as_constant()),
         zero,
@@ -431,7 +436,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     assert!(aggregate_zero(struct_zero));
     assert_eq!(
         initializer_after_replacing(
-            &m,
+            &mut key,
             "struct_poison",
             |p| Ok(pair.const_struct([p, p])?.as_constant()),
             poison,
@@ -440,7 +445,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
         "{ i32, i32 } undef"
     );
     let array_zero = initializer_after_replacing(
-        &m,
+        &mut key,
         "array_zero",
         |p| Ok(array.const_array([p, p])?.as_constant()),
         zero,
@@ -449,7 +454,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     assert!(aggregate_zero(array_zero));
     assert_eq!(
         initializer_after_replacing(
-            &m,
+            &mut key,
             "array_poison",
             |p| Ok(array.const_array([p, p])?.as_constant()),
             poison,
@@ -459,7 +464,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     );
     assert_eq!(
         initializer_after_replacing(
-            &m,
+            &mut key,
             "vector_poison",
             |p| Ok(vector.const_vector([p, p])?.as_constant()),
             poison,
@@ -471,7 +476,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     // Positive control: one operand is not the replacement.
     assert_eq!(
         initializer_after_replacing(
-            &m,
+            &mut key,
             "struct_partial",
             |p| {
                 Ok(pair
@@ -485,7 +490,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
     );
 
     let in_place = initializer_after_replacing(
-        &m,
+        &mut key,
         "struct_in_place",
         |p| {
             Ok(mixed

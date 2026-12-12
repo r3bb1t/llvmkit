@@ -597,9 +597,8 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             if validation.removed.contains(&block) {
                 return Err(CfgPlanError::RemovedBlock.into());
             }
-            let block_handle = validation
-                .module
-                .view(parent)
+            let block_handle = parent
+                .resolve_checked(module)?
                 .to_block::<crate::Terminated>();
             if block_handle
                 .terminator()
@@ -932,15 +931,18 @@ pub(super) fn apply<B: ModuleBrand>(
     function: FunctionView<'_, B>,
     plan: CfgEditPlan<B>,
     updates: &mut Vec<CfgUpdate<B>>,
+    writer_revision: &Cell<u64>,
 ) -> IrResult<CfgEditResult<B>> {
+    module.core_ref().require_coherent()?;
     if plan.is_empty() {
         return Ok(CfgEditResult {
             identity: plan.identity,
             blocks: Vec::new(),
         });
     }
-    module.core_ref().require_coherent()?;
-    let function = module.view(function.id());
+    let function = function
+        .as_function()
+        .admitted_at(module.capability_ref())?;
     let entry = function
         .entry_block()
         .ok_or(BlockError::BlockNotInFunction)?;
@@ -960,20 +962,24 @@ pub(super) fn apply<B: ModuleBrand>(
         validation.removed.insert(slot);
     }
     let plan = plan.validate(&validation)?;
+    let names = function
+        .data()
+        .symbol_table
+        .prepare_local_names(plan.blocks.iter().map(|block| block.name.as_str()))?;
 
     // Nothing below can reject caller input. Allocate all block identities
     // before installing the terminators so that cycles need no placeholders.
-    let edit = module.core_ref().begin_semantic_edit()?;
+    let edit = module.core_ref().begin_publication(Some(writer_revision))?;
     let mut created = Vec::with_capacity(plan.blocks.len());
     let mut after = HashMap::new();
-    for declaration in plan.blocks {
+    for (declaration, name) in plan.blocks.into_iter().zip(names) {
         let insertion = match declaration.placement {
             BlockPlacement::After(anchor) => {
                 BlockPlacement::After(*after.get(&anchor).unwrap_or(&anchor))
             }
             placement => placement,
         };
-        let block = function.insert_basic_block_unchecked(insertion, declaration.name);
+        let block = function.insert_basic_block_unchecked(&edit, insertion, name);
         if let BlockPlacement::After(anchor) = declaration.placement {
             after.insert(anchor, block.slot_trusting_same_module());
         }
@@ -986,7 +992,7 @@ pub(super) fn apply<B: ModuleBrand>(
     let module_ref = module.capability_ref();
     let label = module.label_type().as_type().slot_trusting_same_module();
     let void = module.void_type().as_type().slot_trusting_same_module();
-    let context = module.core_ref().context();
+    let context = edit.core().context();
     for (source, terminator) in plan.terminators {
         let source = resolve(source);
         let block =
@@ -998,13 +1004,13 @@ pub(super) fn apply<B: ModuleBrand>(
             .map(instruction_successor_ids)
             .unwrap_or_default();
         let new_successors = crate::cfg::kind_successor_ids(&kind);
-        let replacement = push_instruction(module.core_ref(), void, Some(source), kind, None);
-        block.append_instruction(replacement);
+        let replacement = push_instruction(&edit, void, Some(source), kind, None);
+        block.append_instruction(&edit, replacement);
         if let Some(previous) = previous {
             let old = previous.slot_trusting_same_module();
-            copy_debug_location(module.core_ref(), old, replacement);
+            copy_debug_location(&edit, old, replacement);
             Instruction::<state::Attached, B>::from_parts(old, module_ref)
-                .erase_from_parent_in(module);
+                .erase_from_parent_in(&edit);
         }
         let id = |slot| BlockId::from_raw(module.id(), slot);
         let mut unmatched = new_successors;
@@ -1059,9 +1065,9 @@ pub(super) fn apply<B: ModuleBrand>(
         }
         for instruction in block.instruction_ids() {
             Instruction::<state::Attached, B>::from_parts(instruction, module_ref)
-                .erase_from_parent_in(module);
+                .erase_from_parent_in(&edit);
         }
-        function.remove_local_value_name(slot);
+        function.remove_local_value_name(&edit, slot);
         function.data().basic_blocks.borrow_mut().remove(slot);
         let ValueKindData::BasicBlock(data) = &context.value_data(slot).kind else {
             unreachable!("validated block removal");

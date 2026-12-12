@@ -37,10 +37,18 @@ use llvmkit_ir::{
 /// verbatim.
 #[test]
 fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let a = m.add_global("a", i32_ty.const_int(0_i32)).expect("@a");
-    let b = m.add_global("b", i32_ty.const_int(1_i32)).expect("@b");
+    let a = key
+        .globals()
+        .add_global("a", i32_ty.const_int(0_i32))
+        .expect("@a");
+    let b = key
+        .globals()
+        .add_global("b", i32_ty.const_int(1_i32))
+        .expect("@b");
     let f = m
         .add_function_dyn(
             "f",
@@ -50,14 +58,32 @@ fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
         )
         .expect("@f");
 
-    m.view(b).set_name(&m, "fresh").expect("renames");
-    assert_eq!(m.view(b).name().as_deref(), Some("fresh"));
+    m.resolve(b)
+        .expect("live ID")
+        .set_name(&mut key, "fresh")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(b).expect("live ID").name().as_deref(),
+        Some("fresh")
+    );
 
-    m.view(b).set_name(&m, "a").expect("renames");
-    assert_eq!(m.view(b).name().as_deref(), Some("a.1"));
-    m.view(f).set_name(&m, "a").expect("renames");
-    assert_eq!(m.view(f).name().as_deref(), Some("a.2"));
-    assert_eq!(m.view(a).name().as_deref(), Some("a"));
+    m.resolve(b)
+        .expect("live ID")
+        .set_name(&mut key, "a")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(b).expect("live ID").name().as_deref(),
+        Some("a.1")
+    );
+    m.resolve(f)
+        .expect("live ID")
+        .set_name(&mut key, "a")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(f).expect("live ID").name().as_deref(),
+        Some("a.2")
+    );
+    assert_eq!(m.resolve(a).expect("live ID").name().as_deref(), Some("a"));
 
     assert_eq!(m.global("a"), Some(a));
     assert_eq!(m.global("a.1"), Some(b));
@@ -74,7 +100,8 @@ fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
     assert_eq!(m.global("b"), None);
     assert_eq!(m.global("fresh"), None);
     assert_eq!(m.function_dyn("f"), None);
-    m.add_global("b", i32_ty.const_int(2_i32))
+    key.globals()
+        .add_global("b", i32_ty.const_int(2_i32))
         .expect("a name a rename gave up is free");
 }
 
@@ -86,18 +113,37 @@ fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
 /// module uses the dot before its triple is set (the positive control).
 #[test]
 fn an_nvptx_module_uniques_a_clash_without_the_dot() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    m.add_global("a", i32_ty.const_int(0_i32)).expect("@a");
-    let b = m.add_global("b", i32_ty.const_int(1_i32)).expect("@b");
-    let c = m.add_global("c", i32_ty.const_int(2_i32)).expect("@c");
+    key.globals()
+        .add_global("a", i32_ty.const_int(0_i32))
+        .expect("@a");
+    let b = key
+        .globals()
+        .add_global("b", i32_ty.const_int(1_i32))
+        .expect("@b");
+    let c = key
+        .globals()
+        .add_global("c", i32_ty.const_int(2_i32))
+        .expect("@c");
 
-    m.view(b).set_name(&m, "a").expect("renames");
-    assert_eq!(m.view(b).name().as_deref(), Some("a.1"));
+    m.resolve(b)
+        .expect("live ID")
+        .set_name(&mut key, "a")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(b).expect("live ID").name().as_deref(),
+        Some("a.1")
+    );
 
     m.set_target_triple("nvptx64-nvidia-cuda");
-    m.view(c).set_name(&m, "a").expect("renames");
-    assert_eq!(m.view(c).name().as_deref(), Some("a2"));
+    m.resolve(c)
+        .expect("live ID")
+        .set_name(&mut key, "a")
+        .expect("renames");
+    assert_eq!(m.resolve(c).expect("live ID").name().as_deref(), Some("a2"));
 }
 
 /// Renaming a global to the name it already has changes nothing and does not
@@ -105,15 +151,32 @@ fn an_nvptx_module_uniques_a_clash_without_the_dot() {
 /// before `createValueName` could see a clash with the value itself.
 #[test]
 fn renaming_a_global_to_its_own_name_is_a_no_op() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let a = m.add_global("a", i32_ty.const_int(0_i32)).expect("@a");
-    let b = m.add_global("b", i32_ty.const_int(1_i32)).expect("@b");
+    let a = key
+        .globals()
+        .add_global("a", i32_ty.const_int(0_i32))
+        .expect("@a");
+    let b = key
+        .globals()
+        .add_global("b", i32_ty.const_int(1_i32))
+        .expect("@b");
 
-    m.view(a).set_name(&m, "a").expect("renames");
-    assert_eq!(m.view(a).name().as_deref(), Some("a"));
-    m.view(b).set_name(&m, "a").expect("renames");
-    assert_eq!(m.view(b).name().as_deref(), Some("a.1"));
+    m.resolve(a)
+        .expect("live ID")
+        .set_name(&mut key, "a")
+        .expect("renames");
+    assert_eq!(m.resolve(a).expect("live ID").name().as_deref(), Some("a"));
+    m.resolve(b)
+        .expect("live ID")
+        .set_name(&mut key, "a")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(b).expect("live ID").name().as_deref(),
+        Some("a.1")
+    );
 }
 
 /// Clearing a global's name removes it from the table: `Value::setNameImpl`
@@ -121,16 +184,25 @@ fn renaming_a_global_to_its_own_name_is_a_no_op() {
 /// then unnamed — the printer numbers it — and its old name is free.
 #[test]
 fn clearing_a_global_name_frees_the_name_and_prints_a_slot() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let g = m.add_global("g", i32_ty.const_int(7_i32)).expect("@g");
+    let g = key
+        .globals()
+        .add_global("g", i32_ty.const_int(7_i32))
+        .expect("@g");
 
-    m.view(g).clear_name(&m);
-    assert_eq!(m.view(g).name(), None);
+    m.resolve(g)
+        .expect("live ID")
+        .clear_name(&mut key)
+        .expect("clear name");
+    assert_eq!(m.resolve(g).expect("live ID").name(), None);
     assert_eq!(m.global("g"), None);
     let text = format!("{m}");
     assert!(text.contains("@0 = global i32 7\n"), "{text}");
-    m.add_global("g", i32_ty.const_int(8_i32))
+    key.globals()
+        .add_global("g", i32_ty.const_int(8_i32))
         .expect("the cleared name is free");
 }
 
@@ -139,10 +211,15 @@ fn clearing_a_global_name_frees_the_name_and_prints_a_slot() {
 /// printer writes the new name at the definition and at each use.
 #[test]
 fn every_global_kind_renames_and_prints_under_its_new_name() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
-    let g = m.add_global("g", i32_ty.const_int(0_i32)).expect("@g");
+    let g = key
+        .globals()
+        .add_global("g", i32_ty.const_int(0_i32))
+        .expect("@g");
     let resolver = m
         .add_function_dyn(
             "resolver",
@@ -151,23 +228,39 @@ fn every_global_kind_renames_and_prints_under_its_new_name() {
             Linkage::External,
         )
         .expect("@resolver");
-    let alias = m
-        .alias_builder("al", i32_ty.as_type(), m.view(g))
+    let alias = key
+        .globals()
+        .alias_builder("al", i32_ty.as_type(), m.resolve(g).expect("live ID"))
         .build()
         .expect("@al");
-    let ifunc = m
+    let ifunc = key
+        .globals()
         .ifunc_builder(
             "ifn",
             i32_ty.as_type(),
-            m.view(resolver).as_global_constant_ptr(),
+            m.resolve(resolver)
+                .expect("live ID")
+                .as_global_constant_ptr(),
         )
         .build()
         .expect("@ifn");
 
-    m.view(g).set_name(&m, "g2").expect("renames");
-    m.view(resolver).set_name(&m, "resolver2").expect("renames");
-    m.view(alias).set_name(&m, "al2").expect("renames");
-    m.view(ifunc).set_name(&m, "ifn2").expect("renames");
+    m.resolve(g)
+        .expect("live ID")
+        .set_name(&mut key, "g2")
+        .expect("renames");
+    m.resolve(resolver)
+        .expect("live ID")
+        .set_name(&mut key, "resolver2")
+        .expect("renames");
+    m.resolve(alias)
+        .expect("live ID")
+        .set_name(&mut key, "al2")
+        .expect("renames");
+    m.resolve(ifunc)
+        .expect("live ID")
+        .set_name(&mut key, "ifn2")
+        .expect("renames");
 
     assert_eq!(m.global("g"), None);
     assert_eq!(m.global("g2"), Some(g));
@@ -198,19 +291,33 @@ fn every_global_kind_renames_and_prints_under_its_new_name() {
 /// the global's name, as `getName` on `@g` does.
 #[test]
 fn a_global_renames_through_its_erased_handle_and_its_constant() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let g = m.add_global("g", i32_ty.const_int(0_i32)).expect("@g");
+    let g = key
+        .globals()
+        .add_global("g", i32_ty.const_int(0_i32))
+        .expect("@g");
 
-    m.view(g)
+    m.resolve(g)
+        .expect("live ID")
         .as_erased()
-        .set_name(&m, "via_value")
+        .set_name(&mut key, "via_value")
         .expect("renames");
-    assert_eq!(m.view(g).name().as_deref(), Some("via_value"));
+    assert_eq!(
+        m.resolve(g).expect("live ID").name().as_deref(),
+        Some("via_value")
+    );
 
-    let constant = m.view(g).as_global_constant_ptr();
-    constant.set_name(&m, "via_constant").expect("renames");
-    assert_eq!(m.view(g).name().as_deref(), Some("via_constant"));
+    let constant = m.resolve(g).expect("live ID").as_global_constant_ptr();
+    constant
+        .set_name(&mut key, "via_constant")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(g).expect("live ID").name().as_deref(),
+        Some("via_constant")
+    );
     assert_eq!(constant.name().as_deref(), Some("via_constant"));
     assert_eq!(m.global("via_constant"), Some(g));
 }
@@ -224,16 +331,30 @@ fn a_global_renames_through_its_erased_handle_and_its_constant() {
 /// empty.
 #[test]
 fn renaming_a_function_recomputes_its_intrinsic_identity() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let trap = m
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("llvm.trap");
-    assert_eq!(m.view(trap).intrinsic_id(), Some(IntrinsicId::TRAP));
+    assert_eq!(
+        m.resolve(trap).expect("live ID").intrinsic_id(),
+        Some(IntrinsicId::TRAP)
+    );
 
-    m.view(trap).set_name(&m, "not_trap").expect("renames");
-    assert_eq!(m.view(trap).intrinsic_id(), None);
-    m.view(trap).set_name(&m, "llvm.trap").expect("renames");
-    assert_eq!(m.view(trap).intrinsic_id(), Some(IntrinsicId::TRAP));
+    m.resolve(trap)
+        .expect("live ID")
+        .set_name(&mut key, "not_trap")
+        .expect("renames");
+    assert_eq!(m.resolve(trap).expect("live ID").intrinsic_id(), None);
+    m.resolve(trap)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.trap")
+        .expect("renames");
+    assert_eq!(
+        m.resolve(trap).expect("live ID").intrinsic_id(),
+        Some(IntrinsicId::TRAP)
+    );
 
     let plain = m
         .add_function_dyn(
@@ -243,15 +364,16 @@ fn renaming_a_function_recomputes_its_intrinsic_identity() {
             Linkage::External,
         )
         .expect("@plain");
-    assert_eq!(m.view(plain).intrinsic_id(), None);
-    m.view(plain)
-        .set_name(&m, "llvm.debugtrap")
+    assert_eq!(m.resolve(plain).expect("live ID").intrinsic_id(), None);
+    m.resolve(plain)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.debugtrap")
         .expect("renames");
     assert_eq!(
-        m.view(plain).intrinsic_id(),
+        m.resolve(plain).expect("live ID").intrinsic_id(),
         IntrinsicId::lookup("llvm.debugtrap")
     );
-    assert!(m.view(plain).intrinsic_id().is_some());
+    assert!(m.resolve(plain).expect("live ID").intrinsic_id().is_some());
 }
 
 /// A global variable that holds an intrinsic's name blocks the intrinsic's
@@ -266,8 +388,11 @@ fn a_global_variable_holding_an_intrinsic_name_blocks_its_declaration() {
     free.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("a free name declares the intrinsic");
 
-    let m = Module::dynamic("m");
-    m.add_global("llvm.trap", m.i32_type().const_int(0_i32))
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
+    key.globals()
+        .add_global("llvm.trap", m.i32_type().const_int(0_i32))
         .expect("a global variable may take an llvm. name");
     let before = format!("{m}");
     let refused =
@@ -297,7 +422,9 @@ fn a_global_variable_holding_an_intrinsic_name_blocks_its_declaration() {
 /// that routine.
 #[test]
 fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let stale = m
         .add_function_dyn(
             "stale",
@@ -306,8 +433,9 @@ fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
             Linkage::External,
         )
         .expect("@stale");
-    m.view(stale)
-        .set_name(&m, "llvm.trap")
+    m.resolve(stale)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.trap")
         .expect("a rename may take an llvm. name");
 
     let trap = m
@@ -315,10 +443,19 @@ fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
         .expect("the stale holder is renamed and llvm.trap declared");
 
     assert_ne!(trap, stale);
-    assert_eq!(m.view(stale).name().as_deref(), Some("llvm.trap.invalid"));
-    assert_eq!(m.view(stale).intrinsic_id(), None);
-    assert_eq!(m.view(trap).name().as_deref(), Some("llvm.trap"));
-    assert_eq!(m.view(trap).intrinsic_id(), Some(IntrinsicId::TRAP));
+    assert_eq!(
+        m.resolve(stale).expect("live ID").name().as_deref(),
+        Some("llvm.trap.invalid")
+    );
+    assert_eq!(m.resolve(stale).expect("live ID").intrinsic_id(), None);
+    assert_eq!(
+        m.resolve(trap).expect("live ID").name().as_deref(),
+        Some("llvm.trap")
+    );
+    assert_eq!(
+        m.resolve(trap).expect("live ID").intrinsic_id(),
+        Some(IntrinsicId::TRAP)
+    );
     assert_eq!(m.function_dyn("llvm.trap"), Some(trap));
     assert_eq!(m.function_dyn("llvm.trap.invalid"), Some(stale));
     let text = format!("{m}");
@@ -348,16 +485,24 @@ fn a_same_typed_definition_holding_an_intrinsic_name_is_returned() {
             Linkage::External,
         )
         .expect("@body");
-    let entry = m.view(body).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(body)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's")
         .ret_void()
         .expect("ret void");
-    m.view(body)
-        .set_name(m, "llvm.trap")
+    m.resolve(body)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.trap")
         .expect("a rename may take an llvm. name");
-    assert_eq!(m.view(body).intrinsic_id(), Some(IntrinsicId::TRAP));
+    assert_eq!(
+        m.resolve(body).expect("live ID").intrinsic_id(),
+        Some(IntrinsicId::TRAP)
+    );
     let before = format!("{m}");
 
     let trap = m
@@ -380,7 +525,9 @@ fn a_same_typed_definition_holding_an_intrinsic_name_is_returned() {
 /// function already carried, not merely fail to add one.
 #[test]
 fn a_rename_onto_an_intrinsic_name_with_another_signature_stores_no_identity() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m
         .add_function_dyn(
             "f",
@@ -390,17 +537,21 @@ fn a_rename_onto_an_intrinsic_name_with_another_signature_stores_no_identity() {
         )
         .expect("@f");
 
-    m.view(f).set_name(&m, "llvm.debugtrap").expect("renames");
+    m.resolve(f)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.debugtrap")
+        .expect("renames");
     assert_eq!(
-        m.view(f).intrinsic_id(),
+        m.resolve(f).expect("live ID").intrinsic_id(),
         IntrinsicId::lookup("llvm.debugtrap")
     );
-    assert!(m.view(f).intrinsic_id().is_some());
+    assert!(m.resolve(f).expect("live ID").intrinsic_id().is_some());
 
-    m.view(f)
-        .set_name(&m, "llvm.memcpy.p0.p0.i64")
+    m.resolve(f)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.memcpy.p0.p0.i64")
         .expect("renames");
-    assert_eq!(m.view(f).intrinsic_id(), None);
+    assert_eq!(m.resolve(f).expect("live ID").intrinsic_id(), None);
 }
 
 /// `FunctionValue::is_intrinsic` mirrors `Function::isIntrinsic`, which
@@ -414,7 +565,9 @@ fn a_rename_onto_an_intrinsic_name_with_another_signature_stores_no_identity() {
 /// `isIntrinsic` on a renamed function.
 #[test]
 fn is_intrinsic_answers_the_llvm_prefix_alone() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m
         .add_function_dyn(
             "f",
@@ -423,19 +576,23 @@ fn is_intrinsic_answers_the_llvm_prefix_alone() {
             Linkage::External,
         )
         .expect("@f");
-    assert!(!m.view(f).is_intrinsic());
+    assert!(!m.resolve(f).expect("live ID").is_intrinsic());
 
-    m.view(f)
-        .set_name(&m, "llvm.no_such_intrinsic")
+    m.resolve(f)
+        .expect("live ID")
+        .set_name(&mut key, "llvm.no_such_intrinsic")
         .expect("renames");
-    assert!(m.view(f).is_intrinsic());
-    assert_eq!(m.view(f).intrinsic_id(), None);
+    assert!(m.resolve(f).expect("live ID").is_intrinsic());
+    assert_eq!(m.resolve(f).expect("live ID").intrinsic_id(), None);
 
     let trap = m
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("llvm.trap");
-    assert!(m.view(trap).is_intrinsic());
-    assert_eq!(m.view(trap).intrinsic_id(), Some(IntrinsicId::TRAP));
+    assert!(m.resolve(trap).expect("live ID").is_intrinsic());
+    assert_eq!(
+        m.resolve(trap).expect("live ID").intrinsic_id(),
+        Some(IntrinsicId::TRAP)
+    );
 }
 
 /// `Value::setNameImpl` asserts `!NameRef.contains(0)` ("Null bytes are not
@@ -447,9 +604,14 @@ fn is_intrinsic_answers_the_llvm_prefix_alone() {
 /// renames.
 #[test]
 fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let g = m.add_global("g", i32_ty.const_int(0_i32)).expect("@g");
+    let g = key
+        .globals()
+        .add_global("g", i32_ty.const_int(0_i32))
+        .expect("@g");
     let f = m
         .add_function_dyn(
             "f",
@@ -460,7 +622,7 @@ fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
         .expect("@f");
     let before = format!("{m}");
 
-    let refused = m.view(g).set_name(&m, "a\0b");
+    let refused = m.resolve(g).expect("live ID").set_name(&mut key, "a\0b");
     assert!(
         matches!(
             &refused,
@@ -472,10 +634,11 @@ fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
         "{refused:?}"
     );
     let refused = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(0)
         .expect("one parameter")
-        .set_name(&m, "x\0");
+        .set_name(&mut key, "x\0");
     assert!(
         matches!(
             &refused,
@@ -489,10 +652,11 @@ fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
     assert_eq!(format!("{m}"), before, "a refused name must not mutate");
     assert_eq!(m.global("g"), Some(g));
 
-    m.view(g)
-        .set_name(&m, "ab")
+    m.resolve(g)
+        .expect("live ID")
+        .set_name(&mut key, "ab")
         .expect("a NUL-free name renames");
-    assert_eq!(m.view(g).name().as_deref(), Some("ab"));
+    assert_eq!(m.resolve(g).expect("live ID").name().as_deref(), Some("ab"));
 }
 
 /// `Value::setNameImpl` asserts `!getType()->isVoidTy()` ("Cannot assign a
@@ -513,14 +677,14 @@ fn a_void_value_refuses_a_name() -> Result<(), IrError> {
         m.function_type(m.void_type(), [i32_ty.as_type(), ptr_ty.as_type()])?,
         Linkage::External,
     )?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    let v: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(1)?.try_into()?;
+    let v: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add(v, 1_i32, "")?;
     let store = b.store(sum, p)?;
 
-    let refused = store.to_erased().set_name(m, "st");
+    let refused = store.to_erased().set_name(&mut key, "st");
     assert!(
         matches!(
             &refused,
@@ -532,11 +696,11 @@ fn a_void_value_refuses_a_name() -> Result<(), IrError> {
         "{refused:?}"
     );
     assert_eq!(store.to_erased().name(), None);
-    store.to_erased().clear_name(m);
+    store.to_erased().clear_name(&mut key)?;
     assert_eq!(store.to_erased().name(), None);
 
-    b.view(sum).set_name(m, "sum")?;
-    assert_eq!(b.view(sum).name().as_deref(), Some("sum"));
+    m.resolve(sum)?.set_name(&mut key, "sum")?;
+    assert_eq!(m.resolve(sum)?.name().as_deref(), Some("sum"));
     Ok(())
 }
 
@@ -548,14 +712,16 @@ fn a_void_value_refuses_a_name() -> Result<(), IrError> {
 /// when `getSymTab` answers `true`. Derived from those routines.
 #[test]
 fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let asm = m.inline_asm(
         m.function_type_no_parameters(m.void_type())?,
         "nop",
         "",
         InlineAsmOptions::new(),
     );
-    let refused = asm.as_erased().set_name(&m, "asm");
+    let refused = asm.as_erased().set_name(&mut key, "asm");
     assert!(
         matches!(
             &refused,
@@ -569,7 +735,7 @@ fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
 
     let node = m.metadata_tuple([m.metadata_string("x")])?;
     let md = m.metadata_as_value(node)?;
-    let refused = md.set_name(&m, "md");
+    let refused = md.set_name(&mut key, "md");
     assert!(
         matches!(
             &refused,
@@ -582,7 +748,7 @@ fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
     );
 
     let five = m.i32_type().const_int(5_i32);
-    five.set_name(&m, "five")?;
+    five.set_name(&mut key, "five")?;
     assert_eq!(five.name(), None);
     Ok(())
 }
@@ -609,16 +775,16 @@ fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alon
         m.function_type(m.void_type(), [ptr_ty.as_type(), m.i32_type().as_type()])?,
         Linkage::External,
     )?;
-    m.view(f).param(0)?.set_name(m, "p")?;
-    m.view(f).param(1)?.set_name(m, "mode")?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    m.resolve(f)?.param(0)?.set_name(&mut key, "p")?;
+    m.resolve(f)?.param(1)?.set_name(&mut key, "mode")?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)?
         .ret_void()?;
-    m.view(f)
-        .set_name(m, "llvm.nvvm.tensormap.replace.fill.mode.p0")?;
+    m.resolve(f)?
+        .set_name(&mut key, "llvm.nvvm.tensormap.replace.fill.mode.p0")?;
     let id = m
-        .view(f)
+        .resolve(f)?
         .intrinsic_id()
         .expect("the definition is the intrinsic");
     let before = format!("{m}");
@@ -626,8 +792,8 @@ fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alon
     let declared = m.get_or_insert_intrinsic_declaration_by_id(id, [ptr_ty.as_type()])?;
 
     assert_eq!(declared, f);
-    assert_eq!(m.view(f).param(0)?.name().as_deref(), Some("p"));
-    assert_eq!(m.view(f).param(1)?.name().as_deref(), Some("mode"));
+    assert_eq!(m.resolve(f)?.param(0)?.name().as_deref(), Some("p"));
+    assert_eq!(m.resolve(f)?.param(1)?.name().as_deref(), Some("mode"));
     assert_eq!(format!("{m}"), before);
     Ok(())
 }
@@ -649,14 +815,16 @@ fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alon
 /// no upstream counterpart, since upstream's routine cannot fail.
 #[test]
 fn a_refused_intrinsic_declaration_leaves_a_mismatched_holder_alone() -> Result<(), IrError> {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let other = Module::dynamic("other");
     let holder = m.add_function_dyn(
         "holder",
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,
     )?;
-    m.view(holder).set_name(&m, "llvm.ctpop.i32")?;
+    m.resolve(holder)?.set_name(&mut key, "llvm.ctpop.i32")?;
     let before = format!("{m}");
 
     let refused = m.get_or_insert_intrinsic_declaration_by_id(
@@ -669,15 +837,15 @@ fn a_refused_intrinsic_declaration_leaves_a_mismatched_holder_alone() -> Result<
         before,
         "a refused declaration must not mutate"
     );
-    assert_eq!(m.view(holder).name().as_deref(), Some("llvm.ctpop.i32"));
+    assert_eq!(m.resolve(holder)?.name().as_deref(), Some("llvm.ctpop.i32"));
 
     let ctpop =
         m.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::CTPOP, [m.i32_type().as_type()])?;
     assert_ne!(ctpop, holder);
     assert_eq!(
-        m.view(holder).name().as_deref(),
+        m.resolve(holder)?.name().as_deref(),
         Some("llvm.ctpop.i32.invalid")
     );
-    assert_eq!(m.view(ctpop).name().as_deref(), Some("llvm.ctpop.i32"));
+    assert_eq!(m.resolve(ctpop)?.name().as_deref(), Some("llvm.ctpop.i32"));
     Ok(())
 }

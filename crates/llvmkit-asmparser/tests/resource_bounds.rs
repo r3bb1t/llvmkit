@@ -43,14 +43,16 @@ fn a_value_with_a_million_uses_is_built_in_linear_time() {
         let module = parse(&source);
         let function = module.function_dyn("f").expect("@f is defined");
         let pointer = module
-            .view(function)
+            .resolve(function)
+            .expect("live ID")
             .param(0)
             .expect("@f has %p")
             .as_erased();
         assert_eq!(pointer.num_uses(), STORES);
         let newest = pointer.users().next().expect("%p has users");
         let last_store = module
-            .view(function)
+            .resolve(function)
+            .expect("live ID")
             .entry_block()
             .expect("@f has a body")
             .instructions()
@@ -108,7 +110,11 @@ fn a_function_of_two_hundred_thousand_blocks_parses_in_linear_time() {
         source.push_str("}\n");
         let module = parse(&source);
         let function = module.function_dyn("f").expect("@f is defined");
-        let blocks: Vec<_> = module.view(function).basic_blocks().collect();
+        let blocks: Vec<_> = module
+            .resolve(function)
+            .expect("live ID")
+            .basic_blocks()
+            .collect();
         assert_eq!(blocks.len(), BLOCKS + 1);
         assert_eq!(
             blocks.last().and_then(|block| block.name()).as_deref(),
@@ -149,7 +155,11 @@ fn a_switch_naming_every_block_first_parses_in_linear_time() {
         source.push_str("}\n");
         let module = parse(&source);
         let function = module.function_dyn("f").expect("@f is defined");
-        let blocks: Vec<_> = module.view(function).basic_blocks().collect();
+        let blocks: Vec<_> = module
+            .resolve(function)
+            .expect("live ID")
+            .basic_blocks()
+            .collect();
         assert_eq!(blocks.len(), BLOCKS + 1);
         assert_eq!(
             blocks.last().and_then(|block| block.name()).as_deref(),
@@ -186,10 +196,17 @@ fn erasing_every_user_of_one_value_is_linear() {
         let f = m
             .add_function_dyn("f", fn_ty, Linkage::External)
             .expect("a fresh name");
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m
+            .resolve(f)
+            .expect("live ID")
+            .append_basic_block(&mut key, "entry")
+            .expect("append block");
+        let b = IrBuilder::new_for::<Dyn>(&mut key)
+            .position_at_end(entry)
+            .expect("open block");
         let x: IntValue<'_, i32, _> = m
-            .view(f)
+            .resolve(f)
+            .expect("live ID")
             .param(0)
             .expect("one parameter")
             .try_into()
@@ -209,7 +226,11 @@ fn erasing_every_user_of_one_value_is_linear() {
                 .expect("the user is this module's");
         }
         assert_eq!(x.as_erased().num_uses(), 0);
-        let entry = m.view(f).entry_block().expect("the block remains");
+        let entry = m
+            .resolve(f)
+            .expect("live ID")
+            .entry_block()
+            .expect("the block remains");
         assert!(entry.is_empty(), "every user is gone");
     });
 }
@@ -273,8 +294,8 @@ fn a_struct_shared_forty_levels_deep_is_laid_out_once_per_level() {
         source.push_str(&format!("@g = external global %t{LEVELS}\n"));
         let module = parse(&source);
         let global = module.global("g").expect("@g is declared");
-        let ty =
-            SizedType::try_from(module.view(global).value_type()).expect("the struct is sized");
+        let ty = SizedType::try_from(module.resolve(global).expect("live ID").value_type())
+            .expect("the struct is sized");
         let size = DataLayout::default().type_alloc_size(ty);
         assert!(!size.is_scalable());
         assert_eq!(size.known_min_value(), 4u64 << LEVELS);
@@ -315,8 +336,8 @@ fn a_struct_shared_sixty_four_levels_deep_parses_verifies_and_prints() {
         // 4 * 2^64 bytes has no `u64`: both byte sizes saturate (D42),
         // where upstream's arithmetic wraps, and asking does not panic.
         let global = module.global("g").expect("@g is defined");
-        let ty =
-            SizedType::try_from(module.view(global).value_type()).expect("the struct is sized");
+        let ty = SizedType::try_from(module.resolve(global).expect("live ID").value_type())
+            .expect("the struct is sized");
         let data_layout = DataLayout::default();
         assert_eq!(data_layout.type_alloc_size(ty).known_min_value(), u64::MAX);
         assert_eq!(data_layout.type_store_size(ty).known_min_value(), u64::MAX);
@@ -347,7 +368,8 @@ fn a_size_past_sixty_four_bits_saturates_without_shrinking_its_bytes() {
     source.push_str(&format!("@g = external global %t{LEVELS}\n"));
     let module = parse(&source);
     let global = module.global("g").expect("@g is declared");
-    let ty = SizedType::try_from(module.view(global).value_type()).expect("the struct is sized");
+    let ty = SizedType::try_from(module.resolve(global).expect("live ID").value_type())
+        .expect("the struct is sized");
     let data_layout = DataLayout::default();
     assert_eq!(
         data_layout.type_alloc_size(ty).known_min_value(),
@@ -388,8 +410,8 @@ fn a_struct_asked_about_again_is_not_laid_out_again() {
         source.push_str("@g = external global %top\n");
         let module = parse(&source);
         let global = module.global("g").expect("@g is declared");
-        let ty =
-            SizedType::try_from(module.view(global).value_type()).expect("the struct is sized");
+        let ty = SizedType::try_from(module.resolve(global).expect("live ID").value_type())
+            .expect("the struct is sized");
         let layouts: Vec<(DataLayout, u64)> = [1u64, 2, 4, 8, 16]
             .into_iter()
             .map(|bytes| {
@@ -500,7 +522,7 @@ fn a_shared_struct_over_an_opaque_field_is_refused_at_once() {
         source.push_str(&format!("@g = external global %t{LEVELS}\n"));
         let module = parse(&source);
         let global = module.global("g").expect("@g is declared");
-        let ty = module.view(global).value_type();
+        let ty = module.resolve(global).expect("live ID").value_type();
         assert!(
             matches!(SizedType::try_from(ty), Err(IrError::UnsizedType { .. })),
             "an unsized type has no size proof"
@@ -570,7 +592,7 @@ fn a_wide_struct_of_distinct_structs_is_sized_in_linear_time() {
         source.push_str("@g = global %top zeroinitializer\n");
         let module = parse(&source);
         let global = module.global("g").expect("@g is defined");
-        let ty = module.view(global).value_type();
+        let ty = module.resolve(global).expect("live ID").value_type();
         assert!(ty.is_sized(), "a struct of sized structs is sized");
     });
 }

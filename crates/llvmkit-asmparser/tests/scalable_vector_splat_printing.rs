@@ -179,7 +179,8 @@ fn a_scalable_splat_uses_its_element_through_its_insertelement() {
         let global = module.global("x").expect("@x");
         // `ptr @x` in operand position is the global's pointer constant.
         module
-            .view(global)
+            .resolve(global)
+            .expect("live ID")
             .as_global_constant_ptr()
             .as_erased()
             .num_uses()

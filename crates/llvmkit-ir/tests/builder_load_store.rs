@@ -21,10 +21,10 @@ fn load_plain() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("ld", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let r = b.int_load::<i32, _, _>(p, "v")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -46,10 +46,10 @@ fn load_aligned() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("ld", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let r = b.int_load_with_align::<i32, _, _>(p, Align::new(4)?, "v")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -74,11 +74,11 @@ fn store_plain() -> Result<(), IrError> {
         [i32_ty.as_type(), ptr_ty.as_type()],
     )?;
     let f = m.add_function_dyn("st", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let v: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let v: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(1)?.try_into()?;
+        m.resolve(f)?.param(1)?.try_into()?;
     b.store(v, p)?;
     b.ret_void()?;
     let text = format!("{m}");
@@ -103,11 +103,11 @@ fn store_aligned() -> Result<(), IrError> {
         [i32_ty.as_type(), ptr_ty.as_type()],
     )?;
     let f = m.add_function_dyn("st", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let v: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let v: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(1)?.try_into()?;
+        m.resolve(f)?.param(1)?.try_into()?;
     b.store_with_align(v, p, Align::new(4)?)?;
     b.ret_void()?;
     let text = format!("{m}");
@@ -130,10 +130,10 @@ fn load_add_store_round_trip() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let v = b.int_load::<i32, _, _>(p, "v")?;
     let n = b.int_add(v, 1_i32, "n")?;
     b.store(n, p)?;

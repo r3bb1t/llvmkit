@@ -13,11 +13,13 @@ struct Node {
 }
 
 fn main() -> Result<(), IrError> {
-    let mut module = module_new!("m")?; let mut key = module.layout_token(); let m = key.module();
+    let mut module = module_new!("m")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m.add_typed_function::<Node, (), _>("make", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::with_folder(&mut key,NoFolder).position_at_end(entry);
-    let slot = m.view(b.alloca(m.i32_type(), "slot")?);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let slot = m.resolve(b.alloca(m.i32_type(), "slot")?)?;
     let node = m.get_or_insert_struct_of::<Node>()?;
     let _ = node.build(&b, slot, "n");
     Ok(())

@@ -22,25 +22,25 @@ fn build_int_phi_two_predecessors_emits_phi() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("phi2", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
     let other_label = other.id();
     let join_label = join.id();
 
     // entry: br label %join
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(join_label)?;
 
     // other: br label %join
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.br(join_label)?;
 
     // join: phi i32 [ 1, %entry ], [ 2, %other ]; ret i32 %p
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, entry_label)?
         .add_incoming(2_i32, other_label)?;
     b.ret(phi.as_int_value())?;
@@ -67,20 +67,20 @@ fn phi_with_post_creation_add_incoming() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("late", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
     let other_label = other.id();
     let join_label = join.id();
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(join_label)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.br(join_label)?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     let phi = phi
         .add_incoming(10_i32, entry_label)?
         .add_incoming(20_i32, other_label)?;

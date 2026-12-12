@@ -1233,10 +1233,7 @@ impl<'ctx, B: ModuleBrand, Access: ModAccess> ModulePhases<'_, '_, 'ctx, B, Acce
     where
         H: FunctionHandler<B, Args, Output>,
     {
-        let function = self
-            .module
-            .try_view(function)
-            .ok_or(IrError::ForeignValueId)?;
+        let function = self.module.resolve(function)?;
         let function = FunctionView::from(function);
         function.module().verify_for_pass()?;
         handler.invoke(CrateOnly(()), function, self.fam)

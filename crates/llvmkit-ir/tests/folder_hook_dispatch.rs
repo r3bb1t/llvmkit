@@ -108,7 +108,7 @@ fn flagless_typed_emitters_reach_the_opcode_s_hook() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -116,11 +116,11 @@ fn flagless_typed_emitters_reach_the_opcode_s_hook() -> Result<(), IrError> {
             calls: Rc::clone(&calls),
         },
     )
-    .position_at_end(entry);
+    .position_at_end(entry)?;
     // Non-constant operands, so the shipped folders would decline too and the
     // test observes dispatch rather than folding.
-    let x = IntValue::<i32, _>::try_from(m.view(f).param(0)?)?;
-    let y = IntValue::<i32, _>::try_from(m.view(f).param(1)?)?;
+    let x = IntValue::<i32, _>::try_from(m.resolve(f)?.param(0)?)?;
+    let y = IntValue::<i32, _>::try_from(m.resolve(f)?.param(1)?)?;
 
     b.int_add::<i32, _, _, _>(x, y, "add")?;
     b.int_sub::<i32, _, _, _>(x, y, "sub")?;
@@ -170,7 +170,7 @@ fn exact_flag_reaches_the_exact_hook() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -178,9 +178,9 @@ fn exact_flag_reaches_the_exact_hook() -> Result<(), IrError> {
             calls: Rc::clone(&calls),
         },
     )
-    .position_at_end(entry);
-    let x = IntValue::<i32, _>::try_from(m.view(f).param(0)?)?;
-    let y = IntValue::<i32, _>::try_from(m.view(f).param(1)?)?;
+    .position_at_end(entry)?;
+    let x = IntValue::<i32, _>::try_from(m.resolve(f)?.param(0)?)?;
+    let y = IntValue::<i32, _>::try_from(m.resolve(f)?.param(1)?)?;
 
     b.int_udiv_with_flags::<i32, _, _, _>(x, y, UdivFlags::new().exact(), "q")?;
     b.int_udiv_with_flags::<i32, _, _, _>(x, y, UdivFlags::new(), "q2")?;
@@ -209,7 +209,7 @@ fn erased_emitter_dispatches_on_opcode_and_forwards_flags() -> Result<(), IrErro
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -217,9 +217,9 @@ fn erased_emitter_dispatches_on_opcode_and_forwards_flags() -> Result<(), IrErro
             calls: Rc::clone(&calls),
         },
     )
-    .position_at_end(entry);
-    let x = m.view(f).param(0)?.as_erased();
-    let y = m.view(f).param(1)?.as_erased();
+    .position_at_end(entry)?;
+    let x = m.resolve(f)?.param(0)?.as_erased();
+    let y = m.resolve(f)?.param(1)?.as_erased();
 
     b.int_binop_erased(
         BinaryOpcode::Add,
@@ -281,7 +281,7 @@ fn erased_emitter_drops_flags_the_opcode_does_not_accept() -> Result<(), IrError
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let calls: CallLog = CallLog::default();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -289,9 +289,9 @@ fn erased_emitter_drops_flags_the_opcode_does_not_accept() -> Result<(), IrError
             calls: Rc::clone(&calls),
         },
     )
-    .position_at_end(entry);
-    let x = m.view(f).param(0)?.as_erased();
-    let y = m.view(f).param(1)?.as_erased();
+    .position_at_end(entry)?;
+    let x = m.resolve(f)?.param(0)?.as_erased();
+    let y = m.resolve(f)?.param(1)?.as_erased();
 
     b.int_binop_erased(BinaryOpcode::Add, x, y, IntBinOpFlags::new().exact(), "add")?;
     b.int_binop_erased(BinaryOpcode::Lshr, x, y, IntBinOpFlags::new().nuw(), "shr")?;

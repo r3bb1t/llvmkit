@@ -16,8 +16,12 @@ fn cross_function_instruction() -> IrResult<()> {
     )?;
     let first = ir.add_function_dyn("foo1", signature, Linkage::External)?;
     let second = ir.add_function_dyn("foo2", signature, Linkage::External)?;
-    let entry = ir.view(first).append_basic_block(ir, "entry");
-    let other = ir.view(second).append_basic_block(ir, "entry");
+    let entry = ir
+        .resolve(first)?
+        .append_basic_block(&mut layout, "entry")?;
+    let other = ir
+        .resolve(second)?
+        .append_basic_block(&mut layout, "entry")?;
     let builder = IrBuilder::at_end(&mut layout, entry)?;
     let address = builder.alloca_in::<0, _, _>(ir.i32_type(), "alloca")?;
     builder.ret_void()?;
@@ -44,7 +48,7 @@ fn cross_function_argument() -> IrResult<()> {
     let signature = ir.function_type(integer, [integer.as_type()])?;
     let first = ir.add_function_dyn("foo1", signature, Linkage::External)?;
     let second = ir.add_function_dyn("foo2", signature, Linkage::External)?;
-    let input = ir.view(first).param(0)?.as_erased();
+    let input = ir.resolve(first)?.param(0)?.as_erased();
     // An expression must not disguise a function-local definition as
     // a universally available constant. LLVM ConstantExpr::get requires
     // Constant operands even when the physical types happen to agree.
@@ -63,9 +67,13 @@ fn cross_function_argument() -> IrResult<()> {
         ))
     ));
     assert!(!input.has_uses());
-    let entry = ir.view(first).append_basic_block(ir, "entry");
+    let entry = ir
+        .resolve(first)?
+        .append_basic_block(&mut layout, "entry")?;
     IrBuilder::at_end(&mut layout, entry)?.ret(input)?;
-    let other = ir.view(second).append_basic_block(ir, "entry");
+    let other = ir
+        .resolve(second)?
+        .append_basic_block(&mut layout, "entry")?;
     IrBuilder::at_end(&mut layout, other)?.ret(input)?;
     let error = module.verify_borrowed().unwrap_err();
     assert!(
@@ -86,7 +94,9 @@ fn placeholder_has_no_protected_availability() -> IrResult<()> {
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, std::iter::empty::<llvmkit_ir::Type<'_, _>>())?;
     let function = ir.add_function_dyn("f", signature, Linkage::External)?;
-    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
     let placeholder = ir.forward_ref_value_placeholder(integer.as_type())?;
     let id = IntValue::<i32, _>::try_from(placeholder.as_value())?.id();
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
@@ -117,7 +127,9 @@ fn unresolved_nested_instruction_constant() -> IrResult<()> {
         std::iter::empty::<llvmkit_ir::Type<'_, _>>(),
     )?;
     let function = ir.add_function_dyn("f", signature, Linkage::External)?;
-    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
     let placeholder = ir.forward_ref_value_placeholder(integer.as_type())?;
     let data = pair.const_array([placeholder.as_constant(), integer.const_int(7).into()])?;
     IrBuilder::with_folder(&mut layout, NoFolder)
@@ -142,7 +154,7 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
-    let entry = ir.view(f).append_basic_block(ir, "entry");
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
     let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
     let md = ir.metadata_tuple(Vec::<MetadataId<_>>::new())?;
@@ -182,12 +194,12 @@ fn erased_and_detached_identities() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let view = ir.view(f);
+    let view = ir.resolve(f)?;
     let (param,) = view.params();
-    let entry = view.append_basic_block(ir, "entry");
+    let entry = view.append_basic_block(&mut key, "entry")?;
     let builder = IrBuilder::at_end(&mut key, entry)?;
     let id = builder.int_add(param, 1i32, "temporary")?;
-    let old = ir.view(id);
+    let old = ir.resolve(id)?;
     let erased = old.as_erased().id();
     let (instruction, cursor) =
         llvmkit_ir::iter::BlockCursor::at_start(builder.into_insert_block())
@@ -258,10 +270,10 @@ fn foreign_argument_on_phi_edge() -> IrResult<()> {
     let signature = ir.function_type(ty, [ty.as_type()])?;
     let first = ir.add_function_dyn("first", signature, Linkage::External)?;
     let second = ir.add_function_dyn("second", signature, Linkage::External)?;
-    let input = IntValue::<i32, _>::try_from(ir.view(first).param(0)?.as_erased())?;
-    let entry = ir.view(second).append_basic_block(ir, "entry");
+    let input = IntValue::<i32, _>::try_from(ir.resolve(first)?.param(0)?.as_erased())?;
+    let entry = ir.resolve(second)?.append_basic_block(&mut key, "entry")?;
     let (join, params) = IrBuilder::new_for::<llvmkit_ir::Dyn>(&mut key).append_block_with_params(
-        ir.view(second),
+        ir.resolve(second)?,
         &[ty.as_type()],
         "join",
     )?;
@@ -290,9 +302,9 @@ fn erase_requires_retargeting_uses() -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let view = ir.view(f);
+    let view = ir.resolve(f)?;
     let (param,) = view.params();
-    let entry = view.append_basic_block(ir, "entry");
+    let entry = view.append_basic_block(&mut key, "entry")?;
     let builder = IrBuilder::at_end(&mut key, entry)?;
     let id = builder.int_add(param, 1i32, "live")?;
     let user = builder.int_add(id, 1i32, "user")?;
@@ -342,7 +354,7 @@ fn debug_argument_membership_is_per_function() -> IrResult<()> {
     let ir = key.module();
     let f = ir.add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
     let g = ir.add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
-    let (local,) = ir.view(f).params();
+    let (local,) = ir.resolve(f)?.params();
     let args = ir.metadata_node(MetadataKind::ArgList {
         arguments: vec![local.as_erased().id()],
     })?;
@@ -354,11 +366,11 @@ fn debug_argument_membership_is_per_function() -> IrResult<()> {
         md,
         md,
     ));
-    let entry = ir.view(f).append_basic_block(ir, "entry");
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
     key.push_instruction_debug_record(ret.to_erased().id(), record.clone())?;
     ir.verify_borrowed()?;
-    let entry = ir.view(g).append_basic_block(ir, "entry");
+    let entry = ir.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
     key.push_instruction_debug_record(ret.to_erased().id(), record)?;
     assert!(matches!(
@@ -388,7 +400,9 @@ fn check_metadata_cycle(padding: usize) -> IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
-    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
     let pending = ir.forward_ref_value_placeholder(ir.i32_type().as_type())?;
     let aggregate = ir
@@ -441,8 +455,8 @@ fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
     let ir = key.module();
     let g = ir.add_typed_function::<i32, (), _>("local", Linkage::External)?;
     let view = ir.resolve(g.as_function())?;
-    let entry = view.append_basic_block(ir, "entry");
-    let other_entry = view.append_basic_block(ir, "other_entry");
+    let entry = view.append_basic_block(&mut key, "entry")?;
+    let other_entry = view.append_basic_block(&mut key, "other_entry")?;
     let (head, _) =
         IrBuilder::new_for::<i32>(&mut key).append_block_typed::<(i32,), _, _>(view, "head")?;
     let local_edge = head.call((1i32,));
@@ -469,7 +483,7 @@ fn erased_edge_argument_is_rejected_before_seeding_either_arm() -> IrResult<()> 
     let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
     let view = ir.resolve(f)?;
     let (param,) = view.params();
-    let entry = view.append_basic_block(ir, "entry");
+    let entry = view.append_basic_block(&mut key, "entry")?;
     let blocks = IrBuilder::new_for::<i32>(&mut key);
     let (head, _) = blocks.append_block_typed::<(i32,), _, _>(view.as_function(), "head")?;
     let (tail, _) = blocks.append_block_typed::<(i32,), _, _>(view.as_function(), "tail")?;
@@ -488,5 +502,66 @@ fn erased_edge_argument_is_rejected_before_seeding_either_arm() -> IrResult<()> 
     ));
     assert_eq!(ir.to_string(), before);
     assert!(!param.as_erased().has_uses());
+    Ok(())
+}
+
+/// LLVM Verifier::visitTerminator. The unconsumed handle establishes its
+/// original state, but an independent BlockId can finish the same block.
+#[test]
+fn retained_open_blocks_cannot_reopen_after_termination_by_id() -> IrResult<()> {
+    let mut module = llvmkit_ir::module_new!("retained")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let handle = ir.resolve(function)?;
+    let entry = handle.append_basic_block(&mut layout, "entry")?;
+    let other = handle.append_basic_block(&mut layout, "other")?;
+    for block in [entry.id(), other.id()] {
+        IrBuilder::new_for::<()>(&mut layout)
+            .position_at_end_dyn(block)?
+            .ret_void()?;
+    }
+    let before = ir.to_string();
+    assert!(matches!(
+        IrBuilder::at_end(&mut layout, entry),
+        Err(IrError::Builder(BuilderError::PositionAfterTerminator))
+    ));
+    assert!(matches!(
+        IrBuilder::new_for::<()>(&mut layout).position_at_end(other),
+        Err(IrError::Builder(BuilderError::PositionAfterTerminator))
+    ));
+    assert_eq!(before, ir.to_string());
+    ir.verify_borrowed()
+}
+
+/// LLVM lib/IR/Verifier.cpp, Verifier::visitReturnInst. Category admission
+/// does not establish exact equality with the function signature.
+#[test]
+fn erased_return_categories_preserve_exact_signature() -> IrResult<()> {
+    use llvmkit_ir::{FloatDyn, FloatValue, IntDyn};
+
+    let mut module = Module::dynamic("returns");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let integer = ir.function_type(ir.i32_type(), [ir.i64_type().as_type()])?;
+    let float = ir.function_type(ir.f32_type(), [ir.f64_type().as_type()])?;
+    let one = ir.add_function_dyn("integer", integer, Linkage::External)?;
+    let two = ir.add_function_dyn("float", float, Linkage::External)?;
+    let one = ir.resolve(one)?.with_return_marker::<IntDyn>()?;
+    let two = ir.resolve(two)?.with_return_marker::<FloatDyn>()?;
+    let integer = IntValue::<IntDyn, _>::try_from(one.param(0)?.as_erased())?;
+    let float = FloatValue::<FloatDyn, _>::try_from(two.param(0)?.as_erased())?;
+    let start = one.append_basic_block(&mut layout, "entry")?;
+    let other = two.append_basic_block(&mut layout, "entry")?;
+    assert!(matches!(
+        IrBuilder::at_end(&mut layout, start)?.ret(integer),
+        Err(IrError::ReturnTypeMismatch { .. })
+    ));
+    assert!(matches!(
+        IrBuilder::at_end(&mut layout, other)?.ret(float),
+        Err(IrError::ReturnTypeMismatch { .. })
+    ));
+    assert!(!integer.as_erased().has_uses());
+    assert!(!float.as_erased().has_uses());
     Ok(())
 }

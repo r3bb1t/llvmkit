@@ -55,7 +55,8 @@ fn only_param<'m>(module: &'m Module<DynBrand, Unverified>) -> Value<'m, DynBran
         .expect("fixture defines a function with a body");
     let id = function.id();
     module
-        .view(id)
+        .resolve(id)
+        .expect("live ID")
         .params()
         .next()
         .expect("fixture's function takes a parameter")

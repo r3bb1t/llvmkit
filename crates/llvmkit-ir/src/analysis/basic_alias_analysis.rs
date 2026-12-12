@@ -11,7 +11,7 @@ use crate::attributes::AttrKind;
 use crate::constant::{Constant, is_undef_or_poison, null_pointer_address_space};
 use crate::module::ModuleBrand;
 use crate::pass_context::FunctionView;
-use crate::{AddrSpace, AddressSpace, IrError, IrResult, ReadOnly, Value};
+use crate::{AddrSpace, AddressSpace, IrResult, ReadOnly, Value};
 
 // The caller has admitted both locations to the same verified function.
 // This query has the initial SimpleAAQueryInfo policy: no cross-iteration
@@ -28,12 +28,8 @@ pub(crate) fn alias<A: AddrSpace, Other: AddrSpace, B: ModuleBrand>(
     let left_size = left.size();
     let right_size = right.size();
     let module = function.module();
-    let left = module
-        .try_view(left.pointer())
-        .ok_or(IrError::ForeignValueId)?;
-    let right = module
-        .try_view(right.pointer())
-        .ok_or(IrError::ForeignValueId)?;
+    let left = module.resolve(left.pointer())?;
+    let right = module.resolve(right.pointer())?;
     let address_space = left.ty().address_space();
     let same_address_space = address_space == right.ty().address_space();
     let left = strip_pointer_casts_for_alias_analysis(left.as_erased());

@@ -52,15 +52,16 @@ fn a_struct_holding_a_module_can_derive_debug() {
 /// that the verification typestate is named.
 #[test]
 fn module_debug_summarises_and_names_the_typestate() {
-    let module = module_new!("summary").expect("fresh module");
-    let i32_type = module.i32_type();
-    let signature = module
+    let mut module = module_new!("summary").expect("fresh module");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let i32_type = ir.i32_type();
+    let signature = ir
         .function_type_no_parameters(i32_type)
         .expect("valid function type");
-    module
-        .add_function_dyn("f", signature, Linkage::External)
+    ir.add_function_dyn("f", signature, Linkage::External)
         .expect("fresh name");
-    module
+    key.globals()
         .add_global_uninitialized("g", i32_type.as_type())
         .expect("fresh name");
 
@@ -138,7 +139,9 @@ fn ir_errors_deduplicate_in_a_hash_set() {
 /// slot, so the order is available directly.
 #[test]
 fn value_and_block_ids_key_a_btree_map_deterministically() {
-    let module = module_new!("ordered").expect("fresh module");
+    let mut module_owner = module_new!("ordered").expect("fresh module");
+    let mut module_layout = module_owner.layout_token();
+    let module = module_layout.module();
     let i32_type = module.i32_type();
     let signature = module
         .function_type_no_parameters(i32_type)
@@ -148,16 +151,22 @@ fn value_and_block_ids_key_a_btree_map_deterministically() {
         .expect("fresh name");
 
     let entry = module
-        .view(function)
-        .append_basic_block(&module, "entry")
+        .resolve(function)
+        .expect("live ID")
+        .append_basic_block(&mut module_layout, "entry")
+        .expect("append block")
         .id();
     let second = module
-        .view(function)
-        .append_basic_block(&module, "second")
+        .resolve(function)
+        .expect("live ID")
+        .append_basic_block(&mut module_layout, "second")
+        .expect("append block")
         .id();
     let third = module
-        .view(function)
-        .append_basic_block(&module, "third")
+        .resolve(function)
+        .expect("live ID")
+        .append_basic_block(&mut module_layout, "third")
+        .expect("append block")
         .id();
 
     // Blocks were appended in order, so their slots are, and the ids sort the

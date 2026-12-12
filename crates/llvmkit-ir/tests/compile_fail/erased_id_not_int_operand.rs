@@ -37,11 +37,19 @@ where
 fn main() {
     let m = Module::dynamic("c");
     let i32_ty = m.i32_type();
-    let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()]).expect("valid function type");
+    let fn_ty = m
+        .function_type(i32_ty, [i32_ty.as_type()])
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
 
     // Mint an *erased* id from a typed handle.
-    let a: IntValue<i32, _> = m.view(f).param(0).unwrap().try_into().unwrap();
+    let a: IntValue<i32, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .unwrap()
+        .try_into()
+        .unwrap();
     let erased: ValueId<_> = a.as_erased().id();
 
     // `ValueId<B>` has no `IntoIntValue` impl: erased -> typed must be

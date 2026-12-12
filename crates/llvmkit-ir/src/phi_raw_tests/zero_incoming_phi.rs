@@ -111,31 +111,31 @@ fn build_single_pred_phi<'ctx, B: crate::UniqueBrand + 'ctx>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let to = m.view(f).append_basic_block(m, "to");
-    let other = m.view(f).append_basic_block(m, "other");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let to = m.resolve(f)?.append_basic_block(key, "to")?;
+    let other = m.resolve(f)?.append_basic_block(key, "other")?;
 
     let entry_lbl = entry.id();
     let to_lbl = to.id();
     let other_lbl = other.id();
 
     // entry: %x = add %a, 7 ; %c = icmp slt %a, 5 ; cond_br %c, to, other
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let x = b.int_add(a, 7_i32, "x")?;
     let c = b.icmp_slt(a, 5_i32, "c")?;
     b.cond_br(c, to_lbl, other_lbl)?;
 
     // to: %p = phi i32 [ %x, entry ] ; %u = add %p, 1 ; ret %u
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(to);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(to)?;
     let p = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)?
         .add_incoming(x, entry_lbl)?;
     let u = b.int_add(p.as_int_value(), 1_i32, "u")?;
     b.ret(u)?;
 
     // other: ret 0
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(other)?;
     b.ret(i32_ty.const_int(0_u32))?;
 
     Ok((f, to_lbl))
@@ -206,10 +206,10 @@ fn build_redirect_single_pred_phi<'ctx, B: crate::UniqueBrand + 'ctx>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let old_to = m.view(f).append_basic_block(m, "old_to");
-    let other = m.view(f).append_basic_block(m, "other");
-    let new_to = m.view(f).append_basic_block(m, "new_to");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let old_to = m.resolve(f)?.append_basic_block(key, "old_to")?;
+    let other = m.resolve(f)?.append_basic_block(key, "other")?;
+    let new_to = m.resolve(f)?.append_basic_block(key, "new_to")?;
 
     let entry_lbl = entry.id();
     let old_to_lbl = old_to.id();
@@ -217,26 +217,26 @@ fn build_redirect_single_pred_phi<'ctx, B: crate::UniqueBrand + 'ctx>(
     let new_to_lbl = new_to.id();
 
     // entry: %x = add %a, 7 ; %c = icmp slt %a, 5 ; cond_br %c, old_to, other
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let x = b.int_add(a, 7_i32, "x")?;
     let c = b.icmp_slt(a, 5_i32, "c")?;
     b.cond_br(c, old_to_lbl, other_lbl)?;
 
     // old_to: %p = phi i32 [ %x, entry ] ; %u = add %p, 1 ; ret %u
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(old_to);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(old_to)?;
     let p = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)?
         .add_incoming(x, entry_lbl)?;
     let u = b.int_add(p.as_int_value(), 1_i32, "u")?;
     b.ret(u)?;
 
     // other: ret 0
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(other)?;
     b.ret(i32_ty.const_int(0_u32))?;
 
     // new_to: ret 1  (no leading phi -> redirect's `phi_values` slice is empty)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new_to);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new_to)?;
     b.ret(i32_ty.const_int(1_u32))?;
 
     Ok((f, old_to_lbl, new_to_lbl))
@@ -318,17 +318,17 @@ fn zero_incoming_phi_in_a_block_with_a_predecessor_is_rejected() -> Result<(), I
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = m.view(f).append_basic_block(m, "b");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = m.resolve(f)?.append_basic_block(&mut key, "b")?;
     let b_label = b.id();
 
     // entry: br b   (so `b` has exactly one predecessor)
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     bld.br(b_label)?;
 
     // b: %p = phi i32   (no add_incoming) ; ret 0
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(b);
-    let _p = bld.view(bld.int_phi::<i32, _>("p")?);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(b)?;
+    let _p = bld.resolve(bld.int_phi::<i32, _>("p")?)?;
     bld.ret(i32_ty.const_int(0_u32))?;
 
     let err = m
@@ -378,18 +378,18 @@ fn zero_incoming_phi_without_predecessors_verifies() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // `u` has no edge into it — unreachable from entry.
-    let u = m.view(f).append_basic_block(m, "u");
+    let u = m.resolve(f)?.append_basic_block(&mut key, "u")?;
 
     // entry: %e = phi i32   (no add_incoming) ; ret 0
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let _e = bld.view(bld.int_phi::<i32, _>("e")?);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let _e = bld.resolve(bld.int_phi::<i32, _>("e")?)?;
     bld.ret(i32_ty.const_int(0_u32))?;
 
     // u: %q = phi i32   (no add_incoming) ; ret 0
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(u);
-    let _q = bld.view(bld.int_phi::<i32, _>("q")?);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(u)?;
+    let _q = bld.resolve(bld.int_phi::<i32, _>("q")?)?;
     bld.ret(i32_ty.const_int(0_u32))?;
 
     m.verify_borrowed()
@@ -418,9 +418,9 @@ fn an_empty_phi_prints_its_type_and_no_pairs() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let _e = bld.view(bld.int_phi::<i32, _>("e")?);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let _e = bld.resolve(bld.int_phi::<i32, _>("e")?)?;
     bld.ret(i32_ty.const_int(0_u32))?;
 
     let printed = format!("{m}");

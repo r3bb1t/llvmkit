@@ -93,13 +93,14 @@ fn constant_folder_folds_fneg_constant_without_instruction() -> Result<(), IrErr
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type_no_parameters(f32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let result = b.fp_neg::<f32, _, _>(f32_ty.const_float(1.0), "n")?;
 
-    let folded =
-        ConstantFloatValue::<f32, _>::try_from(Constant::try_from(b.view(result).as_erased())?)?;
+    let folded = ConstantFloatValue::<f32, _>::try_from(Constant::try_from(
+        b.resolve(result)?.as_erased(),
+    )?)?;
     assert!(folded.ap_float().is_exactly_value_f64(-1.0));
     assert_eq!(b.insert_block().instructions().len(), 0);
     Ok(())
@@ -115,13 +116,13 @@ fn constant_folder_folds_udiv_by_zero_to_poison_without_instruction() -> Result<
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let result = b.int_udiv::<i32, _, _, _>(i32_ty.const_int(42_i32), i32_ty.const_zero(), "q")?;
 
     assert_eq!(
-        Constant::try_from(b.view(result).as_erased())?,
+        Constant::try_from(b.resolve(result)?.as_erased())?,
         i32_ty.as_type().poison().as_constant()
     );
     assert_eq!(b.insert_block().instructions().len(), 0);
@@ -140,8 +141,8 @@ fn constant_folder_exact_udiv_inexact_constants_match_upstream_plain_fold() -> R
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let result = b.int_udiv_with_flags::<i32, _, _, _>(
         i32_ty.const_int(7_i32),
@@ -151,7 +152,7 @@ fn constant_folder_exact_udiv_inexact_constants_match_upstream_plain_fold() -> R
     )?;
 
     assert_eq!(
-        Constant::try_from(b.view(result).as_erased())?,
+        Constant::try_from(b.resolve(result)?.as_erased())?,
         i32_ty.const_int(2_i32).as_constant()
     );
     assert_eq!(b.insert_block().instructions().len(), 0);
@@ -163,13 +164,19 @@ fn constant_folder_exact_udiv_inexact_constants_match_upstream_plain_fold() -> R
 /// `llvm/lib/IR/ConstantFold.cpp::ConstantFoldBinaryInstruction`.
 #[test]
 fn constant_folder_no_wrap_mul_delegates_to_binary_constant_fold() -> Result<(), IrError> {
-    let m = module_new!("folder-nowrap-mul")?;
+    let mut module = module_new!("folder-nowrap-mul")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let lhs = i32_ty.const_int(6_i32);
     let rhs = i32_ty.const_int(7_i32);
-    let expected =
-        constant_fold_binary_instruction(BinaryOpcode::Mul, lhs.as_constant(), rhs.as_constant())?
-            .expect("all-constant mul folds through ConstantFoldBinaryInstruction");
+    let expected = constant_fold_binary_instruction(
+        &mut key,
+        BinaryOpcode::Mul,
+        lhs.as_constant(),
+        rhs.as_constant(),
+    )?
+    .expect("all-constant mul folds through ConstantFoldBinaryInstruction");
     let folded = ConstantFolder
         .fold_no_wrap_bin_op_dyn(
             BinaryOpcode::Mul,
@@ -188,13 +195,19 @@ fn constant_folder_no_wrap_mul_delegates_to_binary_constant_fold() -> Result<(),
 /// `llvm/lib/IR/ConstantFold.cpp::ConstantFoldBinaryInstruction`.
 #[test]
 fn constant_folder_no_wrap_shl_delegates_to_binary_constant_fold() -> Result<(), IrError> {
-    let m = module_new!("folder-nowrap-shl")?;
+    let mut module = module_new!("folder-nowrap-shl")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let lhs = i32_ty.const_int(1_i32);
     let rhs = i32_ty.const_int(3_i32);
-    let expected =
-        constant_fold_binary_instruction(BinaryOpcode::Shl, lhs.as_constant(), rhs.as_constant())?
-            .expect("all-constant shl folds through ConstantFoldBinaryInstruction");
+    let expected = constant_fold_binary_instruction(
+        &mut key,
+        BinaryOpcode::Shl,
+        lhs.as_constant(),
+        rhs.as_constant(),
+    )?
+    .expect("all-constant shl folds through ConstantFoldBinaryInstruction");
     let folded = ConstantFolder
         .fold_no_wrap_bin_op_dyn(
             BinaryOpcode::Shl,
@@ -267,12 +280,14 @@ fn constant_folder_binary_intrinsic_declines() -> Result<(), IrError> {
 /// pointer plus vector index constructs a vector-of-pointer constant expr.
 #[test]
 fn constant_folder_vector_gep_nonzero_index_builds_vector_expr() -> Result<(), IrError> {
-    let m = module_new!("folder-vector-gep")?;
+    let mut module = module_new!("folder-vector-gep")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let ptr_vec_ty = VectorType::of(m.ptr_type_in::<0>(), lanes::<2>());
     let index_ty = VectorType::of(i64_ty, lanes::<2>());
-    let g = m.add_global("g", i32_ty.const_zero())?;
+    let g = key.globals().add_global("g", i32_ty.const_zero())?;
     let index = index_ty.const_vector::<ConstantIntValue<'_, i64, _>, _>([
         i64_ty.const_int(1_i64),
         i64_ty.const_int(2_i64),
@@ -281,14 +296,14 @@ fn constant_folder_vector_gep_nonzero_index_builds_vector_expr() -> Result<(), I
     let folded = ConstantFolder
         .fold_gep_dyn(
             i32_ty.as_type(),
-            m.view(g).as_global_constant_ptr().as_erased(),
+            m.resolve(g)?.as_global_constant_ptr().as_erased(),
             &[index.as_erased()],
             GepNoWrapFlags::empty(),
         )?
         .expect("vector GEP constexpr constructed");
     let folded = Constant::try_from(folded)?;
     assert_eq!(folded.ty(), ptr_vec_ty.as_type());
-    m.add_global("gep", folded)?;
+    key.globals().add_global("gep", folded)?;
     let text = format!("{m}");
     assert!(
         text.contains(
@@ -338,7 +353,9 @@ fn constant_folder_gep_declines_scalable_target_ext_source_type() -> Result<(), 
 /// nothing else about the case moved.
 #[test]
 fn constant_folder_scalable_shuffle_builds_scalable_mask_expr() -> Result<(), IrError> {
-    let m = module_new!("folder-scalable-shuffle")?;
+    let mut module = module_new!("folder-scalable-shuffle")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::scalable_of(i32_ty, lanes::<2>());
     let lhs = vec_ty.const_vector::<ConstantIntValue<'_, i32, _>, _>([
@@ -359,7 +376,7 @@ fn constant_folder_scalable_shuffle_builds_scalable_mask_expr() -> Result<(), Ir
         .expect("scalable zero-mask shuffle constexpr constructed");
     let folded = Constant::try_from(folded)?;
     assert_eq!(folded.ty(), vec_ty.as_type());
-    m.add_global("shuf", folded)?;
+    key.globals().add_global("shuf", folded)?;
     let text = format!("{m}");
     assert!(
         text.contains("@shuf = global <vscale x 2 x i32> shufflevector (<vscale x 2 x i32> splat (i32 1), <vscale x 2 x i32> splat (i32 3), <vscale x 2 x i32> zeroinitializer)"),
@@ -376,12 +393,14 @@ fn constant_folder_scalable_shuffle_builds_scalable_mask_expr() -> Result<(), Ir
 /// use `bitcast`, not an invalid-cast diagnostic.
 #[test]
 fn constant_folder_pointer_cast_helpers_allow_one_lane_pointer_bitcasts() -> Result<(), IrError> {
-    let m = module_new!("folder-ptr-one-lane-bitcast")?;
+    let mut module = module_new!("folder-ptr-one-lane-bitcast")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let vec_ptr_ty = VectorType::of(ptr_ty, lanes::<1>());
-    let g = m.add_global("g", i32_ty.const_zero())?;
-    let scalar = m.view(g).as_global_constant_ptr();
+    let g = key.globals().add_global("g", i32_ty.const_zero())?;
+    let scalar = m.resolve(g)?.as_global_constant_ptr();
 
     let to_vec = ConstantFolder
         .create_pointer_bitcast_or_addrspace_cast(scalar, vec_ptr_ty.as_type())?
@@ -398,10 +417,13 @@ fn constant_folder_pointer_cast_helpers_allow_one_lane_pointer_bitcasts() -> Res
         .create_pointer_cast(vector.as_constant(), ptr_ty.as_type())?
         .expect("pointer cast helper uses bitcast for scalar destination");
 
-    m.add_global("to_vec", Constant::try_from(to_vec)?)?;
-    m.add_global("to_vec_pc", Constant::try_from(to_vec_via_pointer_cast)?)?;
-    m.add_global("to_scalar", Constant::try_from(to_scalar)?)?;
-    m.add_global(
+    key.globals()
+        .add_global("to_vec", Constant::try_from(to_vec)?)?;
+    key.globals()
+        .add_global("to_vec_pc", Constant::try_from(to_vec_via_pointer_cast)?)?;
+    key.globals()
+        .add_global("to_scalar", Constant::try_from(to_scalar)?)?;
+    key.globals().add_global(
         "to_scalar_pc",
         Constant::try_from(to_scalar_via_pointer_cast)?,
     )?;
@@ -439,15 +461,15 @@ fn constant_folder_folds_is_null_of_constant_null_without_instruction() -> Resul
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type_no_parameters(bool_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let null =
         PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(ptr_ty.const_null().as_erased())?;
 
     let result = b.is_null(null, "isn")?;
 
     assert_eq!(
-        Constant::try_from(b.view(result).as_erased())?,
+        Constant::try_from(b.resolve(result)?.as_erased())?,
         bool_ty.const_int(true).as_constant()
     );
     assert_eq!(b.insert_block().instructions().len(), 0);
@@ -466,15 +488,15 @@ fn constant_folder_folds_is_not_null_of_constant_null_without_instruction() -> R
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type_no_parameters(bool_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let null =
         PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(ptr_ty.const_null().as_erased())?;
 
     let result = b.is_not_null(null, "ok")?;
 
     assert_eq!(
-        Constant::try_from(b.view(result).as_erased())?,
+        Constant::try_from(b.resolve(result)?.as_erased())?,
         bool_ty.const_int(false).as_constant()
     );
     assert_eq!(b.insert_block().instructions().len(), 0);
@@ -493,24 +515,24 @@ fn constant_folder_folds_pointer_cmp_global_vs_null_without_instruction() -> Res
     let bool_ty = m.bool_type();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type(llvmkit_ir::AddressSpace::DEFAULT);
-    let g = m.add_global("g", i32_ty.const_zero())?;
+    let g = key.globals().add_global("g", i32_ty.const_zero())?;
     let gp = PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(g).as_global_constant_ptr().as_erased(),
+        m.resolve(g)?.as_global_constant_ptr().as_erased(),
     )?;
     let fn_ty = m.function_type_no_parameters(bool_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let eq = b.pointer_cmp(IntPredicate::Eq, gp, ptr_ty.const_null(), "eq")?;
     let ne = b.pointer_cmp(IntPredicate::Ne, gp, ptr_ty.const_null(), "ne")?;
 
     assert_eq!(
-        Constant::try_from(b.view(eq).as_erased())?,
+        Constant::try_from(b.resolve(eq)?.as_erased())?,
         bool_ty.const_int(false).as_constant()
     );
     assert_eq!(
-        Constant::try_from(b.view(ne).as_erased())?,
+        Constant::try_from(b.resolve(ne)?.as_erased())?,
         bool_ty.const_int(true).as_constant()
     );
     assert_eq!(b.insert_block().instructions().len(), 0);
@@ -529,8 +551,8 @@ fn default_builder_folds_insert_extract_element_chain() -> Result<(), IrError> {
     let vec_ty = VectorType::of(i64_ty, lanes::<4>());
     let fn_ty = m.function_type_no_parameters(i64_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let elt1 = i64_ty.const_int(-1_i64);
     let elt2 = i64_ty.const_int(-2_i64);
 
@@ -545,8 +567,8 @@ fn default_builder_folds_insert_extract_element_chain() -> Result<(), IrError> {
     let x1 = b.extract_element::<_, i8, _, _>(vec, m.i8_type().const_int(1_i8), "x1")?;
     let x2 = b.extract_element::<_, i32, _, _>(vec, m.i32_type().const_int(2_i32), "x2")?;
 
-    assert_eq!(Constant::try_from(b.view(x1))?, elt1.as_constant());
-    assert_eq!(Constant::try_from(b.view(x2))?, elt2.as_constant());
+    assert_eq!(Constant::try_from(b.resolve(x1)?)?, elt1.as_constant());
+    assert_eq!(Constant::try_from(b.resolve(x2)?)?, elt2.as_constant());
     assert_eq!(b.insert_block().instructions().len(), 0);
     Ok(())
 }
@@ -562,7 +584,7 @@ fn custom_folder_no_wrap_hook_receives_mul() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let folded = i32_ty.const_int(99_i32).as_erased();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -575,7 +597,7 @@ fn custom_folder_no_wrap_hook_receives_mul() -> Result<(), IrError> {
             },
         },
     )
-    .position_at_end(entry);
+    .position_at_end(entry)?;
 
     let result = b.int_mul_with_flags::<i32, _, _, _>(
         i32_ty.const_int(6_i32),
@@ -584,7 +606,7 @@ fn custom_folder_no_wrap_hook_receives_mul() -> Result<(), IrError> {
         "mul",
     )?;
 
-    assert_eq!(b.view(result).as_erased(), folded);
+    assert_eq!(b.resolve(result)?.as_erased(), folded);
     assert_eq!(b.insert_block().instructions().len(), 0);
     Ok(())
 }
@@ -600,7 +622,7 @@ fn custom_folder_no_wrap_hook_receives_shl() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let folded = i32_ty.const_int(123_i32).as_erased();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -613,7 +635,7 @@ fn custom_folder_no_wrap_hook_receives_shl() -> Result<(), IrError> {
             },
         },
     )
-    .position_at_end(entry);
+    .position_at_end(entry)?;
 
     let result = b.int_shl_with_flags::<i32, _, _, _>(
         i32_ty.const_int(1_i32),
@@ -622,7 +644,7 @@ fn custom_folder_no_wrap_hook_receives_shl() -> Result<(), IrError> {
         "shl",
     )?;
 
-    assert_eq!(b.view(result).as_erased(), folded);
+    assert_eq!(b.resolve(result)?.as_erased(), folded);
     assert_eq!(b.insert_block().instructions().len(), 0);
     Ok(())
 }
@@ -637,14 +659,14 @@ fn no_folder_names_add_instruction_exactly() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let add = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "add")?;
 
-    let name = b.view(add).as_erased().name();
+    let name = b.resolve(add)?.as_erased().name();
     assert_eq!(name.as_deref(), Some("add"));
-    assert!(InstructionView::try_from(b.view(add).as_erased()).is_ok());
+    assert!(InstructionView::try_from(b.resolve(add)?.as_erased()).is_ok());
     assert_eq!(b.insert_block().instructions().len(), 1);
     Ok(())
 }
@@ -659,13 +681,13 @@ fn no_folder_emits_udiv_instruction_for_constants() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let lhs = i32_ty.const_int(42_i32);
     let rhs = i32_ty.const_zero();
 
     let result = b.int_udiv::<i32, _, _, _>(lhs, rhs, "q")?;
-    let instruction = InstructionView::try_from(b.view(result).as_erased())?;
+    let instruction = InstructionView::try_from(b.resolve(result)?.as_erased())?;
     let Some(InstructionKind::Udiv(udiv)) = instruction.kind() else {
         panic!("expected udiv instruction");
     };
@@ -673,7 +695,7 @@ fn no_folder_emits_udiv_instruction_for_constants() -> Result<(), IrError> {
     assert_eq!(udiv.lhs(), lhs.as_erased());
     assert_eq!(udiv.rhs(), rhs.as_erased());
     assert!(!udiv.is_exact());
-    assert_eq!(b.view(result).as_erased().name().as_deref(), Some("q"));
+    assert_eq!(b.resolve(result)?.as_erased().name().as_deref(), Some("q"));
     assert_eq!(b.insert_block().instructions().len(), 1);
     Ok(())
 }
@@ -691,12 +713,12 @@ fn no_folder_emits_ptrtoaddr_instruction_with_address_type() -> Result<(), IrErr
     let ptr1_ty = m.ptr_type_in::<1>();
     let fn_ty = m.function_type(i32_ty, [ptr1_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let ptr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let ptr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let result = b.ptr_to_addr(ptr, "addr")?;
-    let instruction = InstructionView::try_from(b.view(result).as_erased())?;
+    let instruction = InstructionView::try_from(b.resolve(result)?.as_erased())?;
     // Match the exact cast opcode through the nested `CastKind`; the
     // `PtrToAddr` handle exposes a statically pointer-typed `src()`.
     let Some(InstructionKind::Cast(CastKind::PtrToAddr(cast))) = instruction.kind() else {
@@ -707,9 +729,9 @@ fn no_folder_emits_ptrtoaddr_instruction_with_address_type() -> Result<(), IrErr
     let src: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = cast.src();
     assert_eq!(src.as_erased(), ptr.as_erased());
     let typed_result: IntValueId<IntDyn, _> = result;
-    assert_eq!(b.view(typed_result).ty().bit_width(), 32);
+    assert_eq!(b.resolve(typed_result)?.ty().bit_width(), 32);
     assert_eq!(
-        b.view(typed_result).as_erased().name().as_deref(),
+        b.resolve(typed_result)?.as_erased().name().as_deref(),
         Some("addr")
     );
     assert_eq!(b.insert_block().instructions().len(), 1);
@@ -727,12 +749,12 @@ fn no_folder_emits_pointer_cmp_instruction_for_constant_nulls() -> Result<(), Ir
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type_no_parameters(bool_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let null = ptr_ty.const_null();
 
     let result = b.pointer_cmp(IntPredicate::Eq, null, null, "isn")?;
-    let instruction = InstructionView::try_from(b.view(result).as_erased())?;
+    let instruction = InstructionView::try_from(b.resolve(result)?.as_erased())?;
     let Some(InstructionKind::Icmp(icmp)) = instruction.kind() else {
         panic!("expected icmp instruction");
     };
@@ -740,7 +762,10 @@ fn no_folder_emits_pointer_cmp_instruction_for_constant_nulls() -> Result<(), Ir
     assert_eq!(icmp.predicate(), IntPredicate::Eq);
     assert_eq!(icmp.lhs(), null.as_erased());
     assert_eq!(icmp.rhs(), null.as_erased());
-    assert_eq!(b.view(result).as_erased().name().as_deref(), Some("isn"));
+    assert_eq!(
+        b.resolve(result)?.as_erased().name().as_deref(),
+        Some("isn")
+    );
     assert_eq!(b.insert_block().instructions().len(), 1);
     Ok(())
 }
@@ -755,13 +780,13 @@ fn constant_folder_does_not_simplify_nonconstant_add_zero() -> Result<(), IrErro
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let result = b.int_add(x, i32_ty.const_zero(), "sum")?;
 
-    assert!(InstructionView::try_from(b.view(result).as_erased()).is_ok());
+    assert!(InstructionView::try_from(b.resolve(result)?.as_erased()).is_ok());
     assert_eq!(b.insert_block().instructions().len(), 1);
     Ok(())
 }
@@ -784,7 +809,7 @@ fn custom_folder_wrong_type_is_rejected() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let folded = i64_ty.const_int(0_i64).as_erased();
     let b = IrBuilder::with_folder(
         &mut key,
@@ -792,7 +817,7 @@ fn custom_folder_wrong_type_is_rejected() -> Result<(), IrError> {
             result: FolderReturn::Value(folded),
         },
     )
-    .position_at_end(entry);
+    .position_at_end(entry)?;
 
     let err = b
         .int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "sum")
@@ -820,14 +845,14 @@ fn typed_and_dyn_int_add_fold_to_identical_constant() -> Result<(), IrError> {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
         let result =
             b.int_add::<i32, _, _, _>(i32_ty.const_int(7_i32), i32_ty.const_int(9_i32), "sum")?;
 
         assert_eq!(
-            Constant::try_from(b.view(result).as_erased())?,
+            Constant::try_from(b.resolve(result)?.as_erased())?,
             i32_ty.const_int(16_i32).as_constant()
         );
         assert_eq!(b.insert_block().instructions().len(), 0);
@@ -841,8 +866,8 @@ fn typed_and_dyn_int_add_fold_to_identical_constant() -> Result<(), IrError> {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
         let result = b.int_add_dyn(
             i32_ty.const_int(7_i32).as_erased(),
@@ -851,7 +876,7 @@ fn typed_and_dyn_int_add_fold_to_identical_constant() -> Result<(), IrError> {
         )?;
 
         assert_eq!(
-            Constant::try_from(b.view(result))?,
+            Constant::try_from(b.resolve(result)?)?,
             i32_ty.const_int(16_i32).as_constant()
         );
         assert_eq!(b.insert_block().instructions().len(), 0);
@@ -1004,11 +1029,11 @@ fn dyn_marker_fold_keeps_runtime_width_check() -> Result<(), IrError> {
     let i64_dyn_ty = m.custom_width_int_type(64)?;
     let fn_ty = m.function_type_no_parameters(m.i32_type())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let folder = WideningDynFolder {
         replacement: i64_dyn_ty.const_zero().as_erased(),
     };
-    let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
     let lhs = i32_dyn_ty.const_int_checked(1_i32)?;
     let rhs = i32_dyn_ty.const_int_checked(2_i32)?;
@@ -1168,12 +1193,12 @@ fn external_narrow_override_wrong_width_rejected_by_accept_folded_int() -> Resul
     let i64_dyn_ty = m.custom_width_int_type(64)?;
     let fn_ty = m.function_type_no_parameters(m.i32_type())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let folder = NarrowingTypedFolder {
         replacement: i64_dyn_ty.const_zero().as_erased(),
     };
-    let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
     let lhs = i32_dyn_ty.const_int_checked(1_i32)?;
     let rhs = i32_dyn_ty.const_int_checked(2_i32)?;

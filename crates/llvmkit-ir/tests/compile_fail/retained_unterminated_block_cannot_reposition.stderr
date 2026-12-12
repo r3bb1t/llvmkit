@@ -1,23 +1,23 @@
 error[E0382]: use of moved value: `entry`
-  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:26:64
+  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:30:64
    |
-20 |     let entry = m.view(f).append_basic_block(m, "entry");
+20 |     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
    |         ----- move occurs because `entry` has type `llvmkit_ir::BasicBlock<'_, (), Unterminated, __LlvmkitGeneratedBrand>`, which does not implement the `Copy` trait
 ...
-23 |     IrBuilder::new_for::<()>(&mut key).position_at_end(entry).ret_void();
-   |                                                        ----- value moved here
+24 |         .position_at_end(entry)?
+   |                          ----- value moved here
 ...
-26 |     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(entry);
+30 |     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
    |                                                                ^^^^^ value used here after move
 
 error[E0382]: use of moved value: `other`
-  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:27:68
+  --> tests/compile_fail/retained_unterminated_block_cannot_reposition.rs:31:68
    |
-21 |     let other = m.view(f).append_basic_block(m, "other");
+21 |     let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
    |         ----- move occurs because `other` has type `llvmkit_ir::BasicBlock<'_, (), Unterminated, __LlvmkitGeneratedBrand>`, which does not implement the `Copy` trait
 ...
-24 |     IrBuilder::new_for::<()>(&mut key).try_position_at_end(other)?.ret_void();
-   |                                                            ----- value moved here
+27 |         .try_position_at_end(other)?
+   |                              ----- value moved here
 ...
-27 |     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(other);
+31 |     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(other);
    |                                                                    ^^^^^ value used here after move

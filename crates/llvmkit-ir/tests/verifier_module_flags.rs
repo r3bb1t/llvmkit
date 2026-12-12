@@ -540,8 +540,8 @@ fn add_cg_profile_flag<B: ModuleBrand>(
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let list = m.metadata_tuple(entries)?;
     let five = int32(m, 5)?;
     let key = m.metadata_string("CG Profile");
@@ -558,8 +558,8 @@ fn cg_profile_valid_entry_verifies() -> Result<(), IrError> {
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_ptr, b_ptr, count])?;
     let list = m.metadata_tuple([entry])?;
@@ -578,8 +578,8 @@ fn cg_profile_entry_must_have_three_operands() -> Result<(), IrError> {
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let entry = m.metadata_tuple([a_ptr, b_ptr])?;
     let list = m.metadata_tuple([entry])?;
     let five = int32(&m, 5)?;
@@ -619,8 +619,8 @@ fn cg_profile_four_operand_entry_is_rejected() -> Result<(), IrError> {
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_ptr, b_ptr, count, count])?;
     let list = m.metadata_tuple([entry])?;
@@ -643,7 +643,7 @@ fn cg_profile_caller_must_be_a_function_or_null() -> Result<(), IrError> {
     let m = module_new!("m")?;
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let a_string = m.metadata_string("a");
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_string, b_ptr, count])?;
@@ -667,7 +667,7 @@ fn cg_profile_callee_must_be_a_function_or_null() -> Result<(), IrError> {
     let m = module_new!("m")?;
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
     let b_string = m.metadata_string("b");
     let count = m.metadata_constant(m.i64_type().const_int(32_i64))?;
     let entry = m.metadata_tuple([a_ptr, b_string, count])?;
@@ -692,8 +692,8 @@ fn cg_profile_count_must_be_an_integer_constant() -> Result<(), IrError> {
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let not_a_count = m.metadata_string("");
     let entry = m.metadata_tuple([a_ptr, b_ptr, not_a_count])?;
     let list = m.metadata_tuple([entry])?;
@@ -718,8 +718,8 @@ fn cg_profile_null_count_is_rejected() -> Result<(), IrError> {
     let void_fn = m.function_type_no_parameters(m.void_type())?;
     let a = m.add_function_dyn("a", void_fn, Linkage::External)?;
     let b = m.add_function_dyn("b", void_fn, Linkage::External)?;
-    let a_ptr = m.metadata_constant(m.view(a).as_global_constant_ptr())?;
-    let b_ptr = m.metadata_constant(m.view(b).as_global_constant_ptr())?;
+    let a_ptr = m.metadata_constant(m.resolve(a)?.as_global_constant_ptr())?;
+    let b_ptr = m.metadata_constant(m.resolve(b)?.as_global_constant_ptr())?;
     let null = m.metadata_node(MetadataKind::Null)?;
     let entry = m.metadata_tuple([a_ptr, b_ptr, null])?;
     let list = m.metadata_tuple([entry])?;

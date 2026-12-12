@@ -15,8 +15,8 @@ fn instsimplify_pass_folds_constant_add() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let sum =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(40_u32), i32_ty.const_int(2_u32), "sum")?;
     b.ret(sum)?;
@@ -60,8 +60,8 @@ fn instsimplify_user_cascade_folds_dependent_add_chain() -> Result<(), IrError> 
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     // %a = add i32 1, 2  (used only by %b)
     let a = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "a")?;
     // %b = add i32 %a, 10  (used only by the return) — depends on %a.
@@ -105,8 +105,8 @@ fn dce_pass_erases_dead_integer_chain_and_preserves_store() -> Result<(), IrErro
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(m.void_type().as_type())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let slot = b.alloca(i32_ty, "slot")?;
     b.store(i32_ty.const_int(7_u32), slot)?;
     let dead0 =
@@ -141,8 +141,8 @@ fn instsimplify_and_dce_pipeline_folds_and_erases() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let folded =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(40_u32), i32_ty.const_int(2_u32), "folded")?;
     let dead0 =
@@ -176,21 +176,27 @@ fn instsimplify_pass_keeps_load_from_interposable_constant_global() -> Result<()
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let weak = m.add_global_constant("weak_g", i32_ty.const_int(42_i32))?;
-    m.view(weak).set_linkage(m, Linkage::WeakAny);
-    let strong = m.add_global_constant("strong_g", i32_ty.const_int(7_i32))?;
+    let weak = key
+        .globals()
+        .add_global_constant("weak_g", i32_ty.const_int(42_i32))?;
+    key.globals()
+        .edit_global(weak)?
+        .set_linkage(Linkage::WeakAny)?;
+    let strong = key
+        .globals()
+        .add_global_constant("strong_g", i32_ty.const_int(7_i32))?;
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let weak_ptr = PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(weak).as_global_constant_ptr().as_erased(),
+        m.resolve(weak)?.as_global_constant_ptr().as_erased(),
     )?;
     let strong_ptr = PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(strong).as_global_constant_ptr().as_erased(),
+        m.resolve(strong)?.as_global_constant_ptr().as_erased(),
     )?;
-    let w = IntValue::try_from(b.view(b.load(i32_ty.as_type(), weak_ptr, "w")?))?;
-    let s = IntValue::try_from(b.view(b.load(i32_ty.as_type(), strong_ptr, "s")?))?;
+    let w = IntValue::try_from(b.resolve(b.load(i32_ty.as_type(), weak_ptr, "w")?)?)?;
+    let s = IntValue::try_from(b.resolve(b.load(i32_ty.as_type(), strong_ptr, "s")?)?)?;
     let sum = b.int_add::<i32, _, _, _>(w, s, "sum")?;
     b.ret(sum)?;
 
@@ -226,9 +232,9 @@ fn dce_removes_unordered_atomic_load_keeps_ordered_and_volatile() -> Result<(), 
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let _u = b
         .load_from(p)
         .atomic(AtomicOrdering::Unordered)
@@ -278,9 +284,9 @@ fn dce_keeps_store_fence_and_call() -> Result<(), IrError> {
     let sink = m.add_function_dyn("sink", sink_ty, Linkage::External)?;
     let fn_ty = m.function_type(void_ty, [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.store(i32_ty.const_int(1_u32), p)?;
     b.fence(
         AtomicOrdering::SequentiallyConsistent,
@@ -311,13 +317,15 @@ fn instsimplify_terminates_on_ordered_atomic_load_from_constant() -> Result<(), 
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
-    let g = m.add_global_constant("g", i32_ty.const_int(7_i32))?;
+    let g = key
+        .globals()
+        .add_global_constant("g", i32_ty.const_int(7_i32))?;
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let gp = PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(g).as_global_constant_ptr().as_erased(),
+        m.resolve(g)?.as_global_constant_ptr().as_erased(),
     )?;
     let s = b
         .load_from(gp)
@@ -357,31 +365,31 @@ fn instsimplify_folds_uniform_phi() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let l = m.view(f).append_basic_block(m, "l");
-    let r = m.view(f).append_basic_block(m, "r");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let l = m.resolve(f)?.append_basic_block(&mut key, "l")?;
+    let r = m.resolve(f)?.append_basic_block(&mut key, "r")?;
     // m(%p: i32): the merge head-phi param carries the joined value.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "m")?;
+    let (join, params) = bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "m")?;
     let l_label = l.id();
     let r_label = r.id();
     let join_label = join.id();
 
-    m.view(f).param(0)?.set_name(m, "c")?;
-    let c: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    m.resolve(f)?.param(0)?.set_name(&mut key, "c")?;
+    let c: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     // entry: cond_br -> l, r
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let cond = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, c, 0_i32, "cond")?;
     b.cond_br(cond, l_label, r_label)?;
     // l: br m(%c)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(l);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(l)?;
     b.br_with_args(join_label, &[c.as_erased()])?;
     // r: br m(%c)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(r);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(r)?;
     b.br_with_args(join_label, &[c.as_erased()])?;
     // m: ret %p (the head-phi param merges %c down both edges -> uniform)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(join);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(join)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     b.ret(p)?;
 
@@ -417,28 +425,29 @@ fn instsimplify_folds_self_referential_uniform_phi() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // loop(%p: i32): the loop-header head-phi param is the loop-carried value.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (loop_bb, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "loop")?;
-    let exit = m.view(f).append_basic_block(m, "exit");
+    let (loop_bb, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "loop")?;
+    let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
     let loop_label = loop_bb.id();
     let exit_label = exit.id();
 
-    m.view(f).param(0)?.set_name(m, "v0")?;
-    let v0: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    m.resolve(f)?.param(0)?.set_name(&mut key, "v0")?;
+    let v0: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     // entry: br loop(%v0)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     b.br_with_args(loop_label, &[v0.as_erased()])?;
     // loop: body; cond_br exit / loop(%p). The self-edge carries the loop
     // param itself back, reproducing `[ %v0, %entry ], [ %p, %loop ]`.
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(loop_bb);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(loop_bb)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     let cond = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, p, 0_i32, "cond")?;
     b.cond_br_with_args(cond, exit_label, &[], loop_label, &[params[0]])?;
     // exit: ret %p (the loop param dominates exit)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(exit);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(exit)?;
     b.ret(p)?;
 
     let verified = module.verify()?;
@@ -471,32 +480,32 @@ fn instsimplify_keeps_non_uniform_phi() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let l = m.view(f).append_basic_block(m, "l");
-    let r = m.view(f).append_basic_block(m, "r");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let l = m.resolve(f)?.append_basic_block(&mut key, "l")?;
+    let r = m.resolve(f)?.append_basic_block(&mut key, "r")?;
     // m(%p: i32): merge head-phi param.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "m")?;
+    let (join, params) = bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "m")?;
     let l_label = l.id();
     let r_label = r.id();
     let join_label = join.id();
 
-    m.view(f).param(0)?.set_name(m, "a")?;
-    m.view(f).param(1)?.set_name(m, "b")?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let bparam: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    m.resolve(f)?.param(0)?.set_name(&mut key, "a")?;
+    m.resolve(f)?.param(1)?.set_name(&mut key, "b")?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let bparam: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
 
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let cond = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "cond")?;
     b.cond_br(cond, l_label, r_label)?;
     // l: br m(%a)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(l);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(l)?;
     b.br_with_args(join_label, &[a.as_erased()])?;
     // r: br m(%b)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(r);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(r)?;
     b.br_with_args(join_label, &[bparam.as_erased()])?;
     // m: ret %p -- distinct incomings %a / %b keep the phi non-uniform.
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(join);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(join)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     b.ret(p)?;
 
@@ -527,29 +536,29 @@ fn uniform_phi_fold_cascades_to_users() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let l = m.view(f).append_basic_block(m, "l");
-    let r = m.view(f).append_basic_block(m, "r");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let l = m.resolve(f)?.append_basic_block(&mut key, "l")?;
+    let r = m.resolve(f)?.append_basic_block(&mut key, "r")?;
     // m(%p: i32): merge head-phi param; constant 3 down both edges -> uniform.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "m")?;
+    let (join, params) = bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "m")?;
     let l_label = l.id();
     let r_label = r.id();
     let join_label = join.id();
 
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let cond = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, x, 0_i32, "cond")?;
     b.cond_br(cond, l_label, r_label)?;
     // l: br m(3)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(l);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(l)?;
     b.br_with_args(join_label, &[i32_ty.const_int(3_i32).as_erased()])?;
     // r: br m(3)
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(r);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(r)?;
     b.br_with_args(join_label, &[i32_ty.const_int(3_i32).as_erased()])?;
     // m: %q = add %p, 4 ; ret %q -- the user reads the head-phi param.
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(join);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(join)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     let q = b.int_add::<i32, _, _, _>(p, 4_i32, "q")?;
     b.ret(q)?;
@@ -597,15 +606,15 @@ fn instsimplify_leaves_unreachable_blocks_alone() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // Nothing branches to `dead`, so it is not reachable from the entry block.
-    let dead = m.view(f).append_basic_block(m, "dead");
+    let dead = m.resolve(f)?.append_basic_block(&mut key, "dead")?;
 
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     b.ret(i32_ty.const_int(1_u32))?;
 
     // The same foldable `add` the reachable-block test above folds to 42.
-    let d = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(dead);
+    let d = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(dead)?;
     let sum =
         d.int_add::<i32, _, _, _>(i32_ty.const_int(40_u32), i32_ty.const_int(2_u32), "sum")?;
     d.ret(sum)?;

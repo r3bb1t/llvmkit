@@ -68,8 +68,8 @@ fn inspect_module_pass_stays_verified_and_runs() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(1_u32))?;
 
     let verified = module.verify()?;
@@ -106,9 +106,9 @@ impl<B: ModuleBrand> ModulePass<B> for AddGlobalPass {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let rewrite = cx.mutate();
+        let mut rewrite = cx.mutate();
         let i32_ty = rewrite.module_mut().i32_type();
-        rewrite.module_mut().add_global("g", i32_ty.const_zero())?;
+        rewrite.globals().add_global("g", i32_ty.const_zero())?;
         self.ran.set(true);
         Ok(rewrite.done())
     }
@@ -127,8 +127,8 @@ fn rewrite_module_pass_downgrades_and_mutates() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(0_u32))?;
 
     let verified = module.verify()?;
@@ -196,8 +196,8 @@ fn inspect_function_pass_stays_verified_and_runs() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(1_u32))?;
 
     let verified = module.verify()?;

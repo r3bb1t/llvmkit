@@ -1,15 +1,15 @@
-error[E0061]: this method takes 1 argument but 0 arguments were supplied
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
   --> tests/compile_fail/dominator_block_slot_is_crate_only.rs:13:19
    |
-13 |     let _ = block.dominator_block_id();
-   |                   ^^^^^^^^^^^^^^^^^^-- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+13 |     let _ = block.snapshot_block_slot(owner);
+   |                   ^^^^^^^^^^^^^^^^^^^ ----- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
    |
 note: method defined here
-  --> src/dominators.rs
+  --> src/basic_block.rs
    |
-   |         fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot;
-   |            ^^^^^^^^^^^^^^^^^^
+   |         fn snapshot_block_slot(self, _: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot>;
+   |            ^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-13 |     let _ = block.dominator_block_id(/* llvmkit_ir::crate_only::CrateOnly */);
-   |                                      +++++++++++++++++++++++++++++++++++++++
+13 |     let _ = block.snapshot_block_slot(/* llvmkit_ir::crate_only::CrateOnly */, owner);
+   |                                       ++++++++++++++++++++++++++++++++++++++++

@@ -74,7 +74,11 @@ fn single_access_extents() {
         assert!(access.alias_metadata().tbaa().is_none());
         if inst.name().is_none() {
             assert_eq!(
-                module.view(access.pointer()).ty().address_space(),
+                module
+                    .resolve(access.pointer())
+                    .expect("live ID")
+                    .ty()
+                    .address_space(),
                 llvmkit_ir::AddressSpace::new(3).unwrap()
             );
         }
@@ -196,7 +200,7 @@ define i32 @f(i32 %x) {
     assert_eq!(effects(&generated), Some(MemoryEffects::none()));
 
     let generated = generated.unverify();
-    let callee = generated.view(declaration);
+    let callee = generated.resolve(declaration).expect("live ID");
     let mut attrs = callee
         .intrinsic_descriptor()
         .unwrap()
@@ -485,7 +489,11 @@ fn basic_aa_strips_zero_index_geps() {
     };
     for (location, name) in [(base, "alloc"), (first, "gep1"), (second, "gep2")] {
         assert_eq!(
-            module.view(location.pointer()).name().as_deref(),
+            module
+                .resolve(location.pointer())
+                .expect("live ID")
+                .name()
+                .as_deref(),
             Some(name)
         );
     }
@@ -522,7 +530,8 @@ fn basic_aa_strips_single_incoming_phis() {
     ] {
         assert_eq!(
             module
-                .view(location.pointer())
+                .resolve(location.pointer())
+                .expect("live ID")
                 .as_erased()
                 .name()
                 .as_deref(),
@@ -594,7 +603,8 @@ fn basic_aa_uses_pointer_index_size() {
     for (location, name) in [(base, "ptr"), (wrapped, "gep.1"), (zero, "gep.2")] {
         assert_eq!(
             module
-                .view(location.pointer())
+                .resolve(location.pointer())
+                .expect("live ID")
                 .as_erased()
                 .name()
                 .as_deref(),
@@ -637,7 +647,8 @@ fn basic_aa_distinguishes_constant_and_unknown_offsets() {
     for (location, name) in [(base, "ptr"), (variable, "gep.idx"), (constant, "gep.6")] {
         assert_eq!(
             module
-                .view(location.pointer())
+                .resolve(location.pointer())
+                .expect("live ID")
                 .as_erased()
                 .name()
                 .as_deref(),
@@ -705,7 +716,8 @@ fn basic_aa_keeps_modular_overlap_without_containment() {
     for (location, name) in [(first, "gep1"), (second, "gep2")] {
         assert_eq!(
             module
-                .view(location.pointer())
+                .resolve(location.pointer())
+                .expect("live ID")
                 .as_erased()
                 .name()
                 .as_deref(),
@@ -767,7 +779,11 @@ fn basic_aa_finds_distinct_objects_under_variable_geps() {
     };
     for (location, name) in [(first_index, "Ipointer"), (second_index, "Jpointer")] {
         assert_eq!(
-            module.view(location.pointer()).name().as_deref(),
+            module
+                .resolve(location.pointer())
+                .expect("live ID")
+                .name()
+                .as_deref(),
             Some(name)
         );
     }

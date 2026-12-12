@@ -15,7 +15,7 @@
 //! type a pass author can hold, so a slot from a foreign module must not be
 //! able to enter it unnoticed. [`Worklist::pop`] resolves each id through
 //! [`ViewIn`], whose tag check is the same choke point
-//! [`Module::view`](crate::Module::view) uses — a foreign id simply never
+//! [`Module::resolve`](crate::Module::resolve) uses — a foreign id simply never
 //! resolves and is skipped.
 //!
 //! Correctness against erased ids is by *remove-on-erase*, not a liveness scan:
@@ -157,14 +157,17 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         let a = b.int_add(x, 1_i32, "a")?;
         let c = b.int_add(x, 2_i32, "c")?;
         b.ret(x)?;
 
-        let (a_id, c_id) = (m.view(a).as_erased().id(), m.view(c).as_erased().id());
+        let (a_id, c_id) = (
+            m.resolve(a)?.as_erased().id(),
+            m.resolve(c)?.as_erased().id(),
+        );
         let module = m.module_ref();
 
         let mut wl = Worklist::new();
@@ -194,13 +197,16 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         let a = b.int_add(x, 1_i32, "a")?;
         let c = b.int_add(x, 2_i32, "c")?;
         b.ret(x)?;
-        let (a_id, c_id) = (m.view(a).as_erased().id(), m.view(c).as_erased().id());
+        let (a_id, c_id) = (
+            m.resolve(a)?.as_erased().id(),
+            m.resolve(c)?.as_erased().id(),
+        );
         let module = m.module_ref();
 
         let mut wl = Worklist::new();
@@ -225,9 +231,9 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         let a = b.int_add(x, 1_i32, "a")?;
         b.ret(x)?;
 
@@ -235,7 +241,7 @@ mod tests {
         let const_id = i32_ty.const_int(1_i32).as_erased().id();
         // A parameter id — likewise not an instruction (`x` is param 0).
         let param_id = x.as_erased().id();
-        let a_id = m.view(a).as_erased().id();
+        let a_id = m.resolve(a)?.as_erased().id();
         let module = m.module_ref();
 
         let mut wl = Worklist::new();
@@ -272,16 +278,16 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         let a = b.int_add(x, 1_i32, "a")?;
         b.ret(x)?;
 
-        let a_id = m.view(a).as_erased().id();
+        let a_id = m.resolve(a)?.as_erased().id();
         // The `ret` terminator is the block's last instruction; reach it the
         // same way `pass_context`'s tests do, then take its storable id.
-        let ret_id = FunctionView::from(m.view(f))
+        let ret_id = FunctionView::from(m.resolve(f)?)
             .entry_block()
             .expect("definition has an entry block")
             .as_basic_block()

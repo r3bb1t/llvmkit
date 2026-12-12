@@ -32,6 +32,9 @@
 use crate::binary_format::dwarf;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 use crate::Branded;
 use crate::error::{IrError, IrResult};
@@ -2945,23 +2948,40 @@ impl<B: ModuleBrand> DebugRecord<B> {
 }
 
 impl DebugRecord<StoredBrand> {
-    pub(crate) fn for_each_value<F>(&self, mut f: F)
+    /// Location operands may refer to a value or a function-local DIArgList.
+    pub(super) fn locations(&self) -> impl Iterator<Item = DebugMetadataOperand<StoredBrand>> {
+        match self {
+            Self::Variable(record) => [Some(record.location), record.address_location],
+            Self::Label { .. } => [None, None],
+        }
+        .into_iter()
+        .flatten()
+    }
+
+    /// The remaining debug metadata is global to the module.
+    pub(super) fn global_metadata(&self) -> impl Iterator<Item = MetadataSlot> {
+        match self {
+            Self::Variable(record) => [
+                Some(record.variable),
+                Some(record.expression),
+                Some(record.debug_loc),
+                record.assign_id,
+                record.address_expression,
+            ],
+            Self::Label { label, debug_loc } => [Some(*label), Some(*debug_loc), None, None, None],
+        }
+        .into_iter()
+        .flatten()
+        .map(MetadataId::slot_trusting_same_module)
+    }
+
+    pub(crate) fn for_each_value<F>(&self, f: F)
     where
         F: FnMut(ValueSlot),
     {
-        match self {
-            Self::Variable(record) => {
-                if let Some(slot) = record.location.value_slot() {
-                    f(slot);
-                }
-                if let Some(address) = record.address_location
-                    && let Some(slot) = address.value_slot()
-                {
-                    f(slot);
-                }
-            }
-            Self::Label { .. } => {}
-        }
+        self.locations()
+            .filter_map(DebugMetadataOperand::value_slot)
+            .for_each(f);
     }
 
     pub(crate) fn replace_value_slot(&mut self, from: ValueSlot, to: ValueSlot) {
@@ -3017,6 +3037,42 @@ pub enum MetadataKind<B: ModuleBrand> {
 }
 
 impl MetadataKind<StoredBrand> {
+    /// Traverse the same node edges for verification and retained matches.
+    /// References are transparent. Operands nested inside an MDNode are
+    /// global even if the use of the root was function-local.
+    pub(super) fn for_each_metadata_operand<F>(&self, owner: Option<ValueSlot>, mut visit: F)
+    where
+        F: FnMut(MetadataSlot, Option<ValueSlot>),
+    {
+        match self {
+            Self::Ref(id) => visit(id.slot_trusting_same_module(), owner),
+            Self::Tuple { operands, .. } => {
+                for id in operands {
+                    visit(id.slot_trusting_same_module(), None);
+                }
+            }
+            Self::Specialized(special) => {
+                for field in special.fields() {
+                    let ids = match field.value() {
+                        MetadataFieldValue::Metadata(id) => core::slice::from_ref(id),
+                        MetadataFieldValue::MetadataList(ids) => ids.as_slice(),
+                        MetadataFieldValue::Null
+                        | MetadataFieldValue::Bool(_)
+                        | MetadataFieldValue::Integer(_)
+                        | MetadataFieldValue::String(_)
+                        | MetadataFieldValue::Enum(_)
+                        | MetadataFieldValue::DiFlags(_)
+                        | MetadataFieldValue::DispFlags(_) => continue,
+                    };
+                    for id in ids {
+                        visit(id.slot_trusting_same_module(), None);
+                    }
+                }
+            }
+            Self::Null | Self::String(_) | Self::Constant(_) | Self::ArgList { .. } => {}
+        }
+    }
+
     /// Each occurrence contributes one reverse edge, even when the same
     /// value appears several times in one DIArgList.
     pub(super) fn value_operands(&self) -> &[ValueId<StoredBrand>] {
@@ -3179,9 +3235,46 @@ impl<'a, B: ModuleBrand> IntoIterator for &'a MetadataAttachmentSet<B> {
 #[derive(Debug, Default)]
 pub(crate) struct MetadataStore {
     nodes: Vec<MetadataKind<StoredBrand>>,
+    // Only observed nodes need a marker. A node may be reachable through
+    // several attachments, or through a cycle in the debug graph.
+    observed: RefCell<HashMap<MetadataSlot, Arc<()>>>,
 }
 
 impl MetadataStore {
+    pub(super) fn observe_instruction_metadata(
+        &self,
+        attachments: &MetadataAttachmentSet<StoredBrand>,
+        records: &[DebugRecord<StoredBrand>],
+    ) -> IrResult<Vec<Weak<()>>> {
+        let mut observed = self.observed.borrow_mut();
+        let mut dependencies = Vec::new();
+        let mut seen = HashSet::new();
+        let mut pending: Vec<_> = attachments
+            .iter()
+            .map(|(_, id)| id.slot_trusting_same_module())
+            .collect();
+        for record in records {
+            pending.extend(record.global_metadata());
+            for location in record.locations() {
+                if let DebugMetadataOperand::Metadata(id) = location {
+                    pending.push(id.slot_trusting_same_module());
+                }
+            }
+        }
+        while let Some(slot) = pending.pop() {
+            if !seen.insert(slot) {
+                continue;
+            }
+            let node = self.get(slot).ok_or(IrError::UnknownMetadataSlot {
+                index: slot.index(),
+                len: self.len(),
+            })?;
+            dependencies.push(Arc::downgrade(observed.entry(slot).or_default()));
+            node.for_each_metadata_operand(None, |child, _| pending.push(child));
+        }
+        Ok(dependencies)
+    }
+
     /// Intern a string node. Returns an existing slot if an identical string
     /// was already inserted (mirrors `MDString::get`).
     pub(crate) fn intern_string<S>(&mut self, s: S) -> MetadataSlot
@@ -3255,7 +3348,7 @@ impl MetadataStore {
     /// Overwrite the node at `id` with `kind`. No-op if `id` is out of range —
     /// callers range-check first and report `IrError::UnknownMetadataSlot`.
     pub(crate) fn set(&mut self, id: MetadataSlot, kind: MetadataKind<StoredBrand>) {
-        if let Some(slot) = self.nodes.get_mut(id.0) {
+        if let Some(slot) = self.get_mut(id) {
             *slot = kind;
         }
     }
@@ -3272,6 +3365,9 @@ impl MetadataStore {
 
     /// Mutably look up a metadata node by slot.
     pub(crate) fn get_mut(&mut self, id: MetadataSlot) -> Option<&mut MetadataKind<StoredBrand>> {
+        // Covers both metadata_set and ValueAsMetadata operand rewrites.
+        // Restoring the old contents cannot revive a discarded marker.
+        self.observed.get_mut().remove(&id);
         self.nodes.get_mut(id.0)
     }
 

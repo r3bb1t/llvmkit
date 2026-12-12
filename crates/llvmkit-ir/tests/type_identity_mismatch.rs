@@ -81,13 +81,17 @@ fn same_kind_operands_still_render_distinctly() -> Result<(), IrError> {
             .expect_err("a field of the wrong struct type is rejected"),
     );
 
-    // `GlobalVariable::set_initializer` — initializer against the global's
+    // `GlobalEditor::set_initializer` — initializer against the global's
     // value type. Two literal structs again.
-    let global = m.global_builder("g", struct_i32.as_type()).build()?;
+    let global = key
+        .globals()
+        .global_builder("g", struct_i32.as_type())
+        .build()?;
     let wrong_body = struct_i64.const_struct([i64_ty.const_int(0i64)])?;
     rejections.push(
-        m.view(global)
-            .set_initializer(m, wrong_body)
+        key.globals()
+            .edit_global(global)?
+            .set_initializer(wrong_body)
             .expect_err("an initializer of the wrong struct type is rejected"),
     );
 
@@ -95,8 +99,8 @@ fn same_kind_operands_still_render_distinctly() -> Result<(), IrError> {
     // widths, so both label `integer`.
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     rejections.push(
         b.select_erased(
             m.bool_type().const_int(true).as_erased(),

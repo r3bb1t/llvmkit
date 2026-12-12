@@ -70,8 +70,7 @@ use super::instr_types::{
 use super::instr_types::{call_site_has_function_attribute, called_function};
 use super::instruction::state::Detached as InstructionDetached;
 use super::instruction::{
-    Instruction, InstructionKindData, InstructionView, copy_debug_location,
-    create_detached_instruction,
+    Instruction, InstructionKindData, InstructionView, create_detached_instruction,
 };
 use super::int_width::{IntDyn, IntWidth, IntoIntValue, StaticIntWidth};
 use super::ir_builder::{
@@ -482,7 +481,7 @@ macro_rules! decl_handle_scaffold {
 /// Give a marker-free opcode handle the two id accessors every handle in the
 /// crate shares (0.0.4): `.id()` mints the storable, module-tagged
 /// instruction id its builder hands back — so a handle recovered through
-/// [`Module::view`](crate::Module::view) or an [`InstructionKind`] match can go
+/// [`Module::resolve`](crate::Module::resolve) or an [`InstructionKind`] match can go
 /// back into a side table — and `.slot()` is the bare arena index.
 ///
 /// Only opcodes with a dedicated id type appear here; the rest reach an id
@@ -876,7 +875,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
 
     /// Storable, module-tagged [`CallInstId<R>`](crate::CallInstId) for this
     /// call — the id its builder handed back, re-mintable from a handle
-    /// recovered through [`Module::view`](crate::Module::view) or an
+    /// recovered through [`Module::resolve`](crate::Module::resolve) or an
     /// [`InstructionKind`](crate::InstructionKind) match, so a rediscovered call
     /// can go back into a
     /// side table.
@@ -1099,7 +1098,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> CallInst<'ctx, R, B> {
             return_ty,
             InstructionKindData::Call(payload),
             &name,
-        );
+            None,
+        )?;
         let call = Self::from_raw(
             instruction.slot_trusting_same_module(),
             module_ref,
@@ -1158,15 +1158,16 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
     /// [`CallBase::with_operand_bundles`] dispatches here.
     pub fn with_operand_bundles<Bundles>(
         self,
-        _module: &'ctx Module<B, Unverified>,
+        module: &'ctx Module<B, Unverified>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
         C: CanMutate,
     {
+        let operand_bundles = store_operand_bundles(bundles, module.id())?;
+        self.as_view().slot_in(module.id())?;
         let original = self.payload();
-        let operand_bundles = store_operand_bundles(bundles, self.module.id())?;
         // `std::vector<Value *> Args(CI->arg_begin(), CI->arg_end());
         //  auto *NewCI = CallInst::Create(CI->getFunctionType(),
         //      CI->getCalledOperand(), Args, OpB, CI->getName(), InsertPt);`
@@ -1194,13 +1195,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> CallInst<'ctx,
             self.ty,
             InstructionKindData::Call(payload),
             &name,
-        );
-        // `NewCI->setDebugLoc(CI->getDebugLoc());`
-        copy_debug_location(
-            self.module.module(),
-            self.id,
-            instruction.slot_trusting_same_module(),
-        );
+            Some(self.id),
+        )?;
         let copy = Self::from_raw(
             instruction.slot_trusting_same_module(),
             self.module,
@@ -1891,15 +1887,6 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
         Value::from_parts(self.id, self.module, self.ty)
     }
 
-    /// The unchecked door for this handle: its arena slot, for a read that
-    /// stays inside its own module. No public route hands out the bare slot;
-    /// [`id`](Self::id) carries the owning module and resolves back through
-    /// [`Module::view`](crate::Module::view).
-    #[inline]
-    pub(crate) fn slot_trusting_same_module(&self) -> ValueSlot {
-        self.id
-    }
-
     /// Storable, module-tagged [`PhiInstId<W>`](crate::PhiInstId) for this phi
     /// — the id its builder handed back, re-mintable from a rediscovered
     /// handle.
@@ -2162,14 +2149,6 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
         Value::from_parts(self.id, self.module, self.ty)
     }
 
-    /// The unchecked door for this handle: its arena slot, for a read that
-    /// stays inside its own module. No public route hands out the bare slot;
-    /// [`id`](Self::id) is the storable, module-tagged id.
-    #[inline]
-    pub(crate) fn slot_trusting_same_module(&self) -> ValueSlot {
-        self.id
-    }
-
     /// Storable, module-tagged [`FpPhiInstId<K>`](crate::FpPhiInstId) for this
     /// phi.
     #[inline]
@@ -2382,14 +2361,6 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerPhiInst<'c
     #[inline]
     pub fn to_erased(self) -> Value<'ctx, B, C> {
         Value::from_parts(self.id, self.module, self.ty)
-    }
-
-    /// The unchecked door for this handle: its arena slot, for a read that
-    /// stays inside its own module. No public route hands out the bare slot;
-    /// [`id`](Self::id) is the storable, module-tagged id.
-    #[inline]
-    pub(crate) fn slot_trusting_same_module(&self) -> ValueSlot {
-        self.id
     }
 
     /// Storable, module-tagged [`PointerPhiInstId`] for this phi.
@@ -4000,7 +3971,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> InvokeInst<'ctx, R, B> {
             return_ty,
             InstructionKindData::Invoke(payload),
             &name,
-        );
+            None,
+        )?;
         let invoke = Self::from_raw(
             instruction.slot_trusting_same_module(),
             module_ref,
@@ -4035,15 +4007,16 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
     /// [`CallInst::with_operand_bundles`] does.
     pub fn with_operand_bundles<Bundles>(
         self,
-        _module: &'ctx Module<B, Unverified>,
+        module: &'ctx Module<B, Unverified>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
         C: CanMutate,
     {
+        let operand_bundles = store_operand_bundles(bundles, module.id())?;
+        self.as_view().slot_in(module.id())?;
         let original = self.payload();
-        let operand_bundles = store_operand_bundles(bundles, self.module.id())?;
         // `std::vector<Value *> Args(II->arg_begin(), II->arg_end());
         //  auto *NewII = InvokeInst::Create(II->getFunctionType(),
         //      II->getCalledOperand(), II->getNormalDest(), II->getUnwindDest(),
@@ -4069,13 +4042,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> InvokeInst<'ct
             self.ty,
             InstructionKindData::Invoke(payload),
             &name,
-        );
-        // `NewII->setDebugLoc(II->getDebugLoc());`
-        copy_debug_location(
-            self.module.module(),
-            self.id,
-            instruction.slot_trusting_same_module(),
-        );
+            Some(self.id),
+        )?;
         let copy = Self::from_raw(
             instruction.slot_trusting_same_module(),
             self.module,
@@ -4204,15 +4172,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
     /// [`CallInst::with_operand_bundles`] does.
     pub fn with_operand_bundles<Bundles>(
         self,
-        _module: &'ctx Module<B, Unverified>,
+        module: &'ctx Module<B, Unverified>,
         bundles: Bundles,
     ) -> IrResult<DetachedCallSite<'ctx, Self, B>>
     where
         Bundles: IntoIterator<Item = OperandBundleDef<'ctx, B>>,
         C: CanMutate,
     {
+        let operand_bundles = store_operand_bundles(bundles, module.id())?;
+        self.as_view().slot_in(module.id())?;
         let original = self.payload();
-        let operand_bundles = store_operand_bundles(bundles, self.module.id())?;
         // `std::vector<Value *> Args(CBI->arg_begin(), CBI->arg_end());
         //  auto *NewCBI = CallBrInst::Create(CBI->getFunctionType(),
         //      CBI->getCalledOperand(), CBI->getDefaultDest(),
@@ -4238,13 +4207,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> CallBrInst<'ctx, B, C> {
             self.ty,
             InstructionKindData::CallBr(payload),
             &name,
-        );
-        // `NewCBI->setDebugLoc(CBI->getDebugLoc());`
-        copy_debug_location(
-            self.module.module(),
-            self.id,
-            instruction.slot_trusting_same_module(),
-        );
+            Some(self.id),
+        )?;
         let copy = Self::from_raw(
             instruction.slot_trusting_same_module(),
             self.module,
@@ -5287,11 +5251,11 @@ mod tests {
             .as_function();
         let caller_ty = m.function_type_no_parameters(m.i32_type())?;
         let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-        let entry = m.view(caller).append_basic_block(m, "entry");
-        let b = crate::IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+        let b = crate::IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
         let call: CallInst<'_, i32, _> =
-            b.view(b.call_dyn(callee, Vec::<Value<'_, _>>::new(), "call")?);
+            b.resolve(b.call_dyn(callee, Vec::<Value<'_, _>>::new(), "call")?)?;
         let call_id = call.to_erased().slot_trusting_same_module();
 
         let typed = TypedCallInst::<i32, _> {

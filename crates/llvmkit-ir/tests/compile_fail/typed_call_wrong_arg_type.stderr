@@ -1,7 +1,7 @@
 error[E0277]: `std::string::String` cannot fill a call-argument slot of schema `Point`
-  --> tests/compile_fail/typed_call_wrong_arg_type.rs:66:29
+  --> tests/compile_fail/typed_call_wrong_arg_type.rs:74:29
    |
-66 |     let _ = b.call(callee, (bogus, x), "bad");
+74 |     let _ = b.call(callee, (bogus, x), "bad");
    |               ----          ^^^^^ wrong argument type for this parameter position
    |               |
    |               required by a bound introduced by this call

@@ -1,7 +1,7 @@
 error[E0277]: argument tuple `(ConstantIntValue<'_, i32, DynBrand>,)` does not match the callee's parameter schema `(i32, i32)`
-  --> tests/compile_fail/block_call_wrong_arity.rs:33:23
+  --> tests/compile_fail/block_call_wrong_arity.rs:39:23
    |
-33 |     let _ = head.call((x,));
+39 |     let _ = head.call((x,));
    |                  ---- ^^^^ the trait `CallArgs<'_, (i32, i32), DynBrand>` is not implemented for `(ConstantIntValue<'_, i32, DynBrand>,)`
    |                  |
    |                  required by a bound introduced by this call

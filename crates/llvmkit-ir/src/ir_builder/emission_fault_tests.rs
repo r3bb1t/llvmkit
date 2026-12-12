@@ -28,10 +28,10 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let view = ir.view(function);
+    let view = ir.resolve(function)?;
     let (param,) = view.params();
     let input = param.id();
-    let entry = view.append_basic_block(ir, "entry");
+    let entry = view.append_basic_block(&mut layout, "entry")?;
     IrBuilder::at_end(&mut layout, entry)?.ret(param)?;
     let module = module.verify()?;
     let id = module.id();
@@ -76,9 +76,9 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let view = ir.view(function);
+    let view = ir.resolve(function)?;
     let (param,) = view.params();
-    let entry = view.append_basic_block(ir, "entry");
+    let entry = view.append_basic_block(&mut layout, "entry")?;
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;

@@ -20,16 +20,24 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let callee = m
         .add_typed_function::<i32, (i32,), _>("callee", Linkage::External)
         .unwrap();
     let caller = m
         .add_typed_function::<i32, (f64,), _>("caller", Linkage::External)
         .unwrap();
-    let entry = m.view(caller).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).try_position_at_end(entry).unwrap();
-    let (x,) = m.view(caller).params();
+    let entry = m
+        .resolve(caller)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<i32>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
+    let (x,) = m.resolve(caller).expect("live ID").params();
     // `x` is `FloatValue<f64>`; `callee`'s single parameter schema is
     // `i32`. `FloatValue<f64>` does not implement
     // `IntoCallArg<'_, i32, _>` -- but rustc reports the *root*

@@ -34,12 +34,19 @@ fn typed_arr_extract_returns_typed_element() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
     // Narrow the erased `[4 x i32]` param into the statically typed handle.
     let a: ArrayValue<'_, i32, ArrLen<4>, _> = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(0)
         .expect("p0")
         .as_erased()
@@ -79,11 +86,18 @@ fn typed_arr_insert_round_trips() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
     let a: ArrayValue<'_, i32, ArrLen<4>, _> = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(0)
         .expect("p0")
         .as_erased()
@@ -135,12 +149,18 @@ fn typed_array_type_allocas() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
     // `alloca` takes any `IrType`; the typed array handle qualifies.
     let slot = b.alloca(arr_ty, "slot").expect("alloca");
-    let _ = b.view(slot).as_erased();
+    let _ = b.resolve(slot).expect("live ID").as_erased();
 
     b.ret_void().expect("ret void");
 

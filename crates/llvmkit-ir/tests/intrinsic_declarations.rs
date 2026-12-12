@@ -48,7 +48,9 @@ fn assert_call(
 ) {
     let call = call.call();
     let callee = call.callee().name().expect("an intrinsic has a name");
-    let called = m.view(m.function_dyn(&callee).expect("the callee is declared"));
+    let called = m
+        .resolve(m.function_dyn(&callee).expect("the callee is declared"))
+        .expect("live ID");
     assert_eq!(called.intrinsic_id(), Some(id));
     assert_eq!(call.to_erased().ty(), return_type);
     assert_eq!(call.args().count(), arg_size);
@@ -80,7 +82,11 @@ impl Fixture {
     ) -> IrBuilder<'k, 'm, DynBrand, ConstantFolder, PositionedAtEnd, Dyn> {
         let m = key.module();
         let test = m.function_dyn("test").expect("declared in `set_up`");
-        let block = m.view(test).append_basic_block(m, "");
+        let block = m
+            .resolve(test)
+            .expect("live ID")
+            .append_basic_block(key, "")
+            .expect("append block");
         IrBuilder::new_for::<Dyn>(key)
             .try_position_at_end(block)
             .expect("the block is the builder's module's")
@@ -114,7 +120,14 @@ fn upstream_non_overloaded_intrinsic() {
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
-    assert_declaration(m.view(declared), id, ret_ty, 1, false, "llvm.assume");
+    assert_declaration(
+        m.resolve(declared).expect("live ID"),
+        id,
+        ret_ty,
+        1,
+        false,
+        "llvm.assume",
+    );
 }
 
 /// Port of `TEST_F(IntrinsicsTest, OverloadedIntrinsicScalar)`.
@@ -130,7 +143,14 @@ fn upstream_overloaded_intrinsic_scalar() {
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
-    assert_declaration(m.view(declared), id, ret_ty, 2, false, "llvm.umax.i32");
+    assert_declaration(
+        m.resolve(declared).expect("live ID"),
+        id,
+        ret_ty,
+        2,
+        false,
+        "llvm.umax.i32",
+    );
 }
 
 /// Port of `TEST_F(IntrinsicsTest, OverloadedIntrinsicVector)`.
@@ -149,7 +169,14 @@ fn upstream_overloaded_intrinsic_vector() {
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
-    assert_declaration(m.view(declared), id, ret_ty, 2, false, "llvm.umax.v4i32");
+    assert_declaration(
+        m.resolve(declared).expect("live ID"),
+        id,
+        ret_ty,
+        2,
+        false,
+        "llvm.umax.v4i32",
+    );
 }
 
 /// Port of `TEST_F(IntrinsicsTest, OverloadedIntrinsicAddressSpace)`.
@@ -170,7 +197,14 @@ fn upstream_overloaded_intrinsic_address_space() {
         .get_or_insert_intrinsic_declaration_by_signature(id, ret_ty, arg_tys)
         .expect("the signature fits");
 
-    assert_declaration(m.view(declared), id, ret_ty, 4, false, "llvm.prefetch.p1");
+    assert_declaration(
+        m.resolve(declared).expect("live ID"),
+        id,
+        ret_ty,
+        4,
+        false,
+        "llvm.prefetch.p1",
+    );
 }
 
 /// Port of `TEST_F(IntrinsicsTest, VarArgIntrinsicStatepoint)`.
@@ -193,7 +227,7 @@ fn upstream_var_arg_intrinsic_statepoint() {
         .expect("the signature fits");
 
     assert_declaration(
-        m.view(declared),
+        m.resolve(declared).expect("live ID"),
         id,
         ret_ty,
         5,
@@ -225,8 +259,14 @@ fn upstream_different_overloads() {
         func32, func64,
         "Different overloads should be different functions"
     );
-    assert_eq!(m.view(func32).name().as_deref(), Some("llvm.umax.i32"));
-    assert_eq!(m.view(func64).name().as_deref(), Some("llvm.umax.i64"));
+    assert_eq!(
+        m.resolve(func32).expect("live ID").name().as_deref(),
+        Some("llvm.umax.i32")
+    );
+    assert_eq!(
+        m.resolve(func64).expect("live ID").name().as_deref(),
+        Some("llvm.umax.i64")
+    );
 }
 
 /// Port of `TEST_F(IntrinsicsTest, IRBuilderCreateIntrinsicScalar)`.
@@ -248,7 +288,7 @@ fn upstream_ir_builder_create_intrinsic_scalar() {
         .intrinsic_call_by_signature(ret_ty, id, args, "")
         .expect("the signature fits");
 
-    assert_call(m, m.view(call), id, ret_ty, 2, false);
+    assert_call(m, m.resolve(call).expect("live ID"), id, ret_ty, 2, false);
 }
 
 /// Port of `TEST_F(IntrinsicsTest, IRBuilderCreateIntrinsicVector)`.
@@ -270,7 +310,14 @@ fn upstream_ir_builder_create_intrinsic_vector() {
         .intrinsic_call_by_signature(ret_ty.as_type(), id, args, "")
         .expect("the signature fits");
 
-    assert_call(m, m.view(call), id, ret_ty.as_type(), 2, false);
+    assert_call(
+        m,
+        m.resolve(call).expect("live ID"),
+        id,
+        ret_ty.as_type(),
+        2,
+        false,
+    );
 }
 
 /// Port of `TEST_F(IntrinsicsTest, IRBuilderCreateIntrinsicAddressSpace)`.
@@ -294,7 +341,7 @@ fn upstream_ir_builder_create_intrinsic_address_space() {
         .intrinsic_call_by_signature(ret_ty, id, args, "")
         .expect("the signature fits");
 
-    assert_call(m, m.view(call), id, ret_ty, 4, false);
+    assert_call(m, m.resolve(call).expect("live ID"), id, ret_ty, 4, false);
     assert!(m.function_dyn("llvm.prefetch.p1").is_some());
 }
 
@@ -316,11 +363,14 @@ fn upstream_ir_builder_create_intrinsic_var_arg() {
 
     let ret_ty = m.token_type().as_type();
     let args = [
-        m.i64_type().const_int(0_i64).as_erased(),             // ID
-        m.i32_type().const_int(0_i32).as_erased(),             // NumPatchBytes
-        m.view(dummy_fn).as_global_constant_ptr().as_erased(), // Target
-        m.i32_type().const_int(0_i32).as_erased(),             // NumCallArgs
-        m.i32_type().const_int(0_i32).as_erased(),             // Flags
+        m.i64_type().const_int(0_i64).as_erased(), // ID
+        m.i32_type().const_int(0_i32).as_erased(), // NumPatchBytes
+        m.resolve(dummy_fn)
+            .expect("live ID")
+            .as_global_constant_ptr()
+            .as_erased(), // Target
+        m.i32_type().const_int(0_i32).as_erased(), // NumCallArgs
+        m.i32_type().const_int(0_i32).as_erased(), // Flags
     ];
 
     let id = intrinsic("llvm.experimental.gc.statepoint");
@@ -328,7 +378,7 @@ fn upstream_ir_builder_create_intrinsic_var_arg() {
         .intrinsic_call_by_signature(ret_ty, id, args, "")
         .expect("the signature fits");
 
-    assert_call(m, m.view(call), id, ret_ty, 5, true);
+    assert_call(m, m.resolve(call).expect("live ID"), id, ret_ty, 5, true);
 }
 
 /// A signature no overload of the intrinsic fits is refused, where

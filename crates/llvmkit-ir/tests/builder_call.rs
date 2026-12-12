@@ -31,16 +31,16 @@ fn call_int_returning_function() -> Result<(), IrError> {
     // define i32 @caller(i32 %x, i32 %y) { %r = call i32 @callee(i32 %x, i32 %y); ret i32 %r }
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: llvmkit_ir::IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
-    let y: llvmkit_ir::IntValue<'_, i32, _> = m.view(caller).param(1)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
+    let y: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(caller)?.param(1)?.try_into()?;
     let inst = b.call_dyn(callee, [x.as_erased(), y.as_erased()], "r")?;
     // Typed return accessor (Doctrine D4): `R` flows from the callee
     // through `call_dyn` into `CallInst<'ctx, i32>`, which directly
     // exposes `return_int_value(): IntValue<i32>` -- no runtime
     // `try_into` is needed.
-    let ret_val = b.view(inst).return_int_value();
+    let ret_val = b.resolve(inst)?.return_int_value();
     b.ret(ret_val)?;
     let text = format!("{m}");
     assert!(
@@ -66,10 +66,10 @@ fn call_void_returning_function() -> Result<(), IrError> {
     // define void @caller() { call void @sink(); ret void }
     let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let inst = b.call_dyn(callee, Vec::<llvmkit_ir::Value<'_, _>>::new(), "")?;
-    assert!(b.view(inst).return_value().is_none());
+    assert!(b.resolve(inst)?.return_value().is_none());
     b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("call void @sink()"), "got:\n{text}");
@@ -93,15 +93,18 @@ fn call_builder_mixed_arg_types() -> Result<(), IrError> {
     let callee = m.add_function_dyn("with_ptr", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(caller).param(0)?.try_into()?;
+        m.resolve(caller)?.param(0)?.try_into()?;
     // Mixed-type args: an `IntValue<i32>` and a `PointerValue` go into
     // the same call. The builder pattern accepts each via a
     // monomorphised `arg<V: IsValue>` call.
     let answer = m.i32_type().const_int(42_i32);
-    b.call_builder(m.view(callee)).arg(answer).arg(p).build()?;
+    b.call_builder(m.resolve(callee)?)
+        .arg(answer)
+        .arg(p)
+        .build()?;
     b.ret_void()?;
     let text = format!("{m}");
     assert!(
@@ -126,10 +129,14 @@ fn call_tail() -> Result<(), IrError> {
         .as_function();
     let caller_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let caller = m.add_function_dyn("f", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let inst = b.call_builder(m.view(callee)).tail().name("r").build()?;
-    let r = b.view(inst).return_int_value();
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let inst = b
+        .call_builder(m.resolve(callee)?)
+        .tail()
+        .name("r")
+        .build()?;
+    let r = b.resolve(inst)?.return_int_value();
     b.ret(r)?;
     let text = format!("{m}");
     assert!(text.contains("%r = tail call i32 @g()"), "got:\n{text}");
@@ -147,16 +154,16 @@ fn intrinsic_call_inserts_declaration_and_emits_direct_call() -> Result<(), IrEr
     let f32_ty = m.f32_type();
     let caller_ty = m.function_type(f32_ty, [f32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: FloatValue<'_, f32, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: FloatValue<'_, f32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let descriptor = IntrinsicDescriptor::new(
         IntrinsicId::lookup("llvm.acos.f32").expect("acos intrinsic"),
         [f32_ty.as_type()],
     )?;
     let call = b.intrinsic_call(&descriptor, &[x.as_erased()], "r")?;
     let r: FloatValue<'_, f32, _> = b
-        .view(call)
+        .resolve(call)?
         .return_value()
         .ok_or(IrError::InvalidOperation {
             message: "non-void intrinsic result",
@@ -186,9 +193,9 @@ fn intrinsic_call_rejects_wrong_argument_type() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let caller_ty = m.function_type(m.void_type().as_type(), [i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let descriptor = IntrinsicDescriptor::new(
         IntrinsicId::lookup("llvm.acos.f32").expect("acos intrinsic"),
         [f32_ty.as_type()],
@@ -217,10 +224,10 @@ fn call_to_pointer_returning_function() -> Result<(), IrError> {
         .as_function();
     let caller_ty = m.function_type(ptr_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let caller = m.add_function_dyn("g", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let inst = b.call_dyn(callee, Vec::<llvmkit_ir::Value<'_, _>>::new(), "p")?;
-    let p = b.view(inst).return_pointer_value();
+    let p = b.resolve(inst)?.return_pointer_value();
     b.ret(p)?;
     let text = format!("{m}");
     assert!(text.contains("%p = call ptr @alloc_ptr()"), "got:\n{text}");
@@ -244,11 +251,11 @@ fn typed_build_call_prints_like_dyn_form() -> Result<(), IrError> {
     let m = key.module();
     let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
     let caller = m.add_typed_function::<i32, (i32, i32), _>("caller", Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-    let (x, y) = m.view(caller).params();
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+    let (x, y) = m.resolve(caller)?.params();
     let call = b.call(callee, (x, y), "r")?;
-    let ret_val = b.view(call).result();
+    let ret_val = b.resolve(call)?.result();
     b.ret(ret_val)?;
     let text = format!("{m}");
     assert!(
@@ -267,18 +274,18 @@ fn typed_build_call_with_config_threads_calling_convention() -> Result<(), IrErr
     let mut key = module.layout_token();
     let m = key.module();
     let callee = m.add_typed_function::<i32, (), _>("g", Linkage::External)?;
-    m.view(callee)
+    m.resolve(callee)?
         .as_function()
         .set_calling_conv(m, CallingConv::FAST);
     let caller = m.add_typed_function::<i32, (), _>("f", Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let call = b.call_with_config(
         callee,
         (),
         llvmkit_ir::CallSiteConfig::new("r").calling_conv(CallingConv::FAST),
     )?;
-    let ret_val = b.view(call).result();
+    let ret_val = b.resolve(call)?.result();
     b.ret(ret_val)?;
     let text = format!("{m}");
     assert!(text.contains("%r = call fastcc i32 @g()"), "got:\n{text}");
@@ -294,14 +301,14 @@ fn typed_call_builder_chains_tail() -> Result<(), IrError> {
     let m = key.module();
     let callee = m.add_typed_function::<i32, (), _>("g", Linkage::External)?;
     let caller = m.add_typed_function::<i32, (), _>("f", Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     let call = b
-        .typed_call_builder(m.view(callee), ())
+        .typed_call_builder(m.resolve(callee)?, ())
         .tail()
         .name("r")
         .build()?;
-    let ret_val = b.view(call).result();
+    let ret_val = b.resolve(call)?.result();
     b.ret(ret_val)?;
     let text = format!("{m}");
     assert!(text.contains("%r = tail call i32 @g()"), "got:\n{text}");
@@ -322,14 +329,14 @@ fn typed_build_indirect_call_derives_function_type_from_schema() -> Result<(), I
     let ptr_ty = m.ptr_type_in::<0>();
     let host_ty = m.function_type(ptr_ty.as_type(), [ptr_ty.as_type()])?;
     let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let callee_ptr = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(host).param(0).expect("callee ptr"),
+        m.resolve(host)?.param(0).expect("callee ptr"),
     )?;
     let x = m.i32_type().const_int(7_i32);
     let call = b.indirect_call::<fn(i32) -> i32, _, _, _>(callee_ptr, (x,), "r")?;
-    let r = b.view(call).result();
+    let r = b.resolve(call)?.result();
     let text_ty = format!("{}", r.as_erased().ty());
     assert_eq!(text_ty, "i32", "typed indirect call result must be i32");
     let text = format!("{m}");
@@ -360,11 +367,11 @@ fn call_builder_rejects_too_few_arguments() -> Result<(), IrError> {
     let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let err = b
-        .call_builder(m.view(callee))
+        .call_builder(m.resolve(callee)?)
         .arg(x)
         .name("bad")
         .build()
@@ -397,11 +404,11 @@ fn call_builder_rejects_wrong_argument_type() -> Result<(), IrError> {
     let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [f32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: FloatValue<'_, f32, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: FloatValue<'_, f32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let err = b
-        .call_builder(m.view(callee))
+        .call_builder(m.resolve(callee)?)
         .arg(x)
         .name("bad")
         .build()
@@ -433,17 +440,17 @@ fn call_builder_accepts_extra_arguments_for_vararg_callee() -> Result<(), IrErro
         .as_function();
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(caller).param(1)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(caller)?.param(1)?.try_into()?;
     let inst = b
-        .call_builder(m.view(callee))
+        .call_builder(m.resolve(callee)?)
         .arg(x)
         .arg(y)
         .name("r")
         .build()?;
-    let ret_val = b.view(inst).return_int_value();
+    let ret_val = b.resolve(inst)?.return_int_value();
     b.ret(ret_val)?;
     let text = format!("{m}");
     assert!(
@@ -467,10 +474,10 @@ fn indirect_call_rejects_too_many_arguments() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let host_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let callee_ptr = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(host).param(0).expect("callee ptr"),
+        m.resolve(host)?.param(0).expect("callee ptr"),
     )?;
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let extra_arg = i32_ty.const_int(1_i32);
@@ -502,7 +509,7 @@ fn fixed_arity_facade_rejects_variadic_function() -> Result<(), IrError> {
     let raw = m
         .add_typed_varargs_function::<i32, (i32,), _>("printf_like", Linkage::External)?
         .as_function();
-    let err = llvmkit_ir::TypedFunctionValue::<i32, (i32,), _>::try_from_function(m.view(raw))
+    let err = llvmkit_ir::TypedFunctionValue::<i32, (i32,), _>::try_from_function(m.resolve(raw)?)
         .expect_err("variadic signature must be rejected by the fixed-arity facade");
     assert_eq!(err, IrError::UnexpectedVarArgsSignature);
     Ok(())
@@ -517,7 +524,7 @@ fn varargs_facade_rejects_non_variadic_function() -> Result<(), IrError> {
         .add_typed_function::<i32, (i32,), _>("plain", Linkage::External)?
         .as_function();
     let err =
-        llvmkit_ir::TypedVarArgsFunctionValue::<i32, (i32,), _>::try_from_function(m.view(raw))
+        llvmkit_ir::TypedVarArgsFunctionValue::<i32, (i32,), _>::try_from_function(m.resolve(raw)?)
             .expect_err("non-variadic signature must be rejected by the varargs facade");
     assert_eq!(err, IrError::MissingVarArgsSignature);
     Ok(())
@@ -538,18 +545,18 @@ fn build_varargs_call_lowers_fixed_prefix_and_appends_erased_tail() -> Result<()
     let callee =
         m.add_typed_varargs_function::<i32, (i32,), _>("sum_varargs", Linkage::External)?;
     let caller = m.add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-    let (count,) = m.view(caller).params();
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+    let (count,) = m.resolve(caller)?.params();
     let extra_a = i32_ty.const_int(10_i32);
     let extra_b = m.f32_type().const_float(2.5_f32);
     let call = b.varargs_call(
-        m.view(callee),
+        m.resolve(callee)?,
         (count,),
         [extra_a.as_erased(), extra_b.as_erased()],
         "r",
     )?;
-    let ret_val = b.view(call).result();
+    let ret_val = b.resolve(call)?.result();
     b.ret(ret_val)?;
     let text = format!("{m}");
     assert!(
@@ -591,11 +598,12 @@ fn call_erased_carries_the_call_site_configuration_for_every_callee_shape() -> R
     // define void @caller(ptr %fp, i32 %v)
     let caller_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type(), i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let fp =
-        llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(m.view(caller).param(0)?)?;
-    let v = m.view(caller).param(1)?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let fp = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
+        m.resolve(caller)?.param(0)?,
+    )?;
+    let v = m.resolve(caller)?.param(1)?;
 
     // One configuration, reused verbatim on all three callee shapes: `fastcc`
     // (`setCallingConv`) plus a `noundef` on the single argument
@@ -617,7 +625,7 @@ fn call_erased_carries_the_call_site_configuration_for_every_callee_shape() -> R
 
     b.call_erased::<Dyn, _, _>(
         callee_ty,
-        m.view(g).as_erased(),
+        m.resolve(g)?.as_erased(),
         [v],
         TailCallKind::Tail,
         FastMathFlags::empty(),
@@ -684,13 +692,13 @@ fn call_erased_prefers_the_call_site_type_override() -> Result<(), IrError> {
 
     let caller_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let v = m.view(caller).param(0)?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let v = m.resolve(caller)?.param(0)?;
 
     b.call_erased::<Dyn, _, _>(
         positional,
-        m.view(g).as_erased(),
+        m.resolve(g)?.as_erased(),
         [v],
         TailCallKind::None,
         FastMathFlags::empty(),
@@ -734,15 +742,15 @@ fn call_erased_refuses_fast_math_flags_on_a_call_that_is_not_floating_point() ->
 
     let caller_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type(), f32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let int_arg = m.view(caller).param(0)?;
-    let float_arg = m.view(caller).param(1)?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let int_arg = m.resolve(caller)?.param(0)?;
+    let float_arg = m.resolve(caller)?.param(1)?;
 
     let printed_before = format!("{m}");
     let refused = b.call_erased::<Dyn, _, _>(
         int_fn_ty,
-        m.view(g).as_erased(),
+        m.resolve(g)?.as_erased(),
         [int_arg],
         TailCallKind::None,
         FastMathFlags::fast(),
@@ -765,7 +773,7 @@ fn call_erased_refuses_fast_math_flags_on_a_call_that_is_not_floating_point() ->
 
     b.call_erased::<Dyn, _, _>(
         float_fn_ty,
-        m.view(h).as_erased(),
+        m.resolve(h)?.as_erased(),
         [float_arg],
         TailCallKind::None,
         FastMathFlags::fast(),
@@ -964,12 +972,12 @@ fn call_setters_replace_what_they_name_and_nothing_else() -> Result<(), IrError>
     let h = m.add_function_dyn("h", float_fn_ty, Linkage::External)?;
     let caller_ty = m.function_type(void_ty.as_type(), [f32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x = m.view(caller).param(0)?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x = m.resolve(caller)?.param(0)?;
     let id = b.call_erased::<Dyn, _, _>(
         float_fn_ty,
-        m.view(h).as_erased(),
+        m.resolve(h)?.as_erased(),
         [x],
         TailCallKind::None,
         FastMathFlags::fast(),
@@ -979,7 +987,7 @@ fn call_setters_replace_what_they_name_and_nothing_else() -> Result<(), IrError>
         )]),
     )?;
     b.ret_void()?;
-    let call = m.view(id);
+    let call = m.resolve(id)?;
     let built = format!("{m}");
     assert!(
         built.contains(r#"%y = call fast float @h(float %0) [ "deopt"(i32 7) ]"#),
@@ -1076,31 +1084,35 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     // define i32 @caller(i32 %x): a call, then an invoke and a callbr in
     // blocks of their own.
     let caller = m.add_function_dyn("caller", fn_ty, Linkage::External)?;
-    let x = m.view(caller).param(0)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let invoking = m.view(caller).append_basic_block(m, "invoking");
-    let jumping = m.view(caller).append_basic_block(m, "jumping");
-    let normal = m.view(caller).append_basic_block(m, "normal");
-    let unwind = m.view(caller).append_basic_block(m, "unwind");
-    let indirect = m.view(caller).append_basic_block(m, "indirect");
+    let x = m.resolve(caller)?.param(0)?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let invoking = m
+        .resolve(caller)?
+        .append_basic_block(&mut key, "invoking")?;
+    let jumping = m.resolve(caller)?.append_basic_block(&mut key, "jumping")?;
+    let normal = m.resolve(caller)?.append_basic_block(&mut key, "normal")?;
+    let unwind = m.resolve(caller)?.append_basic_block(&mut key, "unwind")?;
+    let indirect = m
+        .resolve(caller)?
+        .append_basic_block(&mut key, "indirect")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let call = m.view(
-        b.call_builder(m.view(h))
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let call = m.resolve(
+        b.call_builder(m.resolve(h)?)
             .arg(x)
             .operand_bundles([deopt(1)])
             .name("c")
             .build()?,
-    );
+    )?;
     b.br(&invoking)?;
     key.set_instruction_metadata(
         call.as_view().to_erased().id(),
         MetadataAttachmentKind::Dbg,
         dbg,
     )?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(invoking);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(invoking)?;
     let (_, invoke) = b.invoke_dyn_with_config::<Dyn, _, _, _, _, _>(
-        m.view(h),
+        m.resolve(h)?,
         [x],
         &normal,
         &unwind,
@@ -1113,9 +1125,9 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
         MetadataAttachmentKind::Dbg,
         dbg,
     )?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(jumping);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(jumping)?;
     let (_, call_br) =
-        b.callbr::<Dyn, _, _, _, _, _, _, _>(m.view(h), [x], &normal, [&indirect], "cb")?;
+        b.callbr::<Dyn, _, _, _, _, _, _, _>(m.resolve(h)?, [x], &normal, [&indirect], "cb")?;
     key.set_instruction_metadata(
         call_br.as_view().to_erased().id(),
         MetadataAttachmentKind::Dbg,
@@ -1247,13 +1259,13 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let h = m.add_function_dyn("h", fn_ty, Linkage::External)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let callee = m.view(h).as_erased();
+    let callee = m.resolve(h)?.as_erased();
     let (with_params, _) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "merge",
     )?;
-    let plain = m.view(f).append_basic_block(m, "plain");
+    let plain = m.resolve(f)?.append_basic_block(&mut key, "plain")?;
     let uses = callee.num_uses();
 
     for (edge, refused) in [
@@ -1319,11 +1331,13 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
 /// positive control is a block appended to a function, which names it.
 #[test]
 fn an_orphan_block_belongs_to_no_function() -> Result<(), IrError> {
-    let m = module_new!("c")?;
-    let orphan = BasicBlock::create_orphan(&m, "orphan");
+    let mut m_owner = module_new!("c")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
+    let orphan = BasicBlock::create_orphan(m, "orphan");
     assert!(orphan.parent_function().is_none());
     assert_eq!(orphan.name().as_deref(), Some("orphan"));
-    let unnamed = BasicBlock::create_orphan(&m, "");
+    let unnamed = BasicBlock::create_orphan(m, "");
     assert_eq!(unnamed.name(), None);
 
     let fn_ty = m.function_type(
@@ -1331,7 +1345,7 @@ fn an_orphan_block_belongs_to_no_function() -> Result<(), IrError> {
         Vec::<llvmkit_ir::Type<'_, _>>::new(),
     )?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    assert_eq!(entry.parent_function(), Some(m.view(f).as_dyn()));
+    let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
+    assert_eq!(entry.parent_function(), Some(m.resolve(f)?.as_dyn()));
     Ok(())
 }

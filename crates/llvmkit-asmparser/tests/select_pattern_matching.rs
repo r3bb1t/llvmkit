@@ -577,7 +577,13 @@ define i32 @test(i32 %x, i32 %y) {
         .as_view()
         .functions()
         .map(|function| function.id())
-        .flat_map(|id| module.view(id).params().collect::<Vec<_>>())
+        .flat_map(|id| {
+            module
+                .resolve(id)
+                .expect("live ID")
+                .params()
+                .collect::<Vec<_>>()
+        })
         .collect();
     let matched = match_select_pattern(named(&module, "A"), true, &query, 0)
         .expect("query succeeds")

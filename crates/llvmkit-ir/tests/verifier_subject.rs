@@ -50,10 +50,14 @@ fn subject_of(error: &IrError) -> &VerifierSubject {
 /// covers the rule itself, and this covers the subject.
 #[test]
 fn a_global_variables_finding_names_the_global() -> Result<(), IrError> {
-    let m = module_new!("subject")?;
+    let mut module = module_new!("subject")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let scalable = VectorType::scalable_of(i32_ty, lanes::<4>());
-    m.global_builder("s", scalable.as_type()).build()?;
+    key.globals()
+        .global_builder("s", scalable.as_type())
+        .build()?;
 
     let error = m
         .verify_borrowed()
@@ -75,11 +79,14 @@ fn a_global_variables_finding_names_the_global() -> Result<(), IrError> {
 /// `Verifier::visit_global_ifunc`.
 #[test]
 fn an_ifuncs_finding_names_the_ifunc() -> Result<(), IrError> {
-    let m = module_new!("subject")?;
+    let mut module = module_new!("subject")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let resolver = m.add_global("resolver", zero)?;
-    m.ifunc_builder("indirect", i32_ty.as_type(), m.view(resolver))
+    let resolver = key.globals().add_global("resolver", zero)?;
+    key.globals()
+        .ifunc_builder("indirect", i32_ty.as_type(), m.resolve(resolver)?)
         .linkage(Linkage::Common)
         .build()?;
 
@@ -103,11 +110,14 @@ fn an_ifuncs_finding_names_the_ifunc() -> Result<(), IrError> {
 /// because it is not a `CallBase`.
 #[test]
 fn a_whole_function_finding_names_the_function() -> Result<(), IrError> {
-    let m = module_new!("subject")?;
+    let mut module = module_new!("subject")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty.as_type()])?;
     let intrinsic = m.get_or_insert_intrinsic_declaration(&descriptor)?;
-    m.add_global_constant("slot", m.view(intrinsic).as_global_constant_ptr())?;
+    key.globals()
+        .add_global_constant("slot", m.resolve(intrinsic)?.as_global_constant_ptr())?;
 
     let error = m
         .verify_borrowed()
@@ -132,11 +142,13 @@ fn a_whole_function_finding_names_the_function() -> Result<(), IrError> {
 /// covers for the rule.
 #[test]
 fn a_body_finding_names_the_function_and_its_block() -> Result<(), IrError> {
-    let m = module_new!("subject")?;
+    let mut m_owner = module_new!("subject")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m.function_type_no_parameters(void)?;
     let f = m.add_function_dyn("empty", fn_ty, Linkage::External)?;
-    let _entry = m.view(f).append_basic_block(&m, "entry");
+    let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
 
     let error = m
         .verify_borrowed()
@@ -235,34 +247,48 @@ fn no_verifier_failure_stores_a_sigil() -> Result<(), IrError> {
     }
 
     let scalable_global = {
-        let m = module_new!("subject")?;
+        let mut module = module_new!("subject")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let scalable = VectorType::scalable_of(m.i32_type(), lanes::<4>());
-        m.global_builder("s", scalable.as_type()).build()?;
+        key.globals()
+            .global_builder("s", scalable.as_type())
+            .build()?;
         m.verify_borrowed().expect_err("invalid")
     };
     let bad_ifunc = {
-        let m = module_new!("subject")?;
+        let mut module = module_new!("subject")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
-        let resolver = m.add_global("resolver", i32_ty.const_int(0i32))?;
-        m.ifunc_builder("indirect", i32_ty.as_type(), m.view(resolver))
+        let resolver = key
+            .globals()
+            .add_global("resolver", i32_ty.const_int(0i32))?;
+        key.globals()
+            .ifunc_builder("indirect", i32_ty.as_type(), m.resolve(resolver)?)
             .linkage(Linkage::Common)
             .build()?;
         m.verify_borrowed().expect_err("invalid")
     };
     let unterminated = {
-        let m = module_new!("subject")?;
+        let mut m_owner = module_new!("subject")?;
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let fn_ty = m
             .function_type_no_parameters(m.void_type())
             .expect("valid function type");
         let f = m.add_function_dyn("empty", fn_ty, Linkage::External)?;
-        let _entry = m.view(f).append_basic_block(&m, "entry");
+        let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
         m.verify_borrowed().expect_err("invalid")
     };
     let address_taken = {
-        let m = module_new!("subject")?;
+        let mut module = module_new!("subject")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [m.i32_type().as_type()])?;
         let intrinsic = m.get_or_insert_intrinsic_declaration(&descriptor)?;
-        m.add_global_constant("slot", m.view(intrinsic).as_global_constant_ptr())?;
+        key.globals()
+            .add_global_constant("slot", m.resolve(intrinsic)?.as_global_constant_ptr())?;
         m.verify_borrowed().expect_err("invalid")
     };
 

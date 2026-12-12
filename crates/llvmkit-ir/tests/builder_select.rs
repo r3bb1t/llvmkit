@@ -22,11 +22,11 @@ fn select_int_arms() -> Result<(), IrError> {
         [bool_ty.as_type(), i32_ty.as_type(), i32_ty.as_type()],
     )?;
     let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let cond: llvmkit_ir::IntValue<'_, bool, _> = m.view(f).param(0)?.try_into()?;
-    let t: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
-    let fl: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(2)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let cond: llvmkit_ir::IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let t: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
+    let fl: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(2)?.try_into()?;
     let r = b.select(cond, t, fl, "v")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -50,11 +50,11 @@ fn select_fp_arms() -> Result<(), IrError> {
         [bool_ty.as_type(), f64_ty.as_type(), f64_ty.as_type()],
     )?;
     let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let cond: llvmkit_ir::IntValue<'_, bool, _> = m.view(f).param(0)?.try_into()?;
-    let t: llvmkit_ir::FloatValue<'_, f64, _> = m.view(f).param(1)?.try_into()?;
-    let fl: llvmkit_ir::FloatValue<'_, f64, _> = m.view(f).param(2)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let cond: llvmkit_ir::IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let t: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(1)?.try_into()?;
+    let fl: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(2)?.try_into()?;
     let r = b.select(cond, t, fl, "v")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -78,13 +78,13 @@ fn select_pointer_arms() -> Result<(), IrError> {
         [bool_ty.as_type(), ptr_ty.as_type(), ptr_ty.as_type()],
     )?;
     let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let cond: llvmkit_ir::IntValue<'_, bool, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let cond: llvmkit_ir::IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
     let t: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(1)?.try_into()?;
+        m.resolve(f)?.param(1)?.try_into()?;
     let fl: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(2)?.try_into()?;
+        m.resolve(f)?.param(2)?.try_into()?;
     let r = b.select(cond, t, fl, "v")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -106,15 +106,15 @@ fn default_constant_folder_folds_select_to_chosen_arm() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("pick", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let true_arm: llvmkit_ir::IntValue<'_, i32, _> =
         i32_ty.const_int(7_i32).as_erased().try_into()?;
     let false_arm: llvmkit_ir::IntValue<'_, i32, _> =
         i32_ty.const_int(9_i32).as_erased().try_into()?;
     let result = b.select(true, true_arm, false_arm, "v")?;
     let folded =
-        ConstantIntValue::<i32, _>::try_from(Constant::try_from(b.view(result).as_erased())?)?;
+        ConstantIntValue::<i32, _>::try_from(Constant::try_from(b.resolve(result)?.as_erased())?)?;
     assert_eq!(folded.ap_int().try_zext_u64(), Some(7));
     Ok(())
 }

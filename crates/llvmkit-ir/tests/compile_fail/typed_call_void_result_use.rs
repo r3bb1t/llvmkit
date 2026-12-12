@@ -12,17 +12,25 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let void_callee = m
         .add_typed_function::<(), (), _>("sink", Linkage::External)
         .unwrap();
     let caller = m
         .add_typed_function::<i32, (i32,), _>("caller", Linkage::External)
         .unwrap();
-    let entry = m.view(caller).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).try_position_at_end(entry).unwrap();
-    let (n,) = m.view(caller).params();
+    let entry = m
+        .resolve(caller)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<i32>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
+    let (n,) = m.resolve(caller).expect("live ID").params();
     let void_call = b.call(void_callee, (), "").unwrap();
-    // `b.view(void_call).result()` is `()`, not an `IntoIntValue<'_, i32, _>`.
-    let _ = b.int_add::<i32, _, _, _>(b.view(void_call).result(), n, "x");
+    // `b.resolve(void_call)?.result()` is `()`, not an `IntoIntValue<'_, i32, _>`.
+    let _ = b.int_add::<i32, _, _, _>(b.resolve(void_call).expect("live ID").result(), n, "x");
 }

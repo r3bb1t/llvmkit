@@ -19,10 +19,11 @@
 //! [`Module`](crate::Module). Promotion to a public `TypePool<'ctx>` is
 //! a future-work item if cross-module type sharing ever becomes a need.
 
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use core::num::NonZeroU32;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::module::PendingSemanticEdit;
 use super::value::{GlobalFieldKind, UseList, ValueUse};
 use crate::addr_space::AddressSpace;
 use crate::constant::{ConstantData, ConstantExprData};
@@ -106,6 +107,11 @@ pub(crate) struct Context {
     // Append-only slots identify these publications without a wrapping counter.
     pub(super) last_constant_user: Cell<Option<ValueSlot>>,
     pub(super) publishing_constant: Cell<bool>,
+
+    // Only allocated when the parser mints a placeholder. Constant payloads
+    // are immutable. RAUW re-interns their users, so old slots stay incomplete
+    // and replacement slots inherit the status of their own operands.
+    unresolved_constants: OnceCell<RefCell<HashSet<ValueSlot>>>,
 
     // ---- Per-kind constant interning. Mirrors
     // `LLVMContextImpl::IntConstants` / `FPConstants` / etc.
@@ -234,6 +240,7 @@ impl Context {
             values: boxcar::Vec::new(),
             last_constant_user: Cell::new(None),
             publishing_constant: Cell::new(false),
+            unresolved_constants: OnceCell::new(),
             int_constants: RefCell::new(HashMap::new()),
             float_constants: RefCell::new(HashMap::new()),
             global_value_ref_constants: RefCell::new(HashMap::new()),
@@ -788,7 +795,13 @@ impl Context {
         let interrupted = self.publishing_constant.replace(true);
         let user = self.push_value(data);
         if let ValueKindData::Constant(data) = &self.value_data(user).kind {
+            let mut unresolved = self.unresolved_constants.get().map(RefCell::borrow_mut);
             data.for_each_operand(|operand| {
+                if let Some(slots) = &mut unresolved
+                    && slots.contains(&operand)
+                {
+                    slots.insert(user);
+                }
                 self.add_use(operand, ValueUse::Constant(user));
                 self.last_constant_user.set(Some(user));
             });
@@ -912,6 +925,7 @@ impl Context {
     /// would write to upstream.
     pub(crate) fn rewrite_global_field_cell(
         &self,
+        edit: &PendingSemanticEdit<'_>,
         owner: ValueSlot,
         field: GlobalFieldKind,
         from: ValueSlot,
@@ -946,19 +960,22 @@ impl Context {
                 cell.set(Some(rewritten(held)));
             }
         };
-        let swap_required = |cell: &Cell<ValueSlot>| {
-            let held = cell.get();
-            if self.use_edge_target(held) == from {
-                cell.set(rewritten(held));
-            }
-        };
+        let redirect = |held| (self.use_edge_target(held) == from).then(|| rewritten(held));
         match (&self.value_data(owner).kind, field) {
             (ValueKindData::GlobalVariable(g), GlobalFieldKind::Initializer) => {
-                swap(&g.initializer);
+                if let Some(new) = g.initializer().and_then(redirect) {
+                    g.set_initializer(edit, Some(new));
+                }
             }
-            (ValueKindData::GlobalAlias(a), GlobalFieldKind::Aliasee) => swap_required(&a.aliasee),
+            (ValueKindData::GlobalAlias(a), GlobalFieldKind::Aliasee) => {
+                if let Some(new) = redirect(a.aliasee()) {
+                    a.set_aliasee(edit, new);
+                }
+            }
             (ValueKindData::GlobalIfunc(i), GlobalFieldKind::IfuncResolver) => {
-                swap_required(&i.resolver);
+                if let Some(new) = redirect(i.resolver()) {
+                    i.set_resolver(edit, new);
+                }
             }
             (ValueKindData::Function(f), GlobalFieldKind::PersonalityFn) => {
                 swap(&f.personality_fn);
@@ -970,16 +987,6 @@ impl Context {
             // owns that exact cell, so a mismatched owner/field pair cannot
             // be constructed.
             (_, _) => unreachable!("GlobalField edge names a field its owner does not have"),
-        }
-    }
-
-    /// Update the parent block of the instruction stored at `inst_id`.
-    /// No-op if the value at that id is not an instruction. Crate-internal:
-    /// only the lifecycle primitives in [`crate::instruction`] reach for this.
-    pub(crate) fn set_instruction_parent(&self, inst_id: ValueSlot, new_parent: ValueSlot) {
-        let data = self.value_data(inst_id);
-        if let ValueKindData::Instruction(idata) = &data.kind {
-            idata.attach(new_parent);
         }
     }
 
@@ -1085,6 +1092,15 @@ impl Context {
         id
     }
 
+    /// True for a parser sentinel or an interned constant that transitively
+    /// uses one. As in ConstantData::walk, stop at global symbols.
+    #[inline]
+    pub(super) fn is_unresolved_constant(&self, slot: ValueSlot) -> bool {
+        self.unresolved_constants
+            .get()
+            .is_some_and(|slots| slots.borrow().contains(&slot))
+    }
+
     /// A forward reference awaiting its referent.
     ///
     /// **The one constant kind that is deliberately not uniqued.** Placeholders
@@ -1095,13 +1111,18 @@ impl Context {
     /// node, and resolving the first would silently resolve them all. The name
     /// says `push`, not `intern`, for that reason.
     pub(crate) fn push_constant_forward_ref_placeholder(&self, ty: TypeSlot) -> ValueSlot {
-        self.push_value(ValueData {
+        let id = self.push_value(ValueData {
             ty,
             name: core::cell::RefCell::new(None),
             debug_loc: None,
             kind: ValueKindData::Constant(ConstantData::ForwardRefPlaceholder),
             use_list: core::cell::RefCell::new(UseList::new()),
-        })
+        });
+        self.unresolved_constants
+            .get_or_init(RefCell::default)
+            .borrow_mut()
+            .insert(id);
+        id
     }
 
     /// Materialise a `getelementptr inbounds (i8, ptr @<base>, i64 <off>)`

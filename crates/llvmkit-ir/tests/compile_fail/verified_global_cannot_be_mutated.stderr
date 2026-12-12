@@ -1,21 +1,13 @@
-error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_global_cannot_be_mutated.rs:14:20
+error[E0599]: no method named `set_linkage` found for struct `llvmkit_ir::GlobalVariable<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/verified_global_cannot_be_mutated.rs:19:10
    |
-14 |     a.view(global).set_linkage(&b, Linkage::Internal);
-   |                    ^^^^^^^^^^^ this handle was minted read-only
+17 | /     a.resolve(global)
+18 | |         .expect("live ID")
+19 | |         .set_linkage(Linkage::Internal);
+   | |_________-^^^^^^^^^^^
    |
-   = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
-help: the trait `CanMutate` is implemented for `Mutable`
-  --> src/capability.rs
-   |
-   | impl CanMutate for Mutable {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required by a bound in `llvmkit_ir::GlobalVariable::<'ctx, B, C>::set_linkage`
+help: there is a method `linkage` with a similar name, but with different arguments
   --> src/global_variable.rs
    |
-   |     pub fn set_linkage(self, _module: &'ctx Module<B, Unverified>, linkage: Linkage)
-   |            ----------- required by a bound in this associated function
-   |     where
-   |         C: CanMutate,
-   |            ^^^^^^^^^ required by this bound in `GlobalVariable::<'ctx, B, C>::set_linkage`
+   |     pub fn linkage(self) -> Linkage {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

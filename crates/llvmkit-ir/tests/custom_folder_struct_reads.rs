@@ -84,7 +84,7 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
     let point = m.get_or_insert_struct_of::<Point>()?;
 
     let f = m.add_typed_function::<(), (i32,), _>("build", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let writes = Cell::new(0);
     let b = IrBuilder::with_folder(
         &mut key,
@@ -93,14 +93,14 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
             answer: None,
         },
     )
-    .position_at_end(entry);
-    let (value,) = m.view(f).params();
+    .position_at_end(entry)?;
+    let (value,) = m.resolve(f)?.params();
     let _ = point.try_build(&b, value, value, "p")?;
     assert_eq!(writes.get(), 2, "the folder sees each field");
     b.ret_void()?;
 
     let g = m.add_typed_function::<(), (i32,), _>("build_wrong", Linkage::External)?;
-    let entry = m.view(g).append_basic_block(m, "entry");
+    let entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let wrong_writes = Cell::new(0);
     let wrong = IrBuilder::with_folder(
         &mut key,
@@ -109,8 +109,8 @@ fn a_custom_folder_sees_try_builds_and_its_wrong_fold_is_refused() -> Result<(),
             answer: Some(m.i64_type().const_int(7_i64).as_erased()),
         },
     )
-    .position_at_end(entry);
-    let (value,) = m.view(g).params();
+    .position_at_end(entry)?;
+    let (value,) = m.resolve(g)?.params();
     let Err(IrError::TypeIdentityMismatch { expected, got }) =
         point.try_build(&wrong, value, value, "p").map(|_| ())
     else {
@@ -138,7 +138,7 @@ fn a_wrong_fold_of_a_float_field_is_refused_with_both_types() -> Result<(), IrEr
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<(), (Ratio,), _>("read", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let reads = Cell::new(0);
     let wrong = IrBuilder::with_folder(
         &mut key,
@@ -147,8 +147,8 @@ fn a_wrong_fold_of_a_float_field_is_refused_with_both_types() -> Result<(), IrEr
             answer: Some(m.i64_type().const_int(7_i64).as_erased()),
         },
     )
-    .position_at_end(entry);
-    let (ratio,) = m.view(f).params();
+    .position_at_end(entry)?;
+    let (ratio,) = m.resolve(f)?.params();
     let Err(IrError::TypeIdentityMismatch { expected, got }) = ratio.try_value(&wrong).map(|_| ())
     else {
         panic!("an `i64` is no fold of a `double` field");
@@ -176,7 +176,7 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<(), (Point,), _>("read", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let reads = Cell::new(0);
     let b = IrBuilder::with_folder(
         &mut key,
@@ -185,15 +185,15 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
             answer: None,
         },
     )
-    .position_at_end(entry);
-    let (point,) = m.view(f).params();
+    .position_at_end(entry)?;
+    let (point,) = m.resolve(f)?.params();
     let _ = point.try_x(&b)?;
     let _ = point.try_y(&b)?;
     assert_eq!(reads.get(), 2, "the folder sees each read");
     b.ret_void()?;
 
     let g = m.add_typed_function::<(), (Point,), _>("read_wrong", Linkage::External)?;
-    let entry = m.view(g).append_basic_block(m, "entry");
+    let entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let wrong_reads = Cell::new(0);
     let wrong = IrBuilder::with_folder(
         &mut key,
@@ -202,8 +202,8 @@ fn a_custom_folder_sees_try_reads_and_its_wrong_fold_is_refused() -> Result<(), 
             answer: Some(m.i64_type().const_int(7_i64).as_erased()),
         },
     )
-    .position_at_end(entry);
-    let (point,) = m.view(g).params();
+    .position_at_end(entry)?;
+    let (point,) = m.resolve(g)?.params();
     // `Type::require_match`'s shape for two integers of different widths: the
     // field's 32 bits against the fold's 64.
     assert_eq!(

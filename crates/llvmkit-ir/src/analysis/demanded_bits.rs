@@ -14,7 +14,7 @@ use crate::instr_types::{BinaryOpData, CallInstData, CastOpData, CastOpcode, Inv
 use crate::instruction::{Instruction, InstructionData, InstructionKindData, state};
 use crate::int_width::IntDyn;
 use crate::intrinsics::{IntrinsicSemantic, semantic_for_callee};
-use crate::module::{ModuleBrand, ModuleRef};
+use crate::module::{ModuleBrand, ModuleRef, PendingSemanticEdit};
 use crate::pass_access::PatchBody;
 use crate::pass_context::FunctionView;
 use crate::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
@@ -85,7 +85,7 @@ impl<B: ModuleBrand> SimplifyDemandedBitsResult<B> {
     }
 
     /// Id of the replacement constant when every demanded bit is known. View it
-    /// with [`Module::view`](crate::Module::view), or feed it straight to a
+    /// with [`Module::resolve`](crate::Module::resolve), or feed it straight to a
     /// builder / [`BodyEditor::replace_all_uses`] — ids are accepted at operand
     /// positions.
     #[inline]
@@ -1036,28 +1036,26 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
                 continue;
             }
             let simplified = simplify_demanded_bits(value, &demanded, &query)?;
-            if let Some(replacement) = simplified.replacement() {
-                let id = value.slot_trusting_same_module();
-                drop_zext_nneg_for_replaced_uses(value);
-                // The result carries a storable id; view it for the RAUW, which
-                // takes an ephemeral handle.
-                inst.replace_all_uses_in(module_token, module_token.view(replacement))?;
-                let erased = Instruction::<state::Attached, B>::from_parts(
-                    id,
-                    module_token.capability_ref(),
-                );
-                erased.erase_from_parent_in(module_token);
-                return Ok(true);
-            }
-            if let Some(replacement) = demanded_value_replacement(value, &demanded, &query)? {
-                let id = value.slot_trusting_same_module();
-                drop_zext_nneg_for_replaced_uses(value);
-                inst.replace_all_uses_in(module_token, replacement)?;
-                let erased = Instruction::<state::Attached, B>::from_parts(
-                    id,
-                    module_token.capability_ref(),
-                );
-                erased.erase_from_parent_in(module_token);
+            let replacement = match simplified.replacement() {
+                Some(id) => Some(module_token.resolve(id)?.as_erased()),
+                None => demanded_value_replacement(value, &demanded, &query)?,
+            };
+            if let Some(replacement) = replacement {
+                // The simplifier returns a same-width constant or an operand
+                // of the binary operation. Admit it before dropping flags.
+                let new_id = replacement.slot_in(module_token.id())?;
+                if value.ty().slot_trusting_same_module()
+                    != replacement.ty().slot_trusting_same_module()
+                {
+                    return Err(IrError::TypeIdentityMismatch {
+                        expected: value.ty().rendered(),
+                        got: replacement.ty().rendered(),
+                    });
+                }
+                let edit = module_token.core_ref().begin_semantic_edit()?;
+                drop_zext_nneg_for_replaced_uses(&edit, id);
+                inst.replace_and_erase_in(&edit, new_id);
+                edit.complete();
                 return Ok(true);
             }
             if mark_non_negative_zext(value, &query)? {
@@ -1075,7 +1073,9 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
         if erased.to_erased().has_uses() {
             continue;
         }
-        erased.erase_from_parent_in(module_token);
+        let edit = module_token.core_ref().begin_semantic_edit()?;
+        erased.erase_from_parent_in(&edit);
+        edit.complete();
         return Ok(true);
     }
 
@@ -1184,30 +1184,29 @@ fn demanded_value_replacement<'a, 'ctx, B: ModuleBrand + 'ctx>(
 // simplification rewrites the value feeding a `zext nneg`, or mutates that
 // value in place: the old operand may have been the proof that the source was
 // non-negative.
-fn drop_zext_nneg_for_replaced_uses<'ctx, B: ModuleBrand + 'ctx>(value: Value<'ctx, B>) {
+fn drop_zext_nneg_for_replaced_uses(edit: &PendingSemanticEdit<'_>, value: ValueSlot) {
+    let context = edit.core().context();
+    let mut pending = vec![value];
     let mut visited = HashSet::new();
-    drop_zext_nneg_for_replaced_uses_recursive(value, &mut visited);
-}
-
-fn drop_zext_nneg_for_replaced_uses_recursive<'ctx, B: ModuleBrand + 'ctx>(
-    value: Value<'ctx, B>,
-    visited: &mut HashSet<ValueSlot>,
-) {
-    if !visited.insert(value.slot_trusting_same_module()) {
-        return;
-    }
-    for user in value.users() {
-        let user = user.to_erased();
-        drop_zext_nneg_for_replaced_operand(user, value.slot_trusting_same_module());
-        drop_zext_nneg_for_replaced_uses_recursive(user, visited);
+    while let Some(operand) = pending.pop() {
+        if !visited.insert(operand) {
+            continue;
+        }
+        for edge in context.use_list_of(operand).borrow().iter() {
+            if let ValueUse::Instruction(user) = edge {
+                drop_zext_nneg_for_replaced_operand(edit, user, operand);
+                pending.push(user);
+            }
+        }
     }
 }
 
-fn drop_zext_nneg_for_replaced_operand<'ctx, B: ModuleBrand + 'ctx>(
-    user: Value<'ctx, B>,
+fn drop_zext_nneg_for_replaced_operand(
+    edit: &PendingSemanticEdit<'_>,
+    user: ValueSlot,
     old_operand: ValueSlot,
 ) {
-    let ValueKindData::Instruction(inst) = &user.data().kind else {
+    let ValueKindData::Instruction(inst) = &edit.core().context().value_data(user).kind else {
         return;
     };
     let InstructionKindData::Cast(cast) = &inst.kind else {
@@ -1237,8 +1236,10 @@ fn mark_non_negative_zext<'a, 'ctx, B: ModuleBrand + 'ctx>(
     if !known.is_non_negative() {
         return Ok(false);
     }
+    let edit = value.module().core_ref().begin_semantic_edit()?;
     inst.invalidate_match();
     cast.nneg.set(true);
+    edit.complete();
     Ok(true)
 }
 
@@ -1318,16 +1319,19 @@ fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
             got: replacement.ty().rendered(),
         });
     }
-    drop_zext_nneg_for_replaced_operand(user, old_id);
-    drop_zext_nneg_for_replaced_uses(user);
+    let module = user.module().core_ref();
+    let edit = module.begin_semantic_edit()?;
+    let slot = user.slot_trusting_same_module();
+    drop_zext_nneg_for_replaced_operand(&edit, slot, old_id);
+    drop_zext_nneg_for_replaced_uses(&edit, slot);
     if let ValueKindData::Instruction(inst) = &user.data().kind {
         inst.invalidate_match();
     }
     operand.set(new_id);
-    let module = user.module().core_ref();
-    let edge = ValueUse::Instruction(user.slot_trusting_same_module());
+    let edge = ValueUse::Instruction(slot);
     module.context().remove_use(old_id, edge);
     module.context().add_use(new_id, edge);
+    edit.complete();
     Ok(true)
 }
 

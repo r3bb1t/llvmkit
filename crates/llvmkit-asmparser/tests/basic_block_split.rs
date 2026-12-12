@@ -31,7 +31,8 @@ fn block_by_name<'m>(
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .basic_blocks()
         .find(|block| block.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
@@ -47,7 +48,8 @@ fn block_by_id<'m>(
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     module
-        .view(function_id)
+        .resolve(function_id)
+        .expect("live ID")
         .basic_blocks()
         .find(|block| block.id() == id)
         .unwrap_or_else(|| panic!("@{function} holds the block"))
@@ -73,7 +75,7 @@ fn single_predecessor<S: BlockTerminationState>(
     let function = module
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
-    let cfg = FunctionCfg::new(module.view(function));
+    let cfg = FunctionCfg::new(module.resolve(function).expect("live ID"));
     let mut predecessors = cfg.predecessors(block.id());
     let first = predecessors.next()?;
     predecessors.next().is_none().then_some(first)
@@ -90,7 +92,7 @@ fn predecessor_names(
     let function_id = module
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
-    let cfg = FunctionCfg::new(module.view(function_id));
+    let cfg = FunctionCfg::new(module.resolve(function_id).expect("live ID"));
     let mut names: Vec<String> = cfg
         .predecessors(id)
         .map(|predecessor| {
@@ -362,7 +364,11 @@ fn drop_source_atom_on_split() -> Result<(), IrError> {
 
     // Test splitBasicBlockBefore.
     {
-        let bb = m.view(func).basic_blocks().next_back().expect("F->back()");
+        let bb = m
+            .resolve(func)?
+            .basic_blocks()
+            .next_back()
+            .expect("F->back()");
         // Split at `ret void`.
         let split_point = bb.terminator().expect("std::prev(BB.end(), 1)");
         let before = bb.split_before(&mut key, &split_point, "before")?;
@@ -377,7 +383,11 @@ fn drop_source_atom_on_split() -> Result<(), IrError> {
 
     // Test splitBasicBlock.
     {
-        let bb = m.view(func).basic_blocks().next_back().expect("F->back()");
+        let bb = m
+            .resolve(func)?
+            .basic_blocks()
+            .next_back()
+            .expect("F->back()");
         // Split at `ret void`.
         let split_point = bb.terminator().expect("std::prev(BB.end(), 1)");
         let after = bb.split_at(&mut key, &split_point, "before")?;
@@ -418,7 +428,7 @@ bb3:
     let mut key = module.layout_token();
     let m = key.module();
     let foo = m.function_dyn("foo").expect("fixture defines @foo");
-    let _dominator_tree = DominatorTree::new(m.view(foo));
+    let _dominator_tree = DominatorTree::new(m.resolve(foo)?);
 
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block
@@ -469,7 +479,7 @@ bb3:
     let mut key = module.layout_token();
     let m = key.module();
     let foo = m.function_dyn("foo").expect("fixture defines @foo");
-    let _dominator_tree = DominatorTree::new(m.view(foo));
+    let _dominator_tree = DominatorTree::new(m.resolve(foo).expect("live ID"));
 
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block
@@ -554,14 +564,14 @@ fn split_before_moves_the_split_points_debug_records_ahead_of_the_new_branch() -
     let m = key.module();
     let func = m.function_dyn("func").expect("fixture defines @func");
 
-    let bb = m.view(func).entry_block().expect("F->getEntryBlock()");
+    let bb = m.resolve(func)?.entry_block().expect("F->getEntryBlock()");
     let split_point = bb
         .instructions()
         .nth_back(1)
         .expect("std::prev(BB.end(), 2): store i32 2, ptr %1");
     bb.split_before(&mut key, &split_point, "before")?;
 
-    let bb_before = m.view(func).entry_block().expect("F->getEntryBlock()");
+    let bb_before = m.resolve(func)?.entry_block().expect("F->getEntryBlock()");
     let branch = bb_before
         .terminator()
         .expect("std::prev(BBBefore.end()): br label %1 (new)");
@@ -618,7 +628,7 @@ fn assert_split_before_retargets_every_edge(
         }
         let t_id = block_by_name(module, function, "t").id();
         let function_id = module.function_dyn(function).expect("fixture function");
-        for block in module.view(function_id).basic_blocks() {
+        for block in module.resolve(function_id)?.basic_blocks() {
             if block.name().as_deref() != Some("new")
                 && block.successors().any(|successor| successor == t_id)
             {

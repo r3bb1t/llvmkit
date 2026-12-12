@@ -31,14 +31,14 @@ fn fp_and_pointer_phi_ids_view_back_to_typed_handles() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type_no_parameters(f64_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "bb");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "bb")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
 
     // The ids resolve to the fp and pointer handles exactly as the int id
     // resolves to `PhiInst`. No incomings are added, so both read back a
     // count of zero.
-    let fp_phi = b.view(b.fp_phi::<f64, _>("fp")?);
-    let ptr_phi = b.view(b.pointer_phi("pp")?);
+    let fp_phi = b.resolve(b.fp_phi::<f64, _>("fp")?)?;
+    let ptr_phi = b.resolve(b.pointer_phi("pp")?)?;
     assert_eq!(fp_phi.incoming_count(), 0);
     assert_eq!(ptr_phi.incoming_count(), 0);
     Ok(())
@@ -57,20 +57,20 @@ fn phi_reads_back_all_incomings() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
     let other_label = other.id();
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(&join)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.br(&join)?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, entry_label)?
         .add_incoming(2_i32, other_label)?;
 
@@ -102,12 +102,12 @@ fn rediscovered_phi_narrows_to_result_type() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "bb");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "bb")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
 
-    let int_phi = b.view(b.int_phi::<i32, _>("ip")?);
-    let fp_phi = b.view(b.fp_phi::<f64, _>("fp")?);
-    let ptr_phi = b.view(b.pointer_phi("pp")?);
+    let int_phi = b.resolve(b.int_phi::<i32, _>("ip")?)?;
+    let fp_phi = b.resolve(b.fp_phi::<f64, _>("fp")?)?;
+    let ptr_phi = b.resolve(b.pointer_phi("pp")?)?;
 
     assert!(matches!(
         int_phi.as_view().kind(),
@@ -140,28 +140,28 @@ fn build_phi_inserts_at_phi_head_not_cursor() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
     let other_label = other.id();
     let join_label = join.id();
 
     // Two predecessors so the join phi has a full incoming set.
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(join_label)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.br(join_label)?;
 
     // In `join`, emit a NON-phi first (`%x = add`), THEN build the phi
     // while the cursor sits at the end of the block. The phi must still
     // land at the block's phi head, ahead of the add.
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let _x = b.int_add(a, 1_i32, "x")?;
     let i32_dyn = m.custom_width_int_type(32)?;
     let _phi = b
-        .view(b.int_phi_dyn(i32_dyn, "p")?)
+        .resolve(b.int_phi_dyn(i32_dyn, "p")?)?
         .add_incoming(a.as_dyn(), entry_label)?
         .add_incoming(a.as_dyn(), other_label)?;
     b.ret(a)?;
@@ -194,29 +194,29 @@ fn two_phis_built_after_nonphi_keep_relative_order() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
     let other_label = other.id();
     let join_label = join.id();
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(join_label)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.br(join_label)?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let _x = b.int_add(a, 1_i32, "x")?;
     // p1 then p2, both after the add. Head placement must not reverse
     // them: p1 stays ahead of p2.
     let _p1 = b
-        .view(b.int_phi::<i32, _>("p1")?)
+        .resolve(b.int_phi::<i32, _>("p1")?)?
         .add_incoming(1_i32, entry_label)?
         .add_incoming(2_i32, other_label)?;
     let _p2 = b
-        .view(b.int_phi::<i32, _>("p2")?)
+        .resolve(b.int_phi::<i32, _>("p2")?)?
         .add_incoming(3_i32, entry_label)?
         .add_incoming(4_i32, other_label)?;
     b.ret(a)?;
@@ -256,13 +256,13 @@ fn phi_range_iterates_three_phis() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<crate::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("p", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "bb");
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "bb")?;
     let bb_label = bb.id();
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let p1 = b.view(b.int_phi::<i32, _>("phi.1")?);
-    let p2 = b.view(b.int_phi::<i32, _>("phi.2")?);
-    let p3 = b.view(b.int_phi::<i32, _>("phi.3")?);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let p1 = b.resolve(b.int_phi::<i32, _>("phi.1")?)?;
+    let p2 = b.resolve(b.int_phi::<i32, _>("phi.2")?)?;
+    let p3 = b.resolve(b.int_phi::<i32, _>("phi.3")?)?;
     // Upstream wires `P1->addIncoming(P2, BB)` etc. via the same `BB`
     // (cycle). We add poisons referencing self -- the structural shape
     // matches the upstream phi count assertion regardless of operand
@@ -298,20 +298,20 @@ fn phi_incomings_match_indexed_access() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let entry_label = entry.id();
     let other_label = other.id();
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(&join)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.br(&join)?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, entry_label)?
         .add_incoming(2_i32, other_label)?;
     b.ret(phi.as_int_value())?;

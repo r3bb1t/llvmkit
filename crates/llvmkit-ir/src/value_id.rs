@@ -6,7 +6,7 @@
 //! ...) borrows its owning module for `'ctx` and so cannot outlive it or be
 //! stored past the construction closure. This module introduces the *dual*
 //! representation: a family of minimal, `Copy`, lifetime-free **ids** that a
-//! caller can store freely, plus [`Module::view`](crate::Module::view) /
+//! caller can store freely, plus [`Module::resolve`](crate::Module::resolve) /
 //! [`Module::try_view`](crate::Module::try_view) to resolve an id back into a
 //! borrowing handle.
 //!
@@ -16,17 +16,17 @@
 //! return ids, one family at a time — arithmetic, casts, comparisons, memory,
 //! aggregates, vectors, calls, the module-level declarations, blocks/branches
 //! and phi have all flipped, so no builder hands back a borrowing handle any
-//! more. [`IrBuilder::view`](crate::IrBuilder::view) is the builder-side twin
-//! of [`Module::view`](crate::Module::view) for reading at a build site.
+//! more. [`IrBuilder::resolve`](crate::IrBuilder::resolve) is the builder-side twin
+//! of [`Module::resolve`](crate::Module::resolve) for reading at a build site.
 //!
 //! One naming rule holds across the whole surface: `handle.id()` mints the
 //! storable, module-tagged id. The bare arena slot a handle or an id names is
 //! crate-internal, and leaves either only through a checked door (`slot_in`,
 //! or `ViewIn::resolve_in` for the ids) or the named unchecked one
 //! (`slot_trusting_same_module`, which a value id has on the storage brand
-//! only and a block id not at all). A caller's block id read at a counted F1
-//! / F2 boundary site goes through the one named exception,
-//! `slot_unchecked_at_marked_boundary`.
+//! only and a block id not at all). Historical graph queries use
+//! `snapshot_slot_in` to check the tag against the captured owner. Their
+//! membership test is against the snapshot, separate from live resolution.
 //!
 //! Two shapes of id live here: the **value ids** ([`ValueId`], [`IntValueId`],
 //! ...), which name a value and nothing more, and the **instruction ids**
@@ -40,7 +40,7 @@
 //! carries **no** cached IR type — the type is recovered from the arena when
 //! the id is viewed, keeping the id as small as a tagged index. The `tag` is
 //! the process-unique [`ModuleId`] of the owning module;
-//! [`Module::view`](crate::Module::view) checks it before touching the arena
+//! [`Module::resolve`](crate::Module::resolve) checks it before touching the arena
 //! so an id from a foreign module can never mis-resolve against an in-range
 //! slot.
 //!
@@ -180,10 +180,10 @@ macro_rules! decl_value_id {
 
 decl_value_id! {
     /// Storable, module-tagged id for any IR value — the erased id, resolved
-    /// by [`Module::view`](crate::Module::view) back into a [`Value`].
+    /// by [`Module::resolve`](crate::Module::resolve) back into a [`Value`].
     ///
     /// The id analogue of the erased [`Value`] handle: it carries no type
-    /// marker, so [`Module::view`](crate::Module::view) recovers the value's
+    /// marker, so [`Module::resolve`](crate::Module::resolve) recovers the value's
     /// cached type from the arena when minting the handle.
     ValueId
 }
@@ -206,12 +206,17 @@ impl<B: ModuleBrand> ValueId<B> {
     /// [`ValueSlotAccess::slot_in`](crate::value::ValueSlotAccess::slot_in) on
     /// the handles.
     ///
-    /// A caller's `ValueId<B>` reaches a slot only here or through
-    /// [`ViewIn::resolve_in`]: the unchecked door is defined on the storage
-    /// brand alone, as `MetadataId`'s is.
+    /// The unchecked door is defined on the storage brand alone, as
+    /// `MetadataId`'s is.
     #[inline]
     pub(crate) fn slot_in<C: Capability>(self, owner: ModuleRef<'_, B, C>) -> IrResult<ValueSlot> {
         live_data(self.tag, self.slot, owner).map(|_| self.slot)
+    }
+
+    /// Historical graph queries only. A matching owner allows a lookup in
+    /// the captured positions, without granting access to the current arena.
+    pub(crate) fn snapshot_slot_in(self, owner: ModuleId) -> Option<ValueSlot> {
+        slot_admitted_by(self.tag, self.slot, owner)
     }
 }
 
@@ -378,22 +383,6 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
         slot_admitted_by(self.tag, self.slot, owner)
     }
 
-    /// **The exception door**, for the counted boundary sites only: the arena
-    /// slot of a *caller's* block id, read with no module check at an
-    /// infallible entry (the F1 marker, refused by Task 26) or a read-only
-    /// analysis combining two sources (the F2 marker, Task 27).
-    /// It trusts the marker, not the id: every call sits directly under one,
-    /// in the comment block above the line that calls it, and
-    /// `tests/boundary_door_drift.rs` fails when a call is not.
-    ///
-    /// There is no unchecked door for a caller's brand otherwise: the storage
-    /// brand means "native to the module holding it", which a caller's id is
-    /// not, so this is deliberately not spelled as a re-brand.
-    #[inline]
-    pub(crate) fn slot_unchecked_at_marked_boundary(self) -> ValueSlot {
-        self.slot
-    }
-
     /// Crate-internal: drop the typed parameter marker, yielding the
     /// parameter-erased ([`BlockParamsDyn`]) id. The typed branch builders
     /// lower a [`BlockCall`](crate::BlockCall) to this erased form before
@@ -420,7 +409,7 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
 // So each such opcode handle gets its own id, exactly the move
 // [`FunctionId`] (`View = FunctionValue`) and [`BlockId`]
 // (`View = BasicBlockLabel`) already make: a read becomes
-// `b.view(call).return_int_value()` — one view, which a read needed anyway —
+// `b.resolve(call)?.return_int_value()` — one view, which a read needed anyway —
 // and the typed opcode API survives intact.
 //
 // Each resolver checks the arena's *instruction kind* before minting, the same
@@ -492,7 +481,7 @@ decl_value_id! {
     /// ([`PhiInst::as_int_value`](crate::PhiInst::as_int_value),
     /// [`PhiInst::incomings`](crate::PhiInst::incomings),
     /// [`PhiInst::remove_incoming`](crate::PhiInst::remove_incoming)) survives a
-    /// single [`view`](crate::IrBuilder::view).
+    /// single [`view`](crate::IrBuilder::resolve).
     PhiInstId [W: IntWidth => _w]
 }
 
@@ -527,7 +516,7 @@ decl_value_id! {
 // [`FunctionValue::as_dyn`], [`CallInst::as_dyn`], ...). The ids mirror that
 // method one-for-one, so erasing a marker never costs a round trip through the
 // module: without it, `id -> Dyn id` had to go
-// `module.view(id).as_dyn().id()` (and for a block, the fallible
+// `module.resolve(id)?.as_dyn().id()` (and for a block, the fallible
 // `to_erased().try_into()?.id()`), which needs a `ModuleRef` an id-holding
 // caller may not have.
 //
@@ -549,7 +538,7 @@ macro_rules! impl_as_dyn_for_id {
             #[doc = concat!("Erase the marker, mirroring [`", $handle, "`](crate::", $handle, ").")]
             ///
             /// A pure retag of the same `(tag, slot)`: no view, no arena
-            /// access. Equivalent to `module.view(id).as_dyn().id()` without
+            /// access. Equivalent to `module.resolve(id)?.as_dyn().id()` without
             /// needing a module in hand.
             #[inline]
             pub fn as_dyn(self) -> $name<$dyn_mk, B> {
@@ -585,7 +574,7 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
     /// runtime-checked [`BlockId<Dyn>`](BlockId) — the id-side mirror of the
     /// label's erasure, which likewise lands on `BasicBlockLabel<Dyn>`
     /// (`BlockParamsDyn` included) and until now was the only route:
-    /// `module.view(id).to_erased().try_into()?.id()`.
+    /// `module.resolve(id)?.to_erased().try_into()?.id()`.
     ///
     /// A pure retag of the same `(tag, slot)`: no view, no arena access, and
     /// infallible where the label route was not. Both markers go because
@@ -612,7 +601,7 @@ mod sealed {
 
 /// Resolve a value id back into its borrowing handle within a module.
 ///
-/// This is the shared machinery behind [`Module::view`](crate::Module::view)
+/// This is the shared machinery behind [`Module::resolve`](crate::Module::resolve)
 /// and [`Module::try_view`](crate::Module::try_view): each id type maps to the
 /// handle type it mints via [`ViewIn::View`], and `resolve_in`
 /// performs the module-tag check (the choke point that keeps a foreign id from
@@ -1230,10 +1219,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerPhiIn
 //
 // The three *typed-value* ids lift into their handle at an operand position,
 // so that (in cycle B) `int_add(some_int_id, 2i32, "x")` compiles. Each
-// conversion is *fallible* on a foreign module tag — unlike
-// [`Module::view`](crate::Module::view), which panics — because the operand
-// path is already `IrResult` and a foreign id is a recoverable caller error
-// ([`IrError::ForeignValueId`]).
+// conversion reports a foreign module tag as [`IrError::ForeignValueId`].
 //
 // Delegate to the view resolver to preserve owner, liveness and interruption
 // diagnostics without repeating admission.
@@ -1392,11 +1378,15 @@ mod tests {
     /// tag to compare.
     #[test]
     fn block_id_slot_in_refuses_an_id_of_another_module() -> Result<(), IrError> {
-        let home = Module::dynamic("home");
+        let mut home_owner = Module::dynamic("home");
+        let mut home_layout = home_owner.layout_token();
+        let home = home_layout.module();
         let foreign = Module::dynamic("foreign");
         let fn_ty = home.function_type_no_parameters(home.void_type())?;
         let f = home.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = home.view(f).append_basic_block(&home, "entry");
+        let entry = home
+            .resolve(f)?
+            .append_basic_block(&mut home_layout, "entry")?;
         let id = entry.id();
         assert_eq!(
             id.slot_in(home.capability_ref()),

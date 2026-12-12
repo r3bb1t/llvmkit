@@ -20,13 +20,14 @@
 
 use crate::Branded;
 use core::iter::FusedIterator;
+use std::sync::{Arc, Weak};
 
 use super::asm_writer::{SlotTracker, fmt_instruction};
 use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
 use super::block_state::Unterminated;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
-use super::error::ValueCategoryLabel;
+use super::error::{InstructionCloneError, ValueCategoryLabel};
 use super::float_kind::FloatDyn;
 use super::function::FunctionValue;
 use super::instr_types::{
@@ -60,7 +61,10 @@ use super::marker::{Dyn, ReturnMarker};
 use super::metadata::{
     DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, StoredBrand,
 };
-use super::module::{Module, ModuleBrand, ModuleCore, ModuleRef, ModuleView, Unverified};
+use super::module::{
+    AnalysisRevision, Module, ModuleBrand, ModuleCore, ModuleRef, ModuleView, PendingSemanticEdit,
+    Unverified,
+};
 use super::pass_context::ModuleEditor;
 use super::term_open_state::Closed as TermClosed;
 use super::r#type::{TypeSlot, TypeSlotAccess};
@@ -71,7 +75,8 @@ use super::value::{
     ValueSlot, ValueSlotAccess, ValueUse, sealed,
 };
 use super::value_id::{BlockId, ValueId, ViewIn};
-use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind};
+use super::value_symbol_table::PreparedLocalName;
+use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind, VerifiedRead};
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -100,7 +105,7 @@ impl InstructionParent {
 }
 
 #[derive(Default)]
-struct MatchState(core::cell::Cell<Option<std::sync::Arc<()>>>);
+struct MatchState(core::cell::Cell<Option<Arc<()>>>);
 
 impl core::fmt::Debug for MatchState {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -131,9 +136,9 @@ impl InstructionData {
         self.matched.0.set(None);
     }
 
-    fn observe_match(&self) -> std::sync::Weak<()> {
+    fn observe_match(&self) -> Weak<()> {
         let current = self.matched.0.take().unwrap_or_default();
-        let observed = std::sync::Arc::downgrade(&current);
+        let observed = Arc::downgrade(&current);
         self.matched.0.set(Some(current));
         observed
     }
@@ -143,10 +148,6 @@ impl InstructionData {
         self.parent.0.set(placement);
     }
 
-    pub(super) fn attach(&self, block: ValueSlot) {
-        self.place(Placement::Attached(block));
-    }
-
     #[inline]
     pub(super) fn is_erased(&self) -> bool {
         matches!(self.parent.0.get(), Placement::Erased)
@@ -154,14 +155,6 @@ impl InstructionData {
 
     pub(super) fn metadata(&self) -> core::cell::Ref<'_, MetadataAttachmentSet<StoredBrand>> {
         self.metadata.borrow()
-    }
-
-    // The CFG splitter initializes a newly constructed branch under the
-    // same publication guard as the splice.
-    pub(super) fn initialize_split_branch_location(&self, location: MetadataId<StoredBrand>) {
-        self.metadata
-            .borrow_mut()
-            .insert(MetadataAttachmentKind::Dbg, location);
     }
 
     pub(super) fn new(parent: Option<ValueSlot>, kind: InstructionKindData) -> Self {
@@ -777,15 +770,31 @@ pub struct InstructionView<'ctx, B: ModuleBrand, C: Capability = Mutable> {
 
 /// Owned expectations for a computation, usable across a read/edit boundary.
 /// Captures the instruction, its direct operands, flags, predicate, metadata
-/// attachments, containing function and immediate neighbours. This confers
-/// neither availability nor permission to speculate. Recheck analysis premises
-/// and transitive dependencies separately.
+/// attachments, debug records, reachable metadata, containing function and immediate
+/// neighbours. This confers neither availability nor permission to speculate.
+/// Attach facts about other computations with [`Self::depending_on`] and
+/// analysis premises with [`Self::with_analysis`].
 #[derive(Branded)]
 #[branded(Clone, Debug)]
 pub struct ComputationTarget<B: ModuleBrand> {
+    matched: ComputationMatch<B>,
+    dependencies: Vec<TargetDependency<B>>,
+}
+
+#[derive(Branded)]
+#[branded(Clone, Debug)]
+struct ComputationMatch<B: ModuleBrand> {
     source: ValueId<B>,
     placement: ComputationPlacement,
-    observed: std::sync::Weak<()>,
+    observed: Weak<()>,
+}
+
+#[derive(Branded)]
+#[branded(Clone, Debug)]
+enum TargetDependency<B: ModuleBrand> {
+    Computation(ComputationMatch<B>),
+    Attachments(Vec<Weak<()>>),
+    Analysis(AnalysisRevision),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -797,7 +806,58 @@ struct ComputationPlacement {
 }
 
 impl<B: ModuleBrand> ComputationTarget<B> {
+    /// Require another owned match, including its transitive dependencies.
+    /// The editor checks both matches against the same owner at application.
+    #[must_use]
+    pub fn depending_on(mut self, other: Self) -> Self {
+        // Flatten chains so validation and drop do not recurse on IR depth.
+        self.dependencies
+            .push(TargetDependency::Computation(other.matched));
+        self.dependencies.extend(other.dependencies);
+        self
+    }
+
+    /// Require the IR revision of the verified read that supplied an
+    /// analysis premise. Call this during that read. A subsequent change
+    /// to the module's analysis key expires this target, even if the
+    /// instruction itself remains unchanged. This covers IR dependencies,
+    /// not changes to external analysis configuration.
+    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
+        let module = read.module();
+        module.resolve(self.matched.source)?;
+        self.dependencies
+            .push(TargetDependency::Analysis(module.analysis_revision()));
+        Ok(self)
+    }
+
     pub(super) fn admit<'m, C: Capability>(
+        &self,
+        module: ModuleRef<'m, B, C>,
+    ) -> IrResult<ComputationInstruction<'m, B, C>> {
+        let source = self.matched.admit(module)?;
+        for dependency in &self.dependencies {
+            let current = match dependency {
+                TargetDependency::Computation(matched) => {
+                    matched.admit(module)?;
+                    continue;
+                }
+                TargetDependency::Attachments(markers) => {
+                    markers.iter().all(|marker| marker.strong_count() != 0)
+                }
+                TargetDependency::Analysis(revision) => {
+                    module.as_view().matches_analysis_revision(*revision)
+                }
+            };
+            if !current {
+                return Err(InstructionCloneError::StaleTarget.into());
+            }
+        }
+        Ok(source)
+    }
+}
+
+impl<B: ModuleBrand> ComputationMatch<B> {
+    fn admit<'m, C: Capability>(
         &self,
         module: ModuleRef<'m, B, C>,
     ) -> IrResult<ComputationInstruction<'m, B, C>> {
@@ -807,7 +867,7 @@ impl<B: ModuleBrand> ComputationTarget<B> {
         // change must retire the identity. No second opcode refinement.
         let source = ComputationInstruction { view };
         if self.observed.strong_count() == 0 || source.placement()? != self.placement {
-            return Err(crate::InstructionCloneError::StaleTarget.into());
+            return Err(InstructionCloneError::StaleTarget.into());
         }
         Ok(source)
     }
@@ -821,13 +881,27 @@ pub struct ComputationInstruction<'ctx, B: ModuleBrand, C: Capability = Mutable>
 
 impl<'ctx, B: ModuleBrand, C: Capability> ComputationInstruction<'ctx, B, C> {
     /// Retain the match without retaining a view, a writer or a position proof.
-    /// The first target for an unchanged instruction allocates a shared marker.
+    /// The first observation of an instruction or attached metadata node
+    /// allocates a marker shared until that item changes.
     pub fn edit_target(self) -> IrResult<ComputationTarget<B>> {
         self.view.module.require_live(self.view.id)?;
-        Ok(ComputationTarget {
+        let data = self.view.data();
+        let matched = ComputationMatch {
             source: self.view.to_erased().id(),
             placement: self.placement()?,
-            observed: self.view.data().observe_match(),
+            observed: data.observe_match(),
+        };
+        let mut dependencies = Vec::new();
+        let attachments = data.metadata();
+        let records = data.debug_records.borrow();
+        if !attachments.is_empty() || !records.is_empty() {
+            let store = self.view.module.module().metadata_store();
+            let markers = store.observe_instruction_metadata(&attachments, &records)?;
+            dependencies.push(TargetDependency::Attachments(markers));
+        }
+        Ok(ComputationTarget {
+            matched,
+            dependencies,
         })
     }
 
@@ -1035,25 +1109,19 @@ impl<'ctx, S: state::InstructionState, B: ModuleBrand + 'ctx> Instruction<'ctx, 
     /// against — a `void` instruction refuses any non-empty name; the
     /// instruction keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this instruction's module.
+    /// A foreign layout token or retired value is refused before mutation.
     #[inline]
-    pub fn set_name<Name>(
-        &self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    pub fn set_name<Name>(&self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        self.as_view().set_name(module_token, name)
+        self.as_view().set_name(key, name)
     }
 
     /// Clear the textual name.
     #[inline]
-    pub fn clear_name(&self, module_token: &'ctx Module<B, Unverified>) {
-        self.as_view().clear_name(module_token);
+    pub fn clear_name(&self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        self.as_view().clear_name(key)
     }
 
     /// Read-only opcode discriminator for non-terminator opcodes.
@@ -1178,29 +1246,23 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     /// against — a `void` instruction refuses any non-empty name; the
     /// instruction keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this instruction's module.
+    /// A foreign layout token or retired value is refused before mutation.
     #[inline]
-    pub fn set_name<Name>(
-        &self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    pub fn set_name<Name>(&self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.to_erased().set_name(module_token, name)
+        self.to_erased().set_name(key, name)
     }
 
     /// Clear the textual name.
     #[inline]
-    pub fn clear_name(&self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(&self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.to_erased().clear_name(module_token);
+        self.to_erased().clear_name(key)
     }
 
     /// Containing basic block label, or `None` while this instruction is in
@@ -1634,12 +1696,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         replacement: V,
     ) -> IrResult<()> {
         key.admit(self.module.id())?;
-        self.replace_all_uses_in(key.module(), replacement)
+        self.replace_all_uses_in(key.module(), None, replacement)
     }
 
     pub(crate) fn replace_all_uses_in<V: IsValue<'ctx, B>>(
         self,
         module_token: &'ctx Module<B, Unverified>,
+        writer_revision: Option<&core::cell::Cell<u64>>,
         replacement: V,
     ) -> IrResult<()> {
         self.as_view().slot_in(module_token.id())?;
@@ -1657,14 +1720,31 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
             });
         }
         let module = module_token.core_ref();
-        let self_id = self.id;
-        // Snapshot the user list under a borrow so we can release it
-        // before mutating each user's operand slots.
-        let user_edges: Vec<ValueUse> = module.context().use_list_of(self_id).borrow().to_vec();
-        if user_edges.is_empty() {
+        if !self.to_erased().has_uses() {
             return Ok(());
         }
-        let edit = module.begin_semantic_edit()?;
+        let edit = module.begin_publication(writer_revision)?;
+        self.replace_admitted_uses_in(&edit, new_id);
+        edit.complete();
+        Ok(())
+    }
+
+    /// The caller already checked both values, their distinct identities
+    /// and exact type. Compound edits cannot open a nested publication.
+    pub(super) fn replace_and_erase_in(
+        self,
+        edit: &PendingSemanticEdit<'_>,
+        replacement: ValueSlot,
+    ) {
+        self.replace_admitted_uses_in(edit, replacement);
+        self.erase_from_parent_in(edit);
+    }
+
+    fn replace_admitted_uses_in(&self, edit: &PendingSemanticEdit<'_>, new_id: ValueSlot) {
+        let module = edit.core();
+        let self_id = self.id;
+        // Snapshot before mutating operands, including any self-reference.
+        let user_edges: Vec<ValueUse> = module.context().use_list_of(self_id).borrow().to_vec();
         // For each user, rewrite the storage slot whose edge points at `self_id`
         // so it points at `new_id`. Instruction operands use the exhaustive
         // operand-walker; debug records are outside the operand hierarchy and
@@ -1686,7 +1766,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 ValueUse::GlobalField { owner, field } => {
                     module
                         .context()
-                        .rewrite_global_field_cell(owner, field, self_id, new_id);
+                        .rewrite_global_field_cell(edit, owner, field, self_id, new_id);
                 }
                 ValueUse::Constant(_) => {}
             }
@@ -1699,8 +1779,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         module.context().use_list_of(self_id).borrow_mut().clear();
         // A `ptr @g` replacement is the global: the moved edges join its list.
         module.context().prepend_moved_uses(new_id, &user_edges);
-        edit.complete();
-        Ok(())
     }
 
     /// Remove this instruction from its parent block and deregister
@@ -1722,7 +1800,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
             return Err(IrError::InstructionStillUsed);
         }
         let edit = key.module().core_ref().begin_semantic_edit()?;
-        self.erase_from_parent_in(key.module());
+        self.erase_from_parent_in(&edit);
         edit.complete();
         Ok(())
     }
@@ -1737,14 +1815,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     /// Crate-internal body of [`erase_from_parent`](Self::erase_from_parent),
     /// for a caller that already holds the module's layout permission further
     /// up (a pass context, the SSA builder, a transform reached through one).
-    pub(crate) fn erase_from_parent_in(self, module_token: &'ctx Module<B, Unverified>) {
+    pub(crate) fn erase_from_parent_in(self, edit: &PendingSemanticEdit<'_>) {
         let self_id = self.id;
-        let module = module_token.core_ref();
-        remove_local_name_from_parent(self.to_erased());
+        let module = edit.core();
+        remove_local_name_from_parent(edit, self.to_erased());
         let parent_block_id = self.parent_slot();
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             parent_block_id,
-            module_token.capability_ref(),
+            self.module,
             module
                 .label_type::<B>()
                 .as_type()
@@ -1756,10 +1834,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         if !self.data().debug_records.borrow().is_empty()
             && let Some(next) = bb.next_instruction_slot(self_id)
         {
-            absorb_debug_records(module, self_id, next, DebugRecordPlacement::Before);
+            absorb_debug_records(edit, self_id, next, DebugRecordPlacement::Before);
         }
-        deregister_operand_uses(self_id, &self.data().kind, module);
-        bb.remove_instruction(self_id);
+        deregister_operand_uses(self_id, &self.data().kind, edit);
+        bb.remove_instruction(edit, self_id);
         // The instruction is in no block now, and `getParent` answers that.
         self.data().place(Placement::Erased);
     }
@@ -1783,7 +1861,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         let self_id = self.id;
         let parent_block_id = self.require_attached()?;
         let edit = module.begin_semantic_edit()?;
-        remove_local_name_from_parent(self.to_erased());
+        remove_local_name_from_parent(&edit, self.to_erased());
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             parent_block_id,
             module_token.capability_ref(),
@@ -1792,7 +1870,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        bb.remove_instruction(self_id);
+        bb.remove_instruction(&edit, self_id);
         // `Instruction::removeFromParent` ends with `Parent = nullptr`, so a
         // detached instruction names no block rather than the one that no
         // longer lists it.
@@ -1838,9 +1916,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         let new_parent = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let old_parent_fn = self.to_erased().local_parent_function_id();
         let new_parent_fn = other.to_erased().local_parent_function_id();
+        let name = prepare_reinsertion(
+            self.to_erased(),
+            new_parent_fn.filter(|_| old_parent_fn != new_parent_fn),
+        )?;
         let edit = module.begin_semantic_edit()?;
         if old_parent_fn != new_parent_fn {
-            remove_local_name_from_parent(self.to_erased());
+            remove_local_name_from_parent(&edit, self.to_erased());
         }
         // Remove from current parent.
         let cur_bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
@@ -1851,7 +1933,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        cur_bb.remove_instruction(self_id);
+        cur_bb.remove_instruction(&edit, self_id);
         // Insert before other in other's parent.
         let new_bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             new_parent,
@@ -1861,12 +1943,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        new_bb.insert_instruction_before(self_id, other_id)?;
-        update_instruction_parent(module, self_id, new_parent);
-        if old_parent_fn != new_parent_fn
-            && let Some(parent_fn_id) = new_parent_fn
-        {
-            reinsert_local_name(self.to_erased(), parent_fn_id);
+        new_bb.insert_instruction_before(&edit, self_id, other_id)?;
+        edit.attach_instruction(self_id, new_parent);
+        if let Some(name) = name {
+            name.publish(&edit, self.id);
         }
         edit.complete();
         Ok(())
@@ -1902,9 +1982,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         let new_parent = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let old_parent_fn = self.to_erased().local_parent_function_id();
         let new_parent_fn = other.to_erased().local_parent_function_id();
+        let name = prepare_reinsertion(
+            self.to_erased(),
+            new_parent_fn.filter(|_| old_parent_fn != new_parent_fn),
+        )?;
         let edit = module.begin_semantic_edit()?;
         if old_parent_fn != new_parent_fn {
-            remove_local_name_from_parent(self.to_erased());
+            remove_local_name_from_parent(&edit, self.to_erased());
         }
         let cur_bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             cur_parent,
@@ -1914,7 +1998,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        cur_bb.remove_instruction(self_id);
+        cur_bb.remove_instruction(&edit, self_id);
         let new_bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             new_parent,
             module_token.capability_ref(),
@@ -1923,12 +2007,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        new_bb.insert_instruction_after(self_id, other_id)?;
-        update_instruction_parent(module, self_id, new_parent);
-        if old_parent_fn != new_parent_fn
-            && let Some(parent_fn_id) = new_parent_fn
-        {
-            reinsert_local_name(self.to_erased(), parent_fn_id);
+        new_bb.insert_instruction_after(&edit, self_id, other_id)?;
+        edit.attach_instruction(self_id, new_parent);
+        if let Some(name) = name {
+            name.publish(&edit, self.id);
         }
         edit.complete();
         Ok(())
@@ -1961,6 +2043,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         // The anchor's block, which an anchor in none cannot name.
         let parent_id = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let parent_fn_id = other.to_erased().local_parent_function_id();
+        let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             parent_id,
             module_token.capability_ref(),
@@ -1970,10 +2053,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
                 .slot_trusting_same_module(),
         );
         let edit = module.begin_semantic_edit()?;
-        bb.insert_instruction_before(self.id, other_id)?;
-        update_instruction_parent(module, self.id, parent_id);
-        if let Some(parent_fn_id) = parent_fn_id {
-            reinsert_local_name(self.to_erased(), parent_fn_id);
+        bb.insert_instruction_before(&edit, self.id, other_id)?;
+        edit.attach_instruction(self.id, parent_id);
+        if let Some(name) = name {
+            name.publish(&edit, self.id);
         }
         edit.complete();
         Ok(Instruction::from_parts(self.id, self.module))
@@ -2003,6 +2086,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         // The anchor's block, which an anchor in none cannot name.
         let parent_id = other.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
         let parent_fn_id = other.to_erased().local_parent_function_id();
+        let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             parent_id,
             module_token.capability_ref(),
@@ -2012,10 +2096,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
                 .slot_trusting_same_module(),
         );
         let edit = module.begin_semantic_edit()?;
-        bb.insert_instruction_after(self.id, other_id)?;
-        update_instruction_parent(module, self.id, parent_id);
-        if let Some(parent_fn_id) = parent_fn_id {
-            reinsert_local_name(self.to_erased(), parent_fn_id);
+        bb.insert_instruction_after(&edit, self.id, other_id)?;
+        edit.attach_instruction(self.id, parent_id);
+        if let Some(name) = name {
+            name.publish(&edit, self.id);
         }
         edit.complete();
         Ok(Instruction::from_parts(self.id, self.module))
@@ -2039,11 +2123,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         let parent_id = block.to_erased().slot_in(self.module.id())?;
         let module = module_token.core_ref();
         let parent_fn_id = block.to_erased().local_parent_function_id();
+        let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
         let edit = module.begin_semantic_edit()?;
-        block.as_dyn().append_instruction(self.id);
-        update_instruction_parent(module, self.id, parent_id);
-        if let Some(parent_fn_id) = parent_fn_id {
-            reinsert_local_name(self.to_erased(), parent_fn_id);
+        block.as_dyn().append_instruction(&edit, self.id);
+        edit.attach_instruction(self.id, parent_id);
+        if let Some(name) = name {
+            name.publish(&edit, self.id);
         }
         edit.complete();
         Ok(Instruction::from_parts(self.id, self.module))
@@ -2062,7 +2147,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         }
         let module = key.module().core_ref();
         let edit = module.begin_semantic_edit()?;
-        deregister_operand_uses(self.id, &self.data().kind, module);
+        deregister_operand_uses(self.id, &self.data().kind, &edit);
         self.data().place(Placement::Erased);
         edit.complete();
         Ok(())
@@ -2270,8 +2355,13 @@ pub(super) fn rewrite_matching_operand_cells(
 
 /// Remove `inst_id` from the reverse use-list of every operand it
 /// references. Used by both `erase_from_parent` and `drop_detached`.
-fn deregister_operand_uses(inst_id: ValueSlot, kind: &InstructionKindData, module: &ModuleCore) {
+fn deregister_operand_uses(
+    inst_id: ValueSlot,
+    kind: &InstructionKindData,
+    edit: &PendingSemanticEdit<'_>,
+) {
     use std::collections::HashMap;
+    let module = edit.core();
     let mut occurrences: HashMap<ValueSlot, usize> = HashMap::new();
     // Block successors are `Use`s upstream and are registered as such here, so
     // erasing a terminator has to drop them too.
@@ -2324,11 +2414,12 @@ pub(super) enum DebugRecordPlacement {
 /// rewritten where it stands: removing and re-adding it would move it to the
 /// head of the list, a reordering upstream never makes.
 pub(super) fn absorb_debug_records(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     from: ValueSlot,
     into: ValueSlot,
     placement: DebugRecordPlacement,
 ) {
+    let module = edit.core();
     let context = module.context();
     let ValueKindData::Instruction(from_data) = &context.value_data(from).kind else {
         return;
@@ -2430,31 +2521,55 @@ pub(super) fn rewrite_debug_record_value(
     }
 }
 
-fn remove_local_name_from_parent<'ctx, B: ModuleBrand + 'ctx>(value: Value<'ctx, B>) {
+fn remove_local_name_from_parent<'ctx, B: ModuleBrand + 'ctx>(
+    edit: &PendingSemanticEdit<'_>,
+    value: Value<'ctx, B>,
+) {
     if let Some(parent_fn_id) = value.local_parent_function_id() {
         let parent_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, value.module);
         // Internal: `value` is an instruction of `parent_fn`'s own module.
-        parent_fn.remove_local_value_name(value.slot_trusting_same_module());
+        parent_fn.remove_local_value_name(edit, value.slot_trusting_same_module());
     }
 }
 
-fn reinsert_local_name<'ctx, B: ModuleBrand + 'ctx>(
+fn prepare_reinsertion<'ctx, B: ModuleBrand + 'ctx>(
     value: Value<'ctx, B>,
-    parent_fn_id: ValueSlot,
-) {
-    let current_name = value.name();
-    if let Some(name) = current_name.as_deref() {
-        value.set_name_internal(None);
-        let parent_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, value.module);
-        // Internal: `value` is an instruction of `parent_fn`'s own module.
-        parent_fn.set_local_value_name(value.slot_trusting_same_module(), Some(name));
-    }
+    parent_fn_id: Option<ValueSlot>,
+) -> IrResult<Option<PreparedLocalName<'ctx>>> {
+    let Some(parent) = parent_fn_id else {
+        return Ok(None);
+    };
+    let Some(name) = value.name() else {
+        return Ok(None);
+    };
+    let function = FunctionValue::<Dyn, B>::from_parts_unchecked(parent, value.module);
+    Ok(Some(
+        function.data().symbol_table.prepare_local_name(&name)?,
+    ))
 }
 
-fn update_instruction_parent(module: &ModuleCore, inst_id: ValueSlot, new_parent: ValueSlot) {
-    let data = module.context().value_data(inst_id);
-    if let ValueKindData::Instruction(_) = &data.kind {
-        module.context().set_instruction_parent(inst_id, new_parent);
+impl PendingSemanticEdit<'_> {
+    /// An admitted move also invalidates placement-dependent matches.
+    pub(super) fn attach_instruction(&self, inst_id: ValueSlot, new_parent: ValueSlot) {
+        let data = self.core().context().value_data(inst_id);
+        if let ValueKindData::Instruction(inst) = &data.kind {
+            inst.place(Placement::Attached(new_parent));
+        }
+    }
+
+    /// `BI->setDebugLoc(Loc)` on the new branch in a block split.
+    pub(super) fn set_split_branch_location(
+        &self,
+        id: ValueSlot,
+        location: Option<MetadataId<StoredBrand>>,
+    ) {
+        if let Some(location) = location
+            && let ValueKindData::Instruction(data) = &self.core().context().value_data(id).kind
+        {
+            data.metadata
+                .borrow_mut()
+                .insert(MetadataAttachmentKind::Dbg, location);
+        }
     }
 }
 
@@ -2489,15 +2604,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B> for Instructio
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B> for InstructionView<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        InstructionView::set_name(&self, module_token, name)
+        InstructionView::set_name(&self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        InstructionView::clear_name(&self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        InstructionView::clear_name(&self, key)
     }
 }
 impl<B: ModuleBrand, C: Capability> HasDebugLoc for InstructionView<'_, B, C> {
@@ -2548,15 +2663,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> HasName<'ctx, B> for Instruction<'ctx, state::
 }
 impl<'ctx, B: ModuleBrand + 'ctx> SetName<'ctx, B> for Instruction<'ctx, state::Attached, B> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Instruction::set_name(&self, module_token, name)
+        Instruction::set_name(&self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Instruction::clear_name(&self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Instruction::clear_name(&self, key)
     }
 }
 impl<B: ModuleBrand> HasDebugLoc for Instruction<'_, state::Attached, B> {
@@ -3043,25 +3158,26 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> NonTerminator<'ctx, B, C> {
 /// no insert position does. `name` is stored on the value itself, which is
 /// where a parentless instruction keeps one until it joins a function.
 pub(crate) fn push_instruction(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     ty: TypeSlot,
     parent: Option<ValueSlot>,
     kind: InstructionKindData,
     name: Option<String>,
 ) -> ValueSlot {
+    let module = edit.core();
     let id = module
         .context()
         .push_value(build_instruction_value(ty, parent, kind, name));
     let ValueKindData::Instruction(instruction) = &module.context().value_data(id).kind else {
         unreachable!("new instruction slot");
     };
-    register_instruction_uses(module, id, &instruction.kind);
+    register_instruction_uses(edit, id, &instruction.kind);
     id
 }
 
 /// Register the operands of an instruction whose operands are finalized.
 pub(super) fn register_instruction_uses(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     id: ValueSlot,
     kind: &InstructionKindData,
 ) {
@@ -3070,7 +3186,9 @@ pub(super) fn register_instruction_uses(
         .into_iter()
         .chain(kind.block_operand_ids())
     {
-        module.context().add_use(operand, ValueUse::Instruction(id));
+        edit.core()
+            .context()
+            .add_use(operand, ValueUse::Instruction(id));
     }
 }
 
@@ -3085,21 +3203,24 @@ pub(crate) fn create_detached_instruction<'ctx, B: ModuleBrand + 'ctx>(
     ty: TypeSlot,
     kind: InstructionKindData,
     name: &str,
-) -> Instruction<'ctx, state::Detached, B> {
+    debug_source: Option<ValueSlot>,
+) -> IrResult<Instruction<'ctx, state::Detached, B>> {
     let named = !name.is_empty() && !Type::<B>::new(ty, module).is_void();
-    let id = push_instruction(
-        module.module(),
-        ty,
-        None,
-        kind,
-        named.then(|| name.to_owned()),
-    );
-    Instruction {
+    if named {
+        crate::value_symbol_table::ValueSymbolTable::validate_name(name)?;
+    }
+    let edit = module.module().begin_semantic_edit()?;
+    let id = push_instruction(&edit, ty, None, kind, named.then(|| name.to_owned()));
+    if let Some(source) = debug_source {
+        copy_debug_location(&edit, source, id);
+    }
+    edit.complete();
+    Ok(Instruction {
         id,
         module,
         ty,
         _state: core::marker::PhantomData,
-    }
+    })
 }
 
 /// Crate-internal: `To->setDebugLoc(From->getDebugLoc())` — copy `from`'s
@@ -3107,7 +3228,8 @@ pub(crate) fn create_detached_instruction<'ctx, B: ModuleBrand + 'ctx>(
 /// is its `!dbg` attachment in llvmkit (the `DebugLoc` handle on a value is
 /// reserved and always empty), so this is the whole of the upstream statement.
 /// Both are instructions of `module`.
-pub(crate) fn copy_debug_location(module: &ModuleCore, from: ValueSlot, to: ValueSlot) {
+pub(crate) fn copy_debug_location(edit: &PendingSemanticEdit<'_>, from: ValueSlot, to: ValueSlot) {
+    let module = edit.core();
     let (ValueKindData::Instruction(from), ValueKindData::Instruction(to)) = (
         &module.context().value_data(from).kind,
         &module.context().value_data(to).kind,

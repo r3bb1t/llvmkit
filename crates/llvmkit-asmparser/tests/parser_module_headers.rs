@@ -77,22 +77,32 @@ fn the_dso_local_bit_outlives_what_set_it() {
         .parse_module()
         .expect("module parses");
     let id = module.global("g").expect("@g is defined");
-    let g = module.view(id);
+    let mut layout = module.layout_token();
+    let module = layout.module();
+    let g = module.resolve(id).expect("live ID");
+    let mut editor = layout.globals().edit_global(id).expect("global");
     assert!(!g.is_dso_local());
 
-    g.set_linkage(&module, Linkage::Internal);
+    editor
+        .set_linkage(Linkage::Internal)
+        .expect("update global");
     assert!(g.is_dso_local(), "a local linkage sets the bit");
-    g.set_linkage(&module, Linkage::External);
+    editor
+        .set_linkage(Linkage::External)
+        .expect("update global");
     assert!(g.is_dso_local(), "the bit stays when the linkage goes");
     assert!(format!("{module}").contains("@g = dso_local global i32 0"));
 
-    module.set_global_dso_local(id, false).unwrap();
-    let g = module.view(id);
+    editor.set_dso_local(false).unwrap();
     assert!(!g.is_dso_local());
-    g.set_visibility(&module, Visibility::Hidden);
+    editor
+        .set_visibility(Visibility::Hidden)
+        .expect("update global");
     assert!(g.is_dso_local(), "a hidden visibility sets the bit");
     assert!(format!("{module}").contains("@g = hidden global i32 0"));
-    g.set_visibility(&module, Visibility::Default);
+    editor
+        .set_visibility(Visibility::Default)
+        .expect("update global");
     assert!(g.is_dso_local(), "the bit stays when the visibility goes");
     assert!(format!("{module}").contains("@g = dso_local global i32 0"));
 }

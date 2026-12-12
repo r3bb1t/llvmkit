@@ -25,10 +25,11 @@ fn manager_for<'ctx, B: ModuleBrand + 'ctx>(
 fn main() {
     let left = Module::branded::<Left, _>("left").unwrap();
     let left_function = left
-        .view(
+        .resolve(
             left.add_typed_function::<(), (), _>("left", Linkage::External)
                 .unwrap(),
         )
+        .expect("live ID")
         .as_function();
 
     let right = Module::branded::<Right, _>("right").unwrap();

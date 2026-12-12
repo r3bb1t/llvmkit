@@ -206,7 +206,9 @@ fn a_constant_bitcast_asks_cast_is_valid() -> Result<(), IrError> {
 /// can force the expression to remain unfolded.
 #[test]
 fn constant_expr_bitcast_round_trips() -> Result<(), IrError> {
-    let m = module_new!("constexpr_bitcast")?;
+    let mut module = module_new!("constexpr_bitcast")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i128_ty = m.i128_type();
     let bits = i128_ty.const_int(0_i128);
     let ppc_ty = m.ppc_fp128_type();
@@ -218,8 +220,8 @@ fn constant_expr_bitcast_round_trips() -> Result<(), IrError> {
         [],
         ConstantExprFlags::none(),
     )?;
-    m.add_global("p", bitcast)?;
-    let text = module_text(&m);
+    key.globals().add_global("p", bitcast)?;
+    let text = module_text(m);
     assert_line(
         &text,
         "@p = global ppc_fp128 0xM00000000000000000000000000000000",
@@ -233,21 +235,23 @@ fn constant_expr_bitcast_round_trips() -> Result<(), IrError> {
 /// printed form exposed by llvmkit's API.
 #[test]
 fn constant_expr_ptrtoaddr_round_trips() -> Result<(), IrError> {
-    let m = module_new!("constexpr_ptrtoaddr")?;
+    let mut module = module_new!("constexpr_ptrtoaddr")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let g = m.add_global("g", zero)?;
+    let g = key.globals().add_global("g", zero)?;
     let expr = m.constant_expr(
         m.i64_type().as_type(),
         ConstantExprOpcode::PtrToAddr,
-        [m.view(g).as_global_constant_ptr().as_erased()],
+        [m.resolve(g)?.as_global_constant_ptr().as_erased()],
         [],
         [],
         ConstantExprFlags::none(),
     )?;
-    m.add_global("addr", expr)?;
+    key.globals().add_global("addr", expr)?;
 
-    let text = module_text(&m);
+    let text = module_text(m);
     assert_line(&text, "@addr = global i64 ptrtoaddr (ptr @g to i64)");
     Ok(())
 }
@@ -263,12 +267,12 @@ fn blockaddress_constant_round_trips() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let addr = m.block_address(m.view(f), &entry)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let addr = m.block_address(m.resolve(f)?, &entry)?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let terminator = b.ret_void()?.1;
     assert!(terminator.is_terminator());
-    m.add_global("addr", addr)?;
+    key.globals().add_global("addr", addr)?;
 
     let text = module_text(m);
     assert_line(&text, "@addr = global ptr blockaddress(@f, %entry)");
@@ -290,12 +294,12 @@ fn blockaddress_constant_uses_function_address_space() -> Result<(), IrError> {
         .linkage(Linkage::External)
         .address_space(llvmkit_ir::address_space::<2>())
         .build()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let addr = m.block_address(m.view(f), &entry)?;
-    let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let addr = m.block_address(m.resolve(f)?, &entry)?;
+    let b = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let terminator = b.ret_void()?.1;
     assert!(terminator.is_terminator());
-    m.add_global("addr", addr)?;
+    key.globals().add_global("addr", addr)?;
 
     let text = module_text(m);
     assert_line(
@@ -380,12 +384,14 @@ fn constant_expr_opcode_surface_matches_llvm22_parse_val_id() {
 /// space.
 #[test]
 fn bitcast_scalar_pointer_and_one_lane_pointer_vector_round_trip() -> Result<(), IrError> {
-    let m = module_new!("constexpr_ptr_vec_bitcast")?;
+    let mut module = module_new!("constexpr_ptr_vec_bitcast")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let vec_ptr_ty = VectorType::of(ptr_ty, lanes::<1>());
-    let g = m.add_global("g", i32_ty.const_zero())?;
-    let scalar = m.view(g).as_global_constant_ptr();
+    let g = key.globals().add_global("g", i32_ty.const_zero())?;
+    let scalar = m.resolve(g)?.as_global_constant_ptr();
     let to_vec = m.constant_expr(
         vec_ptr_ty.as_type(),
         ConstantExprOpcode::BitCast,
@@ -403,9 +409,9 @@ fn bitcast_scalar_pointer_and_one_lane_pointer_vector_round_trip() -> Result<(),
         [],
         ConstantExprFlags::none(),
     )?;
-    m.add_global("to_vec", to_vec)?;
-    m.add_global("to_scalar", to_scalar)?;
-    let text = module_text(&m);
+    key.globals().add_global("to_vec", to_vec)?;
+    key.globals().add_global("to_scalar", to_scalar)?;
+    let text = module_text(m);
     assert_line(
         &text,
         "@to_vec = global <1 x ptr> bitcast (ptr @g to <1 x ptr>)",
@@ -422,11 +428,13 @@ fn bitcast_scalar_pointer_and_one_lane_pointer_vector_round_trip() -> Result<(),
 /// spaces, but llvmkit reports its own exact diagnostic text.
 #[test]
 fn invalid_bitcast_constant_expr_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("constexpr_invalid_bitcast")?;
+    let mut module = module_new!("constexpr_invalid_bitcast")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let g = m.add_global("g", zero)?;
-    let ptr = m.view(g).as_global_constant_ptr().as_erased();
+    let g = key.globals().add_global("g", zero)?;
+    let ptr = m.resolve(g)?.as_global_constant_ptr().as_erased();
 
     let err = m
         .constant_expr(
@@ -463,11 +471,13 @@ fn invalid_bitcast_constant_expr_is_rejected() -> Result<(), IrError> {
 /// llvmkit reports its own exact diagnostic text.
 #[test]
 fn invalid_gep_constant_expr_indices_are_rejected() -> Result<(), IrError> {
-    let m = module_new!("constexpr_invalid_gep")?;
+    let mut module = module_new!("constexpr_invalid_gep")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let struct_ty = m.struct_type([i32_ty.as_type()])?;
     let init = struct_ty.const_struct([i32_ty.const_zero().as_constant()])?;
-    let g = m.add_global("g", init)?;
+    let g = key.globals().add_global("g", init)?;
     let zero = i32_ty.const_zero();
     let one = i32_ty.const_int(1i32);
 
@@ -476,7 +486,7 @@ fn invalid_gep_constant_expr_indices_are_rejected() -> Result<(), IrError> {
             m.ptr_type_in::<0>().as_type(),
             ConstantExprOpcode::GetElementPtr,
             [
-                m.view(g).as_global_constant_ptr().as_erased(),
+                m.resolve(g)?.as_global_constant_ptr().as_erased(),
                 zero.as_erased(),
                 one.as_erased(),
             ],
@@ -571,7 +581,9 @@ fn invalid_shufflevector_constant_expr_out_of_range_mask_is_rejected() -> Result
 /// constant-expression `shufflevector` folds using the vector mask operand.
 #[test]
 fn shufflevector_constant_expr_uses_mask_operand_when_folding() -> Result<(), IrError> {
-    let m = module_new!("constexpr_shuffle_fold")?;
+    let mut module = module_new!("constexpr_shuffle_fold")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let src_ty = VectorType::of(i32_ty, lanes::<2>());
     let result_ty = VectorType::of(i32_ty, lanes::<3>());
@@ -598,8 +610,8 @@ fn shufflevector_constant_expr_uses_mask_operand_when_folding() -> Result<(), Ir
         [],
         ConstantExprFlags::none(),
     )?;
-    m.add_global("shuf", folded)?;
-    let text = module_text(&m);
+    key.globals().add_global("shuf", folded)?;
+    let text = module_text(m);
     assert_line(&text, "@shuf = global <3 x i32> <i32 1, i32 4, i32 2>");
     Ok(())
 }
@@ -788,7 +800,9 @@ fn empty_constant_expr_flags_are_canonicalized_before_interning() -> Result<(), 
 /// the `ConstantExprKeyType` lookup.
 #[test]
 fn vector_gep_scalar_sequential_indices_are_splatted_before_interning() -> Result<(), IrError> {
-    let m = module_new!("constexpr_vector_gep_splat")?;
+    let mut module = module_new!("constexpr_vector_gep_splat")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let i64_ty = m.i64_type();
     let source_ty = ArrayType::of(i8_ty, 4);
@@ -808,7 +822,7 @@ fn vector_gep_scalar_sequential_indices_are_splatted_before_interning() -> Resul
         [],
         llvmkit_ir::ConstantExprOptions::new().source_ty(source_ty.as_type()),
     )?;
-    m.add_global("slot", gep)?;
+    key.globals().add_global("slot", gep)?;
 
     let text = format!("{m}");
     assert!(
@@ -866,10 +880,12 @@ fn vector_gep_struct_index_width_mismatch_is_rejected() -> Result<(), IrError> {
 /// spelled differently for the same value must intern to one constant.
 #[test]
 fn constant_expr_gep_inrange_words_are_truncated_before_interning() -> Result<(), IrError> {
-    let m = module_new!("constexpr_inrange_canonical_words")?;
+    let mut module = module_new!("constexpr_inrange_canonical_words")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let g = m.add_global("g", i8_ty.const_zero())?;
-    let ptr = m.view(g).as_global_constant_ptr();
+    let g = key.globals().add_global("g", i8_ty.const_zero())?;
+    let ptr = m.resolve(g)?.as_global_constant_ptr();
     let offset = m.i64_type().const_int(1i64);
     let canonical_range =
         ConstantExprInRange::new(ApInt::from_words(64, &[0]), ApInt::from_words(64, &[1]));
@@ -915,9 +931,11 @@ fn constant_expr_gep_inrange_words_are_truncated_before_interning() -> Result<()
 /// non-canonical widths.
 #[test]
 fn constant_expr_gep_inrange_width_must_match_base_index_width() -> Result<(), IrError> {
-    let m = module_new!("constexpr_inrange_width")?;
+    let mut module = module_new!("constexpr_inrange_width")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let g = m.add_global("g", i8_ty.const_zero())?;
+    let g = key.globals().add_global("g", i8_ty.const_zero())?;
     let offset = m.i64_type().const_int(1i64);
     let wrong_width_range =
         ConstantExprInRange::new(ApInt::from_words(32, &[0]), ApInt::from_words(32, &[1]));
@@ -927,7 +945,7 @@ fn constant_expr_gep_inrange_width_must_match_base_index_width() -> Result<(), I
             m.ptr_type_in::<0>().as_type(),
             ConstantExprOpcode::GetElementPtr,
             [
-                m.view(g).as_global_constant_ptr().as_erased(),
+                m.resolve(g)?.as_global_constant_ptr().as_erased(),
                 offset.as_erased(),
             ],
             [],
@@ -949,9 +967,12 @@ fn constant_expr_gep_inrange_width_must_match_base_index_width() -> Result<(), I
 /// pointer address space, and a mismatched annotated result type is rejected.
 #[test]
 fn invalid_gep_constant_expr_address_space_mismatch_is_rejected() -> Result<(), IrError> {
-    let m = module_new!("constexpr_invalid_gep_addrspace")?;
+    let mut module = module_new!("constexpr_invalid_gep_addrspace")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let target = m
+    let target = key
+        .globals()
         .global_builder("g", i8_ty.as_type())
         .address_space(llvmkit_ir::address_space::<1>())
         .initializer(i8_ty.const_zero())
@@ -969,7 +990,7 @@ fn invalid_gep_constant_expr_address_space_mismatch_is_rejected() -> Result<(), 
             wrong_result_ty.as_type(),
             ConstantExprOpcode::GetElementPtr,
             [
-                m.view(target).as_global_constant_ptr().as_erased(),
+                m.resolve(target)?.as_global_constant_ptr().as_erased(),
                 vector_index.as_erased(),
             ],
             [],
@@ -987,17 +1008,19 @@ fn invalid_gep_constant_expr_address_space_mismatch_is_rejected() -> Result<(), 
 /// trailing defaults.
 #[test]
 fn ptrauth_constructor_requires_five_operand_shape() -> Result<(), IrError> {
-    let m = module_new!("ptrauth_constructor")?;
+    let mut module = module_new!("ptrauth_constructor")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let g = m.add_global("g", i8_ty.const_zero())?;
-    let ptr = m.view(g).as_global_constant_ptr();
-    let key = m.i32_type().const_zero();
+    let g = key.globals().add_global("g", i8_ty.const_zero())?;
+    let ptr = m.resolve(g)?.as_global_constant_ptr();
+    let auth_key = m.i32_type().const_zero();
     let disc = m.i64_type().const_int(1i64);
     let addr_disc = m.ptr_type_in::<0>().const_null();
-    let signed = m.ptr_auth(ptr, key, disc, addr_disc, ptr)?;
-    m.add_global("signed", signed)?;
+    let signed = m.ptr_auth(ptr, auth_key, disc, addr_disc, ptr)?;
+    key.globals().add_global("signed", signed)?;
 
-    let text = module_text(&m);
+    let text = module_text(m);
     assert_line(
         &text,
         "@signed = global ptr ptrauth (ptr @g, i32 0, i64 1, ptr null, ptr @g)",
@@ -1005,19 +1028,19 @@ fn ptrauth_constructor_requires_five_operand_shape() -> Result<(), IrError> {
 
     // Resolving the pointer rebuilds the constant under the same writer.
     let forward = m.forward_ref_value_placeholder(ptr.ty())?;
-    let pending = m.ptr_auth(forward.as_constant(), key, disc, addr_disc, ptr)?;
-    m.add_global("pending", pending)?;
+    let pending = m.ptr_auth(forward.as_constant(), auth_key, disc, addr_disc, ptr)?;
+    key.globals().add_global("pending", pending)?;
     assert!(matches!(
         m.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
     ));
     forward.replace_all_uses_with(ptr.as_erased())?;
     assert_line(
-        &module_text(&m),
+        &module_text(m),
         "@pending = global ptr ptrauth (ptr @g, i32 0, i64 1, ptr null, ptr @g)",
     );
 
-    let bad = m.ptr_auth(ptr, key, disc, addr_disc, key);
+    let bad = m.ptr_auth(ptr, auth_key, disc, addr_disc, auth_key);
     assert_eq!(
         bad,
         Err(IrError::from(PtrAuthRequirement::DeactivationSymbolType))
@@ -1031,15 +1054,21 @@ fn ptrauth_constructor_requires_five_operand_shape() -> Result<(), IrError> {
         [],
         llvmkit_ir::ConstantExprOptions::new().source_ty(i8_ty.as_type()),
     )?;
-    let bad_deactivation = m.ptr_auth(ptr, key, disc, addr_disc, constant_expr_pointer);
+    let bad_deactivation = m.ptr_auth(ptr, auth_key, disc, addr_disc, constant_expr_pointer);
     assert_eq!(
         bad_deactivation,
         Err(IrError::from(PtrAuthRequirement::DeactivationSymbolValue))
     );
 
-    let defaulted = m.ptr_auth(ptr, key, m.i64_type().const_zero(), addr_disc, addr_disc)?;
-    m.add_global("defaulted", defaulted)?;
-    let text = module_text(&m);
+    let defaulted = m.ptr_auth(
+        ptr,
+        auth_key,
+        m.i64_type().const_zero(),
+        addr_disc,
+        addr_disc,
+    )?;
+    key.globals().add_global("defaulted", defaulted)?;
+    let text = module_text(m);
     assert_line(&text, "@defaulted = global ptr ptrauth (ptr @g, i32 0)");
     Ok(())
 }

@@ -24,15 +24,15 @@ fn add_sub_allones_binds_operands() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sub = b.int_sub::<i32, _, _, _>(x, y, "s")?;
     let neg_one = i32_ty.const_int(-1_i32);
     let add = b.int_add::<i32, _, _, _>(sub, neg_one, "r")?;
 
-    let view = view_of(b.view(add).as_erased());
+    let view = view_of(b.resolve(add)?.as_erased());
     let (mx, my) = m_add(m_one_use(m_sub(m_value(), m_value())), m_all_ones())
         .match_view(&view)
         .expect("pattern should match");
@@ -51,17 +51,17 @@ fn one_use_gate_rejects_multi_use_subexpr() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sub = b.int_sub::<i32, _, _, _>(x, y, "s")?;
     let neg_one = i32_ty.const_int(-1_i32);
     let add = b.int_add::<i32, _, _, _>(sub, neg_one, "r")?;
     // Second user of `sub`, so it no longer has one use.
     let _other = b.int_add::<i32, _, _, _>(sub, x, "o")?;
 
-    let view = view_of(b.view(add).as_erased());
+    let view = view_of(b.resolve(add)?.as_erased());
     assert!(
         m_add(m_one_use(m_sub(m_value(), m_value())), m_all_ones())
             .match_view(&view)
@@ -86,14 +86,14 @@ fn commutative_add_matches_swapped_operands() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     // add %y, %x  (x is the second operand)
     let add = b.int_add::<i32, _, _, _>(y, x, "r")?;
 
-    let view = view_of(b.view(add).as_erased());
+    let view = view_of(b.resolve(add)?.as_erased());
     // Non-commutative fails (x is not operand 0)...
     assert!(
         m_add(m_specific(x.as_erased()), m_value())
@@ -117,19 +117,19 @@ fn not_and_neg_sugar() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let v: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let v: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let not = b.int_xor::<i32, _, _, _>(v, i32_ty.const_int(-1_i32), "n")?;
     let neg = b.int_sub::<i32, _, _, _>(i32_ty.const_int(0_i32), v, "g")?;
 
     let (nv,) = m_not(m_value())
-        .match_view(&view_of(b.view(not).as_erased()))
+        .match_view(&view_of(b.resolve(not)?.as_erased()))
         .expect("m_not should match xor v, -1");
     assert_eq!(nv, v.as_erased());
 
     let (gv,) = m_neg(m_value())
-        .match_view(&view_of(b.view(neg).as_erased()))
+        .match_view(&view_of(b.resolve(neg)?.as_erased()))
         .expect("m_neg should match sub 0, v");
     assert_eq!(gv, v.as_erased());
     Ok(())
@@ -146,15 +146,15 @@ fn load_of_gep_binds_base() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let base: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
-    let idx: IntValue<'_, IntDyn, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let base: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let idx: IntValue<'_, IntDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     let gep = b.gep(i32_ty, base, [idx], "p")?;
     let load = b.load(i32_ty, gep, "v")?;
 
     let (bound,): (Value<'_, _>,) = m_load(m_gep(m_value()))
-        .match_view(&view_of(b.view(load)))
+        .match_view(&view_of(b.resolve(load)?))
         .expect("load-of-gep should match");
     assert_eq!(bound, base.as_erased());
     Ok(())
@@ -167,7 +167,7 @@ fn constant_predicates() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     // Materialised constants; matched directly as Values.
     let zero = i32_ty.const_int(0_i32).as_erased();
@@ -206,21 +206,21 @@ fn two_step_specific_reuse() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let or = b.int_or::<i32, _, _, _>(x, y, "o")?;
     let and = b.int_and::<i32, _, _, _>(x, y, "a")?;
 
     // Step 1: bind (a, b) from the `or`.
     let (a, bb) = m_or(m_value(), m_value())
-        .match_view(&view_of(b.view(or).as_erased()))
+        .match_view(&view_of(b.resolve(or)?.as_erased()))
         .expect("or matches");
     // Step 2: require the `and` to use exactly those, in either order.
     assert!(
         m_c_and(m_specific(a), m_specific(bb))
-            .match_view(&view_of(b.view(and).as_erased()))
+            .match_view(&view_of(b.resolve(and)?.as_erased()))
             .is_some()
     );
     Ok(())
@@ -236,20 +236,21 @@ fn m_phi_binds_phi_kind() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
 
     // join(%p: i32): two unconditional predecessors merge here, each
     // carrying its own constant into the head-phi: `[1, entry], [2, other]`.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+    let (join, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let join_label = join.id();
 
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .br_with_args(join_label, &[i32_ty.const_int(1_i32).as_erased()])?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(other)
+        .position_at_end(other)?
         .br_with_args(join_label, &[i32_ty.const_int(2_i32).as_erased()])?;
 
     let view = view_of(params[0]);
@@ -267,13 +268,13 @@ fn m_phi_rejects_non_phi() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let add = b.int_add::<i32, _, _, _>(x, y, "r")?;
 
-    let view = view_of(b.view(add).as_erased());
+    let view = view_of(b.resolve(add)?.as_erased());
     assert!(m_phi().match_view(&view).is_none());
     Ok(())
 }
@@ -288,26 +289,27 @@ fn m_phi_composes_with_m_one_use() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
 
     // join(%p: i32): two unconditional predecessors merge here, carrying
     // `[1, entry], [2, other]` into the head-phi.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+    let (join, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let join_label = join.id();
 
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .br_with_args(join_label, &[i32_ty.const_int(1_i32).as_erased()])?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(other)
+        .position_at_end(other)?
         .br_with_args(join_label, &[i32_ty.const_int(2_i32).as_erased()])?;
 
     // Exactly one use of the phi result: the return.
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(join)
+        .position_at_end(join)?
         .ret(p)?;
 
     let view = view_of(params[0]);

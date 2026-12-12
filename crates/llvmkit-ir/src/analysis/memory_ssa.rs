@@ -692,7 +692,9 @@ mod tests {
         let mut layout = module.layout_token();
         let context = layout.module();
         let function = context.add_typed_function::<i32, (), _>("f", Linkage::External)?;
-        let block = context.view(function).append_basic_block(context, "entry");
+        let block = context
+            .resolve(function)?
+            .append_basic_block(&mut layout, "entry")?;
         let builder = IrBuilder::at_end(&mut layout, block)?;
         let slot = builder.alloca(context.i32_type(), "slot")?;
         builder.store(context.i32_type().const_int(7_u32), slot)?;
@@ -702,7 +704,7 @@ mod tests {
         let module = module.verify()?;
         let read = module.verified_read();
         let function = function.as_function().as_dyn();
-        let dominators = DominatorTree::new(module.view(function));
+        let dominators = DominatorTree::new(module.resolve(function)?);
         let alias = AAResults::with_basic_aa(&read, function)?;
         let mut graph = MemorySsa::build(&alias, &dominators)?;
         graph.verify(&alias, &dominators)?;

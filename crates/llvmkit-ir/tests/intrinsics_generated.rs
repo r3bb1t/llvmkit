@@ -219,7 +219,7 @@ fn verifier_accepts_extra_valid_intrinsic_declaration_attribute() -> Result<(), 
     let i32_ty = m.i32_type();
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty.as_type()])?;
     let abs = m.get_or_insert_intrinsic_declaration(&descriptor)?;
-    m.view(abs).add_attribute(
+    m.resolve(abs)?.add_attribute(
         &m,
         AttrIndex::Function,
         Attribute::enum_attr(AttrKind::NoInline).expect("enum attribute"),
@@ -242,11 +242,11 @@ fn verifier_rejects_nonconstant_immarg_operand() -> Result<(), IrError> {
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty.as_type()])?;
     let abs = m.get_or_insert_intrinsic_declaration(&descriptor)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
-    let is_poison: IntValue<'_, bool, _> = m.view(caller).param(1)?.try_into()?;
-    b.call_builder(m.view(abs))
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
+    let is_poison: IntValue<'_, bool, _> = m.resolve(caller)?.param(1)?.try_into()?;
+    b.call_builder(m.resolve(abs)?)
         .arg(x)
         .arg(is_poison)
         .name("abs")
@@ -276,16 +276,16 @@ fn descriptor_call_builder_returns_intrinsic_view() -> Result<(), IrError> {
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty.as_type()])?;
     let caller_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let view = b
         .intrinsic_call_builder(&descriptor)?
         .arg(x)
         .arg(i1_ty.const_int(false))
         .name("abs")
         .build()?;
-    let view = b.view(view);
+    let view = b.resolve(view)?;
     assert_eq!(view.intrinsic_id(), IntrinsicId::ABS);
     assert_eq!(view.descriptor()?, descriptor);
     let ret: IntValue<'_, i32, _> = view.return_value().expect("abs returns value").try_into()?;
@@ -313,11 +313,11 @@ fn mem_intrinsic_wrapper_narrows_generated_memory_call() -> Result<(), IrError> 
         [ptr_ty.as_type(), ptr_ty.as_type(), i64_ty.as_type()],
     )?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let dst: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(caller).param(0)?.try_into()?;
-    let src: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(caller).param(1)?.try_into()?;
-    let len: IntValue<'_, i64, _> = m.view(caller).param(2)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let dst: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(caller)?.param(0)?.try_into()?;
+    let src: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(caller)?.param(1)?.try_into()?;
+    let len: IntValue<'_, i64, _> = m.resolve(caller)?.param(2)?.try_into()?;
     let view = b.intrinsic_call(
         &descriptor,
         &[
@@ -329,7 +329,7 @@ fn mem_intrinsic_wrapper_narrows_generated_memory_call() -> Result<(), IrError> 
         "",
     )?;
 
-    let view = b.view(view);
+    let view = b.resolve(view)?;
     let mem = MemIntrinsic::try_from_intrinsic(view)?;
     assert_eq!(mem.inner().intrinsic_id(), IntrinsicId::MEMCPY);
     assert!(LifetimeIntrinsic::try_from_intrinsic(view).is_err());
@@ -354,11 +354,11 @@ fn mem_intrinsic_wrapper_narrows_generated_inline_memory_calls() -> Result<(), I
         [ptr_ty.as_type(), ptr_ty.as_type(), i64_ty.as_type()],
     )?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let dst: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(caller).param(0)?.try_into()?;
-    let src: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(caller).param(1)?.try_into()?;
-    let len: IntValue<'_, i64, _> = m.view(caller).param(2)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let dst: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(caller)?.param(0)?.try_into()?;
+    let src: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(caller)?.param(1)?.try_into()?;
+    let len: IntValue<'_, i64, _> = m.resolve(caller)?.param(2)?.try_into()?;
 
     let memcpy_inline =
         IntrinsicId::lookup("llvm.memcpy.inline.p0.p0.i64").expect("memcpy.inline intrinsic");
@@ -376,7 +376,7 @@ fn mem_intrinsic_wrapper_narrows_generated_inline_memory_calls() -> Result<(), I
         ],
         "",
     )?;
-    assert!(MemIntrinsic::try_from_intrinsic(b.view(memcpy)).is_ok());
+    assert!(MemIntrinsic::try_from_intrinsic(b.resolve(memcpy)?).is_ok());
 
     let memset_inline =
         IntrinsicId::lookup("llvm.memset.inline.p0.i64").expect("memset.inline intrinsic");
@@ -392,7 +392,7 @@ fn mem_intrinsic_wrapper_narrows_generated_inline_memory_calls() -> Result<(), I
         ],
         "",
     )?;
-    assert!(MemIntrinsic::try_from_intrinsic(b.view(memset)).is_ok());
+    assert!(MemIntrinsic::try_from_intrinsic(b.resolve(memset)?).is_ok());
 
     b.ret_void()?;
     m.verify_borrowed()?;
@@ -410,12 +410,12 @@ fn lifetime_intrinsic_wrapper_narrows_generated_lifetime_call() -> Result<(), Ir
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::LIFETIME_START, [ptr_ty.as_type()])?;
     let caller_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let ptr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let ptr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let view = b.intrinsic_call(&descriptor, &[ptr.as_erased()], "")?;
 
-    let view = b.view(view);
+    let view = b.resolve(view)?;
     let lifetime = LifetimeIntrinsic::try_from_intrinsic(view)?;
     assert_eq!(lifetime.inner().intrinsic_id(), IntrinsicId::LIFETIME_START);
     assert!(MemIntrinsic::try_from_intrinsic(view).is_err());
@@ -435,9 +435,9 @@ fn descriptor_call_builder_rejects_wrong_argument_count() -> Result<(), IrError>
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty.as_type()])?;
     let caller_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let err = b
         .intrinsic_call(&descriptor, &[x.as_erased()], "bad")
         .expect_err("missing immarg is rejected before call emission");
@@ -663,9 +663,9 @@ fn asm_writer_prints_generated_intrinsic_immediate_argument_comments() -> Result
     let descriptor = IntrinsicDescriptor::new(id, [ptr_ty.as_type()])?;
     let caller_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let ptr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(caller).param(0)?.try_into()?;
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let ptr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(caller)?.param(0)?.try_into()?;
     b.intrinsic_call(
         &descriptor,
         &[ptr.as_erased(), i32_ty.const_int(1_i32).as_erased()],

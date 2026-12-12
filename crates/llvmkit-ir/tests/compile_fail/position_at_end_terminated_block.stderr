@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/compile_fail/position_at_end_terminated_block.rs:27:64
+  --> tests/compile_fail/position_at_end_terminated_block.rs:33:64
    |
-27 |     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(terminated);
+33 |     let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(terminated)?;
    |                                                --------------- ^^^^^^^^^^ expected `BasicBlock<'_, (), Unterminated, ..., _>`, found `BasicBlock<'_, (), Terminated, ...>`
    |                                                |
    |                                                arguments to this method are incorrect
@@ -15,9 +15,9 @@ note: method defined here
    |            ^^^^^^^^^^^^^^^
 
 error[E0308]: mismatched types
-  --> tests/compile_fail/position_at_end_terminated_block.rs:28:68
+  --> tests/compile_fail/position_at_end_terminated_block.rs:34:68
    |
-28 |     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(terminated_other);
+34 |     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(terminated_other);
    |                                                ------------------- ^^^^^^^^^^^^^^^^ expected `BasicBlock<'_, (), Unterminated, ..., _>`, found `BasicBlock<'_, (), Terminated, ...>`
    |                                                |
    |                                                arguments to this method are incorrect

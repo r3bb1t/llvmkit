@@ -65,16 +65,16 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
         .param_name(3, "rdx")
         .build()?;
 
-    let entry = m.view(add_fn).append_basic_block(m, "entry");
+    let entry = m.resolve(add_fn)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::at_end(key, entry)?;
 
-    let rax: IntValue<'_, i64, _> = m.view(add_fn).param(0)?.try_into()?;
-    let rbx: IntValue<'_, i64, _> = m.view(add_fn).param(1)?.try_into()?;
-    let rcx: IntValue<'_, i64, _> = m.view(add_fn).param(2)?.try_into()?;
+    let rax: IntValue<'_, i64, _> = m.resolve(add_fn)?.param(0)?.try_into()?;
+    let rbx: IntValue<'_, i64, _> = m.resolve(add_fn)?.param(1)?.try_into()?;
+    let rcx: IntValue<'_, i64, _> = m.resolve(add_fn)?.param(2)?.try_into()?;
     // `rdx` is part of the signature but unused in the body; read it anyway
     // so the example shows all four register params arriving as typed `i64`
     // values.
-    let _rdx: IntValue<'_, i64, _> = m.view(add_fn).param(3)?.try_into()?;
+    let _rdx: IntValue<'_, i64, _> = m.resolve(add_fn)?.param(3)?.try_into()?;
 
     let t0 = b.trunc(rax, i32_ty, "")?;
     let t1 = b.trunc(rbx, i32_ty, "")?;
@@ -91,7 +91,7 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
         .unnamed_addr(UnnamedAddr::Local)
         .return_attribute(AttrKind::NoUndef)
         .build()?;
-    let entry = m.view(main_fn).append_basic_block(m, "entry");
+    let entry = m.resolve(main_fn)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::at_end(key, entry)?;
     let one = i32_ty.const_int(1_i32);
     let one_v = IntValue::<i32, _>::try_from(one.as_erased())?;

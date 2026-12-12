@@ -9,34 +9,35 @@
 //! as the value type.
 //!
 //! Materialise a global through
-//! [`Module::add_global`](Module::add_global) /
-//! [`Module::add_global_constant`](Module::add_global_constant) /
-//! [`Module::global_builder`](Module::global_builder).
+//! [`Globals::add_global`] /
+//! [`Globals::add_global_constant`] /
+//! [`Globals::global_builder`].
 
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::comdat::ComdatRef;
 use super::constant::{Constant, IsConstant};
+use super::constants::ConstantIntValue;
 use super::derived_types::PointerType;
 use super::error::{IrError, IrResult, ValueCategoryLabel};
 use super::global_value::{
-    DllStorageClass, Linkage, ThreadLocalMode, Visibility, is_implicit_dso_local,
+    DllStorageClass, GlobalEditor, GlobalProperties, Linkage, ThreadLocalMode, Visibility,
+    is_implicit_dso_local,
 };
-use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
+use super::layout_token::LayoutToken;
+use super::metadata::{MetadataAttachmentSet, StoredBrand};
+use super::module::{ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
+use super::pass_context::Globals;
 use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
     GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData,
     ValueSlot, ValueSlotAccess, sealed,
 };
-use super::value_id::GlobalId;
+use super::value_id::{GlobalId, ViewIn};
 use crate::Branded;
 use crate::support::alignment::MaybeAlign;
-
-use super::constants::ConstantIntValue;
-use super::metadata::MetadataAttachmentSet;
-use super::metadata::{MetadataAttachmentKind, MetadataId, StoredBrand};
 use core::cell::{Cell, RefCell};
 
 // --------------------------------------------------------------------------
@@ -124,45 +125,245 @@ pub(super) struct GlobalVariableData {
     pub(super) value_type: TypeSlot,
     pub(super) address_space: AddressSpace,
     pub(super) is_constant: bool,
-    pub(super) externally_initialized: Cell<bool>,
-    pub(super) initializer: Cell<Option<ValueSlot>>,
-    pub(super) linkage: Cell<Linkage>,
-    /// `GlobalValue::IsDSOLocal`. See [`GlobalVariable::is_dso_local`].
-    dso_local: Cell<bool>,
-    pub(super) visibility: Cell<Visibility>,
-    pub(super) dll_storage_class: Cell<DllStorageClass>,
-    pub(super) thread_local_mode: Cell<ThreadLocalMode>,
-    pub(super) unnamed_addr: Cell<UnnamedAddr>,
-    pub(super) align: Cell<MaybeAlign>,
-    pub(super) section: RefCell<Option<String>>,
-    pub(super) partition: RefCell<Option<String>>,
-    /// Comdat name (no leading `$`). The actual `ComdatData` lives in
-    /// the owning module's comdat storage.
-    pub(super) comdat: RefCell<Option<String>>,
-    pub(super) code_model: Cell<Option<CodeModel>>,
-    pub(super) sanitizer_metadata: Cell<Option<SanitizerMetadata>>,
-    pub(super) metadata: RefCell<MetadataAttachmentSet<StoredBrand>>,
+    externally_initialized: Cell<bool>,
+    initializer: Cell<Option<ValueSlot>>,
+    properties: RefCell<GlobalProperties>,
+    align: Cell<MaybeAlign>,
+    section: RefCell<Option<String>>,
+    comdat: RefCell<Option<String>>,
+    code_model: Cell<Option<CodeModel>>,
+    sanitizer_metadata: Cell<Option<SanitizerMetadata>>,
 }
 
-// Construction goes through `GlobalBuilder::into_data`.
-
 impl GlobalVariableData {
-    pub(super) fn is_dso_local(&self) -> bool {
-        self.dso_local.get()
+    pub(super) fn initializer(&self) -> Option<ValueSlot> {
+        self.initializer.get()
+    }
+
+    // Both the setter and RAUW must already be publishing a checked edit.
+    pub(super) fn set_initializer(&self, _: &PendingSemanticEdit<'_>, value: Option<ValueSlot>) {
+        self.initializer.set(value);
+    }
+
+    pub(super) fn properties(&self) -> core::cell::Ref<'_, GlobalProperties> {
+        self.properties.borrow()
+    }
+
+    pub(super) fn align(&self) -> MaybeAlign {
+        self.align.get()
     }
 }
 
-impl<B: ModuleBrand> Module<B, Unverified> {
-    /// Set the DSO-local bit of a global in this module.
-    pub fn set_global_dso_local(&mut self, id: GlobalId<B>, dso_local: bool) -> IrResult<()> {
-        let global = self.try_view(id).ok_or(IrError::ForeignValueId)?;
-        if global.is_dso_local() == dso_local {
-            return self.core_ref().require_coherent();
+impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
+    /// A `ptr`-typed constant pointing `off` bytes into this global, printed as
+    /// `getelementptr inbounds (i8, ptr @<global>, i64 off)`.
+    ///
+    /// For the common byte-offset-into-global case, this materialises a compact
+    /// special GEP-offset constant. Use the represented `ConstantExpr`
+    /// constructors when you need a parser-needed LLVM constant-expression form
+    /// outside this byte-offset helper. `off == 0` is equivalent to
+    /// [`GlobalVariable::as_constant`] but always prints the gep form; prefer
+    /// `as_constant` for the zero case.
+    pub fn as_global_constant_ptr_offset(
+        &mut self,
+        global: GlobalId<B>,
+        off: i64,
+        addr_space: AddressSpace,
+    ) -> IrResult<Constant<'ctx, B>> {
+        self.global_ptr_offset(global, off, Some(addr_space))
+    }
+
+    /// A pointer `off` bytes into this global, in the global's address space.
+    pub fn ptr_offset(&mut self, global: GlobalId<B>, off: i64) -> IrResult<Constant<'ctx, B>> {
+        self.global_ptr_offset(global, off, None)
+    }
+
+    fn global_ptr_offset(
+        &mut self,
+        global: GlobalId<B>,
+        off: i64,
+        addr_space: Option<AddressSpace>,
+    ) -> IrResult<Constant<'ctx, B>> {
+        let owner = self.module();
+        let global = global.resolve_checked(owner)?;
+        let ptr_ty = owner
+            .ptr_type(addr_space.unwrap_or_else(|| global.address_space()))
+            .as_type()
+            .slot_trusting_same_module();
+        let id = owner
+            .context()
+            .intern_constant_gep_offset(ptr_ty, global.id, off);
+        Ok(Constant::from_parts(Value::from_parts(id, owner, ptr_ty)))
+    }
+
+    /// An `i64` constant equal to `base_addr - other_addr`, printed as the
+    /// const-expr `sub (i64 ptrtoint (ptr @base to i64), i64 ptrtoint (ptr
+    /// @other to i64))`.
+    ///
+    /// This specialised symbol-delta constant materialises the two-symbol
+    /// difference form needed to bake a link-time delta into a global
+    /// initializer; it is separate from the represented parser-needed
+    /// `ConstantExpr` opcode subset. lld resolves the subtraction at link time,
+    /// so the delta is a real constant in the image without either absolute
+    /// address being known at emit time. Use it to express an address as
+    /// store `globals.try_delta_from(real, anchor)?` in a data global and add it to
+    /// `ptrtoint @anchor` at the use site. Both globals must be defined symbols
+    /// in the final image.
+    pub fn try_delta_from(
+        &mut self,
+        base: GlobalId<B>,
+        other: GlobalId<B>,
+    ) -> IrResult<ConstantIntValue<'ctx, i64, B>> {
+        let owner = self.module();
+        let base = base.resolve_checked(owner)?;
+        let other = other.resolve_checked(owner)?;
+        let module = owner.module();
+        let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
+        let id = module
+            .context()
+            .intern_constant_symbol_delta(i64_ty, base.id, other.id);
+        Ok(ConstantIntValue::<i64, B>::from_parts_typed(
+            Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
+        ))
+    }
+
+    /// An `i64` constant equal to `(base_addr - other_addr) + addend`, printed
+    /// as `add (i64 sub (i64 ptrtoint(@real), i64 ptrtoint(@anchor)),
+    /// i64 K)` -- the encrypted-delta form.
+    pub fn try_delta_from_plus(
+        &mut self,
+        base: GlobalId<B>,
+        other: GlobalId<B>,
+        addend: i64,
+    ) -> IrResult<ConstantIntValue<'ctx, i64, B>> {
+        let owner = self.module();
+        let base = base.resolve_checked(owner)?;
+        let other = other.resolve_checked(owner)?;
+        let module = owner.module();
+        let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
+        let id = module
+            .context()
+            .intern_constant_symbol_delta_plus(i64_ty, base.id, other.id, addend);
+        Ok(ConstantIntValue::<i64, B>::from_parts_typed(
+            Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
+        ))
+    }
+
+    /// Resolve a live [`GlobalVariable`] in this module and lend exclusive editing authority.
+    pub fn edit_global(
+        self,
+        id: GlobalId<B>,
+    ) -> IrResult<GlobalEditor<'edit, 'ctx, B, GlobalVariable<'ctx, B>>> {
+        let target = id.resolve_checked(self.module())?;
+        Ok(GlobalEditor::new(self, target, &target.data().properties))
+    }
+}
+
+/// Both the constructor and setInitializer require the initializer's type
+/// to equal the variable's value type. Admit the caller's constant first,
+/// then read its current type in the same arena as the checked value type.
+fn initializer_slot<'ctx, B: ModuleBrand, C: Capability>(
+    module: ModuleRef<'ctx, B>,
+    expected: TypeSlot,
+    constant: Constant<'ctx, B, C>,
+) -> IrResult<ValueSlot> {
+    let slot = constant.as_erased().id().slot_in(module)?;
+    let actual = module.value_data(slot).ty;
+    if actual != expected {
+        return Err(IrError::TypeIdentityMismatch {
+            expected: Type::new(expected, module).rendered(),
+            got: Type::new(actual, module).rendered(),
+        });
+    }
+    Ok(slot)
+}
+
+impl<'ctx, B: ModuleBrand> GlobalEditor<'_, 'ctx, B, GlobalVariable<'ctx, B>> {
+    /// Set an initializer of the variable's declared type. Mirrors
+    /// `GlobalVariable::setInitializer`, with an error on a type mismatch.
+    pub fn set_initializer<Init: IsConstant<'ctx, B>>(&mut self, init: Init) -> IrResult<()> {
+        let global = self.target();
+        let initializer =
+            initializer_slot(global.module, global.data().value_type, init.as_constant())?;
+        self.retarget_initializer(Some(initializer))
+    }
+
+    /// Remove the initializer, leaving a declaration.
+    pub fn clear_initializer(&mut self) -> IrResult<()> {
+        self.retarget_initializer(None)
+    }
+
+    fn retarget_initializer(&mut self, new: Option<ValueSlot>) -> IrResult<()> {
+        let old = self.target().data().initializer();
+        if old == new {
+            return self.target().module.module().require_coherent();
         }
-        let edit = self.core_ref().begin_semantic_edit()?;
-        global.data().dso_local.set(dso_local);
-        edit.complete();
-        Ok(())
+        self.publish(|global, edit| {
+            edit.core().context().retarget_global_field_use(
+                global.id,
+                GlobalFieldKind::Initializer,
+                old,
+                new,
+            );
+            global.data().set_initializer(edit, new);
+        })
+    }
+
+    /// Set or clear alignment, as in `GlobalObject::setAlignment`.
+    pub fn set_align(&mut self, align: MaybeAlign) -> IrResult<()> {
+        self.publish(|global, _| global.data().align.set(align))
+    }
+
+    /// Mirrors `GlobalObject::setSection`.
+    pub fn set_section<S: Into<String>>(&mut self, section: S) -> IrResult<()> {
+        let section = section.into();
+        self.publish(|global, _| *global.data().section.borrow_mut() = Some(section))
+    }
+
+    /// Clear the section.
+    pub fn clear_section(&mut self) -> IrResult<()> {
+        self.publish(|global, _| *global.data().section.borrow_mut() = None)
+    }
+
+    /// Mirrors `GlobalVariable::setCodeModel`.
+    pub fn set_code_model(&mut self, model: CodeModel) -> IrResult<()> {
+        self.publish(|global, _| global.data().code_model.set(Some(model)))
+    }
+
+    /// Clear the code model.
+    pub fn clear_code_model(&mut self) -> IrResult<()> {
+        self.publish(|global, _| global.data().code_model.set(None))
+    }
+
+    /// Mirrors `GlobalValue::setSanitizerMetadata`.
+    pub fn set_sanitizer_metadata(&mut self, metadata: SanitizerMetadata) -> IrResult<()> {
+        self.publish(|global, _| global.data().sanitizer_metadata.set(Some(metadata)))
+    }
+
+    /// Mirrors `GlobalValue::removeSanitizerMetadata`.
+    pub fn clear_sanitizer_metadata(&mut self) -> IrResult<()> {
+        self.publish(|global, _| global.data().sanitizer_metadata.set(None))
+    }
+
+    /// Mirrors `GlobalVariable::setExternallyInitialized(true)`.
+    pub fn set_externally_initialized(&mut self) -> IrResult<()> {
+        self.publish(|global, _| global.data().externally_initialized.set(true))
+    }
+
+    /// Mirrors `GlobalVariable::setExternallyInitialized(false)`.
+    pub fn clear_externally_initialized(&mut self) -> IrResult<()> {
+        self.publish(|global, _| global.data().externally_initialized.set(false))
+    }
+
+    /// Attach an existing comdat from the target's module.
+    pub fn set_comdat<C: Capability>(&mut self, comdat: ComdatRef<'ctx, B, C>) -> IrResult<()> {
+        let name = comdat.name_in(self.target().module.id())?.to_owned();
+        self.publish(|global, _| *global.data().comdat.borrow_mut() = Some(name))
+    }
+
+    /// Clear the attached comdat.
+    pub fn clear_comdat(&mut self) -> IrResult<()> {
+        self.publish(|global, _| *global.data().comdat.borrow_mut() = None)
     }
 }
 
@@ -224,7 +425,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     }
 
     /// Storable, module-tagged [`GlobalId`] for this global (0.0.4),
-    /// resolvable via [`Module::view`](crate::Module::view) /
+    /// resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view).
     #[inline]
     pub fn id(self) -> GlobalId<B> {
@@ -254,96 +455,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
             .context()
             .intern_constant_global_value_ref(ptr_ty, self.id);
         Constant::from_parts(Value::from_parts(id, self.module, ptr_ty))
-    }
-
-    /// A `ptr`-typed constant pointing `off` bytes into this global, printed as
-    /// `getelementptr inbounds (i8, ptr @<self>, i64 off)`.
-    ///
-    /// For the common byte-offset-into-global case, this materialises a compact
-    /// special GEP-offset constant. Use the represented `ConstantExpr`
-    /// constructors when you need a parser-needed LLVM constant-expression form
-    /// outside this byte-offset helper. `off == 0` is equivalent to
-    /// [`Self::as_constant`] but always prints the gep form; prefer
-    /// `as_constant` for the zero case.
-    pub fn as_global_constant_ptr_offset(
-        self,
-        off: i64,
-        addr_space: AddressSpace,
-    ) -> Constant<'ctx, B, C> {
-        let module = self.module.module();
-        let ptr_ty = module
-            .ptr_type::<B>(addr_space)
-            .as_type()
-            .slot_trusting_same_module();
-        let id = module
-            .context()
-            .intern_constant_gep_offset(ptr_ty, self.id, off);
-        Constant::from_parts(Value::from_parts(id, self.module, ptr_ty))
-    }
-
-    /// A `ptr`-typed constant pointing `off` bytes into this global, preserving
-    /// this global's address space in both the GEP result and pointer operand.
-    pub fn ptr_offset(self, off: i64) -> Constant<'ctx, B, C> {
-        let module = self.module.module();
-        let ptr_ty = module
-            .ptr_type::<B>(self.address_space())
-            .as_type()
-            .slot_trusting_same_module();
-        let id = module
-            .context()
-            .intern_constant_gep_offset(ptr_ty, self.id, off);
-        Constant::from_parts(Value::from_parts(id, self.module, ptr_ty))
-    }
-
-    /// An `i64` constant equal to `self_addr - other_addr`, printed as the
-    /// const-expr `sub (i64 ptrtoint (ptr @self to i64), i64 ptrtoint (ptr
-    /// @other to i64))`.
-    ///
-    /// This specialised symbol-delta constant materialises the two-symbol
-    /// difference form needed to bake a link-time delta into a global
-    /// initializer; it is separate from the represented parser-needed
-    /// `ConstantExpr` opcode subset. lld resolves the subtraction at link time,
-    /// so the delta is a real constant in the image without either absolute
-    /// address being known at emit time. Use it to express an address as
-    /// store `real.try_delta_from(anchor)?` in a data global and add it to
-    /// `ptrtoint @anchor` at the use site. Both globals must be defined symbols
-    /// in the final image.
-    pub fn try_delta_from<OtherCapability: Capability>(
-        self,
-        other: GlobalVariable<'ctx, B, OtherCapability>,
-    ) -> IrResult<ConstantIntValue<'ctx, i64, B, C>> {
-        // Boundary: the caller's other global, admitted against this global's
-        // module before its slot is interned into a constant here.
-        let other_id = other.slot_in(self.module.id())?;
-        let module = self.module.module();
-        let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
-        let id = module
-            .context()
-            .intern_constant_symbol_delta(i64_ty, self.id, other_id);
-        Ok(ConstantIntValue::<i64, B, C>::from_parts_typed(
-            Constant::from_parts(Value::from_parts(id, self.module, i64_ty)),
-        ))
-    }
-
-    /// An `i64` constant equal to `(self_addr - other_addr) + addend`, printed
-    /// as `add (i64 sub (i64 ptrtoint(@real), i64 ptrtoint(@anchor)),
-    /// i64 K)` -- the encrypted-delta form.
-    pub fn try_delta_from_plus<OtherCapability: Capability>(
-        self,
-        other: GlobalVariable<'ctx, B, OtherCapability>,
-        addend: i64,
-    ) -> IrResult<ConstantIntValue<'ctx, i64, B, C>> {
-        // Boundary: the caller's other global, admitted against this global's
-        // module before its slot is interned into a constant here.
-        let other_id = other.slot_in(self.module.id())?;
-        let module = self.module.module();
-        let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
-        let id = module
-            .context()
-            .intern_constant_symbol_delta_plus(i64_ty, self.id, other_id, addend);
-        Ok(ConstantIntValue::<i64, B, C>::from_parts_typed(
-            Constant::from_parts(Value::from_parts(id, self.module, i64_ty)),
-        ))
     }
 
     fn data(self) -> &'ctx GlobalVariableData {
@@ -396,33 +507,23 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     /// [`IrError::InvalidValueName`] for a name containing a NUL byte, which
     /// `Value::setNameImpl` asserts against; the global keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this global's module — reachable with
-    /// two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
 
     /// Leave this global unnamed. Mirrors `Value::setName("")`.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this global's module — reachable with
-    /// two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
 
     /// `true` if this was declared with `constant` (vs `global`).
@@ -444,7 +545,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     /// *definitions*. Mirrors `GlobalVariable::hasInitializer`.
     #[inline]
     pub fn has_initializer(self) -> bool {
-        self.data().initializer.get().is_some()
+        self.data().initializer().is_some()
     }
 
     /// Whether the global has an initializer that every other instance of it
@@ -461,7 +562,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     /// Initializer constant, if any. Mirrors
     /// `GlobalVariable::getInitializer`.
     pub fn initializer(self) -> Option<Constant<'ctx, B, C>> {
-        let id = self.data().initializer.get()?;
+        let id = self.data().initializer()?;
         let value_data = self.module.value_data(id);
         Some(Constant::from_parts(Value::from_parts(
             id,
@@ -470,76 +571,20 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
         )))
     }
 
-    /// Set the initializer. Mirrors `GlobalVariable::setInitializer`.
-    ///
-    /// Errors with [`IrError::ForeignValueId`] when `init` was minted by
-    /// another module, and with [`IrError::TypeIdentityMismatch`] when its
-    /// type is not the global's value type; either way the existing
-    /// initializer stays. The brand `B` keeps out, at compile time, a constant
-    /// from a module with a *different* brand; two modules that share a brand
-    /// (`DynBrand`, or a re-issued named brand) are told apart only by the
-    /// module tag, which is checked first.
-    pub fn set_initializer<Init>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        init: Init,
-    ) -> IrResult<()>
-    where
-        Init: IsConstant<'ctx, B>,
-        C: CanMutate,
-    {
-        let constant = init.as_constant();
-        // Admitted before the type comparison below, which reads the
-        // constant's type slot against this module's arena.
-        let initializer = constant.slot_in(self.module.id())?;
-        if constant.ty().slot_trusting_same_module() != self.data().value_type {
-            let value_ty = self.value_type();
-            return Err(IrError::TypeIdentityMismatch {
-                expected: value_ty.rendered(),
-                got: constant.ty().rendered(),
-            });
-        }
-        self.retarget_initializer_use(Some(initializer));
-        self.data().initializer.set(Some(initializer));
-        Ok(())
-    }
-
-    /// Clear the initializer.
-    pub fn clear_initializer(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.retarget_initializer_use(None);
-        self.data().initializer.set(None);
-    }
-
-    /// Keep the initializer's reverse use edge in step with the cell.
-    fn retarget_initializer_use(self, new: Option<ValueSlot>)
-    where
-        C: CanMutate,
-    {
-        self.module.module().context().retarget_global_field_use(
-            self.id,
-            GlobalFieldKind::Initializer,
-            self.data().initializer.get(),
-            new,
-        );
-    }
-
     /// Linkage. Mirrors `GlobalValue::getLinkage`.
     #[inline]
     pub fn linkage(self) -> Linkage {
-        self.data().linkage.get()
+        self.data().properties().linkage
     }
 
     /// Whether the global resolves within its own linkage unit. Mirrors
     /// `GlobalValue::isDSOLocal`: one bit, which `dso_local` and
-    /// [`Module::set_global_dso_local`] sets, and [`Self::set_linkage`] and
-    /// [`Self::set_visibility`] set too when [`Self::is_implicit_dso_local`]
+    /// [`GlobalEditor::set_dso_local`] sets, and [`GlobalEditor::set_linkage`] and
+    /// [`GlobalEditor::set_visibility`] set too when [`Self::is_implicit_dso_local`]
     /// holds.
     #[inline]
     pub fn is_dso_local(self) -> bool {
-        self.data().is_dso_local()
+        self.data().properties().dso_local
     }
 
     /// Mirrors `GlobalValue::isImplicitDSOLocal`: a local linkage, or a
@@ -549,107 +594,34 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
         is_implicit_dso_local(self.linkage(), self.visibility())
     }
 
-    /// Update the linkage. Mirrors `GlobalValue::setLinkage`: a local linkage
-    /// resets the visibility and the DLL storage class to their defaults, and
-    /// a linkage under which the global is implicitly DSO-local sets
-    /// [`Self::is_dso_local`].
-    #[inline]
-    pub fn set_linkage(self, _module: &'ctx Module<B, Unverified>, linkage: Linkage)
-    where
-        C: CanMutate,
-    {
-        if linkage.is_local() {
-            self.data().visibility.set(Visibility::Default);
-            self.data().dll_storage_class.set(DllStorageClass::Default);
-        }
-        self.data().linkage.set(linkage);
-        if self.is_implicit_dso_local() {
-            self.data().dso_local.set(true);
-        }
-    }
-
     /// Visibility. Mirrors `GlobalValue::getVisibility`.
     #[inline]
     pub fn visibility(self) -> Visibility {
-        self.data().visibility.get()
-    }
-
-    /// Update visibility. Mirrors `GlobalValue::setVisibility`, which sets
-    /// [`Self::is_dso_local`] when the visibility makes the global implicitly
-    /// DSO-local. Its assertion that a local linkage keeps the default
-    /// visibility is not ported as a crash: the visibility is stored as given.
-    #[inline]
-    pub fn set_visibility(self, _module: &'ctx Module<B, Unverified>, vis: Visibility)
-    where
-        C: CanMutate,
-    {
-        self.data().visibility.set(vis);
-        if self.is_implicit_dso_local() {
-            self.data().dso_local.set(true);
-        }
+        self.data().properties().visibility
     }
 
     /// DLL storage class. Mirrors `GlobalValue::getDLLStorageClass`.
     #[inline]
     pub fn dll_storage_class(self) -> DllStorageClass {
-        self.data().dll_storage_class.get()
-    }
-
-    /// Update DLL storage class. Mirrors
-    /// `GlobalValue::setDLLStorageClass`.
-    #[inline]
-    pub fn set_dll_storage_class(self, _module: &'ctx Module<B, Unverified>, cls: DllStorageClass)
-    where
-        C: CanMutate,
-    {
-        self.data().dll_storage_class.set(cls);
+        self.data().properties().dll_storage_class
     }
 
     /// Thread-local mode. Mirrors `GlobalValue::getThreadLocalMode`.
     #[inline]
     pub fn thread_local_mode(self) -> ThreadLocalMode {
-        self.data().thread_local_mode.get()
-    }
-
-    /// Update thread-local mode. Mirrors
-    /// `GlobalValue::setThreadLocalMode`.
-    #[inline]
-    pub fn set_thread_local_mode(self, _module: &'ctx Module<B, Unverified>, tlm: ThreadLocalMode)
-    where
-        C: CanMutate,
-    {
-        self.data().thread_local_mode.set(tlm);
+        self.data().properties().thread_local_mode
     }
 
     /// Unnamed-addr marker. Mirrors `GlobalValue::getUnnamedAddr`.
     #[inline]
     pub fn unnamed_addr(self) -> UnnamedAddr {
-        self.data().unnamed_addr.get()
-    }
-
-    /// Update unnamed-addr marker. Mirrors
-    /// `GlobalValue::setUnnamedAddr`.
-    #[inline]
-    pub fn set_unnamed_addr(self, _module: &'ctx Module<B, Unverified>, value: UnnamedAddr)
-    where
-        C: CanMutate,
-    {
-        self.data().unnamed_addr.set(value);
+        self.data().properties().unnamed_addr
     }
 
     /// Required alignment, if any. Mirrors `GlobalValue::getAlign`.
     #[inline]
     pub fn align(self) -> MaybeAlign {
         self.data().align.get()
-    }
-
-    /// Set or clear the alignment. Mirrors `GlobalValue::setAlignment`.
-    #[inline]
-    pub fn set_align(self, _module: &'ctx Module<B, Unverified>, align: MaybeAlign)
-    where
-        C: CanMutate,
-    {
-        self.data().align.set(align);
     }
 
     /// `true` if the global has been pinned to a custom section.
@@ -664,49 +636,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
         self.data().section.borrow().clone()
     }
 
-    /// Set the section. Mirrors `GlobalValue::setSection`.
-    pub fn set_section<S>(self, _module: &'ctx Module<B, Unverified>, section: S)
-    where
-        S: Into<String>,
-        C: CanMutate,
-    {
-        *self.data().section.borrow_mut() = Some(section.into());
-    }
-
-    /// Clear the section.
-    pub fn clear_section(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().section.borrow_mut() = None;
-    }
-
     /// Partition name, if set. Mirrors
     /// `GlobalValue::getPartition`.
     pub fn partition(self) -> Option<String> {
-        self.data().partition.borrow().clone()
+        self.data().properties().partition.clone()
     }
 
     /// The per-global code model, if one is set. Mirrors
     /// `GlobalVariable::getCodeModel`.
     pub fn code_model(self) -> Option<CodeModel> {
         self.data().code_model.get()
-    }
-
-    /// Set the code model. Mirrors `GlobalVariable::setCodeModel`.
-    pub fn set_code_model(self, _module: &'ctx Module<B, Unverified>, model: CodeModel)
-    where
-        C: CanMutate,
-    {
-        self.data().code_model.set(Some(model));
-    }
-
-    /// Clear the code model.
-    pub fn clear_code_model(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.data().code_model.set(None);
     }
 
     /// The sanitizer metadata, if any. Mirrors
@@ -717,69 +656,10 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
         self.data().sanitizer_metadata.get()
     }
 
-    /// Set the sanitizer metadata. Mirrors
-    /// `GlobalValue::setSanitizerMetadata`.
-    pub fn set_sanitizer_metadata(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        metadata: SanitizerMetadata,
-    ) where
-        C: CanMutate,
-    {
-        self.data().sanitizer_metadata.set(Some(metadata));
-    }
-
-    /// Drop the sanitizer metadata. Mirrors
-    /// `GlobalValue::removeSanitizerMetadata`.
-    pub fn clear_sanitizer_metadata(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.data().sanitizer_metadata.set(None);
-    }
-
     /// Whether the global is memory-tagged. Mirrors
     /// `GlobalValue::isTagged`.
     pub fn is_tagged(self) -> bool {
         self.sanitizer_metadata().is_some_and(|m| m.memtag)
-    }
-
-    /// Set the partition. Mirrors
-    /// `GlobalValue::setPartition`.
-    pub fn set_partition<P>(self, _module: &'ctx Module<B, Unverified>, partition: P)
-    where
-        P: Into<String>,
-        C: CanMutate,
-    {
-        *self.data().partition.borrow_mut() = Some(partition.into());
-    }
-
-    /// Clear the partition.
-    pub fn clear_partition(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().partition.borrow_mut() = None;
-    }
-
-    /// Toggle the `externally_initialized` marker. Mirrors
-    /// `GlobalVariable::setExternallyInitialized`.
-    #[inline]
-    pub fn set_externally_initialized(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.data().externally_initialized.set(true);
-    }
-
-    /// Clearing twin of
-    /// [`set_externally_initialized`](Self::set_externally_initialized).
-    #[inline]
-    pub fn clear_externally_initialized(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        self.data().externally_initialized.set(false);
     }
 
     /// Comdat reference, if attached, at this global's capability. Mirrors
@@ -789,39 +669,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
         self.module.comdat(&name)
     }
 
-    /// Attach a comdat. The comdat must already exist in the owning module
-    /// (use [`Module::get_or_insert_comdat`](crate::Module::get_or_insert_comdat)
-    /// to materialise one). The brand on [`ComdatRef`] keeps out, at compile
-    /// time, a comdat of a module with a *different* brand; two modules that
-    /// share a brand (`DynBrand`, or a re-issued named brand) are told apart
-    /// by the module tag, so a comdat another module minted is refused with
-    /// [`IrError::ForeignComdat`] and the attachment stays as it was. Only the
-    /// comdat's name is read, so a comdat of any capability is accepted.
-    pub fn set_comdat<ComdatCapability: Capability>(
-        self,
-        _module: &'ctx Module<B, Unverified>,
-        comdat: ComdatRef<'ctx, B, ComdatCapability>,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        // Boundary: the caller's comdat, admitted against this global's module
-        // before its name is stored.
-        let name = comdat.name_in(self.module.id())?;
-        *self.data().comdat.borrow_mut() = Some(name.to_owned());
-        Ok(())
-    }
-
-    /// Clear the attached comdat.
-    pub fn clear_comdat(self, _module: &'ctx Module<B, Unverified>)
-    where
-        C: CanMutate,
-    {
-        *self.data().comdat.borrow_mut() = None;
-    }
-
     pub fn metadata(self) -> MetadataAttachmentSet<B> {
-        MetadataAttachmentSet::from_stored(&self.data().metadata.borrow())
+        MetadataAttachmentSet::from_stored(&self.data().properties().metadata)
     }
 
     /// Crate-internal: the stored attachment set, for the printer and the
@@ -829,26 +678,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     pub(crate) fn metadata_stored(
         self,
     ) -> core::cell::Ref<'ctx, MetadataAttachmentSet<StoredBrand>> {
-        self.data().metadata.borrow()
-    }
-
-    /// Set or replace one metadata attachment.
-    ///
-    /// `Err(IrError::ForeignMetadataId)` when `id` was minted by another
-    /// module — the module token proves *which* module may be mutated, and the
-    /// id's tag is what proves the node belongs to it.
-    pub fn set_metadata(
-        self,
-        module: &'ctx Module<B, Unverified>,
-        kind: MetadataAttachmentKind,
-        id: MetadataId<B>,
-    ) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        let id = id.into_stored(module.id())?;
-        self.data().metadata.borrow_mut().insert(kind, id);
-        Ok(())
+        core::cell::Ref::map(self.data().properties(), |data| &data.metadata)
     }
 }
 
@@ -895,15 +725,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B> for GlobalVari
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B> for GlobalVariable<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        GlobalVariable::set_name(self, module_token, name)
+        GlobalVariable::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        GlobalVariable::clear_name(self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        GlobalVariable::clear_name(self, key)
     }
 }
 impl<B: ModuleBrand + 'static, C: Capability> HasDebugLoc for GlobalVariable<'_, B, C> {
@@ -961,11 +791,11 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> TryFrom<Value<'ctx, B, C>>
 /// in `lib/IR/Globals.cpp`. Materialise via [`Self::build`].
 ///
 /// Constructed by
-/// [`Module::global_builder`](Module::global_builder).
+/// [`Globals::global_builder`].
 #[derive(Branded)]
 #[branded(Debug)]
-pub struct GlobalBuilder<'ctx, B: ModuleBrand> {
-    module: ModuleRef<'ctx, B>,
+pub struct GlobalBuilder<'edit, 'ctx, B: ModuleBrand> {
+    globals: Globals<'edit, 'ctx, B>,
     name: String,
     /// Kept as the caller's handle, not its slot, at `ReadOnly`: a type of
     /// any capability is accepted, `build` admits it through the checked
@@ -993,16 +823,15 @@ pub struct GlobalBuilder<'ctx, B: ModuleBrand> {
     comdat: Option<ComdatRef<'ctx, B, ReadOnly>>,
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> GlobalBuilder<'ctx, B> {
-    pub(super) fn new<M, N, T>(module: M, name: N, value_type: T) -> Self
+impl<'edit, 'ctx, B: ModuleBrand> GlobalBuilder<'edit, 'ctx, B> {
+    pub(super) fn new<N, T>(globals: Globals<'edit, 'ctx, B>, name: N, value_type: T) -> Self
     where
-        M: Into<ModuleRef<'ctx, B>>,
         N: Into<String>,
         T: IrType<'ctx, B>,
     {
-        let module = module.into();
+        let module = globals.module();
         Self {
-            module,
+            globals,
             name: name.into(),
             value_type: value_type.as_type().read_only(),
             // `GlobalVariable::GlobalVariable`: with no address space given,
@@ -1133,11 +962,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalBuilder<'ctx, B> {
 
     /// Attach an initializer.
     ///
-    /// The builder keeps the constant's handle, which [`build`](Self::build)
-    /// checks belongs to this module. Callers are responsible for supplying
-    /// an initializer whose type matches the global's value type (the
-    /// higher-level `Module::add_global` derives the value type from the
-    /// initializer, so they always agree by construction).
+    /// [`build`](Self::build) checks that the constant is live in this
+    /// module and its type matches the global's declared value type.
+    /// [`Globals::add_global`] derives the value type from its initializer.
     pub fn initializer<C: IsConstant<'ctx, B>>(mut self, init: C) -> Self {
         self.initializer = Some(init.as_constant().read_only());
         self
@@ -1146,31 +973,30 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalBuilder<'ctx, B> {
     /// Materialise the global, returning its storable [`GlobalId`]. Mirrors
     /// the second `GlobalVariable::GlobalVariable(Module &M, ...)` ctor.
     /// Resolve the id back into a borrowing [`GlobalVariable`] with
-    /// [`Module::view`](crate::Module::view).
+    /// [`Module::resolve`](crate::Module::resolve).
     ///
     /// Errors with [`IrError::ForeignType`] when the value type, with
     /// [`IrError::ForeignValueId`] when the initializer, and with
     /// [`IrError::ForeignComdat`] when the comdat, was minted by another
-    /// module sharing this brand; nothing is installed.
+    /// module sharing this brand. A different initializer type yields
+    /// [`IrError::TypeIdentityMismatch`]. All checks precede installation.
     pub fn build(self) -> IrResult<GlobalId<B>> {
         // Each handle's slot names a different type or value — or nothing — in
         // another module's arena, and a comdat's name a different comdat or
         // none, so all three are admitted before anything is installed.
-        let owner = self.module.id();
+        let module = self.globals.module();
+        let owner = module.id();
         let value_type = self.value_type.slot_in(owner)?;
         let initializer = self
             .initializer
-            .map(|constant| constant.slot_in(owner))
+            .map(|constant| initializer_slot(module, value_type, constant))
             .transpose()?;
         let comdat = self
             .comdat
             .map(|comdat| comdat.name_in(owner).map(str::to_owned))
             .transpose()?;
-        let module = self.module;
-        let (name, data, address_space) = self.into_data(value_type, initializer, comdat);
-        module
-            .install_global_variable(name, data, address_space)
-            .map(|g| g.id())
+        let (globals, name, data) = self.into_data(value_type, initializer, comdat);
+        globals.install_global_variable(name, data)
     }
 
     /// Lower the builder to its storage payload, holding what `build`
@@ -1180,9 +1006,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalBuilder<'ctx, B> {
         value_type: TypeSlot,
         initializer: Option<ValueSlot>,
         comdat: Option<String>,
-    ) -> (String, GlobalVariableData, AddressSpace) {
+    ) -> (Globals<'edit, 'ctx, B>, String, GlobalVariableData) {
         let GlobalBuilder {
-            module: _,
+            globals,
             name,
             value_type: _,
             address_space,
@@ -1206,22 +1032,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalBuilder<'ctx, B> {
             is_constant,
             externally_initialized: Cell::new(externally_initialized),
             initializer: Cell::new(initializer),
-            linkage: Cell::new(linkage),
-            // The bit the constructor's `setLinkage` and the parser's
-            // `setVisibility` leave, then `maybeSetDSOLocal`.
-            dso_local: Cell::new(dso_local || is_implicit_dso_local(linkage, visibility)),
-            visibility: Cell::new(visibility),
-            dll_storage_class: Cell::new(dll_storage_class),
-            thread_local_mode: Cell::new(thread_local_mode),
-            unnamed_addr: Cell::new(unnamed_addr),
+            properties: RefCell::new(GlobalProperties {
+                linkage,
+                dso_local: dso_local || is_implicit_dso_local(linkage, visibility),
+                visibility,
+                dll_storage_class,
+                thread_local_mode,
+                unnamed_addr,
+                partition,
+                metadata: MetadataAttachmentSet::new(),
+            }),
             align: Cell::new(align),
             section: RefCell::new(section),
-            partition: RefCell::new(partition),
             comdat: RefCell::new(comdat),
             code_model: Cell::new(None),
             sanitizer_metadata: Cell::new(None),
-            metadata: RefCell::new(MetadataAttachmentSet::new()),
         };
-        (name, data, address_space)
+        (globals, name, data)
     }
 }

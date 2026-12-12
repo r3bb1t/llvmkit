@@ -41,21 +41,21 @@ fn remove_incoming_backfills_from_the_end_like_upstream() -> Result<(), IrError>
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a = m.view(f).append_basic_block(m, "a");
-    let b_bb = m.view(f).append_basic_block(m, "b");
-    let c = m.view(f).append_basic_block(m, "c");
-    let join = m.view(f).append_basic_block(m, "join");
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let b_bb = m.resolve(f)?.append_basic_block(&mut key, "b")?;
+    let c = m.resolve(f)?.append_basic_block(&mut key, "c")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, b_lbl, c_lbl, join_lbl) = (a.id(), b_bb.id(), c.id(), join.id());
 
     for pred in [a, b_bb, c] {
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(pred)
+            .position_at_end(pred)?
             .br(join_lbl)?;
     }
 
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = bld
-        .view(bld.int_phi::<i32, _>("p")?)
+        .resolve(bld.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, a_lbl)?
         .add_incoming(2_i32, b_lbl)?
         .add_incoming(3_i32, c_lbl)?;
@@ -87,18 +87,18 @@ fn remove_incoming_deregisters_one_use_of_the_removed_value() -> Result<(), IrEr
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a = m.view(f).append_basic_block(m, "a");
-    let join = m.view(f).append_basic_block(m, "join");
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(a)
+        .position_at_end(a)?
         .br(join_lbl)?;
 
     // `7` interns to one constant, so both edges from `%a` are the same
     // SSA value: two use-list entries for one value.
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = bld
-        .view(bld.int_phi::<i32, _>("p")?)
+        .resolve(bld.int_phi::<i32, _>("p")?)?
         .add_incoming(7_i32, a_lbl)?
         .add_incoming(7_i32, a_lbl)?;
     let seven = i32_ty.const_int(7_i32).as_erased();
@@ -124,16 +124,16 @@ fn remove_incoming_rejects_an_out_of_range_index() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a = m.view(f).append_basic_block(m, "a");
-    let join = m.view(f).append_basic_block(m, "join");
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(a)
+        .position_at_end(a)?
         .br(join_lbl)?;
 
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = bld
-        .view(bld.int_phi::<i32, _>("p")?)
+        .resolve(bld.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, a_lbl)?;
 
     let err = phi.remove_incoming(m, 1).expect_err("index 1 of 1 is oob");
@@ -163,19 +163,19 @@ fn remove_incoming_leaves_the_verifier_to_flag_the_missing_edge() -> Result<(), 
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a = m.view(f).append_basic_block(m, "a");
-    let b_bb = m.view(f).append_basic_block(m, "b");
-    let join = m.view(f).append_basic_block(m, "join");
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let b_bb = m.resolve(f)?.append_basic_block(&mut key, "b")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, b_lbl, join_lbl) = (a.id(), b_bb.id(), join.id());
     for pred in [a, b_bb] {
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(pred)
+            .position_at_end(pred)?
             .br(join_lbl)?;
     }
 
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = bld
-        .view(bld.int_phi::<i32, _>("p")?)
+        .resolve(bld.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, a_lbl)?
         .add_incoming(2_i32, b_lbl)?;
     bld.ret(phi.as_int_value())?;
@@ -206,16 +206,16 @@ fn remove_incoming_never_deletes_an_emptied_phi() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a = m.view(f).append_basic_block(m, "a");
-    let join = m.view(f).append_basic_block(m, "join");
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(a)
+        .position_at_end(a)?
         .br(join_lbl)?;
 
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let phi = bld
-        .view(bld.int_phi::<i32, _>("p")?)
+        .resolve(bld.int_phi::<i32, _>("p")?)?
         .add_incoming(1_i32, a_lbl)?;
     bld.ret(phi.as_int_value())?;
 
@@ -224,7 +224,7 @@ fn remove_incoming_never_deletes_an_emptied_phi() -> Result<(), IrError> {
     // Still attached: the phi is rediscoverable in its block, unlike
     // upstream's `DeletePHIIfEmpty` path which would have erased it.
     let still_there = m
-        .view(f)
+        .resolve(f)?
         .basic_blocks()
         .find(|bb| bb.name().as_deref() == Some("join"))
         .expect("join block")
@@ -249,30 +249,30 @@ fn remove_incoming_through_phi_kind_covers_every_flavour() -> Result<(), IrError
     let vec_ty = VectorType::of(i32_ty, lanes::<2>());
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a = m.view(f).append_basic_block(m, "a");
-    let join = m.view(f).append_basic_block(m, "join");
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let (a_lbl, join_lbl) = (a.id(), join.id());
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(a)
+        .position_at_end(a)?
         .br(join_lbl)?;
 
-    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bld = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let fp = bld.fp_phi_dyn(f64_ty.as_dyn(), "fp")?;
     let pp = bld.pointer_phi_in_addrspace(ptr_ty, "pp")?;
     let vp = bld.phi_dyn(vec_ty.as_type(), "vp")?;
     for (phi, ty) in [
-        (bld.view(fp).to_erased(), f64_ty.as_type()),
-        (bld.view(pp).to_erased(), ptr_ty.as_type()),
-        (bld.view(vp).to_erased(), vec_ty.as_type()),
+        (bld.resolve(fp)?.to_erased(), f64_ty.as_type()),
+        (bld.resolve(pp)?.to_erased(), ptr_ty.as_type()),
+        (bld.resolve(vp)?.to_erased(), vec_ty.as_type()),
     ] {
         bld.phi_add_incoming_from_value(phi, ty.poison(), a_lbl)?;
     }
 
     // Rediscover each phi and remove its single incoming through `PhiKind`.
     for phi in [
-        bld.view(fp).to_erased(),
-        bld.view(pp).to_erased(),
-        bld.view(vp).to_erased(),
+        bld.resolve(fp)?.to_erased(),
+        bld.resolve(pp)?.to_erased(),
+        bld.resolve(vp)?.to_erased(),
     ] {
         let Some(InstructionKind::Phi(kind)) = InstructionView::try_from(phi)?.kind() else {
             panic!("expected the phi to rediscover as InstructionKind::Phi");

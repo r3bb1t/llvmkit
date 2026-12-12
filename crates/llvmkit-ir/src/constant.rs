@@ -37,12 +37,13 @@ use super::derived_types::{FloatType, IntType};
 use super::error::ValueCategoryLabel;
 use super::float_kind::{FloatDyn, IntoConstantFloat};
 use super::int_width::{IntDyn, IntoConstantInt};
+use super::layout_token::LayoutToken;
 use super::module::ModuleBrand;
 use super::value::ValueKindData;
 use crate::Branded;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::instr_types::{BinaryOpcode, CastOpcode};
-use crate::module::{Module, ModuleCore, ModuleRef, Unverified};
+use crate::module::{ModuleCore, ModuleRef};
 use crate::support::ap_int::ApInt;
 use crate::r#type::{Type, TypeData, TypeKind, TypeSlot, TypeSlotAccess};
 use crate::value::{
@@ -1912,15 +1913,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B> for Constant<'
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B> for Constant<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        self.as_erased().clear_name(module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        self.as_erased().clear_name(key)
     }
 }
 impl<B: ModuleBrand + 'static, C: Capability> HasDebugLoc for Constant<'_, B, C> {

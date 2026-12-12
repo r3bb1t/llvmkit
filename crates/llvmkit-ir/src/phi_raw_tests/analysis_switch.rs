@@ -113,10 +113,26 @@ fn build_switch_merge<'ctx, B: crate::UniqueBrand + 'ctx>(
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dflt = m.view(f).append_basic_block(m, "dflt");
-    let other = m.view(f).append_basic_block(m, "other");
-    let merge = m.view(f).append_basic_block(m, "merge");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
+    let dflt = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "dflt")
+        .expect("append block");
+    let other = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "other")
+        .expect("append block");
+    let merge = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "merge")
+        .expect("append block");
 
     let entry_lbl = entry.id();
     let dflt_lbl = dflt.id();
@@ -124,8 +140,10 @@ fn build_switch_merge<'ctx, B: crate::UniqueBrand + 'ctx>(
     let merge_lbl = merge.id();
 
     // entry: %e = add %a, 7 ; switch %a, default %dflt [ 0 -> merge, 1 -> other ]
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(entry)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let e = b.int_add(a, 7_i32, "e")?;
     let (_sealed, sw) = b.switch_dyn(a, dflt_lbl, "")?;
     sw.add_case(i32_ty.const_int(0_u32), merge_lbl)?
@@ -133,19 +151,26 @@ fn build_switch_merge<'ctx, B: crate::UniqueBrand + 'ctx>(
         .finish();
 
     // dflt: %d = add %a, 9 ; br merge
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(dflt);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(dflt)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let d = b.int_add(a, 9_i32, "d")?;
     b.br(merge_lbl)?;
 
     // other: ret 0
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(other)
+        .expect("open block");
     b.ret(i32_ty.const_int(0_u32))?;
 
     // merge: %p = phi i32 [ %e, entry ], [ %d, dflt ] ; ret %p
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(merge);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(merge)
+        .expect("open block");
     let p = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)
+        .expect("live ID")
         .add_incoming(e, entry_lbl)?
         .add_incoming(d, dflt_lbl)?;
     b.ret(p.as_int_value())?;
@@ -297,10 +322,26 @@ fn build_switch_default_parallel<'ctx, B: crate::UniqueBrand + 'ctx>(
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let mid = m.view(f).append_basic_block(m, "mid");
-    let shared = m.view(f).append_basic_block(m, "shared");
-    let new = m.view(f).append_basic_block(m, "new");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
+    let mid = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "mid")
+        .expect("append block");
+    let shared = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "shared")
+        .expect("append block");
+    let new = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "new")
+        .expect("append block");
 
     let entry_lbl = entry.id();
     let mid_lbl = mid.id();
@@ -308,8 +349,10 @@ fn build_switch_default_parallel<'ctx, B: crate::UniqueBrand + 'ctx>(
     let new_lbl = new.id();
 
     // entry: %e = add %a, 7 ; switch %a, default %shared [ 0 -> shared, 1 -> mid ]
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(entry)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let e = b.int_add(a, 7_i32, "e")?;
     let (_sealed, sw) = b.switch_dyn(a, shared_lbl, "")?;
     sw.add_case(i32_ty.const_int(0_u32), shared_lbl)?
@@ -317,22 +360,29 @@ fn build_switch_default_parallel<'ctx, B: crate::UniqueBrand + 'ctx>(
         .finish();
 
     // mid: %mv = add %a, 3 ; br shared
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(mid);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(mid)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let mv = b.int_add(a, 3_i32, "mv")?;
     b.br(shared_lbl)?;
 
     // shared: %p = phi i32 [ %e, entry ] (default), [ %e, entry ] (case 0), [ %mv, mid ] ; ret %p
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(shared);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(shared)
+        .expect("open block");
     let p = b
-        .view(b.int_phi::<i32, _>("p")?)
+        .resolve(b.int_phi::<i32, _>("p")?)
+        .expect("live ID")
         .add_incoming(e, entry_lbl)?
         .add_incoming(e, entry_lbl)?
         .add_incoming(mv, mid_lbl)?;
     b.ret(p.as_int_value())?;
 
     // new: ret 1  (no phi — a redirect onto it seeds an empty phi_values)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(new)
+        .expect("open block");
     b.ret(i32_ty.const_int(1_u32))?;
 
     Ok((f, shared_lbl, new_lbl))

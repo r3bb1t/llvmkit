@@ -50,9 +50,13 @@ fn bare_brand_builds_a_module() {
     let f = m
         .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)
         .expect("declare");
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let b = IrBuilder::at_end(&mut key, entry).expect("the block is the token's module's");
-    let (lhs, rhs) = m.view(f).params();
+    let (lhs, rhs) = m.resolve(f).expect("live ID").params();
     let sum = b.int_add(lhs, rhs, "sum").expect("add");
     b.ret(sum).expect("ret");
     let verified = module.verify().expect("verifies");
@@ -366,9 +370,9 @@ fn a_named_brand_emits_byte_identical_ir() -> Result<(), IrError> {
         let i32_ty = module.i32_type();
         let fn_ty = module.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = module.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = module.view(f).append_basic_block(module, "entry");
+        let entry = module.resolve(f)?.append_basic_block(key, "entry")?;
         let builder = IrBuilder::new_for::<Dyn>(key).try_position_at_end(entry)?;
-        let n: IntValue<'_, i32, _> = module.view(f).param(0)?.try_into()?;
+        let n: IntValue<'_, i32, _> = module.resolve(f)?.param(0)?.try_into()?;
         let sum = builder.int_add(n, 1_i32, "sum")?;
         builder.ret(sum)?;
         Ok(format!("{module}"))

@@ -2,11 +2,10 @@
 //!
 //! ## Upstream provenance
 //!
-//! Every fixture below is anchored on `test/Bitcode/compatibility.ll`
-//! (the canonical IR-backwards-compat suite). Each test cites the
-//! relevant `; CHECK:` line range. Aggregate-constant tests cite
-//! `unittests/IR/ConstantsTest.cpp`. Verifier negatives cite
-//! `Verifier::visitGlobalVariable` in `lib/IR/Verifier.cpp`.
+//! Formatting tests cite `test/Bitcode/compatibility.ll` and
+//! aggregate-constant tests cite `unittests/IR/ConstantsTest.cpp`.
+//! Verifier negatives cite `lib/IR/Verifier.cpp`. Tests of llvmkit's
+//! editor loans and module identities name the corresponding LLVM operation.
 
 use llvmkit_ir::comdat::SelectionKind;
 use llvmkit_ir::global_value::{DllStorageClass, ThreadLocalMode, Visibility};
@@ -30,14 +29,16 @@ fn module_text<B: ModuleBrand, S>(m: &Module<B, S>) -> String {
 /// initializer.
 #[test]
 fn simple_global_i32_zero() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.add_global("g1", zero).expect("add");
+    key.globals().add_global("g1", zero).expect("add");
     assert!(
-        module_text(&m).contains("@g1 = global i32 0\n"),
+        module_text(m).contains("@g1 = global i32 0\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -45,14 +46,16 @@ fn simple_global_i32_zero() {
 /// `@g2 = constant i32 0` -- a `constant` (immutable) global.
 #[test]
 fn simple_global_constant_i32_zero() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.add_global_constant("g2", zero).expect("add");
+    key.globals().add_global_constant("g2", zero).expect("add");
     assert!(
-        module_text(&m).contains("@g2 = constant i32 0\n"),
+        module_text(m).contains("@g2 = constant i32 0\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -61,14 +64,17 @@ fn simple_global_constant_i32_zero() {
 /// with explicit `external` keyword.
 #[test]
 fn external_declaration_global() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    m.add_external_global("g.external", i32_ty.as_type())
+    key.globals()
+        .add_external_global("g.external", i32_ty.as_type())
         .expect("add");
     assert!(
-        module_text(&m).contains("@g.external = external global i32\n"),
+        module_text(m).contains("@g.external = external global i32\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -77,15 +83,18 @@ fn external_declaration_global() {
 // ---------------------------------------------------------------------------
 
 fn linkage_text(linkage: Linkage) -> String {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g", i32_ty.as_type())
+    key.globals()
+        .global_builder("g", i32_ty.as_type())
         .linkage(linkage)
         .initializer(zero)
         .build()
         .expect("build");
-    module_text(&m)
+    module_text(m)
 }
 
 /// Mirrors `test/Bitcode/compatibility.ll`'s `@g.private`.
@@ -141,16 +150,19 @@ fn linkage_weak_odr() {
 /// `@g.extern_weak = extern_weak global i32` -- declaration-only.
 #[test]
 fn linkage_extern_weak_declaration() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    m.global_builder("g.extern_weak", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.extern_weak", i32_ty.as_type())
         .linkage(Linkage::ExternalWeak)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.extern_weak = extern_weak global i32\n"),
+        module_text(m).contains("@g.extern_weak = extern_weak global i32\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -171,15 +183,18 @@ fn linkage_common_zero_init() {
 // ---------------------------------------------------------------------------
 
 fn visibility_text(vis: Visibility) -> String {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g", i32_ty.as_type())
+    key.globals()
+        .global_builder("g", i32_ty.as_type())
         .visibility(vis)
         .initializer(zero)
         .build()
         .expect("build");
-    module_text(&m)
+    module_text(m)
 }
 
 /// Mirrors `test/Bitcode/compatibility.ll`'s `@g.hidden`.
@@ -205,18 +220,21 @@ fn visibility_protected() {
 /// Mirrors `test/Bitcode/compatibility.ll`'s `@g.dllexport`.
 #[test]
 fn dll_export() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.dllexport", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.dllexport", i32_ty.as_type())
         .dll_storage_class(DllStorageClass::DllExport)
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.dllexport = dllexport global i32 0\n"),
+        module_text(m).contains("@g.dllexport = dllexport global i32 0\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -224,16 +242,19 @@ fn dll_export() {
 /// `@g.dllimport = external dllimport global i32`.
 #[test]
 fn dll_import_declaration() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    m.global_builder("g.dllimport", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.dllimport", i32_ty.as_type())
         .dll_storage_class(DllStorageClass::DllImport)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.dllimport = external dllimport global i32\n"),
+        module_text(m).contains("@g.dllimport = external dllimport global i32\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -242,15 +263,18 @@ fn dll_import_declaration() {
 // ---------------------------------------------------------------------------
 
 fn tls_text(mode: ThreadLocalMode) -> String {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g", i32_ty.as_type())
+    key.globals()
+        .global_builder("g", i32_ty.as_type())
         .thread_local_mode(mode)
         .initializer(zero)
         .build()
         .expect("build");
-    module_text(&m)
+    module_text(m)
 }
 
 /// Mirrors `test/Bitcode/compatibility.ll`'s `@g.generaldynamic`:
@@ -298,18 +322,21 @@ fn tls_local_exec() {
 /// `@g.unnamed_addr = unnamed_addr global i32 0`.
 #[test]
 fn unnamed_addr_global() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.unnamed_addr", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.unnamed_addr", i32_ty.as_type())
         .unnamed_addr(UnnamedAddr::Global)
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.unnamed_addr = unnamed_addr global i32 0\n"),
+        module_text(m).contains("@g.unnamed_addr = unnamed_addr global i32 0\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -317,18 +344,21 @@ fn unnamed_addr_global() {
 /// `@g.local_unnamed_addr = local_unnamed_addr global i32 0`.
 #[test]
 fn unnamed_addr_local() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.local_unnamed_addr", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.local_unnamed_addr", i32_ty.as_type())
         .unnamed_addr(UnnamedAddr::Local)
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.local_unnamed_addr = local_unnamed_addr global i32 0\n"),
+        module_text(m).contains("@g.local_unnamed_addr = local_unnamed_addr global i32 0\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -340,18 +370,21 @@ fn unnamed_addr_local() {
 /// `@g.addrspace = addrspace(1) global i32 0`.
 #[test]
 fn address_space_one() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.addrspace", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.addrspace", i32_ty.as_type())
         .address_space(llvmkit_ir::address_space::<1>())
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.addrspace = addrspace(1) global i32 0\n"),
+        module_text(m).contains("@g.addrspace = addrspace(1) global i32 0\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -363,17 +396,20 @@ fn address_space_one() {
 /// `@g.externally_initialized = external externally_initialized global i32`.
 #[test]
 fn externally_initialized_declaration() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    m.global_builder("g.externally_initialized", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.externally_initialized", i32_ty.as_type())
         .externally_initialized()
         .build()
         .expect("build");
     assert!(
-        module_text(&m)
+        module_text(m)
             .contains("@g.externally_initialized = external externally_initialized global i32\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -385,18 +421,21 @@ fn externally_initialized_declaration() {
 /// `@g.section = global i32 0, section "_DATA"`.
 #[test]
 fn section_attribute() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.section", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.section", i32_ty.as_type())
         .section("_DATA")
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.section = global i32 0, section \"_DATA\"\n"),
+        module_text(m).contains("@g.section = global i32 0, section \"_DATA\"\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -404,18 +443,21 @@ fn section_attribute() {
 /// `@g.partition = global i32 0, partition "part"`.
 #[test]
 fn partition_attribute() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.partition", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.partition", i32_ty.as_type())
         .partition("part")
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.partition = global i32 0, partition \"part\"\n"),
+        module_text(m).contains("@g.partition = global i32 0, partition \"part\"\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -423,18 +465,21 @@ fn partition_attribute() {
 /// `@g.align = global i32 0, align 4`.
 #[test]
 fn align_attribute() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("g.align", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.align", i32_ty.as_type())
         .align(MaybeAlign::from(Align::new(4).expect("align")))
         .initializer(zero)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@g.align = global i32 0, align 4\n"),
+        module_text(m).contains("@g.align = global i32 0, align 4\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -452,19 +497,22 @@ fn align_attribute() {
 /// prints nothing for.
 #[test]
 fn comdat_any_emission() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let c = m.get_or_insert_comdat("comdat.any");
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("comdat.any", i32_ty.as_type())
+    key.globals()
+        .global_builder("comdat.any", i32_ty.as_type())
         .initializer(zero)
         .comdat(c)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("$comdat.any = comdat any\n"),
+        module_text(m).contains("$comdat.any = comdat any\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -481,13 +529,16 @@ fn comdat_any_emission() {
 /// `comdat($other)`.
 #[test]
 fn an_unnamed_object_in_an_empty_named_comdat_prints_a_bare_comdat() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let empty = m.get_or_insert_comdat("");
     let own = m.get_or_insert_comdat("own");
     let other = m.get_or_insert_comdat("other");
     let i32_ty = m.i32_type();
     for (name, comdat) in [("", empty), ("own", own), ("elsewhere", other)] {
-        m.global_builder(name, i32_ty.as_type())
+        key.globals()
+            .global_builder(name, i32_ty.as_type())
             .initializer(i32_ty.const_int(0i32))
             .comdat(comdat)
             .build()
@@ -501,9 +552,12 @@ fn an_unnamed_object_in_an_empty_named_comdat_prints_a_bare_comdat() {
             Linkage::External,
         )
         .expect("unnamed function");
-    m.view(f).set_comdat(&m, empty).expect("attach the comdat");
+    m.resolve(f)
+        .expect("live ID")
+        .set_comdat(m, empty)
+        .expect("attach the comdat");
 
-    let text = module_text(&m);
+    let text = module_text(m);
     assert!(text.contains("@0 = global i32 0, comdat\n"), "got:\n{text}");
     assert!(text.contains("declare void @1() comdat\n"), "got:\n{text}");
     assert!(
@@ -522,16 +576,18 @@ fn an_unnamed_object_in_an_empty_named_comdat_prints_a_bare_comdat() {
 /// [`comdat_any_emission`] gives.
 #[test]
 fn comdat_all_selection_kinds() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     m.get_or_insert_comdat("comdat.any");
     m.get_or_insert_comdat("comdat.exactmatch")
-        .set_selection_kind(&m, SelectionKind::ExactMatch);
+        .set_selection_kind(m, SelectionKind::ExactMatch);
     m.get_or_insert_comdat("comdat.largest")
-        .set_selection_kind(&m, SelectionKind::Largest);
+        .set_selection_kind(m, SelectionKind::Largest);
     m.get_or_insert_comdat("comdat.noduplicates")
-        .set_selection_kind(&m, SelectionKind::NoDeduplicate);
+        .set_selection_kind(m, SelectionKind::NoDeduplicate);
     m.get_or_insert_comdat("comdat.samesize")
-        .set_selection_kind(&m, SelectionKind::SameSize);
+        .set_selection_kind(m, SelectionKind::SameSize);
     let i32_ty = m.i32_type();
     for name in [
         "comdat.any",
@@ -542,13 +598,14 @@ fn comdat_all_selection_kinds() {
     ] {
         let c = m.comdat(name).expect("just inserted");
         let zero = i32_ty.const_int(0i32);
-        m.global_builder(name, i32_ty.as_type())
+        key.globals()
+            .global_builder(name, i32_ty.as_type())
             .initializer(zero)
             .comdat(c)
             .build()
             .expect("build");
     }
-    let text = module_text(&m);
+    let text = module_text(m);
     assert!(text.contains("$comdat.any = comdat any\n"), "got:\n{text}");
     assert!(
         text.contains("$comdat.exactmatch = comdat exactmatch\n"),
@@ -573,19 +630,22 @@ fn comdat_all_selection_kinds() {
 /// (matches the global's name).
 #[test]
 fn comdat_attached_implicit_name() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
     let c = m.get_or_insert_comdat("comdat.any");
-    m.global_builder("comdat.any", i32_ty.as_type())
+    key.globals()
+        .global_builder("comdat.any", i32_ty.as_type())
         .initializer(zero)
         .comdat(c)
         .build()
         .expect("build");
     assert!(
-        module_text(&m).contains("@comdat.any = global i32 0, comdat\n"),
+        module_text(m).contains("@comdat.any = global i32 0, comdat\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -594,21 +654,24 @@ fn comdat_attached_implicit_name() {
 /// -- comdat name explicit (differs from the global's name).
 #[test]
 fn comdat_attached_explicit_name_with_section() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
     let c = m.get_or_insert_comdat("comdat1");
-    m.global_builder("g.comdat1", i32_ty.as_type())
+    key.globals()
+        .global_builder("g.comdat1", i32_ty.as_type())
         .initializer(zero)
         .section("SharedSection")
         .comdat(c)
         .build()
         .expect("build");
     assert!(
-        module_text(&m)
+        module_text(m)
             .contains("@g.comdat1 = global i32 0, section \"SharedSection\", comdat($comdat1)\n"),
         "got:\n{}",
-        module_text(&m)
+        module_text(m)
     );
 }
 
@@ -623,7 +686,9 @@ fn comdat_attached_explicit_name_with_section() {
 /// `@const.struct = constant %const.struct.type { i32 -1, i8 undef, i64 poison }`.
 #[test]
 fn const_struct_initializer() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let i8_ty = m.i8_type();
     let i64_ty = m.i64_type();
@@ -640,8 +705,8 @@ fn const_struct_initializer() {
             poison_i64.into(),
         ])
         .expect("struct");
-    m.add_global_constant("c", s).expect("add");
-    let text = module_text(&m);
+    key.globals().add_global_constant("c", s).expect("add");
+    let text = module_text(m);
     assert!(
         text.contains("@c = constant { i32, i8, i64 } { i32 -1, i8 undef, i64 poison }\n"),
         "got:\n{text}"
@@ -653,7 +718,9 @@ fn const_struct_initializer() {
 /// `[3 x i32]` / `[3 x i64]` -- non-i8 array elements print element-wise.
 #[test]
 fn const_array_i32_initializer() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let arr = ArrayType::of(i32_ty, 3);
     let zero = i32_ty.const_int(0i32);
@@ -661,8 +728,10 @@ fn const_array_i32_initializer() {
     let a = arr
         .const_array::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>([zero, one, zero])
         .expect("array");
-    m.add_global_constant("constant.array.i32", a).expect("add");
-    let text = module_text(&m);
+    key.globals()
+        .add_global_constant("constant.array.i32", a)
+        .expect("add");
+    let text = module_text(m);
     assert!(
         text.contains("@constant.array.i32 = constant [3 x i32] [i32 0, i32 1, i32 0]\n"),
         "got:\n{text}"
@@ -674,7 +743,9 @@ fn const_array_i32_initializer() {
 /// `ConstantDataArray::isString` in `lib/IR/AsmWriter.cpp`.
 #[test]
 fn const_array_i8_prints_as_cstring() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let arr = ArrayType::of(i8_ty, 3);
     let zero = i8_ty.const_int(0i8);
@@ -682,8 +753,10 @@ fn const_array_i8_prints_as_cstring() {
     let a = arr
         .const_array::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>([zero, one, zero])
         .expect("array");
-    m.add_global_constant("constant.array.i8", a).expect("add");
-    let text = module_text(&m);
+    key.globals()
+        .add_global_constant("constant.array.i8", a)
+        .expect("add");
+    let text = module_text(m);
     assert!(
         text.contains("@constant.array.i8 = constant [3 x i8] c\"\\00\\01\\00\"\n"),
         "got:\n{text}"
@@ -695,7 +768,9 @@ fn const_array_i8_prints_as_cstring() {
 /// linkage with an i8-array initializer using the c-string form.
 #[test]
 fn appending_global_cstring() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let arr = ArrayType::of(i8_ty, 4);
     let bytes: [llvmkit_ir::ConstantIntValue<'_, i8, _>; 4] = [
@@ -707,12 +782,13 @@ fn appending_global_cstring() {
     let a = arr
         .const_array::<llvmkit_ir::ConstantIntValue<'_, i8, _>, _>(bytes)
         .expect("array");
-    m.global_builder("g.appending", arr.as_type())
+    key.globals()
+        .global_builder("g.appending", arr.as_type())
         .linkage(Linkage::Appending)
         .initializer(a)
         .build()
         .expect("build");
-    let text = module_text(&m);
+    let text = module_text(m);
     assert!(
         text.contains("@g.appending = appending global [4 x i8] c\"test\"\n"),
         "got:\n{text}"
@@ -723,7 +799,9 @@ fn appending_global_cstring() {
 /// vector constant prints with angle-bracket syntax.
 #[test]
 fn const_vector_initializer() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let vec_ty = VectorType::of(i32_ty, lanes::<3>());
     let zero = i32_ty.const_int(0i32);
@@ -731,9 +809,10 @@ fn const_vector_initializer() {
     let v = vec_ty
         .const_vector::<llvmkit_ir::ConstantIntValue<'_, i32, _>, _>([zero, one, zero])
         .expect("vector");
-    m.add_global_constant("constant.vector.i32", v)
+    key.globals()
+        .add_global_constant("constant.vector.i32", v)
         .expect("add");
-    let text = module_text(&m);
+    let text = module_text(m);
     assert!(
         text.contains("@constant.vector.i32 = constant <3 x i32> <i32 0, i32 1, i32 0>\n"),
         "got:\n{text}"
@@ -745,12 +824,14 @@ fn const_vector_initializer() {
 /// signature lives separately as `getValueType`.
 #[test]
 fn function_pointer_global_initializer_verifies() -> Result<(), IrError> {
-    let m = module_new!("fnptr_init")?;
+    let mut module = module_new!("fnptr_init")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let void_ty = m.void_type();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
-    let init = m.view(callee).as_global_constant_ptr();
-    m.add_global_constant("slot", init)?;
+    let init = m.resolve(callee)?.as_global_constant_ptr();
+    key.globals().add_global_constant("slot", init)?;
     m.verify_borrowed()?;
     let text = format!("{m}");
     assert!(
@@ -765,17 +846,19 @@ fn function_pointer_global_initializer_verifies() -> Result<(), IrError> {
 /// Mirrors `GlobalValue::getType` and `ConstantExpr::getGetElementPtr`.
 #[test]
 fn function_pointer_aggregate_initializer_prints_ptr_base() -> Result<(), IrError> {
-    let m = module_new!("fnptr_agg")?;
+    let mut module = module_new!("fnptr_agg")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let void_ty = m.void_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
     let arr_ty = ArrayType::of(ptr_ty, 1);
-    let elem = m
-        .view(callee)
-        .as_aggregate_ptr(llvmkit_ir::AddressSpace::DEFAULT);
+    let elem = key
+        .globals()
+        .as_aggregate_ptr(callee, llvmkit_ir::AddressSpace::DEFAULT)?;
     let init = arr_ty.const_array([elem])?;
-    m.add_global_constant("table", init)?;
+    key.globals().add_global_constant("table", init)?;
     let text = format!("{m}");
     assert!(
         text.contains(
@@ -790,12 +873,14 @@ fn function_pointer_aggregate_initializer_prints_ptr_base() -> Result<(), IrErro
 /// Mirrors `GlobalValue::getType` for globals.
 #[test]
 fn global_pointer_global_initializer_verifies() -> Result<(), IrError> {
-    let m = module_new!("gptr_init")?;
+    let mut module = module_new!("gptr_init")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let zero = i8_ty.const_int(0i8);
-    let target = m.add_global_constant("target", zero)?;
-    let init = m.view(target).as_global_constant_ptr();
-    m.add_global_constant("slot", init)?;
+    let target = key.globals().add_global_constant("target", zero)?;
+    let init = m.resolve(target)?.as_global_constant_ptr();
+    key.globals().add_global_constant("slot", init)?;
     m.verify_borrowed()?;
     let text = format!("{m}");
     assert!(
@@ -810,16 +895,19 @@ fn global_pointer_global_initializer_verifies() -> Result<(), IrError> {
 /// Mirrors `ConstantExpr::getGetElementPtr` deriving result type from pointer operand.
 #[test]
 fn ptr_offset_preserves_global_address_space() -> Result<(), IrError> {
-    let m = module_new!("gptr_addrspace")?;
+    let mut module = module_new!("gptr_addrspace")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let zero = i8_ty.const_int(0i8);
-    let target = m
+    let target = key
+        .globals()
         .global_builder("target", i8_ty.as_type())
         .address_space(llvmkit_ir::address_space::<1>())
         .initializer(zero)
         .build()?;
-    let init = m.view(target).ptr_offset(4);
-    m.add_global_constant("slot", init)?;
+    let init = key.globals().ptr_offset(target, 4)?;
+    key.globals().add_global_constant("slot", init)?;
     m.verify_borrowed()?;
     let text = format!("{m}");
     assert!(
@@ -840,16 +928,26 @@ fn ptr_offset_preserves_global_address_space() -> Result<(), IrError> {
 /// const-expr serialization.
 #[test]
 fn symbol_delta_constexpr_initializer() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let zero8 = i8_ty.const_int(0i8);
     // Two real defined symbols: a "real" target and an "anchor".
-    let real = m.add_global_constant("real", zero8).expect("real");
-    let anchor = m.add_global_constant("anchor", zero8).expect("anchor");
+    let real = key
+        .globals()
+        .add_global_constant("real", zero8)
+        .expect("real");
+    let anchor = key
+        .globals()
+        .add_global_constant("anchor", zero8)
+        .expect("anchor");
     // @delta = constant i64 sub(ptrtoint(@real), ptrtoint(@anchor)).
-    let delta = m.view(real).try_delta_from(m.view(anchor)).expect("delta");
-    m.add_global_constant("delta", delta).expect("delta");
-    let text = module_text(&m);
+    let delta = key.globals().try_delta_from(real, anchor).expect("delta");
+    key.globals()
+        .add_global_constant("delta", delta)
+        .expect("delta");
+    let text = module_text(m);
     assert!(
         text.contains(
             "@delta = constant i64 sub (i64 ptrtoint (ptr @real to i64), \
@@ -864,18 +962,26 @@ fn symbol_delta_constexpr_initializer() {
 /// i64 K)` — the encrypted-delta form. Asserts the exact const-expr.
 #[test]
 fn symbol_delta_plus_constexpr_initializer() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let zero8 = i8_ty.const_int(0i8);
-    let real = m.add_global_constant("real", zero8).expect("real");
-    let anchor = m.add_global_constant("anchor", zero8).expect("anchor");
+    let real = key
+        .globals()
+        .add_global_constant("real", zero8)
+        .expect("real");
+    let anchor = key
+        .globals()
+        .add_global_constant("anchor", zero8)
+        .expect("anchor");
     // @enc = constant i64 (sub(ptrtoint(@real), ptrtoint(@anchor)) + 12345).
-    let enc = m
-        .view(real)
-        .try_delta_from_plus(m.view(anchor), 12345)
+    let enc = key
+        .globals()
+        .try_delta_from_plus(real, anchor, 12345)
         .expect("delta plus");
-    m.add_global_constant("enc", enc).expect("enc");
-    let text = module_text(&m);
+    key.globals().add_global_constant("enc", enc).expect("enc");
+    let text = module_text(m);
     assert!(
         text.contains(
             "@enc = constant i64 add (i64 sub (i64 ptrtoint (ptr @real to i64), \
@@ -885,12 +991,14 @@ fn symbol_delta_plus_constexpr_initializer() {
     );
 
     // A negative addend prints with a leading minus.
-    let enc2 = m
-        .view(real)
-        .try_delta_from_plus(m.view(anchor), -7)
+    let enc2 = key
+        .globals()
+        .try_delta_from_plus(real, anchor, -7)
         .expect("delta plus");
-    m.add_global_constant("enc2", enc2).expect("enc2");
-    let text2 = module_text(&m);
+    key.globals()
+        .add_global_constant("enc2", enc2)
+        .expect("enc2");
+    let text2 = module_text(m);
     assert!(text2.contains(", i64 -7)\n"), "got:\n{text2}");
 }
 
@@ -903,23 +1011,28 @@ fn symbol_delta_plus_constexpr_initializer() {
 /// type!" check. `add_global` now derives the global's type from its
 /// initializer, so a creation-time mismatch is unrepresentable; the
 /// surviving construction-time check lives on
-/// [`GlobalVariable::set_initializer`], which a *replacement* initializer
+/// [`GlobalEditor::set_initializer`], which a *replacement* initializer
 /// must still match against the global's frozen type. This test exercises
 /// that path.
 #[test]
 fn set_initializer_type_mismatch_rejected() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     // A global frozen at `i32`...
-    let g = m
+    let g = key
+        .globals()
         .add_global_uninitialized("g", i32_ty)
         .expect("declare i32 global");
     // ...rejects an `i64` replacement initializer.
     let zero64 = i64_ty.const_int(0i64);
-    let err = m
-        .view(g)
-        .set_initializer(&m, zero64)
+    let err = key
+        .globals()
+        .edit_global(g)
+        .expect("global")
+        .set_initializer(zero64)
         .expect_err("expected mismatch");
     // Both sides are integers, so this assertion used to hold against "type
     // mismatch: expected integer, got integer" — and would have held just as
@@ -939,10 +1052,13 @@ fn set_initializer_type_mismatch_rejected() {
 /// invalid.
 #[test]
 fn common_linkage_nonzero_initializer_rejected() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let one = i32_ty.const_int(1i32);
-    m.global_builder("c", i32_ty.as_type())
+    key.globals()
+        .global_builder("c", i32_ty.as_type())
         .linkage(Linkage::Common)
         .initializer(one)
         .build()
@@ -964,10 +1080,13 @@ fn common_linkage_nonzero_initializer_rejected() {
 /// arm: a common-linkage `constant` is invalid.
 #[test]
 fn common_linkage_constant_rejected() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.global_builder("c", i32_ty.as_type())
+    key.globals()
+        .global_builder("c", i32_ty.as_type())
         .linkage(Linkage::Common)
         .constant()
         .initializer(zero)
@@ -994,13 +1113,16 @@ fn common_linkage_constant_rejected() {
 /// rejected it. llvmkit-specific (D11).
 #[test]
 fn common_linkage_target_none_initializer_accepted() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let target = m
         .target_ext_type("spirv.foo", Vec::<Type<'_, _>>::new(), Vec::<u32>::new())
         .expect("valid target type")
         .as_type();
     let none = m.target_ext_none(target).expect("target none");
-    m.global_builder("c", target)
+    key.globals()
+        .global_builder("c", target)
         .linkage(Linkage::Common)
         .initializer(none)
         .build()
@@ -1012,10 +1134,13 @@ fn common_linkage_target_none_initializer_accepted() {
 /// "Globals cannot contain scalable types" check.
 #[test]
 fn scalable_vector_global_rejected() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let scalable = VectorType::scalable_of(i32_ty, lanes::<4>());
-    m.global_builder("s", scalable.as_type())
+    key.globals()
+        .global_builder("s", scalable.as_type())
         .build()
         .expect("build");
     let err = m.verify_borrowed().expect_err("verifier rejects");
@@ -1041,15 +1166,20 @@ fn scalable_vector_global_rejected() {
 /// API is `Module::global(name)`.
 #[test]
 fn module_named_global_lookup_round_trip() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let g = m.add_global("foo", zero).expect("add");
+    let g = key.globals().add_global("foo", zero).expect("add");
     // The lookup returns the *same id* the declaration handed back — that is
     // the whole point of the `add_* -> Id` / `get_* -> Option<Id>` symmetry.
     let looked_up = m.global("foo").expect("found");
     assert_eq!(g, looked_up);
-    assert_eq!(m.view(g), m.view(looked_up));
+    assert_eq!(
+        m.resolve(g).expect("live ID"),
+        m.resolve(looked_up).expect("live ID")
+    );
     assert!(m.global("missing").is_none());
 }
 
@@ -1058,12 +1188,14 @@ fn module_named_global_lookup_round_trip() {
 /// asserts globals iterate in declaration order).
 #[test]
 fn module_iter_globals_preserves_order() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    m.add_global("a", zero).expect("a");
-    m.add_global("b", zero).expect("b");
-    m.add_global("c", zero).expect("c");
+    key.globals().add_global("a", zero).expect("a");
+    key.globals().add_global("b", zero).expect("b");
+    key.globals().add_global("c", zero).expect("c");
     let names: Vec<String> = m.globals().map(|g| g.name().unwrap_or_default()).collect();
     assert_eq!(names, vec!["a", "b", "c"]);
 }
@@ -1092,28 +1224,57 @@ fn comdat_get_or_insert_is_idempotent() {
 /// partition accessors.
 #[test]
 fn alias_ifunc_partition_clear_apis() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let zero = i32_ty.const_int(0i32);
-    let target = m.add_global("target", zero).expect("target");
-    let alias = m
-        .alias_builder("alias", i32_ty.as_type(), m.view(target))
+    let target = key.globals().add_global("target", zero).expect("target");
+    let alias = key
+        .globals()
+        .alias_builder(
+            "alias",
+            i32_ty.as_type(),
+            m.resolve(target).expect("live ID"),
+        )
         .partition("part")
         .build()
         .expect("alias");
-    assert_eq!(m.view(alias).partition().as_deref(), Some("part"));
-    m.view(alias).clear_partition(&m);
-    assert!(m.view(alias).partition().is_none());
+    assert_eq!(
+        m.resolve(alias).expect("live ID").partition().as_deref(),
+        Some("part")
+    );
+    key.globals()
+        .edit_alias(alias)
+        .expect("alias")
+        .clear_partition()
+        .expect("clear");
+    assert!(m.resolve(alias).expect("live ID").partition().is_none());
 
-    let resolver = m.add_global("resolver", zero).expect("resolver");
-    let ifunc = m
-        .ifunc_builder("ifunc", i32_ty.as_type(), m.view(resolver))
+    let resolver = key
+        .globals()
+        .add_global("resolver", zero)
+        .expect("resolver");
+    let ifunc = key
+        .globals()
+        .ifunc_builder(
+            "ifunc",
+            i32_ty.as_type(),
+            m.resolve(resolver).expect("live ID"),
+        )
         .partition("part")
         .build()
         .expect("ifunc");
-    assert_eq!(m.view(ifunc).partition().as_deref(), Some("part"));
-    m.view(ifunc).clear_partition(&m);
-    assert!(m.view(ifunc).partition().is_none());
+    assert_eq!(
+        m.resolve(ifunc).expect("live ID").partition().as_deref(),
+        Some("part")
+    );
+    key.globals()
+        .edit_ifunc(ifunc)
+        .expect("ifunc")
+        .clear_partition()
+        .expect("clear");
+    assert!(m.resolve(ifunc).expect("live ID").partition().is_none());
 }
 
 /// `alias_builder(..).build()` refuses `extern_weak` and installs nothing. The
@@ -1130,13 +1291,21 @@ fn alias_ifunc_partition_clear_apis() {
 /// builder's refusal is that check moved to construction.
 #[test]
 fn alias_builder_refuses_an_extern_weak_linkage() {
-    let m = module_new!("m").expect("fresh module");
+    let mut module = module_new!("m").expect("fresh module");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let target = m
+    let target = key
+        .globals()
         .add_global("target", i32_ty.const_int(0i32))
         .expect("target");
-    let error = m
-        .alias_builder("alias", i32_ty.as_type(), m.view(target))
+    let error = key
+        .globals()
+        .alias_builder(
+            "alias",
+            i32_ty.as_type(),
+            m.resolve(target).expect("live ID"),
+        )
         .linkage(Linkage::ExternalWeak)
         .build()
         .expect_err("extern_weak is no valid alias linkage");
@@ -1158,19 +1327,24 @@ fn alias_builder_refuses_an_extern_weak_linkage() {
         ("weak_odr_alias", Linkage::WeakOdr),
         ("available_externally_alias", Linkage::AvailableExternally),
     ] {
-        let alias = m
-            .alias_builder(name, i32_ty.as_type(), m.view(target))
+        let alias = key
+            .globals()
+            .alias_builder(name, i32_ty.as_type(), m.resolve(target).expect("live ID"))
             .linkage(linkage)
             .build()
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        assert_eq!(m.view(alias).linkage(), linkage, "{name}");
+        assert_eq!(
+            m.resolve(alias).expect("live ID").linkage(),
+            linkage,
+            "{name}"
+        );
     }
 }
 
 /// `Value::stripPointerCastsAndAliases`'s `getelementptr` arm on llvmkit's
 /// compact `getelementptr inbounds (i8, ptr @f, i64 N)` constant, both exits,
 /// reached from `Verifier::visitGlobalIFunc`'s `GI.getResolverFunction()`. A
-/// zero offset — `FunctionValue::as_aggregate_ptr`, which interns the compact
+/// zero offset — `Globals::as_aggregate_ptr`, which interns the compact
 /// form without folding it — is stepped through to the resolver function, so
 /// the ifunc verifies; a non-zero offset — `constant_fold_constant`
 /// canonicalising `getelementptr inbounds (i8, ptr @resolver, i64 4)` to the
@@ -1197,19 +1371,18 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
         m.function_type_no_parameters(ptr_ty)?,
         Linkage::Internal,
     )?;
-    let entry = m.view(resolver).append_basic_block(m, "entry");
+    let entry = m.resolve(resolver)?.append_basic_block(&mut key, "entry")?;
     IrBuilder::with_folder(&mut key, NoFolder)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .ret(ptr_ty.const_null())?;
     let ifunc_ty = m.function_type_no_parameters(m.void_type())?;
 
-    m.ifunc_builder(
-        "zero",
-        ifunc_ty,
-        m.view(resolver)
-            .as_aggregate_ptr(llvmkit_ir::AddressSpace::DEFAULT),
-    )
-    .build()?;
+    let pointer = key
+        .globals()
+        .as_aggregate_ptr(resolver, llvmkit_ir::AddressSpace::DEFAULT)?;
+    key.globals()
+        .ifunc_builder("zero", ifunc_ty, pointer)
+        .build()?;
     // `AssemblyWriter::printIFunc` writes a `ConstantExpr` resolver without
     // its type: `writeOperand(Resolver, !isa<ConstantExpr>(Resolver))`.
     let text = module_text(m);
@@ -1224,7 +1397,7 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
         ptr_ty.as_type(),
         ConstantExprOpcode::GetElementPtr,
         [
-            m.view(resolver).as_global_constant_ptr().as_erased(),
+            m.resolve(resolver)?.as_global_constant_ptr().as_erased(),
             m.i64_type().const_int(4_i64).as_constant().as_erased(),
         ],
         [],
@@ -1233,9 +1406,11 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
             .source_ty(m.i8_type().as_type())
             .flags(ConstantExprFlags::gep(GepNoWrapFlags::IN_BOUNDS)),
     )?;
-    let compact = constant_fold_constant(gep, &dl, None)?;
+    let compact = constant_fold_constant(&mut key, gep, &dl, None)?;
     assert_ne!(compact, gep, "the fold must hand back the compact node");
-    m.ifunc_builder("non_zero", ifunc_ty, compact).build()?;
+    key.globals()
+        .ifunc_builder("non_zero", ifunc_ty, compact)
+        .build()?;
     let text = module_text(m);
     assert!(
         text.contains(
@@ -1282,17 +1457,27 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
 /// constants so the foreign slot is in range and names one of them.
 #[test]
 fn alias_builder_rejects_an_aliasee_from_another_module() {
-    let a = Module::dynamic("alias-a");
-    let b = Module::dynamic("alias-b");
-    let target = a
+    let mut a_owner = Module::dynamic("alias-a");
+    let mut a_key = a_owner.layout_token();
+    let a = a_key.module();
+    let mut b_owner = Module::dynamic("alias-b");
+    let mut b_key = b_owner.layout_token();
+    let b = b_key.module();
+    let target = a_key
+        .globals()
         .add_global("target", a.i32_type().const_int(0i32))
         .expect("target");
     let b_i32 = b.i32_type();
     for value in 1i32..9 {
         let _ = b_i32.const_int(value);
     }
-    let error = b
-        .alias_builder("alias", b_i32.as_type(), a.view(target))
+    let error = b_key
+        .globals()
+        .alias_builder(
+            "alias",
+            b_i32.as_type(),
+            a.resolve(target).expect("live ID"),
+        )
         .build()
         .expect_err("an aliasee from another module must be refused");
     assert!(matches!(error, IrError::ForeignValueId), "got {error:?}");
@@ -1306,13 +1491,23 @@ fn alias_builder_rejects_an_aliasee_from_another_module() {
 /// one whose slot names nothing in `b`'s empty arena.
 #[test]
 fn ifunc_builder_rejects_a_resolver_from_another_module() {
-    let a = Module::dynamic("ifunc-a");
-    let b = Module::dynamic("ifunc-b");
-    let resolver = a
+    let mut a_owner = Module::dynamic("ifunc-a");
+    let mut a_key = a_owner.layout_token();
+    let a = a_key.module();
+    let mut b_owner = Module::dynamic("ifunc-b");
+    let mut b_key = b_owner.layout_token();
+    let b = b_key.module();
+    let resolver = a_key
+        .globals()
         .add_global("resolver", a.i32_type().const_int(0i32))
         .expect("resolver");
-    let error = b
-        .ifunc_builder("ifunc", b.i32_type().as_type(), a.view(resolver))
+    let error = b_key
+        .globals()
+        .ifunc_builder(
+            "ifunc",
+            b.i32_type().as_type(),
+            a.resolve(resolver).expect("live ID"),
+        )
         .build()
         .expect_err("a resolver from another module must be refused");
     assert!(matches!(error, IrError::ForeignValueId), "got {error:?}");
@@ -1326,26 +1521,41 @@ fn ifunc_builder_rejects_a_resolver_from_another_module() {
 /// its slot as this alias's aliasee.
 #[test]
 fn set_aliasee_rejects_a_constant_from_another_module() {
-    let a = Module::dynamic("set-aliasee-a");
-    let b = Module::dynamic("set-aliasee-b");
-    let foreign = a
+    let mut a_owner = Module::dynamic("set-aliasee-a");
+    let mut a_key = a_owner.layout_token();
+    let a = a_key.module();
+    let mut b_owner = Module::dynamic("set-aliasee-b");
+    let mut b_key = b_owner.layout_token();
+    let b = b_key.module();
+    let foreign = a_key
+        .globals()
         .add_global("foreign", a.i32_type().const_int(0i32))
         .expect("foreign");
     let b_i32 = b.i32_type();
-    let own = b.add_global("own", b_i32.const_int(0i32)).expect("own");
-    let alias = b
-        .alias_builder("alias", b_i32.as_type(), b.view(own))
+    let own = b_key
+        .globals()
+        .add_global("own", b_i32.const_int(0i32))
+        .expect("own");
+    let alias = b_key
+        .globals()
+        .alias_builder("alias", b_i32.as_type(), b.resolve(own).expect("live ID"))
         .build()
         .expect("alias");
     let before = format!("{b}");
-    let error = b
-        .view(alias)
-        .set_aliasee(&b, a.view(foreign))
+    let error = b_key
+        .globals()
+        .edit_alias(alias)
+        .expect("alias")
+        .set_aliasee(a.resolve(foreign).expect("live ID"))
         .expect_err("an aliasee from another module must be refused");
     assert!(matches!(error, IrError::ForeignValueId), "got {error:?}");
     assert_eq!(
-        b.view(alias).aliasee().as_erased().id(),
-        b.view(own).as_erased().id(),
+        b.resolve(alias)
+            .expect("live ID")
+            .aliasee()
+            .as_erased()
+            .id(),
+        b.resolve(own).expect("live ID").as_erased().id(),
         "a refused set_aliasee must leave the original aliasee in place"
     );
     assert_eq!(
@@ -1359,26 +1569,41 @@ fn set_aliasee_rejects_a_constant_from_another_module() {
 /// its slot as this ifunc's resolver.
 #[test]
 fn set_resolver_rejects_a_constant_from_another_module() {
-    let a = Module::dynamic("set-resolver-a");
-    let b = Module::dynamic("set-resolver-b");
-    let foreign = a
+    let mut a_owner = Module::dynamic("set-resolver-a");
+    let mut a_key = a_owner.layout_token();
+    let a = a_key.module();
+    let mut b_owner = Module::dynamic("set-resolver-b");
+    let mut b_key = b_owner.layout_token();
+    let b = b_key.module();
+    let foreign = a_key
+        .globals()
         .add_global("foreign", a.i32_type().const_int(0i32))
         .expect("foreign");
     let b_i32 = b.i32_type();
-    let own = b.add_global("own", b_i32.const_int(0i32)).expect("own");
-    let ifunc = b
-        .ifunc_builder("ifunc", b_i32.as_type(), b.view(own))
+    let own = b_key
+        .globals()
+        .add_global("own", b_i32.const_int(0i32))
+        .expect("own");
+    let ifunc = b_key
+        .globals()
+        .ifunc_builder("ifunc", b_i32.as_type(), b.resolve(own).expect("live ID"))
         .build()
         .expect("ifunc");
     let before = format!("{b}");
-    let error = b
-        .view(ifunc)
-        .set_resolver(&b, a.view(foreign))
+    let error = b_key
+        .globals()
+        .edit_ifunc(ifunc)
+        .expect("ifunc")
+        .set_resolver(a.resolve(foreign).expect("live ID"))
         .expect_err("a resolver from another module must be refused");
     assert!(matches!(error, IrError::ForeignValueId), "got {error:?}");
     assert_eq!(
-        b.view(ifunc).resolver().as_erased().id(),
-        b.view(own).as_erased().id(),
+        b.resolve(ifunc)
+            .expect("live ID")
+            .resolver()
+            .as_erased()
+            .id(),
+        b.resolve(own).expect("live ID").as_erased().id(),
         "a refused set_resolver must leave the original resolver in place"
     );
     assert_eq!(
@@ -1386,4 +1611,110 @@ fn set_resolver_rejects_a_constant_from_another_module() {
         before,
         "a refused set_resolver must not mutate"
     );
+}
+
+/// llvmkit-specific D7 hardening for Value::setMetadata. LLVM has no
+/// separately supplied authority that can belong to a different module.
+#[test]
+fn metadata_cannot_authorize_a_foreign_global() -> Result<(), IrError> {
+    use llvmkit_ir::MetadataAttachmentKind;
+
+    let mut module = Module::dynamic("owner");
+    let mut owner_key = module.layout_token();
+    let owner = owner_key.module();
+    let mut other = Module::dynamic("other");
+    let global = owner_key.globals().add_global("target", 0i32)?;
+    let alias = owner_key
+        .globals()
+        .alias_builder("alias", owner.i32_type(), owner.resolve(global)?)
+        .build()?;
+    let ifunc = owner_key
+        .globals()
+        .ifunc_builder("ifunc", owner.i32_type(), owner.resolve(global)?)
+        .build()?;
+    let node = other.metadata_tuple([])?;
+    let kind = MetadataAttachmentKind::Custom("example".to_owned());
+    assert!(matches!(
+        other
+            .layout_token()
+            .globals()
+            .edit_global(global)
+            .and_then(|mut edit| edit.set_metadata(kind.clone(), node)),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        other
+            .layout_token()
+            .globals()
+            .edit_alias(alias)
+            .and_then(|mut edit| edit.set_metadata(kind.clone(), node)),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        other
+            .layout_token()
+            .globals()
+            .edit_ifunc(ifunc)
+            .and_then(|mut edit| edit.set_metadata(kind, node)),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(owner.resolve(global)?.metadata().is_empty());
+    assert!(owner.resolve(alias)?.metadata().is_empty());
+    assert!(owner.resolve(ifunc)?.metadata().is_empty());
+    Ok(())
+}
+
+/// llvmkit-specific. GlobalAlias::setAliasee and GlobalIFunc::setResolver
+/// assign a Use. Preflight failure preserves that Use, and retrying through
+/// the same editor must transfer exactly one reverse edge.
+#[test]
+fn global_redirects_transfer_one_use_after_refusal() -> Result<(), IrError> {
+    let mut module = module_new!("redirects")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let ptr = ir.ptr_type_in::<0>();
+    let signature = ir.function_type_no_parameters(ptr)?;
+    let old = ir.add_function_dyn("old", signature, Linkage::Internal)?;
+    let new = ir.add_function_dyn("new", signature, Linkage::Internal)?;
+    for id in [old, new] {
+        let block = ir.resolve(id)?.append_basic_block(&mut key, "entry")?;
+        IrBuilder::with_folder(&mut key, NoFolder)
+            .position_at_end(block)?
+            .ret(ptr.const_null())?;
+    }
+
+    let old = ir.resolve(old)?;
+    let new = ir.resolve(new)?;
+    let alias = key
+        .globals()
+        .alias_builder("alias", signature, old.as_global_constant_ptr())
+        .build()?;
+    let ifunc = key
+        .globals()
+        .ifunc_builder(
+            "indirect",
+            ir.function_type_no_parameters(ir.void_type())?,
+            old.as_global_constant_ptr(),
+        )
+        .build()?;
+    let wrong = ir.ptr_type_in::<1>().const_null();
+    let mut redirect = key.globals().edit_alias(alias)?;
+    assert!(matches!(
+        redirect.set_aliasee(wrong),
+        Err(IrError::TypeMismatch { .. })
+    ));
+    assert_eq!(old.as_erased().num_uses(), 2);
+    redirect.set_aliasee(new.as_global_constant_ptr())?;
+    let mut redirect = key.globals().edit_ifunc(ifunc)?;
+    assert!(matches!(
+        redirect.set_resolver(wrong),
+        Err(IrError::TypeMismatch { .. })
+    ));
+    assert_eq!(old.as_erased().num_uses(), 1);
+    assert_eq!(new.as_erased().num_uses(), 1);
+    redirect.set_resolver(new.as_global_constant_ptr())?;
+    assert!(!wrong.as_erased().has_uses());
+    assert!(!old.as_erased().has_uses());
+    assert_eq!(new.as_erased().num_uses(), 2);
+    ir.verify_borrowed()
 }

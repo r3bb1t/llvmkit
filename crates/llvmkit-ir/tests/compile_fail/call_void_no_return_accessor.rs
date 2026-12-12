@@ -10,19 +10,31 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let void_ty = m.void_type();
     let callee = m
         .add_typed_function::<(), (), _>("sink", Linkage::External)
         .unwrap()
         .as_function();
-    let caller_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<_>>::new()).expect("valid function type");
-    let caller = m.add_function_dyn("c", caller_ty, Linkage::External).unwrap();
-    let entry = m.view(caller).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key).try_position_at_end(entry).unwrap();
+    let caller_ty = m
+        .function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<_>>::new())
+        .expect("valid function type");
+    let caller = m
+        .add_function_dyn("c", caller_ty, Linkage::External)
+        .unwrap();
+    let entry = m
+        .resolve(caller)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
     let inst = b
         .call_dyn(callee, Vec::<llvmkit_ir::Value<_>>::new(), "")
         .unwrap();
     // `return_int_value` is not in scope for `CallInst<'_, ()>`.
-    let _ = b.view(inst).return_int_value();
+    let _ = b.resolve(inst).expect("live ID").return_int_value();
 }

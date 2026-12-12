@@ -1,0 +1,21 @@
+error[E0277]: the trait bound `InPass<PositionedBefore>: InsertionPlace` is not satisfied
+  --> tests/compile_fail/pass_builder_cannot_declare_global_string.rs:15:10
+   |
+15 |         .global_string("text", "g", AddressSpace::DEFAULT)?;
+   |          ^^^^^^^^^^^^^ the trait `InsertionPlace` is not implemented for `InPass<PositionedBefore>`
+   |
+help: the following other types implement trait `InsertionPlace`
+  --> src/ir_builder.rs
+   |
+   | impl InsertionPlace for PositionedAtEnd {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedAtEnd`
+   | impl InsertionPlace for PositionedBefore {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedBefore`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::global_string`
+  --> src/ir_builder.rs
+   |
+   |     pub fn global_string<Text, Name>(
+   |            ------------- required by a bound in this associated function
+...
+   |         S: InsertionPlace,
+   |            ^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::global_string`

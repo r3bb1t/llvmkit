@@ -40,7 +40,7 @@ impl Capability for ReadOnly {}
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` handle cannot mutate the module it reads",
     label = "this handle was minted read-only",
-    note = "mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an \
+    note = "mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an \
             unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass \
             context mint `ReadOnly` handles"
 )]

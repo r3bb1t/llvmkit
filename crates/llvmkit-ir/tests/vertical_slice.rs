@@ -41,19 +41,19 @@ fn vertical_slice_compiles_and_runs() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("add", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
-    let lhs: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add(lhs, rhs, "sum")?;
     let (entry, _) = b.ret(sum)?;
 
     // ---- Assertions ----
 
     // Exactly one basic block.
-    assert_eq!(m.view(f).basic_blocks().count(), 1);
+    assert_eq!(m.resolve(f)?.basic_blocks().count(), 1);
 
     // Terminator is a Ret.
     let term = entry.terminator().expect("entry must have a terminator");
@@ -68,12 +68,12 @@ fn vertical_slice_compiles_and_runs() -> Result<(), IrError> {
         _ => panic!("not a Ret"),
     };
     let returned = ret_inst.return_value().expect("ret had a value");
-    assert_eq!(returned.ty(), m.view(sum).ty().as_type());
+    assert_eq!(returned.ty(), m.resolve(sum)?.ty().as_type());
 
     // The `add` instruction's operands are the function's two args.
-    let arg0: Argument<'_, _> = m.view(f).param(0)?;
-    let arg1: Argument<'_, _> = m.view(f).param(1)?;
-    let add_kind = m.view(sum).as_erased().name();
+    let arg0: Argument<'_, _> = m.resolve(f)?.param(0)?;
+    let arg1: Argument<'_, _> = m.resolve(f)?.param(1)?;
+    let add_kind = m.resolve(sum)?.as_erased().name();
     assert_eq!(add_kind.as_deref(), Some("sum"));
     let _ = arg0;
     let _ = arg1;
@@ -94,12 +94,12 @@ fn mismatched_widths_error_at_runtime_when_dyn() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i64_ty.as_type()])?;
     let f = m.add_function_dyn("mix", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     // Static narrowing rejects the i64 arg as an i32-typed IntValue.
-    let _a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let err: Result<IntValue<'_, i32, _>, IrError> = m.view(f).param(1)?.try_into();
+    let _a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let err: Result<IntValue<'_, i32, _>, IrError> = m.resolve(f)?.param(1)?.try_into();
     assert!(matches!(
         err,
         Err(IrError::OperandWidthMismatch { lhs: 32, rhs: 64 })
@@ -142,7 +142,7 @@ fn argument_to_int_value_narrowing_validates_type() -> Result<(), IrError> {
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), [f64_ty.as_type()])?;
     let f = m.add_function_dyn("takes_double", fn_ty, Linkage::External)?;
-    let arg = m.view(f).param(0)?;
+    let arg = m.resolve(f)?.param(0)?;
     let err: Result<IntValue<'_, i32, _>, IrError> = IntValue::try_from(arg);
     assert!(matches!(err, Err(IrError::TypeMismatch { .. })));
     Ok(())
@@ -182,8 +182,8 @@ fn function_builder_chains_options() -> Result<(), IrError> {
             Attribute::enum_attr(AttrKind::AlwaysInline).expect("flag attribute"),
         )
         .build()?;
-    assert_eq!(m.view(f).linkage(), Linkage::Internal);
-    assert_eq!(m.view(f).calling_conv(), CallingConv::FAST);
+    assert_eq!(m.resolve(f)?.linkage(), Linkage::Internal);
+    assert_eq!(m.resolve(f)?.calling_conv(), CallingConv::FAST);
     Ok(())
 }
 
@@ -214,9 +214,9 @@ fn dyn_path_keeps_runtime_return_check() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i64_ty.as_type()])?;
     let f = m.add_function_dyn("mix", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new(&mut key).position_at_end(entry);
-    let arg = m.view(f).param(0)?; // i64
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new(&mut key).position_at_end(entry)?;
+    let arg = m.resolve(f)?.param(0)?; // i64
     let err = b
         .ret(arg)
         .expect_err("returning i64 from i32-returning function must error");
@@ -229,17 +229,19 @@ fn dyn_path_keeps_runtime_return_check() -> Result<(), IrError> {
 /// `basic_blocks()` — matching LLVM's `for (BasicBlock &BB : F)` range loop.
 #[test]
 fn function_value_into_iter_yields_blocks_in_order() -> Result<(), IrError> {
-    let m = module_new!("fv-into-iter")?;
+    let mut m_owner = module_new!("fv-into-iter")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    m.view(f).append_basic_block(&m, "entry");
-    m.view(f).append_basic_block(&m, "mid");
-    m.view(f).append_basic_block(&m, "exit");
+    m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
+    m.resolve(f)?.append_basic_block(&mut m_layout, "mid")?;
+    m.resolve(f)?.append_basic_block(&mut m_layout, "exit")?;
 
-    let named: Vec<Option<String>> = m.view(f).basic_blocks().map(|bb| bb.name()).collect();
+    let named: Vec<Option<String>> = m.resolve(f)?.basic_blocks().map(|bb| bb.name()).collect();
     let mut walked = Vec::new();
-    for bb in m.view(f) {
+    for bb in m.resolve(f)? {
         walked.push(bb.name());
     }
     assert_eq!(walked, named);

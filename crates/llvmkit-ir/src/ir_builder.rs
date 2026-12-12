@@ -65,12 +65,12 @@ use super::derived_types::{FloatType, FunctionType, IntType, PointerType, Struct
 use super::element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
 use super::error::{
     AggregateInstruction, ArithmeticFamily, BlockError, BuilderError, IrError, IrResult,
-    OperandCheck, TypeKindLabel,
+    OperandCheck, PhiInsertionError, TypeKindLabel,
 };
 use super::float_kind::{Bfloat, Fp128, Half, PpcFp128, StaticFloatKind, X86Fp80};
 use super::float_kind::{FloatDyn, FloatKind, FloatWiderThan, IntoFloatValue};
 use super::fmf::FastMathFlags;
-use super::function::{FunctionValue, IntoCallee};
+use super::function::{BlockPlacement, FunctionValue, IntoCallee};
 use super::function_signature::token::ValidatedFunctionParams;
 use super::function_signature::{
     CallArgs, FunctionParamList, FunctionReturn, FunctionSignature, IntoTypedCallee,
@@ -117,6 +117,8 @@ use super::module::{
     DynBrand, Invariant, Module, ModuleBrand, ModuleCore, ModuleId, ModuleRef, ModuleView,
     Unverified,
 };
+use super::pass_context::Globals;
+use super::phi_check::valid_phi_result_type;
 use super::struct_body_state::StructBodyDyn;
 use super::struct_schema::{
     FieldArg, FieldLayout, FieldOf, IntoIrField, IrField, SchemaValue, StructFieldAt, StructOf,
@@ -136,6 +138,7 @@ use super::value_id::{
     FreezeInstId, IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PointerPhiInstId,
     PointerValueId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
 };
+use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
 use crate::support::alignment::{Align, MaybeAlign};
 use crate::support::atomic_ordering::AtomicOrdering;
@@ -1030,37 +1033,20 @@ where
 {
     /// Resolve a storable value id minted in this builder's module back into
     /// its borrowing handle — the builder-side twin of
-    /// [`Module::view`](crate::Module::view).
+    /// [`Module::resolve`](crate::Module::resolve).
     ///
     /// Builder methods hand back ids (the storable currency); a handle is the
     /// ephemeral *view* you take when you need to read from a value
-    /// (`b.view(sum).ty()`). At a build site the owning [`Module`] token is
+    /// (`b.resolve(sum)?.ty()`). At a build site the owning [`Module`] token is
     /// frequently not in scope while the builder always is, so this is the
     /// canonical read path inside a function body.
     ///
     /// The module-tag check happens exactly as in
-    /// [`Module::view`](crate::Module::view): the id's tag is compared against
+    /// [`Module::resolve`](crate::Module::resolve): the id's tag is compared against
     /// this builder's module *before* the arena is touched, so an id minted in
     /// a different module can never mis-resolve against an in-range slot here.
     ///
-    /// # Panics
-    ///
-    /// Panics if the id belongs to a different module (foreign tag) or its slot
-    /// is absent. Use [`try_view`](Self::try_view) for the fallible form.
-    #[inline]
-    pub fn view<I>(&self, id: I) -> I::View<S::ViewCapability>
-    where
-        I: ViewIn<'ctx, B>,
-    {
-        self.try_view(id).unwrap_or_else(|| {
-            panic!(
-                "IrBuilder::view: id does not resolve in this module \
-                 (foreign module tag or absent/tombstoned slot)"
-            )
-        })
-    }
-
-    /// Resolve a persistent ID, preserving the reason for refusal. Success
+    /// An owner mismatch, erased slot or interrupted write is an error. Success
     /// establishes a live identity in this owner. An instruction may still
     /// be detached or unavailable at a particular insertion point.
     #[inline]
@@ -1148,17 +1134,9 @@ where
     /// `function.basic_blocks()`, a parser resuming a forward-referenced label,
     /// an analysis re-entering a block it recorded).
     ///
-    /// [`position_at_end`](Self::position_at_end) stays the strict form: it
-    /// *consumes* an [`Unterminated`] block token, so appending into an already
-    /// terminated block is not even representable. An id carries no termination
-    /// marker, so this form checks at run time instead and reports:
-    ///
-    /// - [`IrError::ForeignValueId`] if `block` was minted in another module
-    ///   (the tag is compared before the arena is touched) or its slot no longer
-    ///   holds a basic block;
-    /// - [`BuilderError::PositionAfterTerminator`] if the block already has a terminator —
-    ///   the same rule [`restore_insert_point`](Self::restore_insert_point)
-    ///   enforces, so a `_dyn` reposition can never reopen a closed block.
+    /// The ID establishes neither the state of the block nor its owner.
+    /// Resolve it first, then refuse a current terminator with
+    /// [`BuilderError::PositionAfterTerminator`].
     ///
     /// The `Params` marker is erased at the insertion point, exactly as in
     /// [`position_at_end`](Self::position_at_end): block parameters constrain
@@ -1174,22 +1152,7 @@ where
         let module_ref = self.mutable_ref();
         let label = block.resolve_checked(module_ref)?;
         let insert_block: BasicBlock<'ctx, R, Unterminated, B> = label.to_block();
-        if insert_block
-            .terminator()
-            .is_some_and(|inst| inst.is_terminator())
-        {
-            return Err(BuilderError::PositionAfterTerminator.into());
-        }
-        Ok(IrBuilder {
-            module: self.module,
-            _key: PhantomData,
-            publication: Default::default(),
-            insert_block: Some(insert_block),
-            insert_before: None,
-            folder: self.folder,
-            fmf: self.fmf,
-            _state: PhantomData,
-        })
+        self.position_at_live_end(insert_block)
     }
 
     /// Position the builder at the end of `bb`, from any state. Mirrors
@@ -1203,25 +1166,24 @@ where
     /// irrelevant to insertion (it constrains only branch edges), so it is
     /// erased at the insertion point.
     ///
-    /// Nothing is checked, because nothing can be wrong (D7): the builder and
-    /// `bb` each borrow a live module of brand `B`, and a
-    /// [`UniqueBrand`](crate::UniqueBrand) names at most one live module, so
-    /// `bb` is the builder's own. Two `Module::dynamic` modules share
-    /// [`DynBrand`], which is not a `UniqueBrand`; position
-    /// those with [`try_position_at_end`](Self::try_position_at_end), which
-    /// compares the modules.
+    /// The [`UniqueBrand`](crate::UniqueBrand) establishes ownership. The
+    /// marker describes the block at creation. Its ID may since have been
+    /// used to terminate or remove it. Check the current state when acquiring
+    /// the insertion point. Use [`try_position_at_end`](Self::try_position_at_end)
+    /// for a shared brand, which also needs an owner check.
     pub fn position_at_end<Params>(
         self,
         bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
-    ) -> IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>>
     where
         Params: BlockParams,
         B: crate::UniqueBrand,
         S: Repositionable,
     {
-        // Same-module block: `B` names one live module, and the builder and `bb` each
-        // borrow a live module of brand `B`, so `bb` is the builder's own.
-        self.position_at_end_trusting_same_module(bb)
+        // A unique brand ties both live loans to this owner.
+        self.mutable_ref()
+            .require_live(bb.slot_trusting_same_module())?;
+        self.position_at_live_end(bb)
     }
 
     /// The checked form of [`position_at_end`](Self::position_at_end), for any
@@ -1242,10 +1204,21 @@ where
         Params: BlockParams,
         S: Repositionable,
     {
-        if bb.module_ref().id() != self.module.id() {
-            return Err(IrError::ForeignValueId);
+        bb.id().slot_in(self.mutable_ref())?;
+        self.position_at_live_end(bb)
+    }
+
+    fn position_at_live_end<Params: BlockParams>(
+        self,
+        bb: BasicBlock<'ctx, R, Unterminated, B, Params>,
+    ) -> IrResult<IrBuilder<'m, 'ctx, B, F, PositionedAtEnd, R>>
+    where
+        S: Repositionable,
+    {
+        if bb.terminator().is_some_and(|last| last.is_terminator()) {
+            return Err(BuilderError::PositionAfterTerminator.into());
         }
-        // Same-module block: `bb`'s module was compared with the builder's just above.
+        // Same-module block: callers admitted ownership and liveness before reading the end.
         Ok(self.position_at_end_trusting_same_module(bb))
     }
 
@@ -1612,9 +1585,8 @@ where
         edit: &crate::module::PendingSemanticEdit<'_>,
         block_id: ValueSlot,
         ty: TypeSlot,
-        name: &str,
     ) -> Value<'ctx, B> {
-        self.make_phi_in_block_at(edit, block_id, ty, name, PhiPlacement::AfterPhis)
+        self.make_phi_in_block_at(edit, block_id, ty, None, PhiPlacement::AfterPhis)
     }
 
     pub(super) fn prepend_phi_in_block(
@@ -1622,9 +1594,9 @@ where
         edit: &crate::module::PendingSemanticEdit<'_>,
         block: ValueSlot,
         ty: TypeSlot,
-        name: &str,
+        name: PreparedLocalName<'_>,
     ) -> Value<'ctx, B> {
-        self.make_phi_in_block_at(edit, block, ty, name, PhiPlacement::BlockStart)
+        self.make_phi_in_block_at(edit, block, ty, Some(name), PhiPlacement::BlockStart)
     }
 
     fn make_phi_in_block_at(
@@ -1632,11 +1604,11 @@ where
         edit: &crate::module::PendingSemanticEdit<'_>,
         block_id: ValueSlot,
         ty: TypeSlot,
-        name: &str,
+        name: Option<PreparedLocalName<'_>>,
         placement: PhiPlacement,
     ) -> Value<'ctx, B> {
         let id = push_instruction(
-            edit.core(),
+            edit,
             ty,
             Some(block_id),
             InstructionKindData::Phi(PhiData::new()),
@@ -1650,18 +1622,24 @@ where
         let bb =
             BasicBlock::<Dyn, Unterminated, B>::from_parts(block_id, self.mutable_ref(), label_ty);
         match placement {
-            PhiPlacement::AfterPhis => bb.insert_instruction_at_phi_head(id),
-            PhiPlacement::BlockStart => bb.prepend_phi(id),
+            PhiPlacement::AfterPhis => bb.insert_instruction_at_phi_head(edit, id),
+            PhiPlacement::BlockStart => bb.prepend_phi(edit, id),
         }
-        if !name.is_empty()
-            && !Type::new(ty, self.mutable_ref()).is_void()
-            && let Some(parent_fn_id) = bb.parent_id()
-        {
-            let parent_fn =
-                FunctionValue::<Dyn, B>::from_parts_unchecked(parent_fn_id, self.mutable_ref());
-            parent_fn.set_local_value_name(id, Some(name));
+        if let Some(name) = name {
+            name.publish(edit, id);
         }
         Value::from_parts(id, self.mutable_ref(), ty)
+    }
+
+    fn admit_parameter_type<C: Capability>(&self, ty: Type<'ctx, B, C>) -> IrResult<TypeSlot> {
+        let slot = ty.slot_in(self.module.id())?;
+        if !valid_phi_result_type(ty) {
+            return Err(PhiInsertionError::InvalidResultType {
+                result_type: ty.rendered(),
+            }
+            .into());
+        }
+        Ok(slot)
     }
 
     /// Append a fresh basic block to `function` whose parameters are
@@ -1702,18 +1680,21 @@ where
         let function = function.admitted_at(self.mutable_ref())?;
         let param_slots = param_types
             .iter()
-            .map(|ty| ty.slot_in(self.module.id()))
+            .map(|ty| self.admit_parameter_type(*ty))
             .collect::<IrResult<Vec<TypeSlot>>>()?;
-        let name = name.into();
+        let name = function
+            .data()
+            .symbol_table
+            .prepare_local_name(&name.into())?;
         let edit = self.module.begin_semantic_edit()?;
-        let bb = function.append_basic_block_unchecked(name);
+        let bb = function.insert_basic_block_unchecked(&edit, BlockPlacement::End, name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
         let mut params = Vec::with_capacity(param_slots.len());
         for ty in param_slots {
-            params.push(self.make_phi_in_block(&edit, bb_id, ty, ""));
+            params.push(self.make_phi_in_block(&edit, bb_id, ty));
         }
-        bb.set_parameter_count(params.len());
+        bb.set_parameter_count(&edit, params.len());
         edit.complete();
         Ok((bb, params))
     }
@@ -1756,18 +1737,32 @@ where
         let function = function.admitted_at(self.mutable_ref())?;
         let params = params
             .into_iter()
-            .map(|(ty, param_name)| Ok((ty.slot_in(self.module.id())?, param_name.into())))
+            .map(|(ty, param_name)| Ok((self.admit_parameter_type(ty)?, param_name.into())))
             .collect::<IrResult<Vec<(TypeSlot, String)>>>()?;
+        // Finish caller-controlled iteration and conversion before planning
+        // the block and its head PHIs in the shared function namespace.
         let name = name.into();
+        let mut plan = function.data().symbol_table.local_name_plan();
+        let name = plan.prepare(&name)?;
+        let params = params
+            .into_iter()
+            .map(|(ty, name)| Ok((ty, plan.prepare(&name)?)))
+            .collect::<IrResult<Vec<_>>>()?;
         let edit = self.module.begin_semantic_edit()?;
-        let bb = function.append_basic_block_unchecked(name);
+        let bb = function.insert_basic_block_unchecked(&edit, BlockPlacement::End, name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
         let mut out = Vec::with_capacity(params.len());
         for (ty, param_name) in params {
-            out.push(self.make_phi_in_block(&edit, bb_id, ty, &param_name));
+            out.push(self.make_phi_in_block_at(
+                &edit,
+                bb_id,
+                ty,
+                Some(param_name),
+                PhiPlacement::AfterPhis,
+            ));
         }
-        bb.set_parameter_count(out.len());
+        bb.set_parameter_count(&edit, out.len());
         edit.complete();
         Ok((bb, out))
     }
@@ -1819,23 +1814,7 @@ where
         // same reason).
         plan_signature_mint::<(), Params, B>(self.mutable_ref())?;
         let param_types = Params::ir_types(self.mutable_ref())?;
-        let name = name.into();
-        let edit = self.module.begin_semantic_edit()?;
-        let bb = function.append_basic_block_unchecked(name);
-        // Internal: the block was minted in this module just above.
-        let bb_id = bb.slot_trusting_same_module();
-        let mut phi_values = Vec::with_capacity(param_types.len());
-        for ty in &param_types {
-            // Internal: minted in this module by `Params::ir_types`.
-            phi_values.push(self.make_phi_in_block(
-                &edit,
-                bb_id,
-                ty.slot_trusting_same_module(),
-                "",
-            ));
-        }
-        bb.set_parameter_count(param_types.len());
-        edit.complete();
+        let (bb, phi_values) = self.append_block_with_params(function, &param_types, name)?;
         // One head-phi per `ir_types` entry was built in order, so the
         // per-position `values_from_phi_values` wraps cannot mistype; the
         // capability token is minted here exactly as `TypedFunctionValue`
@@ -1984,7 +1963,7 @@ where
     // Chaining costs nothing -- an id satisfies `IntoIntValue` and
     // `IntoCallArg`, so it drops straight into the next builder's operand
     // slot -- while a *read* (`.ty()`, `.as_erased()`, `{}`) goes through
-    // `IrBuilder::view` / `Module::view`.
+    // `IrBuilder::resolve` / `Module::resolve`.
 }
 
 impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
@@ -2003,13 +1982,13 @@ where
     ///
     /// Returns the storable [`IntValueId<W, B>`](crate::IntValueId) naming the
     /// result -- like every builder in this family. Pass it directly into the
-    /// next builder call; take [`view`](Self::view) when you need to *read*
+    /// next builder call; take [`resolve`](Self::resolve) when you need to *read*
     /// from it:
     ///
     /// ```ignore
     /// let sum = b.int_add::<i32, _, _, _>(x, 1_i32, "sum")?;
     /// let wide = b.int_mul::<i32, _, _, _>(sum, 2_i32, "wide")?; // operand: no view
-    /// let ty = b.view(sum).ty();                                        // read: view
+    /// let ty = b.resolve(sum)?.ty();                                        // read: view
     /// ```
     pub fn int_add<W, Lhs, Rhs, Name>(
         &self,
@@ -2622,6 +2601,23 @@ where
     S: Positioning,
     R: ReturnMarker,
 {
+    // A folder may discard an input entirely, or turn a local placeholder
+    // into a constant user that cannot later be rewritten to an argument.
+    // Keep an instruction use until resolution. A protected position has
+    // already proved this for each lifted input.
+    #[inline]
+    fn fold_operands_resolved<V: IsValue<'ctx, B>>(
+        &self,
+        inputs: impl IntoIterator<Item = V>,
+    ) -> bool {
+        S::CHECK_AVAILABILITY
+            || !inputs.into_iter().any(|operand| {
+                self.module
+                    .context()
+                    .is_unresolved_constant(operand.slot_trusting_same_module())
+            })
+    }
+
     fn int_binop_values<W, Flags, Kind, Name>(
         &self,
         opcode: BinaryOpcode,
@@ -2656,6 +2652,7 @@ where
         // plain `FoldBinOp` -- each passing the flag values it was handed,
         // including all-false.
         let folded = match opcode {
+            _ if !self.fold_operands_resolved([lhs, rhs]) => None,
             BinaryOpcode::Add | BinaryOpcode::Sub | BinaryOpcode::Mul | BinaryOpcode::Shl => {
                 let flags =
                     OverflowFlags::from_parts(payload.no_unsigned_wrap, payload.no_signed_wrap);
@@ -2789,6 +2786,7 @@ where
         // even when they were set.
         let accepted = opcode.accepted_flags(flags);
         let folded = match opcode {
+            _ if !self.fold_operands_resolved([lhs, rhs]) => None,
             BinaryOpcode::Add | BinaryOpcode::Sub | BinaryOpcode::Mul | BinaryOpcode::Shl => {
                 let overflow =
                     OverflowFlags::from_parts(accepted.no_unsigned_wrap, accepted.no_signed_wrap);
@@ -2939,7 +2937,7 @@ where
                 dst: dst_ty.kind_label(),
             });
         }
-        if let Some(folded) = self.folder.fold_cast_dyn(opcode, src, dst_ty)? {
+        if let Some(folded) = self.fold_cast_dyn(opcode, src, dst_ty)? {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(folded.id());
         }
@@ -3103,7 +3101,9 @@ where
         }
 
         let result_ty = true_v.ty().slot_trusting_same_module();
-        if let Some(folded) = self.folder.fold_select_dyn(cond, true_v, false_v)? {
+        if self.fold_operands_resolved([cond, true_v, false_v])
+            && let Some(folded) = self.folder.fold_select_dyn(cond, true_v, false_v)?
+        {
             return Ok(self.checked_folded_value(folded, result_ty)?.id());
         }
         // Internal: the condition and both arms were admitted by their lifts.
@@ -3168,7 +3168,9 @@ where
             }
             .into());
         }
-        if let Some(folded) = self.folder.fold_bin_op_fmf_dyn(opcode, lhs, rhs, fmf)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = self.folder.fold_bin_op_fmf_dyn(opcode, lhs, rhs, fmf)?
+        {
             return Ok(self
                 .checked_folded_value(folded, lhs.ty().slot_trusting_same_module())?
                 .id());
@@ -3256,9 +3258,10 @@ where
         if !value.ty().is_float_or_float_vector() {
             return Err(BuilderError::FnegOperandType.into());
         }
-        if let Some(folded) = self
-            .folder
-            .fold_un_op_fmf_dyn(UnaryOpcode::Fneg, value, fmf)?
+        if self.fold_operands_resolved([value])
+            && let Some(folded) = self
+                .folder
+                .fold_un_op_fmf_dyn(UnaryOpcode::Fneg, value, fmf)?
         {
             return Ok(self
                 .checked_folded_value(folded, value.ty().slot_trusting_same_module())?
@@ -3557,7 +3560,7 @@ where
     // a *storable id* (`FloatValueId<K, B>`), not a borrowing handle. Feeding
     // the result into the next builder costs nothing -- an id satisfies
     // `IntoFloatValue` / `IntoCallArg` -- while a *read* (`.ty()`,
-    // `.as_erased()`, `{}`) goes through `IrBuilder::view` / `Module::view`.
+    // `.as_erased()`, `{}`) goes through `IrBuilder::resolve` / `Module::resolve`.
     // The floating-point *comparisons* below return `IntValueId<bool, B>`,
     // because `fcmp` yields `i1`.
 
@@ -3565,13 +3568,13 @@ where
     ///
     /// Returns the storable [`FloatValueId<K, B>`](crate::FloatValueId) naming
     /// the result -- like every builder in this family. Pass it straight into
-    /// the next builder call; take [`view`](Self::view) when you need to *read*
+    /// the next builder call; take [`resolve`](Self::resolve) when you need to *read*
     /// from it:
     ///
     /// ```ignore
     /// let s = b.fp_add::<f32, _, _, _>(x, y, "s")?;
     /// let p = b.fp_mul::<f32, _, _, _>(s, y, "p")?; // operand: no view
-    /// let ty = b.view(s).ty();                             // read: view
+    /// let ty = b.resolve(s)?.ty();                             // read: view
     /// ```
     pub fn fp_add<K, Lhs, Rhs, Name>(
         &self,
@@ -3706,7 +3709,9 @@ where
     {
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
-        if let Some(folded) = self.folder.fold_fp_bin_op(opcode, lhs, rhs, self.fmf)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = self.folder.fold_fp_bin_op(opcode, lhs, rhs, self.fmf)?
+        {
             return self.accept_folded_fp(folded, lhs);
         }
         let mut payload = BinaryOpData::new(
@@ -3741,7 +3746,9 @@ where
     {
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
-        if let Some(folded) = self.folder.fold_fp_bin_op(opcode, lhs, rhs, fmf)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = self.folder.fold_fp_bin_op(opcode, lhs, rhs, fmf)?
+        {
             return self.accept_folded_fp(folded, lhs);
         }
         let mut payload = BinaryOpData::new(
@@ -3897,7 +3904,9 @@ where
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
         let i1 = self.mutable_ref().bool_type();
-        if let Some(folded) = self.folder.fold_fp_cmp(pred, lhs, rhs)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = self.folder.fold_fp_cmp(pred, lhs, rhs)?
+        {
             return self.accept_folded_compare(folded).map(|folded| folded.id());
         }
         let mut payload = FcmpInstData::new(
@@ -3929,7 +3938,9 @@ where
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
         let i1 = self.mutable_ref().bool_type();
-        if let Some(folded) = self.folder.fold_fp_cmp(pred, lhs, rhs)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = self.folder.fold_fp_cmp(pred, lhs, rhs)?
+        {
             return self.accept_folded_compare(folded).map(|folded| folded.id());
         }
         let mut payload = FcmpInstData::new(
@@ -4203,7 +4214,9 @@ where
         V: IntoFloatValue<'ctx, K, B>,
     {
         let v = value.into_float_value(self.mutable_ref())?;
-        if let Some(folded) = self.folder.fold_fp_un_op(UnaryOpcode::Fneg, v, fmf)? {
+        if self.fold_operands_resolved([v])
+            && let Some(folded) = self.folder.fold_fp_un_op(UnaryOpcode::Fneg, v, fmf)?
+        {
             return self.accept_folded_fp(folded, v).map(|v| v.id());
         }
         let payload = FnegInstData::new(v.slot_trusting_same_module(), fmf);
@@ -4317,7 +4330,9 @@ where
         // Internal: the aggregate was admitted by its lift.
         let leaf_ty =
             walk_aggregate_for_builder(self.module, agg.ty().slot_trusting_same_module(), indices)?;
-        if let Some(folded) = self.folder.fold_extract_value_dyn(agg, indices)? {
+        if self.fold_operands_resolved([agg])
+            && let Some(folded) = self.folder.fold_extract_value_dyn(agg, indices)?
+        {
             return self.checked_folded_value(folded, leaf_ty).map(|v| v.id());
         }
         let payload = ExtractValueInstData::new(agg.slot_trusting_same_module(), indices.to_vec());
@@ -4393,7 +4408,9 @@ where
                 got: val.ty().rendered(),
             });
         }
-        if let Some(folded) = self.folder.fold_insert_value_dyn(agg, val, indices)? {
+        if self.fold_operands_resolved([agg, val])
+            && let Some(folded) = self.folder.fold_insert_value_dyn(agg, val, indices)?
+        {
             return self.checked_folded_value(folded, agg_ty).map(|v| v.id());
         }
         let payload = InsertValueInstData::new(
@@ -4442,7 +4459,7 @@ where
         }
         // The value this answers with proves the leaf is the layout's type.
         <Field::Layout as FieldLayout>::hold_type(leaf, CrateOnly(()));
-        let raw = self.view(self.extract_value(aggregate, [index], name)?);
+        let raw = self.resolve(self.extract_value(aggregate, [index], name)?)?;
         // The read has the leaf's type — `extract_value` refuses a fold of
         // any other — and the leaf is the layout's type.
         Ok(Field::wrap(<Field::Layout as FieldLayout>::value_of(
@@ -4643,7 +4660,7 @@ where
         let module = self.mutable_ref();
         let aggregate = aggregate.into_ir_field(module)?;
         let value = value.into_ir_field(module)?;
-        let raw = self.view(self.insert_value(aggregate, value, [index], name)?);
+        let raw = self.resolve(self.insert_value(aggregate, value, [index], name)?)?;
         // `IntoLayoutValue` is open — the derive implements it in the user's
         // crate — so an aggregate lift may hand back a struct of another type;
         // the result is checked against `Schema` before it is wrapped.
@@ -4684,7 +4701,9 @@ where
                 });
             }
         };
-        if let Some(folded) = self.folder.fold_extract_element_dyn(vec, idx)? {
+        if self.fold_operands_resolved([vec, idx])
+            && let Some(folded) = self.folder.fold_extract_element_dyn(vec, idx)?
+        {
             return self.checked_folded_value(folded, elem_ty).map(|v| v.id());
         }
         let payload = ExtractElementInstData::new(
@@ -4718,7 +4737,9 @@ where
         let idx = IsValue::as_erased(idx_v);
         // Internal: the vector, element and index were admitted by their lifts.
         let vec_ty = vec.ty().slot_trusting_same_module();
-        if let Some(folded) = self.folder.fold_insert_element_dyn(vec, val, idx)? {
+        if self.fold_operands_resolved([vec, val, idx])
+            && let Some(folded) = self.folder.fold_insert_element_dyn(vec, val, idx)?
+        {
             return self.checked_folded_value(folded, vec_ty).map(|v| v.id());
         }
         let payload = InsertElementInstData::new(
@@ -4791,7 +4812,9 @@ where
         if !ShuffleVectorInst::is_valid_operands(l, r, mask) {
             return Err(BuilderError::InvalidShuffleVectorOperands.into());
         }
-        if let Some(folded) = self.folder.fold_shuffle_vector_dyn(l, r, mask)? {
+        if self.fold_operands_resolved([l, r])
+            && let Some(folded) = self.folder.fold_shuffle_vector_dyn(l, r, mask)?
+        {
             return self
                 .checked_folded_value(folded, result_ty_id)
                 .map(|v| v.id());
@@ -5016,7 +5039,7 @@ where
         I: IntoIntValue<'ctx, W, B>,
         Name: AsRef<str>,
     {
-        let raw = self.view(self.extract_element::<_, W, _, _>(vec, index, name)?);
+        let raw = self.resolve(self.extract_element::<_, W, _, _>(vec, index, name)?)?;
         Ok(E::wrap_value(raw, WrapWitness::new()))
     }
 
@@ -5039,7 +5062,7 @@ where
         I: IntoIntValue<'ctx, W, B>,
         Name: AsRef<str>,
     {
-        let raw = self.view(self.insert_element::<_, _, W, _, _>(vec, element, index, name)?);
+        let raw = self.resolve(self.insert_element::<_, _, W, _, _>(vec, element, index, name)?)?;
         Ok(VectorValue::from_value_unchecked(raw))
     }
 
@@ -5092,7 +5115,7 @@ where
         L: ArrayLen,
         Name: AsRef<str>,
     {
-        let raw = self.view(self.extract_value(array, [index], name)?);
+        let raw = self.resolve(self.extract_value(array, [index], name)?)?;
         Ok(E::wrap_value(raw, WrapWitness::new()))
     }
 
@@ -5118,7 +5141,7 @@ where
         L: ArrayLen,
         Name: AsRef<str>,
     {
-        let raw = self.view(self.insert_value(array, element, [index], name)?);
+        let raw = self.resolve(self.insert_value(array, element, [index], name)?)?;
         Ok(ArrayValue::from_value_unchecked(raw))
     }
 
@@ -5268,10 +5291,7 @@ where
         let value = value.into_int_value(self.mutable_ref())?;
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
-        if let Some(folded) =
-            self.folder
-                .fold_cast_to_int(CastOpcode::Trunc, value.as_erased(), dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_to_int(CastOpcode::Trunc, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::Trunc, value.slot_trusting_same_module());
@@ -5308,10 +5328,7 @@ where
         let value = value.into_int_value(self.mutable_ref())?;
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
-        if let Some(folded) =
-            self.folder
-                .fold_cast_to_int(CastOpcode::Trunc, value.as_erased(), dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_to_int(CastOpcode::Trunc, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::Trunc, value.slot_trusting_same_module());
@@ -5343,10 +5360,7 @@ where
         let value = value.into_int_value(self.mutable_ref())?;
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
-        if let Some(folded) =
-            self.folder
-                .fold_cast_to_int(CastOpcode::Zext, value.as_erased(), dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_to_int(CastOpcode::Zext, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::Zext, value.slot_trusting_same_module());
@@ -5377,10 +5391,7 @@ where
         let value = value.into_int_value(self.mutable_ref())?;
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
-        if let Some(folded) =
-            self.folder
-                .fold_cast_to_int(CastOpcode::Zext, value.as_erased(), dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_to_int(CastOpcode::Zext, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::Zext, value.slot_trusting_same_module());
@@ -5411,10 +5422,7 @@ where
         let value = value.into_int_value(self.mutable_ref())?;
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
-        if let Some(folded) =
-            self.folder
-                .fold_cast_to_int(CastOpcode::Sext, value.as_erased(), dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_to_int(CastOpcode::Sext, value.as_erased(), dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::Sext, value.slot_trusting_same_module());
@@ -5452,8 +5460,7 @@ where
             });
         }
         if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(CastOpcode::Trunc, value.as_erased(), dst_ty.as_type())?
+            self.fold_cast_dyn(CastOpcode::Trunc, value.as_erased(), dst_ty.as_type())?
         {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded).id());
@@ -5492,8 +5499,7 @@ where
             });
         }
         if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(CastOpcode::Trunc, value.as_erased(), dst_ty.as_type())?
+            self.fold_cast_dyn(CastOpcode::Trunc, value.as_erased(), dst_ty.as_type())?
         {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded).id());
@@ -5552,8 +5558,7 @@ where
             });
         }
         if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(CastOpcode::Zext, src.as_erased(), dst.as_type())?
+            self.fold_cast_dyn(CastOpcode::Zext, src.as_erased(), dst.as_type())?
         {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded).id());
@@ -5606,10 +5611,7 @@ where
                 rhs: dst_w,
             });
         }
-        if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(opcode, value.as_erased(), dst_ty.as_type())?
-        {
+        if let Some(folded) = self.fold_cast_dyn(opcode, value.as_erased(), dst_ty.as_type())? {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(IntValue::<IntDyn, B>::from_value_unchecked(folded));
         }
@@ -5820,9 +5822,9 @@ where
     /// let i32_ty = m.i32_type();
     /// let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(m, "entry");
-    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    /// let n: llvmkit_ir::IntValue<'_, llvmkit_ir::IntDyn, _> = m.view(f).param(0)?.try_into()?;
+    /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    /// let n: llvmkit_ir::IntValue<'_, llvmkit_ir::IntDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     ///
     /// let buf = b
     ///     .alloca_builder(i32_ty)
@@ -5868,7 +5870,7 @@ where
         Name: AsRef<str>,
     {
         let ty = self.schema_ir_type::<T>()?;
-        let ptr = self.view(self.alloca(ty, name)?);
+        let ptr = self.resolve(self.alloca(ty, name)?)?;
         Ok(ptr.with_pointee::<T>())
     }
 
@@ -6105,7 +6107,7 @@ where
         // Lifted first: a refused pointer mints no part of `T`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let ty = self.schema_ir_type::<T>()?;
-        let raw = self.view(self.load(ty, ptr, name)?);
+        let raw = self.resolve(self.load(ty, ptr, name)?)?;
         // A load's result has the type it loads: the layout's.
         Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
             raw,
@@ -6128,7 +6130,7 @@ where
         // Lifted first: a refused pointer mints no part of `T`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let ty = self.schema_ir_type::<T>()?;
-        let raw = self.view(self.load_with_align(ty, ptr, align, name)?);
+        let raw = self.resolve(self.load_with_align(ty, ptr, align, name)?)?;
         // A load's result has the type it loads: the layout's.
         Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
             raw,
@@ -6210,10 +6212,10 @@ where
     /// let ptr_ty = m.ptr_type_in::<0>();
     /// let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(m, "entry");
-    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     /// let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-    ///     m.view(f).param(0)?.try_into()?;
+    ///     m.resolve(f)?.param(0)?.try_into()?;
     ///
     /// // Every terminal picks the result shape; the knobs are shared.
     /// let n = b
@@ -6349,10 +6351,10 @@ where
     /// let ptr_ty = m.ptr_type_in::<0>();
     /// let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(m, "entry");
-    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     /// let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-    ///     m.view(f).param(0)?.try_into()?;
+    ///     m.resolve(f)?.param(0)?.try_into()?;
     ///
     /// b.store_to(i32_ty.const_int(7_i32), p)
     ///     .volatile()
@@ -6759,7 +6761,7 @@ where
     ///
     /// [`IrError::DuplicateGlobalName`] if the name is taken.
     pub fn global_string<Text, Name>(
-        &self,
+        &mut self,
         text: Text,
         name: Name,
         address_space: crate::AddressSpace,
@@ -6767,11 +6769,14 @@ where
     where
         Text: AsRef<[u8]>,
         Name: Into<String>,
+        S: InsertionPlace,
     {
+        let text = text.as_ref();
+        let name = name.into();
+        Globals::from_builder(self).check_before_materialization(&name)?;
         let module = self.mutable_ref();
         let i8_ty = module.i8_type();
         let bytes: Vec<_> = text
-            .as_ref()
             .iter()
             .chain(core::iter::once(&0_u8))
             .map(|byte| i8_ty.const_int(*byte).as_constant())
@@ -6783,7 +6788,8 @@ where
         // `i8` is sized by construction: its preferred alignment, through the
         // witness every default alignment takes.
         let align = self.default_pref_align(SizedType::from(i8_ty));
-        crate::GlobalBuilder::new(module, name, constant.ty())
+        Globals::from_builder(self)
+            .global_builder(name, constant.ty())
             .constant()
             .initializer(constant)
             .linkage(crate::Linkage::Private)
@@ -7206,7 +7212,7 @@ where
         // Lifted first: a refused pointer mints no part of `Schema`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let struct_ty = self.schema_struct_type::<Schema>()?;
-        let raw = self.view(self.struct_gep(struct_ty, ptr, I, name)?);
+        let raw = self.resolve(self.struct_gep(struct_ty, ptr, I, name)?)?;
         Ok(raw.with_pointee::<FieldOf<Schema, I>>())
     }
 
@@ -7231,7 +7237,8 @@ where
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let idx_value = index.into_int_value(self.mutable_ref())?;
         let elem_ty = self.schema_ir_type::<T>()?;
-        let raw = self.view(self.gep(elem_ty, ptr, core::iter::once(idx_value.as_dyn()), name)?);
+        let raw =
+            self.resolve(self.gep(elem_ty, ptr, core::iter::once(idx_value.as_dyn()), name)?)?;
         Ok(raw.with_pointee::<T>())
     }
 
@@ -7255,12 +7262,12 @@ where
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let idx_value = index.into_int_value(self.mutable_ref())?;
         let elem_ty = self.schema_ir_type::<T>()?;
-        let raw = self.view(self.inbounds_gep(
+        let raw = self.resolve(self.inbounds_gep(
             elem_ty,
             ptr,
             core::iter::once(idx_value.as_dyn()),
             name,
-        )?);
+        )?)?;
         Ok(raw.with_pointee::<T>())
     }
 
@@ -7393,9 +7400,11 @@ where
         // `Instruction(getGEPReturnType(Ptr, IdxList), GetElementPtr, ...)`.
         let result_ty =
             self.gep_return_type(ptr_value.ty(), index_values.iter().map(|index| index.ty()));
-        if let Some(folded) =
-            self.folder
-                .fold_gep_dyn(source_ty, ptr_value, &index_values, flags)?
+        if self
+            .fold_operands_resolved(core::iter::once(ptr_value).chain(index_values.iter().copied()))
+            && let Some(folded) =
+                self.folder
+                    .fold_gep_dyn(source_ty, ptr_value, &index_values, flags)?
         {
             return Ok(self
                 .checked_folded_value(folded, result_ty.slot_trusting_same_module())?
@@ -7457,9 +7466,11 @@ where
         // ported in `Self::gep_return_type`, which `Self::gep_erased` uses.
         let result_ptr_ty = p.ty();
         let result_ty = result_ptr_ty.as_type().slot_trusting_same_module();
-        if let Some(folded) = self
-            .folder
-            .fold_gep_dyn(source_ty, ptr_value, &idx_values, flags)?
+        if self
+            .fold_operands_resolved(core::iter::once(ptr_value).chain(idx_values.iter().copied()))
+            && let Some(folded) =
+                self.folder
+                    .fold_gep_dyn(source_ty, ptr_value, &idx_values, flags)?
         {
             let folded = self.checked_folded_value(folded, result_ty)?;
             return Ok(PointerValue::from_value_unchecked(folded).id());
@@ -7561,10 +7572,7 @@ where
         // Internal: admitted on the line above.
         let dst_slot = dst_ty.slot_trusting_same_module();
         let v = IsValue::as_erased(value);
-        if let Some(folded) = self
-            .folder
-            .fold_cast_dyn(CastOpcode::FpTrunc, v, dst_ty.as_type())?
-        {
+        if let Some(folded) = self.fold_cast_dyn(CastOpcode::FpTrunc, v, dst_ty.as_type())? {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(FloatValue::<FloatDyn, B>::from_value_unchecked(folded).id());
         }
@@ -7621,10 +7629,7 @@ where
         // Internal: admitted on the line above.
         let dst_slot = dst_ty.slot_trusting_same_module();
         let v = IsValue::as_erased(value);
-        if let Some(folded) = self
-            .folder
-            .fold_cast_dyn(CastOpcode::FpExt, v, dst_ty.as_type())?
-        {
+        if let Some(folded) = self.fold_cast_dyn(CastOpcode::FpExt, v, dst_ty.as_type())? {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(FloatValue::<FloatDyn, B>::from_value_unchecked(folded).id());
         }
@@ -7651,7 +7656,7 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v = IsValue::as_erased(value);
-        if let Some(folded) = self.folder.fold_cast_to_fp(opcode, v, dst_ty)? {
+        if let Some(folded) = self.fold_cast_to_fp(opcode, v, dst_ty)? {
             return self.accept_folded_cast_fp(folded, dst_ty);
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
@@ -7711,7 +7716,7 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v = IsValue::as_erased(value);
-        if let Some(folded) = self.folder.fold_cast_to_int(opcode, v, dst_ty)? {
+        if let Some(folded) = self.fold_cast_to_int(opcode, v, dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty);
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
@@ -7757,7 +7762,7 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v = value.as_erased();
-        if let Some(folded) = self.folder.fold_cast_to_fp(CastOpcode::UiToFp, v, dst_ty)? {
+        if let Some(folded) = self.fold_cast_to_fp(CastOpcode::UiToFp, v, dst_ty)? {
             return self.accept_folded_cast_fp(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::UiToFp, v.slot_trusting_same_module());
@@ -7806,8 +7811,7 @@ where
         // Internal: admitted on the line above.
         let dst_slot = dst.slot_trusting_same_module();
         if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(CastOpcode::UiToFp, src.as_erased(), dst.as_type())?
+            self.fold_cast_dyn(CastOpcode::UiToFp, src.as_erased(), dst.as_type())?
         {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(FloatValue::<FloatDyn, B>::from_value_unchecked(folded).id());
@@ -7834,7 +7838,7 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v = value.as_erased();
-        if let Some(folded) = self.folder.fold_cast_to_fp(opcode, v, dst_ty)? {
+        if let Some(folded) = self.fold_cast_to_fp(opcode, v, dst_ty)? {
             return self.accept_folded_cast_fp(folded, dst_ty);
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
@@ -7856,7 +7860,7 @@ where
         let value = ptr.as_erased();
         let dst_ty = self.ptr_to_addr_result_type(value.ty())?;
         let result = self.ptr_to_addr_dyn(value, dst_ty, name)?;
-        Ok(IntValue::<IntDyn, B>::from_value_unchecked(self.view(result)).id())
+        Ok(IntValue::<IntDyn, B>::from_value_unchecked(self.resolve(result)?).id())
     }
 
     /// Runtime-typed `ptrtoaddr`. Accepts either a scalar pointer or a
@@ -7883,10 +7887,7 @@ where
         if expected_ty.slot_trusting_same_module() != dst_slot {
             return Err(BuilderError::PtrToAddrResultWidth.into());
         }
-        if let Some(folded) = self
-            .folder
-            .fold_cast_dyn(CastOpcode::PtrToAddr, value, dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_dyn(CastOpcode::PtrToAddr, value, dst_ty)? {
             return self.checked_folded_value(folded, dst_slot).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::PtrToAddr, value.slot_trusting_same_module());
@@ -7911,10 +7912,7 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v = IsValue::as_erased(value);
-        if let Some(folded) = self
-            .folder
-            .fold_cast_to_int(CastOpcode::PtrToInt, v, dst_ty)?
-        {
+        if let Some(folded) = self.fold_cast_to_int(CastOpcode::PtrToInt, v, dst_ty)? {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(CastOpcode::PtrToInt, v.slot_trusting_same_module());
@@ -7943,10 +7941,7 @@ where
         // Internal: admitted on the line above.
         let dst_slot = dst_ty.slot_trusting_same_module();
         let v = value.as_erased();
-        if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(CastOpcode::IntToPtr, v, dst_ty.as_type())?
-        {
+        if let Some(folded) = self.fold_cast_dyn(CastOpcode::IntToPtr, v, dst_ty.as_type())? {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(PointerValue::from_value_unchecked(folded).id());
         }
@@ -7987,11 +7982,9 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v_value = value.as_erased();
-        if let Some(folded) = self.folder.fold_cast_to_int(
-            super::instr_types::CastOpcode::BitCast,
-            v_value,
-            dst_ty,
-        )? {
+        if let Some(folded) =
+            self.fold_cast_to_int(super::instr_types::CastOpcode::BitCast, v_value, dst_ty)?
+        {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(
@@ -8031,8 +8024,7 @@ where
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v_value = value.as_erased();
         if let Some(folded) =
-            self.folder
-                .fold_cast_to_fp(super::instr_types::CastOpcode::BitCast, v_value, dst_ty)?
+            self.fold_cast_to_fp(super::instr_types::CastOpcode::BitCast, v_value, dst_ty)?
         {
             return self.accept_folded_cast_fp(folded, dst_ty).map(|v| v.id());
         }
@@ -8072,11 +8064,9 @@ where
         // Boundary: admit the caller's destination type before the folder sees it.
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v_value = value.as_erased();
-        if let Some(folded) = self.folder.fold_cast_to_int(
-            super::instr_types::CastOpcode::BitCast,
-            v_value,
-            dst_ty,
-        )? {
+        if let Some(folded) =
+            self.fold_cast_to_int(super::instr_types::CastOpcode::BitCast, v_value, dst_ty)?
+        {
             return self.accept_folded_cast_int(folded, dst_ty).map(|v| v.id());
         }
         let payload = CastOpData::new(
@@ -8116,8 +8106,7 @@ where
         let dst_ty = dst_ty.admitted_at(self.mutable_ref())?;
         let v_value = value.as_erased();
         if let Some(folded) =
-            self.folder
-                .fold_cast_to_fp(super::instr_types::CastOpcode::BitCast, v_value, dst_ty)?
+            self.fold_cast_to_fp(super::instr_types::CastOpcode::BitCast, v_value, dst_ty)?
         {
             return self.accept_folded_cast_fp(folded, dst_ty).map(|v| v.id());
         }
@@ -8153,8 +8142,7 @@ where
         // Internal: admitted on the line above.
         let dst_slot = dst_ty.slot_trusting_same_module();
         if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(super::instr_types::CastOpcode::BitCast, value, dst_ty)?
+            self.fold_cast_dyn(super::instr_types::CastOpcode::BitCast, value, dst_ty)?
         {
             return self.checked_folded_value(folded, dst_slot).map(|v| v.id());
         }
@@ -8185,10 +8173,7 @@ where
         // Internal: admitted on the line above.
         let dst_slot = dst_ty.slot_trusting_same_module();
         let v = IsValue::as_erased(value);
-        if let Some(folded) =
-            self.folder
-                .fold_cast_dyn(CastOpcode::AddrSpaceCast, v, dst_ty.as_type())?
-        {
+        if let Some(folded) = self.fold_cast_dyn(CastOpcode::AddrSpaceCast, v, dst_ty.as_type())? {
             let folded = self.checked_folded_value(folded, dst_slot)?;
             return Ok(PointerValue::from_value_unchecked(folded).id());
         }
@@ -8225,17 +8210,19 @@ where
         } else {
             super::instr_types::CastOpcode::AddrSpaceCast
         };
-        if let Ok(constant) = Constant::try_from(v)
-            && let Some(folded) = self
-                .folder
-                .create_pointer_bitcast_or_addrspace_cast(constant, dst_ty.as_type())?
-        {
-            let folded = self.checked_folded_value(folded, dst_slot)?;
-            return Ok(PointerValue::from_value_unchecked(folded).id());
-        }
-        if let Some(folded) = self.folder.fold_cast_dyn(opcode, v, dst_ty.as_type())? {
-            let folded = self.checked_folded_value(folded, dst_slot)?;
-            return Ok(PointerValue::from_value_unchecked(folded).id());
+        if self.fold_operands_resolved([v]) {
+            if let Ok(constant) = Constant::try_from(v)
+                && let Some(folded) = self
+                    .folder
+                    .create_pointer_bitcast_or_addrspace_cast(constant, dst_ty.as_type())?
+            {
+                let folded = self.checked_folded_value(folded, dst_slot)?;
+                return Ok(PointerValue::from_value_unchecked(folded).id());
+            }
+            if let Some(folded) = self.folder.fold_cast_dyn(opcode, v, dst_ty.as_type())? {
+                let folded = self.checked_folded_value(folded, dst_slot)?;
+                return Ok(PointerValue::from_value_unchecked(folded).id());
+            }
         }
         let payload = CastOpData::new(opcode, v.slot_trusting_same_module());
         Ok(self
@@ -8310,12 +8297,13 @@ where
                 got: rhs_ty.rendered(),
             });
         }
-        let folded = self.folder.fold_cmp_dyn(
-            pred.into(),
-            IsValue::as_erased(lhs),
-            IsValue::as_erased(rhs),
-        )?;
-        if let Some(folded) = folder::narrow_folded_bool(folded)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = folder::narrow_folded_bool(self.folder.fold_cmp_dyn(
+                pred.into(),
+                IsValue::as_erased(lhs),
+                IsValue::as_erased(rhs),
+            )?)?
+        {
             return self.accept_folded_compare(folded).map(|folded| folded.id());
         }
         let payload = super::instr_types::CmpInstData::new(
@@ -8388,7 +8376,7 @@ where
         } else {
             format!("{name_ref}.splat")
         };
-        let shuf = self.view(self.shuffle_vector(inserted, poison, &mask, splat_name)?);
+        let shuf = self.resolve(self.shuffle_vector(inserted, poison, &mask, splat_name)?)?;
         Ok(VectorValue::from_value_unchecked(shuf))
     }
 
@@ -8504,7 +8492,9 @@ where
             }
             .into());
         }
-        if let Some(folded) = self.folder.fold_int_cmp(predicate, lhs, rhs)? {
+        if self.fold_operands_resolved([lhs, rhs])
+            && let Some(folded) = self.folder.fold_int_cmp(predicate, lhs, rhs)?
+        {
             let folded = self.accept_folded_compare(folded)?;
             return Ok(S::output(folded.id(), CrateOnly(())));
         }
@@ -8745,7 +8735,7 @@ where
     /// `let i32_ty = m.i32_type();`. Mirrors `IRBuilder::CreatePHI`
     /// followed by zero `PHINode::addIncoming` calls. Returns the storable
     /// [`PhiInstId<W, B>`](crate::PhiInstId); view it
-    /// ([`view`](Self::view)) to reach the typed phi surface, and add edges
+    /// ([`resolve`](Self::resolve)) to reach the typed phi surface, and add edges
     /// through [`crate::PhiInst::add_incoming`], which returns `Self` so calls
     /// chain. Inserted at the block's phi head regardless of cursor position,
     /// so phi placement is correct by construction.
@@ -9073,7 +9063,7 @@ where
     pub(crate) fn br_to_slot_in(
         self,
         target: ValueSlot,
-        _: &crate::module::PendingSemanticEdit<'_>,
+        edit: &crate::module::PendingSemanticEdit<'_>,
     ) -> TerminatedBlockInst<'ctx, R, B> {
         let payload = BranchInstData {
             kind: core::cell::RefCell::new(BranchKind::Unconditional(target)),
@@ -9083,7 +9073,7 @@ where
             .void_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let inst = self.link_instruction(void_ty, InstructionKindData::Br(payload), None);
+        let inst = self.link_instruction(edit, void_ty, InstructionKindData::Br(payload), None);
         let bb = self.into_block_to_terminate();
         (bb.retag_termination::<Terminated>(), inst)
     }
@@ -10870,7 +10860,7 @@ where
         kind: InstructionKindData,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
         let edit = self.module.begin_publication(None)?;
-        let result = self.link_instruction(self.module.context().void(), kind, None);
+        let result = self.link_instruction(&edit, self.module.context().void(), kind, None);
         edit.complete();
         Ok(result)
     }
@@ -10927,7 +10917,7 @@ where
             let edit = self
                 .module
                 .begin_publication(S::writer_revision(&self.publication))?;
-            let instruction = self.link_instruction(ty, kind, name);
+            let instruction = self.link_instruction(&edit, ty, kind, name);
             Ok((instruction.slot_trusting_same_module(), (instruction, edit)))
         };
         let (instruction, edit) = if !requested.is_empty()
@@ -10948,6 +10938,7 @@ where
 
     fn link_instruction(
         &self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
         ty: TypeSlot,
         kind: InstructionKindData,
         name: Option<String>,
@@ -10961,24 +10952,24 @@ where
         // and its name is entered in the function's table below, once it is
         // in a block.
         let at_phi_head = matches!(kind, InstructionKindData::Phi(_));
-        let id = push_instruction(self.module, ty, Some(bb_id), kind, name);
+        let id = push_instruction(edit, ty, Some(bb_id), kind, name);
         #[cfg(test)]
         if self.module.require_coherent().is_err() {
             emission_fault_tests::interrupt_publication(self.module.id());
         }
         match self.insert_before {
-            _ if at_phi_head => bb.insert_instruction_at_phi_head(id),
+            _ if at_phi_head => bb.insert_instruction_at_phi_head(edit, id),
             Some(anchor) => {
                 // Mirrors `IRBuilder::SetInsertPoint(Instruction*)`: new
                 // instruction is inserted before the anchor.
-                if bb.insert_instruction_before(id, anchor).is_err() {
+                if bb.insert_instruction_before(edit, id, anchor).is_err() {
                     unreachable!(
                         "a builder's anchor stays in its block while the builder holds \
                          the layout token (invariant)"
                     );
                 }
             }
-            None => bb.append_instruction(id),
+            None => bb.append_instruction(edit, id),
         }
         Instruction::from_parts(id, self.mutable_ref())
     }
@@ -11158,6 +11149,42 @@ where
         }
     }
 
+    fn fold_cast_dyn(
+        &self,
+        opcode: CastOpcode,
+        value: Value<'ctx, B>,
+        dest: Type<'ctx, B>,
+    ) -> IrResult<Option<Value<'ctx, B>>> {
+        if !self.fold_operands_resolved([value]) {
+            return Ok(None);
+        }
+        self.folder.fold_cast_dyn(opcode, value, dest)
+    }
+
+    fn fold_cast_to_int<W: IntWidth>(
+        &self,
+        opcode: CastOpcode,
+        value: Value<'ctx, B>,
+        dest: IntType<'ctx, W, B>,
+    ) -> IrResult<Option<IntValue<'ctx, W, B>>> {
+        if !self.fold_operands_resolved([value]) {
+            return Ok(None);
+        }
+        self.folder.fold_cast_to_int(opcode, value, dest)
+    }
+
+    fn fold_cast_to_fp<K: FloatKind>(
+        &self,
+        opcode: CastOpcode,
+        value: Value<'ctx, B>,
+        dest: FloatType<'ctx, K, B>,
+    ) -> IrResult<Option<FloatValue<'ctx, K, B>>> {
+        if !self.fold_operands_resolved([value]) {
+            return Ok(None);
+        }
+        self.folder.fold_cast_to_fp(opcode, value, dest)
+    }
+
     /// Validate a custom folder's returned value before the builder narrows it
     /// to a typed handle or returns it as the instruction result.
     fn checked_folded_value(
@@ -11214,8 +11241,8 @@ where
     }
 
     /// Accept a compare fold result. Its `i1` type is pinned by the `bool`
-    /// marker the folder's narrow already checked, so the one thing left to
-    /// verify is the module.
+    /// marker the folder's narrow already checked. Its owner and availability
+    /// still have to match this insertion point.
     fn accept_folded_compare(
         &self,
         folded: IntValue<'ctx, bool, B>,
@@ -11244,10 +11271,10 @@ where
         folded: FloatValue<'ctx, K, B>,
         like: FloatValue<'ctx, K, B>,
     ) -> IrResult<FloatValue<'ctx, K, B>> {
-        // Boundary: a custom folder's result is its own handle, admitted
-        // against this module before its type is compared or it is returned.
-        folded.slot_in(self.module.id())?;
-        crate::value::Typed::ty(like).require_match(crate::value::Typed::ty(folded))?;
+        self.checked_folded_value(
+            folded.as_erased(),
+            like.as_erased().ty().slot_trusting_same_module(),
+        )?;
         Ok(folded)
     }
 
@@ -11261,10 +11288,10 @@ where
         folded: IntValue<'ctx, W, B>,
         dst_ty: IntType<'ctx, W, B>,
     ) -> IrResult<IntValue<'ctx, W, B>> {
-        // Boundary: a custom folder's result is its own handle, admitted
-        // against this module before its type is compared or it is returned.
-        folded.slot_in(self.module.id())?;
-        dst_ty.as_type().require_match(folded.as_erased().ty())?;
+        self.checked_folded_value(
+            folded.as_erased(),
+            dst_ty.as_type().slot_trusting_same_module(),
+        )?;
         Ok(folded)
     }
 
@@ -11275,12 +11302,10 @@ where
         folded: FloatValue<'ctx, K, B>,
         dst_ty: FloatType<'ctx, K, B>,
     ) -> IrResult<FloatValue<'ctx, K, B>> {
-        // Boundary: a custom folder's result is its own handle, admitted
-        // against this module before its type is compared or it is returned.
-        folded.slot_in(self.module.id())?;
-        dst_ty
-            .as_type()
-            .require_match(crate::value::Typed::ty(folded))?;
+        self.checked_folded_value(
+            folded.as_erased(),
+            dst_ty.as_type().slot_trusting_same_module(),
+        )?;
         Ok(folded)
     }
 }
@@ -11299,6 +11324,16 @@ where
     ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
         let payload = ReturnOpData::new(value.map(|v| v.slot_trusting_same_module()));
         self.publish_void(InstructionKindData::Ret(payload))
+    }
+
+    /// The SSA layer has admitted the complete terminator payload. Its
+    /// cursor, incoming edge log, use lists and insertion share the guard.
+    pub(super) fn link_ssa_terminator(
+        &self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
+        kind: InstructionKindData,
+    ) {
+        self.link_instruction(edit, edit.core().context().void(), kind, None);
     }
 }
 
@@ -11319,13 +11354,72 @@ where
 /// [`IntoPointerValue`]), so a typed builder accepts every Rust scalar /
 /// typed handle that lifts to the correct IR type and an erased handle is
 /// rejected; the [`Dyn`] builder blankets over [`IntoErasedValue`] and accepts
-/// any value handle or id with a runtime type check. This trait is not itself
-/// sealed with a private supertrait — its extension surface is closed
-/// transitively by those sealed lift-trait bounds plus the sealed
-/// [`IntoErasedValue`].
+/// any value handle or id with a runtime type check. Only the crate's
+/// owner-aware lifts can supply an operand, including for a typed return.
+/// A derived wrapper can project a crate-owned operand. The builder
+/// performs the sealed lift itself, even for a user-defined projection.
 pub trait IntoReturnValue<'ctx, R: ReturnMarker, B: ModuleBrand>: Sized {
-    #[doc(hidden)]
-    fn into_return_value(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>>;
+    /// An operand accepted by the sealed lift for this return marker.
+    type Operand: return_value::Lift<'ctx, R, B>;
+
+    fn into_return_operand(self) -> Self::Operand;
+}
+
+// Keep each blanket as narrow as the corresponding lift. In particular
+// the Dyn blanket must coexist with external IrStruct projections.
+macro_rules! identity_return_operand {
+    ($marker:ty, $bound:path $(, const $space:ident: u32)?) => {
+        impl<'ctx, B: ModuleBrand + 'ctx, V: $bound $(, const $space: u32)?>
+            IntoReturnValue<'ctx, $marker, B> for V
+        {
+            type Operand = Self;
+
+            #[inline]
+            fn into_return_operand(self) -> Self { self }
+        }
+    };
+}
+
+/// The sealed lift admits both owner and liveness. Only erased markers
+/// need to consult the function for its exact return type.
+#[inline]
+pub(super) fn admit_return<'ctx, R, B, V>(
+    value: V,
+    module: ModuleRef<'ctx, B>,
+    expected: impl FnOnce() -> IrResult<Type<'ctx, B>>,
+) -> IrResult<Value<'ctx, B>>
+where
+    R: ReturnMarker,
+    B: ModuleBrand,
+    V: IntoReturnValue<'ctx, R, B>,
+{
+    let value =
+        return_value::Lift::<'ctx, R, B>::into_return_value(value.into_return_operand(), module)?;
+    match R::expected_kind() {
+        ExpectedRetKind::Dyn | ExpectedRetKind::IntDyn | ExpectedRetKind::FloatDyn => {
+            let expected = expected()?;
+            if value.ty() != expected {
+                return Err(IrError::ReturnTypeMismatch {
+                    expected: expected.kind_label(),
+                    got: value.ty().kind_label(),
+                });
+            }
+        }
+        // No sealed lift exists for void.
+        ExpectedRetKind::Void
+        | ExpectedRetKind::IntStatic(_)
+        | ExpectedRetKind::FloatStatic(_)
+        | ExpectedRetKind::Ptr(_) => {}
+    }
+    Ok(value)
+}
+
+mod return_value {
+    use super::{IrResult, ModuleBrand, ModuleRef, ReturnMarker, Value};
+
+    pub trait Lift<'ctx, R: ReturnMarker, B: ModuleBrand>: Sized {
+        fn into_return_value(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>>;
+    }
 }
 
 // Int-marker impls: every `IntoIntValue<'ctx, W, B>` is also a
@@ -11333,7 +11427,8 @@ pub trait IntoReturnValue<'ctx, R: ReturnMarker, B: ModuleBrand>: Sized {
 // stays sane (a single blanket would conflict with the float side).
 macro_rules! impl_into_return_value_int {
     ($($w:ty),+ $(,)?) => { $(
-        impl<'ctx, B: ModuleBrand + 'ctx, V> IntoReturnValue<'ctx, $w, B> for V
+        identity_return_operand!($w, IntoIntValue<'ctx, $w, B>);
+        impl<'ctx, B: ModuleBrand + 'ctx, V> return_value::Lift<'ctx, $w, B> for V
         where
             V: IntoIntValue<'ctx, $w, B>,
         {
@@ -11349,14 +11444,11 @@ macro_rules! impl_into_return_value_int {
 }
 impl_into_return_value_int!(bool, i8, i16, i32, i64, i128, IntDyn);
 
-// Float-marker impls. A later revision introduces `IntoFloatValue<'ctx, K, B>`;
-// for now the typed `FloatValue<'ctx, K, B>` itself is the only direct
-// `IntoReturnValue<'ctx, K>` source. That revision will replace these with
-// macro-expanded blanket-on-IntoFloatValue impls (matching the int
-// side).
+// Float markers dispatch through the corresponding sealed lifts.
 macro_rules! impl_into_return_value_float {
     ($($k:ty),+ $(,)?) => { $(
-        impl<'ctx, B: ModuleBrand + 'ctx, V> IntoReturnValue<'ctx, $k, B> for V
+        identity_return_operand!($k, IntoFloatValue<'ctx, $k, B>);
+        impl<'ctx, B: ModuleBrand + 'ctx, V> return_value::Lift<'ctx, $k, B> for V
         where
             V: IntoFloatValue<'ctx, $k, B>,
         {
@@ -11374,7 +11466,8 @@ impl_into_return_value_float!(f32, f64, Half, Bfloat, Fp128, X86Fp80, PpcFp128, 
 
 // Pointer-marker impl: `Ptr<AS>` accepts any pointer-valued operand source in
 // address space `AS`, by type.
-impl<'ctx, B: ModuleBrand + 'ctx, V, const AS: u32> IntoReturnValue<'ctx, Ptr<AS>, B> for V
+identity_return_operand!(Ptr<AS>, IntoPointerValue<'ctx, B, Space = crate::Space<AS>>, const AS: u32);
+impl<'ctx, B: ModuleBrand + 'ctx, V, const AS: u32> return_value::Lift<'ctx, Ptr<AS>, B> for V
 where
     V: IntoPointerValue<'ctx, B, Space = crate::Space<AS>>,
 {
@@ -11386,7 +11479,8 @@ where
 
 // Top-level erased `Dyn` accepts any erased-operand source: every value
 // handle, plus the storable ids (which resolve against `module`).
-impl<'ctx, B: ModuleBrand + 'ctx, V> IntoReturnValue<'ctx, Dyn, B> for V
+identity_return_operand!(Dyn, IntoErasedValue<'ctx, B>);
+impl<'ctx, B: ModuleBrand + 'ctx, V> return_value::Lift<'ctx, Dyn, B> for V
 where
     V: IntoErasedValue<'ctx, B>,
 {
@@ -11415,18 +11509,9 @@ where
     where
         V: IntoReturnValue<'ctx, R, B>,
     {
-        let v = value.into_return_value(self.mutable_ref())?;
-        // Runtime-check for the fully-erased `Dyn` marker.
-        if R::expected_kind() == ExpectedRetKind::Dyn {
-            let parent_fn = self.parent_function_dyn()?;
-            let expected = parent_fn.return_type();
-            if v.ty() != expected {
-                return Err(IrError::ReturnTypeMismatch {
-                    expected: expected.kind_label(),
-                    got: v.ty().kind_label(),
-                });
-            }
-        }
+        let v = admit_return::<R, _, _>(value, self.mutable_ref(), || {
+            Ok(self.parent_function_dyn()?.return_type())
+        })?;
         let inst = self.append_ret(Some(v))?;
         let bb = self.into_block_to_terminate();
         Ok((bb.retag_termination::<Terminated>(), inst))
@@ -12691,9 +12776,10 @@ where
                 got: false_v.ty().rendered(),
             });
         }
-        if let Some(folded) = self
-            .folder
-            .fold_select_dyn(c.as_erased(), true_v, false_v)?
+        if self.fold_operands_resolved([c.as_erased(), true_v, false_v])
+            && let Some(folded) = self
+                .folder
+                .fold_select_dyn(c.as_erased(), true_v, false_v)?
         {
             let folded = self.checked_folded_value(folded, true_ty)?;
             return Ok(A::from_select_value(folded, &SelectNarrow::new()));
@@ -13013,12 +13099,12 @@ mod tests {
         let i64_dyn_ty = m.custom_width_int_type(64)?;
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: IntValue<'_, i64, _> =
             IntValue::from_value_unchecked(i64_dyn_ty.const_zero().as_erased());
         let folder = HostileTypedFolder { stored };
-        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
         let lhs = i32_dyn_ty.const_int_checked(1_i32)?;
         let rhs = i32_dyn_ty.const_int_checked(2_i32)?;
@@ -13058,7 +13144,7 @@ mod tests {
         let i64_ty = m.i64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         // `stored`'s REAL IR type is i64; the folder hands it back as
         // `IntValue<W>` for whatever `W` the builder asks for -- here i32.
@@ -13069,7 +13155,7 @@ mod tests {
         // under test -- inside the folder's override.
         let stored: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_zero().as_erased())?;
         let folder = HostileTypedFolder { stored };
-        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
         let lhs = i32_ty.const_int(1_i32);
         let rhs = i32_ty.const_int(2_i32);
@@ -13107,11 +13193,11 @@ mod tests {
         let i64_ty = m.i64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_zero().as_erased())?;
         let folder = HostileTypedFolder { stored };
-        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
         let src: IntValue<'_, i64, _> = i64::narrow(i64_ty.const_int(1_i64).as_erased())?;
         let err = b
@@ -13142,11 +13228,11 @@ mod tests {
         let f64_ty = m.f64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(0.0).as_erased())?;
         let folder = HostileTypedFpFolder { stored };
-        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
         let lhs = f32_ty.const_float(1.0_f32);
         let rhs = f32_ty.const_float(2.0_f32);
@@ -13188,11 +13274,11 @@ mod tests {
         let f64_ty = m.f64_type();
         let fn_ty = m.function_type_no_parameters(m.i32_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
         let stored: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(0.0).as_erased())?;
         let folder = HostileTypedFpFolder { stored };
-        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, folder).position_at_end(entry)?;
 
         let src: FloatValue<'_, f64, _> = f64::narrow(f64_ty.const_double(1.0).as_erased())?;
         let err = b

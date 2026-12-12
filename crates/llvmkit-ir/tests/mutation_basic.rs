@@ -54,9 +54,9 @@ fn use_test_sort() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     // Order matches the upstream string -- declaration order, not value index.
     for (addend, name) in [
@@ -114,9 +114,9 @@ fn use_list_reads_newest_first() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     b.int_add(x, 0_i32, "first")?;
     b.int_add(x, 1_i32, "second")?;
@@ -150,9 +150,9 @@ fn erase_no_invalidation() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let i1 = b.int_add(x, 0_i32, "i1")?;
     let i2 = b.int_add(x, 0_i32, "i2")?;
@@ -162,9 +162,9 @@ fn erase_no_invalidation() -> Result<(), IrError> {
     // Pre-erase order before the terminator is emitted: I1, I2, I3.
     let pre: Vec<_> = bb.instructions().map(|i| i.to_erased()).collect();
     assert_eq!(pre.len(), 3);
-    assert_eq!(pre[0], m.view(i1).as_erased());
-    assert_eq!(pre[1], m.view(i2).as_erased());
-    assert_eq!(pre[2], m.view(i3).as_erased());
+    assert_eq!(pre[0], m.resolve(i1)?.as_erased());
+    assert_eq!(pre[1], m.resolve(i2)?.as_erased());
+    assert_eq!(pre[2], m.resolve(i3)?.as_erased());
 
     // Erase I2. Upstream: `I2->eraseFromParent(); I2 = nullptr;`
     let cursor = BlockCursor::at_start(bb);
@@ -172,15 +172,15 @@ fn erase_no_invalidation() -> Result<(), IrError> {
     let (i2_inst, cursor) = cursor.step().expect("i2 instruction");
     let bb = cursor.into_block();
     i2_inst.erase_from_parent(&mut key)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let (bb, ret) = b.ret_void()?;
 
     // Post-erase: I1, I3, Ret. Upstream asserts via comesBefore +
     // iterator-equality; we assert the iteration order directly.
     let post: Vec<_> = bb.instructions().map(|i| i.to_erased()).collect();
     assert_eq!(post.len(), 3);
-    assert_eq!(post[0], m.view(i1).as_erased());
-    assert_eq!(post[1], m.view(i3).as_erased());
+    assert_eq!(post[0], m.resolve(i1)?.as_erased());
+    assert_eq!(post[1], m.resolve(i3)?.as_erased());
     assert_eq!(post[2], ret.to_erased());
 
     // Upstream's invariant `EXPECT_EQ(std::next(I1->getIterator()),
@@ -198,9 +198,9 @@ fn erase_releases_local_name_for_reuse() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let _dead = b.int_add::<i32, _, _, _>(arg, 1_i32, "tmp")?;
     let block = b.into_insert_block();
@@ -209,11 +209,11 @@ fn erase_releases_local_name_for_reuse() -> Result<(), IrError> {
         .expect("dead instruction");
     dead_inst.erase_from_parent(&mut key)?;
     let block = cursor.into_block();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(block);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(block)?;
     let live = b.int_add::<i32, _, _, _>(arg, 2_i32, "tmp")?;
     b.ret(live)?;
 
-    assert_eq!(m.view(live).name().as_deref(), Some("tmp"));
+    assert_eq!(m.resolve(live)?.name().as_deref(), Some("tmp"));
     let text = format!("{m}");
     assert!(!text.contains("%tmp1"), "{text}");
     assert!(text.contains("%tmp = add i32 %0, 2\n"), "{text}");
@@ -231,8 +231,8 @@ fn detached_append_reinserts_and_uniques_against_destination() -> Result<(), IrE
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let from = m.add_function_dyn("from", fn_ty, Linkage::External)?;
-    let from_entry = m.view(from).append_basic_block(m, "entry");
-    let from_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(from_entry);
+    let from_entry = m.resolve(from)?.append_basic_block(&mut key, "entry")?;
+    let from_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(from_entry)?;
     let _moved_value =
         from_b.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "tmp")?;
     let from_block = from_b.into_insert_block();
@@ -241,21 +241,21 @@ fn detached_append_reinserts_and_uniques_against_destination() -> Result<(), IrE
         .expect("moved instruction");
     let from_block = cursor.into_block();
     let moved = moved_inst.detach_from_parent(&mut key)?;
-    let from_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(from_block);
+    let from_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(from_block)?;
     from_b.ret(i32_ty.const_zero())?;
 
     let to = m.add_function_dyn("to", fn_ty, Linkage::External)?;
-    let to_entry = m.view(to).append_basic_block(m, "entry");
-    let to_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(to_entry);
+    let to_entry = m.resolve(to)?.append_basic_block(&mut key, "entry")?;
+    let to_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(to_entry)?;
     let existing =
         to_b.int_add::<i32, _, _, _>(i32_ty.const_int(3_i32), i32_ty.const_int(4_i32), "tmp")?;
     let to_block = to_b.into_insert_block();
     let appended = moved.append_to(&mut key, &to_block)?;
     let appended_value: IntValue<'_, i32, _> = appended.try_into()?;
-    let to_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(to_block);
+    let to_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(to_block)?;
     to_b.ret(appended_value)?;
 
-    assert_eq!(m.view(existing).name().as_deref(), Some("tmp"));
+    assert_eq!(m.resolve(existing)?.name().as_deref(), Some("tmp"));
     assert_eq!(appended_value.name().as_deref(), Some("tmp1"));
     let text = format!("{m}");
     assert!(
@@ -280,8 +280,8 @@ fn detached_set_name_updates_carried_name_without_old_parent_binding() -> Result
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let _original =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "tmp")?;
@@ -291,18 +291,18 @@ fn detached_set_name_updates_carried_name_without_old_parent_binding() -> Result
         .expect("original instruction");
     let detached = detached_inst.detach_from_parent(&mut key)?;
     let block = cursor.into_block();
-    detached.to_erased().set_name(m, "renamed")?;
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
+    detached.to_erased().set_name(&mut key, "renamed")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     let live =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(3_i32), i32_ty.const_int(4_i32), "tmp")?;
     let block = b.into_insert_block();
     let inserted = detached.append_to(&mut key, &block)?;
     let inserted_value: IntValue<'_, i32, _> = inserted.try_into()?;
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     let sum = b.int_add::<i32, _, _, _>(live, inserted_value, "sum")?;
     b.ret(sum)?;
 
-    assert_eq!(m.view(live).name().as_deref(), Some("tmp"));
+    assert_eq!(m.resolve(live)?.name().as_deref(), Some("tmp"));
     assert_eq!(inserted_value.name().as_deref(), Some("renamed"));
     let text = format!("{m}");
     assert!(text.contains("%tmp = add i32 3, 4\n"), "{text}");
@@ -326,16 +326,16 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("foo", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let i1 = b.int_add(x, 0_i32, "i1")?;
     let i2 = b.int_add(x, 0_i32, "i2")?;
     let i3 = b.int_add(x, 0_i32, "i3")?;
     let bb = b.into_insert_block();
 
-    let erased_id = m.view(i2).as_erased().id();
+    let erased_id = m.resolve(i2)?.as_erased().id();
     // Pre-erase: x has 3 users (one per add).
     assert_eq!(x.as_erased().num_uses(), 3);
 
@@ -344,14 +344,14 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
     let (i2_inst, cursor) = cursor.step().expect("i2 instruction");
     let bb = cursor.into_block();
     i2_inst.erase_from_parent(&mut key)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
     let _ = b.ret_void()?;
 
     // Post-erase: x has 2 users (only the surviving adds).
     assert_eq!(x.as_erased().num_uses(), 2);
     let users: Vec<_> = x.as_erased().users().map(|i| i.to_erased()).collect();
-    assert!(users.contains(&m.view(i1).as_erased()));
-    assert!(users.contains(&m.view(i3).as_erased()));
+    assert!(users.contains(&m.resolve(i1)?.as_erased()));
+    assert!(users.contains(&m.resolve(i3)?.as_erased()));
     assert!(m.try_view(i2).is_none());
     assert!(!users.iter().any(|user| user.id() == erased_id));
     Ok(())
@@ -390,8 +390,8 @@ fn self_anchored_instruction_moves_are_no_ops() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let a =
         builder.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "a")?;
     let b = builder.int_add::<i32, _, _, _>(a, i32_ty.const_int(3_i32), "b")?;
@@ -406,7 +406,7 @@ fn self_anchored_instruction_moves_are_no_ops() -> Result<(), IrError> {
     b_inst.move_after(&mut key, b_anchor)?;
 
     let block = cursor.into_block();
-    let builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
+    let builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     builder.ret(b)?;
     let text = format!("{m}");
     assert!(text.contains("%a = add i32 1, 2"), "{text}");
@@ -429,11 +429,11 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let source = b.int_add::<i32, _, _, _>(x, 1_i32, "source")?;
-    let source_value = m.view(source).as_erased();
+    let source_value = m.resolve(source)?.as_erased();
     assert_eq!(source_value.num_uses(), 0);
     let _add =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "sum")?;
@@ -459,7 +459,7 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     assert_eq!(source_value.num_uses(), 1);
     assert_eq!(source_value.users().len(), 0);
     let block = cursor.into_block();
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     let (_, terminator) = b.ret_void()?;
     key.push_instruction_debug_record(terminator.to_erased().id(), second.clone())?;
     key.push_instruction_debug_record(terminator.to_erased().id(), third.clone())?;
@@ -497,9 +497,9 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let source = b.int_add::<i32, _, _, _>(x, i32_ty.const_int(1_i32), "source")?;
     let _anchor =
@@ -513,7 +513,7 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
         anchor_inst.to_erased().id(),
         DebugRecord::Variable(DebugVariableRecord::new(
             DebugVariableRecordKind::Value,
-            DebugMetadataOperand::Value(m.view(source).as_erased().id()),
+            DebugMetadataOperand::Value(m.resolve(source)?.as_erased().id()),
             md,
             md,
             md,
@@ -521,12 +521,12 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     )?;
 
     let replacement = i32_ty.const_int(42_i32);
-    assert_eq!(m.view(source).as_erased().num_uses(), 1);
+    assert_eq!(m.resolve(source)?.as_erased().num_uses(), 1);
     assert_eq!(replacement.as_erased().num_uses(), 0);
 
     source_inst.replace_all_uses_with(&mut key, replacement)?;
 
-    assert_eq!(m.view(source).as_erased().num_uses(), 0);
+    assert_eq!(m.resolve(source)?.as_erased().num_uses(), 0);
     assert_eq!(replacement.as_erased().num_uses(), 1);
     let records: Vec<_> = anchor_inst.debug_records().collect();
     let DebugRecord::Variable(record) = &records[0] else {
@@ -537,7 +537,7 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
         DebugMetadataOperand::Value(replacement.as_erased().id())
     );
     let block = cursor.into_block();
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     let _ = b.ret_void()?;
     Ok(())
 }
@@ -563,17 +563,17 @@ fn split_at_refuses_an_instruction_of_another_block_without_mutating() -> Result
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let next = m.view(f).append_basic_block(m, "next");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
 
     // entry: br next    next: ret 0
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(next.id())?;
-    let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+    let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
     b2.ret(i32_ty.const_int(0_u32))?;
     let printed_before = format!("{m}");
 
-    let mut blocks = m.view(f).basic_blocks();
+    let mut blocks = m.resolve(f)?.basic_blocks();
     let entry = blocks.next().expect("entry was appended first");
     let next = blocks.next().expect("next was appended second");
     let foreign = next.terminator().expect("next is terminated by the ret");
@@ -611,12 +611,16 @@ fn split_at_refuses_a_block_without_a_terminator_without_mutating() -> Result<()
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
     let printed_before = format!("{m}");
 
-    let entry = m.view(f).basic_blocks().next().expect("entry was appended");
+    let entry = m
+        .resolve(f)?
+        .basic_blocks()
+        .next()
+        .expect("entry was appended");
     let x = entry.instructions().next().expect("entry holds %x");
 
     let result = entry.split_at(&mut key, &x, "entry.split");
@@ -653,12 +657,16 @@ fn split_before_refuses_a_block_without_a_terminator_without_mutating() -> Resul
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
     let printed_before = format!("{m}");
 
-    let entry = m.view(f).basic_blocks().next().expect("entry was appended");
+    let entry = m
+        .resolve(f)?
+        .basic_blocks()
+        .next()
+        .expect("entry was appended");
     let x = entry.instructions().next().expect("entry holds %x");
 
     let result = entry.split_before(&mut key, &x, "entry.head");
@@ -698,8 +706,8 @@ fn detach_from_parent_leaves_the_instruction_in_no_block() -> Result<(), IrError
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
     let block = b.into_insert_block();
     let block_id = block.id();
@@ -740,9 +748,9 @@ fn position_before_refuses_an_anchor_in_no_block_without_mutating() -> Result<()
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add(a, 1_i32, "x")?;
     let block = b.into_insert_block();
     let (anchor, cursor) = BlockCursor::at_start(block).step().expect("entry holds %x");
@@ -804,8 +812,8 @@ fn a_move_or_insert_refuses_an_anchor_in_no_block_without_mutating() -> Result<(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
     let _y = b.int_add::<i32, _, _, _>(i32_ty.const_int(3_u32), i32_ty.const_int(4_u32), "y")?;
     let block = b.into_insert_block();
@@ -864,9 +872,9 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let _x = b.int_add(a, 1_i32, "x")?;
     let _y = b.int_add(a, 2_i32, "y")?;
     let block = b.into_insert_block();

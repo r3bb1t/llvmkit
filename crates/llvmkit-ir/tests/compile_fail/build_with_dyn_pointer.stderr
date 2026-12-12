@@ -1,7 +1,7 @@
 error[E0277]: `PointerValue<'_, SpaceDyn, __LlvmkitGeneratedBrand>` is not a build argument for a field laid out as `llvmkit_ir::Ptr`
-  --> tests/compile_fail/build_with_dyn_pointer.rs:22:28
+  --> tests/compile_fail/build_with_dyn_pointer.rs:24:28
    |
-22 |     let _ = node.build(&b, slot, "n");
+24 |     let _ = node.build(&b, slot, "n");
    |                  -----     ^^^^ not a `FieldArg` for this field
    |                  |
    |                  required by a bound introduced by this call

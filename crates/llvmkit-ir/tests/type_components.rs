@@ -490,7 +490,10 @@ fn an_intrinsic_name_can_spell_a_zero_length_array() -> Result<(), IrError> {
     let ssa_copy = IntrinsicId::lookup("llvm.ssa.copy").expect("`llvm.ssa.copy` is an intrinsic");
     let empty = ArrayType::of(m.i32_type(), 0).as_type();
     let by_id = m.get_or_insert_intrinsic_declaration_by_id(ssa_copy, [empty])?;
-    assert_eq!(m.view(by_id).name().as_deref(), Some("llvm.ssa.copy.a0i32"));
+    assert_eq!(
+        m.resolve(by_id)?.name().as_deref(),
+        Some("llvm.ssa.copy.a0i32")
+    );
     let by_name = m.get_or_insert_intrinsic_declaration_by_name("llvm.ssa.copy.a0i32")?;
     assert_eq!(by_name, by_id);
     Ok(())
@@ -999,16 +1002,16 @@ fn the_builder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
     let vec_ty = VectorType::of(m.i32_type(), lanes::<2>());
     let fn_ty = m.function_type(m.void_type(), [vec_ty.as_type(), vec_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    let refused = b.shuffle_vector(m.view(f).param(0)?, m.view(f).param(1)?, &[], "");
+    let refused = b.shuffle_vector(m.resolve(f)?.param(0)?, m.resolve(f)?.param(1)?, &[], "");
     assert!(
         matches!(refused, Err(IrError::InvalidShuffleMaskLength { len: 0 })),
         "{refused:?}"
     );
     b.shuffle_vector(
-        m.view(f).param(0)?,
-        m.view(f).param(1)?,
+        m.resolve(f)?.param(0)?,
+        m.resolve(f)?.param(1)?,
         &[ShuffleMaskElem::Lane(0)],
         "",
     )?;
@@ -1049,15 +1052,22 @@ fn the_constant_folder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrEr
 /// `<0 x i32> poison`. A one-lane mask is the positive control.
 #[test]
 fn constant_folding_a_shuffle_with_an_empty_mask_does_not_fold() -> Result<(), IrError> {
-    let m = Module::dynamic("components");
+    let mut module = Module::dynamic("components");
+    let mut key = module.layout_token();
+    let m = key.module();
     let poison = VectorType::of(m.i32_type(), lanes::<2>())
         .as_type()
         .poison()
         .as_constant();
-    assert!(constant_fold_shuffle_vector_instruction(poison, poison, &[])?.is_none());
+    assert!(constant_fold_shuffle_vector_instruction(&mut key, poison, poison, &[])?.is_none());
     assert!(
-        constant_fold_shuffle_vector_instruction(poison, poison, &[ShuffleMaskElem::Lane(0)])?
-            .is_some()
+        constant_fold_shuffle_vector_instruction(
+            &mut key,
+            poison,
+            poison,
+            &[ShuffleMaskElem::Lane(0)]
+        )?
+        .is_some()
     );
     Ok(())
 }
@@ -1074,7 +1084,7 @@ fn a_splat_of_a_non_vector_element_is_refused() -> Result<(), IrError> {
     let m = key.module();
     let fn_ty = m.function_type_no_parameters(m.void_type())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let record = m.struct_type([m.i32_type().as_type()])?.as_type().poison();
     let refused = b.vector_splat_dyn(lanes::<2>(), record, "v");

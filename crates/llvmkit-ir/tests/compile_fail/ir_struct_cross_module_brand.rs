@@ -25,13 +25,17 @@ impl ModuleBrand for Right {}
 fn main() -> Result<(), IrError> {
     let left = Module::branded::<Left, _>("left")?;
     let left_fn = left.add_typed_function::<(), (Point,), _>("left", Linkage::External)?;
-    let (left_point,) = left.view(left_fn).params();
+    let (left_point,) = left.resolve(left_fn)?.params();
 
-    let mut right_module = Module::branded::<Right, _>("right")?; let mut right_key = right_module.layout_token(); let right = right_key.module();
+    let mut right_module = Module::branded::<Right, _>("right")?;
+    let mut right_key = right_module.layout_token();
+    let right = right_key.module();
     let right_fn = right
         .add_typed_function::<(), (), _>("right", Linkage::External)?
         .as_function();
-    let entry = right.view(right_fn).append_basic_block(&right, "entry");
+    let entry = right
+        .resolve(right_fn)?
+        .append_basic_block(&mut right_key, "entry")?;
     let builder = IrBuilder::new_for::<()>(&mut right_key).try_position_at_end(entry)?;
     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
     builder.ret_void();

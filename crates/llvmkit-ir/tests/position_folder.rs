@@ -41,9 +41,9 @@ fn ordinary_and_protected_emission_use_the_original_typed_hooks() -> IrResult<()
     let mut module = Module::dynamic("typed-folder");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.view(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?);
+    let function = ir.resolve(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?)?;
     let (param,) = function.params();
-    let entry = function.append_basic_block(ir, "entry");
+    let entry = function.append_basic_block(&mut layout, "entry")?;
     let calls = Cell::new(0);
     let mut builder =
         IrBuilder::with_folder(&mut layout, TypedFolder(&calls)).try_position_at_end(entry)?;

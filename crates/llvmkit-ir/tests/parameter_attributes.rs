@@ -27,30 +27,33 @@ fn str_bool_attribute_reads_true_false_and_absent() -> Result<(), IrError> {
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
 
     assert_eq!(
-        m.view(f).str_bool_attribute(StrBoolAttrKind::NoNansFpMath),
+        m.resolve(f)?
+            .str_bool_attribute(StrBoolAttrKind::NoNansFpMath),
         None,
         "absent attribute must read None, not false"
     );
 
-    m.view(f)
+    m.resolve(f)?
         .set_string_attribute(&m, AttrIndex::Function, "no-nans-fp-math", "true");
-    m.view(f)
+    m.resolve(f)?
         .set_string_attribute(&m, AttrIndex::Function, "no-jump-tables", "false");
     // Empty text is one of the three states upstream's assert admits; it is
     // not `"true"`, so it reads `false`.
-    m.view(f)
+    m.resolve(f)?
         .set_string_attribute(&m, AttrIndex::Function, "use-sample-profile", "");
 
     assert_eq!(
-        m.view(f).str_bool_attribute(StrBoolAttrKind::NoNansFpMath),
+        m.resolve(f)?
+            .str_bool_attribute(StrBoolAttrKind::NoNansFpMath),
         Some(true)
     );
     assert_eq!(
-        m.view(f).str_bool_attribute(StrBoolAttrKind::NoJumpTables),
+        m.resolve(f)?
+            .str_bool_attribute(StrBoolAttrKind::NoJumpTables),
         Some(false)
     );
     assert_eq!(
-        m.view(f)
+        m.resolve(f)?
             .str_bool_attribute(StrBoolAttrKind::UseSampleProfile),
         Some(false)
     );
@@ -74,9 +77,9 @@ fn function_with_noundef_param_and_return() -> Result<(), IrError> {
         .param_attribute(0, AttrKind::NoUndef)
         .param_name(0, "x")
         .build()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.ret(x)?;
 
     let text = format!("{m}");
@@ -108,9 +111,9 @@ fn attribute_added_via_attribute_method_path() -> Result<(), IrError> {
         )
         .param_name(0, "n")
         .build()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-    let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+    let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.ret(n)?;
 
     let text = format!("{m}");

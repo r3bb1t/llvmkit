@@ -58,8 +58,7 @@ that used to — metadata — no longer does:
 modules share `DynBrand`, and a re-issued `branded` brand names two generations
 of the same type, so in both cases the handles have the *same* Rust type and
 nothing is rejected at compile time. What catches them is the `ModuleId` tag:
-`IrError::ForeignValueId` on the fallible paths, a deterministic panic on the
-infallible `m.view(id)`, `None` from `try_view`. The guarantee is real but it
+`IrError::ForeignValueId` from `resolve` and `None` from `try_view`. The guarantee is real but it
 is a checked rejection, not a type error. Read every "wrong module is a compile
 error" row below as "wrong *brand* is a compile error; wrong module under the
 same brand is a checked run-time rejection".
@@ -219,13 +218,15 @@ rejects the escape with the stable `E0597`:
 
 ```rust
 let escaped = {
-    let m = Module::dynamic("m");
+    let mut owner = Module::dynamic("m");
+    let mut key = owner.layout_token();
+    let m = key.module();
     let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
     // Borrows `m`. Replacing this with `.id()` would compile.
-    m.view(f).append_basic_block(&m, "entry")
+    m.resolve(f)?.append_basic_block(&mut key, "entry")?
 };
 ```
 
@@ -239,8 +240,7 @@ necessary rather than merely convenient. Ids (`ValueId`, `FunctionId`,
 `BlockId`, …) are `Copy + Send + 'static`: they carry the brand *without* the
 borrow, so they may be stored in structs, sent across threads, and outlive the
 module — which is exactly why they must also carry the runtime `ModuleId` tag.
-A stale id is therefore a **run-time** rejection (`IrError::ForeignValueId`, or
-a deterministic panic on the infallible `m.view(id)`), while a stale *view* is
+A stale id is therefore a **run-time** rejection (`IrError::ForeignValueId` from `resolve`), while a stale *view* is
 not constructible at all. The two mechanisms are complements, not alternatives.
 
 The integer-add builder requires both operands to match the builder's brand `B`,
@@ -273,7 +273,7 @@ let function = right
     .add_typed_function::<i64, (), _>("f", Linkage::External)
     .unwrap()
     .as_function();
-let entry = right.view(function).append_basic_block(right, "entry");
+let entry = right.resolve(function)?.append_basic_block(&mut right_key, "entry")?;
 let builder = IrBuilder::new_for::<i64>(&mut right_key).try_position_at_end(entry).unwrap();
 
 let _ = builder.int_add(left_value, left_value, "bad");
@@ -325,7 +325,7 @@ id/view split as the rest of the handle model:
   module *of the same brand* yields `IrError::ForeignValueId` rather than
   silently naming a same-numbered slot here.
 - `BasicBlockLabel<'ctx, R, B>` is the **borrowing view** a `BlockId` resolves
-  to through `Module::view`; its impl compares the label's module with the
+  to through `Module::resolve`; its impl compares the label's module with the
   receiving one (`IrError::ForeignValueId` on a mismatch) and re-mints the
   label at the receiving module's capability.
 - `BasicBlock<'ctx, R, Term, B>` (and `&BasicBlock`) at any termination state,
@@ -350,12 +350,14 @@ builders catch a parameterised target at run time instead, rejecting it with
 Bad Rust program, from `tests/compile_fail/cross_module_branch_target.rs`:
 
 ```rust
-let left = Module::branded::<Left, _>("left").unwrap();
+let mut left_module = Module::branded::<Left, _>("left").unwrap();
+let mut left_key = left_module.layout_token();
+let left = left_key.module();
 let f = left
     .add_typed_function::<(), (), _>("left_f", Linkage::External)
     .unwrap()
     .as_function();
-let left_target = left.view(f).append_basic_block(&left, "target");
+let left_target = left.resolve(f)?.append_basic_block(&mut left_key, "target")?;
 
 let mut right_module = Module::branded::<Right, _>("right").unwrap();
 let mut right_key = right_module.layout_token();
@@ -364,7 +366,7 @@ let f = right
     .add_typed_function::<(), (), _>("right_f", Linkage::External)
     .unwrap()
     .as_function();
-let entry = right.view(f).append_basic_block(right, "entry");
+let entry = right.resolve(f)?.append_basic_block(&mut right_key, "entry")?;
 let builder = IrBuilder::new_for::<()>(&mut right_key).try_position_at_end(entry).unwrap();
 
 let _ = builder.br(left_target);
@@ -412,16 +414,20 @@ module, because richer constants can also carry symbol references and operand
 wiring.
 
 ```rust
-pub fn add_global<N, C>(&'ctx self, name: N, initializer: C) -> IrResult<GlobalId<B>>
+// On the exclusive Globals loan returned by layout.globals()
+pub fn add_global<N, C>(self, name: N, initializer: C) -> IrResult<GlobalId<B>>
 where
     N: Into<String>,
     C: IntoConstantValue<'ctx, B>,
 ```
 
-The global's value type is *derived* from the initializer rather than passed
-alongside it, so the "initializer type must match the global type" assertion
-upstream needs has no call site to guard. What remains is the module-provenance
-rule, which the brand carries.
+`Globals::add_global` derives the value type from the initializer.
+`GlobalBuilder::build` also supports an explicit value type, and checks
+that the initializer matches it. To change an existing initializer, borrow
+an editor with `layout.globals().edit_global(id)?` and call
+`set_initializer` on that editor. Both paths check the operand's owner and
+liveness before changing any reverse uses. Modules sharing `DynBrand` rely
+on these runtime owner checks.
 
 Bad Rust program, from
 `tests/compile_fail/cross_module_global_initializer_brand.rs`:
@@ -430,8 +436,8 @@ Bad Rust program, from
 let left = Module::branded::<Left, _>("left").unwrap();
 let left_init = left.i32_type().const_int(1_i32);
 
-let right = Module::branded::<Right, _>("right").unwrap();
-let _ = right.add_global("g", left_init);
+let mut right = Module::branded::<Right, _>("right").unwrap();
+let _ = right.layout_token().globals().add_global("g", left_init);
 ```
 
 Result: compile error. A constant produced by `left` cannot initialize a global
@@ -700,7 +706,7 @@ The generic `return_value()` method still exists and returns `None` for a `void`
 return type, so a void call cannot be mistaken for a typed value.
 
 The call builders themselves hand back a storable `CallInstId<R, B>`, which
-`Module::view` resolves back into the `CallInst<'ctx, R, B>` handle above with
+`Module::resolve` resolves back into the `CallInst<'ctx, R, B>` handle above with
 the return marker intact, or a `TypedCallInstId<Ret, B>`, which resolves into a
 `TypedCallInst<Ret>` carrying the full return schema.
 
@@ -781,11 +787,11 @@ shape:
 
 ```rust
 // The block's parameters ARE its head-phis; the branch carries the incomings.
-let (hdr, params) = builder.append_block_with_params(m.view(f), &[i32_ty.as_type()], "hdr")?;
+let (hdr, params) = builder.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "hdr")?;
 let hdr_target = hdr.id();                 // storable, Copy branch target
 // ... then, positioned in each predecessor (`br_with_args` takes erased
 // `Value`s, hence the `as_erased()`):
-builder.br_with_args(hdr_target, &[m.view(x).as_erased()])?;
+builder.br_with_args(hdr_target, &[m.resolve(x)?.as_erased()])?;
 ```
 
 `br_with_args` / `cond_br_with_args` append the terminator *and* seed
@@ -835,7 +841,7 @@ builder-constructed IR as much as for parsed IR.
 The block-argument surface above is width/type-erased: arity and per-argument
 types are checked at the *call site* (runtime `IrError`). A **typed** variant
 lifts the block's *parameter shape* into the type system so those checks move to
-*compile* time. `append_block_typed::<(i32, Ptr), _, _>(m.view(f), "hdr")` returns
+*compile* time. `append_block_typed::<(i32, Ptr), _, _>(m.resolve(f)?, "hdr")` returns
 the block stamped with that schema plus a typed tuple of parameter handles
 (`(IntValue<'_, i32, _>, PointerValue<'_, Space<0>, _>)`). The edge is then bundled
 separately: `hdr.call((a, b))` mints a `BlockCall`, consumed by `br_call` /

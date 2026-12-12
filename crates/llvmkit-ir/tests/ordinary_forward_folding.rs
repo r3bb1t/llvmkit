@@ -1,0 +1,377 @@
+//! LLVM's local forward operand is an Argument. llvmkit stores a placeholder
+//! in its constant arena. Neither provides evidence for a fold.
+
+use llvmkit_ir::instr_types::CastOpcode;
+use llvmkit_ir::{
+    BinaryOpcode, BuilderError, ConstantExprFlags, ConstantExprOpcode, ConstantFolder, DynBrand,
+    FastMathFlags, InstructionView, IntValue, IrBuilder, IrBuilderFolder, IrError, IrResult,
+    Linkage, Module, OverflowFlags, Type, Value, constant_fold_binary_instruction,
+    constant_fold_extract_value_instruction, constant_fold_instruction,
+};
+
+/// llvmkit-specific analogue of llvm/lib/AsmParser/LLParser.cpp
+/// LLParser::PerFunctionState::getVal and llvm/include/llvm/IR/ConstantFolder.h
+/// ConstantFolder::FoldNoWrapBinOp. A local may resolve to an argument, so
+/// even a fold which would retain the placeholder inside an expression is wrong.
+#[test]
+fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
+    let mut module = Module::dynamic("arithmetic");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let f = ir.resolve(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?)?;
+    let (param,) = f.params();
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let operand = IntValue::<i32, _>::try_from(pending.as_value())?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let sum = builder.int_add(operand, 9_i32, "sum")?;
+    builder.int_and(operand, 0_i32, "masked")?;
+    builder.ret(sum)?;
+    assert_eq!(pending.as_value().num_uses(), 2);
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    pending.replace_all_uses_with(param.as_erased())?;
+    let output = module.verify()?.to_string();
+    assert!(output.contains("%sum = add i32 %0, 9"), "{output}");
+    assert!(output.contains("%masked = and i32 %0, 0"), "{output}");
+    Ok(())
+}
+
+/// llvmkit-specific guard on llvm/lib/IR/ConstantFold.cpp
+/// ConstantFoldSelectInstruction and ConstantFoldExtractValueInstruction.
+/// The unchosen arm and even a sibling field remain real uses until resolution.
+#[test]
+fn unused_arms_and_fields_cannot_hide_a_forward_reference() -> IrResult<()> {
+    let mut module = Module::dynamic("aggregate");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let f = ir.add_function_dyn("f", ir.function_type_no_parameters(ty)?, Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let seven = ty.const_int(7).as_constant();
+    let pair = ir
+        .array_type_n::<i32, 2>()
+        .const_array([seven, pending.as_constant()])?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let cond = ir.bool_type().const_int(true);
+    let selected = builder.select_erased(cond, seven, pending.as_value(), "selected")?;
+    builder.extract_value(pair, [0], "field")?;
+    let folded = builder.select_erased(cond, seven, ty.const_zero(), "folded")?;
+    assert_eq!(ir.resolve(folded)?, seven.as_erased());
+    builder.ret(selected)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    let select = InstructionView::try_from(ir.resolve(selected)?)?;
+    assert!(constant_fold_instruction(&mut layout, &select)?.is_none());
+    pending.replace_all_uses_with(ty.const_zero().as_erased())?;
+    assert_eq!(
+        constant_fold_instruction(&mut layout, &select)?,
+        Some(seven)
+    );
+    let output = module.verify()?.to_string();
+    assert!(
+        output.contains("%field = extractvalue [2 x i32] [i32 7, i32 0], 0"),
+        "{output}"
+    );
+    Ok(())
+}
+
+/// llvmkit-specific guard on llvm/lib/IR/ConstantFold.cpp
+/// ConstantFoldBinaryInstruction. Poison normally absorbs an add. A pending
+/// operand must be resolved first, even when the caller requests a ConstantExpr.
+#[test]
+fn eager_constant_folds_preserve_pending_operands() -> IrResult<()> {
+    let mut module = Module::dynamic("expression");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let poison = ty.as_type().poison().as_constant();
+    let expr = ir.constant_expr(
+        ty.as_type(),
+        ConstantExprOpcode::Add,
+        [pending.as_value(), poison.as_erased()],
+        [],
+        [],
+        ConstantExprFlags::none(),
+    )?;
+    layout.globals().add_global("g", expr)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    pending.replace_all_uses_with(ty.const_zero().as_erased())?;
+    assert!(
+        module
+            .verify()?
+            .to_string()
+            .contains("@g = global i32 poison")
+    );
+    Ok(())
+}
+
+/// llvmkit-specific direct entry points for llvm/include/llvm/IR/ConstantFolder.h
+/// ConstantFolder::FoldSelect and llvm/lib/IR/ConstantFold.cpp
+/// ConstantFoldExtractValueInstruction and ConstantFoldBinaryInstruction.
+#[test]
+fn direct_folders_decline_incomplete_constants() -> IrResult<()> {
+    let mut module = Module::dynamic("direct");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let zero = ty.const_zero().as_constant();
+    let pair = ir
+        .array_type_n::<i32, 2>()
+        .const_array([zero, pending.as_constant()])?;
+    assert!(constant_fold_extract_value_instruction(pair.as_constant(), &[0]).is_none());
+    assert!(
+        constant_fold_binary_instruction(
+            &mut layout,
+            BinaryOpcode::Add,
+            pending.as_constant(),
+            zero
+        )?
+        .is_none()
+    );
+    assert!(
+        ConstantFolder
+            .fold_select_dyn(
+                ir.bool_type().const_int(true).as_erased(),
+                zero.as_erased(),
+                pending.as_value()
+            )?
+            .is_none()
+    );
+    assert!(!pair.as_erased().has_uses());
+    Ok(())
+}
+
+struct Substitute<'ctx>(Value<'ctx, DynBrand>);
+
+impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for Substitute<'ctx> {
+    fn fold_no_wrap_bin_op_dyn(
+        &self,
+        _: BinaryOpcode,
+        _: Value<'ctx, DynBrand>,
+        _: Value<'ctx, DynBrand>,
+        _: OverflowFlags,
+    ) -> IrResult<Option<Value<'ctx, DynBrand>>> {
+        Ok(Some(self.0))
+    }
+
+    fn fold_bin_op_fmf_dyn(
+        &self,
+        _: BinaryOpcode,
+        _: Value<'ctx, DynBrand>,
+        _: Value<'ctx, DynBrand>,
+        _: FastMathFlags,
+    ) -> IrResult<Option<Value<'ctx, DynBrand>>> {
+        Ok(Some(self.0))
+    }
+
+    fn fold_cast_dyn(
+        &self,
+        _: CastOpcode,
+        _: Value<'ctx, DynBrand>,
+        _: Type<'ctx, DynBrand>,
+    ) -> IrResult<Option<Value<'ctx, DynBrand>>> {
+        Ok(Some(self.0))
+    }
+}
+
+/// llvmkit-specific custom extension of llvm/include/llvm/IR/IRBuilder.h
+/// IRBuilderBase::CreateAdd. A custom answer cannot bypass forward resolution.
+#[test]
+fn custom_folder_cannot_consume_a_forward_operand() -> IrResult<()> {
+    let mut module = Module::dynamic("custom-input");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let f = ir.resolve(ir.add_typed_function::<i32, (), _>("f", Linkage::External)?)?;
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let operand = IntValue::<i32, _>::try_from(pending.as_value())?;
+    let builder = IrBuilder::with_folder(&mut layout, Substitute(ty.const_zero().as_erased()))
+        .try_position_at_end(entry)?;
+    let sum = builder.int_add(operand, 9_i32, "sum")?;
+    let folded = builder.int_add(1_i32, 2_i32, "folded")?;
+    assert_eq!(ir.resolve(folded)?.as_erased(), ty.const_zero().as_erased());
+    builder.ret(sum)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    pending.replace_all_uses_with(ty.const_int(5).as_erased())?;
+    assert!(module.verify()?.to_string().contains("%sum = add i32 5, 9"));
+    Ok(())
+}
+
+/// llvmkit-specific custom substitutions for llvm/include/llvm/IR/IRBuilder.h
+/// IRBuilderBase::CreateAdd and IRBuilderBase::CreateCast. The open CFG is
+/// irrelevant to a constant with an unresolved descendant.
+#[test]
+fn ordinary_integer_and_cast_folds_reject_nested_substitutions() -> IrResult<()> {
+    let mut module = Module::dynamic("custom-integer");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let f = ir.resolve(ir.add_typed_function::<i32, (), _>("f", Linkage::External)?)?;
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let expr = ir.constant_expr(
+        ty.as_type(),
+        ConstantExprOpcode::Add,
+        [pending.as_value(), ty.const_int(1).as_erased()],
+        [],
+        [],
+        ConstantExprFlags::none(),
+    )?;
+    let builder = IrBuilder::with_folder(&mut layout, Substitute(expr.as_erased()))
+        .try_position_at_end(entry)?;
+    assert!(matches!(
+        builder.int_add(1_i32, 2_i32, "sum"),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    assert!(matches!(
+        builder.zext(1_i8, ty, "cast"),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    assert_eq!(builder.insert_block().instructions().len(), 0);
+    builder.ret(0_i32)?;
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific custom substitutions for llvm/include/llvm/IR/IRBuilder.h
+/// IRBuilderBase::CreateFAdd and IRBuilderBase::CreateCast.
+#[test]
+fn ordinary_floating_point_folds_reject_pending_substitutions() -> IrResult<()> {
+    let mut module = Module::dynamic("custom-float");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.f32_type();
+    let f = ir.resolve(ir.add_typed_function::<f32, (), _>("f", Linkage::External)?)?;
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let builder = IrBuilder::with_folder(&mut layout, Substitute(pending.as_value()))
+        .try_position_at_end(entry)?;
+    assert!(matches!(
+        builder.fp_add(1_f32, 2_f32, "sum"),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    assert!(matches!(
+        builder.ui_to_fp(1_i32, ty, "cast"),
+        Err(IrError::Builder(BuilderError::OperandUnavailable))
+    ));
+    assert_eq!(builder.insert_block().instructions().len(), 0);
+    builder.ret(0_f32)?;
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific guard for llvm/lib/Analysis/ConstantFolding.cpp
+/// llvm::ConstantFoldBinaryOpOperands and llvm::ConstantFoldLoadFromConst.
+/// A fold cannot discard a pending operand or skip a pending sibling field.
+#[test]
+fn analysis_operands_wait_for_resolution() -> IrResult<()> {
+    use llvmkit_ir::{
+        ApInt, DataLayout, constant_fold_binary_op_operands, constant_fold_load_from_const,
+    };
+
+    let mut module = Module::dynamic("analysis");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let pending = ir.forward_ref_value_placeholder(ty.as_type())?;
+    let poison = ty.as_type().poison().as_constant();
+    let dl = DataLayout::default();
+    let pair = ir
+        .array_type_n::<i32, 2>()
+        .const_array([poison, pending.as_constant()])?;
+    assert!(
+        constant_fold_binary_op_operands(
+            &mut layout,
+            BinaryOpcode::Add,
+            pending.as_constant(),
+            poison,
+            &dl
+        )?
+        .is_none()
+    );
+    assert!(
+        constant_fold_load_from_const(
+            &mut layout,
+            pair.as_constant(),
+            ty.as_type(),
+            ApInt::zero(64),
+            &dl
+        )?
+        .is_none()
+    );
+    assert_eq!(
+        constant_fold_binary_op_operands(
+            &mut layout,
+            BinaryOpcode::Add,
+            ty.const_zero().as_constant(),
+            poison,
+            &dl
+        )?,
+        Some(poison)
+    );
+    Ok(())
+}
+
+/// llvmkit-specific writer check on llvm/lib/IR/ConstantFold.cpp
+/// ConstantFoldInsertValueInstruction and llvm/lib/IR/Constants.cpp
+/// Constant::getAllOnesValue and ConstantExpr::getGetElementPtr.
+/// Read handles identify inputs. A separate writer owns the reverse uses.
+#[test]
+fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResult<()> {
+    use llvmkit_ir::constant_fold_insert_value_instruction;
+
+    let mut foreign = Module::dynamic("foreign");
+    let mut wrong = foreign.layout_token();
+    let mut owner = Module::dynamic("owner");
+    let mut key = owner.layout_token();
+    let ir = key.module();
+    let pair = ir.array_type_n::<i32, 2>().const_array([1_i32, 2_i32])?;
+    let global = key.globals().add_global("pair", pair)?;
+    let view = ir.as_view();
+    let address = view.resolve(global)?;
+    let stored = address.initializer().expect("initialized pair");
+    let scalar = view.i32_type().const_int(3_i32).as_constant();
+    let vector = view.vector_type_n::<i32, 2>().as_type();
+    let ones = view.i32_type().const_all_ones();
+
+    for before in [0, 1] {
+        assert!(matches!(
+            constant_fold_insert_value_instruction(&mut wrong, stored, scalar, &[0]),
+            Err(IrError::ForeignLayoutToken)
+        ));
+        assert!(matches!(
+            vector.all_ones_value(&mut wrong),
+            Err(IrError::ForeignLayoutToken)
+        ));
+        assert!(matches!(
+            wrong.globals().ptr_offset(global, 8),
+            Err(IrError::ForeignValueId)
+        ));
+        assert_eq!(scalar.as_erased().num_uses(), before);
+        assert_eq!(address.as_erased().num_uses(), before);
+        assert_eq!(ones.as_erased().num_uses(), before);
+        let fresh = constant_fold_insert_value_instruction(&mut key, stored, scalar, &[0])?
+            .expect("insertvalue folds with the owner's writer");
+        assert_eq!(fresh.aggregate_element(0), Some(scalar));
+        assert!(vector.all_ones_value(&mut key)?.is_some());
+        key.globals().ptr_offset(global, 8)?;
+        assert_eq!(scalar.as_erased().num_uses(), 1);
+        assert_eq!(address.as_erased().num_uses(), 1);
+        assert_eq!(ones.as_erased().num_uses(), 1);
+    }
+    Ok(())
+}

@@ -258,9 +258,8 @@ where
     ) -> IrResult<()> {
         match self.availability(value) {
             Availability::Available => Ok(()),
-            // Ordinary construction admits forward operands and leaves
-            // unchecked cross-block uses to the verifier. Keep the folder's
-            // chosen value when we lack evidence either way.
+            // An incomplete CFG can prevent a dominance decision. Ordinary
+            // construction may defer that decision to the verifier.
             Availability::Unknown if !S::CHECK_AVAILABILITY => Ok(()),
             Availability::Unknown | Availability::Unavailable => {
                 Err(BuilderError::OperandUnavailable.into())
@@ -272,19 +271,13 @@ where
         let slot = value.slot_trusting_same_module();
         let block = self.positioned_block();
         match &self.module.context().value_data(slot).kind {
-            ValueKindData::Constant(data) => {
-                // Incomplete construction may carry parser sentinels, but
-                // neither a sentinel nor a constant using one proves availability.
-                if data
-                    .walk(self.module, slot, &mut HashSet::new(), |_, _| Ok(()))
-                    .is_ok()
-                {
-                    Availability::Available
-                } else {
-                    Availability::Unknown
-                }
+            // Unlike dominance in an open CFG, a missing definition is
+            // conclusive. A folder cannot supply it as a substitute.
+            ValueKindData::Constant(_) if self.module.context().is_unresolved_constant(slot) => {
+                Availability::Unavailable
             }
-            ValueKindData::Function(_)
+            ValueKindData::Constant(_)
+            | ValueKindData::Function(_)
             | ValueKindData::GlobalVariable(_)
             | ValueKindData::GlobalAlias(_)
             | ValueKindData::GlobalIfunc(_) => Availability::Available,

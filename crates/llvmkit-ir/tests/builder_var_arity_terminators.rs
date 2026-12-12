@@ -22,22 +22,28 @@ fn switch_three_cases_print_form() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i8_ty.as_type()])?;
     let f = m.add_function_dyn("instructions.terminators", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let default_bb = m.view(f).append_basic_block(m, "defaultdest");
-    let case0 = m.view(f).append_basic_block(m, "defaultdest.0");
-    let case1 = m.view(f).append_basic_block(m, "defaultdest.1");
-    let case2 = m.view(f).append_basic_block(m, "defaultdest.2");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let default_bb = m.resolve(f)?.append_basic_block(&mut key, "defaultdest")?;
+    let case0 = m
+        .resolve(f)?
+        .append_basic_block(&mut key, "defaultdest.0")?;
+    let case1 = m
+        .resolve(f)?
+        .append_basic_block(&mut key, "defaultdest.1")?;
+    let case2 = m
+        .resolve(f)?
+        .append_basic_block(&mut key, "defaultdest.2")?;
     let default_label = default_bb.id();
     let case0_label = case0.id();
     let case1_label = case1.id();
     let case2_label = case2.id();
     // Seal the case targets with `unreachable` so the verifier accepts them.
     for bb in [default_bb, case0, case1, case2] {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
         bb_b.ret_void()?;
     }
-    let val: IntValue<'_, i8, _> = m.view(f).param(0)?.try_into()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let val: IntValue<'_, i8, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, switch) = b.switch_dyn(val, default_label, "")?;
     let _closed = switch
         .add_case(i8_ty.const_int(0_i8), case0_label)?
@@ -77,20 +83,20 @@ fn switch_cases_reader_round_trips() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i8_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let default_bb = m.view(f).append_basic_block(m, "default");
-    let a = m.view(f).append_basic_block(m, "a");
-    let bb = m.view(f).append_basic_block(m, "b");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "b")?;
     let default_label = default_bb.id();
     let a_label = a.id();
     let b_label = bb.id();
     for block in [default_bb, a, bb] {
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(block)
+            .position_at_end(block)?
             .ret_void()?;
     }
-    let val: IntValue<'_, i8, _> = m.view(f).param(0)?.try_into()?;
-    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let val: IntValue<'_, i8, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, switch) = builder.switch_dyn(val, default_label, "")?;
     let closed = switch
         .add_case(i8_ty.const_int(10_i8), a_label)?
@@ -123,15 +129,15 @@ fn switch_no_cases_only_default() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dest = m.view(f).append_basic_block(m, "dest");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
     {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest)?;
         bb_b.ret_void()?;
     }
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, switch) = b.switch_dyn(x, dest_label, "")?;
     let _closed = switch.finish();
     m.verify_borrowed()?;
@@ -157,20 +163,20 @@ fn switch_typed_i32_matching_cases() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let default_bb = m.view(f).append_basic_block(m, "default");
-    let a = m.view(f).append_basic_block(m, "a");
-    let bb = m.view(f).append_basic_block(m, "b");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "b")?;
     let default_label = default_bb.id();
     let a_label = a.id();
     let b_label = bb.id();
     for block in [default_bb, a, bb] {
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(block)
+            .position_at_end(block)?
             .ret_void()?;
     }
-    let val: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let val: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     // `W` is inferred as `i32` from `val: IntValue<i32>`.
     let (_sealed, switch) = builder.switch(val, default_label, "")?;
     let _closed = switch
@@ -208,21 +214,21 @@ fn switch_erased_dyn_wrong_width_case_is_runtime_type_mismatch() -> Result<(), I
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let default_bb = m.view(f).append_basic_block(m, "default");
-    let a = m.view(f).append_basic_block(m, "a");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let default_bb = m.resolve(f)?.append_basic_block(&mut key, "default")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let default_label = default_bb.id();
     let a_label = a.id();
     for block in [default_bb, a] {
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(block)
+            .position_at_end(block)?
             .ret_void()?;
     }
     // Erased condition: `Argument` widens through the `IsValue` path, so
     // the resulting switch is `SwitchInst<IntDyn>` (compiles for any case
     // width; discipline is deferred to the runtime check below).
-    let cond = m.view(f).param(0)?;
-    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let cond = m.resolve(f)?.param(0)?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, switch) = builder.switch_dyn(cond, default_label, "")?;
     // A wrong-width (`i8`) case on the `i32` condition is a RUNTIME
     // `TypeMismatch`, not a compile error (`add_case` consumes `switch`).
@@ -255,15 +261,15 @@ fn indirectbr_single_destination() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dest = m.view(f).append_basic_block(m, "dest");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
     {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest)?;
         bb_b.ret_void()?;
     }
-    let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, ibr) = b.indirectbr(addr, "")?;
     let _closed = ibr.add_destination(dest_label)?.finish();
     let text = format!("{m}");
@@ -288,17 +294,17 @@ fn indirectbr_multiple_destinations() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let bb1 = m.view(f).append_basic_block(m, "bb1");
-    let bb2 = m.view(f).append_basic_block(m, "bb2");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let bb1 = m.resolve(f)?.append_basic_block(&mut key, "bb1")?;
+    let bb2 = m.resolve(f)?.append_basic_block(&mut key, "bb2")?;
     let bb1_label = bb1.id();
     let bb2_label = bb2.id();
     for bb in [bb1, bb2] {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
         bb_b.ret_void()?;
     }
-    let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, ibr) = b.indirectbr(addr, "")?;
     let _closed = ibr
         .add_destination(bb1_label)?
@@ -324,16 +330,16 @@ fn indirectbr_typed_pointer_address_builds_and_verifies() -> Result<(), IrError>
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dest = m.view(f).append_basic_block(m, "dest");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
     {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest)?;
         bb_b.ret_void()?;
     }
     // A typed pointer handle: accepted by the identity `IntoPointerValue`.
-    let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, ibr) = b.indirectbr(addr, "")?;
     let _closed = ibr.add_destination(dest_label)?.finish();
     let text = format!("{m}");
@@ -359,11 +365,11 @@ fn indirectbr_erased_value_pointer_address_builds_and_verifies() -> Result<(), I
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dest = m.view(f).append_basic_block(m, "dest");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let dest = m.resolve(f)?.append_basic_block(&mut key, "dest")?;
     let dest_label = dest.id();
     {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dest)?;
         bb_b.ret_void()?;
     }
     // The strict cut removed the silent `IntoPointerValue for Value`
@@ -371,8 +377,8 @@ fn indirectbr_erased_value_pointer_address_builds_and_verifies() -> Result<(), I
     // explicitly (a runtime-checked `try_into`) before it can fill the
     // pointer-typed `indirectbr` operand.
     let addr: PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.as_erased().try_into()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        m.resolve(f)?.param(0)?.as_erased().try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, ibr) = b.indirectbr(addr, "")?;
     let _closed = ibr.add_destination(dest_label)?.finish();
     let text = format!("{m}");

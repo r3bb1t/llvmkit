@@ -1,28 +1,167 @@
 //! Shared shape for module-level globals (functions, variables,
 //! aliases, ifuncs). Mirrors `llvm/include/llvm/IR/GlobalValue.h`.
-//!
-//! Phase D ships only the linkage axis and only what
-//! [`Function`](crate::function::FunctionValue) needs from it. Every
-//! other field on the upstream `GlobalValue` (visibility, DLL storage
-//! class, thread-local mode, unnamed-addr, comdat, section,
-//! sanitizer-metadata, partition, etc.) is deferred until proper
-//! globals land.
-
-use core::fmt;
-use core::str::FromStr;
 
 use crate::Branded;
 use crate::analysis::value_tracking::pointer_analysis::global_value_or_self;
 use crate::capability::{Capability, Mutable};
 use crate::constant_fold::{global_is_dso_local, global_is_interposable};
-use crate::error::IrError;
+use crate::error::{IrError, IrResult};
 use crate::function::FunctionValue;
 use crate::global_alias::GlobalAlias;
 use crate::global_ifunc::GlobalIfunc;
 use crate::global_variable::GlobalVariable;
 use crate::marker::Dyn;
-use crate::module::{ModuleBrand, ModuleView};
+use crate::metadata::{MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, StoredBrand};
+use crate::module::{ModuleBrand, ModuleView, PendingSemanticEdit};
+use crate::pass_context::Globals;
+use crate::unnamed_addr::UnnamedAddr;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
+use core::cell::{Cell, RefCell};
+use core::fmt;
+use core::str::FromStr;
+
+/// Fields shared by global variables, aliases and indirect functions.
+#[derive(Debug)]
+pub(super) struct GlobalProperties {
+    pub(super) linkage: Linkage,
+    pub(super) dso_local: bool,
+    pub(super) visibility: Visibility,
+    pub(super) dll_storage_class: DllStorageClass,
+    pub(super) thread_local_mode: ThreadLocalMode,
+    pub(super) unnamed_addr: UnnamedAddr,
+    pub(super) partition: Option<String>,
+    pub(super) metadata: MetadataAttachmentSet<StoredBrand>,
+}
+
+/// Exclusive access to a live global variable, alias or indirect function.
+///
+/// Obtain this editor from [`Globals::edit_global`], [`Globals::edit_alias`]
+/// or [`Globals::edit_ifunc`]. The target keeps its category. For example,
+/// only a variable has an initializer. The loan prevents another editor or
+/// positioned builder from changing the target during a sequence of updates.
+/// Each setter publishes independently, so a failed preflight preserves
+/// earlier changes and the editor can be used again.
+pub struct GlobalEditor<'edit, 'ctx, B: ModuleBrand, G> {
+    globals: Globals<'edit, 'ctx, B>,
+    target: G,
+    properties: &'ctx RefCell<GlobalProperties>,
+    revision: Cell<u64>,
+}
+
+impl<B: ModuleBrand, G: fmt::Debug> fmt::Debug for GlobalEditor<'_, '_, B, G> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GlobalEditor")
+            .field("target", &self.target)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'edit, 'ctx, B: ModuleBrand, G: Copy> GlobalEditor<'edit, 'ctx, B, G> {
+    pub(super) fn new(
+        globals: Globals<'edit, 'ctx, B>,
+        target: G,
+        properties: &'ctx RefCell<GlobalProperties>,
+    ) -> Self {
+        Self {
+            globals,
+            target,
+            properties,
+            revision: Cell::new(0),
+        }
+    }
+
+    pub(super) fn target(&self) -> G {
+        self.target
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        write: impl FnOnce(G, &PendingSemanticEdit<'_>),
+    ) -> IrResult<()> {
+        let core = self.globals.module().module();
+        let edit = core.begin_publication(Some(&self.revision))?;
+        write(self.target, &edit);
+        edit.complete();
+        Ok(())
+    }
+
+    fn update(&mut self, write: impl FnOnce(&mut GlobalProperties)) -> IrResult<()> {
+        let properties = self.properties;
+        self.publish(|_, _| write(&mut properties.borrow_mut()))
+    }
+
+    /// Set the DSO-local bit explicitly, as in `GlobalValue::setDSOLocal`.
+    pub fn set_dso_local(&mut self, dso_local: bool) -> IrResult<()> {
+        if self.properties.borrow().dso_local == dso_local {
+            return self.globals.module().module().require_coherent();
+        }
+        self.update(|data| data.dso_local = dso_local)
+    }
+
+    /// Mirrors `GlobalValue::setLinkage`. Local linkage resets visibility
+    /// and DLL storage. Changing linkage back leaves the DSO-local bit set.
+    pub fn set_linkage(&mut self, linkage: Linkage) -> IrResult<()> {
+        self.update(|data| {
+            if linkage.is_local() {
+                data.visibility = Visibility::Default;
+                data.dll_storage_class = DllStorageClass::Default;
+            }
+            data.linkage = linkage;
+            if is_implicit_dso_local(linkage, data.visibility) {
+                data.dso_local = true;
+            }
+        })
+    }
+
+    /// Mirrors `GlobalValue::setVisibility`. Visibility that implies local
+    /// resolution also sets the DSO-local bit.
+    pub fn set_visibility(&mut self, visibility: Visibility) -> IrResult<()> {
+        self.update(|data| {
+            data.visibility = visibility;
+            if is_implicit_dso_local(data.linkage, visibility) {
+                data.dso_local = true;
+            }
+        })
+    }
+
+    /// Mirrors `GlobalValue::setDLLStorageClass`.
+    pub fn set_dll_storage_class(&mut self, class: DllStorageClass) -> IrResult<()> {
+        self.update(|data| data.dll_storage_class = class)
+    }
+
+    /// Mirrors `GlobalValue::setThreadLocalMode`.
+    pub fn set_thread_local_mode(&mut self, mode: ThreadLocalMode) -> IrResult<()> {
+        self.update(|data| data.thread_local_mode = mode)
+    }
+
+    /// Mirrors `GlobalValue::setUnnamedAddr`.
+    pub fn set_unnamed_addr(&mut self, value: UnnamedAddr) -> IrResult<()> {
+        self.update(|data| data.unnamed_addr = value)
+    }
+
+    /// Mirrors `GlobalValue::setPartition`.
+    pub fn set_partition<P: Into<String>>(&mut self, partition: P) -> IrResult<()> {
+        let partition = partition.into();
+        self.update(|data| data.partition = Some(partition))
+    }
+
+    /// Clear the partition.
+    pub fn clear_partition(&mut self) -> IrResult<()> {
+        self.update(|data| data.partition = None)
+    }
+
+    /// Set or replace one metadata attachment. Check the owner and slot
+    /// against the module that admitted the target before updating the set.
+    pub fn set_metadata(
+        &mut self,
+        kind: MetadataAttachmentKind,
+        id: MetadataId<B>,
+    ) -> IrResult<()> {
+        let module = self.globals.module();
+        let id = MetadataId::from_raw(module.id(), module.module().metadata_slot_of(id)?);
+        self.update(|data| data.metadata.insert(kind, id))
+    }
+}
 
 /// A global of any kind: upstream's `GlobalValue *`, whose four subclasses are
 /// the four handles here.

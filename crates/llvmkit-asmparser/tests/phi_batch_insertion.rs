@@ -84,7 +84,7 @@ fn inserts_mutually_recursive_phis() -> IrResult<()> {
                 let results = editor.insert_phi_batch_erased(&declarations)?;
                 let names: Vec<_> = results
                     .iter()
-                    .map(|&id| editor.module().view(id).name())
+                    .map(|&id| editor.module().resolve(id).expect("live ID").name())
                     .collect();
                 assert_eq!(
                     names,
@@ -96,8 +96,9 @@ fn inserts_mutually_recursive_phis() -> IrResult<()> {
                 move |function: FunctionView<'_, DynBrand>,
                       dominators: Dominators<'_, DynBrand>| {
                     let module = function.module();
-                    let definition = module.view(results[1]);
-                    let user = InstructionView::try_from(module.view(results[0]))?;
+                    let definition = module.resolve(results[1]).expect("live ID");
+                    let user =
+                        InstructionView::try_from(module.resolve(results[0]).expect("live ID"))?;
                     let backedge = user.operand_use(1).unwrap();
                     assert!(dominators.result().dominates_use(definition, backedge));
                     Ok(())
@@ -180,7 +181,10 @@ fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let function = editor.module().view(editor.function().id());
+                let function = editor
+                    .module()
+                    .resolve(editor.function().id())
+                    .expect("live ID");
                 let mut blocks = editor.function().basic_blocks();
                 let predecessor = blocks.next().unwrap().id();
                 let target = blocks.next().unwrap().id();
@@ -254,7 +258,7 @@ fn rejects_inline_assembly_as_a_phi_incoming_value() -> IrResult<()> {
                 let target = blocks.next().unwrap().id();
                 let insertion = PhiInsertion::new(
                     target,
-                    editor.module().view(assembly).ty(),
+                    editor.module().resolve(assembly).expect("live ID").ty(),
                     "invalid_asm",
                     vec![PhiIncoming::new(
                         PhiIncomingValue::ExistingValue(assembly),

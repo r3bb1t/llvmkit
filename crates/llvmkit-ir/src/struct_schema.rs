@@ -1886,8 +1886,8 @@ mod tests {
         let mut key = module.layout_token();
         let m = key.module();
         let f = m.add_typed_function::<i32, (Point,), _>("consume_point", Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let point = m
             .get_or_insert_struct_of::<Point>()?
             .build(&b, 1_i32, 2_i32, "point")?;

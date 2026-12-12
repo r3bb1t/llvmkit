@@ -40,8 +40,8 @@ fn build_ret_i32_named<'ctx, B: UniqueBrand + 'ctx>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(1_u32))?;
     Ok(f)
 }
@@ -56,8 +56,8 @@ fn build_dead_add_named<'ctx, B: UniqueBrand + 'ctx>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(entry)?;
     let _dead =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(10_u32), i32_ty.const_int(20_u32), "dead")?;
     b.ret(i32_ty.const_int(1_u32))?;
@@ -158,9 +158,9 @@ impl<B: ModuleBrand> ModulePass<B> for AddGlobalPass {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let rewrite = cx.mutate();
+        let mut rewrite = cx.mutate();
         let i32_ty = rewrite.module_mut().i32_type();
-        rewrite.module_mut().add_global("g", i32_ty.const_zero())?;
+        rewrite.globals().add_global("g", i32_ty.const_zero())?;
         self.ran.set(true);
         Ok(rewrite.done())
     }
@@ -186,10 +186,10 @@ impl<B: ModuleBrand> ModulePass<B> for AddNamedGlobalPass {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let rewrite = cx.mutate();
+        let mut rewrite = cx.mutate();
         let i32_ty = rewrite.module_mut().i32_type();
         rewrite
-            .module_mut()
+            .globals()
             .add_global(self.name, i32_ty.const_zero())?;
         self.ran.set(true);
         Ok(rewrite.done())
@@ -206,7 +206,7 @@ fn transform_dyn_function_pipeline_downgrades_mutates_and_orders() -> Result<(),
     let f = build_dead_add_named(&mut m.layout_token(), "f")?;
     // Entry starts with `dead` + `ret`.
     assert_eq!(
-        FunctionView::from(m.view(f))
+        FunctionView::from(m.resolve(f)?)
             .entry_block()
             .expect("def")
             .instruction_count(),

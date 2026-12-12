@@ -5,7 +5,6 @@
 //! instruction to an already-existing constant when `constant_fold_instruction`
 //! can prove the replacement without materialising new IR.
 
-use llvmkit_ir::analysis::constant_folding::constant_fold_instruction;
 use llvmkit_ir::analysis::value_tracking::{ValueTrackingQuery, is_known_not_poison};
 use llvmkit_ir::capability::Capability;
 use llvmkit_ir::constant::{Constant, ConstantDataKind, ConstantKind, Undefined};
@@ -85,9 +84,9 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
             // `simplifyPHINode` answers `poison`.
             let replacement = match simplify_phi_node(&view, &dominators, &data_layout)? {
                 Some(value) => Some(value),
-                None => {
-                    constant_fold_instruction(&view, &data_layout, None)?.map(Constant::as_erased)
-                }
+                None => patch
+                    .constant_fold_instruction(&view, &data_layout, None)?
+                    .map(Constant::as_erased),
             };
             if let Some(replacement) = replacement {
                 // Going through one `replace_all_uses` path re-queues the

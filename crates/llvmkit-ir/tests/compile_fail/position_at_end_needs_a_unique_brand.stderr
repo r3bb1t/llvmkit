@@ -1,7 +1,7 @@
 error[E0277]: `DynBrand` can name more than one live module
-  --> tests/compile_fail/position_at_end_needs_a_unique_brand.rs:20:49
+  --> tests/compile_fail/position_at_end_needs_a_unique_brand.rs:24:49
    |
-20 |     let _ = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+24 |     let _ = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
    |                                                 ^^^^^^^^^^^^^^^ the trait `UniqueBrand` is not implemented for `DynBrand`
    |
    = note: in brand-generic code, add `B: UniqueBrand`; for a `Module::dynamic` module, use the `try_` form, which checks

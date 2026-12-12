@@ -59,31 +59,31 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m
-        .view(
+        .resolve(
             m.function_builder::<i32, _>("factorial", fn_ty)
                 .linkage(Linkage::External)
                 .param_name(0, "n")
                 .build()?,
-        )
+        )?
         .with_typed_params::<(i32,)>()?;
 
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let base = m.view(f).append_basic_block(m, "base");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let base = m.resolve(f)?.append_basic_block(key, "base")?;
     // The loop header's two parameters ARE the head-phis: `params[0]` carries
     // the accumulator (`%acc`), `params[1]` the counter (`%i`). Their incomings
     // arrive later as block arguments on the branches into `loop`.
     let bwp = IrBuilder::new_for::<i32>(key);
     let (loop_bb, params) = bwp.append_block_with_named_params(
-        m.view(f).as_function(),
+        m.resolve(f)?.as_function(),
         [(i32_ty.as_type(), "acc"), (i32_ty.as_type(), "i")],
         "loop",
     )?;
-    let exit = m.view(f).append_basic_block(m, "exit");
+    let exit = m.resolve(f)?.append_basic_block(key, "exit")?;
     let base_label = base.id();
     let loop_label = loop_bb.id();
     let exit_label = exit.id();
 
-    let (n,) = m.view(f).params();
+    let (n,) = m.resolve(f)?.params();
 
     // entry: %is_zero = icmp eq i32 %n, 0; then branch to `base` with no
     // arguments, or into `loop` carrying the header-phis' initial values
@@ -117,7 +117,10 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
         exit_label,
         &[],
         loop_label,
-        &[m.view(next_acc).as_erased(), m.view(next_i).as_erased()],
+        &[
+            m.resolve(next_acc)?.as_erased(),
+            m.resolve(next_i)?.as_erased(),
+        ],
     )?;
 
     // exit: ret i32 %next_acc

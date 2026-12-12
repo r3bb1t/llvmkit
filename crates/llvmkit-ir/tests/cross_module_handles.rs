@@ -52,14 +52,19 @@ type PositionedBuilder<'k, 'm> =
 type OpenBlock<'m> = BasicBlock<'m, Dyn, Unterminated, DynBrand>;
 
 /// `i32 f()` in `module`, with an empty block named `name` to build into.
-fn open_block<'m>(module: &'m Module<DynBrand>, name: &str) -> OpenBlock<'m> {
+fn open_block<'m>(key: &mut LayoutToken<'m, DynBrand>, name: &str) -> OpenBlock<'m> {
+    let module = key.module();
     let fn_ty = module
         .function_type_no_parameters(module.i32_type())
         .expect("valid function type");
     let f = module
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
-    module.view(f).append_basic_block(module, "entry")
+    module
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block")
 }
 
 /// A builder positioned at the end of a fresh block of `key`'s module.
@@ -67,7 +72,7 @@ fn builder<'k, 'm>(
     key: &'k mut LayoutToken<'m, DynBrand>,
     name: &str,
 ) -> PositionedBuilder<'k, 'm> {
-    let block = open_block(key.module(), name);
+    let block = open_block(key, name);
     IrBuilder::new_for::<Dyn>(key)
         .try_position_at_end(block)
         .expect("the block is the builder's module's")
@@ -99,7 +104,7 @@ fn builder_with_parameters<'k, 'm>(
     let f = module
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
-    let function = module.view(f);
+    let function = module.resolve(f).expect("live ID");
     let parameter = |index: u32| function.param(index).expect("parameter").as_erased();
     let parameters = [
         parameter(0),
@@ -108,7 +113,9 @@ fn builder_with_parameters<'k, 'm>(
         parameter(3),
         parameter(4),
     ];
-    let block = function.append_basic_block(module, "entry");
+    let block = function
+        .append_basic_block(key, "entry")
+        .expect("append block");
     (
         IrBuilder::new_for::<Dyn>(key)
             .try_position_at_end(block)
@@ -124,7 +131,7 @@ fn builder_with_targets<'k, 'm>(
     key: &'k mut LayoutToken<'m, DynBrand>,
     name: &str,
 ) -> (PositionedBuilder<'k, 'm>, OpenBlock<'m>, OpenBlock<'m>) {
-    let (entry, first, second) = blocks_with_targets(key.module(), name);
+    let (entry, first, second) = blocks_with_targets(key, name);
     (
         IrBuilder::new_for::<Dyn>(key)
             .try_position_at_end(entry)
@@ -138,19 +145,26 @@ fn builder_with_targets<'k, 'm>(
 /// several of them at once and positions a builder at each entry only when it
 /// builds there: one builder holds the layout token at a time.
 fn blocks_with_targets<'m>(
-    module: &'m Module<DynBrand>,
+    key: &mut LayoutToken<'m, DynBrand>,
     name: &str,
 ) -> (OpenBlock<'m>, OpenBlock<'m>, OpenBlock<'m>) {
+    let module = key.module();
     let fn_ty = module
         .function_type_no_parameters(module.i32_type())
         .expect("valid function type");
     let f = module
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
-    let function = module.view(f);
-    let entry = function.append_basic_block(module, "entry");
-    let first = function.append_basic_block(module, "first");
-    let second = function.append_basic_block(module, "second");
+    let function = module.resolve(f).expect("live ID");
+    let entry = function
+        .append_basic_block(key, "entry")
+        .expect("append block");
+    let first = function
+        .append_basic_block(key, "first")
+        .expect("append block");
+    let second = function
+        .append_basic_block(key, "second")
+        .expect("append block");
     (entry, first, second)
 }
 
@@ -426,7 +440,11 @@ fn a_callee_rejects_a_function_from_another_module() {
     let b = builder(&mut home_key, "f");
 
     let before = format!("{home}");
-    let result = b.call_dyn(foreign.view(g), Vec::<Value<'_, DynBrand>>::new(), "r");
+    let result = b.call_dyn(
+        foreign.resolve(g).expect("live ID"),
+        Vec::<Value<'_, DynBrand>>::new(),
+        "r",
+    );
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
     assert_eq!(
         format!("{home}"),
@@ -451,7 +469,7 @@ fn a_typed_callee_rejects_a_function_from_another_module() {
     let b = builder(&mut home_key, "f");
 
     let before = format!("{home}");
-    let result = b.call(foreign.view(g), (), "r");
+    let result = b.call(foreign.resolve(g).expect("live ID"), (), "r");
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
     assert_eq!(
         format!("{home}"),
@@ -471,20 +489,22 @@ fn a_branch_target_rejects_a_block_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
-    let foreign_block = open_block(&foreign, "g");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_key = foreign_owner.layout_token();
+    let foreign = foreign_key.module();
+    let foreign_block = open_block(&mut foreign_key, "g");
 
     // All three blocks exist before the snapshot; a builder is positioned at
     // each in turn, because one builder holds the layout token at a time.
-    let label_block = open_block(home, "f1");
-    let borrowed_block = open_block(home, "f2");
-    let owned_block = open_block(home, "f3");
+    let label_block = open_block(&mut home_key, "f1");
+    let borrowed_block = open_block(&mut home_key, "f2");
+    let owned_block = open_block(&mut home_key, "f3");
     let before = format!("{home}");
 
     let from_label = IrBuilder::new_for::<Dyn>(&mut home_key)
         .try_position_at_end(label_block)
         .expect("the block is the builder's module's")
-        .br(foreign.view(foreign_block.id()));
+        .br(foreign.resolve(foreign_block.id()).expect("live ID"));
     assert!(
         matches!(from_label, Err(IrError::ForeignValueId)),
         "{from_label:?}"
@@ -565,28 +585,34 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
         .add_typed_function::<i32, (Pair,), _>("g", Linkage::External)
         .expect("g");
     let foreign_pair = foreign
-        .view(g)
+        .resolve(g)
+        .expect("live ID")
         .as_function()
         .param(0)
         .expect("parameter")
         .as_erased();
-    let (foreign_pair_value,) = foreign.view(g).params();
+    let (foreign_pair_value,) = foreign.resolve(g).expect("live ID").params();
     let h = home
         .add_typed_function::<i32, (Pair,), _>("h", Linkage::External)
         .expect("h");
     // One builder holds the layout token at a time, so each block is made
     // here and a builder is positioned at it only when it is used.
-    let f_block = open_block(home, "f");
+    let f_block = open_block(&mut home_key, "f");
     // `%Pair name(%Pair)`, with its entry block and its own parameter.
-    let returning = |name: &str| {
+    let mut returning = |name: &str| {
         let k = home
             .add_typed_function::<Pair, (Pair,), _>(name, Linkage::External)
             .expect("returning function");
-        let entry = home.view(k).append_basic_block(home, "entry");
-        let (parameter,) = home.view(k).params();
+        let entry = home
+            .resolve(k)
+            .expect("live ID")
+            .append_basic_block(&mut home_key, "entry")
+            .expect("append block");
+        let (parameter,) = home.resolve(k).expect("live ID").params();
         (entry, parameter)
     };
     let (refusing_block, _) = returning("k");
+    let (accepting_block, home_pair_value) = returning("accepting");
     // The build's `StructOf` token interns `%Nest`, and llvmkit prints every
     // named struct in the module's type arena where upstream prints only the
     // ones a `TypeFinder` walk reaches (`docs/divergences.md`, entry 143).
@@ -601,11 +627,15 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
         .expect("the block is the builder's module's");
     let field = b.extract_field::<Pair, i32, _, _>(foreign_pair, 0, "first");
     assert!(matches!(field, Err(IrError::ForeignValueId)), "{field:?}");
-    let call = b.call(home.view(h), (foreign_pair,), "r");
+    let call = b.call(home.resolve(h).expect("live ID"), (foreign_pair,), "r");
     assert!(matches!(call, Err(IrError::ForeignValueId)), "{call:?}");
     let nested = nest.try_build(&b, foreign_pair_value, "n");
     assert!(matches!(nested, Err(IrError::ForeignValueId)), "{nested:?}");
-    let call = b.call(home.view(h), (foreign_pair_value,), "r");
+    let call = b.call(
+        home.resolve(h).expect("live ID"),
+        (foreign_pair_value,),
+        "r",
+    );
     assert!(matches!(call, Err(IrError::ForeignValueId)), "{call:?}");
     let refusing = IrBuilder::new_for::<Dyn>(&mut home_key)
         .try_position_at_end(refusing_block)
@@ -619,11 +649,10 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
     );
 
     // Positive control: the same two lifts accept a value of the home module.
-    let (accepting_block, home_pair_value) = returning("accepting");
     let accepting = IrBuilder::new_for::<Dyn>(&mut home_key)
         .try_position_at_end(accepting_block)
         .expect("the block is the builder's module's");
-    let accepted = accepting.call(home.view(h), (home_pair_value,), "r");
+    let accepted = accepting.call(home.resolve(h).expect("live ID"), (home_pair_value,), "r");
     assert!(accepted.is_ok(), "{accepted:?}");
     let accepted = accepting.ret(home_pair_value);
     assert!(accepted.is_ok(), "{accepted:?}");
@@ -636,10 +665,13 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
 /// (`lib/IR/Globals.cpp`) takes the initializer as a `Constant *`.
 #[test]
 fn a_global_builder_rejects_an_initializer_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
     let foreign_zero = foreign.i32_type().const_int(0i32);
-    let result = home
+    let result = home_key
+        .globals()
         .global_builder("g", home.i32_type().as_type())
         .initializer(foreign_zero)
         .build();
@@ -650,22 +682,27 @@ fn a_global_builder_rejects_an_initializer_from_another_module() {
     );
 }
 
-/// `GlobalVariable::set_initializer` rejects a foreign constant and leaves the
+/// `GlobalEditor::set_initializer` rejects a foreign constant and leaves the
 /// existing initializer in place.
 ///
 /// No upstream counterpart: `GlobalVariable::setInitializer`
 /// (`lib/IR/Globals.cpp`) stores a `Constant *`.
 #[test]
 fn set_initializer_rejects_a_constant_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
-    let global = home
+    let global = home_key
+        .globals()
         .add_global("g", home.i32_type().const_int(3i32))
         .expect("global");
     let before = format!("{home}");
-    let result = home
-        .view(global)
-        .set_initializer(&home, foreign.i32_type().const_int(9i32));
+    let result = home_key
+        .globals()
+        .edit_global(global)
+        .expect("global")
+        .set_initializer(foreign.i32_type().const_int(9i32));
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
     assert_eq!(
         format!("{home}"),
@@ -695,9 +732,12 @@ fn metadata_constant_still_rejects_a_constant_from_another_module() {
 /// (`lib/IR/Globals.cpp`) takes a `Type *`, uniqued per `LLVMContext`.
 #[test]
 fn a_global_builder_rejects_a_value_type_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
-    let result = home
+    let result = home_key
+        .globals()
         .global_builder("g", foreign.i32_type().as_type())
         .build();
     assert!(matches!(result, Err(IrError::ForeignType)), "{result:?}");
@@ -1054,7 +1094,9 @@ fn the_array_constructors_reject_an_element_from_another_module() {
 /// takes a `Comdat *`, whose identity is its address.
 #[test]
 fn a_comdat_from_another_module_is_refused() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
     let foreign_comdat = foreign.get_or_insert_comdat("c");
     foreign_comdat.set_selection_kind(&foreign, SelectionKind::Largest);
@@ -1063,23 +1105,34 @@ fn a_comdat_from_another_module_is_refused() {
     let void_fn = home
         .function_type_no_parameters(home.void_type())
         .expect("valid function type");
-    let g = home.add_global("g", i32_ty.const_int(0i32)).expect("g");
+    let g = home_key
+        .globals()
+        .add_global("g", i32_ty.const_int(0i32))
+        .expect("g");
     let f = home
         .add_function_dyn("f", void_fn, Linkage::External)
         .expect("f");
     let before = format!("{home}");
 
-    let refused = home.view(g).set_comdat(&home, foreign_comdat);
-    assert!(
-        matches!(refused, Err(IrError::ForeignComdat)),
-        "{refused:?}"
-    );
-    let refused = home.view(f).set_comdat(&home, foreign_comdat);
+    let refused = home_key
+        .globals()
+        .edit_global(g)
+        .expect("global")
+        .set_comdat(foreign_comdat);
     assert!(
         matches!(refused, Err(IrError::ForeignComdat)),
         "{refused:?}"
     );
     let refused = home
+        .resolve(f)
+        .expect("live ID")
+        .set_comdat(home, foreign_comdat);
+    assert!(
+        matches!(refused, Err(IrError::ForeignComdat)),
+        "{refused:?}"
+    );
+    let refused = home_key
+        .globals()
         .global_builder("built", i32_ty)
         .comdat(foreign_comdat)
         .build();
@@ -1103,16 +1156,28 @@ fn a_comdat_from_another_module_is_refused() {
         home.function_dyn("built_fn").is_none(),
         "a refused build installs nothing"
     );
-    assert!(home.view(g).comdat().is_none() && home.view(f).comdat().is_none());
+    assert!(
+        home.resolve(g).expect("live ID").comdat().is_none()
+            && home.resolve(f).expect("live ID").comdat().is_none()
+    );
     assert_eq!(
         format!("{home}"),
         before,
         "a refused comdat must not mutate"
     );
 
-    home.view(g).set_comdat(&home, own).expect("own comdat");
-    home.view(f).set_comdat(&home, own).expect("own comdat");
-    let built = home
+    home_key
+        .globals()
+        .edit_global(g)
+        .expect("global")
+        .set_comdat(own)
+        .expect("own comdat");
+    home.resolve(f)
+        .expect("live ID")
+        .set_comdat(home, own)
+        .expect("own comdat");
+    let built = home_key
+        .globals()
         .global_builder("built", i32_ty)
         .initializer(i32_ty.const_int(1i32))
         .comdat(own)
@@ -1124,10 +1189,10 @@ fn a_comdat_from_another_module_is_refused() {
         .build()
         .expect("own comdat");
     let read_back = [
-        home.view(g).comdat(),
-        home.view(f).comdat(),
-        home.view(built).comdat(),
-        home.view(built_fn).comdat(),
+        home.resolve(g).expect("live ID").comdat(),
+        home.resolve(f).expect("live ID").comdat(),
+        home.resolve(built).expect("live ID").comdat(),
+        home.resolve(built_fn).expect("live ID").comdat(),
     ];
     for comdat in read_back {
         let comdat = comdat.expect("the own comdat is attached");
@@ -1153,13 +1218,21 @@ fn a_comdat_from_another_module_is_refused() {
 /// takes a `Type *`, uniqued per `LLVMContext`.
 #[test]
 fn alias_builder_rejects_a_value_type_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
-    let target = home
+    let target = home_key
+        .globals()
         .add_global("target", home.i32_type().const_int(0i32))
         .expect("target");
-    let result = home
-        .alias_builder("alias", foreign.i32_type().as_type(), home.view(target))
+    let result = home_key
+        .globals()
+        .alias_builder(
+            "alias",
+            foreign.i32_type().as_type(),
+            home.resolve(target).expect("live ID"),
+        )
         .build();
     assert!(matches!(result, Err(IrError::ForeignType)), "{result:?}");
     assert!(
@@ -1175,13 +1248,21 @@ fn alias_builder_rejects_a_value_type_from_another_module() {
 /// takes a `Type *`, uniqued per `LLVMContext`.
 #[test]
 fn ifunc_builder_rejects_a_value_type_from_another_module() {
-    let home = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
     let foreign = Module::dynamic("foreign");
-    let resolver = home
+    let resolver = home_key
+        .globals()
         .add_global("resolver", home.i32_type().const_int(0i32))
         .expect("resolver");
-    let result = home
-        .ifunc_builder("ifunc", foreign.i32_type().as_type(), home.view(resolver))
+    let result = home_key
+        .globals()
+        .ifunc_builder(
+            "ifunc",
+            foreign.i32_type().as_type(),
+            home.resolve(resolver).expect("live ID"),
+        )
         .build();
     assert!(matches!(result, Err(IrError::ForeignType)), "{result:?}");
     assert!(
@@ -1240,17 +1321,23 @@ fn constant_expr_rejects_a_type_or_operand_from_another_module() {
 #[test]
 fn block_address_rejects_a_block_from_another_module() {
     let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_layout = foreign_owner.layout_token();
+    let foreign = foreign_layout.module();
     let foreign_ty = foreign
         .function_type_no_parameters(foreign.i32_type())
         .expect("valid function type");
     let g = foreign
         .add_function_dyn("g", foreign_ty, Linkage::External)
         .expect("g");
-    let foreign_block = foreign.view(g).append_basic_block(&foreign, "bb");
+    let foreign_block = foreign
+        .resolve(g)
+        .expect("live ID")
+        .append_basic_block(&mut foreign_layout, "bb")
+        .expect("append block");
 
     let before = format!("{home}");
-    let result = home.block_address(foreign.view(g), &foreign_block);
+    let result = home.block_address(foreign.resolve(g).expect("live ID"), &foreign_block);
     assert!(matches!(result, Err(IrError::ForeignValueId)), "{result:?}");
     assert_eq!(
         format!("{home}"),
@@ -1298,7 +1385,10 @@ fn global_wrapping_constants_reject_a_global_from_another_module() {
     let g = foreign
         .add_function_dyn("g", foreign_ty, Linkage::External)
         .expect("g");
-    let foreign_global = foreign.view(g).as_global_constant_ptr();
+    let foreign_global = foreign
+        .resolve(g)
+        .expect("live ID")
+        .as_global_constant_ptr();
 
     let before = format!("{home}");
     let dso = home.dso_local_equivalent_global(foreign_global);
@@ -1826,7 +1916,7 @@ fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
     let foreign_asm = foreign.inline_asm(foreign_fn_ty, "nop", "=r", InlineAsmOptions::new());
-    let own_callee = home.view(h).as_erased();
+    let own_callee = home.resolve(h).expect("live ID").as_erased();
     let no_args = Vec::<Value<'_, DynBrand>>::new;
     let b = builder(&mut home_key, "f");
     let before = format!("{home}");
@@ -1835,12 +1925,14 @@ fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
         (
             "call_builder callee",
             IrError::ForeignValueId,
-            b.call_builder(foreign.view(g)).build().map(|_| ()),
+            b.call_builder(foreign.resolve(g).expect("live ID"))
+                .build()
+                .map(|_| ()),
         ),
         (
             "CallBuilder::call_site_type",
             IrError::ForeignType,
-            b.call_builder(home.view(h))
+            b.call_builder(home.resolve(h).expect("live ID"))
                 .call_site_type(foreign_fn_ty)
                 .build()
                 .map(|_| ()),
@@ -1863,7 +1955,7 @@ fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
             IrError::ForeignValueId,
             b.call_erased::<Dyn, _, _>(
                 home_fn_ty,
-                foreign.view(g).as_erased(),
+                foreign.resolve(g).expect("live ID").as_erased(),
                 no_args(),
                 TailCallKind::None,
                 FastMathFlags::empty(),
@@ -1948,17 +2040,17 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
     // Every function exists before the snapshot; each entry gets its builder
     // only when it builds, because one builder holds the layout token at a
     // time.
-    let (e1, n1, u1) = blocks_with_targets(home, "f1");
-    let (e2, n2, u2) = blocks_with_targets(home, "f2");
-    let (e3, n3, u3) = blocks_with_targets(home, "f3");
-    let (e4, n4, u4) = blocks_with_targets(home, "f4");
-    let (e5, n5, u5) = blocks_with_targets(home, "f5");
-    let (e6, n6, u6) = blocks_with_targets(home, "f6");
-    let (e7, n7, u7) = blocks_with_targets(home, "f7");
-    let (e8, d8, _) = blocks_with_targets(home, "f8");
-    let (e9, d9, _) = blocks_with_targets(home, "f9");
-    let (e10, d10, _) = blocks_with_targets(home, "f10");
-    let (e11, d11, _) = blocks_with_targets(home, "f11");
+    let (e1, n1, u1) = blocks_with_targets(&mut home_key, "f1");
+    let (e2, n2, u2) = blocks_with_targets(&mut home_key, "f2");
+    let (e3, n3, u3) = blocks_with_targets(&mut home_key, "f3");
+    let (e4, n4, u4) = blocks_with_targets(&mut home_key, "f4");
+    let (e5, n5, u5) = blocks_with_targets(&mut home_key, "f5");
+    let (e6, n6, u6) = blocks_with_targets(&mut home_key, "f6");
+    let (e7, n7, u7) = blocks_with_targets(&mut home_key, "f7");
+    let (e8, d8, _) = blocks_with_targets(&mut home_key, "f8");
+    let (e9, d9, _) = blocks_with_targets(&mut home_key, "f9");
+    let (e10, d10, _) = blocks_with_targets(&mut home_key, "f10");
+    let (e11, d11, _) = blocks_with_targets(&mut home_key, "f11");
     let before = format!("{home}");
 
     let outcomes = vec![
@@ -1967,7 +2059,7 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             IrError::ForeignValueId,
             at_end(&mut home_key, e1)
                 .invoke_dyn_with_config(
-                    foreign.view(g),
+                    foreign.resolve(g).expect("live ID"),
                     no_args(),
                     n1,
                     u1,
@@ -1980,7 +2072,7 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             IrError::ForeignValueId,
             at_end(&mut home_key, e2)
                 .invoke_dyn_with_args(
-                    foreign.view(g),
+                    foreign.resolve(g).expect("live ID"),
                     no_args(),
                     (n2, no_values.as_slice()),
                     (u2, no_values.as_slice()),
@@ -1993,7 +2085,7 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             IrError::ForeignType,
             at_end(&mut home_key, e3)
                 .invoke_dyn_with_config(
-                    home.view(h),
+                    home.resolve(h).expect("live ID"),
                     no_args(),
                     n3,
                     u3,
@@ -2005,7 +2097,13 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             "invoke_with_config callee",
             IrError::ForeignValueId,
             at_end(&mut home_key, e4)
-                .invoke_with_config(foreign.view(typed_g), (), n4, u4, CallSiteConfig::new("r"))
+                .invoke_with_config(
+                    foreign.resolve(typed_g).expect("live ID"),
+                    (),
+                    n4,
+                    u4,
+                    CallSiteConfig::new("r"),
+                )
                 .map(|_| ()),
         ),
         (
@@ -2013,7 +2111,7 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             IrError::ForeignValueId,
             at_end(&mut home_key, e5)
                 .invoke_with_args(
-                    foreign.view(typed_g),
+                    foreign.resolve(typed_g).expect("live ID"),
                     (),
                     (n5, no_values.as_slice()),
                     (u5, no_values.as_slice()),
@@ -2053,7 +2151,7 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             IrError::ForeignValueId,
             at_end(&mut home_key, e8)
                 .callbr_with_config(
-                    foreign.view(g),
+                    foreign.resolve(g).expect("live ID"),
                     no_args(),
                     d8,
                     no_indirects(),
@@ -2066,7 +2164,7 @@ fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
             IrError::ForeignType,
             at_end(&mut home_key, e9)
                 .callbr_with_config(
-                    home.view(h),
+                    home.resolve(h).expect("live ID"),
                     no_args(),
                     d9,
                     no_indirects(),
@@ -2166,15 +2264,15 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     // Every function exists before the snapshot; each entry gets its builder
     // only when it builds, because one builder holds the layout token at a
     // time.
-    let (e0, _, _) = blocks_with_targets(home, "f0");
-    let (e1, n1, u1) = blocks_with_targets(home, "f1");
-    let (e2, n2, u2) = blocks_with_targets(home, "f2");
-    let (e3, n3, u3) = blocks_with_targets(home, "f3");
-    let (e4, n4, u4) = blocks_with_targets(home, "f4");
-    let (e5, d5, _) = blocks_with_targets(home, "f5");
-    let (e6, d6, _) = blocks_with_targets(home, "f6");
-    let (e7, d7, _) = blocks_with_targets(home, "f7");
-    let (e9, _, _) = blocks_with_targets(home, "f9");
+    let (e0, _, _) = blocks_with_targets(&mut home_key, "f0");
+    let (e1, n1, u1) = blocks_with_targets(&mut home_key, "f1");
+    let (e2, n2, u2) = blocks_with_targets(&mut home_key, "f2");
+    let (e3, n3, u3) = blocks_with_targets(&mut home_key, "f3");
+    let (e4, n4, u4) = blocks_with_targets(&mut home_key, "f4");
+    let (e5, d5, _) = blocks_with_targets(&mut home_key, "f5");
+    let (e6, d6, _) = blocks_with_targets(&mut home_key, "f6");
+    let (e7, d7, _) = blocks_with_targets(&mut home_key, "f7");
+    let (e9, _, _) = blocks_with_targets(&mut home_key, "f9");
     // The intrinsic is declared when its call builder is made, as
     // `Intrinsic::getOrInsertDeclaration` runs before `CreateCall`; made here,
     // before the snapshot, so the snapshot sees only what the refusal could
@@ -2200,7 +2298,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
             IrError::ForeignValueId,
             without_value(b0.call_erased::<Dyn, _, _>(
                 home_fn_ty,
-                home.view(h).as_erased(),
+                home.resolve(h).expect("live ID").as_erased(),
                 no_args(),
                 TailCallKind::None,
                 FastMathFlags::empty(),
@@ -2210,13 +2308,17 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
         (
             "call_with_config",
             IrError::ForeignValueId,
-            without_value(b0.call_with_config(home.view(typed_h), (), config())),
+            without_value(b0.call_with_config(
+                home.resolve(typed_h).expect("live ID"),
+                (),
+                config(),
+            )),
         ),
         (
             "call_builder",
             IrError::ForeignValueId,
             without_value(
-                b0.call_builder(home.view(h))
+                b0.call_builder(home.resolve(h).expect("live ID"))
                     .operand_bundles([mixed()])
                     .build(),
             ),
@@ -2225,7 +2327,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
             "typed_call_builder",
             IrError::ForeignValueId,
             without_value(
-                b0.typed_call_builder(home.view(typed_h), ())
+                b0.typed_call_builder(home.resolve(typed_h).expect("live ID"), ())
                     .operand_bundles([mixed()])
                     .build(),
             ),
@@ -2234,7 +2336,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
             "invoke_with_config",
             IrError::ForeignValueId,
             without_value(at_end(&mut home_key, e1).invoke_with_config(
-                home.view(typed_h),
+                home.resolve(typed_h).expect("live ID"),
                 (),
                 n1,
                 u1,
@@ -2245,7 +2347,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
             "invoke_dyn_with_config",
             IrError::ForeignValueId,
             without_value(at_end(&mut home_key, e2).invoke_dyn_with_config(
-                home.view(h),
+                home.resolve(h).expect("live ID"),
                 no_args(),
                 n2,
                 u2,
@@ -2283,7 +2385,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
             "callbr_with_config",
             IrError::ForeignValueId,
             without_value(at_end(&mut home_key, e5).callbr_with_config(
-                home.view(h),
+                home.resolve(h).expect("live ID"),
                 no_args(),
                 d5,
                 no_indirects(),
@@ -2345,11 +2447,11 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let (b8, _, _) = builder_with_targets(&mut home_key, "f8");
     let seven = home.i32_type().const_int(7i32).as_erased();
     let call = b8
-        .call_builder(home.view(h))
+        .call_builder(home.resolve(h).expect("live ID"))
         .operand_bundles([OperandBundleDef::new(OperandBundleTag::Deopt, [seven])])
         .build()
         .expect("a same-module bundle is accepted");
-    let call = home.view(call);
+    let call = home.resolve(call).expect("live ID");
     assert!(
         format!("{home}").contains(r#"call i32 @h() [ "deopt"(i32 7) ]"#),
         "{home}"
@@ -2379,23 +2481,32 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let id = c1
         .call_erased::<Dyn, _, _>(
             home_fn_ty,
-            home.view(h).as_erased(),
+            home.resolve(h).expect("live ID").as_erased(),
             no_args(),
             TailCallKind::None,
             FastMathFlags::empty(),
             home_config(bundle),
         )
         .expect("call_erased accepts a same-module bundle");
-    let read = deopt_inputs(home.view(id).operand_bundle(&OperandBundleTag::Deopt));
+    let read = deopt_inputs(
+        home.resolve(id)
+            .expect("live ID")
+            .operand_bundle(&OperandBundleTag::Deopt),
+    );
     controls.push(("call_erased", 101, input, read));
 
     let (c2, _, _) = builder_with_targets(&mut home_key, "c2");
     let (input, bundle) = home_bundle(102);
     let id = c2
-        .call_with_config(home.view(typed_h), (), home_config(bundle))
+        .call_with_config(
+            home.resolve(typed_h).expect("live ID"),
+            (),
+            home_config(bundle),
+        )
         .expect("call_with_config accepts a same-module bundle");
     let read = deopt_inputs(
-        home.view(id)
+        home.resolve(id)
+            .expect("live ID")
             .as_call_inst()
             .operand_bundle(&OperandBundleTag::Deopt),
     );
@@ -2404,12 +2515,13 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let (c4, _, _) = builder_with_targets(&mut home_key, "c4");
     let (input, bundle) = home_bundle(104);
     let id = c4
-        .typed_call_builder(home.view(typed_h), ())
+        .typed_call_builder(home.resolve(typed_h).expect("live ID"), ())
         .operand_bundles([bundle])
         .build()
         .expect("typed_call_builder accepts a same-module bundle");
     let read = deopt_inputs(
-        home.view(id)
+        home.resolve(id)
+            .expect("live ID")
             .as_call_inst()
             .operand_bundle(&OperandBundleTag::Deopt),
     );
@@ -2418,7 +2530,13 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let (c5, n5, u5) = builder_with_targets(&mut home_key, "c5");
     let (input, bundle) = home_bundle(105);
     let (_, invoke) = c5
-        .invoke_with_config(home.view(typed_h), (), n5, u5, home_config(bundle))
+        .invoke_with_config(
+            home.resolve(typed_h).expect("live ID"),
+            (),
+            n5,
+            u5,
+            home_config(bundle),
+        )
         .expect("invoke_with_config accepts a same-module bundle");
     let read = deopt_inputs(invoke.operand_bundle(&OperandBundleTag::Deopt));
     controls.push(("invoke_with_config", 105, input, read));
@@ -2426,7 +2544,13 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let (c6, n6, u6) = builder_with_targets(&mut home_key, "c6");
     let (input, bundle) = home_bundle(106);
     let (_, invoke) = c6
-        .invoke_dyn_with_config(home.view(h), no_args(), n6, u6, home_config(bundle))
+        .invoke_dyn_with_config(
+            home.resolve(h).expect("live ID"),
+            no_args(),
+            n6,
+            u6,
+            home_config(bundle),
+        )
         .expect("invoke_dyn_with_config accepts a same-module bundle");
     let read = deopt_inputs(invoke.operand_bundle(&OperandBundleTag::Deopt));
     controls.push(("invoke_dyn_with_config", 106, input, read));
@@ -2464,7 +2588,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
     let (input, bundle) = home_bundle(109);
     let (_, callbr) = c9
         .callbr_with_config(
-            home.view(h),
+            home.resolve(h).expect("live ID"),
             no_args(),
             d9,
             no_indirects(),
@@ -2512,7 +2636,8 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
         .build()
         .expect("intrinsic_call_builder accepts a same-module bundle");
     let read = deopt_inputs(
-        home.view(id)
+        home.resolve(id)
+            .expect("live ID")
             .call()
             .operand_bundle(&OperandBundleTag::Deopt),
     );
@@ -2567,8 +2692,8 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     let g = foreign
         .add_function_dyn("g", foreign_fn_ty, Linkage::External)
         .expect("g");
-    let callee = home.view(h).as_erased();
-    let foreign_callee = foreign.view(g).as_erased();
+    let callee = home.resolve(h).expect("live ID").as_erased();
+    let foreign_callee = foreign.resolve(g).expect("live ID").as_erased();
     let home_arg = home.i32_type().const_int(1i32).as_erased();
     let foreign_arg = foreign.i32_type().const_int(3i32).as_erased();
     let mixed = || {
@@ -2592,17 +2717,31 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
 
     // An attached call, invoke and callbr of home operands, to copy.
     let (b, _, _) = builder_with_targets(&mut home_key, "c");
-    let call = home.view(
-        b.call_dyn::<Dyn, _, _, _, _>(home.view(h), [home_arg], "c")
-            .expect("call"),
-    );
+    let call = home
+        .resolve(
+            b.call_dyn::<Dyn, _, _, _, _>(home.resolve(h).expect("live ID"), [home_arg], "c")
+                .expect("call"),
+        )
+        .expect("live ID");
     let (b, first, second) = builder_with_targets(&mut home_key, "i");
     let (_, invoke) = b
-        .invoke_dyn::<Dyn, _, _, _, _, _, _>(home.view(h), [home_arg], &first, &second, "i")
+        .invoke_dyn::<Dyn, _, _, _, _, _, _>(
+            home.resolve(h).expect("live ID"),
+            [home_arg],
+            &first,
+            &second,
+            "i",
+        )
         .expect("invoke");
     let (b, first, second) = builder_with_targets(&mut home_key, "cb");
     let (_, call_br) = b
-        .callbr::<Dyn, _, _, _, _, _, _, _>(home.view(h), [home_arg], &first, [&second], "cb")
+        .callbr::<Dyn, _, _, _, _, _, _, _>(
+            home.resolve(h).expect("live ID"),
+            [home_arg],
+            &first,
+            [&second],
+            "cb",
+        )
         .expect("callbr");
 
     let uses_before = callee.num_uses();
@@ -2815,11 +2954,12 @@ fn position_before_rejects_an_anchor_from_another_module() {
         )
         .expect("foreign anchor");
 
-    let foreign_placed = InstructionView::try_from(foreign.view(foreign_anchor))
-        .expect("an add is an instruction")
-        .placed()
-        .expect("the foreign add is in a block");
-    let home_placed = InstructionView::try_from(home.view(home_anchor))
+    let foreign_placed =
+        InstructionView::try_from(foreign.resolve(foreign_anchor).expect("live ID"))
+            .expect("an add is an instruction")
+            .placed()
+            .expect("the foreign add is in a block");
+    let home_placed = InstructionView::try_from(home.resolve(home_anchor).expect("live ID"))
         .expect("an add is an instruction")
         .placed()
         .expect("the home add is in a block");
@@ -2898,20 +3038,30 @@ fn a_block_argument_edge_rejects_a_value_or_predecessor_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_key = foreign_owner.layout_token();
+    let foreign = foreign_key.module();
     let fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
     let f = home
         .add_function_dyn("f", fn_ty, Linkage::External)
         .expect("f");
-    let entry = home.view(f).append_basic_block(home, "entry");
+    let entry = home
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut home_key, "entry")
+        .expect("append block");
     let b = IrBuilder::new_for::<Dyn>(&mut home_key)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's");
     let i32_ty = home.i32_type().as_type();
     let (target, _) = b
-        .append_block_with_params(home.view(f), &[i32_ty, i32_ty], "target")
+        .append_block_with_params(
+            home.resolve(f).expect("live ID"),
+            &[i32_ty, i32_ty],
+            "target",
+        )
         .expect("target");
     let target = target.id();
     let home_one = home.i32_type().const_int(1i32).as_erased();
@@ -2920,7 +3070,7 @@ fn a_block_argument_edge_rejects_a_value_or_predecessor_from_another_module() {
     // The other module's block is made before the snapshot; the builder over
     // this module's token is positioned there only once `b` is done, because
     // one builder holds the layout token at a time.
-    let elsewhere = open_block(&foreign, "g");
+    let elsewhere = open_block(&mut foreign_key, "g");
     let before = format!("{home}");
 
     let outcomes = vec![
@@ -2983,31 +3133,39 @@ fn append_block_with_params_rejects_a_function_or_type_from_another_module() {
         (
             "append_block_with_params function",
             IrError::ForeignValueId,
-            b.append_block_with_params(foreign.view(g), &[home_i32], "p")
+            b.append_block_with_params(foreign.resolve(g).expect("live ID"), &[home_i32], "p")
                 .map(|_| ()),
         ),
         (
             "append_block_with_params type",
             IrError::ForeignType,
-            b.append_block_with_params(home.view(h), &[foreign_i32], "p")
+            b.append_block_with_params(home.resolve(h).expect("live ID"), &[foreign_i32], "p")
                 .map(|_| ()),
         ),
         (
             "append_block_with_named_params function",
             IrError::ForeignValueId,
-            b.append_block_with_named_params(foreign.view(g), [(home_i32, "x")], "p")
-                .map(|_| ()),
+            b.append_block_with_named_params(
+                foreign.resolve(g).expect("live ID"),
+                [(home_i32, "x")],
+                "p",
+            )
+            .map(|_| ()),
         ),
         (
             "append_block_with_named_params type",
             IrError::ForeignType,
-            b.append_block_with_named_params(home.view(h), [(foreign_i32, "x")], "p")
-                .map(|_| ()),
+            b.append_block_with_named_params(
+                home.resolve(h).expect("live ID"),
+                [(foreign_i32, "x")],
+                "p",
+            )
+            .map(|_| ()),
         ),
         (
             "append_block_typed function",
             IrError::ForeignValueId,
-            b.append_block_typed::<(i32,), _, _>(foreign.view(g), "p")
+            b.append_block_typed::<(i32,), _, _>(foreign.resolve(g).expect("live ID"), "p")
                 .map(|_| ()),
         ),
     ];
@@ -3053,31 +3211,47 @@ fn ssa_construction_rejects_a_function_or_state_from_another_module() {
         .add_typed_function::<(), (), _>("g", Linkage::External)
         .expect("g")
         .as_function();
-    let mut home_state = SsaState::for_function(home, home.view(f)).expect("home state");
-    let mut foreign_state =
-        SsaState::for_function(foreign, foreign.view(g)).expect("foreign state");
+    let mut home_state =
+        SsaState::for_function(home, home.resolve(f).expect("live ID")).expect("home state");
+    let mut foreign_state = SsaState::for_function(foreign, foreign.resolve(g).expect("live ID"))
+        .expect("foreign state");
     let before = format!("{home}");
 
     let outcomes = vec![
         (
             "SsaState::for_function",
             IrError::ForeignValueId,
-            SsaState::for_function(home, foreign.view(g)).map(|_| ()),
+            SsaState::for_function(home, foreign.resolve(g).expect("live ID")).map(|_| ()),
         ),
         (
             "SsaBuilder::for_function function",
             IrError::ForeignValueId,
-            SsaBuilder::for_function(&mut home_key, foreign.view(g), &mut home_state).map(|_| ()),
+            SsaBuilder::for_function(
+                &mut home_key,
+                foreign.resolve(g).expect("live ID"),
+                &mut home_state,
+            )
+            .map(|_| ()),
         ),
         (
             "SsaBuilder::for_function module",
             IrError::ForeignValueId,
-            SsaBuilder::for_function(&mut foreign_key, home.view(f), &mut home_state).map(|_| ()),
+            SsaBuilder::for_function(
+                &mut foreign_key,
+                home.resolve(f).expect("live ID"),
+                &mut home_state,
+            )
+            .map(|_| ()),
         ),
         (
             "state from another module",
             IrError::SsaForeignFunction,
-            SsaBuilder::for_function(&mut home_key, home.view(f), &mut foreign_state).map(|_| ()),
+            SsaBuilder::for_function(
+                &mut home_key,
+                home.resolve(f).expect("live ID"),
+                &mut foreign_state,
+            )
+            .map(|_| ()),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);
@@ -3120,26 +3294,34 @@ fn an_ssa_session_rejects_a_block_or_variable_from_another_module() {
     };
     let f = declare(home);
     let g = declare(foreign);
-    let mut home_state = SsaState::for_function(home, home.view(f)).expect("home state");
-    let mut foreign_state =
-        SsaState::for_function(foreign, foreign.view(g)).expect("foreign state");
+    let mut home_state =
+        SsaState::for_function(home, home.resolve(f).expect("live ID")).expect("home state");
+    let mut foreign_state = SsaState::for_function(foreign, foreign.resolve(g).expect("live ID"))
+        .expect("foreign state");
     let (foreign_block, foreign_variable) = {
-        let mut session =
-            SsaBuilder::for_function(&mut foreign_key, foreign.view(g), &mut foreign_state)
-                .expect("foreign session");
-        let _entry = session.create_block("entry");
+        let mut session = SsaBuilder::for_function(
+            &mut foreign_key,
+            foreign.resolve(g).expect("live ID"),
+            &mut foreign_state,
+        )
+        .expect("foreign session");
+        let _entry = session.create_block("entry").expect("valid SSA block");
         (
-            session.create_block("target"),
+            session.create_block("target").expect("valid SSA block"),
             session.declare_int_var::<i32, _>("x"),
         )
     };
 
-    let mut session = SsaBuilder::for_function(&mut home_key, home.view(f), &mut home_state)
-        .expect("home session");
-    let entry = session.create_block("entry");
-    let target = session.create_block("target");
+    let mut session = SsaBuilder::for_function(
+        &mut home_key,
+        home.resolve(f).expect("live ID"),
+        &mut home_state,
+    )
+    .expect("home session");
+    let entry = session.create_block("entry").expect("valid SSA block");
+    let target = session.create_block("target").expect("valid SSA block");
     session.switch_to_block(entry).expect("positioned");
-    let function = home.view(f);
+    let function = home.resolve(f).expect("live ID");
     let condition: IntValue<'_, bool, DynBrand> = function
         .param(0)
         .expect("i1 parameter")
@@ -3236,11 +3418,20 @@ fn function_with_an_add(
     let f = module
         .add_function_dyn(name, fn_ty, Linkage::External)
         .expect("function");
-    let entry = module.view(f).append_basic_block(module, "entry");
+    let entry = module
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
     let b = IrBuilder::new_for::<Dyn>(key)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's");
-    let parameter = module.view(f).param(0).expect("parameter").as_erased();
+    let parameter = module
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .expect("parameter")
+        .as_erased();
     let a: IntValue<'_, i32, DynBrand> = parameter.try_into().expect("an i32");
     let x = b.int_add(a, 1i32, "x").expect("add");
     b.ret(x).expect("ret");
@@ -3263,7 +3454,8 @@ fn split_at_rejects_an_instruction_from_another_module() {
     let (f, _) = function_with_an_add(&mut home_key, "f");
     let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
     let foreign_add = foreign
-        .view(g)
+        .resolve(g)
+        .expect("live ID")
         .entry_block()
         .expect("entry")
         .instructions()
@@ -3271,11 +3463,12 @@ fn split_at_rejects_an_instruction_from_another_module() {
         .expect("add");
 
     let before = format!("{home}");
-    let result =
-        home.view(f)
-            .entry_block()
-            .expect("entry")
-            .split_at(&mut home_key, &foreign_add, "tail");
+    let result = home
+        .resolve(f)
+        .expect("live ID")
+        .entry_block()
+        .expect("entry")
+        .split_at(&mut home_key, &foreign_add, "tail");
     assert!(
         matches!(result, Err(IrError::ForeignValueId)),
         "{:?}",
@@ -3359,7 +3552,8 @@ fn a_pass_rejects_an_instruction_or_type_from_another_module() {
     let mut foreign = Module::dynamic("foreign");
     let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
     let foreign_add = foreign
-        .view(g)
+        .resolve(g)
+        .expect("live ID")
         .entry_block()
         .expect("entry")
         .instructions()
@@ -3419,10 +3613,13 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
     let mut home_module = Module::dynamic("home");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign = Module::dynamic("foreign");
-    let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_key = foreign_owner.layout_token();
+    let foreign = foreign_key.module();
+    let (g, _) = function_with_an_add(&mut foreign_key, "g");
     let foreign_add = foreign
-        .view(g)
+        .resolve(g)
+        .expect("live ID")
         .entry_block()
         .expect("entry")
         .instructions()
@@ -3433,7 +3630,7 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
     // placement.
     let foreign_anchor = foreign_add.placed().expect("the add is in a block");
     let foreign_value = foreign.i32_type().const_int(5i32).as_erased();
-    let foreign_block = open_block(&foreign, "h");
+    let foreign_block = open_block(&mut foreign_key, "h");
     // An `i32` instruction with a user, so an unadmitted `i32` replacement
     // would pass the type check and be written into the user's operand.
     let (replacing, [narrow, ..]) = builder_with_parameters(&mut home_key, "f1");
@@ -3558,7 +3755,8 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
         (
             "AtomicRmwInst::set_value_operand",
             IrError::ForeignValueId,
-            home.view(rmw)
+            home.resolve(rmw)
+                .expect("live ID")
                 .set_value_operand(&mut home_key, foreign_value.as_erased()),
         ),
         (
@@ -3579,17 +3777,23 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
         (
             "FunctionValue::set_prefix_data",
             IrError::ForeignValueId,
-            home.view(h).set_prefix_data(home, foreign_value),
+            home.resolve(h)
+                .expect("live ID")
+                .set_prefix_data(home, foreign_value),
         ),
         (
             "FunctionValue::set_prologue_data",
             IrError::ForeignValueId,
-            home.view(h).set_prologue_data(home, foreign_value),
+            home.resolve(h)
+                .expect("live ID")
+                .set_prologue_data(home, foreign_value),
         ),
         (
             "FunctionValue::set_personality_fn",
             IrError::ForeignValueId,
-            home.view(h).set_personality_fn(home, foreign_null),
+            home.resolve(h)
+                .expect("live ID")
+                .set_personality_fn(home, foreign_null),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);
@@ -3645,7 +3849,8 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
     let foreign_double = foreign.f64_type().const_double(4.0).as_constant();
     let (f, _) = function_with_an_add(&mut home_key, "f");
     let add = home
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .entry_block()
         .expect("entry")
         .instructions()
@@ -3661,6 +3866,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_binary_instruction",
             IrError::ForeignValueId,
             without_value(constant_fold_binary_instruction(
+                &mut home_key,
                 BinaryOpcode::Add,
                 one,
                 two,
@@ -3670,6 +3876,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_cast_instruction",
             IrError::ForeignType,
             without_value(constant_fold_cast_instruction(
+                &mut home_key,
                 CastOpcode::Zext,
                 one,
                 foreign_i64,
@@ -3678,37 +3885,67 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         (
             "constant_fold_compare_instruction",
             IrError::ForeignValueId,
-            without_value(constant_fold_compare_instruction(equal, one, two)),
+            without_value(constant_fold_compare_instruction(
+                &mut home_key,
+                equal,
+                one,
+                two,
+            )),
         ),
         (
             "constant_fold_select_instruction",
             IrError::ForeignValueId,
-            without_value(constant_fold_select_instruction(one, two, one)),
+            without_value(constant_fold_select_instruction(
+                &mut home_key,
+                one,
+                two,
+                one,
+            )),
         ),
         (
             "constant_fold_extract_element_instruction",
             IrError::ForeignValueId,
-            without_value(constant_fold_extract_element_instruction(one, two)),
+            without_value(constant_fold_extract_element_instruction(
+                &mut home_key,
+                one,
+                two,
+            )),
         ),
         (
             "constant_fold_insert_element_instruction",
             IrError::ForeignValueId,
-            without_value(constant_fold_insert_element_instruction(one, one, two)),
+            without_value(constant_fold_insert_element_instruction(
+                &mut home_key,
+                one,
+                one,
+                two,
+            )),
         ),
         (
             "constant_fold_shuffle_vector_instruction",
             IrError::ForeignValueId,
-            without_value(constant_fold_shuffle_vector_instruction(one, two, &[])),
+            without_value(constant_fold_shuffle_vector_instruction(
+                &mut home_key,
+                one,
+                two,
+                &[],
+            )),
         ),
         (
             "constant_fold_insert_value_instruction",
             IrError::ForeignValueId,
-            without_value(constant_fold_insert_value_instruction(one, two, &[])),
+            without_value(constant_fold_insert_value_instruction(
+                &mut home_key,
+                one,
+                two,
+                &[],
+            )),
         ),
         (
             "constant_fold_get_element_ptr (source type)",
             IrError::ForeignType,
             without_value(constant_fold_get_element_ptr(
+                &mut home_key,
                 foreign_i32,
                 null,
                 &[one],
@@ -3718,12 +3955,19 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         (
             "constant_fold_get_element_ptr (index)",
             IrError::ForeignValueId,
-            without_value(constant_fold_get_element_ptr(home_i32, null, &[two], None)),
+            without_value(constant_fold_get_element_ptr(
+                &mut home_key,
+                home_i32,
+                null,
+                &[two],
+                None,
+            )),
         ),
         (
             "constant_fold_load_from_const_ptr",
             IrError::ForeignType,
             without_value(constant_fold_load_from_const_ptr(
+                &mut home_key,
                 null,
                 foreign_i32,
                 ApInt::zero(64),
@@ -3734,6 +3978,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_load_from_const",
             IrError::ForeignType,
             without_value(constant_fold_load_from_const(
+                &mut home_key,
                 one,
                 foreign_i32,
                 ApInt::zero(64),
@@ -3743,12 +3988,18 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         (
             "constant_fold_load_from_uniform_value",
             IrError::ForeignType,
-            without_value(constant_fold_load_from_uniform_value(one, foreign_i32, &dl)),
+            without_value(constant_fold_load_from_uniform_value(
+                &mut home_key,
+                one,
+                foreign_i32,
+                &dl,
+            )),
         ),
         (
             "constant_fold_cast_operand",
             IrError::ForeignType,
             without_value(constant_fold_cast_operand(
+                &mut home_key,
                 CastOpcode::Zext,
                 one,
                 foreign_i64,
@@ -3759,6 +4010,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_integer_cast",
             IrError::ForeignType,
             without_value(constant_fold_integer_cast(
+                &mut home_key,
                 one,
                 foreign_i64,
                 Signedness::Signed,
@@ -3769,6 +4021,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_inst_operands",
             IrError::ForeignValueId,
             without_value(constant_fold_inst_operands(
+                &mut home_key,
                 &add,
                 &[two, one],
                 &dl,
@@ -3780,13 +4033,19 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_compare_inst_operands",
             IrError::ForeignValueId,
             without_value(constant_fold_compare_inst_operands(
-                equal, one, two, &dl, None,
+                &mut home_key,
+                equal,
+                one,
+                two,
+                &dl,
+                None,
             )),
         ),
         (
             "constant_fold_binary_op_operands",
             IrError::ForeignValueId,
             without_value(constant_fold_binary_op_operands(
+                &mut home_key,
                 BinaryOpcode::Add,
                 one,
                 two,
@@ -3797,9 +4056,9 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
             "constant_fold_fp_inst_operands",
             IrError::ForeignValueId,
             without_value(constant_fold_fp_inst_operands(
+                &mut home_key,
                 BinaryOpcode::Fadd,
-                home_double,
-                foreign_double,
+                [home_double, foreign_double],
                 &dl,
                 DenormalMode::default(),
                 FastMathFlags::default(),
@@ -3831,7 +4090,12 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         (
             "constant_fold_load_through_bitcast",
             IrError::ForeignType,
-            without_value(constant_fold_load_through_bitcast(one, foreign_i32, &dl)),
+            without_value(constant_fold_load_through_bitcast(
+                &mut home_key,
+                one,
+                foreign_i32,
+                &dl,
+            )),
         ),
         (
             "constant_fold_call",
@@ -3849,17 +4113,23 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         (
             "lossless_inv_cast",
             IrError::ForeignType,
-            without_value(lossless_inv_cast(one, foreign_i8, CastOpcode::Zext, &dl)),
+            without_value(lossless_inv_cast(
+                &mut home_key,
+                one,
+                foreign_i8,
+                CastOpcode::Zext,
+                &dl,
+            )),
         ),
         (
             "lossless_unsigned_trunc",
             IrError::ForeignType,
-            without_value(lossless_unsigned_trunc(one, foreign_i8, &dl)),
+            without_value(lossless_unsigned_trunc(&mut home_key, one, foreign_i8, &dl)),
         ),
         (
             "lossless_signed_trunc",
             IrError::ForeignType,
-            without_value(lossless_signed_trunc(one, foreign_i8, &dl)),
+            without_value(lossless_signed_trunc(&mut home_key, one, foreign_i8, &dl)),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);
@@ -4112,21 +4382,34 @@ fn a_block_move_or_splice_rejects_a_block_from_another_module() {
     let mut foreign = Module::dynamic("foreign");
     let (f, _) = function_with_an_add(&mut home_key, "f");
     let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
-    let foreign_entry = || foreign.view(g).entry_block().expect("entry");
-    let home_entry = home.view(f).entry_block().expect("entry");
+    let foreign_entry = || {
+        foreign
+            .resolve(g)
+            .expect("live ID")
+            .entry_block()
+            .expect("entry")
+    };
+    let home_entry = home
+        .resolve(f)
+        .expect("live ID")
+        .entry_block()
+        .expect("entry");
     let before = (format!("{home}"), format!("{foreign}"));
 
     let outcomes = vec![
         (
             "FunctionValue::move_basic_block_to_end",
             IrError::ForeignValueId,
-            home.view(f).move_basic_block_to_end(home, foreign_entry()),
+            home.resolve(f)
+                .expect("live ID")
+                .move_basic_block_to_end(&mut home_key, foreign_entry()),
         ),
         (
             "FunctionValue::basic_block_for_construction",
             IrError::ForeignValueId,
             without_value(
-                home.view(f)
+                home.resolve(f)
+                    .expect("live ID")
                     .basic_block_for_construction(home, foreign_entry().to_erased()),
             ),
         ),
@@ -4145,7 +4428,7 @@ fn a_block_move_or_splice_rejects_a_block_from_another_module() {
     );
 }
 
-/// `GlobalVariable::try_delta_from` and `try_delta_from_plus` refuse the other
+/// `Globals::try_delta_from` and `try_delta_from_plus` refuse the other
 /// global when it belongs to another module, instead of interning its slot
 /// into a constant of this one.
 ///
@@ -4154,26 +4437,32 @@ fn a_block_move_or_splice_rejects_a_block_from_another_module() {
 /// operands are `Constant *`s.
 #[test]
 fn a_symbol_delta_rejects_a_global_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
-    let real = home
+    let mut home_owner = Module::dynamic("home");
+    let mut home_key = home_owner.layout_token();
+    let home = home_key.module();
+    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_key = foreign_owner.layout_token();
+    let foreign = foreign_key.module();
+    let real = home_key
+        .globals()
         .add_global("real", home.i32_type().const_int(1i32))
         .expect("global");
-    let anchor = foreign
+    let anchor = foreign_key
+        .globals()
         .add_global("anchor", foreign.i32_type().const_int(2i32))
         .expect("global");
     let before = (format!("{home}"), format!("{foreign}"));
 
     let outcomes = vec![
         (
-            "GlobalVariable::try_delta_from",
+            "Globals::try_delta_from",
             IrError::ForeignValueId,
-            without_value(home.view(real).try_delta_from(foreign.view(anchor))),
+            without_value(home_key.globals().try_delta_from(real, anchor)),
         ),
         (
-            "GlobalVariable::try_delta_from_plus",
+            "Globals::try_delta_from_plus",
             IrError::ForeignValueId,
-            without_value(home.view(real).try_delta_from_plus(foreign.view(anchor), 7)),
+            without_value(home_key.globals().try_delta_from_plus(real, anchor, 7)),
         ),
     ];
     let let_through = not_refused_as_expected(outcomes);

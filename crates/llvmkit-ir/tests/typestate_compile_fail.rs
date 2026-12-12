@@ -25,6 +25,7 @@ fn typestate_compile_fail() {
     // typed-return `add_function::<R>` constructor is deleted from the
     // public surface; this lock pins its absence (E0599).
     t.compile_fail("tests/compile_fail/add_function_removed.rs");
+    t.compile_fail("tests/compile_fail/downstream_return_conversion.rs");
     t.compile_fail("tests/compile_fail/position_at_end_terminated_block.rs");
     // Cycle E: the *linearity* half of "one terminator per block", which the
     // fixture above does not cover. `position_at_end_terminated_block` proves a
@@ -41,6 +42,10 @@ fn typestate_compile_fail() {
     // rustc's stable `E0499`.
     t.compile_fail("tests/compile_fail/erase_anchor_while_builder_lives.rs");
     t.compile_fail("tests/compile_fail/rewrite_during_position.rs");
+    t.compile_fail("tests/compile_fail/global_edit_during_position.rs");
+    t.compile_fail("tests/compile_fail/pass_builder_cannot_declare_global_string.rs");
+    t.compile_fail("tests/compile_fail/pass_global_edit_during_patch.rs");
+    t.compile_fail("tests/compile_fail/rename_during_position.rs");
     t.compile_fail("tests/compile_fail/readonly_constant_users.rs");
     // A module pass's function cursor lends one mutator at a time, so it
     // cannot hold two (each could hand out a builder). Primary error is
@@ -289,6 +294,7 @@ fn typestate_compile_fail() {
     // even the right type to hand to the other's resolver. The compile-time
     // twin of `module_ownership.rs`'s stale-generation test, which locks the
     // runtime half for two generations of the *same* brand.
+    t.compile_fail("tests/compile_fail/block_declaration_during_position.rs");
     t.compile_fail("tests/compile_fail/cross_named_brand_id_view.rs");
     // 0.0.4 polish freeze: the same law, now reaching the *metadata* currency.
     // A metadata handle used to be a bare arena index with neither a brand nor

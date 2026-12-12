@@ -91,7 +91,7 @@ fn replacement_expires_dependents_in_the_configured_bundle() -> IrResult<()> {
         Linkage::External,
     )?;
     let module = module.verify()?;
-    let function = module.view(function);
+    let function = module.resolve(function)?;
     let function_setting = |bundle: &mut Analyses<'_, DynBrand>| {
         bundle
             .function_result::<Dependent, _>(module.analysis_read(), function)
@@ -215,7 +215,7 @@ fn recursive_dependency_does_not_publish_a_result() -> IrResult<()> {
         Linkage::External,
     )?;
     let module = module.verify()?;
-    let function = module.view(function);
+    let function = module.resolve(function)?;
     let mut bundle = Analyses::new();
     bundle.register_function_analysis(RequestSelfOnce(Cell::new(true)));
     bundle.register_module_analysis(RequestSelfOnce(Cell::new(true)));

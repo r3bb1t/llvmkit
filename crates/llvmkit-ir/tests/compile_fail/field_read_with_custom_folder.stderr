@@ -1,7 +1,7 @@
 error[E0277]: `MyFolder` is not one of llvmkit's own folders
-  --> tests/compile_fail/field_read_with_custom_folder.rs:28:21
+  --> tests/compile_fail/field_read_with_custom_folder.rs:30:21
    |
-28 |     let _ = point.x(&b);
+30 |     let _ = point.x(&b);
    |                   - ^^ not a `TrustedFolder`
    |                   |
    |                   required by a bound introduced by this call

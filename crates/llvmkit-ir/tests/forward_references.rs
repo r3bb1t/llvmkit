@@ -27,8 +27,8 @@ fn rauw_repoints_instruction_operands() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let sum = b.int_binop_erased(
@@ -43,8 +43,8 @@ fn rauw_repoints_instruction_operands() -> Result<(), IrError> {
         "the unresolved operand must be visible before RAUW:\n{m}"
     );
 
-    let sum_value = b.view(sum);
-    placeholder.replace_all_uses_with(m.view(f).param(0)?.as_erased())?;
+    let sum_value = b.resolve(sum)?;
+    placeholder.replace_all_uses_with(m.resolve(f)?.param(0)?.as_erased())?;
     b.ret(sum_value)?;
 
     assert!(
@@ -68,8 +68,8 @@ fn rauw_reinterns_constant_users() -> Result<(), IrError> {
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(array_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let aggregate =
@@ -107,8 +107,8 @@ fn rauw_survives_a_self_reference() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let sum = b.int_binop_erased(
@@ -118,7 +118,7 @@ fn rauw_survives_a_self_reference() -> Result<(), IrError> {
         IntBinOpFlags::new(),
         "sum",
     )?;
-    let sum_value = b.view(sum);
+    let sum_value = b.resolve(sum)?;
     placeholder.replace_all_uses_with(sum_value)?;
     b.ret(sum_value)?;
 
@@ -160,12 +160,14 @@ fn rauw_rejects_a_type_mismatch() -> Result<(), IrError> {
 /// `llvm/unittests/IR/ConstantsTest.cpp::TEST(ConstantsTest, UseCounts)`.
 #[test]
 fn a_global_initializer_is_a_use() -> Result<(), IrError> {
-    let m = module_new!("global-field-use")?;
+    let mut module = module_new!("global-field-use")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let seven = i32_ty.const_int(7);
     assert_eq!(seven.as_erased().num_uses(), 0);
 
-    let g = m.add_global("g", seven)?;
+    let g = key.globals().add_global("g", seven)?;
     assert_eq!(
         seven.as_erased().num_uses(),
         1,
@@ -173,7 +175,7 @@ fn a_global_initializer_is_a_use() -> Result<(), IrError> {
     );
 
     let eight = i32_ty.const_int(8);
-    m.view(g).set_initializer(&m, eight)?;
+    key.globals().edit_global(g)?.set_initializer(eight)?;
     assert_eq!(
         seven.as_erased().num_uses(),
         0,
@@ -181,7 +183,7 @@ fn a_global_initializer_is_a_use() -> Result<(), IrError> {
     );
     assert_eq!(eight.as_erased().num_uses(), 1);
 
-    m.view(g).clear_initializer(&m);
+    key.globals().edit_global(g)?.clear_initializer()?;
     assert_eq!(eight.as_erased().num_uses(), 0);
     Ok(())
 }
@@ -195,17 +197,23 @@ fn a_global_initializer_is_a_use() -> Result<(), IrError> {
 /// structural.
 #[test]
 fn rauw_reaches_a_global_initializer() -> Result<(), IrError> {
-    let m = module_new!("global-field-rauw")?;
+    let mut module = module_new!("global-field-rauw")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
     let placeholder = m.forward_ref_value_placeholder(ptr_ty.as_type())?;
-    let holder = m.add_global("holder", placeholder.as_constant())?;
+    let holder = key
+        .globals()
+        .add_global("holder", placeholder.as_constant())?;
 
-    let target = m.add_global("target", m.i32_type().const_int(1))?;
-    let target_ptr = m.view(target).as_global_constant_ptr();
+    let target = key
+        .globals()
+        .add_global("target", m.i32_type().const_int(1))?;
+    let target_ptr = m.resolve(target)?.as_global_constant_ptr();
     placeholder.replace_all_uses_with(target_ptr.as_erased())?;
 
     assert_eq!(
-        m.view(holder).initializer().map(|c| c.as_erased()),
+        m.resolve(holder)?.initializer().map(|c| c.as_erased()),
         Some(target_ptr.as_erased()),
         "the initializer cell must follow the resolution"
     );
@@ -217,27 +225,30 @@ fn rauw_reaches_a_global_initializer() -> Result<(), IrError> {
 }
 
 /// The same edge on an alias's aliasee — the field `@a = alias i32, ptr @b`
-/// writes, and the one `GlobalAlias::set_aliasee` has to keep honest.
+/// writes, and the one `GlobalEditor::set_aliasee` has to keep honest.
 ///
 /// No upstream counterpart at this layer; see
 /// `test/Assembler/2007-09-10-AliasFwdRef.ll` for the parser-level behaviour
 /// this enables.
 #[test]
 fn rauw_reaches_an_alias_target() -> Result<(), IrError> {
-    let m = module_new!("alias-field-rauw")?;
+    let mut module = module_new!("alias-field-rauw")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let placeholder = m.forward_ref_value_placeholder(ptr_ty.as_type())?;
-    let alias = m
+    let alias = key
+        .globals()
         .alias_builder("a", i32_ty.as_type(), placeholder.as_constant())
         .build()?;
 
-    let target = m.add_global("target", i32_ty.const_int(1))?;
-    let target_ptr = m.view(target).as_global_constant_ptr();
+    let target = key.globals().add_global("target", i32_ty.const_int(1))?;
+    let target_ptr = m.resolve(target)?.as_global_constant_ptr();
     placeholder.replace_all_uses_with(target_ptr.as_erased())?;
 
     assert_eq!(
-        m.view(alias).aliasee().as_erased(),
+        m.resolve(alias)?.aliasee().as_erased(),
         target_ptr.as_erased(),
         "the aliasee cell must follow the resolution"
     );
@@ -258,7 +269,7 @@ fn rauw_inside_a_constant_rejects_a_non_constant_replacement() -> Result<(), IrE
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let _aggregate =
@@ -268,7 +279,7 @@ fn rauw_inside_a_constant_rejects_a_non_constant_replacement() -> Result<(), IrE
     let pending = placeholder.as_value();
     IrBuilder::at_end(&mut key, entry)?.ret(pending)?;
     let before = m.to_string();
-    let argument = m.view(f).param(0)?.as_erased();
+    let argument = m.resolve(f)?.param(0)?.as_erased();
     assert!(
         placeholder.replace_all_uses_with(argument).is_err(),
         "an argument cannot stand in a constant aggregate"
@@ -297,8 +308,10 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
-    let target = m.add_global("target", m.i32_type().const_int(1))?;
-    let target_ptr = m.view(target).as_global_constant_ptr();
+    let target = key
+        .globals()
+        .add_global("target", m.i32_type().const_int(1))?;
+    let target_ptr = m.resolve(target)?.as_global_constant_ptr();
     let placeholder = m.forward_ref_value_placeholder(ptr_ty.as_type())?;
     let vector_ty = m.vector_type(ptr_ty.as_type(), llvmkit_ir::lanes::<2>())?;
     let list = vector_ty
@@ -308,9 +321,9 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
     let fn_ty = m.function_type(vector_ty.as_type(), no_params)?;
     for name in ["first", "second", "third"] {
         let f = m.add_function_dyn(name, fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         IrBuilder::with_folder(&mut key, NoFolder)
-            .position_at_end(entry)
+            .position_at_end(entry)?
             .ret(list)?;
     }
     let before: Vec<_> = list.as_erased().users().map(|user| user.parent()).collect();

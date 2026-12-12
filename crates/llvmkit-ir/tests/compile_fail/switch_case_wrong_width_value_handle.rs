@@ -15,30 +15,54 @@
 //! unsatisfied `IntoIntValue<'_, i32, _>` bound, an llvmkit-authored trait
 //! bound stable across rustc versions.
 
-use llvmkit_ir::{Dyn, IrBuilder, IntValue, Linkage, Module};
+use llvmkit_ir::{Dyn, IntValue, IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let i64_ty = m.i64_type();
     let void_ty = m.void_type();
-    let fn_ty = m.function_type(
-        void_ty.as_type(),
-        [i32_ty.as_type(), i64_ty.as_type()]).expect("valid function type");
+    let fn_ty = m
+        .function_type(void_ty.as_type(), [i32_ty.as_type(), i64_ty.as_type()])
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let dest = m.view(f).append_basic_block(&m, "dest");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let dest = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "dest")
+        .expect("append block");
     let dest_label = dest.id();
 
     // `W` is inferred as `i32` from the typed condition.
-    let cond: IntValue<i32, _> = m.view(f).param(0).unwrap().try_into().unwrap();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry).unwrap();
+    let cond: IntValue<i32, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
     let (_sealed, switch) = b.switch(cond, dest_label, "").unwrap();
 
     // A typed `i64` *value handle* (not a literal): the second parameter
     // narrowed to `IntValue<i64>`. It IS `IsValue`, but does not implement
     // `IntoIntValue<'_, i32, _>`, so it cannot be a case value on an
     // `i32`-width switch: `.add_case` does not type-check.
-    let case: IntValue<i64, _> = m.view(f).param(1).unwrap().try_into().unwrap();
+    let case: IntValue<i64, _> = m
+        .resolve(f)
+        .expect("live ID")
+        .param(1)
+        .unwrap()
+        .try_into()
+        .unwrap();
     let _ = switch.add_case(case, dest_label);
 }

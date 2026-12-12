@@ -255,6 +255,14 @@ pub enum ParseError {
     #[error("{error}")]
     Constant { error: ConstantError, loc: Span },
 
+    /// A standalone parse has no layout writer, or the required loan is in use.
+    #[error("module edit requires an available layout writer")]
+    LayoutUnavailable { loc: Span },
+
+    /// Resolving, declaring or positioning a basic block failed.
+    #[error("{source}")]
+    BlockConstruction { source: Box<IrError>, loc: Span },
+
     /// The IR refused to apply an instruction metadata attachment.
     #[error("expected valid instruction metadata attachment: {source}")]
     InstructionMetadataAttachment { source: Box<IrError>, loc: Span },
@@ -431,6 +439,8 @@ impl ParseError {
             ParseError::Expected { loc, .. }
             | ParseError::Message { loc, .. }
             | ParseError::Constant { loc, .. }
+            | ParseError::LayoutUnavailable { loc }
+            | ParseError::BlockConstruction { loc, .. }
             | ParseError::InstructionMetadataAttachment { loc, .. }
             | ParseError::Redefinition { loc, .. }
             | ParseError::UndefinedSymbol { loc, .. }

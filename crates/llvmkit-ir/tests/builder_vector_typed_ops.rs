@@ -34,19 +34,27 @@ fn typed_vector_binops_match_dyn_golden() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
     // Narrow the erased `<2 x i64>` params into the statically typed handle.
     let a: VectorValue<'_, i64, Len<2>, _> = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(0)
         .expect("p0")
         .as_erased()
         .try_into()
         .expect("narrow p0");
     let c: VectorValue<'_, i64, Len<2>, _> = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(1)
         .expect("p1")
         .as_erased()
@@ -101,11 +109,18 @@ fn typed_extract_returns_typed_element() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
     let a: VectorValue<'_, i64, Len<2>, _> = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(0)
         .expect("p0")
         .as_erased()
@@ -144,11 +159,18 @@ fn typed_splat_element_from_scalar_length_free() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
     let scalar: IntValue<'_, i32, _> = m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .param(0)
         .expect("p0")
         .try_into()

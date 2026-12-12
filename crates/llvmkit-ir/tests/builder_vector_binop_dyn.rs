@@ -23,11 +23,27 @@ fn vector_binops_emit_elementwise_ir() {
     let f = m
         .add_function_dyn("g", fn_ty, Linkage::External)
         .expect("g");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
-    let a = m.view(f).param(0).expect("p0").as_erased();
-    let c = m.view(f).param(1).expect("p1").as_erased();
+    let a = m
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .expect("p0")
+        .as_erased();
+    let c = m
+        .resolve(f)
+        .expect("live ID")
+        .param(1)
+        .expect("p1")
+        .as_erased();
 
     let x = b.int_xor_dyn(a, c, "x").expect("xor vec");
     let s = b.int_add_dyn(x, a, "s").expect("add vec");
@@ -70,13 +86,33 @@ fn scalar_binop_dyn_still_works() {
     let f = m
         .add_function_dyn("h", fn_ty, Linkage::External)
         .expect("h");
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .position_at_end(entry)
+        .expect("open block");
 
-    let a = m.view(f).param(0).expect("p0").as_erased();
-    let c = m.view(f).param(1).expect("p1").as_erased();
+    let a = m
+        .resolve(f)
+        .expect("live ID")
+        .param(0)
+        .expect("p0")
+        .as_erased();
+    let c = m
+        .resolve(f)
+        .expect("live ID")
+        .param(1)
+        .expect("p1")
+        .as_erased();
     let x = b.int_xor_dyn(a, c, "x").expect("xor scalar");
-    let r: llvmkit_ir::IntValue<'_, i64, _> = b.view(x).try_into().expect("i64 result");
+    let r: llvmkit_ir::IntValue<'_, i64, _> = b
+        .resolve(x)
+        .expect("live ID")
+        .try_into()
+        .expect("i64 result");
     b.ret(r).expect("ret");
 
     let txt = format!("{m}");

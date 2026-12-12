@@ -462,14 +462,14 @@ where
         .add_typed_function::<(), (), _>("h", Linkage::External)?
         .as_function();
 
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<()>(&mut key).try_position_at_end(entry)?;
     b.call_dyn(g, Vec::<Value<'_, _>>::new(), "")?;
     b.call_dyn(h, Vec::<Value<'_, _>>::new(), "")?;
     b.ret_void()?;
 
     for function in [g, h] {
-        let entry = m.view(function).append_basic_block(m, "entry");
+        let entry = m.resolve(function)?.append_basic_block(&mut key, "entry")?;
         IrBuilder::new_for::<()>(&mut key)
             .try_position_at_end(entry)?
             .ret_void()?;
@@ -825,7 +825,9 @@ fn preserved_analyses_explicit_keys_intersect_and_abandon() {
 fn function_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let runs = Rc::new(Cell::new(0));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CountFunctionAnalysis { runs: runs.clone() });
@@ -878,7 +880,9 @@ fn function_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
 fn invalidation_returns_early_when_the_whole_set_is_preserved() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(AlwaysStaleFunctionAnalysis);
         fam.result::<AlwaysStaleFunctionAnalysis, _>(m.analysis_read(), f)?;
@@ -931,7 +935,9 @@ fn invalidation_returns_early_when_the_whole_set_is_preserved() -> Result<(), Ir
 fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DefaultHookFunctionAnalysis);
         fam.result::<DefaultHookFunctionAnalysis, _>(m.analysis_read(), f)?;
@@ -1012,7 +1018,9 @@ fn the_default_result_hook_asks_whether_its_analysis_is_preserved() -> Result<()
 fn a_dependency_is_asked_through_its_own_hook() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DominatorTreeAnalysis);
         fam.register_pass(DependsOn::<DominatorTreeAnalysis>::new());
@@ -1051,7 +1059,9 @@ fn a_dependency_is_asked_through_its_own_hook() -> Result<(), IrError> {
 fn each_hook_is_asked_once_per_invalidation() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let hooks = Rc::new(Cell::new(0));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CountedHookAnalysis {
@@ -1085,7 +1095,9 @@ fn each_hook_is_asked_once_per_invalidation() -> Result<(), IrError> {
 fn hooks_that_ask_for_each_other_are_a_cycle() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CycleA);
         fam.register_pass(CycleB);
@@ -1144,7 +1156,9 @@ fn module_analysis_runs_once_caches_and_invalidates() -> Result<(), IrError> {
 fn invalidator_reports_missing_cached_dependency() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DependsOnMissingFunctionAnalysis);
         let _ = fam.result::<DependsOnMissingFunctionAnalysis, _>(m.analysis_read(), f)?;
@@ -1169,7 +1183,9 @@ fn invalidator_reports_missing_cached_dependency() -> Result<(), IrError> {
 fn module_level_invalidation_honors_fam_proxy_and_function_set() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let runs = Rc::new(Cell::new(0));
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(CountFunctionAnalysis { runs: runs.clone() });
@@ -1205,7 +1221,9 @@ fn module_level_invalidation_honors_fam_proxy_and_function_set() -> Result<(), I
 fn dominator_tree_analysis_caches_and_cfg_preserves() -> Result<(), IrError> {
     with_sample_module(|m| {
         let m = m.verify()?;
-        let f = m.view(m.function_dyn("f").expect("sample has f"));
+        let f = m
+            .resolve(m.function_dyn("f").expect("sample has f"))
+            .expect("live ID");
         let mut fam = FunctionAnalysisManager::new();
         fam.register_pass(DominatorTreeAnalysis);
 

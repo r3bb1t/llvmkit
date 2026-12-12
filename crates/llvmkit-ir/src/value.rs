@@ -45,10 +45,12 @@ use super::function::FunctionData;
 use super::instruction::{
     Instruction, InstructionData, InstructionKindData, InstructionView, state::Attached,
 };
-use super::module::{Module, ModuleBrand, ModuleId, ModuleRef, ModuleView, Unverified};
+use super::layout_token::LayoutToken;
+use super::module::{ModuleBrand, ModuleId, ModuleRef, ModuleView, PendingSemanticEdit};
 use super::struct_body_state::StructBodyDyn;
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::value_id::{FloatValueId, IntValueId, PointerValueId, ValueId};
+use super::value_symbol_table::PreparedLocalName;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
@@ -444,7 +446,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// Storable, module-tagged [`ValueId`] for this value (0.0.4).
     ///
     /// The id carries the owning [`ModuleId`] and can be resolved back into a
-    /// handle with [`Module::view`](crate::Module::view) /
+    /// handle with [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view). A handle hands out no
     /// bare arena slot: the slot means something only in its own module, so a
     /// tagless one could be carried into another.
@@ -530,67 +532,38 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     /// byte, a name for a `void` value, or a name for an inline-asm or
     /// metadata value, which no symbol table holds.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module — reachable with
-    /// two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign key, retired value, exhausted name space or unavailable
+    /// revision also leaves the value and its symbol table unchanged.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        assert_eq!(
-            module_token.id(),
-            self.module.id(),
-            "set_name: the module token belongs to a different module than this value"
-        );
+        key.admit(self.module.id())?;
         let requested = name.into();
-        self.rename(&requested)
+        self.rename(key, &requested)
     }
 
-    /// Clear the textual name. Mirrors `Value::setName("")`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module — reachable with
-    /// two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    /// Clear the textual name under the same checks as [`Self::set_name`].
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        assert_eq!(
-            module_token.id(),
-            self.module.id(),
-            "clear_name: the module token belongs to a different module than this value"
-        );
-        // `setNameImpl("")`. The fast path returns for an unnamed value. For a
-        // named one, the NUL assertion has nothing to find in `""` and the
-        // unchanged-name return cannot fire, since the current name is not
-        // empty. That leaves the `void` assertion, which only a void value
-        // carrying a name reaches — a state no naming path builds:
-        // `set_name` refuses one, and the builders leave a void instruction
-        // unnamed. A clear assigns no name, so llvmkit skips that assertion
-        // rather than refusing, and the value ends up unnamed either way.
-        if self.name().is_some() {
-            self.update_symbol_table(None);
+        key.admit(self.module.id())?;
+        self.rename(key, "")
+    }
+
+    fn rename(self, key: &mut LayoutToken<'ctx, B>, requested: &str) -> IrResult<()>
+    where
+        C: CanMutate,
+    {
+        let rename = self.admit_rename(requested)?;
+        if matches!(rename.step, AdmittedNameStep::Return) {
+            return Ok(());
         }
-        self.update_after_name_change();
-    }
-
-    /// `Value::setName`: [`Self::admit_rename`] runs `setNameImpl`'s guards,
-    /// and [`AdmittedRename::apply`] its update, then
-    /// `Function::updateAfterNameChange` on a function — which upstream runs
-    /// however `setNameImpl` returned. A refusal changes nothing, so it skips
-    /// the tail.
-    fn rename(self, requested: &str) -> IrResult<()>
-    where
-        C: CanMutate,
-    {
-        self.admit_rename(requested)?.apply();
+        let edit = key.module().core_ref().begin_semantic_edit()?;
+        rename.apply(&edit);
+        edit.complete();
         Ok(())
     }
 
@@ -606,6 +579,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
     where
         C: CanMutate,
     {
+        self.module.require_live(self.id)?;
         let current = self.name();
         // `if (NewName.isTriviallyEmpty() && !hasName()) return;`
         if requested.is_empty() && current.is_none() {
@@ -661,56 +635,30 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             | ValueKindData::GlobalAlias(_)
             | ValueKindData::GlobalIfunc(_) => {}
         }
-        Ok(AdmittedRename {
-            value: self,
-            step: AdmittedNameStep::Update(
-                Some(requested)
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned),
-            ),
-        })
-    }
-
-    /// The rest of `Value::setNameImpl`, on the table `getSymTab` answers:
-    /// take `requested` (or uniquify it), drop the old name, and leave the
-    /// value unnamed for [`None`].
-    fn update_symbol_table(self, requested: Option<&str>)
-    where
-        C: CanMutate,
-    {
-        // `getSymTab`'s `Instruction`, `BasicBlock` and `Argument` arms: the
-        // parent function's table.
-        if let Some(parent_fn_id) = self.local_parent_function_id() {
-            let parent_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(
-                parent_fn_id,
-                self.module.proven_mutable(),
-            );
-            parent_fn.set_local_value_name(self.id, requested);
-            return;
-        }
-        // `getSymTab`'s `GlobalValue` arm: the parent module's table. The
-        // interned `ptr @g` constant renames the global it stands for, since
-        // upstream's `GlobalValue` *is* that constant.
-        if let Some(global) = self.global_value_slot() {
-            self.module
-                .module()
-                .set_global_value_name(global, requested);
-            return;
-        }
-        // An instruction or block in no function: `getSymTab` hands back no
-        // table, and `setNameImpl`'s `if (!ST)` arm sets the name directly.
-        if self.is_parentless_local_nameable() {
-            self.set_name_internal(requested.map(str::to_owned));
-        }
-        // Anything else is a constant: `getSymTab` returns `true` and
-        // `setNameImpl` returns ("Cannot set a name on this value (e.g.
-        // constant)") — upstream's silent answer, not an assertion.
+        // getSymTab selects the owning function, the global namespace,
+        // or no table for a detached local. A ptr @g constant is the
+        // named global itself for this purpose.
+        let step = if let Some(parent) = self.local_parent_function_id() {
+            let function =
+                FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.module.proven_mutable());
+            let name = function.data().symbol_table.prepare_local_name(requested)?;
+            AdmittedNameStep::Bind(self.id, name)
+        } else if let Some(global) = self.global_value_slot() {
+            let name = self.module.module().prepare_global_name(requested)?;
+            AdmittedNameStep::Bind(global, name)
+        } else if self.is_parentless_local_nameable() {
+            AdmittedNameStep::Detached((!requested.is_empty()).then(|| requested.to_owned()))
+        } else {
+            // In LLVM getSymTab returns true for an unnamed constant.
+            AdmittedNameStep::Return
+        };
+        Ok(AdmittedRename { value: self, step })
     }
 
     /// `Value::setName`'s tail: `if (Function *F = dyn_cast<Function>(this))
     /// F->updateAfterNameChange();`. The interned `ptr @f` constant is the
     /// function here too (`docs/divergences.md` D3).
-    fn update_after_name_change(self)
+    fn update_after_name_change(self, edit: &PendingSemanticEdit<'_>)
     where
         C: CanMutate,
     {
@@ -721,7 +669,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             )
         {
             FunctionValue::<Dyn, B>::from_parts_unchecked(global, self.module.proven_mutable())
-                .update_after_name_change();
+                .update_after_name_change(edit);
         }
     }
 
@@ -743,13 +691,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             | ValueKindData::MetadataAsValue(_)
             | ValueKindData::InlineAsm(_) => None,
         }
-    }
-
-    /// Raw assignment for already-uniqued names and parentless fabrication.
-    /// Do not use this for attached local values until their owning
-    /// `ValueSymbolTable` has returned the final unique name.
-    pub(super) fn set_name_internal(self, name: Option<String>) {
-        *self.data().name.borrow_mut() = name;
     }
 
     /// `Value::isSwiftError` (`llvm/lib/IR/Value.cpp`).
@@ -1194,28 +1135,32 @@ impl<'ctx, B: ModuleBrand, T: IsValue<'ctx, B>> ValueSlotAccess<'ctx, B> for T {
 #[must_use = "an admitted rename does nothing until it is applied"]
 pub(crate) struct AdmittedRename<'ctx, B: ModuleBrand, C: Capability> {
     value: Value<'ctx, B, C>,
-    step: AdmittedNameStep,
+    step: AdmittedNameStep<'ctx>,
 }
 
-/// What `Value::setNameImpl` does once its guards have passed.
-enum AdmittedNameStep {
-    /// One of its early returns: an empty name for an unnamed value, or the
-    /// name the value already has.
+enum AdmittedNameStep<'ctx> {
     Return,
-    /// Its table update: to this name — uniqued against the table when it is
-    /// applied, as `createValueName` does — or, for `None`, to no name.
-    Update(Option<String>),
+    Bind(ValueSlot, PreparedLocalName<'ctx>),
+    Detached(Option<String>),
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> AdmittedRename<'ctx, B, C> {
-    /// Perform the admitted rename: the rest of `Value::setNameImpl`, then
-    /// `Value::setName`'s tail, which upstream runs however `setNameImpl`
-    /// returned. Infallible.
-    pub(crate) fn apply(self) {
-        if let AdmittedNameStep::Update(requested) = self.step {
-            self.value.update_symbol_table(requested.as_deref());
+    /// Apply the chosen binding and update any function identity under
+    /// the same edit, including the intrinsic redeclaration path.
+    pub(crate) fn apply(self, edit: &PendingSemanticEdit<'_>) {
+        match self.step {
+            AdmittedNameStep::Return => {}
+            AdmittedNameStep::Bind(slot, name) => name.publish(edit, slot),
+            AdmittedNameStep::Detached(name) => {
+                *edit
+                    .core()
+                    .context()
+                    .value_data(self.value.id)
+                    .name
+                    .borrow_mut() = name;
+            }
         }
-        self.value.update_after_name_change();
+        self.value.update_after_name_change(edit);
     }
 }
 
@@ -1242,18 +1187,14 @@ pub trait SetName<'ctx, B: ModuleBrand>: sealed::Sealed {
     ///
     /// [`IrError::InvalidValueName`] as [`Value::set_name`] documents.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>;
     /// [`Value::clear_name`] on this value.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>);
+    /// A foreign layout token or retired value is refused before mutation.
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>;
 }
 
 /// Sealed accessor trait: anything that carries an optional
@@ -1283,15 +1224,15 @@ impl<'ctx, B: ModuleBrand, C: Capability> HasName<'ctx, B> for Value<'ctx, B, C>
 }
 impl<'ctx, B: ModuleBrand, C: CanMutate> SetName<'ctx, B> for Value<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Value::set_name(self, module_token, name)
+        Value::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Value::clear_name(self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Value::clear_name(self, key)
     }
 }
 impl<B: ModuleBrand, C: Capability> HasDebugLoc for Value<'_, B, C> {
@@ -1439,7 +1380,7 @@ macro_rules! decl_value_handle {
             }
 
             /// Storable, module-tagged id for this value (0.0.4),
-            /// resolvable via [`Module::view`](crate::Module::view) /
+            /// resolvable via [`Module::resolve`](crate::Module::resolve) /
             /// [`Module::try_view`](crate::Module::try_view).
             #[inline]
             pub fn id(self) -> $id<B> {
@@ -1471,27 +1412,25 @@ macro_rules! decl_value_handle {
             /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl`
             /// asserts against; the value keeps its name.
             ///
-            /// # Panics
-            ///
-            /// Panics if `module_token` is not this value's module.
+            /// A foreign layout token or retired value is refused before mutation.
             pub fn set_name<Name>(
                 self,
-                module_token: &'ctx Module<B, Unverified>,
+                key: &mut LayoutToken<'ctx, B>,
                 name: Name,
             ) -> IrResult<()>
             where
                 Name: Into<String>,
                 C: CanMutate,
             {
-                self.as_erased().set_name(module_token, name)
+                self.as_erased().set_name(key, name)
             }
 
             /// Clear the textual name.
-            pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+            pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
             where
                 C: CanMutate,
             {
-                self.as_erased().clear_name(module_token);
+                self.as_erased().clear_name(key)
             }
 
             /// Optional debug-location.
@@ -1529,17 +1468,17 @@ macro_rules! decl_value_handle {
             #[inline]
             fn set_name<Name>(
                 self,
-                module_token: &'ctx Module<B, Unverified>,
+                key: &mut LayoutToken<'ctx, B>,
                 name: Name,
             ) -> IrResult<()>
             where
                 Name: Into<String>,
             {
-                Self::set_name(self, module_token, name)
+                Self::set_name(self, key, name)
             }
             #[inline]
-            fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-                Self::clear_name(self, module_token)
+            fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+                Self::clear_name(self, key)
             }
         }
         impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc for $name<'ctx, B, C> {
@@ -1698,7 +1637,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerValue<'ctx
     }
 
     /// Storable, module-tagged id for this value (0.0.4), resolvable via
-    /// [`Module::view`](crate::Module::view) /
+    /// [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view).
     #[inline]
     pub fn id(self) -> PointerValueId<A, B> {
@@ -1730,27 +1669,21 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerValue<'ctx
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the value keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
 
     /// Clear the textual name.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
 
     /// Optional debug-location.
@@ -1831,15 +1764,15 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B>
     for PointerValue<'ctx, A, B, C>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Self::set_name(self, module_token, name)
+        Self::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Self::clear_name(self, module_token)
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Self::clear_name(self, key)
     }
 }
 impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc
@@ -2024,26 +1957,20 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: Capability>
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the value keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
     /// Clear the textual name.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
     /// Optional debug-location.
     #[inline]
@@ -2124,15 +2051,15 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: CanMutate> SetName
     for ArrayValue<'ctx, E, L, B, C>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Self::set_name(self, module_token, name)
+        Self::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Self::clear_name(self, module_token)
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Self::clear_name(self, key)
     }
 }
 impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc
@@ -2334,27 +2261,21 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> StructValue<'ctx, B, C> {
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the value keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
 
     /// Clear the textual name.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
 
     /// Optional debug-location.
@@ -2394,15 +2315,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B> for StructValu
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B> for StructValue<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Self::set_name(self, module_token, name)
+        Self::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Self::clear_name(self, module_token)
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Self::clear_name(self, key)
     }
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc for StructValue<'ctx, B, C> {
@@ -2607,26 +2528,20 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability>
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the value keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
     /// Clear the textual name.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
     /// Optional debug-location.
     #[inline]
@@ -2679,15 +2594,15 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'
     for VectorValue<'ctx, E, L, B, C>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Self::set_name(self, module_token, name)
+        Self::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Self::clear_name(self, module_token)
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Self::clear_name(self, key)
     }
 }
 impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc
@@ -2955,7 +2870,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> IntValue<'ctx, W, 
         }
     }
     /// Storable, module-tagged [`IntValueId<W>`] for this value (0.0.4),
-    /// resolvable via [`Module::view`](crate::Module::view) /
+    /// resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view). Preserves the width
     /// marker `W`.
     #[inline]
@@ -2983,26 +2898,20 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> IntValue<'ctx, W, 
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the value keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
     /// Clear the textual name.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
     /// Optional debug-location.
     #[inline]
@@ -3065,15 +2974,15 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B>
     for IntValue<'ctx, W, B, C>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Self::set_name(self, module_token, name)
+        Self::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Self::clear_name(self, module_token)
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Self::clear_name(self, key)
     }
 }
 impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc
@@ -3379,7 +3288,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FloatValue<'ctx, 
         }
     }
     /// Storable, module-tagged [`FloatValueId<K>`] for this value (llvmkit
-    /// 2.0), resolvable via [`Module::view`](crate::Module::view) /
+    /// 2.0), resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view). Preserves the
     /// float-kind marker `K`.
     #[inline]
@@ -3405,25 +3314,19 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FloatValue<'ctx, 
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the value keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this value's module.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
     #[inline]
     pub fn debug_loc(self) -> Option<DebugLoc> {
@@ -3481,14 +3384,14 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B>
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B>
     for FloatValue<'ctx, K, B, C>
 {
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Self::set_name(self, module_token, name)
+        Self::set_name(self, key, name)
     }
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Self::clear_name(self, module_token)
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Self::clear_name(self, key)
     }
 }
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc

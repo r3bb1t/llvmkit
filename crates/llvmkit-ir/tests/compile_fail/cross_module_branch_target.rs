@@ -20,19 +20,33 @@ struct Right;
 impl ModuleBrand for Right {}
 
 fn main() {
-    let left = Module::branded::<Left, _>("left").unwrap();
+    let mut left_owner = Module::branded::<Left, _>("left").unwrap();
+    let mut left_layout = left_owner.layout_token();
+    let left = left_layout.module();
     let f = left
         .add_typed_function::<(), (), _>("left_f", Linkage::External)
         .unwrap()
         .as_function();
-    let left_target = left.view(f).append_basic_block(&left, "target");
+    let left_target = left
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut left_layout, "target")
+        .expect("append block");
 
-    let mut right_module = Module::branded::<Right, _>("right").unwrap(); let mut right_key = right_module.layout_token(); let right = right_key.module();
+    let mut right_module = Module::branded::<Right, _>("right").unwrap();
+    let mut right_key = right_module.layout_token();
+    let right = right_key.module();
     let f = right
         .add_typed_function::<(), (), _>("right_f", Linkage::External)
         .unwrap()
         .as_function();
-    let entry = right.view(f).append_basic_block(&right, "entry");
-    let builder = IrBuilder::new_for::<()>(&mut right_key).try_position_at_end(entry).unwrap();
+    let entry = right
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut right_key, "entry")
+        .expect("append block");
+    let builder = IrBuilder::new_for::<()>(&mut right_key)
+        .try_position_at_end(entry)
+        .unwrap();
     let _ = builder.br(left_target);
 }

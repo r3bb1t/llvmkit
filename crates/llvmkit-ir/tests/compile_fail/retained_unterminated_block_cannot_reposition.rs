@@ -17,13 +17,17 @@ fn main() -> Result<(), IrError> {
     let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
 
-    IrBuilder::new_for::<()>(&mut key).position_at_end(entry).ret_void();
-    IrBuilder::new_for::<()>(&mut key).try_position_at_end(other)?.ret_void();
+    IrBuilder::new_for::<()>(&mut key)
+        .position_at_end(entry)?
+        .ret_void();
+    IrBuilder::new_for::<()>(&mut key)
+        .try_position_at_end(other)?
+        .ret_void();
 
-    let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(entry);
+    let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(entry)?;
     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(other);
     Ok(())
 }

@@ -52,14 +52,16 @@ fn a_poison_does_not_narrow_to_a_typed_scalar_constant() -> Result<(), IrError> 
 /// breaks their rule, each with its own variant.
 #[test]
 fn global_wrapping_constants_name_their_rule() -> Result<(), IrError> {
-    let m = module_new!("constant-errors-globals")?;
+    let mut module = module_new!("constant-errors-globals")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let fn_ty = m.function_type(m.void_type(), Vec::<Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
     let g = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let _f_entry = m.view(f).append_basic_block(&m, "entry");
-    let g_entry = m.view(g).append_basic_block(&m, "entry");
+    let _f_entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let g_entry = m.resolve(g)?.append_basic_block(&mut key, "entry")?;
     let err = refusal(
-        m.block_address(m.view(f), &g_entry),
+        m.block_address(m.resolve(f)?, &g_entry),
         "blockaddress of @f with a block of @g",
     );
     assert_eq!(
@@ -67,8 +69,8 @@ fn global_wrapping_constants_name_their_rule() -> Result<(), IrError> {
         IrError::Constant(ConstantError::BlockAddressOfForeignBlock)
     );
 
-    let variable = m.add_global("v", m.i32_type().const_zero())?;
-    let variable_ptr = m.view(variable).as_global_constant_ptr();
+    let variable = key.globals().add_global("v", m.i32_type().const_zero())?;
+    let variable_ptr = m.resolve(variable)?.as_global_constant_ptr();
     let err = refusal(
         m.dso_local_equivalent_global(variable_ptr),
         "dso_local_equivalent of a global variable",
@@ -114,7 +116,9 @@ fn null_and_placeholder_constants_refuse_their_types() -> Result<(), IrError> {
 /// not a constant: a constant's operands are constants.
 #[test]
 fn a_placeholder_inside_a_constant_refuses_a_non_constant_replacement() -> Result<(), IrError> {
-    let m = module_new!("constant-errors-rauw")?;
+    let mut module = module_new!("constant-errors-rauw")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let array_ty = m.array_type_n::<i32, 2>();
     let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
@@ -122,9 +126,9 @@ fn a_placeholder_inside_a_constant_refuses_a_non_constant_replacement() -> Resul
     let placeholder = m.forward_ref_value_placeholder(i32_ty.as_type())?;
     let aggregate =
         array_ty.const_array([placeholder.as_constant(), i32_ty.const_int(7).into()])?;
-    m.add_global("a", aggregate)?;
+    key.globals().add_global("a", aggregate)?;
     let err = refusal(
-        placeholder.replace_all_uses_with(m.view(f).param(0)?.as_erased()),
+        placeholder.replace_all_uses_with(m.resolve(f)?.param(0)?.as_erased()),
         "a constant's placeholder replaced by an argument",
     );
     assert_eq!(
@@ -138,7 +142,9 @@ fn a_placeholder_inside_a_constant_refuses_a_non_constant_replacement() -> Resul
 /// opcode, and an empty `inrange`, each with its own variant.
 #[test]
 fn constant_expression_shape_refusals() -> Result<(), IrError> {
-    let m = module_new!("constant-errors-expr")?;
+    let mut module = module_new!("constant-errors-expr")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let i8_ty = m.i8_type();
     let one = i32_ty.const_int(1_i32);
@@ -173,8 +179,8 @@ fn constant_expression_shape_refusals() -> Result<(), IrError> {
     );
     assert_eq!(err, IrError::from(ConstantExprError::FlagsForOpcode));
 
-    let g = m.add_global("g", i8_ty.const_zero())?;
-    let base = m.view(g).as_global_constant_ptr();
+    let g = key.globals().add_global("g", i8_ty.const_zero())?;
+    let base = m.resolve(g)?.as_global_constant_ptr();
     let offset = m.i64_type().const_int(1_i64);
     let empty = ConstantExprInRange::new(ApInt::from_words(64, &[1]), ApInt::from_words(64, &[1]));
     let err = refusal(
@@ -198,10 +204,12 @@ fn constant_expression_shape_refusals() -> Result<(), IrError> {
 /// no pointer, each with its own variant.
 #[test]
 fn constant_gep_refusals_name_their_rule() -> Result<(), IrError> {
-    let m = module_new!("constant-errors-gep")?;
+    let mut module = module_new!("constant-errors-gep")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let g = m.add_global("g", i8_ty.const_zero())?;
-    let base = m.view(g).as_global_constant_ptr();
+    let g = key.globals().add_global("g", i8_ty.const_zero())?;
+    let base = m.resolve(g)?.as_global_constant_ptr();
     let offset = m.i64_type().const_int(1_i64);
     let err = refusal(
         m.constant_expr(
@@ -236,17 +244,19 @@ fn constant_gep_refusals_name_their_rule() -> Result<(), IrError> {
 /// pointer's address width, which the constructor's `castIsValid` admits.
 #[test]
 fn the_verifier_refuses_a_ptrtoaddr_constant_of_the_wrong_width() -> Result<(), IrError> {
-    let m = module_new!("constant-errors-ptrtoaddr")?;
-    let g = m.add_global("g", m.i32_type().const_zero())?;
+    let mut module = module_new!("constant-errors-ptrtoaddr")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let g = key.globals().add_global("g", m.i32_type().const_zero())?;
     let narrow = m.constant_expr(
         m.i32_type().as_type(),
         ConstantExprOpcode::PtrToAddr,
-        [m.view(g).as_global_constant_ptr().as_erased()],
+        [m.resolve(g)?.as_global_constant_ptr().as_erased()],
         [],
         [],
         ConstantExprFlags::none(),
     )?;
-    m.add_global("addr", narrow)?;
+    key.globals().add_global("addr", narrow)?;
     let err = refusal(
         m.verify_borrowed(),
         "a ptrtoaddr to i32 of a 64-bit address",

@@ -256,34 +256,38 @@ fn an_all_poison_or_all_undef_element_list_is_that_undef_value() -> IrResult<()>
 /// anchor (D11).
 #[test]
 fn a_list_that_is_not_all_simple_is_a_constant_aggregate() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let wide = [
         m.i128_type().const_int(1_i128).as_constant(),
         m.i128_type().const_int(2_i128).as_constant(),
     ];
     assert!(matches!(
-        vector_kind(&m, wide)?,
+        vector_kind(m, wide)?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
     assert!(matches!(
-        array_kind(&m, wide)?,
+        array_kind(m, wide)?,
         ConstantKind::Aggregate(ConstantAggregateKind::Array)
     ));
 
-    let g = m.add_global("g", m.i32_type().const_int(0_i32))?;
+    let g = key
+        .globals()
+        .add_global("g", m.i32_type().const_int(0_i32))?;
     let pointers = [
         m.ptr_type_in::<0>().const_null().as_constant(),
-        m.view(g).as_constant(),
+        m.resolve(g)?.as_constant(),
     ];
     assert!(matches!(
-        vector_kind(&m, pointers)?,
+        vector_kind(m, pointers)?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
 
     let one = m.i32_type().const_int(1_i32).as_constant();
     let undef = m.i32_type().as_type().undef().as_constant();
     assert!(matches!(
-        vector_kind(&m, [one, undef])?,
+        vector_kind(m, [one, undef])?,
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
 
@@ -369,9 +373,13 @@ fn each_scalar_form_names_its_class() {
 /// `unreachable!` on a global's. llvmkit-specific (D11).
 #[test]
 fn a_global_widened_to_a_constant_is_a_global_value() -> IrResult<()> {
-    let m = Module::dynamic("constants");
-    let g = m.add_global("g", m.i32_type().const_int(0_i32))?;
-    let as_constant = m.view(g).as_constant();
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
+    let g = key
+        .globals()
+        .add_global("g", m.i32_type().const_int(0_i32))?;
+    let as_constant = m.resolve(g)?.as_constant();
     assert!(matches!(as_constant.kind(), ConstantKind::GlobalValue));
     assert!(!as_constant.is_constant_data());
     let f = m.add_function_dyn(
@@ -379,7 +387,7 @@ fn a_global_widened_to_a_constant_is_a_global_value() -> IrResult<()> {
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,
     )?;
-    let address = m.view(f).as_global_constant_ptr();
+    let address = m.resolve(f)?.as_global_constant_ptr();
     assert!(matches!(address.kind(), ConstantKind::GlobalValue));
     Ok(())
 }
@@ -474,12 +482,14 @@ fn token_none_and_target_none_are_null_values() -> IrResult<()> {
 /// was folded lane by lane and printed as one. llvmkit-specific (D11).
 #[test]
 fn a_whole_value_fold_sees_an_all_poison_list_as_poison() -> IrResult<()> {
-    let m = Module::dynamic("fold");
+    let mut module = Module::dynamic("fold");
+    let mut key = module.layout_token();
+    let m = key.module();
     let poison = m.f32_type().as_type().poison().as_constant();
     let list = VectorType::of(m.f32_type(), lanes::<2>())
         .const_vector([poison, poison])?
         .as_constant();
-    let folded = constant_fold_unary_instruction(UnaryOpcode::Fneg, list)?
+    let folded = constant_fold_unary_instruction(&mut key, UnaryOpcode::Fneg, list)?
         .expect("fneg of a constant folds");
     assert_eq!(folded.to_string(), "<2 x float> poison");
     Ok(())
@@ -493,44 +503,50 @@ fn a_whole_value_fold_sees_an_all_poison_list_as_poison() -> IrResult<()> {
 /// an `add`. llvmkit-specific rule anchor (D11).
 #[test]
 fn a_compact_form_is_classified_as_upstream_folds_it() -> IrResult<()> {
-    let m = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m.add_function_dyn(
         "f",
         m.function_type_no_parameters(m.void_type())?,
         Linkage::External,
     )?;
     assert!(matches!(
-        m.view(f)
-            .as_aggregate_ptr(llvmkit_ir::AddressSpace::DEFAULT)
+        key.globals()
+            .as_aggregate_ptr(f, llvmkit_ir::AddressSpace::DEFAULT)?
             .kind(),
         ConstantKind::GlobalValue
     ));
-    let g = m.add_global("g", m.i32_type().const_int(0_i32))?;
-    let h = m.add_global("h", m.i32_type().const_int(0_i32))?;
+    let g = key
+        .globals()
+        .add_global("g", m.i32_type().const_int(0_i32))?;
+    let h = key
+        .globals()
+        .add_global("h", m.i32_type().const_int(0_i32))?;
     assert!(matches!(
-        m.view(g).ptr_offset(0).kind(),
+        key.globals().ptr_offset(g, 0)?.kind(),
         ConstantKind::GlobalValue
     ));
     assert!(matches!(
-        m.view(g).ptr_offset(4).kind(),
+        key.globals().ptr_offset(g, 4)?.kind(),
         ConstantKind::Expr(ConstantExprOpcode::GetElementPtr)
     ));
     assert!(matches!(
-        m.view(g)
-            .try_delta_from_plus(m.view(h), 0)?
+        key.globals()
+            .try_delta_from_plus(g, h, 0)?
             .as_constant()
             .kind(),
         ConstantKind::Expr(ConstantExprOpcode::Sub)
     ));
     assert!(matches!(
-        m.view(g)
-            .try_delta_from_plus(m.view(h), 5)?
+        key.globals()
+            .try_delta_from_plus(g, h, 5)?
             .as_constant()
             .kind(),
         ConstantKind::Expr(ConstantExprOpcode::Add)
     ));
     assert!(matches!(
-        m.view(g).try_delta_from(m.view(h))?.as_constant().kind(),
+        key.globals().try_delta_from(g, h)?.as_constant().kind(),
         ConstantKind::Expr(ConstantExprOpcode::Sub)
     ));
     Ok(())

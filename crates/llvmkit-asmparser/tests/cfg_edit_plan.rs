@@ -92,7 +92,7 @@ result:
                 .replaceable_terminator()
                 .unwrap();
             let result = function.basic_blocks().last().unwrap();
-            let handle = editor.module().view(function.id());
+            let handle = editor.module().resolve(function.id())?;
             let selector = IntValue::<IntDyn, _, _>::try_from(handle.param(0)?.as_erased())?;
             let repeat = IntValue::<bool, _, _>::try_from(handle.param(1)?.as_erased())?;
             let answer = editor.module().i32_type().const_int(42).as_erased().id();
@@ -139,7 +139,12 @@ result:
         })?;
         phases.read(
             move |function: FunctionView<'_, DynBrand>, repaired: Dominators<'_, DynBrand>| {
-                let fresh = DominatorTree::new(function.module().view(function.id()));
+                let fresh = DominatorTree::new(
+                    function
+                        .module()
+                        .resolve(function.id())
+                        .expect("live function"),
+                );
                 assert!(repaired.result().is_reachable_from_entry(new_dispatch));
                 for block in function.basic_blocks() {
                     for other in function.basic_blocks() {
@@ -246,7 +251,7 @@ replacement:
     let module = parse_dynamic(source).unwrap().verify()?;
     let foreign = parse_dynamic(source).unwrap().verify()?;
     let foreign_block = foreign
-        .view(foreign.function_dyn("f").unwrap())
+        .resolve(foreign.function_dyn("f").unwrap())?
         .basic_blocks()
         .last()
         .unwrap()

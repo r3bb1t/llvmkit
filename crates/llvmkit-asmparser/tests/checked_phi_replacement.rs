@@ -28,7 +28,7 @@ join:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let function = editor.function();
-                let value = editor.module().view(function.id());
+                let value = editor.module().resolve(function.id()).expect("live ID");
                 let old = value.param(1).unwrap().as_erased();
                 let new = value.param(2).unwrap().as_erased();
                 let block = |name| {

@@ -31,12 +31,14 @@ impl ModuleBrand for Right {}
 fn main() {
     let left = Module::branded::<Left, _>("left").unwrap();
     let void_ty = left.void_type();
-    let fn_ty = left.function_type_no_parameters(void_ty).expect("valid function type");
+    let fn_ty = left
+        .function_type_no_parameters(void_ty)
+        .expect("valid function type");
     let left_fn = left
         .add_function_dyn("f", fn_ty, Linkage::External)
         .unwrap();
 
     let right = Module::branded::<Right, _>("right").unwrap();
     // `left_fn` is a `FunctionId<Dyn, Left>`; `right` resolves only `…, Right`.
-    let _ = right.view(left_fn);
+    let _ = right.resolve(left_fn).expect("live ID");
 }

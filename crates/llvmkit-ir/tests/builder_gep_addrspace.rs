@@ -22,10 +22,10 @@ fn gep_result_preserves_base_pointer_address_space() -> Result<(), IrError> {
     let ptr_as33 = m.ptr_type_in::<33>();
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_as33.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let one = i32_ty.const_int(1_i32).as_dyn();
     let gep = b.inbounds_gep(i32_ty, p, [one], "q")?;
     let (_entry, _ret) = b.ret_void()?;
@@ -38,7 +38,7 @@ fn gep_result_preserves_base_pointer_address_space() -> Result<(), IrError> {
 
     // The result type itself must be `ptr addrspace(33)`, not plain `ptr`.
     assert_eq!(
-        m.view(gep).ty().as_type().to_string(),
+        m.resolve(gep)?.ty().as_type().to_string(),
         "ptr addrspace(33)",
         "GEP result type must preserve the base pointer's address space"
     );

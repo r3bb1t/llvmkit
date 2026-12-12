@@ -55,11 +55,12 @@ use super::global_value::{
 };
 use super::int_width::IntWidth;
 use super::intrinsics::{IntrinsicDescriptor, IntrinsicFunctionData, IntrinsicId};
+use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker, marker_kind_label};
 use super::metadata::MetadataAttachmentSet;
 use super::metadata::{MetadataAttachmentKind, MetadataId, StoredBrand};
-use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
-use super::pass_context::FunctionView;
+use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified};
+use super::pass_context::{FunctionView, Globals};
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
@@ -68,7 +69,7 @@ use super::value::{
 };
 use super::value_id::ViewIn;
 use super::value_id::{FunctionId, TypedFunctionId};
-use super::value_symbol_table::ValueSymbolTable;
+use super::value_symbol_table::{ParameterNames, PreparedLocalName, ValueSymbolTable};
 pub(crate) mod address_taken;
 
 use crate::Branded;
@@ -130,7 +131,7 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         id: FunctionId<R, B>,
         linkage: Linkage,
     ) -> IrResult<()> {
-        let function = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        let function = self.resolve(id)?;
         let reset_visibility = linkage.is_local();
         let visibility = if reset_visibility {
             Visibility::Default
@@ -167,7 +168,7 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         id: FunctionId<R, B>,
         visibility: Visibility,
     ) -> IrResult<()> {
-        let function = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        let function = self.resolve(id)?;
         let set_dso_local =
             is_implicit_dso_local(function.linkage(), visibility) && !function.is_dso_local();
         if visibility == function.visibility() && !set_dso_local {
@@ -189,7 +190,7 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         id: FunctionId<R, B>,
         dso_local: bool,
     ) -> IrResult<()> {
-        let function = self.try_view(id).ok_or(IrError::ForeignValueId)?;
+        let function = self.resolve(id)?;
         if function.is_dso_local() == dso_local {
             return self.core_ref().require_coherent();
         }
@@ -380,7 +381,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     }
 
     /// Storable, module-tagged [`FunctionId<R>`] for this function (llvmkit
-    /// 2.0), resolvable via [`Module::view`](crate::Module::view) /
+    /// 2.0), resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view). Preserves the
     /// return-shape marker `R`; the signature is recovered from the arena on
     /// view.
@@ -447,33 +448,23 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// [`IrError::InvalidValueName`] for a name containing a NUL byte, which
     /// `Value::setNameImpl` asserts against; the function keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this function's module — reachable
-    /// with two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
 
     /// Leave this function unnamed. Mirrors `Value::setName("")`.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this function's module — reachable
-    /// with two modules of one brand, such as two [`Module::dynamic`] values.
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    /// A foreign layout token or retired value is refused before mutation.
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
 
     /// Owning module reference.
@@ -527,7 +518,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
 
     /// Wrap this function with a typed parameter tuple schema, returning the
     /// storable [`TypedFunctionId`]. Resolve it back into the borrowing
-    /// [`TypedFunctionValue`] facade with [`Module::view`](crate::Module::view).
+    /// [`TypedFunctionValue`] facade with [`Module::resolve`](crate::Module::resolve).
     #[inline]
     pub fn with_typed_params<Params>(self) -> IrResult<TypedFunctionId<R, Params, B>>
     where
@@ -1176,73 +1167,39 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
 
     // ---- Basic blocks ----
 
-    /// Append a fresh basic block to this function. Mirrors
-    /// `BasicBlock::Create(ctx, name, parent)`. Non-empty names are assigned
-    /// through the function's `ValueSymbolTable::rename_value`, so the returned
-    /// block already carries its final function-local unique name.
+    /// Append a fresh basic block. Mirrors `BasicBlock::Create(ctx, name, parent)`.
+    /// A foreign function, invalid name, exhausted suffix or publication
+    /// failure leaves the block list intact.
     pub fn append_basic_block<Name>(
         self,
-        _module: &'ctx Module<B, Unverified>,
+        layout: &mut LayoutToken<'ctx, B>,
         name: Name,
-    ) -> BasicBlock<'ctx, R, Unterminated, B>
+    ) -> IrResult<BasicBlock<'ctx, R, Unterminated, B>>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.append_basic_block_unchecked(name)
+        layout.block_declarations(self)?.append(name)
     }
 
-    /// [`append_basic_block`](Self::append_basic_block) without the
-    /// `&Module<Unverified>` capability token.
-    ///
-    /// Crate-internal. The token on the public entry point is a *capability
-    /// proof* only — it is bound to `_module` and never read. This variant
-    /// exists for callers that have already discharged that proof but cannot
-    /// re-present it: [`crate::IrBuilder`] stores only `&ModuleCore` (its
-    /// `at_end` constructor is handed a block, not a token), and since a
-    /// `Module` now owns its core, the ephemeral token it can reconstruct is a
-    /// *local* whose region is too short to satisfy `&'ctx Module<…>`.
-    /// Every builder was itself constructed from a module token or from a block
-    /// minted through one, so the capability is already established; the
-    /// handle's own [`CanMutate`] bound is the type-level half of that proof.
-    #[inline]
-    pub(crate) fn append_basic_block_unchecked<Name>(
+    /// Mirrors `BasicBlock::Create(Context, Name, Parent, InsertBefore)`.
+    /// The caller checks the anchor and reserves the spelling before
+    /// opening the edit that covers this block and any related writes.
+    pub(crate) fn insert_basic_block_unchecked(
         self,
-        name: Name,
-    ) -> BasicBlock<'ctx, R, Unterminated, B>
-    where
-        Name: Into<String>,
-        C: CanMutate,
-    {
-        self.insert_basic_block_unchecked(BlockPlacement::End, name)
-    }
-
-    /// Create a fresh basic block at `placement` in this function's block
-    /// list. Mirrors `BasicBlock::Create(Context, Name, Parent,
-    /// InsertBefore)`: [`append_basic_block_unchecked`](Self::append_basic_block_unchecked)
-    /// is the `InsertBefore = nullptr` case.
-    ///
-    /// Crate-internal, with the same capability argument as
-    /// `append_basic_block_unchecked`. An anchor in `placement` must be one
-    /// of this function's blocks; the split routines pass the block they are
-    /// splitting, after checking it is.
-    pub(crate) fn insert_basic_block_unchecked<Name>(
-        self,
+        edit: &PendingSemanticEdit<'_>,
         placement: BlockPlacement,
-        name: Name,
+        name: PreparedLocalName<'_>,
     ) -> BasicBlock<'ctx, R, Unterminated, B>
     where
-        Name: Into<String>,
         C: CanMutate,
     {
-        let name = name.into();
-        let label_ty = self
-            .module
-            .module()
+        let label_ty = edit
+            .core()
             .label_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let bb_id = self.module.module().context().push_value(ValueData {
+        let bb_id = edit.core().context().push_value(ValueData {
             ty: label_ty,
             name: RefCell::new(None),
             debug_loc: None,
@@ -1264,9 +1221,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
                 unreachable!("a block placement's anchor is one of the function's blocks");
             }
         }
-        if !name.is_empty() {
-            self.set_local_value_name(bb_id, Some(&name));
-        }
+        name.publish(edit, bb_id);
         BasicBlock::from_parts(bb_id, self.module.proven_mutable(), label_ty)
     }
 
@@ -1275,7 +1230,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// step in LLVM's `LLParser::PerFunctionState::defineBB`.
     pub fn move_basic_block_to_end<R2, S2>(
         self,
-        module: &'ctx Module<B, Unverified>,
+        layout: &mut LayoutToken<'ctx, B>,
         block: BasicBlock<'ctx, R2, S2, B>,
     ) -> IrResult<()>
     where
@@ -1283,7 +1238,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         S2: BlockTerminationState,
         C: CanMutate,
     {
-        let _ = module;
+        self.slot_in(layout.module().id())?;
         // Boundary: the caller's block, admitted against this function's
         // module before its parent is compared or this block list is searched.
         let block_id = block.to_erased().slot_in(self.module.id())?;
@@ -1303,7 +1258,13 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         if !blocks.contains(block_id) {
             return Err(BlockError::ParentListMissingBlock.into());
         }
+        if blocks.last() == Some(block_id) {
+            return Ok(());
+        }
+        let edit = layout.module().core_ref().begin_semantic_edit()?;
         blocks.push_back(block_id);
+        drop(blocks);
+        edit.complete();
         Ok(())
     }
 
@@ -1377,7 +1338,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     where
         C: CanMutate,
     {
-        let _ = module;
+        self.slot_in(module.id())?;
         // Boundary: the caller's value, admitted against this function's
         // module before its parent is compared or a handle is made of it.
         let block_id = value.slot_in(self.module.id())?;
@@ -1400,26 +1361,11 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         }
         Ok(block)
     }
-    pub(super) fn set_local_value_name(self, id: ValueSlot, requested: Option<&str>)
+    pub(super) fn remove_local_value_name(self, edit: &PendingSemanticEdit<'_>, id: ValueSlot)
     where
         C: CanMutate,
     {
-        let value = self.module.module().context().value_data(id);
-        // `makeUniqueName` appends a dot only for a `GlobalValue`, which a
-        // function-local value never is.
-        self.data()
-            .symbol_table
-            .set_value_name(value, id, requested, false);
-    }
-
-    pub(super) fn remove_local_value_name(self, id: ValueSlot)
-    where
-        C: CanMutate,
-    {
-        let value = self.module.module().context().value_data(id);
-        if let Some(name) = value.name.borrow().as_deref() {
-            self.data().symbol_table.remove_value_name(name, id);
-        }
+        self.data().symbol_table.remove_binding(edit, id);
     }
 
     /// View this function as a `ptr`-typed [`Constant`] referencing it by
@@ -1447,11 +1393,13 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             .intern_constant_global_value_ref(ptr_ty, self.id);
         Constant::from_parts(Value::from_parts(id, self.module, ptr_ty))
     }
+}
 
+impl<'ctx, B: ModuleBrand> Globals<'_, 'ctx, B> {
     /// A `ptr`-typed constant referencing this function, as a *distinct* arena
-    /// node (`getelementptr inbounds (i8, ptr @<self>, i64 0)`).
+    /// node (`getelementptr inbounds (i8, ptr @<function>, i64 0)`).
     ///
-    /// Unlike [`Self::as_global_constant_ptr`] (which reuses the function's own
+    /// Unlike [`FunctionValue::as_global_constant_ptr`] (which reuses the function's own
     /// value-id, so its arena type is the function *signature*), this interns a
     /// separate `ptr`-typed constant. Needed inside an **aggregate** initializer,
     /// where the assembly writer prints each element's type from the element
@@ -1459,16 +1407,21 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// (invalid — "functions are not values"), whereas this prints as a proper
     /// `ptr getelementptr (...)` element. The byte offset is always 0 (the
     /// function entry).
-    pub fn as_aggregate_ptr(self, addr_space: AddressSpace) -> Constant<'ctx, B, C> {
-        let module = self.module.module();
-        let ptr_ty = module
-            .ptr_type::<B>(addr_space)
+    pub fn as_aggregate_ptr<R: ReturnMarker>(
+        &mut self,
+        function: FunctionId<R, B>,
+        addr_space: AddressSpace,
+    ) -> IrResult<Constant<'ctx, B>> {
+        let owner = self.module();
+        let function = function.resolve_checked(owner)?;
+        let ptr_ty = owner
+            .ptr_type(addr_space)
             .as_type()
             .slot_trusting_same_module();
-        let id = module
+        let id = owner
             .context()
-            .intern_constant_gep_offset(ptr_ty, self.id, 0);
-        Constant::from_parts(Value::from_parts(id, self.module, ptr_ty))
+            .intern_constant_gep_offset(ptr_ty, function.id, 0);
+        Ok(Constant::from_parts(Value::from_parts(id, owner, ptr_ty)))
     }
 }
 
@@ -1486,7 +1439,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionValue<'ctx, R, B, Mut
     /// `HasLLVMReservedName` have no stored counterpart: llvmkit caches no
     /// library-function classification on a function, and
     /// [`Self::is_intrinsic`] reads the reserved prefix from the name.
-    pub(crate) fn update_after_name_change(self) {
+    pub(crate) fn update_after_name_change(self, edit: &PendingSemanticEdit<'_>) {
         let name = self.name().unwrap_or_default();
         let intrinsic = if name.starts_with("llvm.") {
             match self
@@ -1523,7 +1476,11 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionValue<'ctx, R, B, Mut
         } else {
             None
         };
-        *self.data().intrinsic.borrow_mut() = intrinsic;
+        let ValueKindData::Function(function) = &edit.core().context().value_data(self.id).kind
+        else {
+            unreachable!("FunctionValue handle invariant: kind is Function");
+        };
+        *function.intrinsic.borrow_mut() = intrinsic;
     }
 }
 
@@ -1698,15 +1655,15 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B
     for FunctionValue<'ctx, R, B, C>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        FunctionValue::set_name(self, module_token, name)
+        FunctionValue::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        FunctionValue::clear_name(self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        FunctionValue::clear_name(self, key)
     }
 }
 impl<R: ReturnMarker, B: ModuleBrand, C: Capability> HasDebugLoc for FunctionValue<'_, R, B, C> {
@@ -1817,7 +1774,7 @@ impl<R: ReturnMarker, B: ModuleBrand> into_callee_sealed::Sealed for FunctionId<
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoCallee<'ctx, R, B> for FunctionId<R, B> {
     #[inline]
     fn into_callee(self, module: ModuleRef<'ctx, B>) -> IrResult<FunctionValue<'ctx, R, B>> {
-        ViewIn::resolve_in(self, module).ok_or(IrError::ForeignValueId)
+        self.resolve_checked(module)
     }
 }
 
@@ -2080,7 +2037,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'ctx, R, B> {
 
     /// Materialize the function, returning its storable [`FunctionId`].
     /// Mirrors `Function::Create`. Resolve the id back into a borrowing
-    /// [`FunctionValue`] with [`Module::view`](crate::Module::view).
+    /// [`FunctionValue`] with [`Module::resolve`](crate::Module::resolve).
     ///
     /// The chain up to here stays handle-free: every setter takes and returns
     /// the builder itself, and the borrowing handle exists only inside this
@@ -2105,9 +2062,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'ctx, R, B> {
             .comdat
             .map(|comdat| comdat.name_in(owner).map(str::to_owned))
             .transpose()?;
-        let f = self
-            .module
-            .add_function_checked::<R, _>(&self.name, signature, self.linkage)?;
+        let names = ParameterNames::prepare(signature.params().len(), self.param_names)?;
+        let (f, edit) =
+            self.module
+                .add_function_checked::<R, _>(&self.name, signature, self.linkage)?;
         *f.data().visibility.borrow_mut() = self.visibility;
         *f.data().dll_storage_class.borrow_mut() = self.dll_storage_class;
         // The bit `setLinkage` and `setVisibility` leave, then `setDSOLocal`.
@@ -2151,12 +2109,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'ctx, R, B> {
                 groups.push(group);
             }
         }
-        // Apply parameter names.
-        for (slot, name) in self.param_names {
-            let arg = f.param(slot)?;
-            // Internal: `f`'s own argument.
-            f.set_local_value_name(arg.slot_trusting_same_module(), Some(&name));
-        }
+        names.publish(&edit, &f.data().symbol_table, &f.data().args.borrow());
+        edit.complete();
         Ok(f.id())
     }
 }

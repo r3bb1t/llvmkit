@@ -20,11 +20,11 @@ fn build_br_emits_unconditional() -> Result<(), IrError> {
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let exit = m.view(f).append_basic_block(m, "exit");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(&exit)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit)?;
     b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("br label %exit"), "got:\n{text}");
@@ -43,16 +43,16 @@ fn build_cond_br_branches_on_i1() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(void.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("cb", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let cond = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, n, 0_i32, "is_zero")?;
     b.cond_br(cond, &then_bb, &else_bb)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb)?;
     b.ret_void()?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb)?;
     b.ret_void()?;
     let text = format!("{m}");
     assert!(
@@ -74,8 +74,8 @@ fn build_unreachable_terminator() -> Result<(), IrError> {
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("dead", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let (_sealed, inst) = b.unreachable()?;
     assert!(matches!(
         inst.terminator_kind(),

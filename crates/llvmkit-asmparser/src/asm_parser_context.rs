@@ -300,18 +300,25 @@ mod tests {
     fn locmap_round_trip() {
         // Exercises the inner table directly; the typed wrapper test waits
         // on parser integration.
-        let m = module_new!("locmap_round_trip").expect("fresh module");
+        let mut module = module_new!("locmap_round_trip").expect("fresh module");
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
-        let g = m
+        let g = key
+            .globals()
             .add_external_global("g", i32_ty.as_type())
             .expect("fresh global");
 
         let mut map: LocMap<'_, _> = LocMap::default();
         let r = FileLocRange::new(FileLoc::new(2, 0), FileLoc::new(4, 0));
-        map.add(m.view(g).as_erased(), r).unwrap();
-        assert_eq!(map.location_of(m.view(g).as_erased()), Some(r));
+        map.add(m.resolve(g).expect("live ID").as_erased(), r)
+            .unwrap();
         assert_eq!(
-            map.add(m.view(g).as_erased(), r),
+            map.location_of(m.resolve(g).expect("live ID").as_erased()),
+            Some(r)
+        );
+        assert_eq!(
+            map.add(m.resolve(g).expect("live ID").as_erased(), r),
             Err(LocationError::DuplicateHandle)
         );
     }
@@ -321,23 +328,27 @@ mod tests {
     /// handle, a query at `End` returns `None`.
     #[test]
     fn locmap_reverse_lookup_is_half_open() {
-        let m = module_new!("locmap_reverse_lookup_is_half_open").expect("fresh module");
+        let mut module = module_new!("locmap_reverse_lookup_is_half_open").expect("fresh module");
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
-        let g = m
+        let g = key
+            .globals()
             .add_external_global("g", i32_ty.as_type())
             .expect("fresh global");
 
         let mut map: LocMap<'_, _> = LocMap::default();
         let r = FileLocRange::new(FileLoc::new(1, 0), FileLoc::new(1, 5));
-        map.add(m.view(g).as_erased(), r).unwrap();
+        map.add(m.resolve(g).expect("live ID").as_erased(), r)
+            .unwrap();
 
         assert_eq!(
             map.handle_at(FileLoc::new(1, 0)),
-            Some(m.view(g).as_erased())
+            Some(m.resolve(g).expect("live ID").as_erased())
         );
         assert_eq!(
             map.handle_at(FileLoc::new(1, 4)),
-            Some(m.view(g).as_erased())
+            Some(m.resolve(g).expect("live ID").as_erased())
         );
         assert_eq!(map.handle_at(FileLoc::new(1, 5)), None);
         assert_eq!(map.handle_at(FileLoc::new(0, 0)), None);
@@ -348,25 +359,31 @@ mod tests {
     /// `query.start` and ends at-or-before `query.end` match.
     #[test]
     fn locmap_reverse_range_lookup() {
-        let m = module_new!("locmap_reverse_range_lookup").expect("fresh module");
+        let mut module = module_new!("locmap_reverse_range_lookup").expect("fresh module");
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
-        let g_inner = m
+        let g_inner = key
+            .globals()
             .add_external_global("g_inner", i32_ty.as_type())
             .expect("fresh global");
-        let g_far = m
+        let g_far = key
+            .globals()
             .add_external_global("g_far", i32_ty.as_type())
             .expect("fresh global");
 
         let mut map: LocMap<'_, _> = LocMap::default();
         let inner = FileLocRange::new(FileLoc::new(1, 0), FileLoc::new(2, 0));
         let far = FileLocRange::new(FileLoc::new(5, 0), FileLoc::new(6, 0));
-        map.add(m.view(g_inner).as_erased(), inner).unwrap();
-        map.add(m.view(g_far).as_erased(), far).unwrap();
+        map.add(m.resolve(g_inner).expect("live ID").as_erased(), inner)
+            .unwrap();
+        map.add(m.resolve(g_far).expect("live ID").as_erased(), far)
+            .unwrap();
 
         let outer = FileLocRange::new(FileLoc::new(1, 0), FileLoc::new(3, 0));
         assert_eq!(
             map.handle_at_range(outer),
-            Some(m.view(g_inner).as_erased())
+            Some(m.resolve(g_inner).expect("live ID").as_erased())
         );
 
         // Mismatched start — no hit.

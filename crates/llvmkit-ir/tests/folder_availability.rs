@@ -27,11 +27,11 @@ fn check_substitute(cfg: Cfg) -> IrResult<()> {
     let mut module = Module::dynamic("custom-fold");
     let mut layout = module.layout_token();
     let ir = layout.module();
-    let function = ir.view(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?);
+    let function = ir.resolve(ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?)?;
     let (argument,) = function.params();
-    let entry = function.append_basic_block(ir, "entry");
-    let definition = function.append_basic_block(ir, "definition");
-    let merge = function.append_basic_block(ir, "merge");
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let definition = function.append_basic_block(&mut layout, "definition")?;
+    let merge = function.append_basic_block(&mut layout, "merge")?;
 
     let entry_builder = IrBuilder::with_folder(&mut layout, NoFolder).try_position_at_end(entry)?;
     if matches!(cfg, Cfg::Bypasses) {
@@ -43,7 +43,7 @@ fn check_substitute(cfg: Cfg) -> IrResult<()> {
         IrBuilder::with_folder(&mut layout, NoFolder).try_position_at_end(definition)?;
     let prior = definition_builder.int_add(argument, 0i32, "prior")?;
     definition_builder.br(merge.id())?;
-    let folder = Reuse(ir.view(prior).as_erased());
+    let folder = Reuse(ir.resolve(prior)?.as_erased());
 
     if matches!(cfg, Cfg::Open) {
         let mut builder = IrBuilder::with_folder(&mut layout, folder).try_position_at_end(merge)?;
@@ -109,13 +109,14 @@ fn ordinary_folds_use_closed_cfg_evidence_for_callbr_results() -> IrResult<()> {
         let mut module = Module::dynamic("custom-callbr-fold");
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let function = ir.view(ir.add_typed_function::<i32, (bool,), _>("f", Linkage::External)?);
+        let function =
+            ir.resolve(ir.add_typed_function::<i32, (bool,), _>("f", Linkage::External)?)?;
         let (cond,) = function.params();
-        let entry = function.append_basic_block(ir, "entry");
-        let definition = function.append_basic_block(ir, "definition");
-        let direct = function.append_basic_block(ir, "direct");
-        let indirect = function.append_basic_block(ir, "indirect");
-        let merge = function.append_basic_block(ir, "merge");
+        let entry = function.append_basic_block(&mut layout, "entry")?;
+        let definition = function.append_basic_block(&mut layout, "definition")?;
+        let direct = function.append_basic_block(&mut layout, "direct")?;
+        let indirect = function.append_basic_block(&mut layout, "indirect")?;
+        let merge = function.append_basic_block(&mut layout, "merge")?;
 
         let branch = IrBuilder::at_end(&mut layout, entry)?;
         if bypass {

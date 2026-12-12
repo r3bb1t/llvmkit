@@ -70,14 +70,8 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
     ("global_ifunc.rs", "resolver", 1, GLOBAL),
     ("global_variable.rs", "as_constant", 1, GLOBAL),
     ("global_variable.rs", "as_global_constant_ptr", 1, INTERNED),
-    (
-        "global_variable.rs",
-        "as_global_constant_ptr_offset",
-        1,
-        INTERNED,
-    ),
+    ("global_variable.rs", "global_ptr_offset", 1, INTERNED),
     ("global_variable.rs", "initializer", 1, GLOBAL),
-    ("global_variable.rs", "ptr_offset", 1, INTERNED),
     ("global_variable.rs", "try_delta_from", 1, INTERNED),
     ("global_variable.rs", "try_delta_from_plus", 1, INTERNED),
     (

@@ -1,11 +1,11 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_argument_parent_function_is_not_a_mutable_route.rs:56:21
+  --> tests/compile_fail/verified_argument_parent_function_is_not_a_mutable_route.rs:64:21
    |
-56 |                 phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
+64 |                 phi.set_fast_math_flags(FastMathFlags::fast()).expect("set");
    |                     ^^^^^^^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |

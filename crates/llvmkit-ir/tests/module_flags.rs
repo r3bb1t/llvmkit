@@ -44,7 +44,10 @@ fn set_module_flag_int() -> Result<(), IrError> {
         let Some(MetadataKind::Constant(value_id)) = m.metadata_get(id) else {
             return None;
         };
-        m.view(value_id).to_const_int()?.try_zext_u64()
+        m.resolve(value_id)
+            .expect("live ID")
+            .to_const_int()?
+            .try_zext_u64()
     };
     assert_eq!(m.module_flag(&key), None);
     let val1 = m.metadata_constant(m.i32_type().const_int(1_u32))?;
@@ -72,7 +75,10 @@ fn set_module_flag_two_mod() -> Result<(), IrError> {
         let Some(MetadataKind::Constant(value_id)) = m.metadata_get(id) else {
             return None;
         };
-        m.view(value_id).to_const_int()?.try_zext_u64()
+        m.resolve(value_id)
+            .expect("live ID")
+            .to_const_int()?
+            .try_zext_u64()
     };
 
     // Set a flag to MA

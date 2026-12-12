@@ -20,10 +20,10 @@ fn demanded_bits_basic_trunc_zext_chain() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i8_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("test_mul", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let b_arg: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b_arg: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
 
     let add = b.int_add::<i32, _, _, _>(a, i32_ty.const_int(5_u32), "add")?;
     let mul = b.int_mul::<i32, _, _, _>(add, b_arg, "mul")?;
@@ -38,31 +38,31 @@ fn demanded_bits_basic_trunc_zext_chain() -> Result<(), IrError> {
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(add).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(add)?.as_erased())?),
         "00000000000000000000000011111111"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(mul).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(mul)?.as_erased())?),
         "00000000000000000000000011111111"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(trunc_i8).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(trunc_i8)?.as_erased())?),
         "11111111"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(trunc_i1).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(trunc_i1)?.as_erased())?),
         "1"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(zext).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(zext)?.as_erased())?),
         "11111111"
     );
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.view(trunc_i1).as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(m.resolve(trunc_i1)?.as_erased(), 0)?),
         "00000000000000000000000000000001"
     );
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.view(zext).as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(m.resolve(zext)?.as_erased(), 0)?),
         "1"
     );
     Ok(())
@@ -85,12 +85,12 @@ fn demanded_bits_add_and_or_carry_propagation() -> Result<(), IrError> {
         ],
     )?;
     let f = m.add_function_dyn("test_add", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let b_arg: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
-    let c: IntValue<'_, i32, _> = m.view(f).param(2)?.try_into()?;
-    let d: IntValue<'_, i32, _> = m.view(f).param(3)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let b_arg: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
+    let c: IntValue<'_, i32, _> = m.resolve(f)?.param(2)?.try_into()?;
+    let d: IntValue<'_, i32, _> = m.resolve(f)?.param(3)?.try_into()?;
 
     let and_a = b.int_and::<i32, _, _, _>(a, i32_ty.const_int(9_u32), "and.a")?;
     let and_b = b.int_and::<i32, _, _, _>(b_arg, i32_ty.const_int(9_u32), "and.b")?;
@@ -107,42 +107,42 @@ fn demanded_bits_add_and_or_carry_propagation() -> Result<(), IrError> {
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(and_a).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(and_a)?.as_erased())?),
         "00000000000000000000000000011110"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(and_b).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(and_b)?.as_erased())?),
         "00000000000000000000000000011010"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(and_c).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(and_c)?.as_erased())?),
         "00000000000000000000000000011010"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(and_d).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(and_d)?.as_erased())?),
         "00000000000000000000000000011010"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(or_bc).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(or_bc)?.as_erased())?),
         "00000000000000000000000000011010"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(or_dbc).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(or_dbc)?.as_erased())?),
         "00000000000000000000000000011010"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(add).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(add)?.as_erased())?),
         "00000000000000000000000000010000"
     );
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(mask).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(mask)?.as_erased())?),
         "11111111111111111111111111111111"
     );
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.view(and_d).as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(m.resolve(and_d)?.as_erased(), 0)?),
         "00000000000000000000000000000000"
     );
-    assert!(demanded.is_use_dead(m.view(and_d).as_erased(), 0)?);
+    assert!(demanded.is_use_dead(m.resolve(and_d)?.as_erased(), 0)?);
     Ok(())
 }
 
@@ -161,16 +161,16 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let rev_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.bitreverse.i8")?;
     let rev_host_ty = m.function_type(i8_ty, [i8_ty.as_type()])?;
     let rev_host = m.add_function_dyn("rev_host", rev_host_ty, Linkage::External)?;
-    let rev_entry = m.view(rev_host).append_basic_block(m, "entry");
-    let rev_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(rev_entry);
-    let rev_x: IntValue<'_, i8, _> = m.view(rev_host).param(0)?.try_into()?;
+    let rev_entry = m.resolve(rev_host)?.append_basic_block(&mut key, "entry")?;
+    let rev_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(rev_entry)?;
+    let rev_x: IntValue<'_, i8, _> = m.resolve(rev_host)?.param(0)?.try_into()?;
     let rev_call = rev_b
-        .call_builder(m.view(rev_fn))
+        .call_builder(m.resolve(rev_fn)?)
         .arg(rev_x)
         .name("rev")
         .build()?;
     let rev: IntValue<'_, i8, _> = rev_b
-        .view(rev_call)
+        .resolve(rev_call)?
         .return_value()
         .expect("bitreverse returns value")
         .try_into()?;
@@ -180,16 +180,18 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let swap_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i16")?;
     let swap_host_ty = m.function_type(i16_ty, [i16_ty.as_type()])?;
     let swap_host = m.add_function_dyn("swap_host", swap_host_ty, Linkage::External)?;
-    let swap_entry = m.view(swap_host).append_basic_block(m, "entry");
-    let swap_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(swap_entry);
-    let swap_x: IntValue<'_, i16, _> = m.view(swap_host).param(0)?.try_into()?;
+    let swap_entry = m
+        .resolve(swap_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let swap_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(swap_entry)?;
+    let swap_x: IntValue<'_, i16, _> = m.resolve(swap_host)?.param(0)?.try_into()?;
     let swap_call = swap_b
-        .call_builder(m.view(swap_fn))
+        .call_builder(m.resolve(swap_fn)?)
         .arg(swap_x)
         .name("swap")
         .build()?;
     let swap: IntValue<'_, i16, _> = swap_b
-        .view(swap_call)
+        .resolve(swap_call)?
         .return_value()
         .expect("bswap returns value")
         .try_into()?;
@@ -199,19 +201,21 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let fshl_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.fshl.i8")?;
     let fshl_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let fshl_host = m.add_function_dyn("fshl_host", fshl_host_ty, Linkage::External)?;
-    let fshl_entry = m.view(fshl_host).append_basic_block(m, "entry");
-    let fshl_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(fshl_entry);
-    let fshl_x: IntValue<'_, i8, _> = m.view(fshl_host).param(0)?.try_into()?;
-    let fshl_y: IntValue<'_, i8, _> = m.view(fshl_host).param(1)?.try_into()?;
+    let fshl_entry = m
+        .resolve(fshl_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let fshl_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(fshl_entry)?;
+    let fshl_x: IntValue<'_, i8, _> = m.resolve(fshl_host)?.param(0)?.try_into()?;
+    let fshl_y: IntValue<'_, i8, _> = m.resolve(fshl_host)?.param(1)?.try_into()?;
     let fshl_call = fshl_b
-        .call_builder(m.view(fshl_fn))
+        .call_builder(m.resolve(fshl_fn)?)
         .arg(fshl_x)
         .arg(fshl_y)
         .arg(i8_ty.const_int(4_u8))
         .name("fshl")
         .build()?;
     let fshl: IntValue<'_, i8, _> = fshl_b
-        .view(fshl_call)
+        .resolve(fshl_call)?
         .return_value()
         .expect("fshl returns value")
         .try_into()?;
@@ -221,19 +225,21 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let fshr_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.fshr.i8")?;
     let fshr_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let fshr_host = m.add_function_dyn("fshr_host", fshr_host_ty, Linkage::External)?;
-    let fshr_entry = m.view(fshr_host).append_basic_block(m, "entry");
-    let fshr_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(fshr_entry);
-    let fshr_x: IntValue<'_, i8, _> = m.view(fshr_host).param(0)?.try_into()?;
-    let fshr_y: IntValue<'_, i8, _> = m.view(fshr_host).param(1)?.try_into()?;
+    let fshr_entry = m
+        .resolve(fshr_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let fshr_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(fshr_entry)?;
+    let fshr_x: IntValue<'_, i8, _> = m.resolve(fshr_host)?.param(0)?.try_into()?;
+    let fshr_y: IntValue<'_, i8, _> = m.resolve(fshr_host)?.param(1)?.try_into()?;
     let fshr_call = fshr_b
-        .call_builder(m.view(fshr_fn))
+        .call_builder(m.resolve(fshr_fn)?)
         .arg(fshr_x)
         .arg(fshr_y)
         .arg(i8_ty.const_int(2_u8))
         .name("fshr")
         .build()?;
     let fshr: IntValue<'_, i8, _> = fshr_b
-        .view(fshr_call)
+        .resolve(fshr_call)?
         .return_value()
         .expect("fshr returns value")
         .try_into()?;
@@ -243,19 +249,22 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let fshr_zero_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let fshr_zero_host =
         m.add_function_dyn("fshr_zero_host", fshr_zero_host_ty, Linkage::External)?;
-    let fshr_zero_entry = m.view(fshr_zero_host).append_basic_block(m, "entry");
-    let fshr_zero_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(fshr_zero_entry);
-    let fshr_zero_x: IntValue<'_, i8, _> = m.view(fshr_zero_host).param(0)?.try_into()?;
-    let fshr_zero_y: IntValue<'_, i8, _> = m.view(fshr_zero_host).param(1)?.try_into()?;
+    let fshr_zero_entry = m
+        .resolve(fshr_zero_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let fshr_zero_b =
+        IrBuilder::with_folder(&mut key, NoFolder).position_at_end(fshr_zero_entry)?;
+    let fshr_zero_x: IntValue<'_, i8, _> = m.resolve(fshr_zero_host)?.param(0)?.try_into()?;
+    let fshr_zero_y: IntValue<'_, i8, _> = m.resolve(fshr_zero_host)?.param(1)?.try_into()?;
     let fshr_zero_call = fshr_zero_b
-        .call_builder(m.view(fshr_fn))
+        .call_builder(m.resolve(fshr_fn)?)
         .arg(fshr_zero_x)
         .arg(fshr_zero_y)
         .arg(i8_ty.const_int(8_u8))
         .name("fshr.zero")
         .build()?;
     let fshr_zero: IntValue<'_, i8, _> = fshr_zero_b
-        .view(fshr_zero_call)
+        .resolve(fshr_zero_call)?
         .return_value()
         .expect("fshr returns value")
         .try_into()?;
@@ -267,20 +276,23 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let wide_fshl_host_ty = m.function_type(i128_ty, [i128_ty.as_type(), i128_ty.as_type()])?;
     let wide_fshl_host =
         m.add_function_dyn("wide_fshl_host", wide_fshl_host_ty, Linkage::External)?;
-    let wide_fshl_entry = m.view(wide_fshl_host).append_basic_block(m, "entry");
-    let wide_fshl_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(wide_fshl_entry);
-    let wide_fshl_x: IntValue<'_, i128, _> = m.view(wide_fshl_host).param(0)?.try_into()?;
-    let wide_fshl_y: IntValue<'_, i128, _> = m.view(wide_fshl_host).param(1)?.try_into()?;
+    let wide_fshl_entry = m
+        .resolve(wide_fshl_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let wide_fshl_b =
+        IrBuilder::with_folder(&mut key, NoFolder).position_at_end(wide_fshl_entry)?;
+    let wide_fshl_x: IntValue<'_, i128, _> = m.resolve(wide_fshl_host)?.param(0)?.try_into()?;
+    let wide_fshl_y: IntValue<'_, i128, _> = m.resolve(wide_fshl_host)?.param(1)?.try_into()?;
     let wide_fshl_amount = i128_ty.const_ap_int(&ApInt::from_words(128, &[1, 1]))?;
     let wide_fshl_call = wide_fshl_b
-        .call_builder(m.view(wide_fshl_fn))
+        .call_builder(m.resolve(wide_fshl_fn)?)
         .arg(wide_fshl_x)
         .arg(wide_fshl_y)
         .arg(wide_fshl_amount)
         .name("wide.fshl")
         .build()?;
     let wide_fshl: IntValue<'_, i128, _> = wide_fshl_b
-        .view(wide_fshl_call)
+        .resolve(wide_fshl_call)?
         .return_value()
         .expect("fshl returns value")
         .try_into()?;
@@ -292,18 +304,20 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let umax_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.umax.i8")?;
     let umax_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let umax_host = m.add_function_dyn("umax_host", umax_host_ty, Linkage::External)?;
-    let umax_entry = m.view(umax_host).append_basic_block(m, "entry");
-    let umax_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(umax_entry);
-    let umax_x: IntValue<'_, i8, _> = m.view(umax_host).param(0)?.try_into()?;
-    let umax_y: IntValue<'_, i8, _> = m.view(umax_host).param(1)?.try_into()?;
+    let umax_entry = m
+        .resolve(umax_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let umax_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(umax_entry)?;
+    let umax_x: IntValue<'_, i8, _> = m.resolve(umax_host)?.param(0)?.try_into()?;
+    let umax_y: IntValue<'_, i8, _> = m.resolve(umax_host)?.param(1)?.try_into()?;
     let umax_call = umax_b
-        .call_builder(m.view(umax_fn))
+        .call_builder(m.resolve(umax_fn)?)
         .arg(umax_x)
         .arg(umax_y)
         .name("umax")
         .build()?;
     let umax: IntValue<'_, i8, _> = umax_b
-        .view(umax_call)
+        .resolve(umax_call)?
         .return_value()
         .expect("umax returns value")
         .try_into()?;
@@ -313,18 +327,20 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let umin_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.umin.i8")?;
     let umin_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let umin_host = m.add_function_dyn("umin_host", umin_host_ty, Linkage::External)?;
-    let umin_entry = m.view(umin_host).append_basic_block(m, "entry");
-    let umin_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(umin_entry);
-    let umin_x: IntValue<'_, i8, _> = m.view(umin_host).param(0)?.try_into()?;
-    let umin_y: IntValue<'_, i8, _> = m.view(umin_host).param(1)?.try_into()?;
+    let umin_entry = m
+        .resolve(umin_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let umin_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(umin_entry)?;
+    let umin_x: IntValue<'_, i8, _> = m.resolve(umin_host)?.param(0)?.try_into()?;
+    let umin_y: IntValue<'_, i8, _> = m.resolve(umin_host)?.param(1)?.try_into()?;
     let umin_call = umin_b
-        .call_builder(m.view(umin_fn))
+        .call_builder(m.resolve(umin_fn)?)
         .arg(umin_x)
         .arg(umin_y)
         .name("umin")
         .build()?;
     let umin: IntValue<'_, i8, _> = umin_b
-        .view(umin_call)
+        .resolve(umin_call)?
         .return_value()
         .expect("umin returns value")
         .try_into()?;
@@ -334,18 +350,20 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let smax_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.smax.i8")?;
     let smax_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let smax_host = m.add_function_dyn("smax_host", smax_host_ty, Linkage::External)?;
-    let smax_entry = m.view(smax_host).append_basic_block(m, "entry");
-    let smax_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(smax_entry);
-    let smax_x: IntValue<'_, i8, _> = m.view(smax_host).param(0)?.try_into()?;
-    let smax_y: IntValue<'_, i8, _> = m.view(smax_host).param(1)?.try_into()?;
+    let smax_entry = m
+        .resolve(smax_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let smax_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(smax_entry)?;
+    let smax_x: IntValue<'_, i8, _> = m.resolve(smax_host)?.param(0)?.try_into()?;
+    let smax_y: IntValue<'_, i8, _> = m.resolve(smax_host)?.param(1)?.try_into()?;
     let smax_call = smax_b
-        .call_builder(m.view(smax_fn))
+        .call_builder(m.resolve(smax_fn)?)
         .arg(smax_x)
         .arg(smax_y)
         .name("smax")
         .build()?;
     let smax: IntValue<'_, i8, _> = smax_b
-        .view(smax_call)
+        .resolve(smax_call)?
         .return_value()
         .expect("smax returns value")
         .try_into()?;
@@ -355,18 +373,20 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
     let smin_fn = m.get_or_insert_intrinsic_declaration_by_name("llvm.smin.i8")?;
     let smin_host_ty = m.function_type(i8_ty, [i8_ty.as_type(), i8_ty.as_type()])?;
     let smin_host = m.add_function_dyn("smin_host", smin_host_ty, Linkage::External)?;
-    let smin_entry = m.view(smin_host).append_basic_block(m, "entry");
-    let smin_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(smin_entry);
-    let smin_x: IntValue<'_, i8, _> = m.view(smin_host).param(0)?.try_into()?;
-    let smin_y: IntValue<'_, i8, _> = m.view(smin_host).param(1)?.try_into()?;
+    let smin_entry = m
+        .resolve(smin_host)?
+        .append_basic_block(&mut key, "entry")?;
+    let smin_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(smin_entry)?;
+    let smin_x: IntValue<'_, i8, _> = m.resolve(smin_host)?.param(0)?.try_into()?;
+    let smin_y: IntValue<'_, i8, _> = m.resolve(smin_host)?.param(1)?.try_into()?;
     let smin_call = smin_b
-        .call_builder(m.view(smin_fn))
+        .call_builder(m.resolve(smin_fn)?)
         .arg(smin_x)
         .arg(smin_y)
         .name("smin")
         .build()?;
     let smin: IntValue<'_, i8, _> = smin_b
-        .view(smin_call)
+        .resolve(smin_call)?
         .return_value()
         .expect("smin returns value")
         .try_into()?;
@@ -502,16 +522,16 @@ fn demanded_bits_ignore_mismatched_intrinsic_declarations() -> Result<(), IrErro
     let malformed = m.add_function_dyn("not.llvm.bitreverse.i8", fn_ty, Linkage::External)?;
     let host_ty = m.function_type(i16_ty, [i16_ty.as_type()])?;
     let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let x: IntValue<'_, i16, _> = m.view(host).param(0)?.try_into()?;
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let x: IntValue<'_, i16, _> = m.resolve(host)?.param(0)?.try_into()?;
     let call_call = b
-        .call_builder(m.view(malformed))
+        .call_builder(m.resolve(malformed)?)
         .arg(x)
         .name("rev")
         .build()?;
     let call: IntValue<'_, i16, _> = b
-        .view(call_call)
+        .resolve(call_call)?
         .return_value()
         .expect("lookalike returns value")
         .try_into()?;
@@ -538,9 +558,9 @@ fn operands_of_dead_integer_instruction_are_dead() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("dead", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let dead = b.int_and::<i32, _, _, _>(a, i32_ty.const_int(15_u32), "dead")?;
     b.ret(i32_ty.const_int(0_u32))?;
 
@@ -548,10 +568,10 @@ fn operands_of_dead_integer_instruction_are_dead() -> Result<(), IrError> {
     fam.register_pass(DemandedBitsAnalysis);
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
-    assert!(demanded.is_instruction_dead(m.view(dead).as_erased()));
-    assert!(demanded.is_use_dead(m.view(dead).as_erased(), 0)?);
+    assert!(demanded.is_instruction_dead(m.resolve(dead)?.as_erased()));
+    assert!(demanded.is_use_dead(m.resolve(dead)?.as_erased(), 0)?);
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.view(dead).as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(m.resolve(dead)?.as_erased(), 0)?),
         "00000000000000000000000000000000"
     );
     Ok(())
@@ -569,8 +589,8 @@ fn simplify_demanded_bits_replaces_known_demanded_low_bits() -> Result<(), IrErr
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i8_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let lhs = i32_ty.const_int(0xffff_0000_u32);
     let high = b.int_and::<i32, _, _, _>(lhs, i32_ty.const_int(0x0000_00ff_u32), "high")?;
     let lo = b.trunc(high, i8_ty, "lo")?;
@@ -581,7 +601,7 @@ fn simplify_demanded_bits_replaces_known_demanded_low_bits() -> Result<(), IrErr
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     let dl = m.data_layout();
     let query = ValueTrackingQuery::new(&dl);
-    let simplified = simplify_demanded_bits(m.view(high).as_erased(), demanded, &query)?;
+    let simplified = simplify_demanded_bits(m.resolve(high)?.as_erased(), demanded, &query)?;
 
     assert!(simplified.demanded_bits_changed());
     assert_eq!(
@@ -593,7 +613,7 @@ fn simplify_demanded_bits_replaces_known_demanded_low_bits() -> Result<(), IrErr
     // The result hands back a storable id; view + narrow it to read the
     // constant's bits.
     let replacement: Constant<'_, _> = m
-        .view(replacement)
+        .resolve(replacement)?
         .as_erased()
         .try_into()
         .expect("the replacement is a constant");
@@ -618,8 +638,8 @@ fn simplify_demanded_bits_pass_folds_known_demanded_low_bits() -> Result<(), IrE
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i8_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let lhs = i32_ty.const_int(0xffff_0000_u32);
     let high = b.int_and::<i32, _, _, _>(lhs, i32_ty.const_int(0x0000_00ff_u32), "high")?;
     let lo = b.trunc(high, i8_ty, "lo")?;
@@ -660,14 +680,14 @@ fn simplify_demanded_bits_pass_ports_and_zext_and() -> Result<(), IrError> {
     let i5_ty = m.int_type_n::<5>();
     let fn_ty = m.function_type(i5_ty, [i3_ty.as_type()])?;
     let f = m.add_function_dyn("AndZextAnd", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, Width<3>, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, Width<3>, _> = m.resolve(f)?.param(0)?.try_into()?;
     let op1_rhs = i3_ty.const_ap_int(&ApInt::from_words(3, &[3]))?;
     let op2_rhs = i5_ty.const_ap_int(&ApInt::from_words(5, &[14]))?;
     let op1 = b.int_and::<Width<3>, _, _, _>(a, op1_rhs, "op1")?;
-    let cast = b.zext_dyn(b.view(op1).as_dyn(), i5_ty.as_dyn(), "cast")?;
-    let op2 = b.int_and_dyn(b.view(cast).as_erased(), op2_rhs.as_erased(), "op2")?;
+    let cast = b.zext_dyn(b.resolve(op1)?.as_dyn(), i5_ty.as_dyn(), "cast")?;
+    let op2 = b.int_and_dyn(b.resolve(cast)?.as_erased(), op2_rhs.as_erased(), "op2")?;
     b.ret(op2)?;
 
     let before = format!("{m}");
@@ -710,38 +730,38 @@ fn simplify_demanded_bits_pass_drops_stale_zext_nneg_after_operand_replacement()
     let i5_ty = m.int_type_n::<5>();
     let fn_ty = m.function_type(i5_ty, [i3_ty.as_type()])?;
     let f = m.add_function_dyn("DropStaleZextNNeg", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, Width<3>, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, Width<3>, _> = m.resolve(f)?.param(0)?.try_into()?;
     let proof_mask = i3_ty.const_ap_int(&ApInt::from_words(3, &[3]))?;
     let proof = b.int_and::<Width<3>, _, _, _>(a, proof_mask, "proof")?;
     let cast = b.zext_with_flags_dyn(
-        b.view(proof).as_dyn(),
+        b.resolve(proof)?.as_dyn(),
         i5_ty.as_dyn(),
         ZextFlags::new().nneg(),
         "cast",
     )?;
     let low_mask = i5_ty.const_ap_int(&ApInt::from_words(5, &[3]))?;
-    let low = b.int_and_dyn(b.view(cast).as_erased(), low_mask.as_erased(), "low")?;
+    let low = b.int_and_dyn(b.resolve(cast)?.as_erased(), low_mask.as_erased(), "low")?;
     b.ret(low)?;
 
     let mutate_fn_ty = m.function_type(i5_ty, [i3_ty.as_type()])?;
     let mutate_f =
         m.add_function_dyn("DropStaleZextNNegMutate", mutate_fn_ty, Linkage::External)?;
-    let mutate_entry = m.view(mutate_f).append_basic_block(m, "entry");
-    let mutate_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(mutate_entry);
-    let mutate_arg: IntValue<'_, Width<3>, _> = m.view(mutate_f).param(0)?.try_into()?;
+    let mutate_entry = m.resolve(mutate_f)?.append_basic_block(&mut key, "entry")?;
+    let mutate_b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(mutate_entry)?;
+    let mutate_arg: IntValue<'_, Width<3>, _> = m.resolve(mutate_f)?.param(0)?.try_into()?;
     let sign_bit = i3_ty.const_ap_int(&ApInt::from_words(3, &[4]))?;
     let sign_mut = mutate_b.int_or::<Width<3>, _, _, _>(mutate_arg, sign_bit, "sign.mut")?;
     let proof_mut = mutate_b.int_xor::<Width<3>, _, _, _>(sign_mut, sign_bit, "proof.mut")?;
     let cast_mut = mutate_b.zext_with_flags_dyn(
-        mutate_b.view(proof_mut).as_dyn(),
+        mutate_b.resolve(proof_mut)?.as_dyn(),
         i5_ty.as_dyn(),
         ZextFlags::new().nneg(),
         "cast.mut",
     )?;
     let low_mut = mutate_b.int_and_dyn(
-        mutate_b.view(cast_mut).as_erased(),
+        mutate_b.resolve(cast_mut)?.as_erased(),
         low_mask.as_erased(),
         "low.mut",
     )?;
@@ -801,9 +821,9 @@ fn simplify_demanded_bits_pass_erases_dead_integer_chain() -> Result<(), IrError
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let dead0 = b.int_and::<i32, _, _, _>(x, i32_ty.const_int(15_u32), "dead0")?;
     let _dead1 = b.int_xor::<i32, _, _, _>(dead0, i32_ty.const_int(3_u32), "dead1")?;
     b.ret(i32_ty.const_int(0_u32))?;
@@ -831,10 +851,10 @@ fn variable_lshr_demands_source_bits_that_can_reach_low_result() -> Result<(), I
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i1_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let amount: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let amount: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let masked = b.int_and::<i32, _, _, _>(a, i32_ty.const_int(256_u32), "masked")?;
     let shifted = b.int_lshr::<i32, _, _, _>(masked, amount, "shifted")?;
     let lo = b.trunc(shifted, i1_ty, "lo")?;
@@ -844,7 +864,7 @@ fn variable_lshr_demands_source_bits_that_can_reach_low_result() -> Result<(), I
     fam.register_pass(DemandedBitsAnalysis);
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(masked).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(masked)?.as_erased())?),
         "11111111111111111111111111111111"
     );
 
@@ -871,10 +891,10 @@ fn variable_lshr_with_known_amount_range_demands_reachable_source_bits() -> Resu
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i1_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let amount: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let amount: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let amount_range =
         b.int_and::<i32, _, _, _>(amount, i32_ty.const_int(3_u32), "amount.range")?;
     let shifted = b.int_lshr::<i32, _, _, _>(a, amount_range, "shifted")?;
@@ -885,7 +905,7 @@ fn variable_lshr_with_known_amount_range_demands_reachable_source_bits() -> Resu
     fam.register_pass(DemandedBitsAnalysis);
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.view(shifted).as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(m.resolve(shifted)?.as_erased(), 0)?),
         "00000000000000000000000000001111"
     );
     Ok(())
@@ -908,8 +928,8 @@ fn a_vector_of_floats_is_demanded_at_its_scalar_width() -> Result<(), IrError> {
         [fixed.as_type(), scalable.as_type(), f32_ty.as_type()],
     )?;
     let f = m.add_function_dyn("floats", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     b.ret_void()?;
 
     let mut fam = FunctionAnalysisManager::new();
@@ -917,7 +937,7 @@ fn a_vector_of_floats_is_demanded_at_its_scalar_width() -> Result<(), IrError> {
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     for index in 0..3 {
-        let value = m.view(f).param(index)?.as_erased();
+        let value = m.resolve(f)?.param(index)?.as_erased();
         assert_eq!(
             demanded.demanded_bits(value)?.bit_width(),
             32,
@@ -953,10 +973,10 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
         [i32_ty.as_type(), ptr_ty.as_type(), tuple, wide],
     )?;
     let f = m.add_function_dyn("no_width", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let p: PointerValue<'_, SpaceDyn, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let p: PointerValue<'_, SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add::<i32, _, _, _>(x, i32_ty.const_int(1_u32), "sum")?;
     let store = b.store(sum, p)?.to_erased();
     b.ret_void()?;
@@ -966,7 +986,7 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert_eq!(
-        bits(demanded.demanded_bits(m.view(sum).as_erased())?),
+        bits(demanded.demanded_bits(m.resolve(sum)?.as_erased())?),
         "11111111111111111111111111111111"
     );
     assert_eq!(
@@ -982,13 +1002,13 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
         })
     );
     assert_eq!(
-        demanded.demanded_bits(m.view(f).param(2)?.as_erased()),
+        demanded.demanded_bits(m.resolve(f)?.param(2)?.as_erased()),
         Err(IrError::ScalableBitWidth {
             kind: TypeKindLabel::Struct
         })
     );
     assert_eq!(
-        demanded.demanded_bits(m.view(f).param(3)?.as_erased()),
+        demanded.demanded_bits(m.resolve(f)?.param(3)?.as_erased()),
         Err(IrError::BitWidthTooWide {
             kind: TypeKindLabel::Array,
             bits: 1 << 35

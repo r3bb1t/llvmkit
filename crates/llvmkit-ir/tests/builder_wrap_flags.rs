@@ -26,12 +26,12 @@ fn add_nuw_nsw_flags_round_trip() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("addf", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let r = b.int_add_with_flags(lhs, rhs, AddFlags::new().nuw().nsw(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     let add = match inst.kind() {
         Some(InstructionKind::Add(a)) => a,
         _ => panic!("expected Add"),
@@ -57,12 +57,12 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
 
     let sub_fn = m.add_function_dyn("sub_f", fn_ty, Linkage::External)?;
-    let entry = m.view(sub_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(sub_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(sub_fn).param(1)?.try_into()?;
+    let entry = m.resolve(sub_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(sub_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(sub_fn)?.param(1)?.try_into()?;
     let r = b.int_sub_with_flags(lhs, rhs, SubFlags::new().nuw(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Sub(s)) = inst.kind() {
         assert!(s.has_no_unsigned_wrap());
     } else {
@@ -71,12 +71,12 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     b.ret(r)?;
 
     let mul_fn = m.add_function_dyn("mul_f", fn_ty, Linkage::External)?;
-    let entry = m.view(mul_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(mul_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(mul_fn).param(1)?.try_into()?;
+    let entry = m.resolve(mul_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(mul_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(mul_fn)?.param(1)?.try_into()?;
     let r = b.int_mul_with_flags(lhs, rhs, MulFlags::new().nuw(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Mul(s)) = inst.kind() {
         assert!(s.has_no_unsigned_wrap());
     } else {
@@ -85,12 +85,12 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     b.ret(r)?;
 
     let shl_fn = m.add_function_dyn("shl_f", fn_ty, Linkage::External)?;
-    let entry = m.view(shl_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(shl_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(shl_fn).param(1)?.try_into()?;
+    let entry = m.resolve(shl_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(shl_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(shl_fn)?.param(1)?.try_into()?;
     let r = b.int_shl_with_flags(lhs, rhs, ShlFlags::new().nuw(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Shl(s)) = inst.kind() {
         assert!(s.has_no_unsigned_wrap());
     } else {
@@ -115,12 +115,12 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
 
     let udiv_fn = m.add_function_dyn("udiv_f", fn_ty, Linkage::External)?;
-    let entry = m.view(udiv_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(udiv_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(udiv_fn).param(1)?.try_into()?;
+    let entry = m.resolve(udiv_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(udiv_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(udiv_fn)?.param(1)?.try_into()?;
     let r = b.int_udiv_with_flags(lhs, rhs, UdivFlags::new().exact(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Udiv(s)) = inst.kind() {
         assert!(s.is_exact());
     } else {
@@ -129,12 +129,12 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     b.ret(r)?;
 
     let sdiv_fn = m.add_function_dyn("sdiv_f", fn_ty, Linkage::External)?;
-    let entry = m.view(sdiv_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(sdiv_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(sdiv_fn).param(1)?.try_into()?;
+    let entry = m.resolve(sdiv_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(sdiv_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(sdiv_fn)?.param(1)?.try_into()?;
     let r = b.int_sdiv_with_flags(lhs, rhs, SdivFlags::new().exact(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Sdiv(s)) = inst.kind() {
         assert!(s.is_exact());
     } else {
@@ -143,12 +143,12 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     b.ret(r)?;
 
     let lshr_fn = m.add_function_dyn("lshr_f", fn_ty, Linkage::External)?;
-    let entry = m.view(lshr_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(lshr_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(lshr_fn).param(1)?.try_into()?;
+    let entry = m.resolve(lshr_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(lshr_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(lshr_fn)?.param(1)?.try_into()?;
     let r = b.int_lshr_with_flags(lhs, rhs, LshrFlags::new().exact(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Lshr(s)) = inst.kind() {
         assert!(s.is_exact());
     } else {
@@ -157,12 +157,12 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     b.ret(r)?;
 
     let ashr_fn = m.add_function_dyn("ashr_f", fn_ty, Linkage::External)?;
-    let entry = m.view(ashr_fn).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(ashr_fn).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(ashr_fn).param(1)?.try_into()?;
+    let entry = m.resolve(ashr_fn)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(ashr_fn)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(ashr_fn)?.param(1)?.try_into()?;
     let r = b.int_ashr_with_flags(lhs, rhs, AshrFlags::new().exact(), "r")?;
-    let inst = InstructionView::try_from(b.view(r).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     if let Some(InstructionKind::Ashr(s)) = inst.kind() {
         assert!(s.is_exact());
     } else {

@@ -41,8 +41,8 @@
 //!         'context: 'edit,
 //!         Self: 'context,
 //!     {
-//!         let rewrite = cx.mutate(); // consumes `cx`; no all-preserved report left
-//!         rewrite.module_mut().add_global("marker", 0i32)?; // literal initializer
+//!         let mut rewrite = cx.mutate(); // consumes `cx`; no all-preserved report left
+//!         rewrite.globals().add_global("marker", 0i32)?; // literal initializer
 //!         Ok(rewrite.done()) // RewriteModule floor: nothing preserved
 //!     }
 //! }
@@ -69,7 +69,7 @@ use super::BasicBlock;
 use super::IrResult;
 use super::basic_block::IntoBasicBlockLabel;
 use super::block_params::BlockParamsDyn;
-use super::block_state::Terminated;
+use super::block_state::{Terminated, Unterminated};
 use super::capability::{Capability, ReadOnly};
 use super::constants::ConstantIntValue;
 use super::error::{
@@ -80,12 +80,14 @@ use super::function::{BlockPlacement, FunctionBasicBlocks, FunctionValue};
 use super::instr_types::{BranchInstData, BranchKind, Opcode};
 use super::instruction::InstructionKindData;
 use super::instruction::{
-    ComputationInstruction, Instruction, InstructionView, NonTerminator, PhiKind,
-    PlacedInstruction, ReplaceableTerminator, TerminatorKind, state,
+    ComputationInstruction, ComputationTarget, Instruction, InstructionView, NonTerminator,
+    PhiKind, PlacedInstruction, ReplaceableTerminator, TerminatorKind, state,
 };
 use super::intrinsics::IntrinsicId;
 use super::ir_builder::constant_folder::ConstantFolder;
+use super::ir_builder::folder::IrBuilderFolder;
 use super::ir_builder::{InPass, InsertPoint, InsertionPlace, IrBuilder, PositionedBefore};
+use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, Unverified};
 use super::pass_access::{
@@ -931,7 +933,12 @@ where
         &self,
         declarations: &[PhiInsertion<'m, B>],
     ) -> IrResult<Vec<ValueId<B>>> {
-        let values = insert_phi_batch(self.module_mut(), self.function(), declarations)?;
+        let values = insert_phi_batch(
+            self.module_mut(),
+            self.function(),
+            declarations,
+            &self.writer_revision,
+        )?;
         if !values.is_empty() {
             self.record_body_edit();
             if let Some(worklist) = self.worklist.borrow_mut().as_mut() {
@@ -967,9 +974,11 @@ where
 
     /// Re-admit an owned computation match and clone it at a fresh anchor.
     /// Both the source and anchor must still belong to this function.
+    /// The editor checks retained computation and analysis dependencies
+    /// before inserting the clone, even after earlier writes in this edit.
     pub fn clone_target_before<A: Capability>(
         &mut self,
-        target: &crate::ComputationTarget<B>,
+        target: &ComputationTarget<B>,
         anchor: PlacedInstruction<'m, B, A>,
         name: &str,
     ) -> IrResult<ValueId<B>> {
@@ -1000,7 +1009,10 @@ where
         if before.opcode() == Opcode::Phi || before.opcode().is_eh_pad() {
             return Err(InstructionCloneError::InvalidAnchor.into());
         }
-        let block = self.module.view(anchor.block()).to_block::<Terminated>();
+        let block = self
+            .module
+            .resolve(anchor.block())?
+            .to_block::<Terminated>();
         // Verifier::verifyMustTailCall requires the suffix to stay contiguous.
         if block
             .instructions()
@@ -1043,14 +1055,14 @@ where
         let insert = |binding| -> IrResult<_> {
             let edit = core.begin_publication(Some(&self.writer_revision))?;
             let id = super::instruction::push_instruction(
-                core,
+                &edit,
                 source.ty().slot_trusting_same_module(),
                 Some(block.slot_trusting_same_module()),
                 instruction.kind.clone(),
                 binding,
             );
-            super::instruction::copy_debug_location(core, source_slot, id);
-            block.insert_instruction_before(id, before_slot)?;
+            super::instruction::copy_debug_location(&edit, source_slot, id);
+            block.insert_instruction_before(&edit, id, before_slot)?;
             Ok((id, (id, edit)))
         };
         let (id, edit) = if name.is_empty() {
@@ -1391,14 +1403,14 @@ where
             .module
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
-        self.erase_unused_in(id);
+        self.erase_unused_in(&edit, id);
         edit.complete();
         Ok(())
     }
 
     // The caller has admitted an attached non-terminator, armed publication
     // and ruled out every remaining use, including debug records.
-    fn erase_unused_in(&self, id: ValueSlot) {
+    fn erase_unused_in(&self, edit: &crate::module::PendingSemanticEdit<'_>, id: ValueSlot) {
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
         // Capture operand ids before erasing (erase drops their uses). Push them
         // all unconditionally — `Worklist::pop` is panic-safe and skips any id that
@@ -1411,7 +1423,7 @@ where
             }
             wl.remove(ValueId::from_raw(tag, id));
         }
-        inst.erase_from_parent_in(self.module);
+        inst.erase_from_parent_in(edit);
         self.dirty.set(true);
     }
 
@@ -1441,7 +1453,7 @@ where
             edit.complete();
             return Ok(false);
         }
-        self.erase_unused_in(id);
+        self.erase_unused_in(&edit, id);
         edit.complete();
         Ok(true)
     }
@@ -1512,7 +1524,7 @@ where
             Vec::new()
         };
         let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
-        inst.replace_all_uses_in(self.module, replacement)?;
+        inst.replace_all_uses_in(self.module, Some(&self.writer_revision), replacement)?;
         if let Some(wl) = self.worklist.borrow_mut().as_mut() {
             for user_id in users {
                 wl.push(user_id);
@@ -1520,6 +1532,18 @@ where
         }
         self.dirty.set(true);
         Ok(())
+    }
+
+    /// Fold a live instruction of this function. The patch grants authority
+    /// to publish constant users even when the worklist exposes read handles.
+    pub fn constant_fold_instruction(
+        &self,
+        instruction: &InstructionView<'m, B, ReadOnly>,
+        dl: &crate::DataLayout,
+        tli: Option<&crate::TargetLibraryInfo>,
+    ) -> IrResult<Option<crate::Constant<'m, B, ReadOnly>>> {
+        self.admit_instruction(instruction)?;
+        crate::analysis::constant_folding::constant_fold_instruction_in(instruction, dl, tli)
     }
 
     fn admit_instruction<C2: Capability>(
@@ -1789,6 +1813,7 @@ where
             self.function(),
             plan,
             self.cfg_updates.get_mut(),
+            &self.patch.writer_revision,
         )?;
         if changed {
             self.patch.record_body_edit();
@@ -1862,6 +1887,7 @@ where
         // Each cell is written only after the new block has its terminator.
         let target;
         let forwarding;
+        let edit;
         match (&instruction.kind, occurrence) {
             (InstructionKindData::Br(branch), occurrence) => {
                 let mut kind = branch.kind.borrow_mut();
@@ -1884,12 +1910,14 @@ where
                     _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
                 target = *destination;
-                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                (forwarding, edit) =
+                    self.forwarding_block(source, terminator_slot, target, name)?;
                 *destination = forwarding.slot_trusting_same_module();
             }
             (InstructionKindData::Switch(switch), SplitSuccessor::SwitchDefault) => {
                 target = switch.default_bb.get();
-                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                (forwarding, edit) =
+                    self.forwarding_block(source, terminator_slot, target, name)?;
                 switch
                     .default_bb
                     .set(forwarding.slot_trusting_same_module());
@@ -1901,12 +1929,14 @@ where
                     .find(|(value, _)| value.get() == case)
                     .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
                 target = *destination;
-                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                (forwarding, edit) =
+                    self.forwarding_block(source, terminator_slot, target, name)?;
                 *destination = forwarding.slot_trusting_same_module();
             }
             (InstructionKindData::Invoke(invoke), SplitSuccessor::InvokeNormal) => {
                 target = invoke.normal_dest.get();
-                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                (forwarding, edit) =
+                    self.forwarding_block(source, terminator_slot, target, name)?;
                 invoke
                     .normal_dest
                     .set(forwarding.slot_trusting_same_module());
@@ -1943,7 +1973,8 @@ where
                 }) {
                     return Err(CfgEditError::SplitCallBrLandingPadEdge.into());
                 }
-                forwarding = self.forwarding_block(source, terminator_slot, target, name);
+                (forwarding, edit) =
+                    self.forwarding_block(source, terminator_slot, target, name)?;
                 destination.set(forwarding.slot_trusting_same_module());
             }
             _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
@@ -1971,8 +2002,8 @@ where
                 *predecessor = forwarding_slot;
             }
         }
-        crate::cfg::sync_block_uses(module_ref, terminator_slot, target);
-        crate::cfg::sync_block_uses(module_ref, terminator_slot, forwarding_slot);
+        crate::cfg::sync_block_uses(&edit, terminator_slot, target);
+        crate::cfg::sync_block_uses(&edit, terminator_slot, forwarding_slot);
 
         let raw_id = |slot| BlockId::from_raw(module.id(), slot);
         let mut updates = self.cfg_updates.borrow_mut();
@@ -1980,6 +2011,7 @@ where
         updates.push(CfgUpdate::insert(raw_id(source), forwarding.id()));
         updates.push(CfgUpdate::insert(forwarding.id(), raw_id(target)));
         self.patch.dirty.set(true);
+        edit.complete();
         Ok(forwarding.id())
     }
 
@@ -2004,12 +2036,24 @@ where
         source_terminator: ValueSlot,
         target: ValueSlot,
         name: &str,
-    ) -> BasicBlock<'m, Dyn, Terminated, B> {
+    ) -> IrResult<(
+        BasicBlock<'m, Dyn, Terminated, B>,
+        crate::module::PendingSemanticEdit<'m>,
+    )> {
         let module = self.patch.module_mut();
-        let function = module.view(self.function().id());
-        let block = function.insert_basic_block_unchecked(BlockPlacement::After(source), name);
+        let function = self
+            .function()
+            .as_function()
+            .admitted_at(module.capability_ref())?;
+        self.resolve_basic_block(BlockId::from_raw(module.id(), target))?;
+        let name = function.data().symbol_table.prepare_local_name(name)?;
+        let edit = module
+            .core_ref()
+            .begin_publication(Some(&self.patch.writer_revision))?;
+        let block =
+            function.insert_basic_block_unchecked(&edit, BlockPlacement::After(source), name);
         let terminator = super::instruction::push_instruction(
-            module.core_ref(),
+            &edit,
             module.void_type().as_type().slot_trusting_same_module(),
             Some(block.slot_trusting_same_module()),
             InstructionKindData::Br(BranchInstData {
@@ -2018,9 +2062,9 @@ where
             None,
         );
         // Same location rule as SplitKnownCriticalEdge (BreakCriticalEdges.cpp).
-        super::instruction::copy_debug_location(module.core_ref(), source_terminator, terminator);
-        block.append_instruction(terminator);
-        block.retag_termination()
+        super::instruction::copy_debug_location(&edit, source_terminator, terminator);
+        block.append_instruction(&edit, terminator);
+        Ok((block.retag_termination(), edit))
     }
 
     /// Replace an ordinary branch or switch with a branch while preserving
@@ -2103,20 +2147,24 @@ where
         }
 
         let parent = block.slot_trusting_same_module();
+        let edit = module
+            .core_ref()
+            .begin_publication(Some(&self.patch.writer_revision))?;
         let id = super::instruction::push_instruction(
-            module.core_ref(),
+            &edit,
             module.void_type().as_type().slot_trusting_same_module(),
             Some(parent),
             kind,
             None,
         );
         let new = InstructionView::from_parts(id, module_ref);
-        super::instruction::copy_debug_location(module.core_ref(), old, id);
+        super::instruction::copy_debug_location(&edit, old, id);
         block
-            .insert_instruction_after(id, old)
+            .insert_instruction_after(&edit, id, old)
             .expect("the replaced terminator is the block's last instruction");
-        Instruction::<state::Attached, B>::from_parts(old, module_ref).erase_from_parent_in(module);
+        Instruction::<state::Attached, B>::from_parts(old, module_ref).erase_from_parent_in(&edit);
         self.patch.record_body_edit();
+        edit.complete();
         Ok(new.to_erased().id())
     }
 
@@ -2394,7 +2442,12 @@ where
         let source_id = source.id().as_dyn();
         let successors = crate::cfg::block_successors(&source);
 
-        let new_block = source.split_at_in(self.patch.module_mut(), before, name)?;
+        let new_block = source.split_at_in(
+            self.patch.module_mut(),
+            before,
+            name,
+            Some(&self.patch.writer_revision),
+        )?;
         let new_id = new_block.id().as_dyn();
 
         let mut log = self.cfg_updates.borrow_mut();
@@ -2440,11 +2493,12 @@ where
     /// immaterial.
     fn drop_incoming_from_pred(
         &self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
         block: &BasicBlock<'m, Dyn, Terminated, B>,
         pred_id: ValueSlot,
         keep: usize,
-    ) -> IrResult<()> {
-        let ctx = self.patch.module_mut().core_ref().context();
+    ) {
+        let ctx = edit.core().context();
         // Pass 1: drop `pred_id`'s incomings beyond the first `keep`, collecting
         // phis left with none.
         let mut emptied: Vec<ValueSlot> = Vec::new();
@@ -2491,12 +2545,25 @@ where
         // Pass 2: an emptied phi is unprintable, so replace its uses with poison
         // (of its own type, so RAUW cannot type-mismatch) and detach it. RAUW
         // first (redirect users), erase second (unlink from the block).
-        let module = self.patch.module_mut().module_ref();
+        let module = self.patch.module_mut().capability_ref();
         for inst_id in emptied {
-            let view = InstructionView::from_parts(inst_id, module);
-            let poison = view.ty().poison();
-            self.replace_all_uses(&view, poison)?;
-            self.erase(&NonTerminator::from_view_unchecked(view))?;
+            let inst = Instruction::<state::Attached, B>::from_parts(inst_id, module);
+            let poison = inst.as_view().ty().poison();
+            inst.replace_and_erase_in(edit, poison.slot_trusting_same_module());
+        }
+    }
+
+    // A second typed handle can survive a split or a branch collapse.
+    fn admit_terminator(
+        &self,
+        block: &BasicBlock<'m, Dyn, Terminated, B>,
+        expected: ValueSlot,
+    ) -> IrResult<()> {
+        if block
+            .terminator()
+            .is_none_or(|current| current.slot_trusting_same_module() != expected)
+        {
+            return Err(CfgEditError::MissingSuccessorOccurrence.into());
         }
         Ok(())
     }
@@ -2526,11 +2593,19 @@ where
         // The edit mutates `from`'s terminator, so the block is re-resolved at
         // this context's own `Mutable` reference; the view is `ReadOnly`.
         let from_block = self.resolve_basic_block(from.id())?;
+        self.admit_terminator(&from_block, term_id)?;
         // Internal: the pass's own block, read in its own module.
         let from_id = from_block.slot_trusting_same_module();
         let ctx = self.patch.module_mut().core_ref().context();
 
-        // Mutate the terminator and learn the removed target block.
+        // Reserve only once the occurrence is known to be current.
+        let begin = || {
+            self.patch
+                .module_mut()
+                .core_ref()
+                .begin_publication(Some(&self.patch.writer_revision))
+        };
+        let edit;
         let target_id = match slot {
             EditSlot::SwitchCase(id) => {
                 let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
@@ -2543,6 +2618,7 @@ where
                 // each dropped case-value's use-list (the case value is an SSA
                 // operand of the switch).
                 let mut dropped_case_values: Vec<ValueSlot> = Vec::new();
+                edit = begin()?;
                 switch.cases.borrow_mut().retain(|(case_val, dest)| {
                     if *dest == id {
                         dropped_case_values.push(case_val.get());
@@ -2574,7 +2650,7 @@ where
                         else_bb,
                     } = &*kind
                     else {
-                        unreachable!("remove_slot: branch-arm slot on an unconditional `br`");
+                        return Err(CfgEditError::MissingSuccessorOccurrence.into());
                     };
                     match slot {
                         EditSlot::BrThen => (cond.get(), *then_bb, *else_bb),
@@ -2582,6 +2658,7 @@ where
                         _ => unreachable!("remove_slot: outer arm restricts slot to a branch arm"),
                     }
                 };
+                edit = begin()?;
                 *branch.kind.borrow_mut() = BranchKind::Unconditional(surviving);
                 ctx.remove_use(cond_id, ValueUse::Instruction(term_id));
                 removed
@@ -2610,8 +2687,8 @@ where
             .iter()
             .filter(|succ| **succ == target_id)
             .count();
-        crate::cfg::sync_block_uses(from_block.module_ref(), term_id, target_id);
-        self.drop_incoming_from_pred(&target_block, from_id, surviving)?;
+        crate::cfg::sync_block_uses(&edit, term_id, target_id);
+        self.drop_incoming_from_pred(&edit, &target_block, from_id, surviving);
 
         // Internal: both are blocks of the function under edit.
         let module_id = from_block.module_ref().id();
@@ -2620,6 +2697,7 @@ where
             BlockId::from_raw(module_id, target_id),
         ));
         self.patch.dirty.set(true);
+        edit.complete();
         Ok(())
     }
 
@@ -2657,6 +2735,7 @@ where
         // The edit mutates `from`'s terminator, so the block is re-resolved at
         // this context's own `Mutable` reference; the view is `ReadOnly`.
         let from_block = self.resolve_basic_block(from.id())?;
+        self.admit_terminator(&from_block, term_id)?;
         // Internal: the pass's own block, read in its own module.
         let from_id = from_block.slot_trusting_same_module();
         // Resolve the target *first*: an id from another module, or a block of
@@ -2700,24 +2779,15 @@ where
         // Collect `new_to`'s leading phis (its block parameters) and validate
         // `phi_values` against them BEFORE mutating — all-or-nothing, mirroring
         // the block-argument branch builder.
-        let mut param_phis: Vec<ValueSlot> = Vec::new();
-        for inst_id in new_block.instruction_ids() {
-            let ValueKindData::Instruction(inst) = &ctx.value_data(inst_id).kind else {
-                continue;
-            };
-            let InstructionKindData::Phi(_) = &inst.kind else {
-                break;
-            };
-            param_phis.push(inst_id);
-        }
+        let param_phis = crate::basic_block::block_parameter_phis(from_block.module_ref(), new_id);
         if param_phis.len() != phi_values.len() {
             return Err(IrError::PhiArgArityMismatch {
                 expected: param_phis.len(),
                 got: phi_values.len(),
             });
         }
-        for (phi_id, value) in param_phis.iter().zip(phi_values.iter()) {
-            let phi_ty = ctx.value_data(*phi_id).ty;
+        for (phi, value) in param_phis.iter().zip(phi_values.iter()) {
+            let phi_ty = phi.ty;
             // Internal: each value was resolved against this module above.
             let value_ty = value.ty().slot_trusting_same_module();
             if value_ty != phi_ty {
@@ -2746,150 +2816,90 @@ where
             }
         }
 
-        // All preconditions witnessed -- retarget the single edge onto
-        // `new_to`, reading the old target off the terminator first so the phi
-        // maintenance and the delete-edge log can name it. The terminator kind
-        // is unchanged since the caller's witness (single-threaded, no
-        // intervening mutation).
-        let old_id = match slot {
-            EditSlot::SwitchDefault => {
-                let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
-                    unreachable!("redirect_slot: terminator is not an instruction");
-                };
-                let InstructionKindData::Switch(switch) = &i.kind else {
-                    unreachable!("redirect_slot: switch slot on a non-switch terminator");
-                };
-                let old = switch.default_bb.get();
-                switch.default_bb.set(new_id);
-                old
-            }
-            EditSlot::SwitchCase(old) => {
-                let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
-                    unreachable!("redirect_slot: terminator is not an instruction");
-                };
-                let InstructionKindData::Switch(switch) = &i.kind else {
-                    unreachable!("redirect_slot: switch slot on a non-switch terminator");
-                };
-                for entry in switch.cases.borrow_mut().iter_mut() {
-                    if entry.1 == old {
-                        entry.1 = new_id;
-                    }
-                }
-                old
-            }
-            EditSlot::BrThen | EditSlot::BrElse | EditSlot::BrUncond => {
-                let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
-                    unreachable!("redirect_slot: terminator is not an instruction");
-                };
-                let InstructionKindData::Br(branch) = &i.kind else {
-                    unreachable!("redirect_slot: branch slot on a non-branch terminator");
-                };
-                let mut kind = branch.kind.borrow_mut();
-                match (&mut *kind, slot) {
-                    (BranchKind::Unconditional(target), EditSlot::BrUncond) => {
-                        let old = *target;
+        // A shared typed editor can outlive a change of branch kind.
+        // Match the current payload and check the indirect index before
+        // reserving the revision. No fallible admission follows the write.
+        let ValueKindData::Instruction(instruction) = &ctx.value_data(term_id).kind else {
+            return Err(CfgEditError::MissingSuccessorOccurrence.into());
+        };
+        let begin = || {
+            self.patch
+                .module_mut()
+                .core_ref()
+                .begin_publication(Some(&self.patch.writer_revision))
+        };
+        let edit;
+        let old_id = match (&instruction.kind, slot) {
+            (InstructionKindData::Switch(switch), EditSlot::SwitchCase(old)) => {
+                edit = begin()?;
+                for (_, target) in switch.cases.borrow_mut().iter_mut() {
+                    if *target == old {
                         *target = new_id;
-                        old
                     }
-                    (BranchKind::Conditional { then_bb, .. }, EditSlot::BrThen) => {
-                        let old = *then_bb;
-                        *then_bb = new_id;
-                        old
-                    }
-                    (BranchKind::Conditional { else_bb, .. }, EditSlot::BrElse) => {
-                        let old = *else_bb;
-                        *else_bb = new_id;
-                        old
-                    }
-                    _ => unreachable!("redirect_slot: branch terminator yielded a non-branch slot"),
                 }
-            }
-            EditSlot::InvokeNormal | EditSlot::InvokeUnwind => {
-                let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
-                    unreachable!("redirect_slot: terminator is not an instruction");
-                };
-                let InstructionKindData::Invoke(invoke) = &i.kind else {
-                    unreachable!("redirect_slot: invoke slot on a non-invoke terminator");
-                };
-                match slot {
-                    EditSlot::InvokeNormal => {
-                        let old = invoke.normal_dest.get();
-                        invoke.normal_dest.set(new_id);
-                        old
-                    }
-                    EditSlot::InvokeUnwind => {
-                        let old = invoke.unwind_dest.get();
-                        invoke.unwind_dest.set(new_id);
-                        old
-                    }
-                    _ => unreachable!("redirect_slot: invoke arm restricts slot to an invoke dest"),
-                }
-            }
-            EditSlot::CallBrDefault => {
-                let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
-                    unreachable!("redirect_slot: terminator is not an instruction");
-                };
-                let InstructionKindData::CallBr(callbr) = &i.kind else {
-                    unreachable!("redirect_slot: callbr slot on a non-callbr terminator");
-                };
-                let old = callbr.default_dest.get();
-                callbr.default_dest.set(new_id);
                 old
             }
-            EditSlot::CallBrIndirect(idx) => {
-                let ValueKindData::Instruction(i) = &ctx.value_data(term_id).kind else {
-                    unreachable!("redirect_slot: terminator is not an instruction");
+            (InstructionKindData::Br(branch), slot) => {
+                let mut kind = branch.kind.borrow_mut();
+                let destination = match (&mut *kind, slot) {
+                    (BranchKind::Unconditional(target), EditSlot::BrUncond) => target,
+                    (BranchKind::Conditional { then_bb, .. }, EditSlot::BrThen) => then_bb,
+                    (BranchKind::Conditional { else_bb, .. }, EditSlot::BrElse) => else_bb,
+                    _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
-                let InstructionKindData::CallBr(callbr) = &i.kind else {
-                    unreachable!("redirect_slot: callbr slot on a non-callbr terminator");
+                edit = begin()?;
+                core::mem::replace(destination, new_id)
+            }
+            (kind, slot) => {
+                let destination = match (kind, slot) {
+                    (InstructionKindData::Switch(switch), EditSlot::SwitchDefault) => {
+                        &switch.default_bb
+                    }
+                    (InstructionKindData::Invoke(invoke), EditSlot::InvokeNormal) => {
+                        &invoke.normal_dest
+                    }
+                    (InstructionKindData::Invoke(invoke), EditSlot::InvokeUnwind) => {
+                        &invoke.unwind_dest
+                    }
+                    (InstructionKindData::CallBr(callbr), EditSlot::CallBrDefault) => {
+                        &callbr.default_dest
+                    }
+                    (InstructionKindData::CallBr(callbr), EditSlot::CallBrIndirect(index)) => {
+                        callbr.indirect_dests.get(index).ok_or(
+                            CfgEditError::IndirectDestinationOutOfRange {
+                                index,
+                                count: callbr.indirect_dests.len(),
+                            },
+                        )?
+                    }
+                    _ => return Err(CfgEditError::MissingSuccessorOccurrence.into()),
                 };
-                // Bounds-check the caller-supplied index before mutating: an
-                // out-of-range index is rejected here, before the dest cell or
-                // any phi is touched, so a bad index leaves the IR untouched.
-                let cell = callbr.indirect_dests.get(idx).ok_or(
-                    CfgEditError::IndirectDestinationOutOfRange {
-                        index: idx,
-                        count: callbr.indirect_dests.len(),
-                    },
-                )?;
-                let old = cell.get();
-                cell.set(new_id);
-                old
+                edit = begin()?;
+                destination.replace(new_id)
             }
         };
 
-        // Drop `from`'s incomings from the old target's phis, keeping one per
-        // surviving parallel `from → old` edge, then add the typed incomings to
-        // `new_to`'s phis (each registered in its value's use-list by the
-        // edge-add path). Retargeting one arm of a `cond_br %c, X, X` (or one
-        // `switch` case when the default also targets that block) leaves `from`
-        // still reaching `old` through the untouched parallel edge; the survivor
-        // count is read off the now-mutated terminator (0 for the normal
-        // single-edge redirect). All blocks share the module's label type, so
-        // `from`'s block carries the same module ref and label type as the old
-        // target.
+        // Count surviving and redirected parallel edges independently.
         let old_block =
             BasicBlock::<Dyn, Terminated, B>::from_parts(old_id, from_block.module, from.ty);
         let successors = crate::cfg::successor_ids(&from_block);
         let surviving = successors.iter().filter(|succ| **succ == old_id).count();
         let redirected = successors.iter().filter(|succ| **succ == new_id).count();
-        crate::cfg::sync_block_uses(from_block.module_ref(), term_id, old_id);
-        crate::cfg::sync_block_uses(from_block.module_ref(), term_id, new_id);
-        self.drop_incoming_from_pred(&old_block, from_id, surviving)?;
-
-        let builder = IrBuilder::new_for_unkeyed::<Dyn>(self.patch.module_mut());
-        for (phi_id, value) in param_phis.iter().zip(phi_values.iter()) {
-            let phi_ty = ctx.value_data(*phi_id).ty;
-            let phi_val = Value::from_parts(*phi_id, from_block.module_ref(), phi_ty);
-            // This add cannot fail: arity and per-phi type were validated above,
-            // and the ambiguous-duplicate check cannot fire because `from` was
-            // proven not to already reach `new_to`. The `?` is defensive — if
-            // either precondition ever weakens, an error here would leave a
-            // partial redirect, so keep both guards ahead of this loop.
+        crate::cfg::sync_block_uses(&edit, term_id, old_id);
+        crate::cfg::sync_block_uses(&edit, term_id, new_id);
+        // Publish the new uses first. If removing an old incoming empties
+        // its PHI, replacement with poison must reach these uses too.
+        for (phi, value) in param_phis.iter().zip(phi_values) {
             for _ in 0..redirected {
-                builder.phi_add_incoming_from_value(phi_val, *value, from_block.copy_handle())?;
+                edit.append_checked_phi_incoming(
+                    phi.payload,
+                    phi.id,
+                    value.slot_trusting_same_module(),
+                    from_id,
+                );
             }
         }
+        self.drop_incoming_from_pred(&edit, &old_block, from_id, surviving);
 
         {
             // Internal: all three are blocks of the function under edit.
@@ -2900,6 +2910,7 @@ where
             log.push(CfgUpdate::insert(block(from_id), block(new_id)));
         }
         self.patch.dirty.set(true);
+        edit.complete();
         Ok(())
     }
 
@@ -3133,7 +3144,7 @@ where
     ///
     /// In *and* out this is id currency: the incomings are the storable ids the
     /// builders hand back, and the result is the storable id of the new phi —
-    /// view it with [`Module::view`](crate::Module::view) when a read is needed.
+    /// view it with [`Module::resolve`](crate::Module::resolve) when a read is needed.
     ///
     /// The completeness and dominance obligations are *not* in the type (the CFG
     /// shape is dynamic), so they are witnessed at the call exactly as
@@ -3345,7 +3356,7 @@ where
             .module_mut()
             .core_ref()
             .begin_publication(Some(&self.patch.writer_revision))?;
-        let phi_val = builder.make_phi_in_block(&edit, target_id, ty_id, "");
+        let phi_val = builder.make_phi_in_block(&edit, target_id, ty_id);
         let ValueKindData::Instruction(instruction) = &phi_val.data().kind else {
             unreachable!("the PHI builder emits an instruction");
         };
@@ -4200,18 +4211,99 @@ where
     }
 }
 
+/// Exclusive authority for a global declaration or an editor on a live
+/// variable, alias or ifunc. Obtain it from [`LayoutToken::globals`] while
+/// constructing a module or [`ModuleEditor::globals`] in a module rewrite.
+///
+/// The authority keeps the exclusive loan until the builder or editor is
+/// released. The underlying module reference can still supply operands.
+///
+/// ```
+/// use llvmkit_ir::{IrResult, Module};
+/// # fn example() -> IrResult<()> {
+/// let mut module = Module::dynamic("example");
+/// let mut layout = module.layout_token();
+/// let ir = layout.module();
+/// let id = layout.globals().add_global("answer", 0i32)?;
+/// let mut global = layout.globals().edit_global(id)?;
+/// global.set_initializer(ir.i32_type().const_int(42i32))?;
+/// # Ok(())
+/// # }
+/// # example().unwrap();
+/// ```
+#[derive(Branded)]
+#[branded(Debug)]
+pub struct Globals<'edit, 'ctx, B: ModuleBrand> {
+    module: ModuleRef<'ctx, B>,
+    loan: PhantomData<&'edit mut ()>,
+}
+
+impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
+    pub(super) fn module(&self) -> ModuleRef<'ctx, B> {
+        self.module
+    }
+
+    /// CreateGlobalString is a declaration. A builder lent to a function
+    /// pass has no such permission, even though it can emit instructions.
+    pub(super) fn from_builder<F, S, R>(builder: &'edit mut IrBuilder<'_, 'ctx, B, F, S, R>) -> Self
+    where
+        F: IrBuilderFolder<'ctx, B>,
+        S: InsertionPlace,
+        R: ReturnMarker,
+    {
+        Self {
+            module: builder.mutable_ref(),
+            loan: PhantomData,
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
+    /// Borrow the module's global declaration and editing authority.
+    pub fn globals(&mut self) -> Globals<'_, 'ctx, B> {
+        Globals {
+            module: self.module().capability_ref(),
+            loan: PhantomData,
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
+    /// Append a block during a module rewrite. The editor loan excludes
+    /// simultaneous patches and new verified reads.
+    pub fn append_basic_block<R: ReturnMarker, Name: Into<String>>(
+        &mut self,
+        function: FunctionId<R, B>,
+        name: Name,
+    ) -> IrResult<BasicBlock<'ctx, R, Unterminated, B>> {
+        LayoutToken::over(self.token)
+            .block_declarations_by_id(function)?
+            .append(name)
+    }
+
+    /// Borrow global editing authority for this module rewrite.
+    pub fn globals(&mut self) -> Globals<'_, 'ctx, B> {
+        Globals {
+            module: self.token.capability_ref(),
+            loan: PhantomData,
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand> PatchFunctions<'_, 'ctx, B> {
+    /// Declare or edit a global between steps of a module rewrite.
+    /// A live function mutator excludes this loan.
+    pub fn globals(&mut self) -> Globals<'_, 'ctx, B> {
+        Globals {
+            module: self.token.capability_ref(),
+            loan: PhantomData,
+        }
+    }
+}
+
 /// Module-level mutator for the [`RewriteModule`] rung — the heaviest rung, so
-/// its `done()` floor is `none()` (nothing preserved). Mutation flows through the
-/// shared `&Module<Unverified>` token via interior mutability (never
-/// `&mut Module`), the same discipline [`FnPatch`] uses.
-///
-/// The token exposes the module's existing [`Module::add_global`] /
-/// [`Module::add_function_dyn`] directly through [`Self::module_mut`]; a sanitizer
-/// pass reaches the global/function/constructor "triple" through it. Author sugar
-/// for that pattern — `declare_runtime_fn`/`append_ctor`/`add_global` helpers and
-/// the `llvm.global_ctors` machinery — is deliberately future work: no in-tree
-/// consumer needs it on this branch, and building it now would be speculative.
-///
+/// its `done()` floor is `none()` (nothing preserved). Borrow [`Self::globals`]
+/// to declare and update globals, or lend a function cursor.
 pub struct ModuleEditor<'m, B: ModuleBrand> {
     token: &'m Module<B, Unverified>,
 }
@@ -4237,7 +4329,7 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     }
 
     /// Mutation-capable module token, exposing the module's existing
-    /// [`Module::add_global`] / [`Module::add_function_dyn`] directly.
+    /// [`Module::add_function_dyn`] directly. For globals use [`Self::globals`].
     ///
     /// This is the [`RewriteModule`] rung's deliberate module-**declaration**
     /// surface, and the only rung that has one. Handing out the full token here
@@ -4273,12 +4365,10 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     /// function mutator at a time. That is what makes a mutator's builder the
     /// module's one editor: two mutators alive at once could each make a
     /// builder, and one could erase the other's anchor (see
-    /// [`LayoutToken`](crate::LayoutToken)). The cursor walks the same function
+    /// [`LayoutToken`]). The cursor walks the same function
     /// *snapshot* [`ModuleView::functions`](crate::ModuleView::functions)
     /// always takes, so functions added while walking are not visited.
-    /// [`Self::module_mut`] returns a `&'m Module` that does not borrow `self`,
-    /// so fetch it before the walk to keep module-level edits (declaring a
-    /// global per patched function is the sanitizer shape) inside the loop.
+    /// [`PatchFunctions::globals`] lends global editing authority between steps.
     ///
     /// Use a module read phase to query per-function analyses before editing.
     #[inline]
@@ -4326,7 +4416,7 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
 /// `&mut`, so at most one function mutator of a module pass is alive at a
 /// time. Two at once could each hand out a builder (`builder_at`), and one
 /// mutator's edit could then invalidate the other's builder, which the
-/// [`LayoutToken`](crate::LayoutToken) design rules out.
+/// [`LayoutToken`] design rules out.
 ///
 /// Dropping a lent mutator without calling its `done()` discards that
 /// function's report. Sound by construction: [`ModuleEditor::done`]'s floor is
@@ -4418,11 +4508,11 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(1_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4457,15 +4547,15 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         // `%dead` has no uses — a non-terminator we can erase.
         let dead = b.int_add(x, 1_i32, "dead")?;
         b.ret(x)?;
 
-        let function = FunctionView::from(m.view(f));
-        let dead_view = InstructionView::try_from(m.view(dead).as_erased())?;
+        let function = FunctionView::from(m.resolve(f)?);
+        let dead_view = InstructionView::try_from(m.resolve(dead)?.as_erased())?;
 
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
@@ -4523,11 +4613,11 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4569,20 +4659,20 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
         // A second, deliberately-open block so an end-of-block insert point
         // restores successfully (the terminated-block guard rejects only an
         // end-of-block ip whose block has since grown a terminator).
-        let scratch = m.view(f).append_basic_block(m, "scratch");
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let scratch = m.resolve(f)?.append_basic_block(&mut key, "scratch")?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(entry)
+            .position_at_end(entry)?
             .ret(x)?;
         let ip = IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(scratch)
+            .position_at_end(scratch)?
             .save_insert_point();
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4616,13 +4706,13 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         IrBuilder::new_for::<Dyn>(&mut key)
-            .position_at_end(entry)
+            .position_at_end(entry)?
             .ret(x)?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4662,12 +4752,12 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         b.ret(x)?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let terminator = function
             .entry_block()
             .expect("definition has an entry block")
@@ -4690,12 +4780,12 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         b.ret(x)?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4724,14 +4814,14 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         let _d1 = b.int_add(x, 1_i32, "d1")?;
         let _d2 = b.int_add(x, 2_i32, "d2")?;
         b.ret(x)?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
         let patch = cx.mutate();
 
@@ -4767,13 +4857,13 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let dead =
             b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "dead")?;
         b.ret(i32_ty.const_int(0_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4782,7 +4872,7 @@ mod tests {
         let reshape = cx.mutate();
         // Erase the dead instruction so the dirty flag is set; only then
         // does `done()` report the ReshapeCfg floor.
-        let dead_view = InstructionView::try_from(m.view(dead).as_erased())?;
+        let dead_view = InstructionView::try_from(m.resolve(dead)?.as_erased())?;
         reshape.erase(
             &dead_view
                 .as_non_terminator()
@@ -4807,11 +4897,11 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4843,23 +4933,23 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let next = m.view(f).append_basic_block(m, "next");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
         // Ids captured up front — the block handles are consumed by the
         // builders below.
         let entry_id = entry.id().as_dyn();
         let next_id = next.id().as_dyn();
 
         // entry: %x = add 1, 2 ; br label %next
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let _x =
             b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
         b.br(next.id())?;
         // next: ret 0
-        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
         b2.ret(i32_ty.const_int(0_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
@@ -4909,19 +4999,19 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let next = m.view(f).append_basic_block(m, "next");
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
         let next_label = next.id();
 
         // entry: %x = add 1, 2 ; br label %next    next: ret 0
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
         let _x =
             b.int_add::<i32, _, _, _>(i32_ty.const_int(1_u32), i32_ty.const_int(2_u32), "x")?;
         b.br(next.id())?;
-        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
         b2.ret(i32_ty.const_int(0_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let mut fam = FunctionAnalysisManager::new();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
 
@@ -4967,12 +5057,12 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(1_u32))?;
 
         let module = m.as_view();
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
 
         let mam = ModuleAnalysisManager::new();
         let mut fam = FunctionAnalysisManager::new();
@@ -5010,8 +5100,8 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.ret(i32_ty.const_int(0_u32))?;
 
         let module = m.as_view();
@@ -5023,10 +5113,8 @@ mod tests {
 
         let cx: ModCx<'_, '_, '_, '_, _, RewriteModule, ()> =
             ModCx::new(module, m, (), &mam, &mut fam);
-        let r = cx.mutate();
-
-        // Reach the module's own `add_global` directly through the token.
-        r.module_mut().add_global("g", i32_ty.const_zero())?;
+        let mut r = cx.mutate();
+        r.globals().add_global("g", i32_ty.const_zero())?;
 
         // The mutation is visible on the module.
         assert_eq!(module.globals().len(), 1);
@@ -5055,28 +5143,28 @@ mod tests {
 
         // Definition `f1` with a dead `add` we can erase.
         let f1 = m.add_function_dyn("f1", fn_ty, Linkage::External)?;
-        let e1 = m.view(f1).append_basic_block(m, "entry");
-        let b1 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(e1);
-        let x1: IntValue<'_, i32, _> = m.view(f1).param(0)?.try_into()?;
+        let e1 = m.resolve(f1)?.append_basic_block(&mut key, "entry")?;
+        let b1 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(e1)?;
+        let x1: IntValue<'_, i32, _> = m.resolve(f1)?.param(0)?.try_into()?;
         let dead1 = b1.int_add(x1, 1_i32, "dead")?;
         b1.ret(x1)?;
 
         // Definition `f2`, likewise.
         let f2 = m.add_function_dyn("f2", fn_ty, Linkage::External)?;
-        let e2 = m.view(f2).append_basic_block(m, "entry");
-        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(e2);
-        let x2: IntValue<'_, i32, _> = m.view(f2).param(0)?.try_into()?;
+        let e2 = m.resolve(f2)?.append_basic_block(&mut key, "entry")?;
+        let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(e2)?;
+        let x2: IntValue<'_, i32, _> = m.resolve(f2)?.param(0)?.try_into()?;
         let dead2 = b2.int_add(x2, 1_i32, "dead")?;
         b2.ret(x2)?;
 
         // A declaration (no body) — must be skipped.
         let decl = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
 
-        let fv1 = FunctionView::from(m.view(f1));
-        let fv2 = FunctionView::from(m.view(f2));
-        let decl_view = FunctionView::from(m.view(decl));
-        let dead1_view = InstructionView::try_from(m.view(dead1).as_erased())?;
-        let dead2_view = InstructionView::try_from(m.view(dead2).as_erased())?;
+        let fv1 = FunctionView::from(m.resolve(f1)?);
+        let fv2 = FunctionView::from(m.resolve(f2)?);
+        let decl_view = FunctionView::from(m.resolve(decl)?);
+        let dead1_view = InstructionView::try_from(m.resolve(dead1)?.as_erased())?;
+        let dead2_view = InstructionView::try_from(m.resolve(dead2)?.as_erased())?;
 
         // Each def starts with `dead` + `ret`.
         assert_eq!(fv1.entry_block().expect("def").instruction_count(), 2);
@@ -5092,11 +5180,6 @@ mod tests {
             ModCx::new(module, m, (), &mam, &mut fam);
         let mut r = cx.mutate();
 
-        // `module_mut` returns a `&'m Module` that does not borrow `r`, so
-        // fetched before the walk it keeps the module's declaration surface
-        // reachable mid-loop — the sanitizer shape (a global per patched
-        // function) — while the cursor holds `r` `&mut`.
-        let declarations = r.module_mut();
         // The cursor lends one mutator at a time, so its views do not outlive
         // the step; the walk records storable ids instead.
         let id_of = |view: FunctionView<'_, _>| view.as_function().id();
@@ -5111,7 +5194,9 @@ mod tests {
                     p.erase(&dead.as_non_terminator().expect("dead is a non-terminator"))?;
                 }
             }
-            declarations.add_global(format!("seen.{i}"), i32_ty.const_zero())?;
+            functions
+                .globals()
+                .add_global(format!("seen.{i}"), i32_ty.const_zero())?;
             i += 1;
         }
 
@@ -5145,16 +5230,16 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         // a = x+1 (used by b), b = a+1 (used by c), c = b+1 (unused/dead).
         let a = b.int_add(x, 1_i32, "a")?;
         let bb = b.int_add(a, 1_i32, "b")?;
         let _c = b.int_add(bb, 1_i32, "c")?;
         b.ret(x)?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
         let patch = cx.mutate();
 
@@ -5189,17 +5274,17 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         // a = x+1 ; b = a+1 (so b's operand `a` IS an instruction) ; ret x.
         let a = b.int_add(x, 1_i32, "a")?;
         let bb = b.int_add(a, 1_i32, "b")?;
         b.ret(x)?;
-        let a_id = m.view(a).slot_trusting_same_module();
-        let b_id = m.view(bb).slot_trusting_same_module();
+        let a_id = m.resolve(a)?.slot_trusting_same_module();
+        let b_id = m.resolve(bb)?.slot_trusting_same_module();
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
         let patch = cx.mutate();
 
@@ -5257,10 +5342,17 @@ mod tests {
         let f = m
             .add_function_dyn("f", fn_ty, Linkage::External)
             .expect("function");
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+        let entry = m
+            .resolve(f)
+            .expect("live ID")
+            .append_basic_block(&mut key, "entry")
+            .expect("append block");
+        let b = IrBuilder::with_folder(&mut key, NoFolder)
+            .position_at_end(entry)
+            .expect("open block");
         let x: IntValue<'_, i32, _> = m
-            .view(f)
+            .resolve(f)
+            .expect("live ID")
             .param(0)
             .expect("param")
             .try_into()
@@ -5268,7 +5360,7 @@ mod tests {
         let _a = b.int_add(x, 1_i32, "a").expect("add");
         b.ret(x).expect("ret");
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f).expect("live ID"));
         let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
         let patch = cx.mutate();
 
@@ -5313,14 +5405,14 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type_no_parameters(i32_ty)?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let exit = m.view(f).append_basic_block(m, "exit");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         b.br(&exit)?;
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit);
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit)?;
         b.ret(i32_ty.const_int(0_u32))?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let named: Vec<Option<String>> = function.basic_blocks().map(|bb| bb.name()).collect();
         let mut walked = Vec::new();
         for bb in function {
@@ -5347,13 +5439,13 @@ mod tests {
         let i32_ty = m.i32_type();
         let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let entry = m.view(f).append_basic_block(m, "entry");
-        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-        let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         let sum = b.int_add(x, 1_i32, "sum")?;
         b.ret(sum)?;
 
-        let function = FunctionView::from(m.view(f));
+        let function = FunctionView::from(m.resolve(f)?);
         let block = function
             .entry_block()
             .expect("definition has an entry block");

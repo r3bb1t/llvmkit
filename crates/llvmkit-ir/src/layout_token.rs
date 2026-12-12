@@ -17,6 +17,16 @@
 //! No upstream counterpart: LLVM's `IRBuilder` and `Instruction` mutators
 //! need no permission, and two `IRBuilder`s over one block are legal there.
 
+use core::marker::PhantomData;
+
+use super::basic_block::BasicBlock;
+use super::block_state::Unterminated;
+use super::capability::CanMutate;
+use super::function::{BlockPlacement, FunctionValue};
+use super::ir_builder::{IrBuilder, PositionedAtEnd, no_folder::NoFolder};
+use super::marker::{Dyn, ReturnMarker};
+use super::metadata::{DebugRecord, MetadataAttachmentKind, MetadataId};
+use super::value_id::{FunctionId, ValueId};
 use crate::module::{Module, ModuleBrand, ModuleId, Unverified};
 use crate::{IrError, IrResult};
 
@@ -36,8 +46,8 @@ pub struct LayoutToken<'m, B: ModuleBrand> {
 }
 
 impl<'m, B: ModuleBrand> LayoutToken<'m, B> {
-    /// Crate-internal: the token over `module`. Only
-    /// [`Module::layout_token`], which holds the module `&mut`, may call it.
+    /// Mint only under an exclusive module loan, including a reborrow of
+    /// a module editor that cannot outlive the operation it authorizes.
     pub(crate) fn over(module: &'m Module<B, Unverified>) -> Self {
         Self { module }
     }
@@ -71,5 +81,131 @@ impl<B: ModuleBrand> core::fmt::Debug for LayoutToken<'_, B> {
         f.debug_struct("LayoutToken")
             .field("module", &self.module.core_ref().id())
             .finish()
+    }
+}
+
+/// Disjoint permissions for a producer that reads forward labels while
+/// emitting a function body. Neither grant can outlive the layout loan.
+pub struct BlockWriters<'edit, 'ctx, B: ModuleBrand> {
+    /// Append an empty label without disturbing a positioned builder.
+    pub declarations: ForwardBlocks<'edit, 'ctx, B>,
+    /// Emit, reorder and attach at an admitted block.
+    pub emission: BlockEmission<'edit, 'ctx, B>,
+}
+
+/// Restricted authority to append initially empty blocks to a function.
+/// This is useful while reading forward label references. It cannot change
+/// an existing block, insert an instruction or remove an identity.
+pub struct ForwardBlocks<'edit, 'ctx, B: ModuleBrand, R: ReturnMarker = Dyn> {
+    function: FunctionValue<'ctx, R, B>,
+    _loan: PhantomData<&'edit mut ()>,
+}
+
+/// The instruction side of a forward-declaring construction loan. Header
+/// reordering and attachment updates need the builder to have been released.
+pub struct BlockEmission<'edit, 'ctx, B: ModuleBrand> {
+    layout: &'edit mut LayoutToken<'ctx, B>,
+}
+
+impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
+    pub(super) fn block_declarations<R: ReturnMarker, C: CanMutate>(
+        &mut self,
+        function: FunctionValue<'ctx, R, B, C>,
+    ) -> IrResult<ForwardBlocks<'_, 'ctx, B, R>> {
+        let function = function.admitted_at(self.module.capability_ref())?;
+        Ok(ForwardBlocks {
+            function,
+            _loan: PhantomData,
+        })
+    }
+
+    /// The module editor has an identity, not a handle. Resolve it once
+    /// against this loan and keep that admission through publication.
+    pub(super) fn block_declarations_by_id<R: ReturnMarker>(
+        &mut self,
+        function: FunctionId<R, B>,
+    ) -> IrResult<ForwardBlocks<'_, 'ctx, B, R>> {
+        Ok(ForwardBlocks {
+            function: self.module.resolve(function)?,
+            _loan: PhantomData,
+        })
+    }
+
+    /// Lend the disjoint operations needed by a producer that encounters
+    /// forward label references in the middle of a block. Neither part can
+    /// obtain an unrestricted layout token or outlive this borrow.
+    pub fn forward_blocks(
+        &mut self,
+        function: FunctionValue<'ctx, Dyn, B>,
+    ) -> IrResult<BlockWriters<'_, 'ctx, B>> {
+        let function = function.admitted_at(self.module.capability_ref())?;
+        Ok(BlockWriters {
+            declarations: ForwardBlocks {
+                function,
+                _loan: PhantomData,
+            },
+            emission: BlockEmission { layout: self },
+        })
+    }
+}
+
+impl<'ctx, B: ModuleBrand, R: ReturnMarker> ForwardBlocks<'_, 'ctx, B, R> {
+    /// Publish one new label through the admitted function's symbol table.
+    pub fn append<Name: Into<String>>(
+        &mut self,
+        name: Name,
+    ) -> IrResult<BasicBlock<'ctx, R, Unterminated, B>> {
+        let name = name.into();
+        let prepared = self
+            .function
+            .data()
+            .symbol_table
+            .prepare_local_name(&name)?;
+        let edit = self.function.module.module().begin_semantic_edit()?;
+        let block =
+            self.function
+                .insert_basic_block_unchecked(&edit, BlockPlacement::End, prepared);
+        edit.complete();
+        Ok(block)
+    }
+}
+
+impl<'ctx, B: ModuleBrand> BlockEmission<'_, 'ctx, B> {
+    /// Place the definition of a previously referenced label at the end.
+    pub fn move_to_end(
+        &mut self,
+        function: FunctionValue<'ctx, Dyn, B>,
+        block: BasicBlock<'ctx, Dyn, Unterminated, B>,
+    ) -> IrResult<()> {
+        function.move_basic_block_to_end(self.layout, block)
+    }
+
+    /// Build the instructions as written, preserving constant operations.
+    pub fn at_end(
+        &mut self,
+        block: BasicBlock<'ctx, Dyn, Unterminated, B>,
+    ) -> IrResult<IrBuilder<'_, 'ctx, B, NoFolder, PositionedAtEnd, Dyn>> {
+        IrBuilder::with_folder(self.layout, NoFolder).try_position_at_end(block)
+    }
+
+    /// Apply an attachment after completing the block.
+    pub fn set_instruction_metadata(
+        &mut self,
+        instruction: ValueId<B>,
+        kind: MetadataAttachmentKind,
+        node: MetadataId<B>,
+    ) -> IrResult<()> {
+        self.layout
+            .set_instruction_metadata(instruction, kind, node)
+    }
+
+    /// Register the debug uses of an instruction, including a terminator.
+    pub fn push_instruction_debug_record(
+        &mut self,
+        instruction: ValueId<B>,
+        record: DebugRecord<B>,
+    ) -> IrResult<()> {
+        self.layout
+            .push_instruction_debug_record(instruction, record)
     }
 }

@@ -71,7 +71,8 @@ fn range(module: &Module<DynBrand, Unverified>, name: &str, bit_width: u32) -> C
         .find(|f| f.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines @{name}"))
         .id();
-    vscale_range(module.view(id), bit_width).expect("the fixture's ranges are all well-formed")
+    vscale_range(module.resolve(id).expect("live ID"), bit_width)
+        .expect("the fixture's ranges are all well-formed")
 }
 
 fn width_32(low: u64, high: u64) -> ConstantRange {

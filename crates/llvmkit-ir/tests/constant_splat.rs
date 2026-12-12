@@ -14,8 +14,12 @@ fn lanes(count: u32) -> NonZeroU32 {
 }
 
 /// `Constant::getAllOnesValue(Ty)`, read-only.
-fn all_ones<'m>(ty: Type<'m, DynBrand>) -> Constant<'m, DynBrand, ReadOnly> {
-    ty.all_ones_value()
+fn all_ones<'m>(
+    key: &mut llvmkit_ir::LayoutToken<'m, DynBrand>,
+    ty: Type<'m, DynBrand>,
+) -> Constant<'m, DynBrand, ReadOnly> {
+    ty.all_ones_value(key)
+        .expect("same module")
         .expect("float, i32 and i8 have an all-ones value")
         .read_only()
 }
@@ -35,16 +39,18 @@ fn null<'m>(ty: Type<'m, DynBrand>) -> Constant<'m, DynBrand, ReadOnly> {
 /// (`Constant::getNullValue`, `Constant::getAllOnesValue`).
 #[test]
 fn get_splat_value_round_trip() {
-    let m = Module::dynamic("splat_round_trip");
+    let mut module = Module::dynamic("splat_round_trip");
+    let mut key = module.layout_token();
+    let m = key.module();
     for min in [1, 2, 8] {
         for scalable in [true, false] {
             let values = [
                 null(m.f32_type().as_type()),
-                all_ones(m.f32_type().as_type()),
+                all_ones(&mut key, m.f32_type().as_type()),
                 null(m.i32_type().as_type()),
-                all_ones(m.i32_type().as_type()),
+                all_ones(&mut key, m.i32_type().as_type()),
                 null(m.i8_type().as_type()),
-                all_ones(m.i8_type().as_type()),
+                all_ones(&mut key, m.i8_type().as_type()),
             ];
             for c in values {
                 let vector = if scalable {
@@ -171,7 +177,9 @@ fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
 /// and `AsmWriter.cpp`'s `writeConstantInternal`.
 #[test]
 fn a_splat_is_classified_as_its_lanes_are() {
-    let m = Module::dynamic("splat_classes");
+    let mut module = Module::dynamic("splat_classes");
+    let mut key = module.layout_token();
+    let m = key.module();
     let one = m.i32_type().const_int(1_i32).as_constant();
     let fixed = m
         .vector_type(m.i32_type(), lanes(2))
@@ -198,8 +206,8 @@ fn a_splat_is_classified_as_its_lanes_are() {
     assert_eq!(scalable.splat_value(false), Some(one));
     assert_eq!(scalable.to_string(), "<vscale x 2 x i32> splat (i32 1)");
 
-    let global = m.add_global("g", 0_i32).expect("a fresh name");
-    let pointer = m.view(global).as_global_constant_ptr();
+    let global = key.globals().add_global("g", 0_i32).expect("a fresh name");
+    let pointer = m.resolve(global).expect("live ID").as_global_constant_ptr();
     let pointers = m
         .vector_type(pointer.ty(), lanes(2))
         .expect("ptr is a vector element")
@@ -222,9 +230,11 @@ fn a_splat_is_classified_as_its_lanes_are() {
 /// answer, so a change to the splat's use registration is a deliberate one.
 #[test]
 fn a_constant_vector_splat_is_one_use_of_its_element() {
-    let m = Module::dynamic("splat_uses");
-    let global = m.add_global("g", 0_i32).expect("a fresh name");
-    let pointer = m.view(global).as_global_constant_ptr();
+    let mut module = Module::dynamic("splat_uses");
+    let mut key = module.layout_token();
+    let m = key.module();
+    let global = key.globals().add_global("g", 0_i32).expect("a fresh name");
+    let pointer = m.resolve(global).expect("live ID").as_global_constant_ptr();
     let before = pointer.as_erased().num_uses();
     let pointers = m
         .vector_type(pointer.ty(), lanes(2))
@@ -253,12 +263,15 @@ fn a_constant_vector_splat_is_one_use_of_its_element() {
 #[test]
 fn a_splat_of_a_compact_expression_is_no_select_arm_to_fold_to() {
     use llvmkit_ir::{AddressSpace, constant_fold_select_instruction};
-    let m = Module::dynamic("select_arm");
-    let global = m.add_global("g", 0_i64).expect("a fresh name");
-    let pointer = m.view(global).as_global_constant_ptr();
-    let offset = m
-        .view(global)
-        .as_global_constant_ptr_offset(4, AddressSpace::default());
+    let mut module = Module::dynamic("select_arm");
+    let mut key = module.layout_token();
+    let m = key.module();
+    let global = key.globals().add_global("g", 0_i64).expect("a fresh name");
+    let pointer = m.resolve(global).expect("live ID").as_global_constant_ptr();
+    let offset = key
+        .globals()
+        .as_global_constant_ptr_offset(global, 4, AddressSpace::default())
+        .expect("global offset");
     assert!(matches!(offset.kind(), ConstantKind::Expr(_)), "{offset}");
     let vector = m
         .vector_type(pointer.ty(), lanes(2))
@@ -280,11 +293,13 @@ fn a_splat_of_a_compact_expression_is_no_select_arm_to_fold_to() {
         )
         .expect("ptrtoint <2 x ptr> to <2 x i1>");
     assert_eq!(
-        constant_fold_select_instruction(condition, undefined, offsets).expect("one module"),
+        constant_fold_select_instruction(&mut key, condition, undefined, offsets)
+            .expect("one module"),
         None
     );
     assert_eq!(
-        constant_fold_select_instruction(condition, undefined, plain).expect("one module"),
+        constant_fold_select_instruction(&mut key, condition, undefined, plain)
+            .expect("one module"),
         Some(plain)
     );
 }

@@ -20,9 +20,9 @@ fn main() -> IrResult<()> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key).try_position_at_end(entry)?;
-    let word: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let word: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let twelve = i32_ty.const_int(12_i32);
     let armw = b.atomicrmw(
         AtomicRmwBinOp::Xchg,
@@ -34,7 +34,7 @@ fn main() -> IrResult<()> {
     // `atomicrmw` hands back the storable `AtomicRmwInstId`, so one
     // view recovers the opcode handle — this fixture must keep testing the
     // capability token, not id-versus-handle typing.
-    let armw = b.view(armw);
+    let armw = b.resolve(armw)?;
 
     let replacement = i32_ty.const_int(99_i32);
     // Missing the `&mut LayoutToken` capability token.

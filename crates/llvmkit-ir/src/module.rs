@@ -103,7 +103,7 @@ use super::module_flags::{
 use super::named_md_node::{
     NamedMetadataId, NamedMetadataName, NamedMetadataNode, NamedMetadataSlot,
 };
-use super::pass_context::{FunctionView, ModuleFunctionViews};
+use super::pass_context::{FunctionView, Globals, ModuleFunctionViews};
 use super::struct_body_state::StructBodyDyn;
 use super::struct_body_state::{BodySet, Opaque, StructBodyState};
 use super::struct_schema::{FieldLayout, FieldList, MintPlan, StructOf, StructSchema};
@@ -122,7 +122,7 @@ use super::value_id::{
     FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, TypedFunctionId, TypedVarArgsFunctionId,
     ValueId, ViewIn,
 };
-use super::value_symbol_table::ValueSymbolTable;
+use super::value_symbol_table::{PreparedLocalName, ValueSymbolTable};
 use super::vec_len::{Len, LenDyn};
 use super::verifier::Verifier;
 use crate::support::alignment::{Align, MaybeAlign};
@@ -135,6 +135,318 @@ mod brand_registry_tests;
 mod emission_tests {
     use super::*;
 
+    /// llvmkit-specific. Detached CallInst::Create changes use lists,
+    /// even before adding its result to a block.
+    #[test]
+    fn detached_call_requires_publication_and_the_source_owner() -> IrResult<()> {
+        let other = Module::dynamic("other");
+        let mut module = Module::dynamic("calls");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let signature = ir.function_type(ty.as_type(), [ty.as_type()])?;
+        let callee = ir.ptr_type_in::<0>().const_null().as_erased();
+        let arg = ty.const_int(1_i32);
+        let make = |name| {
+            crate::CallInst::<crate::Dyn, _>::create_detached(
+                ir,
+                signature,
+                callee,
+                [arg],
+                crate::CallSiteConfig::new(name),
+            )
+        };
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX);
+        assert!(matches!(make("x"), Err(IrError::EditRevisionExhausted)));
+        assert!(!arg.as_erased().has_uses());
+        core.edit_revision.set(1);
+        assert!(matches!(
+            make("bad\0name"),
+            Err(IrError::InvalidValueName { .. })
+        ));
+        assert!(!arg.as_erased().has_uses());
+        let (instruction, call) = make("x")?;
+        assert!(matches!(
+            call.with_operand_bundles(&other, []),
+            Err(IrError::ForeignValueId)
+        ));
+        instruction.drop_detached(&mut key)?;
+        assert!(!arg.as_erased().has_uses());
+        assert!(matches!(
+            call.with_operand_bundles(ir, []),
+            Err(IrError::ErasedValueId)
+        ));
+        core.require_coherent()
+    }
+
+    /// llvmkit-specific. IRBuilderBase::CreateGlobalString creates a
+    /// constant array with reverse uses before it inserts the global.
+    #[test]
+    fn global_string_preflight_precedes_constant_uses() -> IrResult<()> {
+        let mut module = Module::dynamic("global-strings");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let block = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let mut builder = crate::IrBuilder::at_end(&mut key, block)?;
+        let core = ir.core_ref();
+        let count = core.context().value_count();
+        let observed = ir.as_view().analysis_revision();
+        assert!(matches!(
+            builder.global_string("test", "f", AddressSpace::DEFAULT),
+            Err(IrError::DuplicateGlobalName { .. })
+        ));
+        assert_eq!(core.context().value_count(), count);
+        assert_eq!(ir.as_view().analysis_revision(), observed);
+        core.edit_revision.set(u64::MAX);
+        assert!(matches!(
+            builder.global_string("test", "new", AddressSpace::DEFAULT),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(core.context().value_count(), count);
+        assert!(core.named_value("new").is_none());
+        core.require_coherent()
+    }
+
+    /// llvmkit-specific. Constructor and GlobalVariable::setInitializer
+    /// preflight must precede name binding, installation and reverse uses.
+    #[test]
+    fn global_publication_reserves_before_mutation() -> IrResult<()> {
+        let mut module = Module::dynamic("globals");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let old = ty.const_int(1i32);
+        let new = ty.const_int(2i32);
+        let wrong = ir.i64_type().const_int(3i64);
+        let id = key.globals().add_global("g", old)?;
+        let global = ir.resolve(id)?;
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        let count = core.context().value_count();
+        assert!(matches!(
+            key.globals()
+                .global_builder("wrong", ty)
+                .initializer(wrong)
+                .build(),
+            Err(IrError::TypeIdentityMismatch { .. })
+        ));
+        assert!(matches!(
+            key.globals().add_global("bad\0name", new),
+            Err(IrError::InvalidValueName { .. })
+        ));
+        assert!(!wrong.as_erased().has_uses());
+        assert_eq!(core.edit_revision.get(), u64::MAX - 1);
+
+        let mut edit = key.globals().edit_global(id)?;
+        edit.set_linkage(Linkage::Internal)?;
+        assert!(matches!(
+            edit.set_initializer(wrong),
+            Err(IrError::TypeIdentityMismatch { .. })
+        ));
+        edit.set_initializer(new)?;
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        let observed = ir.as_view().analysis_revision();
+        assert!(matches!(
+            edit.clear_initializer(),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            edit.set_section("later"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(!global.has_section());
+        assert_eq!(global.linkage(), Linkage::Internal);
+        assert!(global.has_initializer());
+        assert!(!old.as_erased().has_uses());
+        assert_eq!(new.as_erased().num_uses(), 1);
+        assert!(matches!(
+            key.globals().add_global("refused", 4i32),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            key.globals().alias_builder("refused", ty, global).build(),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            key.globals().ifunc_builder("refused", ty, global).build(),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(core.named_value("refused").is_none());
+        assert!(core.named_value("wrong").is_none());
+        assert!(!global.as_erased().has_uses());
+        assert_eq!(new.as_erased().num_uses(), 1);
+        assert_eq!(core.context().value_count(), count);
+        assert_eq!(ir.as_view().analysis_revision(), observed);
+        ir.verify_borrowed()
+    }
+
+    /// llvmkit-specific. Unwind in Use::set after removing the old use
+    /// but before installing the new one. The second write on this editor
+    /// shares a revision and still needs its own interruption guard.
+    #[test]
+    fn interrupted_global_initializer_blocks_further_publication() -> IrResult<()> {
+        use crate::value::ValueSlotAccess;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut module = Module::dynamic("global-unwind");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type();
+        let old = ty.const_int(1i32);
+        let new = ty.const_int(2i32);
+        let id = key.globals().add_global("g", old)?;
+        let mut edit = key.globals().edit_global(id)?;
+        edit.set_section("first")?;
+        let slot = new.as_erased().slot_trusting_same_module();
+        let held = ir.core_ref().context().use_list_of(slot).borrow();
+        let result = catch_unwind(AssertUnwindSafe(|| edit.set_initializer(new)));
+        drop(held);
+        assert!(result.is_err());
+        assert!(!old.as_erased().has_uses());
+        assert!(matches!(
+            edit.clear_section(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            key.globals().add_global("another", old),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(module.verify(), Err(IrError::MutationInterrupted)));
+        Ok(())
+    }
+
+    /// llvmkit-specific. SSAUpdater::GetValueAtEndOfBlock can retire a PHI
+    /// while sealing. Revision refusal must preserve its pending operands
+    /// and the cursor so that the caller can retry.
+    #[test]
+    fn ssa_seal_and_terminator_reserve_before_writing() -> IrResult<()> {
+        let mut module = Module::dynamic("seal");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let id = ir
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let f = ir.resolve(id)?;
+        let mut state = crate::SsaState::for_function(ir, f)?;
+        let mut builder = crate::SsaBuilder::for_function(&mut key, f, &mut state)?;
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        let x = builder.declare_int_var::<i32, _>("x");
+        let entry = builder.create_block("entry")?;
+        let next = builder.create_block("next")?;
+        builder.switch_to_block(entry)?;
+        builder.def_int_var(x, 1_i32)?;
+        builder.br(next)?;
+        builder.switch_to_block(next)?;
+        let phi = builder.use_int_var(x)?.id();
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        let revision = ir.as_view().analysis_revision();
+        let before = ir.to_string();
+        assert!(matches!(
+            builder.seal_block(next),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            builder.ret_void(),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(builder.current_block()?.id(), next.id());
+        assert_eq!(ir.to_string(), before);
+        assert!(ir.try_view(phi).is_some());
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        core.edit_revision.set(1);
+        builder.seal_block(next)?;
+        assert!(ir.try_view(phi).is_none());
+        builder.ret_void()?;
+        builder.finish()?;
+        module.verify().map(|_| ())
+    }
+
+    /// llvmkit-specific. LLVM SSAUpdater::Initialize has no owned
+    /// declaration scope to exhaust.
+    #[test]
+    fn exhausted_ssa_identity_rejects_reuse() -> IrResult<()> {
+        let mut module = Module::dynamic("scope");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let id = ir
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let f = ir.resolve(id)?;
+        ir.core_ref().next_ssa_builder_id.set(u64::MAX - 1);
+        let mut state = crate::SsaState::for_function(ir, f)?;
+        assert!(matches!(
+            crate::SsaState::for_function(ir, f),
+            Err(IrError::SsaIdentityExhausted)
+        ));
+        assert!(matches!(
+            crate::SsaBuilder::for_function(&mut key, f, &mut state),
+            Err(IrError::SsaIdentityExhausted)
+        ));
+        assert!(f.entry_block().is_none());
+        ir.core_ref().require_coherent()
+    }
+
+    /// llvmkit-specific reservation before SplitCriticalEdge and
+    /// BranchInst::setSuccessor. The log describes only committed edges.
+    #[test]
+    fn cfg_refusal_preserves_edge_log_and_typed_handle() -> IrResult<()> {
+        let mut module = Module::dynamic("reshape");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let id = ir
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let f = ir.resolve(id)?;
+        let mut state = crate::SsaState::for_function(ir, f)?;
+        let mut builder = crate::SsaBuilder::for_function(&mut key, f, &mut state)?;
+        let entry = builder.create_block("entry")?;
+        let left = builder.create_block("left")?;
+        let right = builder.create_block("right")?;
+        builder.switch_to_block(entry)?;
+        builder.cond_br(true, left, right)?;
+        builder.switch_to_block(left)?;
+        builder.br(right)?;
+        builder.switch_to_block(right)?;
+        builder.ret_void()?;
+        builder.finish()?;
+
+        let editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX);
+        let before = ir.to_string();
+        let entry = entry.id().as_dyn();
+        let left = left.id().as_dyn();
+        let stale = editor.edit_cond_br(entry)?;
+        let edge = editor.edit_br(left)?;
+        assert!(matches!(
+            edge.split("new"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            edge.redirect(left, &[]),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            editor.edit_cond_br(entry)?.remove_then(),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(editor.pending_cfg_updates().len(), 0);
+        assert!(!editor.is_dirty());
+        assert_eq!(ir.to_string(), before);
+        core.edit_revision.set(1);
+        editor.edit_cond_br(entry)?.remove_else()?;
+        let after = ir.to_string();
+        let committed = editor.pending_cfg_updates().len();
+        assert!(committed > 0);
+        assert!(stale.remove_then().is_err());
+        assert_eq!(editor.pending_cfg_updates().len(), committed);
+        assert_eq!(ir.to_string(), after);
+        module.verify().map(|_| ())
+    }
+
     /// llvmkit-specific reservation checks for IRBuilderBase::CreateBr
     /// and BasicBlock::splitBasicBlock. A split must reserve before splicing.
     #[test]
@@ -143,9 +455,9 @@ mod emission_tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
-        let view = ir.view(f);
-        let entry = view.append_basic_block(ir, "entry");
-        let target = view.append_basic_block(ir, "target");
+        let view = ir.resolve(f)?;
+        let entry = view.append_basic_block(&mut key, "entry")?;
+        let target = view.append_basic_block(&mut key, "target")?;
         let dest = target.id();
         let (target, ret) = crate::IrBuilder::at_end(&mut key, target)?.ret_void()?;
         let original = ir.to_string();
@@ -179,10 +491,10 @@ mod emission_tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
-        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let schema = ir.get_or_insert_struct_of::<Pair>()?;
         let builder =
-            crate::IrBuilder::with_folder(&mut key, crate::NoFolder).position_at_end(entry);
+            crate::IrBuilder::with_folder(&mut key, crate::NoFolder).position_at_end(entry)?;
         ir.core_ref().edit_revision.set(u64::MAX - 1);
         assert!(matches!(
             schema.build(&builder, pair.x, pair.y, "p"),
@@ -207,9 +519,9 @@ mod emission_tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-        let view = ir.view(f);
+        let view = ir.resolve(f)?;
         let (param,) = view.params();
-        let entry = view.append_basic_block(ir, "entry");
+        let entry = view.append_basic_block(&mut key, "entry")?;
         let mut builder = crate::IrBuilder::at_end(&mut key, entry)?;
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX - 1);
@@ -242,6 +554,46 @@ mod emission_tests {
         core.require_coherent()
     }
 
+    /// llvmkit-specific analysis dependency for Instruction::clone
+    /// (llvm/lib/IR/Instruction.cpp). A read after a write fences that
+    /// revision. Refusing the old premise must leave the writer usable.
+    #[test]
+    fn target_analysis_fences_a_live_patch_once() -> IrResult<()> {
+        use crate::{FnPatch, InstructionCloneError, IrBuilder, VerifiedRead};
+        let mut module = Module::dynamic("patch-revision");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+        let view = ir.resolve(f)?;
+        let (param,) = view.params();
+        let entry = view.append_basic_block(&mut key, "entry")?;
+        let builder = IrBuilder::at_end(&mut key, entry)?;
+        let sum = builder.int_add(param, 1i32, "sum")?;
+        let result = builder.int_add(sum, 1i32, "result")?;
+        builder.ret(result)?;
+
+        let function = ir.as_view().functions().next().unwrap();
+        let mut editor = FnPatch::<_, ()>::new(ir, function, ());
+        let mut instructions = function.entry_block().unwrap().instructions();
+        let sum = instructions.next().unwrap().as_computation().unwrap();
+        let ret = instructions.last().unwrap().placed().unwrap();
+        ir.core_ref().edit_revision.set(u64::MAX - 2);
+        editor.clone_computation_before(sum, ret, "first")?;
+        let direct = sum.edit_target()?;
+        let read = VerifiedRead::for_pass(editor.module())?;
+        let dependent = direct.clone().with_analysis(read)?;
+        editor.clone_target_before(&dependent, ret, "second")?;
+        assert_eq!(ir.core_ref().edit_revision.get(), u64::MAX);
+        assert!(matches!(
+            editor.clone_target_before(&dependent, ret, "stale"),
+            Err(IrError::InstructionClone(
+                InstructionCloneError::StaleTarget
+            ))
+        ));
+        editor.clone_target_before(&direct, ret, "independent")?;
+        ir.verify_borrowed()
+    }
+
     /// llvmkit-specific exhaustion test for IRBuilderBase::Insert. An
     /// unsuccessful admission must not register uses, link or reserve a name.
     #[test]
@@ -250,12 +602,13 @@ mod emission_tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let f = ir.add_typed_function::<i32, (), _>("f", Linkage::External)?;
-        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let builder = crate::IrBuilder::at_end(&mut key, entry)?;
         let ty = ir.i32_type();
-        let ptr = builder.alloca(ty, "ptr")?;
         let core = ir.core_ref();
-        assert_eq!(core.edit_revision.get(), 1);
+        let before = core.edit_revision.get();
+        let ptr = builder.alloca(ty, "ptr")?;
+        assert_eq!(core.edit_revision.get(), before + 1);
         core.edit_revision.set(u64::MAX);
         assert!(matches!(
             builder.alloca(ty, "refused"),
@@ -273,14 +626,64 @@ mod emission_tests {
             builder.store(ty.const_zero(), ptr),
             Err(IrError::EditRevisionExhausted)
         ));
-        assert!(!ir.view(ptr).as_erased().has_uses());
-        core.edit_revision.set(1);
+        assert!(!ir.resolve(ptr)?.as_erased().has_uses());
+        core.edit_revision.set(before + 1);
         let value = builder.int_load::<i32, _, _>(ptr, "refused")?;
-        assert_eq!(ir.view(value).name().as_deref(), Some("refused"));
+        assert_eq!(ir.resolve(value)?.name().as_deref(), Some("refused"));
         builder.store(value, ptr)?;
-        assert_eq!(core.edit_revision.get(), 3);
+        assert_eq!(core.edit_revision.get(), before + 3);
         builder.ret(value)?;
         module.verify().map(|_| ())
+    }
+
+    /// llvmkit-specific. A revision refusal must precede changes to
+    /// Function::Function, Value::setNameImpl and the first block or
+    /// parameter binding of a compound declaration.
+    #[test]
+    fn exhausted_revision_preserves_declarations_and_names() -> IrResult<()> {
+        let mut module = Module::dynamic("name-revision");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let ty = ir.i32_type().as_type();
+        let signature = ir.function_type(ir.void_type(), [ty])?;
+        let id = ir.add_function_dyn("f", signature, Linkage::External)?;
+        let f = ir.resolve(id)?;
+        let arg = f.param(0)?;
+        arg.set_name(&mut key, "x")?;
+        let core = ir.core_ref();
+        let count = core.context().value_count();
+        core.edit_revision.set(u64::MAX);
+        assert!(matches!(
+            ir.function_builder::<crate::Dyn, _>("g", signature)
+                .param_name(0, "x")
+                .build(),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            f.set_name(&mut key, "g"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert!(matches!(
+            arg.clear_name(&mut key),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        let builder = crate::IrBuilder::new_for::<crate::Dyn>(&mut key);
+        assert!(matches!(
+            builder.append_block_with_named_params(f, [(ty, "x")], "x"),
+            Err(IrError::EditRevisionExhausted)
+        ));
+        assert_eq!(core.context().value_count(), count);
+        assert_eq!(ir.function_dyn("f"), Some(id));
+        assert_eq!(ir.function_dyn("g"), None);
+        assert_eq!(arg.name().as_deref(), Some("x"));
+        assert_eq!(f.basic_blocks().len(), 0);
+        assert!(f.data().symbol_table.lookup("x1").is_none());
+        core.require_coherent()?;
+        core.edit_revision.set(u64::MAX - 1);
+        let (block, params) = builder.append_block_with_named_params(f, [(ty, "x")], "x")?;
+        assert_eq!(block.name().as_deref(), Some("x1"));
+        assert_eq!(params[0].name().as_deref(), Some("x2"));
+        core.require_coherent()
     }
 
     /// llvmkit-specific. LLVM IRBuilderBase::Insert cannot exhaust an
@@ -293,9 +696,9 @@ mod emission_tests {
         let ty = ir.i32_type();
         let signature = ir.function_type(ty, [ty.as_type()])?;
         let f = ir.add_function_dyn("f", signature, Linkage::External)?;
-        let view = ir.view(f);
+        let view = ir.resolve(f)?;
         let x = view.param(0)?.as_erased();
-        let entry = view.append_basic_block(ir, "entry");
+        let entry = view.append_basic_block(&mut key, "entry")?;
         let builder = crate::IrBuilder::at_end(&mut key, entry)?;
         let original = ir.to_string();
         ir.core_ref().edit_revision.set(u64::MAX);
@@ -317,9 +720,9 @@ mod emission_tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let f = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
-        let view = ir.view(f);
-        let entry = view.append_basic_block(ir, "entry");
-        let other = view.append_basic_block(ir, "other");
+        let view = ir.resolve(f)?;
+        let entry = view.append_basic_block(&mut key, "entry")?;
+        let other = view.append_basic_block(&mut key, "other")?;
         let builder = crate::IrBuilder::at_end(&mut key, entry)?;
         let original = ir.to_string();
         ir.core_ref().edit_revision.set(u64::MAX);
@@ -350,12 +753,12 @@ mod emission_tests {
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
-        let global = ir.add_global("g", ty.const_zero())?;
+        let global = key.globals().add_global("g", ty.const_zero())?;
         let base = crate::PointerValue::<crate::SpaceDyn, _>::try_from(
-            ir.view(global).as_global_constant_ptr().as_erased(),
+            ir.resolve(global)?.as_global_constant_ptr().as_erased(),
         )?;
         let f = ir.add_typed_function::<i32, (), _>("f", Linkage::External)?;
-        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let builder = crate::IrBuilder::at_end(&mut key, entry)?;
         let before = ir.as_view().analysis_revision();
         let index = ty.const_int(1i32).as_dyn();
@@ -391,7 +794,9 @@ mod emission_tests {
     fn interrupted_emission_cannot_publish_verification() -> IrResult<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let module = Module::dynamic("interruption");
+        let mut owned = Module::dynamic("interruption");
+        let mut key = owned.layout_token();
+        let module = key.module();
         let core = module.core_ref();
         core.edit_revision.set(u64::MAX);
         assert!(matches!(
@@ -408,7 +813,7 @@ mod emission_tests {
             // public admission must already refuse the interrupted state.
             core.set_source_filename("partial");
             assert!(matches!(
-                module.add_global("nested", 1i32),
+                key.globals().add_global("nested", 1i32),
                 Err(IrError::MutationInterrupted)
             ));
             panic!("interrupted emission");
@@ -420,7 +825,7 @@ mod emission_tests {
             module.as_view().verify_for_pass(),
             Err(IrError::MutationInterrupted),
         ));
-        assert!(matches!(module.verify(), Err(IrError::MutationInterrupted)));
+        assert!(matches!(owned.verify(), Err(IrError::MutationInterrupted)));
         Ok(())
     }
 }
@@ -1918,6 +2323,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         // A later publication must not reuse a key that may now name a
         // cached result, even if the same writer remains active.
         self.core.revision_observed.set(true);
+        self.current_revision()
+    }
+
+    /// Comparing a retained premise does not acquire a new analysis.
+    /// Even a stale match must leave an unfenced writer's revision reusable.
+    pub(super) fn matches_analysis_revision(self, revision: AnalysisRevision) -> bool {
+        self.current_revision() == revision
+    }
+
+    fn current_revision(self) -> AnalysisRevision {
         AnalysisRevision {
             verification: self.core.verification_generation,
             edit: self.core.edit_revision.get(),
@@ -1942,7 +2357,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     }
 
     /// Resolve a storable id back into its borrowing handle — the same
-    /// module-tag choke point as [`Module::view`], reachable from a read-only
+    /// module-tag choke point as [`Module::resolve`], reachable from a read-only
     /// [`ModuleView`].
     ///
     /// This is what lets a *pass* speak ids: the capability-graded pass surface
@@ -1950,28 +2365,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     /// mutating rung's preservation floor accounts for), so without this the
     /// ids a pass stores would have no resolution path inside `run`.
     ///
-    /// # Panics
-    ///
-    /// Panics if the id belongs to a different module (foreign tag) or its slot
-    /// is absent, exactly as [`Module::view`] does. Use
-    /// [`try_view`](Self::try_view) for the fallible form.
-    ///
-    /// The handle is [`ReadOnly`]: a `ModuleView` is the read grade, whatever
-    /// the state of the module it was taken from (D8).
-    #[inline]
-    pub fn view<I>(self, id: I) -> I::View<ReadOnly>
-    where
-        I: ViewIn<'ctx, B>,
-    {
-        id.resolve_in(self.read_only_ref()).unwrap_or_else(|| {
-            panic!(
-                "ModuleView::view: id does not resolve in this module \
-                 (foreign module tag or absent/tombstoned slot)"
-            )
-        })
-    }
-
-    /// Resolve a persistent ID, preserving the reason for refusal. Success
+    /// An owner mismatch, erased slot or interrupted write is an error. Success
     /// establishes a live identity in this owner. An instruction may still
     /// be detached or unavailable at a particular insertion point.
     #[inline]
@@ -2053,7 +2447,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     // invalidate no analysis. That is why the read-only view carries the same
     // constructor set as the [`Module<Unverified>`] token — code holding only a
     // view (a pass at any capability rung, for instance) can still name the
-    // types it needs. *Declarations* — [`Module::add_global`],
+    // types it needs. *Declarations* — [`Globals::add_global`],
     // [`Module::add_function_dyn`], [`Module::set_struct_body`] and friends —
     // are module-structural and deliberately stay on the token alone.
 
@@ -2721,10 +3115,10 @@ impl<B: ModuleBrand> core::fmt::Display for ModuleView<'_, B> {
 // --------------------------------------------------------------------------
 
 /// Generation of freshly verified IR within one module identity.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VerificationGeneration(u64);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnalysisRevision {
     verification: VerificationGeneration,
     edit: u64,
@@ -2889,7 +3283,7 @@ pub(super) struct ModuleCore {
     /// created against this module. Mirrors the module-scoped counter shape
     /// of [`ModuleId::fresh`], but per-module (an `SsaBuilderId` only needs
     /// to disambiguate builders within one module, not process-globally).
-    next_ssa_builder_id: core::cell::Cell<u32>,
+    next_ssa_builder_id: core::cell::Cell<u64>,
     /// Alive exactly as long as this module: a `DataLayout`'s struct-layout
     /// map holds a `Weak` of it per module, and drops a module's layouts once
     /// it is dead (`data_layout.rs::StructLayoutMap`).
@@ -2905,7 +3299,7 @@ pub(super) struct ModuleCore {
 /// a `Vec`, sent across a thread boundary — instead of being pinned to the
 /// stack frame that created it.
 ///
-/// Handles are the borrowing half: `m.view(id)` hands back a `Value<'a, B>`
+/// Handles are the borrowing half: `m.resolve(id)?` hands back a `Value<'a, B>`
 /// whose `'a` is a borrow *of this token*, so the borrow checker still knows a
 /// live handle keeps the module alive. The region lives on the handle, where it
 /// describes a real borrow, rather than on the module, where it described
@@ -3076,10 +3470,11 @@ impl<'ctx> ModuleCore {
     /// Allocate the next per-module [`crate::ssa_builder::SsaBuilderId`].
     /// Fetch-and-increment, like the other id counters in this file.
     #[inline]
-    pub(super) fn next_ssa_builder_id(&self) -> u32 {
+    pub(super) fn next_ssa_builder_id(&self) -> IrResult<u64> {
         let id = self.next_ssa_builder_id.get();
-        self.next_ssa_builder_id.set(id + 1);
-        id
+        self.next_ssa_builder_id
+            .set(id.checked_add(1).ok_or(IrError::SsaIdentityExhausted)?);
+        Ok(id)
     }
 
     /// Named-struct type ids in declaration order. The printer turns each
@@ -3160,12 +3555,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
         name: Name,
         signature: FunctionType<'ctx, B>,
         linkage: Linkage,
-    ) -> IrResult<FunctionValue<'ctx, R, B>>
+    ) -> IrResult<(FunctionValue<'ctx, R, B>, PendingSemanticEdit<'ctx>)>
     where
         R: ReturnMarker,
         Name: AsRef<str>,
     {
         let name = name.as_ref();
+        ValueSymbolTable::validate_name(name)?;
         reject_reserved_intrinsic_name(name)?;
         if !name.is_empty() && self.core.named_value(name).is_some() {
             return Err(IrError::DuplicateFunctionName {
@@ -3187,22 +3583,17 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
             });
         }
 
-        Ok(self.push_function(
-            name,
-            signature,
-            linkage,
-            crate::CallingConv::default(),
-            None,
-            None,
-        ))
+        let edit = self.core.begin_semantic_edit()?;
+        let function = self.push_function(&edit, name, signature, linkage, None, None);
+        Ok((function, edit))
     }
 
     fn push_function<R>(
         self,
+        edit: &PendingSemanticEdit<'_>,
         name: &str,
         signature: FunctionType<'ctx, B>,
         linkage: Linkage,
-        calling_conv: crate::CallingConv,
         intrinsic: Option<IntrinsicFunctionData>,
         attributes: Option<AttributeStorage>,
     ) -> FunctionValue<'ctx, R, B>
@@ -3225,7 +3616,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
             signature_id,
             linkage,
             address_space,
-            calling_conv,
+            crate::CallingConv::default(),
             intrinsic,
         );
         let fn_id = self.core.ctx.push_value(ValueData {
@@ -3275,7 +3666,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
         // `setName(Name)` before there is a parent, so `getSymTab` hands it no
         // table.) Every caller refused a taken name against this same table,
         // so the name is taken as given.
-        self.core.set_global_value_name(fn_id, Some(name));
+        self.core.bind_global_name(edit, fn_id, name);
         FunctionValue::<'ctx, R, B>::from_parts_unchecked(fn_id, self)
     }
 
@@ -3314,10 +3705,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
         // `Function *F = cast<Function>(M->getOrInsertFunction(Name,
         // FT).getCallee());` — the cast refuses before anything is declared,
         // since a declaration it would see is a function.
-        let function = self.function_holding_intrinsic_name(
-            self.get_or_insert_intrinsic_function(&name, signature, &identity, &attributes),
-            &name,
-        )?;
+        self.core.require_coherent()?;
+        let Some(holder) = self.core.named_value(&name) else {
+            let edit = self.core.begin_semantic_edit()?;
+            let declared =
+                self.insert_intrinsic_function(&edit, &name, signature, &identity, &attributes);
+            edit.complete();
+            return Ok(declared);
+        };
+        let function = self.function_holding_intrinsic_name(holder, &name)?;
         // `if (F->getFunctionType() == FT) return F;` — a definition included.
         if function.signature() == signature {
             // llvmkit-only, and no upstream arm: refuse a same-named function
@@ -3342,13 +3738,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
         }
         // "It's possible that a declaration for this intrinsic already exists
         // with an incorrect signature … rename the invalid declaration and
-        // insert a new one with the correct signature." The `.invalid` name's
-        // refusals — `setNameImpl`'s guards — are made here, by
-        // `admit_rename`; its uniquing, which cannot fail, happens when the
-        // rename is applied, as `createValueName` uniques at insertion.
+        // insert a new one with the correct signature." Select the final
+        // spelling before opening the edit that covers both changes.
         let invalid_name = format!("{}.invalid", function.name().unwrap_or_default());
         let rename = function.as_erased().admit_rename(&invalid_name)?;
-        Ok(self.rename_invalid_and_redeclare(rename, &name, signature, &identity, &attributes))
+        let edit = self.core.begin_semantic_edit()?;
+        let declared = self.rename_invalid_and_redeclare(
+            &edit,
+            rename,
+            &name,
+            signature,
+            &identity,
+            &attributes,
+        );
+        edit.complete();
+        Ok(declared)
     }
 
     /// The `.invalid` arm's mutations, from values its caller has already
@@ -3358,6 +3762,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// own: an error after the rename cannot be written here.
     fn rename_invalid_and_redeclare(
         self,
+        edit: &PendingSemanticEdit<'_>,
         rename: AdmittedRename<'ctx, B, Mutable>,
         name: &str,
         signature: FunctionType<'ctx, B>,
@@ -3366,41 +3771,34 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     ) -> FunctionValue<'ctx, Dyn, B> {
         // `F->setName(F->getName() + ".invalid");` — the one `setName` port,
         // `updateAfterNameChange` tail included.
-        rename.apply();
+        rename.apply(edit);
         // `return cast<Function>(M->getOrInsertFunction(Name,
         // FT).getCallee());`. The rename moved `F`, the one holder of `Name`,
         // to a name that is not `Name` (it ends in `.invalid`, uniqued or not),
         // so `getOrInsertFunction` reaches `Function::Create` and the cast
         // holds by construction.
-        let declared = self.get_or_insert_intrinsic_function(name, signature, identity, attributes);
-        FunctionValue::<'ctx, Dyn, B>::from_parts_unchecked(declared, self)
+        self.insert_intrinsic_function(edit, name, signature, identity, attributes)
     }
 
-    /// `Module::getOrInsertFunction(Name, FT)` as
-    /// `getOrInsertIntrinsicDeclarationImpl` calls it: the global value
-    /// `getNamedValue(Name)` answers — of any kind — or else a fresh
-    /// declaration, `Function::Create(FT, ExternalLinkage, …, Name, M)`, whose
+    /// The fresh declaration arm of `Module::getOrInsertFunction`, whose
     /// constructor gives an intrinsic its `identity` and `attributes`
     /// (`Intrinsic::getAttributes`), both computed by the caller.
-    fn get_or_insert_intrinsic_function(
+    fn insert_intrinsic_function(
         self,
+        edit: &PendingSemanticEdit<'_>,
         name: &str,
         signature: FunctionType<'ctx, B>,
         identity: &IntrinsicFunctionData,
         attributes: &AttributeStorage,
-    ) -> ValueSlot {
-        if let Some(existing) = self.core.named_value(name) {
-            return existing;
-        }
+    ) -> FunctionValue<'ctx, Dyn, B> {
         self.push_function::<Dyn>(
+            edit,
             name,
             signature,
             Linkage::External,
-            crate::CallingConv::default(),
             Some(identity.clone()),
             Some(attributes.clone()),
         )
-        .slot_trusting_same_module()
     }
 
     /// `cast<Function>` on what `getOrInsertFunction` returned: an assertion
@@ -3541,133 +3939,264 @@ impl<'ctx> ModuleCore {
     }
 }
 
-// ---- Global creation ----
-//
-// On the module's `Mutable` reference for the reason function creation is
-// (above): the handles minted here are the declaration builder's to finish.
-impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
-    /// Crate-internal: install a built [`GlobalBuilder`] into the
-    /// module. Performs the duplicate-name check and the comdat
-    /// existence check, then pushes to the value arena.
+impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
+    /// Add a `global` whose type is derived from its `initializer`.
     ///
-    /// `data` carries only slots `GlobalBuilder::build` admitted through the
-    /// checked doors, so every slot in it names this module's arena.
+    /// The initializer is any [`IntoConstantValue`] — an existing constant
+    /// handle or a Rust scalar literal (`add_global("marker", 0i32)`). The
+    /// global's value type is the constant's type, so a creation-time type
+    /// mismatch is unrepresentable.
+    ///
+    /// Returns the storable [`GlobalId`]; resolve it back into a borrowing
+    /// [`GlobalVariable`] with [`Module::resolve`].
+    pub fn add_global<N, C>(self, name: N, initializer: C) -> IrResult<GlobalId<B>>
+    where
+        N: Into<String>,
+        C: IntoConstantValue<'ctx, B>,
+    {
+        let name = name.into();
+        self.check_before_materialization(&name)?;
+        let constant = initializer.into_constant(self.module())?;
+        self.global_builder(name, constant.ty())
+            .initializer(constant)
+            .build()
+    }
+
+    /// Add a `constant` whose type is derived from its `initializer`.
+    ///
+    /// Like [`add_global`](Self::add_global) but marks the global as
+    /// `constant` rather than mutable.
+    pub fn add_global_constant<N, C>(self, name: N, initializer: C) -> IrResult<GlobalId<B>>
+    where
+        N: Into<String>,
+        C: IntoConstantValue<'ctx, B>,
+    {
+        let name = name.into();
+        self.check_before_materialization(&name)?;
+        let constant = initializer.into_constant(self.module())?;
+        self.global_builder(name, constant.ty())
+            .constant()
+            .initializer(constant)
+            .build()
+    }
+
+    /// The global variable named `name`, or a new external declaration of
+    /// `value_type` in the data layout's default globals address space.
+    /// Mirrors `Module::getOrInsertGlobal(Name, Ty)`: a global that holds the
+    /// name is returned as it is, whatever its type and address space.
+    ///
+    /// # Errors
+    ///
+    /// A `value_type` of another module is [`IrError::ForeignType`]. A
+    /// function, alias or ifunc that holds the name is
+    /// [`IrError::DuplicateGlobalName`], where upstream's new global would take
+    /// a uniqued name.
+    pub fn get_or_insert_global<T>(self, name: &str, value_type: T) -> IrResult<GlobalId<B>>
+    where
+        T: IrType<'ctx, B>,
+    {
+        // Boundary: the caller's type, admitted against this module whether or
+        // not a global holds the name, so a foreign one is never answered.
+        let module = self.module();
+        module.module().require_coherent()?;
+        value_type.as_type().slot_in(module.id())?;
+        match module.module().named_global(name) {
+            Some(id) => Ok(id),
+            None => self.global_builder(name, value_type).build(),
+        }
+    }
+
+    /// Add a global with no initializer, declared at `value_type`.
+    ///
+    /// For the declaration-only case where there is no initializer to
+    /// derive the type from. Unlike [`add_external_global`](Self::add_external_global),
+    /// this uses the module's default linkage. Accepts any [`IrType`] — a
+    /// typed handle of any capability, admitted against this module at
+    /// `build` — so it needn't be widened via `.as_type()`.
+    pub fn add_global_uninitialized<N, T>(self, name: N, value_type: T) -> IrResult<GlobalId<B>>
+    where
+        N: Into<String>,
+        T: IrType<'ctx, B>,
+    {
+        self.global_builder(name, value_type).build()
+    }
+
+    /// Declare an external global without an initializer.
+    pub fn add_external_global<N, T>(self, name: N, value_type: T) -> IrResult<GlobalId<B>>
+    where
+        N: Into<String>,
+        T: IrType<'ctx, B>,
+    {
+        self.global_builder(name, value_type)
+            .linkage(Linkage::External)
+            .build()
+    }
+
+    /// Prepare a global variable. The exclusive loan lasts through
+    /// [`GlobalBuilder::build`] or until the builder is discarded.
+    pub fn global_builder<N, T>(self, name: N, value_type: T) -> GlobalBuilder<'edit, 'ctx, B>
+    where
+        N: Into<String>,
+        T: IrType<'ctx, B>,
+    {
+        GlobalBuilder::new(self, name, value_type)
+    }
+
+    /// Prepare an alias of a constant pointer. [`GlobalAliasBuilder::build`]
+    /// checks the target before publishing a name or reverse use.
+    pub fn alias_builder<T, C, Name>(
+        self,
+        name: Name,
+        value_type: T,
+        aliasee: C,
+    ) -> GlobalAliasBuilder<'edit, 'ctx, B>
+    where
+        T: IrType<'ctx, B>,
+        C: IsConstant<'ctx, B>,
+        Name: Into<String>,
+    {
+        GlobalAliasBuilder::new(self, name, value_type, aliasee)
+    }
+
+    /// Prepare an indirect function. [`GlobalIfuncBuilder::build`] checks
+    /// the resolver before publishing a name or reverse use.
+    pub fn ifunc_builder<T, C, Name>(
+        self,
+        name: Name,
+        value_type: T,
+        resolver: C,
+    ) -> GlobalIfuncBuilder<'edit, 'ctx, B>
+    where
+        T: IrType<'ctx, B>,
+        C: IsConstant<'ctx, B>,
+        Name: Into<String>,
+    {
+        GlobalIfuncBuilder::new(self, name, value_type, resolver)
+    }
+}
+
+// The caller holds a declaration loan. The payload carries only types,
+// constants and comdats already admitted against its module.
+impl<B: ModuleBrand> Globals<'_, '_, B> {
+    fn check_name(&self, name: &str) -> IrResult<()> {
+        let core = self.module().core;
+        core.require_coherent()?;
+        ValueSymbolTable::validate_name(name)?;
+        if !name.is_empty() && core.named_value(name).is_some() {
+            return Err(IrError::DuplicateGlobalName {
+                name: name.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Reject a doomed declaration before creating constants or their
+    /// operand uses. Installation checks again after caller conversions.
+    pub(super) fn check_before_materialization(&self, name: &str) -> IrResult<()> {
+        self.check_name(name)?;
+        if self.module().core.edit_revision.get() == u64::MAX {
+            return Err(IrError::EditRevisionExhausted);
+        }
+        Ok(())
+    }
+
     pub(super) fn install_global_variable(
         self,
         name: String,
         data: GlobalVariableData,
-        address_space: AddressSpace,
-    ) -> IrResult<GlobalVariable<'ctx, B>> {
-        if !name.is_empty() && self.core.named_value(&name).is_some() {
-            return Err(IrError::DuplicateGlobalName { name });
-        }
-        let pointer_ty = self.core.ctx.ptr_type(address_space);
-        let seeded_initializer = data.initializer.get();
-        let value_id = self.core.ctx.push_value(ValueData {
-            ty: pointer_ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::GlobalVariable(data),
-            use_list: core::cell::RefCell::new(UseList::new()),
-        });
-        // A builder-supplied initializer is a use like any other; the setter
-        // path registers its edge, so the construction path must too.
-        self.core.ctx.retarget_global_field_use(
-            value_id,
+    ) -> IrResult<GlobalId<B>> {
+        let module = self.module();
+        let address_space = data.address_space;
+        let operand = data.initializer();
+        let slot = self.install(
+            name,
+            address_space,
+            ValueKindData::GlobalVariable(data),
+            &module.core.globals,
             GlobalFieldKind::Initializer,
-            None,
-            seeded_initializer,
-        );
-        self.core.globals.borrow_mut().push(value_id);
-        // `M.insertGlobalVariable(this)` in `GlobalVariable`'s constructor:
-        // `SymbolTableListTraits::addNodeToList` then
-        // `ValueSymbolTable::reinsertValue`, as for a function in
-        // `push_function`; the check above refused a taken name against this
-        // same table.
-        self.core.set_global_value_name(value_id, Some(&name));
-        Ok(GlobalVariable::from_parts_unchecked(
-            value_id, self, pointer_ty,
-        ))
+            operand,
+        )?;
+        Ok(GlobalId::from_raw(module.id(), slot))
     }
 
-    /// `data` carries only slots `GlobalAliasBuilder::build` admitted through
-    /// the checked doors, so every slot in it names this module's arena.
     pub(super) fn install_global_alias(
         self,
         name: String,
         data: GlobalAliasData,
-        address_space: AddressSpace,
-    ) -> IrResult<GlobalAlias<'ctx, B>> {
-        if !name.is_empty() && self.core.named_value(&name).is_some() {
-            return Err(IrError::DuplicateGlobalName { name });
-        }
-        let pointer_ty = self.core.ctx.ptr_type(address_space);
-        let seeded_aliasee = data.aliasee.get();
-        let value_id = self.core.ctx.push_value(ValueData {
-            ty: pointer_ty,
-            name: core::cell::RefCell::new(None),
-            debug_loc: None,
-            kind: ValueKindData::GlobalAlias(data),
-            use_list: core::cell::RefCell::new(UseList::new()),
-        });
-        self.core.ctx.retarget_global_field_use(
-            value_id,
+    ) -> IrResult<GlobalAliasId<B>> {
+        let module = self.module();
+        let address_space = data.address_space;
+        let operand = data.aliasee();
+        let slot = self.install(
+            name,
+            address_space,
+            ValueKindData::GlobalAlias(data),
+            &module.core.aliases,
             GlobalFieldKind::Aliasee,
-            None,
-            Some(seeded_aliasee),
-        );
-        self.core.aliases.borrow_mut().push(value_id);
-        // `ParentModule->insertAlias(this)` in `GlobalAlias`'s constructor:
-        // `SymbolTableListTraits::addNodeToList` then
-        // `ValueSymbolTable::reinsertValue`, as for a function in
-        // `push_function`; the check above refused a taken name against this
-        // same table.
-        self.core.set_global_value_name(value_id, Some(&name));
-        Ok(GlobalAlias::from_parts_unchecked(
-            value_id, self, pointer_ty,
-        ))
+            Some(operand),
+        )?;
+        Ok(GlobalAliasId::from_raw(module.id(), slot))
     }
 
-    /// `data` carries only slots `GlobalIfuncBuilder::build` admitted through
-    /// the checked doors, so every slot in it names this module's arena.
     pub(super) fn install_global_ifunc(
         self,
         name: String,
         data: GlobalIfuncData,
+    ) -> IrResult<GlobalIfuncId<B>> {
+        let module = self.module();
+        let address_space = data.address_space;
+        let operand = data.resolver();
+        let slot = self.install(
+            name,
+            address_space,
+            ValueKindData::GlobalIfunc(data),
+            &module.core.ifuncs,
+            GlobalFieldKind::IfuncResolver,
+            Some(operand),
+        )?;
+        Ok(GlobalIfuncId::from_raw(module.id(), slot))
+    }
+
+    fn install(
+        self,
+        name: String,
         address_space: AddressSpace,
-    ) -> IrResult<GlobalIfunc<'ctx, B>> {
-        if !name.is_empty() && self.core.named_value(&name).is_some() {
-            return Err(IrError::DuplicateGlobalName { name });
-        }
-        let pointer_ty = self.core.ctx.ptr_type(address_space);
-        let seeded_resolver = data.resolver.get();
-        let value_id = self.core.ctx.push_value(ValueData {
-            ty: pointer_ty,
+        kind: ValueKindData,
+        list: &core::cell::RefCell<Vec<ValueSlot>>,
+        field: GlobalFieldKind,
+        operand: Option<ValueSlot>,
+    ) -> IrResult<ValueSlot> {
+        self.check_name(&name)?;
+        let core = self.module().core;
+
+        // As in the GlobalVariable, GlobalAlias and GlobalIFunc constructors,
+        // register the operand before inserting the value into the module.
+        // The fresh binding cannot collide after the check above.
+        let edit = core.begin_semantic_edit()?;
+        let slot = core.ctx.push_value(ValueData {
+            ty: core.ctx.ptr_type(address_space),
             name: core::cell::RefCell::new(None),
             debug_loc: None,
-            kind: ValueKindData::GlobalIfunc(data),
+            kind,
             use_list: core::cell::RefCell::new(UseList::new()),
         });
-        self.core.ctx.retarget_global_field_use(
-            value_id,
-            GlobalFieldKind::IfuncResolver,
-            None,
-            Some(seeded_resolver),
-        );
-        self.core.ifuncs.borrow_mut().push(value_id);
-        // `ParentModule->insertIFunc(this)` in `GlobalIFunc`'s constructor:
-        // `SymbolTableListTraits::addNodeToList` then
-        // `ValueSymbolTable::reinsertValue`, as for a function in
-        // `push_function`; the check above refused a taken name against this
-        // same table.
-        self.core.set_global_value_name(value_id, Some(&name));
-        Ok(GlobalIfunc::from_parts_unchecked(
-            value_id, self, pointer_ty,
-        ))
+        core.ctx
+            .retarget_global_field_use(slot, field, None, operand);
+        list.borrow_mut().push(slot);
+        core.bind_global_name(&edit, slot, &name);
+        edit.complete();
+        Ok(slot)
     }
 }
 
 impl<'ctx> ModuleCore {
+    fn named_global<B: ModuleBrand>(&self, name: &str) -> Option<GlobalId<B>> {
+        let slot = self.named_value_of_kind(name, |kind| {
+            matches!(kind, ValueKindData::GlobalVariable(_))
+        })?;
+        Some(GlobalId::from_raw(self.id, slot))
+    }
+
     /// The global value named `name`, of any kind. Mirrors
     /// `Module::getNamedValue`, a `lookup` in the module's one symbol table.
     pub(crate) fn named_value(&self, name: &str) -> Option<ValueSlot> {
@@ -3687,17 +4216,21 @@ impl<'ctx> ModuleCore {
             .filter(|&slot| is_kind(&self.ctx.value_data(slot).kind))
     }
 
-    /// Name the global value `id` `requested` through this module's symbol
-    /// table; the name it ends up with is on the value. The table step of
-    /// `Value::setNameImpl` for the values `getSymTab` answers the parent
-    /// module's table for: `createValueName` takes the name or uniques a
-    /// clash, the old name is removed, and an absent or empty name leaves the
-    /// value unnamed. `ValueSymbolTable::makeUniqueName` marks a uniqued
-    /// global value with a dot unless the module targets NVPTX.
-    pub(crate) fn set_global_value_name(&self, id: ValueSlot, requested: Option<&str>) {
-        let append_dot = !self.targets_nvptx();
-        self.symbol_table
-            .set_value_name(self.ctx.value_data(id), id, requested, append_dot);
+    /// Bind a global whose caller refused duplicate names before allocation.
+    pub(super) fn bind_global_name(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        id: ValueSlot,
+        name: &str,
+    ) {
+        self.symbol_table.bind_fresh(edit, id, name);
+    }
+
+    /// LLVM uses a dot before a global's numeric suffix except on NVPTX.
+    pub(super) fn prepare_global_name(&self, requested: &str) -> IrResult<PreparedLocalName<'_>> {
+        Ok(self
+            .symbol_table
+            .prepare_name(requested, !self.targets_nvptx())?)
     }
 
     /// `M->getTargetTriple().isNVPTX()`. `Triple::isNVPTX` asks for the
@@ -4654,7 +5187,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
 
     /// Crate-internal: this module's reference at the capability its state
     /// grants — [`Mutable`] while unverified, [`ReadOnly`] once verified (D8).
-    /// What [`Self::view`] and [`Self::try_view`] resolve against.
+    /// What [`Self::resolve`] and [`Self::try_view`] resolve against.
     #[inline]
     pub(super) fn capability_ref(&'ctx self) -> ModuleRef<'ctx, B, S::Capability>
     where
@@ -4762,12 +5295,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// let i32_ty = m.i32_type();
     /// let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     /// let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.view(f).append_basic_block(m, "entry");
+    /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     ///
     /// let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    /// let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    /// let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     /// let sum = b.int_add(n, 1_i32, "sum")?;
-    /// b.ret(m.view(sum))?;
+    /// b.ret(m.resolve(sum)?)?;
     /// assert_eq!(m.instruction_count(), 2);
     /// # Ok(()) }
     /// ```
@@ -4787,7 +5320,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     ///
     /// Symmetric with [`add_function_dyn`](Self::add_function_dyn): a lookup
     /// hands back the same currency a declaration does. Reach the borrowing
-    /// [`FunctionValue`] with [`view`](Self::view) when you need one.
+    /// [`FunctionValue`] with [`resolve`](Self::resolve) when you need one.
     ///
     /// The id borrows nothing, so this takes `&self` rather than `&'ctx self` —
     /// a lookup can be interleaved with other borrows of the module.
@@ -4811,7 +5344,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
         self.function_dyn(name)
             .map(|id| {
                 self.as_view()
-                    .view(id)
+                    .resolve(id)?
                     .with_return_marker::<R>()
                     .map(|function| function.id())
             })
@@ -4843,29 +5376,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// carries the capability the module's state grants (D8): an unverified
     /// module mints [`Mutable`] handles, a verified one [`ReadOnly`] handles.
     ///
-    /// # Panics
-    ///
-    /// Panics if the id belongs to a different module (foreign tag) or its slot
-    /// is absent — a deterministic contract violation, like indexing a slice
-    /// out of bounds. Use [`try_view`](Self::try_view) for the fallible form.
-    ///
-    /// Erasure retires the instruction's slot permanently. Prefer
-    /// [`try_view`](Self::try_view) for an ID retained across edits.
-    #[inline]
-    pub fn view<I>(&'ctx self, id: I) -> I::View<S::Capability>
-    where
-        I: ViewIn<'ctx, B>,
-        S: ModuleState,
-    {
-        id.resolve_in(self.capability_ref()).unwrap_or_else(|| {
-            panic!(
-                "Module::view: id does not resolve in this module \
-                 (foreign module tag or absent/tombstoned slot)"
-            )
-        })
-    }
-
-    /// Resolve a persistent ID, preserving the reason for refusal. Success
+    /// An owner mismatch, erased slot or interrupted write is an error. Success
     /// establishes a live identity in this owner. An instruction may still
     /// be detached or unavailable at a particular insertion point.
     #[inline]
@@ -4901,22 +5412,19 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// Look up a global variable by name, returning its storable
     /// [`GlobalId`].
     ///
-    /// Symmetric with [`add_global`](Self::add_global) and the rest of the
+    /// Symmetric with [`Globals::add_global`] and the rest of the
     /// `add_global_*` family: a lookup hands back the same currency a
     /// declaration does. Reach the borrowing [`GlobalVariable`] with
-    /// [`view`](Self::view).
+    /// [`resolve`](Self::resolve).
     ///
     /// The id borrows nothing, so this takes `&self`.
     pub fn global(&self, name: &str) -> Option<GlobalId<B>> {
-        let slot = self.core().named_value_of_kind(name, |kind| {
-            matches!(kind, ValueKindData::GlobalVariable(_))
-        })?;
-        Some(GlobalId::from_raw(self.core().id, slot))
+        self.core().named_global(name)
     }
 
     /// Look up a global alias by name, returning its storable
     /// [`GlobalAliasId`]. Symmetric with
-    /// [`alias_builder`](Self::alias_builder)'s `build()`.
+    /// [`Globals::alias_builder`]'s `build()`.
     pub fn alias(&self, name: &str) -> Option<GlobalAliasId<B>> {
         let slot = self
             .core()
@@ -4925,7 +5433,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     }
 
     /// Look up an ifunc by name, returning its storable [`GlobalIfuncId`].
-    /// Symmetric with [`ifunc_builder`](Self::ifunc_builder)'s `build()`.
+    /// Symmetric with [`Globals::ifunc_builder`]'s `build()`.
     pub fn ifunc(&self, name: &str) -> Option<GlobalIfuncId<B>> {
         let slot = self
             .core()
@@ -4939,7 +5447,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// of the lookups follow. A comdat is not a `Value`: it lives in its own
     /// table, and [`ComdatId`] is a bare `u32` index carrying neither a
     /// [`ModuleId`] tag nor a brand, so it is not a member of the 0.0.4 id
-    /// family and [`view`](Self::view) cannot resolve it. Returning it here
+    /// family and [`resolve`](Self::resolve) cannot resolve it. Returning it here
     /// would hand back something strictly *weaker* than the handle — untagged,
     /// unbranded, and unresolvable — so the handle stays.
     ///
@@ -4957,7 +5465,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
 impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// Allocate the next per-module [`crate::ssa_builder::SsaBuilderId`].
     #[inline]
-    pub(crate) fn next_ssa_builder_id(&'ctx self) -> u32 {
+    pub(crate) fn next_ssa_builder_id(&'ctx self) -> IrResult<u64> {
         self.core().next_ssa_builder_id()
     }
 
@@ -5102,7 +5610,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// was reached at: one read through [`Self::as_view`] or a read-only pass
     /// context is [`ReadOnly`]. Interning a type is preservation-neutral, so
     /// the module's own authority is all the re-mint needs (R12); the type
-    /// twin of [`Self::view`]. The builders admit their type operands this
+    /// twin of [`Self::resolve`]. The builders admit their type operands this
     /// way themselves; this is for an entry that takes a `Mutable` type, such
     /// as the asm parser's `parse_constant_value`.
     ///
@@ -5865,7 +6373,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
 
     /// Declare a typed function `Ret @name(Params...)`, returning its storable
     /// [`TypedFunctionId`]. Resolve it back into the borrowing
-    /// [`TypedFunctionValue`] facade with [`view`](Self::view).
+    /// [`TypedFunctionValue`] facade with [`resolve`](Self::resolve).
     pub fn add_typed_function<Ret, Params, Name>(
         &'ctx self,
         name: Name,
@@ -5906,7 +6414,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// Declare a variadic typed function `Ret @name(Params..., ...)`,
     /// returning its storable [`TypedVarArgsFunctionId`]. Resolve it back into
     /// the borrowing [`crate::function_signature::TypedVarArgsFunctionValue`]
-    /// facade with [`view`](Self::view).
+    /// facade with [`resolve`](Self::resolve).
     pub fn add_typed_varargs_function<Ret, Params, Name>(
         &'ctx self,
         name: Name,
@@ -5949,6 +6457,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// read only the name. A typed constructor asks first, so a refused name
     /// mints no part of its signature.
     fn check_function_name(&'ctx self, name: &str) -> IrResult<()> {
+        ValueSymbolTable::validate_name(name)?;
         reject_reserved_intrinsic_name(name)?;
         if !name.is_empty() && self.core().named_value(name).is_some() {
             return Err(IrError::DuplicateFunctionName {
@@ -5981,14 +6490,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         R: ReturnMarker,
     {
         self.check_function_name(name)?;
-        Ok(self.capability_ref().push_function(
-            name,
-            signature,
-            linkage,
-            crate::CallingConv::default(),
-            None,
-            None,
-        ))
+        let edit = self.core().begin_semantic_edit()?;
+        let function = self
+            .capability_ref()
+            .push_function(&edit, name, signature, linkage, None, None);
+        edit.complete();
+        Ok(function)
     }
 
     /// Add a function whose return marker is erased to [`Dyn`].
@@ -6002,7 +6509,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// (no separate `FunctionType`, and its parameters come back typed).
     ///
     /// Resolve the id back into a borrowing [`FunctionValue`] with
-    /// [`view`](Self::view).
+    /// [`resolve`](Self::resolve).
     ///
     /// Errors with [`IrError::ForeignType`] if `signature` belongs to another
     /// module.
@@ -6143,133 +6650,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.get_or_insert_intrinsic_declaration(&descriptor)
     }
 
-    /// Add a `global` whose type is derived from its `initializer`.
-    ///
-    /// The initializer is any [`IntoConstantValue`] — an existing constant
-    /// handle or a Rust scalar literal (`add_global("marker", 0i32)`). The
-    /// global's value type is the constant's type, so a creation-time type
-    /// mismatch is unrepresentable.
-    ///
-    /// Returns the storable [`GlobalId`]; resolve it back into a borrowing
-    /// [`GlobalVariable`] with [`view`](Self::view).
-    pub fn add_global<N, C>(&'ctx self, name: N, initializer: C) -> IrResult<GlobalId<B>>
-    where
-        N: Into<String>,
-        C: IntoConstantValue<'ctx, B>,
-    {
-        let constant = initializer.into_constant(self.capability_ref())?;
-        GlobalBuilder::<B>::new(self.capability_ref(), name, constant.ty())
-            .initializer(constant)
-            .build()
-    }
-
-    /// Add a `constant` whose type is derived from its `initializer`.
-    ///
-    /// Like [`add_global`](Self::add_global) but marks the global as
-    /// `constant` rather than mutable.
-    pub fn add_global_constant<N, C>(&'ctx self, name: N, initializer: C) -> IrResult<GlobalId<B>>
-    where
-        N: Into<String>,
-        C: IntoConstantValue<'ctx, B>,
-    {
-        let constant = initializer.into_constant(self.capability_ref())?;
-        GlobalBuilder::<B>::new(self.capability_ref(), name, constant.ty())
-            .constant()
-            .initializer(constant)
-            .build()
-    }
-
-    /// The global variable named `name`, or a new external declaration of
-    /// `value_type` in the data layout's default globals address space.
-    /// Mirrors `Module::getOrInsertGlobal(Name, Ty)`: a global that holds the
-    /// name is returned as it is, whatever its type and address space.
-    ///
-    /// # Errors
-    ///
-    /// A `value_type` of another module is [`IrError::ForeignType`]. A
-    /// function, alias or ifunc that holds the name is
-    /// [`IrError::DuplicateGlobalName`], where upstream's new global would take
-    /// a uniqued name.
-    pub fn get_or_insert_global<T>(&'ctx self, name: &str, value_type: T) -> IrResult<GlobalId<B>>
-    where
-        T: IrType<'ctx, B>,
-    {
-        // Boundary: the caller's type, admitted against this module whether or
-        // not a global holds the name, so a foreign one is never answered.
-        value_type.as_type().slot_in(self.id())?;
-        match self.global(name) {
-            Some(global) => Ok(global),
-            None => self.global_builder(name, value_type).build(),
-        }
-    }
-
-    /// Add a global with no initializer, declared at `value_type`.
-    ///
-    /// For the declaration-only case where there is no initializer to
-    /// derive the type from. Unlike [`add_external_global`](Self::add_external_global),
-    /// this uses the module's default linkage. Accepts any [`IrType`] — a
-    /// typed handle of any capability, admitted against this module at
-    /// `build` — so it needn't be widened via `.as_type()`.
-    pub fn add_global_uninitialized<N, T>(
-        &'ctx self,
-        name: N,
-        value_type: T,
-    ) -> IrResult<GlobalId<B>>
-    where
-        N: Into<String>,
-        T: IrType<'ctx, B>,
-    {
-        GlobalBuilder::<B>::new(self.capability_ref(), name, value_type).build()
-    }
-
-    pub fn add_external_global<N, T>(&'ctx self, name: N, value_type: T) -> IrResult<GlobalId<B>>
-    where
-        N: Into<String>,
-        T: IrType<'ctx, B>,
-    {
-        GlobalBuilder::<B>::new(self.capability_ref(), name, value_type)
-            .linkage(Linkage::External)
-            .build()
-    }
-
-    pub fn global_builder<N, T>(&'ctx self, name: N, value_type: T) -> GlobalBuilder<'ctx, B>
-    where
-        N: Into<String>,
-        T: IrType<'ctx, B>,
-    {
-        GlobalBuilder::new(self.capability_ref(), name, value_type)
-    }
-
-    pub fn alias_builder<T, C, Name>(
-        &'ctx self,
-        name: Name,
-        value_type: T,
-        aliasee: C,
-    ) -> GlobalAliasBuilder<'ctx, B>
-    where
-        T: IrType<'ctx, B>,
-        C: IsConstant<'ctx, B>,
-        Name: Into<String>,
-    {
-        GlobalAliasBuilder::new(self.capability_ref(), name, value_type, aliasee)
-    }
-
     pub fn alias_empty(&'ctx self) -> bool {
         self.core().alias_empty()
-    }
-
-    pub fn ifunc_builder<T, C, Name>(
-        &'ctx self,
-        name: Name,
-        value_type: T,
-        resolver: C,
-    ) -> GlobalIfuncBuilder<'ctx, B>
-    where
-        T: IrType<'ctx, B>,
-        C: IsConstant<'ctx, B>,
-        Name: Into<String>,
-    {
-        GlobalIfuncBuilder::new(self.capability_ref(), name, value_type, resolver)
     }
 
     pub fn ifunc_empty(&'ctx self) -> bool {

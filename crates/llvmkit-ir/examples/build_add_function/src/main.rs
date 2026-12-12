@@ -26,10 +26,10 @@ fn build() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
     let b = IrBuilder::at_end(&mut key, entry)?;
-    let (lhs, rhs) = m.view(f).params();
+    let (lhs, rhs) = m.resolve(f)?.params();
     let sum = b.int_add(lhs, rhs, "sum")?;
     b.ret(sum)?;
 

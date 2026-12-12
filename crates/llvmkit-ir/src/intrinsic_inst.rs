@@ -94,7 +94,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntrinsicInst<
     /// Storable, module-tagged [`IntrinsicInstId<R>`](crate::IntrinsicInstId)
     /// for this call (0.0.4) — the id its builder handed back,
     /// re-mintable from a handle recovered through
-    /// [`Module::view`](crate::Module::view).
+    /// [`Module::resolve`](crate::Module::resolve).
     ///
     /// Note this is the *instruction* id, not the intrinsic's identity: that
     /// is [`intrinsic_id`](Self::intrinsic_id), which `id` used to alias. The

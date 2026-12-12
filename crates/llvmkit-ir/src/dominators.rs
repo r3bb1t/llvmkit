@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
-use super::basic_block::{BasicBlock, BasicBlockLabel};
+use super::basic_block::{BasicBlock, BasicBlockLabel, block_label_sealed};
 use super::block_params::BlockParamsDyn;
 use super::block_state::BlockTerminationState;
 use super::capability::Capability;
@@ -17,11 +17,12 @@ use super::cfg::{BasicBlockEdge, FunctionCfg};
 use super::function::FunctionValue;
 use super::instruction::{InstructionKindData, InstructionView};
 use super::marker::{Dyn, ReturnMarker};
-use super::module::ModuleBrand;
+use super::module::{ModuleBrand, ModuleId};
 use super::pass_context::{BasicBlockView, FunctionView};
 use super::r#use::Use;
 use super::value::{IsValue, SealedValueSlot, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::BlockId;
+use crate::CrateOnly;
 
 /// Analysis marker for caching a [`DominatorTree`] in the new-pass-manager
 /// substrate. Its invalidation rule is wired in `analysis.rs`: preserved by
@@ -30,58 +31,46 @@ use super::value_id::BlockId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct DominatorTreeAnalysis;
 
-/// Forward dominator tree for one function. The tree stores only value IDs, so
-/// cached analysis results do not borrow the module; query methods accept typed
-/// handles and compare their stable IDs.
+/// Forward dominance for a captured function. Queries compare identities and
+/// placement as recorded by this tree. A missing block or instruction cannot
+/// participate in dominance, even when the use is unreachable. These historical
+/// results do not grant present-day access to the IR.
 #[derive(Debug, Clone)]
 pub struct DominatorTree {
+    owner: ModuleId,
+    function: ValueSlot,
     reachable: HashSet<ValueSlot>,
     dominators: HashMap<ValueSlot, HashSet<ValueSlot>>,
     predecessors: HashMap<ValueSlot, Vec<ValueSlot>>,
-    normal_dest: HashMap<ValueSlot, ValueSlot>,
-    phi_incoming_blocks: HashMap<ValueSlot, Vec<ValueSlot>>,
-    instruction_parent: HashMap<ValueSlot, ValueSlot>,
-    instruction_order: HashMap<ValueSlot, (ValueSlot, usize)>,
+    instructions: HashMap<ValueSlot, InstructionPosition>,
 }
 
-mod dominator_block_sealed {
-    use crate::CrateOnly;
-    use crate::value::SealedValueSlot;
-
-    /// Seals [`DominatorTreeBlock`](super::DominatorTreeBlock), and carries the
-    /// one method the tree needs from a block: its arena slot, compared with
-    /// the slots the tree keyed its maps by. It lives here, behind the
-    /// crate-only token (a `DominatorTreeBlock` bound in downstream code
-    /// brings this module's supertrait methods into scope even though the
-    /// trait cannot be named there, so without the token the method would be
-    /// callable), and hands the slot back in a wrapper only llvmkit can open,
-    /// so no public route hands out a block's bare slot.
-    pub trait Sealed {
-        fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot;
-    }
+/// Capture the exceptional dominance cases with their positions. Looking
+/// up a position proves membership and avoids consulting a later IR layout.
+#[derive(Debug, Clone)]
+pub(super) struct InstructionPosition {
+    pub(super) block: ValueSlot,
+    pub(super) index: usize,
+    kind: DefinitionKind,
 }
 
-use crate::CrateOnly;
+#[derive(Debug, Clone)]
+enum DefinitionKind {
+    Ordinary,
+    Invoke { normal: ValueSlot },
+    CallBr,
+    Phi { incoming: Box<[ValueSlot]> },
+}
+
+/// A PHI uses its operand on an incoming edge, before entry to its block.
+#[derive(Clone, Copy)]
+struct UsePosition<'tree> {
+    user: &'tree InstructionPosition,
+    block: ValueSlot,
+}
 
 /// Basic-block identity accepted by dominator-tree block queries.
-pub trait DominatorTreeBlock<'ctx>: dominator_block_sealed::Sealed {}
-
-impl<'ctx, R, S, B, C> dominator_block_sealed::Sealed
-    for BasicBlock<'ctx, R, S, B, BlockParamsDyn, C>
-where
-    R: ReturnMarker,
-    S: BlockTerminationState,
-    B: ModuleBrand + 'ctx,
-    C: Capability,
-{
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        // Compared with slots the tree stored for its own function; nothing
-        // proves this block belongs to that function's module.
-        SealedValueSlot(self.slot_trusting_same_module())
-    }
-}
+pub trait DominatorTreeBlock<'ctx>: block_label_sealed::Sealed {}
 
 impl<'ctx, R, S, B, C> DominatorTreeBlock<'ctx> for BasicBlock<'ctx, R, S, B, BlockParamsDyn, C>
 where
@@ -90,21 +79,6 @@ where
     B: ModuleBrand + 'ctx,
     C: Capability,
 {
-}
-
-impl<'ctx, R, S, B, C> dominator_block_sealed::Sealed
-    for &BasicBlock<'ctx, R, S, B, BlockParamsDyn, C>
-where
-    R: ReturnMarker,
-    S: BlockTerminationState,
-    B: ModuleBrand + 'ctx,
-    C: Capability,
-{
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        SealedValueSlot(self.slot_trusting_same_module())
-    }
 }
 
 impl<'ctx, R, S, B, C> DominatorTreeBlock<'ctx> for &BasicBlock<'ctx, R, S, B, BlockParamsDyn, C>
@@ -116,60 +90,15 @@ where
 {
 }
 
-impl<R, B> dominator_block_sealed::Sealed for BlockId<R, B>
-where
-    R: ReturnMarker,
-    B: ModuleBrand,
-{
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        // The caller's block id, compared with slots the tree stored for its
-        // own function; nothing proves the id belongs to that function's
-        // module — the same read as the `BasicBlock` impls above.
-        SealedValueSlot(self.slot_unchecked_at_marked_boundary())
+impl<'ctx, R: ReturnMarker, B: ModuleBrand> DominatorTreeBlock<'ctx> for BlockId<R, B> {}
+
+impl<R: ReturnMarker, B: ModuleBrand> block_label_sealed::Sealed for &BlockId<R, B> {
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        (*self).snapshot_block_slot(token, owner)
     }
 }
 
-impl<'ctx, R, B> DominatorTreeBlock<'ctx> for BlockId<R, B>
-where
-    R: ReturnMarker,
-    B: ModuleBrand,
-{
-}
-
-impl<R, B> dominator_block_sealed::Sealed for &BlockId<R, B>
-where
-    R: ReturnMarker,
-    B: ModuleBrand,
-{
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        SealedValueSlot((*self).slot_unchecked_at_marked_boundary())
-    }
-}
-
-impl<'ctx, R, B> DominatorTreeBlock<'ctx> for &BlockId<R, B>
-where
-    R: ReturnMarker,
-    B: ModuleBrand,
-{
-}
-
-impl<'ctx, R, B, C> dominator_block_sealed::Sealed
-    for BasicBlockLabel<'ctx, R, B, BlockParamsDyn, C>
-where
-    R: ReturnMarker,
-    B: ModuleBrand + 'ctx,
-    C: Capability,
-{
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        SealedValueSlot(self.slot_trusting_same_module())
-    }
-}
+impl<'ctx, R: ReturnMarker, B: ModuleBrand> DominatorTreeBlock<'ctx> for &BlockId<R, B> {}
 
 impl<'ctx, R, B, C> DominatorTreeBlock<'ctx> for BasicBlockLabel<'ctx, R, B, BlockParamsDyn, C>
 where
@@ -179,17 +108,14 @@ where
 {
 }
 
-impl<'ctx, R, B, C> dominator_block_sealed::Sealed
-    for &BasicBlockLabel<'ctx, R, B, BlockParamsDyn, C>
+impl<'ctx, R, B, C> block_label_sealed::Sealed for &BasicBlockLabel<'ctx, R, B, BlockParamsDyn, C>
 where
     R: ReturnMarker,
     B: ModuleBrand + 'ctx,
     C: Capability,
 {
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        SealedValueSlot(self.slot_trusting_same_module())
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        (*self).snapshot_block_slot(token, owner)
     }
 }
 
@@ -201,11 +127,9 @@ where
 {
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> dominator_block_sealed::Sealed for BasicBlockView<'ctx, B> {
-    #[inline]
-    fn dominator_block_id(self, _: CrateOnly) -> SealedValueSlot {
-        // boundary (F2): Task 27
-        SealedValueSlot(self.as_basic_block().slot_trusting_same_module())
+impl<'ctx, B: ModuleBrand + 'ctx> block_label_sealed::Sealed for BasicBlockView<'ctx, B> {
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        self.id().snapshot_block_slot(token, owner)
     }
 }
 
@@ -216,12 +140,49 @@ impl DominatorTree {
         &mut self,
         function: FunctionView<'_, B>,
     ) {
-        (
-            self.instruction_parent,
-            self.instruction_order,
-            self.normal_dest,
-            self.phi_incoming_blocks,
-        ) = compute_instruction_maps(function.as_function());
+        self.instructions = compute_instruction_maps(function.as_function());
+    }
+
+    pub(crate) fn describes(&self, owner: ModuleId, function: ValueSlot) -> bool {
+        self.owner == owner && self.function == function
+    }
+
+    /// Analysis clients that read live terminators need the context to be
+    /// in the same module as the query value and still in its recorded block.
+    pub(crate) fn context_block<B: ModuleBrand, C: Capability>(
+        &self,
+        context: Value<'_, B, C>,
+        owner: ModuleId,
+    ) -> Option<ValueSlot> {
+        if self.owner != owner {
+            return None;
+        }
+        let slot = context.slot_in(owner).ok()?;
+        let block = self.instruction_position(slot)?.block;
+        let ValueKindData::BasicBlock(data) = &context.module.live_value_data(block).ok()?.kind
+        else {
+            return None;
+        };
+        (data.parent_id() == Some(self.function) && data.instructions.borrow().contains(slot))
+            .then_some(block)
+    }
+
+    fn block<'ctx, T: DominatorTreeBlock<'ctx>>(&self, block: T) -> Option<ValueSlot> {
+        let slot = block.snapshot_block_slot(CrateOnly(()), self.owner)?.0;
+        // The predecessor map has an entry even for unreachable blocks.
+        self.predecessors.contains_key(&slot).then_some(slot)
+    }
+
+    fn edge<B: ModuleBrand>(&self, edge: BasicBlockEdge<B>) -> Option<(ValueSlot, ValueSlot)> {
+        Some((self.block(edge.start())?, self.block(edge.end())?))
+    }
+
+    fn instruction<B: ModuleBrand, C: Capability>(
+        &self,
+        inst: &InstructionView<'_, B, C>,
+    ) -> Option<&InstructionPosition> {
+        let slot = inst.to_erased().id().snapshot_slot_in(self.owner)?;
+        self.instruction_position(slot)
     }
 
     /// Recompute dominance for `function` — a function of either capability:
@@ -245,34 +206,21 @@ impl DominatorTree {
     where
         B: DominatorTreeBlock<'ctx>,
     {
-        self.reachable
-            .contains(&block.dominator_block_id(CrateOnly(())).0)
+        self.block(block)
+            .is_some_and(|id| self.reachable.contains(&id))
     }
 
-    /// Inclusive block dominance. For an unreachable use block, LLVM answers
-    /// as if every reachable block dominates it; an unreachable block only
-    /// dominates itself.
+    /// Inclusive block dominance. A reachable block dominates an unreachable
+    /// block in this function. An unreachable block dominates itself.
     pub fn dominates_block<'ctx, A, B>(&self, a: A, b: B) -> bool
     where
         A: DominatorTreeBlock<'ctx>,
         B: DominatorTreeBlock<'ctx>,
     {
-        let a_id = a.dominator_block_id(CrateOnly(())).0;
-        let b_id = b.dominator_block_id(CrateOnly(())).0;
-        if a_id == b_id {
-            return true;
-        }
-        let a_reachable = self.reachable.contains(&a_id);
-        let b_reachable = self.reachable.contains(&b_id);
-        if !b_reachable {
-            return a_reachable;
-        }
-        if !a_reachable {
+        let (Some(a), Some(b)) = (self.block(a), self.block(b)) else {
             return false;
-        }
-        self.dominators
-            .get(&b_id)
-            .is_some_and(|doms| doms.contains(&a_id))
+        };
+        self.dominates_block_ids(a, b)
     }
 
     /// Strict block dominance.
@@ -281,9 +229,10 @@ impl DominatorTree {
         A: DominatorTreeBlock<'ctx>,
         B: DominatorTreeBlock<'ctx>,
     {
-        let a_id = a.dominator_block_id(CrateOnly(())).0;
-        let b_id = b.dominator_block_id(CrateOnly(())).0;
-        a_id != b_id && self.dominates_block_ids(a_id, b_id)
+        let (Some(a), Some(b)) = (self.block(a), self.block(b)) else {
+            return false;
+        };
+        a != b && self.dominates_block_ids(a, b)
     }
 
     /// Whether instruction `def` dominates all ordinary uses in `user`.
@@ -292,45 +241,29 @@ impl DominatorTree {
         def: &InstructionView<'ctx, B, C>,
         user: &InstructionView<'ctx, B, C2>,
     ) -> bool {
-        let use_bb = user.parent();
-        let def_bb = def.parent();
-        // boundary (F2): Task 27
-        // `def` and `user` are the caller's; the tree's maps hold its own
-        // function's slots, and nothing proves the three share a module.
-        let def_id = def.slot_trusting_same_module();
-        // boundary (F2): Task 27
-        let user_id = user.slot_trusting_same_module();
-
-        // `isReachableFromEntry(nullptr)` is false, since `getNode(nullptr)`
-        // is null: an instruction in no block is in no reachable block, so a
-        // use there is dominated ("any unreachable use is dominated") and a
-        // definition there dominates nothing.
-        let Some(use_bb) = use_bb else {
-            return true;
-        };
-        if !self.is_reachable_from_entry(use_bb) {
-            return true;
-        }
-        let Some(def_bb) = def_bb else {
+        let (Some(def), Some(user)) = (self.instruction(def), self.instruction(user)) else {
             return false;
         };
-        if !self.is_reachable_from_entry(def_bb) {
+        if !self.reachable.contains(&user.block) {
+            return true;
+        }
+        if !self.reachable.contains(&def.block) {
             return false;
         }
-        if def_id == user_id {
+        if def.block == user.block && def.index == user.index {
             return false;
         }
-        if is_invoke(def) || is_callbr(def) || is_phi(user) {
-            return self.dominates_instruction_block(def, use_bb);
-        }
-        // boundary (F2): Task 27
-        // Two ids' raw slots: `def` and `user` are the caller's, and nothing
-        // proves they come from the same module.
-        if def_bb.slot_unchecked_at_marked_boundary() != use_bb.slot_unchecked_at_marked_boundary()
+        if matches!(
+            def.kind,
+            DefinitionKind::Invoke { .. } | DefinitionKind::CallBr
+        ) || matches!(user.kind, DefinitionKind::Phi { .. })
         {
-            return self.dominates_block(def_bb, use_bb);
+            return self.dominates_reachable_block(def, user.block);
         }
-        self.instruction_comes_before(def_id, user_id)
+        if def.block != user.block {
+            return self.dominates_block_ids(def.block, user.block);
+        }
+        def.index < user.index
     }
 
     /// Whether instruction `def` dominates every possible use in `block`.
@@ -344,70 +277,101 @@ impl DominatorTree {
         C: Capability,
         Block: DominatorTreeBlock<'ctx>,
     {
-        let use_bb_id = block.dominator_block_id(CrateOnly(())).0;
-        let def_bb = def.parent();
-        // boundary (F2): Task 27
-        let def_id = def.slot_trusting_same_module();
-        if !self.reachable.contains(&use_bb_id) {
-            return true;
-        }
-        // As in `dominates_instruction`: a definition in no block is in no
-        // reachable block, and `isReachableFromEntry(nullptr)` is false.
-        let Some(def_bb) = def_bb else {
+        let (Some(def), Some(block)) = (self.instruction(def), self.block(block)) else {
             return false;
         };
-        if !self.is_reachable_from_entry(def_bb) {
+        if !self.reachable.contains(&block) {
+            return true;
+        }
+        if !self.reachable.contains(&def.block) {
             return false;
         }
-        // boundary (F2): Task 27
-        let def_bb_id = def_bb.slot_unchecked_at_marked_boundary();
-        if def_bb_id == use_bb_id {
-            return false;
-        }
-        if let Some(normal_dest) = self.normal_dest.get(&def_id).copied() {
-            return self.dominates_edge_slots(def_bb_id, normal_dest, use_bb_id);
-        }
-        self.dominates_block_ids(def_bb_id, use_bb_id)
+        self.dominates_reachable_block(def, block)
     }
 
-    /// Whether `def` dominates this specific operand use. Non-instruction
-    /// values (arguments, constants, globals, functions) dominate all uses.
+    fn dominates_reachable_block(&self, def: &InstructionPosition, block: ValueSlot) -> bool {
+        if def.block == block {
+            return false;
+        }
+        if let DefinitionKind::Invoke { normal } = def.kind {
+            return self.dominates_edge_slots(def.block, normal, block);
+        }
+        self.dominates_block_ids(def.block, block)
+    }
+
+    /// Whether `def` dominates this specific operand use. A local argument or
+    /// a module-wide definition dominates any use in the captured function.
     pub fn dominates_use<'ctx, B: ModuleBrand + 'ctx, C: Capability, C2: Capability>(
         &self,
         def: Value<'ctx, B, C>,
         use_edge: Use<'ctx, B, C2>,
     ) -> bool {
-        let Ok(def_inst) = InstructionView::try_from(def) else {
-            return true;
-        };
-        let Ok(user_inst) = InstructionView::try_from(use_edge.user()) else {
-            return true;
-        };
-        // boundary (F2): Task 27
-        let def_id = def_inst.slot_trusting_same_module();
-        // boundary (F2): Task 27
-        let user_id = user_inst.slot_trusting_same_module();
-        let Some(def_bb_id) = self.instruction_parent.get(&def_id).copied() else {
+        let Some(def_id) = def.id().snapshot_slot_in(self.owner) else {
             return false;
         };
-        let use_bb_id = self.use_block_id(user_id, use_edge.index());
+        let Some(site) = self.use_position(use_edge) else {
+            return false;
+        };
+        match &def.data().kind {
+            ValueKindData::Instruction(_) => self
+                .instruction_position(def_id)
+                .is_some_and(|position| self.dominates_use_at(position, site)),
+            ValueKindData::Argument { parent_fn, .. } => *parent_fn == self.function,
+            ValueKindData::BasicBlock(_) => self.predecessors.contains_key(&def_id),
+            ValueKindData::Constant(crate::constant::ConstantData::ForwardRefPlaceholder) => false,
+            _ => true,
+        }
+    }
 
-        if !self.reachable.contains(&use_bb_id) {
+    fn use_position<B: ModuleBrand, C: Capability>(
+        &self,
+        edge: Use<'_, B, C>,
+    ) -> Option<UsePosition<'_>> {
+        let user = edge.user().id().snapshot_slot_in(self.owner)?;
+        self.operand_position(user, edge.index())
+    }
+
+    fn operand_position(&self, user: ValueSlot, index: u32) -> Option<UsePosition<'_>> {
+        let user = self.instruction_position(user)?;
+        let block = if let DefinitionKind::Phi { incoming } = &user.kind {
+            let &block = incoming.get(usize::try_from(index).ok()?)?;
+            // An unverified PHI can still refer to a missing predecessor.
+            self.predecessors.contains_key(&block).then_some(block)?
+        } else {
+            user.block
+        };
+        Some(UsePosition { user, block })
+    }
+
+    // The verifier already has a position in this tree and an operand
+    // enumerated from the current instruction. Keep its membership proof.
+    pub(super) fn dominates_operand(
+        &self,
+        def: &InstructionPosition,
+        user: ValueSlot,
+        index: u32,
+    ) -> bool {
+        self.operand_position(user, index)
+            .is_some_and(|site| self.dominates_use_at(def, site))
+    }
+
+    fn dominates_use_at(&self, def: &InstructionPosition, site: UsePosition<'_>) -> bool {
+        if !self.reachable.contains(&site.block) {
             return true;
         }
-        if !self.reachable.contains(&def_bb_id) {
+        if !self.reachable.contains(&def.block) {
             return false;
         }
-        if let Some(normal_dest) = self.normal_dest.get(&def_id).copied() {
-            return self.dominates_edge_use_ids(def_bb_id, normal_dest, user_id, use_edge.index());
+        if let DefinitionKind::Invoke { normal } = def.kind {
+            return self.dominates_edge_use_ids(def.block, normal, site);
         }
-        if def_bb_id != use_bb_id {
-            return self.dominates_block_ids(def_bb_id, use_bb_id);
+        if def.block != site.block {
+            return self.dominates_block_ids(def.block, site.block);
         }
-        if self.phi_incoming_blocks.contains_key(&user_id) {
+        if matches!(site.user.kind, DefinitionKind::Phi { .. }) {
             return true;
         }
-        self.instruction_comes_before(def_id, user_id)
+        def.index < site.user.index
     }
 
     /// Whether edge `edge` dominates all uses in `block`.
@@ -416,15 +380,10 @@ impl DominatorTree {
         EB: ModuleBrand + 'ctx,
         B: DominatorTreeBlock<'ctx>,
     {
-        self.dominates_edge_slots(
-            // boundary (F2): Task 27
-            // The caller's edge: its two block ids are looked up in the tree's
-            // maps, and nothing proves they come from the tree's module.
-            edge.start().slot_unchecked_at_marked_boundary(),
-            // boundary (F2): Task 27
-            edge.end().slot_unchecked_at_marked_boundary(),
-            block.dominator_block_id(CrateOnly(())).0,
-        )
+        let (Some((start, end)), Some(block)) = (self.edge(edge), self.block(block)) else {
+            return false;
+        };
+        self.dominates_edge_slots(start, end, block)
     }
 
     /// Whether edge `edge` dominates this specific use.
@@ -438,46 +397,29 @@ impl DominatorTree {
         edge: BasicBlockEdge<EB>,
         use_edge: Use<'ctx, B, C>,
     ) -> bool {
-        let Ok(user_inst) = InstructionView::try_from(use_edge.user()) else {
-            return true;
+        let (Some((start, end)), Some(site)) = (self.edge(edge), self.use_position(use_edge))
+        else {
+            return false;
         };
-        // boundary (F2): Task 27
-        let user_id = user_inst.slot_trusting_same_module();
-        self.dominates_edge_use_ids(
-            // boundary (F2): Task 27
-            // As in `dominates_edge`: the caller's edge.
-            edge.start().slot_unchecked_at_marked_boundary(),
-            // boundary (F2): Task 27
-            edge.end().slot_unchecked_at_marked_boundary(),
-            user_id,
-            use_edge.index(),
-        )
+        self.dominates_edge_use_ids(start, end, site)
     }
 
     fn dominates_edge_use_ids(
         &self,
-        start_id: ValueSlot,
-        end_id: ValueSlot,
-        user_id: ValueSlot,
-        use_index: u32,
+        start: ValueSlot,
+        end: ValueSlot,
+        site: UsePosition<'_>,
     ) -> bool {
-        if self
-            .phi_incoming_blocks
-            .get(&user_id)
-            .is_some_and(|blocks| {
-                let Some(index) = usize::try_from(use_index).ok() else {
-                    return false;
-                };
-                blocks
-                    .get(index)
-                    .is_some_and(|incoming| *incoming == start_id)
-                    && self.instruction_parent.get(&user_id).copied() == Some(end_id)
-            })
+        if matches!(site.user.kind, DefinitionKind::Phi { .. })
+            && site.user.block == end
+            && site.block == start
         {
-            return true;
+            return self
+                .predecessors
+                .get(&end)
+                .is_some_and(|incoming| incoming.contains(&start));
         }
-        let use_bb_id = self.use_block_id(user_id, use_index);
-        self.dominates_edge_slots(start_id, end_id, use_bb_id)
+        self.dominates_edge_slots(start, end, site.block)
     }
 
     // DominatorTree::dominates(Value, Use) specialized to an incoming of a
@@ -496,7 +438,12 @@ impl DominatorTree {
         if !self.reachable.contains(&definition_block) {
             return false;
         }
-        if let Some(&normal) = self.normal_dest.get(&definition) {
+        if let Some(InstructionPosition {
+            kind: DefinitionKind::Invoke { normal },
+            ..
+        }) = self.instruction_position(definition)
+        {
+            let normal = *normal;
             return (definition_block == predecessor && normal == target)
                 || self.dominates_edge_slots(definition_block, normal, predecessor);
         }
@@ -573,33 +520,9 @@ impl DominatorTree {
         block_dominates(&self.reachable, &self.dominators, a_id, b_id)
     }
 
-    fn use_block_id(&self, user_id: ValueSlot, use_index: u32) -> ValueSlot {
-        if let Some(blocks) = self.phi_incoming_blocks.get(&user_id)
-            && let Some(index) = usize::try_from(use_index).ok()
-            && let Some(block_id) = blocks.get(index)
-        {
-            return *block_id;
-        }
-        self.instruction_parent
-            .get(&user_id)
-            .copied()
-            .unwrap_or(user_id)
-    }
-
-    /// Recorded from the function's actual block lists, including
-    /// unreachable blocks. Only valid for the body this tree describes.
-    pub(super) fn instruction_position(&self, id: ValueSlot) -> Option<(ValueSlot, usize)> {
-        self.instruction_order.get(&id).copied()
-    }
-
-    fn instruction_comes_before(&self, def: ValueSlot, user: ValueSlot) -> bool {
-        let Some((def_bb, def_index)) = self.instruction_order.get(&def) else {
-            return false;
-        };
-        let Some((user_bb, user_index)) = self.instruction_order.get(&user) else {
-            return false;
-        };
-        def_bb == user_bb && def_index < user_index
+    /// Recorded from the function's block lists, including unreachable blocks.
+    pub(super) fn instruction_position(&self, id: ValueSlot) -> Option<&InstructionPosition> {
+        self.instructions.get(&id)
     }
 }
 
@@ -617,16 +540,13 @@ fn compute<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         |block| cfg.predecessor_slots(block),
     );
     let predecessors = compute_predecessors(function, &cfg);
-    let (instruction_parent, instruction_order, normal_dest, phi_incoming_blocks) =
-        compute_instruction_maps(function);
     DominatorTree {
+        owner: function.module.id(),
+        function: function.slot_trusting_same_module(),
         reachable: dominance.reachable,
         dominators: dominance.dominators,
         predecessors,
-        normal_dest,
-        phi_incoming_blocks,
-        instruction_parent,
-        instruction_order,
+        instructions: compute_instruction_maps(function),
     }
 }
 
@@ -767,62 +687,36 @@ fn compute_predecessors<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         .collect()
 }
 
-type InstructionMaps = (
-    HashMap<ValueSlot, ValueSlot>,
-    HashMap<ValueSlot, (ValueSlot, usize)>,
-    HashMap<ValueSlot, ValueSlot>,
-    HashMap<ValueSlot, Vec<ValueSlot>>,
-);
-
 fn compute_instruction_maps<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     function: FunctionValue<'ctx, Dyn, B, C>,
-) -> InstructionMaps {
-    let mut parent = HashMap::new();
-    let mut order = HashMap::new();
-    let mut normal_dest = HashMap::new();
-    let mut phi_incoming_blocks = HashMap::new();
+) -> HashMap<ValueSlot, InstructionPosition> {
+    let mut positions = HashMap::new();
     for block in function.basic_blocks() {
         let block_id = block.to_erased().slot_trusting_same_module();
         for (index, inst) in block.instructions().enumerate() {
             let inst_id = inst.to_erased().slot_trusting_same_module();
-            parent.insert(inst_id, block_id);
-            order.insert(inst_id, (block_id, index));
-            if let ValueKindData::Instruction(data) = &inst.as_erased().data().kind {
-                match &data.kind {
-                    InstructionKindData::Invoke(invoke) => {
-                        normal_dest.insert(inst_id, invoke.normal_dest.get());
-                    }
-                    InstructionKindData::Phi(phi) => {
-                        phi_incoming_blocks.insert(
-                            inst_id,
-                            phi.incoming.borrow().iter().map(|(_, b)| *b).collect(),
-                        );
-                    }
-                    _ => {}
-                }
-            }
+            let ValueKindData::Instruction(data) = &inst.as_erased().data().kind else {
+                continue;
+            };
+            let kind = match &data.kind {
+                InstructionKindData::Invoke(invoke) => DefinitionKind::Invoke {
+                    normal: invoke.normal_dest.get(),
+                },
+                InstructionKindData::CallBr(_) => DefinitionKind::CallBr,
+                InstructionKindData::Phi(phi) => DefinitionKind::Phi {
+                    incoming: phi.incoming.borrow().iter().map(|(_, b)| *b).collect(),
+                },
+                _ => DefinitionKind::Ordinary,
+            };
+            positions.insert(
+                inst_id,
+                InstructionPosition {
+                    block: block_id,
+                    index,
+                    kind,
+                },
+            );
         }
     }
-    (parent, order, normal_dest, phi_incoming_blocks)
-}
-
-fn is_phi<B: ModuleBrand, C: Capability>(inst: &InstructionView<'_, B, C>) -> bool {
-    matches!(
-        &inst.as_erased().data().kind,
-        ValueKindData::Instruction(data) if matches!(data.kind, InstructionKindData::Phi(_))
-    )
-}
-
-fn is_invoke<B: ModuleBrand, C: Capability>(inst: &InstructionView<'_, B, C>) -> bool {
-    matches!(
-        &inst.as_erased().data().kind,
-        ValueKindData::Instruction(data) if matches!(data.kind, InstructionKindData::Invoke(_))
-    )
-}
-
-fn is_callbr<B: ModuleBrand, C: Capability>(inst: &InstructionView<'_, B, C>) -> bool {
-    matches!(
-        &inst.as_erased().data().kind,
-        ValueKindData::Instruction(data) if matches!(data.kind, InstructionKindData::CallBr(_))
-    )
+    positions
 }

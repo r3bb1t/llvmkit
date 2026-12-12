@@ -5,7 +5,7 @@ use core::fmt;
 use super::basic_alias_analysis;
 use super::globals_mod_ref::{GlobalsModRef, GlobalsModRefRead};
 use super::memory_location::{MemoryInstruction, MemoryLocation, VerifiedRead};
-use crate::error::{BlockError, IrError, IrResult};
+use crate::error::{BlockError, IrResult};
 use crate::instruction::Classified::{Inst, Term};
 use crate::instruction::InstructionKind::{AtomicCmpXchg, AtomicRmw, Call, Load, Store, VaArg};
 use crate::instruction::TerminatorKind::{CallBr, Invoke};
@@ -148,7 +148,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
 
     /// Open an AA query with no providers for the selected function.
     ///
-    /// Returns [`IrError::ForeignValueId`] for a function ID from another module.
+    /// Returns [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) for a function ID from another module.
     pub fn without_providers(
         read: &VerifiedRead<'read, B>,
         function: FunctionId<Dyn, B>,
@@ -166,7 +166,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
     /// can distinguish fixed byte ranges. Unproven pairs return
     /// [`AliasResult::May`]. Location-dependent call queries remain conservative.
     ///
-    /// Returns [`IrError::ForeignValueId`] for a function ID from another module.
+    /// Returns [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) for a function ID from another module.
     pub fn with_basic_aa(
         read: &VerifiedRead<'read, B>,
         function: FunctionId<Dyn, B>,
@@ -179,10 +179,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         function: FunctionId<Dyn, B>,
         provider: Provider,
     ) -> IrResult<Self> {
-        let function = read
-            .module()
-            .try_view(function)
-            .ok_or(IrError::ForeignValueId)?;
+        let function = read.module().resolve(function)?;
         Ok(Self {
             function: FunctionView::from(function),
             provider,
@@ -196,7 +193,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
     /// lifetime ends before an edit phase can invalidate that analysis.
     ///
     /// # Errors
-    /// Returns [`IrError::ForeignValueId`] for an analysis from another module.
+    /// Returns [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) for an analysis from another module.
     pub fn with_globals_mod_ref<'scope>(
         self,
         globals: &'scope GlobalsModRefRead<'_, B>,
@@ -334,9 +331,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         if self.function.id() == function {
             return Ok(());
         }
-        if self.function.module().try_view(function).is_none() {
-            return Err(IrError::ForeignValueId);
-        }
+        self.function.module().resolve(function)?;
         Err(BlockError::BlockNotInFunction.into())
     }
 }

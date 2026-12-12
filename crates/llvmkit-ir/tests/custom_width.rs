@@ -38,7 +38,9 @@ fn int_type_n_constructor_matches_upstream_int3() {
 fn width_marker_works_as_return_marker() -> Result<(), llvmkit_ir::IrError> {
     let m = module_new!("c")?;
     let _f: FunctionValue<'_, Width<17>, _> = m
-        .view(m.add_typed_function::<Width<17>, (Width<17>,), _>("identity17", Linkage::External)?)
+        .resolve(
+            m.add_typed_function::<Width<17>, (Width<17>,), _>("identity17", Linkage::External)?,
+        )?
         .as_function();
     Ok(())
 }

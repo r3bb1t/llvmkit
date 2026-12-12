@@ -17,14 +17,18 @@
 use llvmkit_ir::{Linkage, Module, SsaState};
 
 fn main() {
-    let mut module = Module::dynamic("ssa-ret-value-in-void-fn"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("ssa-ret-value-in-void-fn");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
-    let mut state = SsaState::for_function(&m, m.view(f)).unwrap();
-    let mut b = llvmkit_ir::SsaBuilder::for_function(&mut key,m.view(f), &mut state).unwrap();
-    let entry = b.create_block("entry");
+    let mut state = SsaState::for_function(&m, m.resolve(f).expect("live ID")).unwrap();
+    let mut b =
+        llvmkit_ir::SsaBuilder::for_function(&mut key, m.resolve(f).expect("live ID"), &mut state)
+            .unwrap();
+    let entry = b.create_block("entry").unwrap();
 
     b.switch_to_block(entry).unwrap();
     // `f`'s return marker is `()` (void) -- `ret_void()` is the only

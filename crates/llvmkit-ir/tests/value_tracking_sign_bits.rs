@@ -45,9 +45,9 @@ where
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     body(m, &b, a)
 }
 
@@ -71,7 +71,7 @@ fn compute_num_sign_bits_pr32045() -> Result<(), IrError> {
         let shifted = b.int_ashr::<i32, _, _, _>(a, minus_one, "A")?;
         let dl = m.data_layout();
         let query = ValueTrackingQuery::new(&dl);
-        compute_num_sign_bits(b.view(shifted).as_erased(), &query)
+        compute_num_sign_bits(b.resolve(shifted).expect("live ID").as_erased(), &query)
     })?;
     assert_eq!(bits, 32);
     Ok(())
@@ -232,7 +232,7 @@ fn ported_arms_never_over_report_sign_bits() -> Result<(), IrError> {
             };
             let dl = m.data_layout();
             let query = ValueTrackingQuery::new(&dl);
-            compute_num_sign_bits(b.view(result).as_erased(), &query)
+            compute_num_sign_bits(b.resolve(result).expect("live ID").as_erased(), &query)
         })?;
 
         let truth = i32_const(case.result).num_sign_bits();
@@ -266,7 +266,7 @@ fn sext_and_trunc_arms_never_over_report() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty.as_type())?;
     let f = m.add_function_dyn("test", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
 
     // sext i8 -8 to i32 == -8; an i8 -8 has 5 sign bits, the i32 has 29.
@@ -280,14 +280,14 @@ fn sext_and_trunc_arms_never_over_report() -> Result<(), IrError> {
     let dl = m.data_layout();
     let query = ValueTrackingQuery::new(&dl);
 
-    let sext_bits = compute_num_sign_bits(b.view(widened).as_erased(), &query)?;
+    let sext_bits = compute_num_sign_bits(b.resolve(widened)?.as_erased(), &query)?;
     let sext_truth = i32_const(-8).num_sign_bits();
     assert!(
         sext_bits >= 1 && sext_bits <= sext_truth,
         "sext: {sext_bits} vs {sext_truth}"
     );
 
-    let trunc_bits = compute_num_sign_bits(b.view(narrowed).as_erased(), &query)?;
+    let trunc_bits = compute_num_sign_bits(b.resolve(narrowed)?.as_erased(), &query)?;
     let trunc_truth = ApInt::new(
         8,
         (-8_i64) as u64,

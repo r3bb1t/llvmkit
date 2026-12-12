@@ -21,10 +21,10 @@ fn ptrtoint_emits_canonical_form() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("p2i", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let r = b.ptr_to_int(arg, i64_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -43,9 +43,9 @@ fn inttoptr_emits_canonical_form() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(ptr_ty.as_type(), [i64_ty.as_type()])?;
     let f = m.add_function_dyn("i2p", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.int_to_ptr(arg, ptr_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -67,10 +67,10 @@ fn addrspacecast_emits_canonical_form() -> Result<(), IrError> {
     let ptr1 = m.ptr_type_in::<1>();
     let fn_ty = m.function_type(ptr1.as_type(), [ptr0.as_type()])?;
     let f = m.add_function_dyn("ac", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let arg: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.view(f).param(0)?.try_into()?;
+        m.resolve(f)?.param(0)?.try_into()?;
     let r = b.addrspace_cast(arg, ptr1, "y")?;
     b.ret(r)?;
     let text = format!("{m}");

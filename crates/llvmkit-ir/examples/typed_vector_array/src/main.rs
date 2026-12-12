@@ -46,7 +46,7 @@ fn build() -> Result<(), IrError> {
 
     let fn_ty = m.function_type(i32_ty.as_type(), [v4i32.as_type(), v4i32.as_type()])?;
     let vadd = m.add_function_dyn("vadd", fn_ty, Linkage::External)?;
-    let entry = m.view(vadd).append_basic_block(m, "entry");
+    let entry = m.resolve(vadd)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::at_end(&mut key, entry)?;
 
     // Narrow the erased `<4 x i32>` params into the statically typed handle.
@@ -55,14 +55,14 @@ fn build() -> Result<(), IrError> {
     // `TypeIdentityMismatch`, a `<2 x i32>` with `OperandWidthMismatch`, and
     // a value that is not a fixed vector with `TypeMismatch`.
     let a: VectorValue<'_, i32, Len<4>, _> = m
-        .view(vadd)
+        .resolve(vadd)?
         .param(0)
         .expect("param 0")
         .as_erased()
         .try_into()
         .expect("narrow param 0 to <4 x i32>");
     let c: VectorValue<'_, i32, Len<4>, _> = m
-        .view(vadd)
+        .resolve(vadd)?
         .param(1)
         .expect("param 1")
         .as_erased()
@@ -87,11 +87,11 @@ fn build() -> Result<(), IrError> {
 
     let fn_ty = m.function_type(i32_ty.as_type(), [a4i32.as_type()])?;
     let apack = m.add_function_dyn("apack", fn_ty, Linkage::External)?;
-    let entry = m.view(apack).append_basic_block(m, "entry");
+    let entry = m.resolve(apack)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::at_end(&mut key, entry)?;
 
     let arr: ArrayValue<'_, i32, ArrLen<4>, _> = m
-        .view(apack)
+        .resolve(apack)?
         .param(0)
         .expect("param 0")
         .as_erased()

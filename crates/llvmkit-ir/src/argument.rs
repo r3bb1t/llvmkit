@@ -10,8 +10,9 @@
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
 use super::error::ValueCategoryLabel;
 use super::function::FunctionValue;
+use super::layout_token::LayoutToken;
 use super::marker::Dyn;
-use super::module::{Module, ModuleBrand, ModuleRef, Unverified};
+use super::module::{ModuleBrand, ModuleRef};
 use super::r#type::{Type, TypeSlot, TypeSlotAccess};
 use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData, ValueSlot,
@@ -94,29 +95,23 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Argument<'ctx, B, C> {
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the argument keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this argument's module.
+    /// A foreign layout token or retired value is refused before mutation.
     #[inline]
-    pub fn set_name<Name>(
-        self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
 
     /// Clear the textual name.
     #[inline]
-    pub fn clear_name(self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.as_erased().clear_name(module_token);
+        self.as_erased().clear_name(key)
     }
 }
 
@@ -152,15 +147,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasName<'ctx, B> for Argument<'
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: CanMutate> SetName<'ctx, B> for Argument<'ctx, B, C> {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        Argument::set_name(self, module_token, name)
+        Argument::set_name(self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        Argument::clear_name(self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        Argument::clear_name(self, key)
     }
 }
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> HasDebugLoc for Argument<'ctx, B, C> {

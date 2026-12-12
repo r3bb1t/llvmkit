@@ -21,17 +21,24 @@ use llvmkit_ir::{
 };
 
 fn main() {
-    let mut module = Module::dynamic("m"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f32_ty = m.f32_type();
     let f = m
         .add_function_dyn(
             "f",
-            m.function_type(f32_ty, [f32_ty.as_type()]).expect("valid function type"),
+            m.function_type(f32_ty, [f32_ty.as_type()])
+                .expect("valid function type"),
             Linkage::External,
         )
         .expect("f");
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let x = m.view(f).param(0).expect("x");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let x = m.resolve(f).expect("live ID").param(0).expect("x");
     IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)
         .expect("position")
@@ -39,7 +46,8 @@ fn main() {
         .expect("ret");
     let m = module.verify().expect("verifies");
     for instruction in m
-        .view(f)
+        .resolve(f)
+        .expect("live ID")
         .entry_block()
         .expect("a definition")
         .instructions()

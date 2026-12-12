@@ -56,7 +56,7 @@
 use crate::Branded;
 use crate::capability::Capability;
 use core::marker::PhantomData;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use super::addr_space::AddrSpace;
@@ -65,11 +65,14 @@ use super::block_state::Unterminated;
 use super::constants::ConstantIntValue;
 use super::float_kind::{FloatKind, IntoFloatValue, StaticFloatKind};
 use super::function::FunctionValue;
-use super::instruction::{Instruction, state::Attached};
+use super::instr_types::{
+    BranchInstData, BranchKind, ReturnOpData, SwitchInstData, UnreachableInstData,
+};
+use super::instruction::{Instruction, InstructionKindData, state::Attached};
 use super::int_width::{IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth};
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::folder::IrBuilderFolder;
-use super::ir_builder::{IntoReturnValue, OrdinaryPosition, PositionedAtEnd, PositionedBefore};
+use super::ir_builder::{IntoReturnValue, PositionedAtEnd};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{Invariant, Module, ModuleBrand, ModuleId, ModuleRef, Unverified};
 use super::r#type::TypeSlot;
@@ -139,7 +142,15 @@ impl<T> IntoIrResult<T> for IrResult<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SsaBuilderId {
     module: ModuleId,
-    ordinal: u32,
+    ordinal: u64,
+}
+
+/// A state snapshot can fork and reuse the next vector index. Stamp each
+/// declaration with the builder that issued it so the two cannot alias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct VarIndex {
+    slot: usize,
+    scope: u64,
 }
 
 /// Typed SSA variable of integer width `W`. Cranelift analogue:
@@ -153,7 +164,7 @@ pub struct SsaBuilderId {
 /// `ModuleRef` — resolution happens at the def/use call sites, which
 /// already hold the module.
 pub struct IntVariable<W: IntWidth, B: ModuleBrand> {
-    index: u32,
+    index: VarIndex,
     owner: SsaBuilderId,
     ty: TypeSlot,
     _b: Invariant<B>,
@@ -203,7 +214,7 @@ impl<W: IntWidth, B: ModuleBrand> IntVariable<W, B> {
 /// Typed SSA variable of float kind `K`. Lifetime-free for the same
 /// reason as [`IntVariable`].
 pub struct FloatVariable<K: FloatKind, B: ModuleBrand> {
-    index: u32,
+    index: VarIndex,
     owner: SsaBuilderId,
     ty: TypeSlot,
     _b: Invariant<B>,
@@ -252,7 +263,7 @@ impl<K: FloatKind, B: ModuleBrand> FloatVariable<K, B> {
 /// `A` names (`SpaceDyn` when the space is run-time data).
 /// Lifetime-free for the same reason as [`IntVariable`].
 pub struct PointerVariable<A: AddrSpace, B: ModuleBrand> {
-    index: u32,
+    index: VarIndex,
     owner: SsaBuilderId,
     ty: TypeSlot,
     _a: PhantomData<fn() -> A>,
@@ -382,17 +393,10 @@ fn block_name<'ctx, B: ModuleBrand + 'ctx>(
 // SsaState + SsaBuilder + constructors
 // --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VarCategory {
-    Int,
-    Float,
-    Pointer,
-}
-
 #[derive(Debug, Clone)]
 struct VarData {
+    scope: u64,
     ty: TypeSlot,
-    category: VarCategory,
     name: String,
     poison_on_undef: bool,
 }
@@ -426,14 +430,14 @@ struct VarData {
 ///     .as_function();
 ///
 /// // The state outlives every builder minted from it.
-/// let mut state = SsaState::for_function(m, m.view(f))?;
+/// let mut state = SsaState::for_function(m, m.resolve(f)?)?;
 ///
 /// let entry = {
-///     let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut state)?;
-///     b.create_block("entry")
+///     let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut state)?;
+///     b.create_block("entry")?
 /// };
 /// {
-///     let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut state)?;
+///     let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut state)?;
 ///     b.switch_to_block(entry)?;
 ///     b.ret_void()?;
 ///     b.finish()?;
@@ -454,7 +458,7 @@ pub struct SsaState<B: ModuleBrand> {
     id: SsaBuilderId,
     vars: Vec<VarData>,
     /// Braun `currentDef`: `(block, var) -> definition value`.
-    current_def: HashMap<(ValueSlot, u32), ValueSlot>,
+    current_def: HashMap<(ValueSlot, VarIndex), ValueSlot>,
     /// Trivial-phi forwarding (path-compressed on read).
     resolved: RefCell<HashMap<ValueSlot, ValueSlot>>,
     /// Recorded CFG edges, duplicates preserved (phi operand order).
@@ -468,7 +472,7 @@ pub struct SsaState<B: ModuleBrand> {
     /// block must be filled -- `IrError::SsaUnfilledBlock`).
     filled: HashSet<ValueSlot>,
     /// Braun `incompletePhis`: `block -> [(var index, phi value)]`.
-    incomplete_phis: HashMap<ValueSlot, Vec<(u32, ValueSlot)>>,
+    incomplete_phis: HashMap<ValueSlot, Vec<(VarIndex, ValueSlot)>>,
     /// Slots of the phis this layer created and still tracks. Cycle D
     /// stores the raw slot rather than a linear
     /// [`Instruction`](crate::Instruction) handle: keeping a linear
@@ -481,10 +485,10 @@ pub struct SsaState<B: ModuleBrand> {
     /// `phi -> declaring variable index`, populated alongside
     /// `created_phis` in `emit_operandless_phi` (the one place that
     /// KNOWS which variable a phi was created for). Lets
-    /// `undefined_phi_replacement` key strict/poison off `vars[idx]`
+    /// `try_remove_trivial_phi` key strict/poison off the originating declaration
     /// directly instead of re-deriving the variable from the phi's
     /// cached type -- see that method's doc comment (D10).
-    phi_var: HashMap<ValueSlot, u32>,
+    phi_var: HashMap<ValueSlot, VarIndex>,
     /// Deterministic iteration for a future `finish()`.
     block_order: Vec<ValueSlot>,
     _b: Invariant<B>,
@@ -517,7 +521,7 @@ impl<B: ModuleBrand> SsaState<B> {
             function: function.as_dyn().id(),
             id: SsaBuilderId {
                 module: module.id(),
-                ordinal: module.next_ssa_builder_id(),
+                ordinal: module.next_ssa_builder_id()?,
             },
             vars: Vec::new(),
             current_def: HashMap::new(),
@@ -595,6 +599,8 @@ where
     /// [`IrBuilder`]: crate::IrBuilder
     cursor: Option<super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>>,
     state: &'s mut SsaState<B>,
+    declaration_scope: u64,
+    writer_revision: core::cell::Cell<u64>,
     /// The borrow of the module's [`LayoutToken`](crate::LayoutToken), taken
     /// `&'s mut` by the constructors: this session is the module's one
     /// editor for as long as it lives, so the builders it makes internally
@@ -669,6 +675,8 @@ where
             folder,
             cursor: None,
             state,
+            declaration_scope: module.next_ssa_builder_id()?,
+            writer_revision: core::cell::Cell::new(0),
             _key: core::marker::PhantomData,
         })
     }
@@ -703,8 +711,25 @@ where
     /// auto-Braun-sealed: entry has no predecessors by definition
     /// (`Verifier::visitFunction`), so a later branch TO it errors with
     /// [`IrError::SsaBranchToSealedBlock`] once edge-recording lands.
-    pub fn create_block<Name: Into<String>>(&mut self, name: Name) -> SsaBlock<R, B> {
-        let block = self.function.append_basic_block(self.module, name);
+    pub fn create_block<Name: Into<String>>(
+        &mut self,
+        name: Name,
+    ) -> Result<SsaBlock<R, B>, crate::NamedPublicationError> {
+        let name = name.into();
+        let prepared = self
+            .function
+            .data()
+            .symbol_table
+            .prepare_local_name(&name)?;
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        let block = self.function.insert_basic_block_unchecked(
+            &edit,
+            crate::function::BlockPlacement::End,
+            prepared,
+        );
         let id = block.id();
         // Internal: the block was minted in this builder's function just above.
         let block_id = block.slot_trusting_same_module();
@@ -713,10 +738,11 @@ where
         }
         self.state.block_order.push(block_id);
         self.state.preds.entry(block_id).or_default();
-        SsaBlock {
+        edit.complete();
+        Ok(SsaBlock {
             id,
             owner: self.state.id,
-        }
+        })
     }
 
     /// Declare a strict int variable: reading it on a def-less path is a
@@ -726,8 +752,7 @@ where
         name: Name,
     ) -> IntVariable<W, B> {
         let ty = W::ir_type(self.module_ref()).slot_trusting_same_module();
-        self.declare_var_raw(ty, name, VarCategory::Int, false)
-            .into()
+        self.declare_var_raw(ty, name, false).into()
     }
 
     /// Poison twin of [`Self::declare_int_var`]: reading on a def-less
@@ -738,8 +763,7 @@ where
         name: Name,
     ) -> IntVariable<W, B> {
         let ty = W::ir_type(self.module_ref()).slot_trusting_same_module();
-        self.declare_var_raw(ty, name, VarCategory::Int, true)
-            .into()
+        self.declare_var_raw(ty, name, true).into()
     }
 
     /// Runtime-width int variable. Takes the type explicitly because
@@ -748,17 +772,9 @@ where
         &mut self,
         ty: IntType<'ctx, super::int_width::IntDyn, B, impl Capability>,
         name: Name,
-    ) -> IntVariable<super::int_width::IntDyn, B> {
-        // `ty` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        self.declare_var_raw(
-            ty.slot_trusting_same_module(),
-            name,
-            VarCategory::Int,
-            false,
-        )
-        .into()
+    ) -> IrResult<IntVariable<super::int_width::IntDyn, B>> {
+        let ty = ty.slot_in(self.module.id())?;
+        Ok(self.declare_var_raw(ty, name, false).into())
     }
 
     /// Poison twin of [`Self::declare_int_var_dyn`].
@@ -766,12 +782,9 @@ where
         &mut self,
         ty: IntType<'ctx, super::int_width::IntDyn, B, impl Capability>,
         name: Name,
-    ) -> IntVariable<super::int_width::IntDyn, B> {
-        // `ty` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        self.declare_var_raw(ty.slot_trusting_same_module(), name, VarCategory::Int, true)
-            .into()
+    ) -> IrResult<IntVariable<super::int_width::IntDyn, B>> {
+        let ty = ty.slot_in(self.module.id())?;
+        Ok(self.declare_var_raw(ty, name, true).into())
     }
 
     /// Declare a strict float variable.
@@ -780,8 +793,7 @@ where
         name: Name,
     ) -> FloatVariable<K, B> {
         let ty = K::ir_type(self.module_ref()).slot_trusting_same_module();
-        self.declare_var_raw(ty, name, VarCategory::Float, false)
-            .into()
+        self.declare_var_raw(ty, name, false).into()
     }
 
     /// Poison twin of [`Self::declare_float_var`].
@@ -790,8 +802,7 @@ where
         name: Name,
     ) -> FloatVariable<K, B> {
         let ty = K::ir_type(self.module_ref()).slot_trusting_same_module();
-        self.declare_var_raw(ty, name, VarCategory::Float, true)
-            .into()
+        self.declare_var_raw(ty, name, true).into()
     }
 
     /// Runtime-kind float variable. Takes the type explicitly because
@@ -800,17 +811,9 @@ where
         &mut self,
         ty: FloatType<'ctx, super::float_kind::FloatDyn, B, impl Capability>,
         name: Name,
-    ) -> FloatVariable<super::float_kind::FloatDyn, B> {
-        // `ty` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        self.declare_var_raw(
-            ty.slot_trusting_same_module(),
-            name,
-            VarCategory::Float,
-            false,
-        )
-        .into()
+    ) -> IrResult<FloatVariable<super::float_kind::FloatDyn, B>> {
+        let ty = ty.slot_in(self.module.id())?;
+        Ok(self.declare_var_raw(ty, name, false).into())
     }
 
     /// Poison twin of [`Self::declare_float_var_dyn`].
@@ -818,17 +821,9 @@ where
         &mut self,
         ty: FloatType<'ctx, super::float_kind::FloatDyn, B, impl Capability>,
         name: Name,
-    ) -> FloatVariable<super::float_kind::FloatDyn, B> {
-        // `ty` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        self.declare_var_raw(
-            ty.slot_trusting_same_module(),
-            name,
-            VarCategory::Float,
-            true,
-        )
-        .into()
+    ) -> IrResult<FloatVariable<super::float_kind::FloatDyn, B>> {
+        let ty = ty.slot_in(self.module.id())?;
+        Ok(self.declare_var_raw(ty, name, true).into())
     }
 
     /// Declare a strict pointer variable in the default address space
@@ -838,8 +833,7 @@ where
         name: Name,
     ) -> PointerVariable<crate::Space<0>, B> {
         let ty = self.module.ptr_type_in::<0>().slot_trusting_same_module();
-        self.declare_var_raw(ty, name, VarCategory::Pointer, false)
-            .into()
+        self.declare_var_raw(ty, name, false).into()
     }
 
     /// Poison twin of [`Self::declare_pointer_var`].
@@ -848,8 +842,7 @@ where
         name: Name,
     ) -> PointerVariable<crate::Space<0>, B> {
         let ty = self.module.ptr_type_in::<0>().slot_trusting_same_module();
-        self.declare_var_raw(ty, name, VarCategory::Pointer, true)
-            .into()
+        self.declare_var_raw(ty, name, true).into()
     }
 
     /// Declare a strict pointer variable in a caller-specified address
@@ -858,17 +851,9 @@ where
         &mut self,
         ty: PointerType<'ctx, A, B, impl Capability>,
         name: Name,
-    ) -> PointerVariable<A, B> {
-        // `ty` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        self.declare_var_raw(
-            ty.slot_trusting_same_module(),
-            name,
-            VarCategory::Pointer,
-            false,
-        )
-        .into()
+    ) -> IrResult<PointerVariable<A, B>> {
+        let ty = ty.slot_in(self.module.id())?;
+        Ok(self.declare_var_raw(ty, name, false).into())
     }
 
     /// Poison twin of [`Self::declare_pointer_var_in_addrspace`].
@@ -876,17 +861,9 @@ where
         &mut self,
         ty: PointerType<'ctx, A, B, impl Capability>,
         name: Name,
-    ) -> PointerVariable<A, B> {
-        // `ty` may belong to another module; this infallible entry cannot
-        // refuse it.
-        // boundary (F1): refused by Task 26
-        self.declare_var_raw(
-            ty.slot_trusting_same_module(),
-            name,
-            VarCategory::Pointer,
-            true,
-        )
-        .into()
+    ) -> IrResult<PointerVariable<A, B>> {
+        let ty = ty.slot_in(self.module.id())?;
+        Ok(self.declare_var_raw(ty, name, true).into())
     }
 
     /// Shared declare-slot helper: pushes a `VarData` and returns a
@@ -898,14 +875,15 @@ where
         &mut self,
         ty: TypeSlot,
         name: Name,
-        category: VarCategory,
         poison_on_undef: bool,
     ) -> VarHandle<B> {
-        let index = u32::try_from(self.state.vars.len())
-            .unwrap_or_else(|_| unreachable!("more than u32::MAX SSA variables declared"));
+        let index = VarIndex {
+            slot: self.state.vars.len(),
+            scope: self.declaration_scope,
+        };
         self.state.vars.push(VarData {
+            scope: index.scope,
             ty,
-            category,
             name: name.into(),
             poison_on_undef,
         });
@@ -933,42 +911,83 @@ where
         if block.owner != self.state.id {
             return Err(IrError::SsaForeignBlock);
         }
-        // The session check above admitted the block; its id's slot leaves
-        // through the checked door all the same, which cannot refuse here.
-        block.id.slot_in(self.module_ref())
+        let slot = block.id.slot_in(self.module_ref())?;
+        self.require_block(slot)?;
+        Ok(slot)
     }
 
-    /// Sibling to [`Self::admit_block`] for variable handles: a
-    /// declared variable used against a different `SsaBuilder` than the
-    /// one that declared it is a typed runtime error. Takes just the
-    /// owner id (rather than a whole variable handle) since
-    /// `IntVariable`/`FloatVariable`/`PointerVariable` are three
-    /// unrelated structs with no shared trait -- every def/use call site
-    /// passes `var.owner`.
-    fn check_owner_var(&self, owner: SsaBuilderId) -> IrResult<()> {
-        if owner != self.state.id {
-            return Err(IrError::SsaForeignVariable);
+    fn require_block(&self, slot: ValueSlot) -> IrResult<()> {
+        self.module_ref().require_live(slot)?;
+        if !self.state.preds.contains_key(&slot)
+            || !self.function.data().basic_blocks.borrow().contains(slot)
+        {
+            return Err(IrError::SsaForeignBlock);
         }
         Ok(())
+    }
+
+    /// Snapshots share a session ID. Check the declaration itself before
+    /// indexing the current state or interpreting a cached typed definition.
+    fn check_owner_var(&self, owner: SsaBuilderId, index: VarIndex) -> IrResult<()> {
+        if owner != self.state.id
+            || self
+                .state
+                .vars
+                .get(index.slot)
+                .is_none_or(|var| var.scope != index.scope)
+        {
+            return Err(IrError::SsaForeignVariable);
+        }
+        self.module.core_ref().require_coherent()
+    }
+
+    fn admit_definition(&self, slot: ValueSlot) -> IrResult<()> {
+        let module = self.module_ref();
+        let data = module.live_value_data(slot)?;
+        Value::from_parts(slot, module, data.ty)
+            .require_operand_owner(self.function.slot_trusting_same_module())
     }
 
     /// Braun `sealBlock`: the predecessor set is complete; complete this
     /// block's incomplete phis.
     pub fn seal_block(&mut self, block: SsaBlock<R, B>) -> IrResult<()> {
         let block_id = self.admit_block(&block)?;
-        if self.state.sealed.contains(&block_id) {
+        if self.state.sealed.contains(&block_id)
+            && !self.state.incomplete_phis.contains_key(&block_id)
+        {
             return Err(IrError::SsaBlockAlreadySealed {
                 block: block_name(self.module_ref(), block_id),
             });
         }
-        let pending = self
+        self.complete_block(block_id)
+    }
+
+    // Keep completed phis. A refused declaration and any later ones are
+    // still pending, so a retry never adds a second copy of an incoming.
+    fn complete_block(&mut self, block_id: ValueSlot) -> IrResult<()> {
+        let mut pending = self
             .state
             .incomplete_phis
             .remove(&block_id)
             .unwrap_or_default();
         self.state.sealed.insert(block_id);
-        for (var, phi_id) in pending {
-            self.add_phi_operands(var, phi_id, block_id)?;
+        pending.reverse();
+        while let Some(&(var, phi)) = pending.last() {
+            if let Err(error) = self.add_phi_operands(var, phi, block_id) {
+                if !self.state.created_phis.contains(&phi) {
+                    pending.pop();
+                }
+                if !pending.is_empty() {
+                    pending.reverse();
+                    self.state
+                        .incomplete_phis
+                        .entry(block_id)
+                        .or_default()
+                        .extend(pending);
+                }
+                return Err(error);
+            }
+            pending.pop();
         }
         Ok(())
     }
@@ -1039,6 +1058,7 @@ where
     /// error names the block the caller was mid-way through rather than
     /// whichever unfilled block happens to come first in creation order.
     pub fn finish(mut self) -> IrResult<()> {
+        self.module.core_ref().require_coherent()?;
         if let Some(open) = self
             .cursor
             .as_ref()
@@ -1049,16 +1069,11 @@ where
             });
         }
         for block_id in self.state.block_order.clone() {
-            if !self.state.sealed.contains(&block_id) {
-                let pending = self
-                    .state
-                    .incomplete_phis
-                    .remove(&block_id)
-                    .unwrap_or_default();
-                self.state.sealed.insert(block_id);
-                for (var, phi) in pending {
-                    self.add_phi_operands(var, phi, block_id)?;
-                }
+            self.require_block(block_id)?;
+            if !self.state.sealed.contains(&block_id)
+                || self.state.incomplete_phis.contains_key(&block_id)
+            {
+                self.complete_block(block_id)?;
             }
         }
         for block_id in &self.state.block_order {
@@ -1100,6 +1115,7 @@ where
     pub fn ins(
         &self,
     ) -> IrResult<&super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>> {
+        self.module.core_ref().require_coherent()?;
         self.cursor.as_ref().ok_or(IrError::SsaUnpositioned)
     }
 
@@ -1154,11 +1170,13 @@ where
     where
         V: IntoIntValue<'ctx, W, B>,
     {
-        self.check_owner_var(var.owner)?;
+        self.check_owner_var(var.owner, var.index)?;
         let v = value.into_int_value(self.module_ref())?;
         super::r#type::Type::new(var.ty, self.module_ref()).require_match(v.as_erased().ty())?;
         let block = self.current_block_id()?;
-        self.write_variable(var.index, block, v.slot_trusting_same_module());
+        let slot = v.slot_trusting_same_module();
+        self.admit_definition(slot)?;
+        self.write_variable(var.index, block, slot);
         Ok(())
     }
 
@@ -1171,7 +1189,7 @@ where
         &mut self,
         var: IntVariable<W, B>,
     ) -> IrResult<IntValue<'ctx, W, B>> {
-        self.check_owner_var(var.owner)?;
+        self.check_owner_var(var.owner, var.index)?;
         let block = self.current_block_id()?;
         let id = self.read_variable_in(var.index, block)?;
         let value = Value::from_parts(id, self.module_ref(), var.ty);
@@ -1194,11 +1212,13 @@ where
     where
         V: IntoFloatValue<'ctx, K, B>,
     {
-        self.check_owner_var(var.owner)?;
+        self.check_owner_var(var.owner, var.index)?;
         let v = value.into_float_value(self.module_ref())?;
         super::r#type::Type::new(var.ty, self.module_ref()).require_match(Typed::ty(v))?;
         let block = self.current_block_id()?;
-        self.write_variable(var.index, block, v.slot_trusting_same_module());
+        let slot = v.slot_trusting_same_module();
+        self.admit_definition(slot)?;
+        self.write_variable(var.index, block, slot);
         Ok(())
     }
 
@@ -1207,7 +1227,7 @@ where
         &mut self,
         var: FloatVariable<K, B>,
     ) -> IrResult<FloatValue<'ctx, K, B>> {
-        self.check_owner_var(var.owner)?;
+        self.check_owner_var(var.owner, var.index)?;
         let block = self.current_block_id()?;
         let id = self.read_variable_in(var.index, block)?;
         let value = Value::from_parts(id, self.module_ref(), var.ty);
@@ -1239,11 +1259,13 @@ where
     where
         V: IntoPointerValue<'ctx, B, Space = A>,
     {
-        self.check_owner_var(var.owner)?;
+        self.check_owner_var(var.owner, var.index)?;
         let v = value.into_pointer_value(self.module_ref())?;
         super::r#type::Type::new(var.ty, self.module_ref()).require_match(Typed::ty(v))?;
         let block = self.current_block_id()?;
-        self.write_variable(var.index, block, v.slot_trusting_same_module());
+        let slot = v.slot_trusting_same_module();
+        self.admit_definition(slot)?;
+        self.write_variable(var.index, block, slot);
         Ok(())
     }
 
@@ -1252,7 +1274,7 @@ where
         &mut self,
         var: PointerVariable<A, B>,
     ) -> IrResult<PointerValue<'ctx, A, B>> {
-        self.check_owner_var(var.owner)?;
+        self.check_owner_var(var.owner, var.index)?;
         let block = self.current_block_id()?;
         let id = self.read_variable_in(var.index, block)?;
         let value = Value::from_parts(id, self.module_ref(), var.ty);
@@ -1261,38 +1283,45 @@ where
 
     // ---- Terminators ----
     //
-    // Each terminator mints a plain positioned builder for the cursor
-    // (`ins`, which reports `SsaUnpositioned` if the cursor is empty),
-    // delegates to that builder's OWN consuming terminator (which does
-    // the actual IR emission and block-termination bookkeeping), records
-    // the CFG edge(s) the Braun engine needs (`preds`, in the exact
-    // order phi incoming operands should later be added in), marks the
-    // source block filled, and clears the cursor -- so construction
-    // continues at whichever block is switched to next, and a second
-    // terminator on the same block is `SsaUnpositioned` (or, after an
-    // explicit re-switch, `SsaBlockAlreadyFilled`).
-    //
-    // "ANY edge into a Braun-sealed block is an error" both enforces
-    // Braun's own precondition (a sealed block's predecessor set is
-    // final) and, since `create_block`'s first call auto-seals the
-    // entry block, doubles as `Verifier::visitFunction`'s "entry has no
-    // predecessors" check -- at construction time rather than at
-    // `verify()` time.
-
-    /// Produce `br label %dest`. Mirrors `IRBuilder::CreateBr`.
-    pub fn br(&mut self, dest: SsaBlock<R, B>) -> IrResult<()> {
-        let dest_id = self.admit_block(&dest)?;
+    // A sealed block's predecessor set is final. Auto-sealing the entry
+    // also enforces Verifier::visitFunction's entry predecessor rule.
+    fn admit_target(&self, dest: &SsaBlock<R, B>) -> IrResult<ValueSlot> {
+        let dest_id = self.admit_block(dest)?;
         if self.state.sealed.contains(&dest_id) {
             return Err(IrError::SsaBranchToSealedBlock {
                 block: block_name(self.module_ref(), dest_id),
             });
         }
-        let src_id = self.current_block_id()?;
-        let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.br(dest.id)?;
-        self.state.preds.entry(dest_id).or_default().push(src_id);
-        self.state.filled.insert(src_id);
+        Ok(dest_id)
+    }
+
+    // Reserve the write before consuming the cursor. The same guard covers
+    // insertion and Braun's predecessor list, including duplicate edges.
+    fn terminate(&mut self, kind: InstructionKindData) -> IrResult<()> {
+        let cursor = self.ins()?;
+        let src = cursor.insert_block().slot_trusting_same_module();
+        let targets = crate::cfg::kind_successor_ids(&kind);
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        cursor.link_ssa_terminator(&edit, kind);
+        for target in targets {
+            self.state.preds.entry(target).or_default().push(src);
+        }
+        self.state.filled.insert(src);
+        let consumed = self.cursor.take();
+        edit.complete();
+        // A custom folder can have its own Drop implementation.
+        drop(consumed);
         Ok(())
+    }
+
+    /// Produce `br label %dest`. Mirrors `IRBuilder::CreateBr`.
+    pub fn br(&mut self, dest: SsaBlock<R, B>) -> IrResult<()> {
+        self.terminate(InstructionKindData::Br(BranchInstData {
+            kind: RefCell::new(BranchKind::Unconditional(self.admit_target(&dest)?)),
+        }))
     }
 
     /// Produce `br i1 <cond>, label %then, label %else`. Mirrors
@@ -1309,33 +1338,25 @@ where
     where
         C: IntoIntValue<'ctx, bool, B>,
     {
-        let then_id = self.admit_block(&then_dest)?;
-        let else_id = self.admit_block(&else_dest)?;
-        if self.state.sealed.contains(&then_id) {
-            return Err(IrError::SsaBranchToSealedBlock {
-                block: block_name(self.module_ref(), then_id),
-            });
-        }
-        if self.state.sealed.contains(&else_id) {
-            return Err(IrError::SsaBranchToSealedBlock {
-                block: block_name(self.module_ref(), else_id),
-            });
-        }
-        let src_id = self.current_block_id()?;
-        let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.cond_br(cond, then_dest.id, else_dest.id)?;
-        self.state.preds.entry(then_id).or_default().push(src_id);
-        self.state.preds.entry(else_id).or_default().push(src_id);
-        self.state.filled.insert(src_id);
-        Ok(())
+        let then_bb = self.admit_target(&then_dest)?;
+        let else_bb = self.admit_target(&else_dest)?;
+        self.ins()?;
+        let cond = cond
+            .into_int_value(self.module_ref())?
+            .slot_in(self.module.id())?;
+        self.admit_definition(cond)?;
+        self.terminate(InstructionKindData::Br(BranchInstData {
+            kind: RefCell::new(BranchKind::Conditional {
+                cond: Cell::new(cond),
+                then_bb,
+                else_bb,
+            }),
+        }))
     }
 
     /// Produce `switch <cond>, label %default [ <case> label %dest ... ]`.
-    /// Mirrors `IRBuilder::CreateSwitch` followed by the closed-form
-    /// `SwitchInst::add_case` chain. `cases` is collected up front
-    /// (closed form: every destination edge is observed by the time
-    /// this method records any of them) and each `(value, target)` is
-    /// added, then the switch is `finish()`ed.
+    /// Mirrors `IRBuilder::CreateSwitch` and `SwitchInst::addCase`.
+    /// The complete payload is checked before publishing the switch.
     ///
     /// Edges are recorded per case OCCURRENCE, duplicates preserved:
     /// the default counts once, and each entry in `cases` counts once
@@ -1346,18 +1367,8 @@ where
     /// entries against ("entry-count must equal predecessor-count with
     /// multiplicity").
     ///
-    /// Case constants are statically bound to the SAME width `W` as
-    /// `cond` (`C: IntoConstantInt<'ctx, W, B>`) rather than accepting
-    /// any [`IsValue`](crate::IsValue) -- a mismatched-width case is a *compile* error,
-    /// not the runtime `TypeMismatch` `SwitchInst::add_case` would
-    /// otherwise raise mid-loop, after the switch terminator (with its
-    /// default target) has already been emitted. Every case is lifted
-    /// and every destination's seal state is checked in a pre-pass,
-    /// entirely BEFORE `self.inner` is taken -- so a lift failure (only
-    /// reachable for an `IntDyn` `cond` whose case literal doesn't fit
-    /// its runtime width) leaves `self` untouched and no IR emitted,
-    /// instead of dropping a half-built builder over a partially-cased
-    /// live switch.
+    /// The shared width marker `W` catches static mismatches. Dynamic
+    /// width, owner and liveness checks apply to every lifted case.
     pub fn switch<W, V, C, Cases>(
         &mut self,
         cond: V,
@@ -1371,44 +1382,24 @@ where
         C: IntoConstantInt<'ctx, W, B>,
         Result<ConstantIntValue<'ctx, W, B>, C::Error>: IntoIrResult<ConstantIntValue<'ctx, W, B>>,
     {
-        // The default first, then every case target in order — the edge order
-        // recorded below.
-        let mut dest_ids = vec![self.admit_block(&default_dest)?];
+        let default = self.admit_target(&default_dest)?;
         let cond = cond.into_int_value(self.module_ref())?;
-        let cond_ty = cond.ty();
-        let cases: Vec<(ConstantIntValue<'ctx, W, B>, SsaBlock<R, B>)> = cases
+        let slot = cond.slot_in(self.module.id())?;
+        self.admit_definition(slot)?;
+        let payload = SwitchInstData::new(slot, default);
+        *payload.cases.borrow_mut() = cases
             .into_iter()
             .map(|(case_value, target)| {
-                dest_ids.push(self.admit_block(&target)?);
-                let lifted = case_value.into_constant_int(cond_ty).into_ir_result()?;
-                Ok((lifted, target))
+                let target = self.admit_target(&target)?;
+                let lifted = case_value.into_constant_int(cond.ty()).into_ir_result()?;
+                let value = lifted.slot_in(self.module.id())?;
+                cond.as_erased()
+                    .ty()
+                    .require_match(lifted.as_erased().ty())?;
+                Ok((Cell::new(value), target))
             })
             .collect::<IrResult<Vec<_>>>()?;
-        for &dest_id in &dest_ids {
-            if self.state.sealed.contains(&dest_id) {
-                return Err(IrError::SsaBranchToSealedBlock {
-                    block: block_name(self.module_ref(), dest_id),
-                });
-            }
-        }
-        let src_id = self.current_block_id()?;
-        let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, open) = inner.switch_dyn(cond, default_dest.id, "")?;
-        let mut open = open;
-        for (case_value, target) in cases {
-            open = open.add_case(case_value, target.id).unwrap_or_else(|_| {
-                unreachable!(
-                    "SsaBuilder invariant: case_value was lifted via cond's own IntType in \
-                     the pre-pass, so add_case's cond_ty == v.ty() check cannot fail here"
-                )
-            });
-        }
-        let _closed = open.finish();
-        for &dest_id in &dest_ids {
-            self.state.preds.entry(dest_id).or_default().push(src_id);
-        }
-        self.state.filled.insert(src_id);
-        Ok(())
+        self.terminate(InstructionKindData::Switch(payload))
     }
 
     /// Produce `ret <value>`. Mirrors `IRBuilder::CreateRet`. Records no
@@ -1417,21 +1408,19 @@ where
     where
         V: IntoReturnValue<'ctx, R, B>,
     {
-        let src_id = self.current_block_id()?;
-        let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.ret(value)?;
-        self.state.filled.insert(src_id);
-        Ok(())
+        self.ins()?;
+        let value = super::ir_builder::admit_return::<R, _, _>(value, self.module_ref(), || {
+            Ok(self.function.return_type())
+        })?;
+        value.require_operand_owner(self.function.slot_trusting_same_module())?;
+        let slot = value.slot_trusting_same_module();
+        self.terminate(InstructionKindData::Ret(ReturnOpData::new(Some(slot))))
     }
 
     /// Produce `unreachable`. Mirrors `IRBuilder::CreateUnreachable`.
     /// Records no edges. An empty cursor or failed publication refuses the write.
     pub fn unreachable(&mut self) -> IrResult<()> {
-        let src_id = self.current_block_id()?;
-        let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.unreachable()?;
-        self.state.filled.insert(src_id);
-        Ok(())
+        self.terminate(InstructionKindData::Unreachable(UnreachableInstData))
     }
 }
 
@@ -1447,11 +1436,7 @@ where
     /// no such builder shape is reachable here since `R = ()` is fixed
     /// by this impl block).
     pub fn ret_void(&mut self) -> IrResult<()> {
-        let src_id = self.current_block_id()?;
-        let inner = self.cursor.take().ok_or(IrError::SsaUnpositioned)?;
-        let (_terminated, _inst) = inner.ret_void()?;
-        self.state.filled.insert(src_id);
-        Ok(())
+        self.terminate(InstructionKindData::Ret(ReturnOpData::new(None)))
     }
 }
 
@@ -1459,7 +1444,7 @@ where
 /// public `IntVariable`/`FloatVariable`/`PointerVariable` constructor
 /// below narrows this into its own phantom shape.
 struct VarHandle<B: ModuleBrand> {
-    index: u32,
+    index: VarIndex,
     owner: SsaBuilderId,
     ty: TypeSlot,
     _b: Invariant<B>,
@@ -1504,46 +1489,6 @@ impl<K: FloatKind, B: ModuleBrand> From<VarHandle<B>> for FloatVariable<K, B> {
     }
 }
 
-/// Emit a category-dispatched, name-only, operandless phi through
-/// whichever positioned builder `emit_operandless_phi` has prepared for
-/// the target insertion point, returning the raw [`ValueSlot`] of the new
-/// phi instruction. `ty` is the declared variable's cached [`TypeSlot`];
-/// `module` resolves it back to the category-appropriate typed handle
-/// each dyn phi builder expects.
-fn build_typed_phi<'m, 'ctx, B, F, S, R>(
-    builder: &super::ir_builder::IrBuilder<'m, 'ctx, B, F, S, R>,
-    category: VarCategory,
-    ty: TypeSlot,
-    module: ModuleRef<'ctx, B>,
-    name: &str,
-) -> IrResult<ValueSlot>
-where
-    B: ModuleBrand + 'ctx,
-    F: IrBuilderFolder<'ctx, B>,
-    S: OrdinaryPosition,
-    R: ReturnMarker,
-{
-    let id = match category {
-        VarCategory::Int => {
-            let int_ty = IntType::<super::int_width::IntDyn, B>::new(ty, module);
-            let phi = builder.int_phi_dyn(int_ty, name)?;
-            builder.view(phi).slot_trusting_same_module()
-        }
-        VarCategory::Float => {
-            let float_ty = FloatType::<super::float_kind::FloatDyn, B>::new(ty, module);
-            let phi = builder.fp_phi_dyn(float_ty, name)?;
-            builder.view(phi).slot_trusting_same_module()
-        }
-        VarCategory::Pointer => {
-            let ptr_ty = PointerType::<crate::SpaceDyn, B>::new(ty, module);
-            let phi = builder.pointer_phi_in_addrspace(ptr_ty, name)?;
-            builder.view(phi).slot_trusting_same_module()
-        }
-    };
-    Ok(id)
-}
-
-// --------------------------------------------------------------------------
 // The Braun engine (private)
 // --------------------------------------------------------------------------
 //
@@ -1576,7 +1521,7 @@ where
     R: ReturnMarker,
 {
     /// Braun `writeVariable`.
-    fn write_variable(&mut self, var: u32, block: ValueSlot, value: ValueSlot) {
+    fn write_variable(&mut self, var: VarIndex, block: ValueSlot, value: ValueSlot) {
         self.state.current_def.insert((block, var), value);
     }
 
@@ -1594,11 +1539,17 @@ where
     /// resolved id back to every block in `chased` before returning, so a
     /// second read from any point on the chain is O(1) instead of
     /// re-chasing the whole straight-line run.
-    fn read_variable_in(&mut self, var: u32, mut block: ValueSlot) -> IrResult<ValueSlot> {
+    fn read_variable_in(&mut self, var: VarIndex, mut block: ValueSlot) -> IrResult<ValueSlot> {
         let mut chased: Vec<ValueSlot> = Vec::new();
         loop {
+            self.require_block(block)?;
+            if self.state.sealed.contains(&block) && self.state.incomplete_phis.contains_key(&block)
+            {
+                self.complete_block(block)?;
+            }
             if let Some(v) = self.state.current_def.get(&(block, var)) {
                 let resolved = self.resolve(*v);
+                self.admit_definition(resolved)?;
                 self.memoize_chase(var, &chased, resolved);
                 return Ok(resolved);
             }
@@ -1644,7 +1595,13 @@ where
                 _ => {
                     let phi = self.emit_operandless_phi(var, block)?;
                     self.write_variable(var, block, phi); // breaks cycles
-                    let resolved = self.add_phi_operands(var, phi, block)?;
+                    self.state
+                        .incomplete_phis
+                        .entry(block)
+                        .or_default()
+                        .push((var, phi));
+                    self.complete_block(block)?;
+                    let resolved = self.resolve(phi);
                     self.memoize_chase(var, &chased, resolved);
                     return Ok(resolved);
                 }
@@ -1659,83 +1616,132 @@ where
     /// `current_def`/`incomplete_phis` entry from the branch above), so
     /// every write here is a genuinely new memoization rather than a
     /// redundant overwrite.
-    fn memoize_chase(&mut self, var: u32, chased: &[ValueSlot], resolved: ValueSlot) {
+    fn memoize_chase(&mut self, var: VarIndex, chased: &[ValueSlot], resolved: ValueSlot) {
         for &block in chased {
             self.write_variable(var, block, resolved);
         }
     }
 
-    /// Braun `addPhiOperands` + `tryRemoveTrivialPhi`.
+    /// Re-admit a PHI from stored state before touching its incoming list.
+    /// The original builder may have retired it since this snapshot.
+    fn admit_phi(
+        &self,
+        phi: ValueSlot,
+    ) -> IrResult<(ValueSlot, &'ctx crate::instr_types::PhiData)> {
+        self.admit_definition(phi)?;
+        let data = self.module_ref().value_data(phi);
+        let crate::value::ValueKindData::Instruction(inst) = &data.kind else {
+            return Err(IrError::ValueIdKindMismatch);
+        };
+        let crate::instruction::InstructionKindData::Phi(payload) = &inst.kind else {
+            return Err(IrError::ValueIdKindMismatch);
+        };
+        Ok((
+            inst.parent.get().ok_or(IrError::InstructionHasNoParent)?,
+            payload,
+        ))
+    }
+
+    /// Resolve predecessor reads before publishing any incoming edges.
+    /// A later read can simplify an earlier PHI, so follow forwarding again
+    /// after the recursive calls have finished.
     fn add_phi_operands(
         &mut self,
-        var: u32,
+        var: VarIndex,
         phi: ValueSlot,
         block: ValueSlot,
     ) -> IrResult<ValueSlot> {
+        let (parent, payload) = self.admit_phi(phi)?;
+        if parent != block {
+            return Err(IrError::SsaForeignBlock);
+        }
+        if !payload.incoming.borrow().is_empty() {
+            return Err(IrError::SsaBlockAlreadySealed {
+                block: block_name(self.module_ref(), block),
+            });
+        }
         let preds = self.state.preds.get(&block).cloned().unwrap_or_default();
+        let mut incoming = Vec::with_capacity(preds.len());
         for pred in preds {
             let operand = self.read_variable_in(var, pred)?;
-            self.phi_add_incoming_raw(phi, operand, pred)?;
+            incoming.push((operand, pred));
         }
-        self.try_remove_trivial_phi(phi)
+        self.try_remove_trivial_phi(phi, Some(incoming))
     }
 
-    /// Braun `tryRemoveTrivialPhi`: a phi merging exactly one distinct
-    /// value (ignoring self-references) is redundant. Replace every use
-    /// with that value and erase the phi, then re-check any layer-created
-    /// phi that used to reference it (removing this phi as an operand can
-    /// make one of *those* trivial too).
-    fn try_remove_trivial_phi(&mut self, phi: ValueSlot) -> IrResult<ValueSlot> {
-        let mut same: Option<ValueSlot> = None;
-        for op in self.phi_incoming_values(phi) {
-            let op = self.resolve(op);
-            if op == phi || Some(op) == same {
-                continue;
+    /// Braun `tryRemoveTrivialPhi`. Complete a pending PHI or revisit an
+    /// existing user after a replacement. A trivial PHI needs only the
+    /// replacement and unlink, with the same guard covering both.
+    fn try_remove_trivial_phi(
+        &mut self,
+        phi: ValueSlot,
+        pending: Option<Vec<(ValueSlot, ValueSlot)>>,
+    ) -> IrResult<ValueSlot> {
+        let (block, payload) = self.admit_phi(phi)?;
+        let fresh = pending.is_some();
+        let mut incoming = pending.unwrap_or_else(|| {
+            payload
+                .incoming
+                .borrow()
+                .iter()
+                .map(|(value, pred)| (value.get(), *pred))
+                .collect()
+        });
+        let mut same = None;
+        let mut distinct = false;
+        for (op, pred) in &mut incoming {
+            self.require_block(*pred)?;
+            *op = self.resolve(*op);
+            self.admit_definition(*op)?;
+            if *op != phi {
+                distinct |= same.is_some_and(|first| first != *op);
+                same = Some(*op);
             }
-            if same.is_some() {
-                // Merges >= 2 distinct values: not trivial.
-                return Ok(phi);
-            }
-            same = Some(op);
         }
-        let same = match same {
-            Some(v) => v,
-            None => return self.undefined_phi_replacement(phi),
+        if distinct {
+            if fresh {
+                let edit = self
+                    .module
+                    .core_ref()
+                    .begin_publication(Some(&self.writer_revision))?;
+                for (value, predecessor) in incoming {
+                    edit.append_checked_phi_incoming(payload, phi, value, predecessor);
+                }
+                edit.complete();
+            }
+            return Ok(phi);
+        }
+
+        // A self-only cycle has the same undefined-read policy as the
+        // variable that created this PHI, even for equal-typed variables.
+        let replacement = match same {
+            Some(value) => value,
+            None => {
+                let var = *self
+                    .state
+                    .phi_var
+                    .get(&phi)
+                    .ok_or(IrError::SsaForeignVariable)?;
+                self.undefined_read(var, block)?
+            }
         };
-        // Snapshot users BEFORE mutating (RAUW/erase invalidate the live
-        // use-list); only recurse into phis this layer created and still
-        // tracks -- a user that isn't in `created_phis` is either a
-        // non-phi instruction (nothing to re-check) or a phi some earlier
-        // step already resolved away.
-        let users: Vec<ValueSlot> = self.phi_user_ids(phi);
-        let module = self.module_ref();
-        // Re-mint the linear lifecycle handle from the slot: cycle D
-        // stopped `SsaState` storing one so it could shed its `'ctx`.
-        // The slot came out of `created_phis`, so it names a phi this
-        // layer created and has not yet erased.
-        let handle = Instruction::<Attached, B>::from_parts(phi, module);
-        let same_ty = module.value_data(same).ty;
-        let replacement = Value::from_parts(same, module, same_ty);
-        handle.replace_all_uses_in(self.module, replacement)?;
+        let users = self.phi_user_ids(phi);
+        let handle = Instruction::<Attached, B>::from_parts(phi, self.module_ref());
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        handle.replace_and_erase_in(&edit, replacement);
         self.state.phi_var.remove(&phi);
-        if !self.state.created_phis.remove(&phi) {
-            unreachable!(
-                "SsaBuilder invariant: every ValueSlot reachable through try_remove_trivial_phi \
-                 was produced by Self::emit_operandless_phi, which always records its slot in \
-                 created_phis before returning"
-            )
-        }
-        // `replace_all_uses_with` does not erase (see its doc comment in
-        // instruction.rs); rediscover a fresh handle over the now-unused
-        // phi and remove it from the block.
-        Instruction::<Attached, B>::from_parts(phi, module).erase_from_parent_in(self.module);
-        self.state.resolved.borrow_mut().insert(phi, same);
+        self.state.created_phis.remove(&phi);
+        self.state.resolved.borrow_mut().insert(phi, replacement);
+        edit.complete();
         for user in users {
             if self.state.created_phis.contains(&user) {
-                self.try_remove_trivial_phi(user)?;
+                self.try_remove_trivial_phi(user, None)?;
             }
         }
-        Ok(self.resolve(same))
+        Ok(self.resolve(replacement))
     }
 
     /// Path-compressed forwarding lookup: chase the `resolved` chain built
@@ -1762,128 +1768,29 @@ where
         v
     }
 
-    /// Emit an operandless phi at the phi head of `block`. The phi
-    /// builders insert after the block's leading phi run regardless of the
-    /// throwaway builder's cursor (see `append_phi_instruction`), so this
-    /// method only has to position a builder *inside* `block` — the exact
-    /// cursor within it does not affect where the phi lands. That
-    /// collapses to two cases, keyed purely on emptiness — cycle D no
-    /// longer has to ask which of the live builder / an `open_blocks`
-    /// map owns the block's linear handle, because it keeps no such
-    /// handle at all:
-    ///
-    /// - `block` has >= 1 instruction already (whether it is open,
-    ///   current, or filled/terminated): a fresh throwaway builder
-    ///   positioned via `position_before(&first_instruction)` derives
-    ///   its own insertion block from the anchor's parent, so no linear
-    ///   `BasicBlock` handle is needed at all here.
-    /// - `block` is empty: `position_before` has no anchor to derive
-    ///   from, so head-insertion needs an actual end-of-block position,
-    ///   which requires an `Unterminated` `BasicBlock` handle. It is
-    ///   re-minted from the slot. That is sound *because* this arm is
-    ///   reached only when the block has no instructions: an empty block
-    ///   provably has no terminator, so the `Unterminated` claim the
-    ///   handle makes is checked, not assumed.
-    fn emit_operandless_phi(&mut self, var: u32, block: ValueSlot) -> IrResult<ValueSlot> {
-        let idx = usize::try_from(var).unwrap_or_else(|_| {
-            unreachable!("SsaBuilder invariant: var indices are u32::try_from(vars.len())")
-        });
-        let var_ty = self.state.vars[idx].ty;
-        let var_category = self.state.vars[idx].category;
-        let var_name = self.state.vars[idx].name.clone();
-        let module = self.module_ref();
-        let label_ty = module
-            .module()
-            .label_type::<B>()
-            .as_type()
+    /// The variable already carries a checked scalar type. Use the same
+    /// head insertion as block arguments, including the publication guard
+    /// and the function-local name binding.
+    fn emit_operandless_phi(&mut self, var: VarIndex, block: ValueSlot) -> IrResult<ValueSlot> {
+        let data = &self.state.vars[var.slot];
+        let name = self
+            .function
+            .data()
+            .symbol_table
+            .prepare_local_name(&data.name)?;
+        let builder = super::ir_builder::IrBuilder::new_for_unkeyed::<Dyn>(self.module);
+        let edit = self
+            .module
+            .core_ref()
+            .begin_publication(Some(&self.writer_revision))?;
+        let phi = builder
+            .make_phi_in_block(&edit, block, data.ty)
             .slot_trusting_same_module();
-
-        // Read-only peek at the block's current first instruction,
-        // independent of which state (open/current/filled) it is in --
-        // `BasicBlock::instructions()` only needs `&self`, and
-        // reconstructing a view via `from_parts` does not disturb
-        // whatever linear handle (if any) is live elsewhere.
-        let dyn_block = BasicBlock::<Dyn, super::block_state::Terminated, B>::from_parts(
-            block, module, label_ty,
-        );
-        let first = dyn_block.instructions().next();
-
-        let inst = if let Some(anchor) = first {
-            // Non-empty: derive the insertion block from the anchor, no
-            // linear handle required. Pinned to `Dyn` -- this throwaway
-            // builder never emits a terminator, so the return-marker
-            // parameter carries no real invariant here.
-            // `anchor` is this block's own first instruction, read a line
-            // above, so the witness names the block it came out of and
-            // neither refusal `position_before` can raise applies.
-            let placed = super::instruction::PlacedInstruction::in_block(
-                anchor,
-                BlockId::<Dyn, B>::from_raw(module.id(), block),
-            );
-            let builder: super::ir_builder::IrBuilder<'_, 'ctx, B, F, PositionedBefore, Dyn> =
-                super::ir_builder::IrBuilder::with_folder_unkeyed(self.module, self.folder.clone())
-                    .position_before(placed)?;
-            build_typed_phi(&builder, var_category, var_ty, module, &var_name)?
-        } else {
-            // Empty: end-of-block IS head-of-block, and an empty block
-            // has no terminator, so re-minting the `Unterminated` handle
-            // from the slot states only what the emptiness check just
-            // proved.
-            let open = BasicBlock::<Dyn, Unterminated, B>::from_parts(block, module, label_ty);
-            let positioned: super::ir_builder::IrBuilder<'_, 'ctx, B, F, PositionedAtEnd, Dyn> =
-                // Same-module block: `open` is re-minted from a block slot of this module.
-                super::ir_builder::IrBuilder::with_folder_unkeyed(self.module, self.folder.clone())
-                    .position_at_end_trusting_same_module(open);
-            build_typed_phi(&positioned, var_category, var_ty, module, &var_name)?
-        };
-        self.state.created_phis.insert(inst);
-        self.state.phi_var.insert(inst, var);
-        Ok(inst)
-    }
-
-    /// Add `(operand, pred)` to the layer-created phi named by `phi`.
-    /// Thin wrapper over the same dyn phi-mutation idiom
-    /// `IrBuilder::phi_add_incoming_from_value` uses, since the engine
-    /// only ever holds category-erased `ValueSlot`s. Pinned to `Dyn`: the
-    /// return-marker parameter is irrelevant to a payload-only mutation
-    /// that never emits a terminator.
-    fn phi_add_incoming_raw(
-        &self,
-        phi: ValueSlot,
-        operand: ValueSlot,
-        pred: ValueSlot,
-    ) -> IrResult<()> {
-        let module = self.module_ref();
-        let phi_value = Value::from_parts(phi, module, module.value_data(phi).ty);
-        let operand_value = Value::from_parts(operand, module, module.value_data(operand).ty);
-        let label_ty = module
-            .module()
-            .label_type::<B>()
-            .as_type()
-            .slot_trusting_same_module();
-        let pred_block = BasicBlock::<Dyn, Unterminated, B>::from_parts(pred, module, label_ty);
-        let ib: super::ir_builder::IrBuilder<'_, 'ctx, B, F, super::ir_builder::Unpositioned, Dyn> =
-            super::ir_builder::IrBuilder::with_folder_unkeyed(self.module, self.folder.clone());
-        ib.phi_add_incoming_from_value(phi_value, operand_value, pred_block)
-    }
-
-    /// Read the current incoming-value list of a layer-created phi,
-    /// resolved through the same value-arena path `PhiInst::payload`
-    /// uses (category-agnostic: works for the int/float/pointer phi
-    /// handles alike, since they all share `InstructionKindData::Phi`).
-    fn phi_incoming_values(&self, phi: ValueSlot) -> Vec<ValueSlot> {
-        let module = self.module_ref();
-        match &module.value_data(phi).kind {
-            super::value::ValueKindData::Instruction(i) => match &i.kind {
-                super::instruction::InstructionKindData::Phi(p) => {
-                    p.incoming.borrow().iter().map(|(v, _)| v.get()).collect()
-                }
-                _ => {
-                    unreachable!("SsaBuilder invariant: created_phis only stores phi instructions")
-                }
-            },
-            _ => unreachable!("SsaBuilder invariant: created_phis only stores instruction values"),
-        }
+        name.publish(&edit, phi);
+        self.state.created_phis.insert(phi);
+        self.state.phi_var.insert(phi, var);
+        edit.complete();
+        Ok(phi)
     }
 
     /// Structural users of `phi` restricted to other instructions (the
@@ -1901,10 +1808,8 @@ where
     /// A strict variable's read reached function entry with no write on
     /// the path: `Err(SsaUseOfUndefinedVariable)`. A poison-on-undef
     /// variable instead materialises `poison <ty>` for that read.
-    fn undefined_read(&mut self, var: u32, block: ValueSlot) -> IrResult<ValueSlot> {
-        let idx = usize::try_from(var).unwrap_or_else(|_| {
-            unreachable!("SsaBuilder invariant: var indices are u32::try_from(vars.len())")
-        });
+    fn undefined_read(&mut self, var: VarIndex, block: ValueSlot) -> IrResult<ValueSlot> {
+        let idx = var.slot;
         let data = &self.state.vars[idx];
         if data.poison_on_undef {
             let module = self.module_ref();
@@ -1916,76 +1821,6 @@ where
         Err(IrError::SsaUseOfUndefinedVariable {
             variable: data.name.clone(),
             block: block_name(self.module_ref(), block),
-        })
-    }
-
-    /// A phi with no non-self incoming operand at all (only reachable for
-    /// an unreachable block, i.e. one whose only predecessors are
-    /// themselves unreachable): same strict-vs-poison split as
-    /// [`Self::undefined_read`], keyed by the phi's originating variable.
-    fn undefined_phi_replacement(&mut self, phi: ValueSlot) -> IrResult<ValueSlot> {
-        let module = self.module_ref();
-        let ty = module.value_data(phi).ty;
-        if !self.state.created_phis.contains(&phi) {
-            unreachable!(
-                "SsaBuilder invariant: try_remove_trivial_phi only calls this helper on a \
-                 phi still present in created_phis"
-            )
-        }
-        // Internal: a phi this session created, read through its own module.
-        // Total: the handle is `Attached`, so the phi is in a block.
-        let block_id = Instruction::<Attached, B>::from_parts(phi, module).parent_slot();
-        // Recover which declared variable this phi belongs to via
-        // `phi_var`, populated alongside `created_phis` in
-        // `emit_operandless_phi` (the one place that KNOWS which
-        // variable it is building the phi for). D10: a type-only search
-        // over `vars` is ambiguous whenever two variables share a type
-        // (e.g. a poison i32 and a strict i32) -- it would silently
-        // return the FIRST matching declaration regardless of which
-        // variable's phi is actually being resolved, letting a strict
-        // variable's dead-cycle read resolve to poison (or a poison
-        // variable's error misname the wrong variable).
-        let var_idx = *self.state.phi_var.get(&phi).unwrap_or_else(|| {
-            unreachable!(
-                "SsaBuilder invariant: every layer-created phi's index was recorded in phi_var \
-                 by Self::emit_operandless_phi"
-            )
-        });
-        let var = &self.state.vars[usize::try_from(var_idx).unwrap_or_else(|_| {
-            unreachable!("SsaBuilder invariant: var indices are u32::try_from(vars.len())")
-        })];
-        if var.poison_on_undef {
-            let poison_ty = super::r#type::Type::new(ty, module);
-            let poison = poison_ty.poison();
-            // Braun's `same == None` arm still runs `phi.replaceBy(same)`:
-            // reroute every user to the poison constant BEFORE erasing, or
-            // surviving instructions keep an operand naming an erased
-            // value. Same snapshot-users / RAUW / erase / re-check-users
-            // shape as the trivial path in `try_remove_trivial_phi`.
-            let users: Vec<ValueSlot> = self.phi_user_ids(phi);
-            Instruction::<Attached, B>::from_parts(phi, module)
-                .replace_all_uses_in(self.module, poison.as_erased())?;
-            self.state.phi_var.remove(&phi);
-            if !self.state.created_phis.remove(&phi) {
-                unreachable!(
-                    "SsaBuilder invariant: undefined_phi_replacement read this phi's block out \
-                     of created_phis a few lines above"
-                )
-            }
-            Instruction::<Attached, B>::from_parts(phi, module).erase_from_parent_in(self.module);
-            // Internal: minted in this module from the phi's own type.
-            let resolved = poison.slot_trusting_same_module();
-            self.state.resolved.borrow_mut().insert(phi, resolved);
-            for user in users {
-                if self.state.created_phis.contains(&user) {
-                    self.try_remove_trivial_phi(user)?;
-                }
-            }
-            return Ok(resolved);
-        }
-        Err(IrError::SsaUseOfUndefinedVariable {
-            variable: var.name.clone(),
-            block: block_name(module, block_id),
         })
     }
 }
@@ -2009,14 +1844,14 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&entry)?;
         assert!(b.state.sealed.contains(&entry_id));
 
         // A second block is NOT auto-sealed.
-        let second = b.create_block("second");
+        let second = b.create_block("second")?;
         let second_id = b.admit_block(&second)?;
         assert!(!b.state.sealed.contains(&second_id));
         Ok(())
@@ -2032,10 +1867,10 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let _entry = b.create_block("entry");
-        let second = b.create_block("second"); // not entry -- unsealed
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let _entry = b.create_block("entry")?;
+        let second = b.create_block("second")?; // not entry -- unsealed
         b.seal_block(second)?;
         match b.seal_block(second) {
             Err(IrError::SsaBlockAlreadySealed { .. }) => {}
@@ -2053,11 +1888,13 @@ mod tests {
     /// in-progress session and must obviously not re-trip it.
     #[test]
     fn for_function_rejects_function_with_existing_blocks() -> Result<(), IrError> {
-        let m = crate::module_new!("ssa-nonempty-fn")?;
+        let mut m_owner = crate::module_new!("ssa-nonempty-fn")?;
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let _entry = m.view(f).append_basic_block(&m, "entry");
-        match SsaState::for_function(&m, m.view(f)) {
+        let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
+        match SsaState::for_function(m, m.resolve(f)?) {
             Err(IrError::SsaFunctionHasBlocks) => {}
             Ok(_) => panic!("expected SsaFunctionHasBlocks, got Ok"),
             Err(other) => panic!("expected SsaFunctionHasBlocks, got {other:?}"),
@@ -2075,14 +1912,14 @@ mod tests {
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f1 = m.add_function_dyn("f1", fn_ty, Linkage::External)?;
         let f2 = m.add_function_dyn("f2", fn_ty, Linkage::External)?;
-        let mut st_b1 = SsaState::for_function(m, m.view(f1))?;
-        let mut b1 = SsaBuilder::for_function(&mut key, m.view(f1), &mut st_b1)?;
-        let _entry1 = b1.create_block("entry");
-        let other1 = b1.create_block("other");
+        let mut st_b1 = SsaState::for_function(m, m.resolve(f1)?)?;
+        let mut b1 = SsaBuilder::for_function(&mut key, m.resolve(f1)?, &mut st_b1)?;
+        let _entry1 = b1.create_block("entry")?;
+        let other1 = b1.create_block("other")?;
 
-        let mut st_b2 = SsaState::for_function(m, m.view(f2))?;
-        let mut b2 = SsaBuilder::for_function(&mut key, m.view(f2), &mut st_b2)?;
-        let _entry2 = b2.create_block("entry");
+        let mut st_b2 = SsaState::for_function(m, m.resolve(f2)?)?;
+        let mut b2 = SsaBuilder::for_function(&mut key, m.resolve(f2)?, &mut st_b2)?;
+        let _entry2 = b2.create_block("entry")?;
 
         match b2.seal_block(other1) {
             Err(IrError::SsaForeignBlock) => {}
@@ -2103,8 +1940,8 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
         let int_var = b.declare_int_var::<i32, _>("x");
         let float_var = b.declare_float_var::<f64, _>("y");
         let ptr_var = b.declare_pointer_var("z");
@@ -2129,9 +1966,9 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&entry)?;
 
         let var: IntVariable<i32, _> = b.declare_int_var("x");
@@ -2159,11 +1996,11 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let _entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let _entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&_entry)?;
-        let loop_bb = b.create_block("loop");
+        let loop_bb = b.create_block("loop")?;
         let loop_id = b.admit_block(&loop_bb)?;
 
         // Record edges: entry -> loop, loop -> loop (self back-edge).
@@ -2205,6 +2042,51 @@ mod tests {
         Ok(())
     }
 
+    /// llvmkit-specific. Interrupt Value::replaceAllUsesWith between
+    /// rewriting the consumer and moving its use-list entry.
+    #[test]
+    fn interrupted_trivial_phi_rewrite_restricts_the_owner() -> IrResult<()> {
+        let mut module = Module::dynamic("interruption");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = ir
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        let entry = b.create_block("entry")?;
+        let next = b.create_block("next")?;
+        let x = b.declare_int_var::<i32, _>("x");
+        b.switch_to_block(entry)?;
+        b.def_int_var(x, 1_i32)?;
+        b.br(next)?;
+        b.switch_to_block(next)?;
+        let phi = b.use_int_var(x)?;
+        let user = b.ins()?.int_add(phi, 1_i32, "sum")?;
+        let held = phi.as_erased().data().use_list.borrow();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.seal_block(next)));
+        drop(held);
+        assert!(result.is_err());
+        assert!(matches!(
+            b.use_int_var(x),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            b.seal_block(next),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(b.finish(), Err(IrError::MutationInterrupted)));
+        assert!(matches!(
+            ir.resolve(user),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            ir.verify_borrowed(),
+            Err(IrError::MutationInterrupted)
+        ));
+        Ok(())
+    }
+
     /// Ports Braun et al. 2013's trivial-phi elimination (Fig. 3,
     /// `tryRemoveTrivialPhi`): a phi merging exactly one DISTINCT
     /// incoming value (the same constant from two predecessors) is
@@ -2219,15 +2101,15 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let _entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let _entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&_entry)?;
-        let left = b.create_block("left");
+        let left = b.create_block("left")?;
         let left_id = b.admit_block(&left)?;
-        let right = b.create_block("right");
+        let right = b.create_block("right")?;
         let right_id = b.admit_block(&right)?;
-        let join = b.create_block("join");
+        let join = b.create_block("join")?;
         let join_id = b.admit_block(&join)?;
 
         b.state.preds.entry(left_id).or_default().push(entry_id);
@@ -2274,9 +2156,9 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&entry)?;
 
         let var: IntVariable<i32, _> = b.declare_int_var("x");
@@ -2301,9 +2183,9 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&entry)?;
 
         let var: IntVariable<i32, _> = b.declare_int_var_poison("x");
@@ -2336,15 +2218,15 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let entry_id = b.admit_block(&entry)?;
-        let b1 = b.create_block("b1");
+        let b1 = b.create_block("b1")?;
         let b1_id = b.admit_block(&b1)?;
-        let b2 = b.create_block("b2");
+        let b2 = b.create_block("b2")?;
         let b2_id = b.admit_block(&b2)?;
-        let b3 = b.create_block("b3");
+        let b3 = b.create_block("b3")?;
         let b3_id = b.admit_block(&b3)?;
 
         // Straight-line chain: entry -> b1 -> b2 -> b3, each with a
@@ -2419,9 +2301,9 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let x = b.declare_int_var::<i32, _>("x");
 
         b.switch_to_block(entry)?;
@@ -2459,9 +2341,9 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let x = b.declare_float_var::<f32, _>("x");
 
         b.switch_to_block(entry)?;
@@ -2509,9 +2391,9 @@ mod tests {
         let m = key.module();
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-        let mut st_b = SsaState::for_function(m, m.view(f))?;
-        let mut b = SsaBuilder::for_function(&mut key, m.view(f), &mut st_b)?;
-        let entry = b.create_block("entry");
+        let mut st_b = SsaState::for_function(m, m.resolve(f)?)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(f)?, &mut st_b)?;
+        let entry = b.create_block("entry")?;
         let p = b.declare_pointer_var("p");
 
         b.switch_to_block(entry)?;

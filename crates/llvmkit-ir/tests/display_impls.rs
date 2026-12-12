@@ -34,7 +34,7 @@ fn function_value_prints_declare_line() -> Result<(), IrError> {
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
 
-    assert_eq!(format!("{}", m.view(f)), "declare void @ext()\n");
+    assert_eq!(format!("{}", m.resolve(f)?), "declare void @ext()\n");
     Ok(())
 }
 
@@ -48,15 +48,15 @@ fn function_value_define_matches_module_output() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("add", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add(lhs, rhs, "sum")?;
     b.ret(sum)?;
 
-    let printed = format!("{}", m.view(f));
+    let printed = format!("{}", m.resolve(f)?);
     let expected = "define i32 @add(i32 %0, i32 %1) {\n\
         entry:\n\
         \x20\x20%sum = add i32 %0, %1\n\
@@ -87,15 +87,15 @@ fn basic_block_display_matches_the_module_printer() -> Result<(), IrError> {
     let void = m.void_type();
     let fn_ty = m.function_type(void.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let exit = m.view(f).append_basic_block(m, "exit");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(&exit)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit)?;
     b.ret_void()?;
 
-    let exit_block = m.view(f).basic_blocks().nth(1).expect("two blocks");
+    let exit_block = m.resolve(f)?.basic_blocks().nth(1).expect("two blocks");
     let printed = format!("{exit_block}");
     let expected =
         "\nexit:                                             ; preds = %entry\n  ret void\n";
@@ -115,21 +115,23 @@ fn basic_block_display_matches_the_module_printer() -> Result<(), IrError> {
 /// trailing newline (the module loop supplies it).
 #[test]
 fn global_variable_prints_definition_line() -> Result<(), IrError> {
-    let m = module_new!("global_display")?;
+    let mut module = module_new!("global_display")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let g = m.add_global("g1", i32_ty.const_zero())?;
+    let g = key.globals().add_global("g1", i32_ty.const_zero())?;
 
-    assert_eq!(format!("{}", m.view(g)), "@g1 = global i32 0");
+    assert_eq!(format!("{}", m.resolve(g)?), "@g1 = global i32 0");
 
     let module_text = format!("{m}");
     assert!(
-        module_text.contains(&format!("{}\n", m.view(g))),
+        module_text.contains(&format!("{}\n", m.resolve(g)?)),
         "got:\n{module_text}"
     );
 
     // The operand form stays available through the erased handle and is
     // deliberately different from the definition form.
-    assert_eq!(format!("{}", m.view(g).as_erased()), "ptr @g1");
+    assert_eq!(format!("{}", m.resolve(g)?.as_erased()), "ptr @g1");
     Ok(())
 }
 
@@ -151,18 +153,18 @@ fn typed_handles_agree_with_erased_value() -> Result<(), IrError> {
 
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let doubled = b.int_add(x, x, "doubled")?;
     b.ret(doubled)?;
 
     // Argument.
-    let arg = m.view(f).param(0)?;
+    let arg = m.resolve(f)?.param(0)?;
     assert_eq!(format!("{arg}"), format!("{}", arg.as_erased()));
 
     // IntValue<W> -- both an instruction result and a parameter.
-    let doubled_v = m.view(doubled);
+    let doubled_v = m.resolve(doubled)?;
     assert_eq!(format!("{doubled_v}"), format!("{}", doubled_v.as_erased()));
     assert_eq!(format!("{x}"), format!("{}", x.as_erased()));
 

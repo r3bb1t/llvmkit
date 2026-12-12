@@ -199,7 +199,9 @@ fn a_direct_debug_operand_registers_one_record_use() {
         "  %local = add i32 0, 0\n  #dbg_value(i32 %local, !5, !6, !4)\n  ret i32 0, !dbg !4",
     );
     let module = llvmkit_asmparser::parse_dynamic(&source).unwrap();
-    let function = module.view(module.function_dyn("f").unwrap());
+    let function = module
+        .resolve(module.function_dyn("f").unwrap())
+        .expect("live ID");
     let block = function.basic_blocks().next().unwrap();
     let local = block.instructions().next().unwrap().to_erased();
     assert_eq!(local.users().count(), 0);
@@ -226,7 +228,9 @@ eh:
     let body = module.to_string();
     assert!(body.contains("#dbg_value(ptr %result,"), "{body}");
     assert!(body.contains("#dbg_declare(ptr %result,"), "{body}");
-    let f = module.view(module.function_dyn("f").unwrap());
+    let f = module
+        .resolve(module.function_dyn("f").unwrap())
+        .expect("live ID");
     let invoke = f
         .basic_blocks()
         .next()

@@ -380,11 +380,13 @@ fn color_eh_funclets_colours_the_wineh_fixture() {
         .expect("parse constructor")
         .parse_module()
         .expect("parse succeeded");
-    let function = module.view(
-        module
-            .function_dyn("report_missing")
-            .expect("the fixture defines @report_missing"),
-    );
+    let function = module
+        .resolve(
+            module
+                .function_dyn("report_missing")
+                .expect("the fixture defines @report_missing"),
+        )
+        .expect("live ID");
     let block = |name: &str| {
         function
             .basic_blocks()

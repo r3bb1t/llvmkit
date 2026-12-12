@@ -22,13 +22,17 @@ fn phi_add_incoming_from_value_rejects_type_mismatch() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     let phi_val = phi.as_int_value().as_erased();
     // f64 incoming value against an i32 phi -> result-type mismatch.
     let f64_val = f64_ty.const_double(1.0).as_erased();
-    let block = m.view(f).basic_blocks().next().expect("entry block handle");
+    let block = m
+        .resolve(f)?
+        .basic_blocks()
+        .next()
+        .expect("entry block handle");
     let raw = IrBuilder::new(&mut key);
     let err = raw
         .phi_add_incoming_from_value(phi_val, f64_val, block)
@@ -56,21 +60,21 @@ fn phi_add_incoming_from_value_rejects_differing_duplicate() -> Result<(), IrErr
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let _a = m.view(f).append_basic_block(m, "a");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let _a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     let phi_val = phi.as_int_value().as_erased();
     let c1 = i32_ty.const_int(1_i32).as_erased();
     let c2 = i32_ty.const_int(2_i32).as_erased();
     let raw = IrBuilder::new(&mut key);
     // First edge from block `a` (index 1) is accepted.
-    let block_a = m.view(f).basic_blocks().nth(1).expect("block a handle");
+    let block_a = m.resolve(f)?.basic_blocks().nth(1).expect("block a handle");
     raw.phi_add_incoming_from_value(phi_val, c1, block_a)?;
     // A second edge from the SAME block with a DIFFERENT value is
     // rejected at the call site, not deferred to verify().
     let block_a2 = m
-        .view(f)
+        .resolve(f)?
         .basic_blocks()
         .nth(1)
         .expect("block a handle again");
@@ -94,11 +98,11 @@ fn typed_add_incoming_rejects_differing_duplicate() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let a = m.view(f).append_basic_block(m, "a");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     let err = phi
         .add_incoming(1_i32, a_label)?
         .add_incoming(2_i32, a_label)
@@ -122,11 +126,11 @@ fn fp_phi_add_incoming_rejects_differing_duplicate() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f64_ty, [f64_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let a = m.view(f).append_basic_block(m, "a");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.fp_phi::<f64, _>("p")?);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.fp_phi::<f64, _>("p")?)?;
     // `1.0_f64` and `2.0_f64` intern to distinct constants, so the two
     // edges from block `a` carry different values: the guard fires.
     let err = phi
@@ -154,13 +158,13 @@ fn pointer_phi_add_incoming_rejects_differing_duplicate() -> Result<(), IrError>
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty, [ptr_ty.as_type(), ptr_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let a = m.view(f).append_basic_block(m, "a");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.pointer_phi("p")?);
-    let p1: PointerValue<'_, crate::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
-    let p2: PointerValue<'_, crate::SpaceDyn, _> = m.view(f).param(1)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.pointer_phi("p")?)?;
+    let p1: PointerValue<'_, crate::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let p2: PointerValue<'_, crate::SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     // Two distinct params are two distinct SSA values, so the two edges
     // from block `a` differ: the guard fires.
     let err = phi
@@ -185,11 +189,11 @@ fn same_value_duplicate_incoming_is_legal() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let a = m.view(f).append_basic_block(m, "a");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     // `7_i32` interns to one constant id, so both edges carry the same
     // value from the same block: both accepted.
     let phi = phi
@@ -221,16 +225,16 @@ fn ambiguous_phi_names_the_block_asm_writer_prints() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    m.view(f).param(0)?.set_name(m, "i")?;
+    m.resolve(f)?.param(0)?.set_name(&mut key, "i")?;
     // An UNNAMED entry block: `SlotTracker::for_function` numbers it, and
     // with the one parameter named it takes slot 0 — the same `%0` the
     // vendored `test/Verifier/AmbiguousPhi.ll` writes for its own implicit
     // entry block.
-    let entry = m.view(f).append_basic_block(m, "");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "")?;
     let entry_label = entry.id();
-    let a = m.view(f).append_basic_block(m, "a");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(a);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(a)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     let err = phi
         .add_incoming(1_i32, entry_label)?
         .add_incoming(2_i32, entry_label)
@@ -261,11 +265,11 @@ fn ambiguous_phi_names_a_named_block_by_its_name() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let a = m.view(f).append_basic_block(m, "a");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let a = m.resolve(f)?.append_basic_block(&mut key, "a")?;
     let a_label = a.id();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let phi = b.view(b.int_phi::<i32, _>("p")?);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let phi = b.resolve(b.int_phi::<i32, _>("p")?)?;
     let err = phi
         .add_incoming(1_i32, a_label)?
         .add_incoming(2_i32, a_label)

@@ -253,7 +253,9 @@ pub use function_signature::{
 pub use gep_no_wrap_flags::GepNoWrapFlags;
 pub use global_alias::{GlobalAlias, GlobalAliasBuilder};
 pub use global_ifunc::{GlobalIfunc, GlobalIfuncBuilder};
-pub use global_value::{DllStorageClass, GlobalValue, Linkage, ThreadLocalMode, Visibility};
+pub use global_value::{
+    DllStorageClass, GlobalEditor, GlobalValue, Linkage, ThreadLocalMode, Visibility,
+};
 pub use global_variable::{CodeModel, GlobalBuilder, GlobalVariable, SanitizerMetadata};
 pub use inline_asm::{
     AsmDialect, ConstraintInfo, ConstraintKind, ConstraintParseError, InlineAsm, InlineAsmOptions,
@@ -301,7 +303,7 @@ pub use ir_builder::{
     PositionedAtEnd, PositionedBefore, Positioning, Repositionable, SelectArm, SelectNarrow,
     StoreBuilder, Terminating, Unpositioned,
 };
-pub use layout_token::LayoutToken;
+pub use layout_token::{BlockEmission, BlockWriters, ForwardBlocks, LayoutToken};
 pub use marker::{Dyn, Ptr, ReturnMarker};
 pub use metadata::{
     DwarfExpressionOperand, MetadataAttachmentKind, MetadataAttachmentSet, MetadataField,
@@ -324,7 +326,7 @@ pub use pass_access::{
 };
 pub use pass_context::{
     BasicBlockView, BlockInstructionViews, BrEdit, BranchReplacement, CallBrEdit, CondBrEdit, FnCx,
-    FnPatch, FnReport, FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView,
+    FnPatch, FnReport, FnReshape, FunctionBasicBlockViews, FunctionBody, FunctionView, Globals,
     IntoFunctionId, InvokeEdit, ModCx, ModReport, ModuleEditor, ModuleFunctionViews,
     PatchFunctions, ReshapeFunctions, SwitchEdit, TermEdit,
 };

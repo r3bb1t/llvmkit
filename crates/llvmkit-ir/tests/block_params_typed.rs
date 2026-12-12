@@ -32,7 +32,7 @@ fn append_block_typed_yields_typed_params_from_head_phis() -> Result<(), IrError
     // Compile-time assertion: the returned block is stamped with the
     // `(i32, Ptr)` schema and the values are that schema's typed handles.
     // Split into per-binding annotations so each named type stays simple.
-    let (head, params) = b.append_block_typed::<(i32, Ptr), _, _>(m.view(f), "head")?;
+    let (head, params) = b.append_block_typed::<(i32, Ptr), _, _>(m.resolve(f)?, "head")?;
     let head: BasicBlock<'_, (), Unterminated, _, (i32, Ptr)> = head;
     let (p0, p1): (
         IntValue<'_, i32, _>,
@@ -48,7 +48,7 @@ fn append_block_typed_yields_typed_params_from_head_phis() -> Result<(), IrError
     // typed branch target keeps its `(i32, Ptr)` promise, and viewing it
     // hands back the equally typed label.
     let id: BlockId<(), _, (i32, Ptr)> = head.id();
-    let label: BasicBlockLabel<'_, (), _, (i32, Ptr)> = m.view(id);
+    let label: BasicBlockLabel<'_, (), _, (i32, Ptr)> = m.resolve(id)?;
     assert_eq!(label.to_erased().name().as_deref(), Some("head"));
 
     // The parameters are the block's *leading head-phis*: they print as
@@ -84,7 +84,7 @@ fn append_block_with_params_stays_erased() -> Result<(), IrError> {
     let (erased, params): (
         BasicBlock<'_, (), Unterminated, _, BlockParamsDyn>,
         Vec<Value<'_, _>>,
-    ) = b.append_block_with_params(m.view(f), &[i32_ty.as_type()], "erased")?;
+    ) = b.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "erased")?;
 
     assert_eq!(params.len(), 1);
     assert_eq!(params[0].ty(), i32_ty.as_type());
@@ -107,12 +107,12 @@ fn append_block_typed_unit_params() -> Result<(), IrError> {
     let b = IrBuilder::new_for::<()>(&mut key);
 
     let (head, ()): (BasicBlock<'_, (), Unterminated, _, ()>, ()) =
-        b.append_block_typed::<(), _, _>(m.view(f), "head")?;
+        b.append_block_typed::<(), _, _>(m.resolve(f)?, "head")?;
 
     // No head-phis were materialised.
     assert_eq!(head.instructions().count(), 0);
     let id: BlockId<(), _, ()> = head.id();
-    let label: BasicBlockLabel<'_, (), _, ()> = m.view(id);
+    let label: BasicBlockLabel<'_, (), _, ()> = m.resolve(id)?;
     assert_eq!(label.to_erased().name().as_deref(), Some("head"));
     Ok(())
 }

@@ -26,7 +26,7 @@ fn capability<T: CapabilityOf>(_: T) -> TypeId {
 }
 
 /// An unverified module mints `Mutable` handles and a verified one `ReadOnly`
-/// handles — the mapping every `Module::view` reads. llvmkit-specific (D8).
+/// handles — the mapping every `Module::resolve` reads. llvmkit-specific (D8).
 #[test]
 fn a_modules_state_decides_the_capability_of_its_handles() {
     assert_eq!(capability_of::<Unverified>(), TypeId::of::<Mutable>());
@@ -69,17 +69,24 @@ fn a_verified_modules_values_are_read_only() {
             Linkage::External,
         )
         .expect("f");
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let b = IrBuilder::with_folder(&mut key, NoFolder)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's");
     let sum = b
         .int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "s")
         .expect("add");
-    assert_eq!(capability(m.view(sum)), TypeId::of::<Mutable>());
-    b.ret(m.view(sum)).expect("ret");
+    assert_eq!(
+        capability(m.resolve(sum).expect("live ID")),
+        TypeId::of::<Mutable>()
+    );
+    b.ret(m.resolve(sum).expect("live ID")).expect("ret");
     let m = module.verify().expect("verifies");
-    let read = m.view(sum);
+    let read = m.resolve(sum).expect("live ID");
     assert_eq!(capability(read), TypeId::of::<ReadOnly>());
     assert_eq!(capability(read.ty()), TypeId::of::<ReadOnly>());
     assert_eq!(capability(read.as_erased()), TypeId::of::<ReadOnly>());
@@ -103,7 +110,11 @@ fn a_builder_admits_a_read_only_operand_and_refuses_a_foreign_one() {
             Linkage::External,
         )
         .expect("f");
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let b = IrBuilder::with_folder(&mut key, NoFolder)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's");
@@ -123,7 +134,7 @@ fn a_builder_admits_a_read_only_operand_and_refuses_a_foreign_one() {
     let sum = b
         .int_add::<i32, _, _, _>(read_only, i32_ty.const_int(2_i32), "s")
         .expect("a read-only operand of this module is admitted");
-    b.ret(m.view(sum)).expect("ret");
+    b.ret(m.resolve(sum).expect("live ID")).expect("ret");
     let text = format!("{m}");
     assert!(text.contains("%s = add i32 1, 2"), "got:\n{text}");
 }
@@ -142,14 +153,20 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
     let m = key.module();
     let i32_ty = m.i32_type();
     let comdat = m.get_or_insert_comdat("c");
-    let g = m
+    let g = key
+        .globals()
         .global_builder("g", i32_ty)
         .initializer(i32_ty.const_int(7_i32))
         .comdat(comdat)
         .build()
         .expect("g");
-    let alias = m
-        .alias_builder("a", i32_ty, m.view(g).as_global_constant_ptr())
+    let alias = key
+        .globals()
+        .alias_builder(
+            "a",
+            i32_ty,
+            m.resolve(g).expect("live ID").as_global_constant_ptr(),
+        )
         .build()
         .expect("a");
     let f = m
@@ -170,18 +187,25 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
             Linkage::Internal,
         )
         .expect("resolver");
-    let resolver_entry = m.view(resolver).append_basic_block(m, "entry");
+    let resolver_entry = m
+        .resolve(resolver)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     IrBuilder::with_folder(&mut key, NoFolder)
         .try_position_at_end(resolver_entry)
         .expect("the block is the builder's module's")
         .ret(m.ptr_type_in::<0>().const_null())
         .expect("ret");
-    let ifunc = m
+    let ifunc = key
+        .globals()
         .ifunc_builder(
             "i",
             m.function_type_no_parameters(m.void_type())
                 .expect("valid function type"),
-            m.view(resolver).as_global_constant_ptr(),
+            m.resolve(resolver)
+                .expect("live ID")
+                .as_global_constant_ptr(),
         )
         .build()
         .expect("i");
@@ -196,15 +220,23 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
         .expect("llvm.abs.i32");
 
     let mutable = TypeId::of::<Mutable>();
-    assert_eq!(capability(m.view(g)), mutable);
-    assert_eq!(capability(m.view(alias)), mutable);
-    assert_eq!(capability(m.view(ifunc)), mutable);
-    assert_eq!(capability(m.view(f)), mutable);
-    assert_eq!(capability(m.view(f).into_iter()), mutable);
-    assert_eq!(capability(m.view(typed)), mutable);
-    assert_eq!(capability(m.view(varargs)), mutable);
+    assert_eq!(capability(m.resolve(g).expect("live ID")), mutable);
+    assert_eq!(capability(m.resolve(alias).expect("live ID")), mutable);
+    assert_eq!(capability(m.resolve(ifunc).expect("live ID")), mutable);
+    assert_eq!(capability(m.resolve(f).expect("live ID")), mutable);
     assert_eq!(
-        capability(m.view(abs).intrinsic_descriptor().expect("descriptor")),
+        capability(m.resolve(f).expect("live ID").into_iter()),
+        mutable
+    );
+    assert_eq!(capability(m.resolve(typed).expect("live ID")), mutable);
+    assert_eq!(capability(m.resolve(varargs).expect("live ID")), mutable);
+    assert_eq!(
+        capability(
+            m.resolve(abs)
+                .expect("live ID")
+                .intrinsic_descriptor()
+                .expect("descriptor")
+        ),
         mutable
     );
     assert_eq!(capability(m.globals().next().expect("g")), mutable);
@@ -212,19 +244,28 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
 
     let m = module.verify().expect("verifies");
     let read_only = TypeId::of::<ReadOnly>();
-    let global = m.view(g);
+    let global = m.resolve(g).expect("live ID");
     assert_eq!(capability(global), read_only);
     assert_eq!(capability(global.initializer().expect("init")), read_only);
     assert_eq!(capability(global.value_type()), read_only);
     assert_eq!(capability(global.comdat().expect("comdat")), read_only);
     assert_eq!(capability(m.globals().next().expect("g")), read_only);
     assert_eq!(capability(m.comdat("c").expect("c")), read_only);
-    assert_eq!(capability(m.view(alias)), read_only);
-    assert_eq!(capability(m.view(alias).aliasee()), read_only);
-    assert_eq!(capability(m.view(ifunc)), read_only);
-    assert_eq!(capability(m.view(ifunc).resolver()), read_only);
-    assert_eq!(capability(m.view(ifunc).value_type()), read_only);
-    let function = m.view(f);
+    assert_eq!(capability(m.resolve(alias).expect("live ID")), read_only);
+    assert_eq!(
+        capability(m.resolve(alias).expect("live ID").aliasee()),
+        read_only
+    );
+    assert_eq!(capability(m.resolve(ifunc).expect("live ID")), read_only);
+    assert_eq!(
+        capability(m.resolve(ifunc).expect("live ID").resolver()),
+        read_only
+    );
+    assert_eq!(
+        capability(m.resolve(ifunc).expect("live ID").value_type()),
+        read_only
+    );
+    let function = m.resolve(f).expect("live ID");
     assert_eq!(capability(function), read_only);
     assert_eq!(capability(function.into_iter()), read_only);
     assert_eq!(capability(function.signature()), read_only);
@@ -237,11 +278,21 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
         capability(function.param(0).expect("param").parent_function()),
         read_only
     );
-    assert_eq!(capability(m.view(typed)), read_only);
-    assert_eq!(capability(m.view(typed).as_function()), read_only);
-    assert_eq!(capability(m.view(varargs)), read_only);
-    assert_eq!(capability(m.view(varargs).as_function()), read_only);
-    let descriptor = m.view(abs).intrinsic_descriptor().expect("descriptor");
+    assert_eq!(capability(m.resolve(typed).expect("live ID")), read_only);
+    assert_eq!(
+        capability(m.resolve(typed).expect("live ID").as_function()),
+        read_only
+    );
+    assert_eq!(capability(m.resolve(varargs).expect("live ID")), read_only);
+    assert_eq!(
+        capability(m.resolve(varargs).expect("live ID").as_function()),
+        read_only
+    );
+    let descriptor = m
+        .resolve(abs)
+        .expect("live ID")
+        .intrinsic_descriptor()
+        .expect("descriptor");
     assert_eq!(capability(descriptor.overloads()[0]), read_only);
     assert_eq!(capability(descriptor), read_only);
 }
@@ -295,40 +346,51 @@ fn an_intrinsic_signature_takes_the_modules_capability() {
 /// `IrError::ForeignType`, installing nothing. llvmkit-specific (D1, D7).
 #[test]
 fn the_global_builders_admit_a_read_only_value_type_and_refuse_a_foreign_one() {
-    let m = Module::dynamic("m");
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let other = Module::dynamic("other");
     let own = m.as_view().i32_type();
     let foreign = other.as_view().i32_type();
     assert_eq!(capability(own), TypeId::of::<ReadOnly>());
-    let target = m
+    let target = key
+        .globals()
         .add_global("target", m.i32_type().const_int(0_i32))
         .expect("target");
-    let pointer = m.view(target).as_global_constant_ptr();
+    let pointer = m.resolve(target).expect("live ID").as_global_constant_ptr();
 
-    let refused = m.global_builder("g", foreign).build();
+    let refused = key.globals().global_builder("g", foreign).build();
     assert!(matches!(refused, Err(IrError::ForeignType)), "{refused:?}");
-    let refused = m.alias_builder("a", foreign, pointer).build();
+    let refused = key.globals().alias_builder("a", foreign, pointer).build();
     assert!(matches!(refused, Err(IrError::ForeignType)), "{refused:?}");
-    let refused = m.ifunc_builder("i", foreign, pointer).build();
+    let refused = key.globals().ifunc_builder("i", foreign, pointer).build();
     assert!(matches!(refused, Err(IrError::ForeignType)), "{refused:?}");
-    let refused = m.add_global_uninitialized("u", foreign);
+    let refused = key.globals().add_global_uninitialized("u", foreign);
     assert!(matches!(refused, Err(IrError::ForeignType)), "{refused:?}");
-    let refused = m.add_external_global("e", foreign);
+    let refused = key.globals().add_external_global("e", foreign);
     assert!(matches!(refused, Err(IrError::ForeignType)), "{refused:?}");
     assert!(m.global("g").is_none() && m.alias("a").is_none() && m.ifunc("i").is_none());
     assert!(m.global("u").is_none() && m.global("e").is_none());
 
-    let g = m.global_builder("g", own).build().expect("g");
-    let a = m.alias_builder("a", own, pointer).build().expect("a");
-    let i = m.ifunc_builder("i", own, pointer).build().expect("i");
-    let u = m.add_global_uninitialized("u", own).expect("u");
-    let e = m.add_external_global("e", own).expect("e");
+    let g = key.globals().global_builder("g", own).build().expect("g");
+    let a = key
+        .globals()
+        .alias_builder("a", own, pointer)
+        .build()
+        .expect("a");
+    let i = key
+        .globals()
+        .ifunc_builder("i", own, pointer)
+        .build()
+        .expect("i");
+    let u = key.globals().add_global_uninitialized("u", own).expect("u");
+    let e = key.globals().add_external_global("e", own).expect("e");
     let i32_ty = m.i32_type().as_type();
-    assert_eq!(m.view(g).value_type(), i32_ty);
-    assert_eq!(m.view(a).value_type(), i32_ty);
-    assert_eq!(m.view(i).value_type(), i32_ty);
-    assert_eq!(m.view(u).value_type(), i32_ty);
-    assert_eq!(m.view(e).value_type(), i32_ty);
+    assert_eq!(m.resolve(g).expect("live ID").value_type(), i32_ty);
+    assert_eq!(m.resolve(a).expect("live ID").value_type(), i32_ty);
+    assert_eq!(m.resolve(i).expect("live ID").value_type(), i32_ty);
+    assert_eq!(m.resolve(u).expect("live ID").value_type(), i32_ty);
+    assert_eq!(m.resolve(e).expect("live ID").value_type(), i32_ty);
 }
 
 /// Naming a function as a callee is not mutating it: a builder admits a
@@ -357,11 +419,15 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
             Linkage::External,
         )
         .expect("f");
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let b = IrBuilder::with_folder(&mut key, NoFolder)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's");
-    let read_only = m.view(callee).read_only();
+    let read_only = m.resolve(callee).expect("live ID").read_only();
     assert_eq!(capability(read_only), TypeId::of::<ReadOnly>());
     let other = Module::dynamic("other");
     let other_callee = other
@@ -373,7 +439,7 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
             Linkage::External,
         )
         .expect("other callee");
-    let foreign = other.view(other_callee).read_only();
+    let foreign = other.resolve(other_callee).expect("live ID").read_only();
 
     let before = format!("{m}");
     let refused = b.call_dyn::<Dyn, _, _, _, _>(foreign, Vec::<Value<'_, DynBrand>>::new(), "bad");
@@ -390,7 +456,7 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
 }
 
 /// The block and instruction ids of [`instruction_routes`]' module, one per
-/// id kind `Module::view` resolves in that family.
+/// id kind `Module::resolve` resolves in that family.
 struct InstructionIds {
     block: BlockId<Dyn, DynBrand>,
     call: CallInstId<i32, DynBrand>,
@@ -427,29 +493,63 @@ fn instruction_routes<S: ModuleState>(
     ids: &InstructionIds,
 ) -> Vec<(&'static str, TypeId)> {
     let mut routes = vec![
-        ("view(BlockId)", capability(m.view(ids.block))),
-        ("view(CallInstId)", capability(m.view(ids.call))),
-        ("view(TypedCallInstId)", capability(m.view(ids.typed_call))),
-        ("view(IntrinsicInstId)", capability(m.view(ids.intrinsic))),
-        ("view(PhiInstId)", capability(m.view(ids.int_phi))),
-        ("view(FpPhiInstId)", capability(m.view(ids.fp_phi))),
+        (
+            "view(BlockId)",
+            capability(m.resolve(ids.block).expect("live ID")),
+        ),
+        (
+            "view(CallInstId)",
+            capability(m.resolve(ids.call).expect("live ID")),
+        ),
+        (
+            "view(TypedCallInstId)",
+            capability(m.resolve(ids.typed_call).expect("live ID")),
+        ),
+        (
+            "view(IntrinsicInstId)",
+            capability(m.resolve(ids.intrinsic).expect("live ID")),
+        ),
+        (
+            "view(PhiInstId)",
+            capability(m.resolve(ids.int_phi).expect("live ID")),
+        ),
+        (
+            "view(FpPhiInstId)",
+            capability(m.resolve(ids.fp_phi).expect("live ID")),
+        ),
         (
             "view(PointerPhiInstId)",
-            capability(m.view(ids.pointer_phi)),
+            capability(m.resolve(ids.pointer_phi).expect("live ID")),
         ),
-        ("view(OtherPhiInstId)", capability(m.view(ids.other_phi))),
-        ("view(FreezeInstId)", capability(m.view(ids.freeze))),
-        ("view(VaArgInstId)", capability(m.view(ids.va_arg))),
-        ("view(AtomicRmwInstId)", capability(m.view(ids.atomicrmw))),
-        ("view(AtomicCmpXchgInstId)", capability(m.view(ids.cmpxchg))),
+        (
+            "view(OtherPhiInstId)",
+            capability(m.resolve(ids.other_phi).expect("live ID")),
+        ),
+        (
+            "view(FreezeInstId)",
+            capability(m.resolve(ids.freeze).expect("live ID")),
+        ),
+        (
+            "view(VaArgInstId)",
+            capability(m.resolve(ids.va_arg).expect("live ID")),
+        ),
+        (
+            "view(AtomicRmwInstId)",
+            capability(m.resolve(ids.atomicrmw).expect("live ID")),
+        ),
+        (
+            "view(AtomicCmpXchgInstId)",
+            capability(m.resolve(ids.cmpxchg).expect("live ID")),
+        ),
     ];
     let user = m
-        .view(ids.pointer)
+        .resolve(ids.pointer)
+        .expect("live ID")
         .users()
         .next()
         .expect("the pointer has users");
     routes.push(("Value::users", capability(user)));
-    let frozen = InstructionView::try_from(m.view(ids.freeze).to_erased())
+    let frozen = InstructionView::try_from(m.resolve(ids.freeze).expect("live ID").to_erased())
         .expect("a freeze is an instruction");
     routes.push(("InstructionView::try_from", capability(frozen)));
     let Some(InstructionKind::Freeze(freeze)) = frozen.kind() else {
@@ -459,7 +559,8 @@ fn instruction_routes<S: ModuleState>(
     let operand = User::operand(frozen, 0).expect("a freeze has an operand");
     routes.push(("User::operand", capability(operand)));
     let branch = m
-        .view(ids.block)
+        .resolve(ids.block)
+        .expect("live ID")
         .to_erased()
         .users()
         .next()
@@ -472,7 +573,7 @@ fn instruction_routes<S: ModuleState>(
         capability(branch),
     ));
 
-    let function = m.view(ids.function);
+    let function = m.resolve(ids.function).expect("live ID");
     let entry = function.entry_block().expect("@f has an entry block");
     let parent = entry.parent_function().expect("the entry is attached");
     routes.push(("FunctionValue::entry_block", capability(entry)));
@@ -481,12 +582,12 @@ fn instruction_routes<S: ModuleState>(
         capability(function.basic_blocks().next().expect("@f has blocks")),
     ));
     routes.push(("BasicBlock::parent_function", capability(parent)));
-    let Callee::Direct(direct) = m.view(ids.call).classify_callee() else {
+    let Callee::Direct(direct) = m.resolve(ids.call).expect("live ID").classify_callee() else {
         panic!("@callee is called directly");
     };
     routes.push(("CallInst::classify_callee", capability(direct)));
-    let callee =
-        FunctionValue::try_from(m.view(ids.call).callee()).expect("the callee is a function");
+    let callee = FunctionValue::try_from(m.resolve(ids.call).expect("live ID").callee())
+        .expect("the callee is a function");
     routes.push((
         "CallInst::callee -> FunctionValue::try_from",
         capability(callee),
@@ -548,9 +649,9 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
         m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?,
         Linkage::External,
     )?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (join, params) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[
             i32_ty.as_type(),
             f32_ty.as_type(),
@@ -561,7 +662,7 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
     )?;
     let block = join.id();
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
-    let pointer: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let pointer: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let call = b.call_dyn(callee.as_function(), Vec::<Value<'_, _>>::new(), "c")?;
     let typed_call = b.call(callee, (), "t")?;
     let intrinsic = b.intrinsic_call_by_id(
@@ -735,17 +836,17 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
         m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?,
         Linkage::External,
     )?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    let lhs: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add_with_flags(lhs, rhs, AddFlags::new().nuw(), "sum")?;
-    let quotient = b.int_udiv_with_flags(m.view(sum), rhs, UdivFlags::new().exact(), "q")?;
-    b.ret(m.view(quotient))?;
+    let quotient = b.int_udiv_with_flags(m.resolve(sum)?, rhs, UdivFlags::new().exact(), "q")?;
+    b.ret(m.resolve(quotient)?)?;
     let m = module.verify()?;
 
     let Some(InstructionKind::Add(add)) =
-        InstructionView::try_from(m.view(sum).as_erased())?.kind()
+        InstructionView::try_from(m.resolve(sum)?.as_erased())?.kind()
     else {
         panic!("%sum is an add");
     };
@@ -753,7 +854,7 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
     assert!(OverflowingBinaryOperator::has_no_unsigned_wrap(add));
     assert!(!OverflowingBinaryOperator::has_no_signed_wrap(add));
     let Some(InstructionKind::Udiv(udiv)) =
-        InstructionView::try_from(m.view(quotient).as_erased())?.kind()
+        InstructionView::try_from(m.resolve(quotient)?.as_erased())?.kind()
     else {
         panic!("%q is a udiv");
     };
@@ -781,11 +882,11 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
         m.function_type(i32_ty, [i32_ty.as_type()])?,
         Linkage::External,
     )?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_block = m.view(f).append_basic_block(m, "then");
-    let else_block = m.view(f).append_basic_block(m, "else");
-    let join = m.view(f).append_basic_block(m, "join");
-    let dead = m.view(f).append_basic_block(m, "dead");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_block = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_block = m.resolve(f)?.append_basic_block(&mut key, "else")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
+    let dead = m.resolve(f)?.append_basic_block(&mut key, "dead")?;
     let blocks = [
         entry.id(),
         then_block.id(),
@@ -793,7 +894,7 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
         join.id(),
         dead.id(),
     ];
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
     let cond = b.int_cmp(IntPredicate::Eq, x, 0_i32, "cond")?;
     b.cond_br(cond, blocks[1], blocks[2])?;
@@ -810,10 +911,10 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
         .try_position_at_end(dead)?
         .ret(x)?;
 
-    let mutable_tree = DominatorTree::new(m.view(f));
+    let mutable_tree = DominatorTree::new(m.resolve(f)?);
     // A CFG snapshot borrows its module, so read the `Mutable` one out before
     // verification consumes the module.
-    let mutable_cfg = FunctionCfg::new(m.view(f));
+    let mutable_cfg = FunctionCfg::new(m.resolve(f)?);
     let mutable_edges: Vec<_> = mutable_cfg
         .edges()
         .map(|edge| (edge.start(), edge.end()))
@@ -826,7 +927,7 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
     });
     drop(mutable_cfg);
     let m = module.verify()?;
-    let function = m.view(f);
+    let function = m.resolve(f)?;
     assert_eq!(capability(function), TypeId::of::<ReadOnly>());
     let read_only_tree = DominatorTree::new(function);
     let mut recalculated = DominatorTree::new(function);
@@ -924,14 +1025,18 @@ fn an_inspect_pass_sees_only_read_only_instruction_views() {
             Linkage::External,
         )
         .expect("f");
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let b = IrBuilder::with_folder(&mut key, NoFolder)
         .try_position_at_end(entry)
         .expect("the block is the builder's module's");
     let sum = b
         .int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "s")
         .expect("add");
-    b.ret(m.view(sum)).expect("ret");
+    b.ret(m.resolve(sum).expect("live ID")).expect("ret");
     let verified = module.verify().expect("verifies");
 
     let recorded = Rc::new(RefCell::new(Vec::new()));
@@ -1007,25 +1112,25 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
         m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?,
         Linkage::External,
     )?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).try_position_at_end(entry)?;
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     // `%masked = and i32 %x, 255`: its top 24 bits are known zero.
     let masked = b.int_and(x, i32_ty.const_int(255_i32), "masked")?;
     // `%min = select (icmp slt %x, %y), %x, %y`: an `smin` of the parameters.
     let less = b.int_cmp(IntPredicate::Slt, x, y, "less")?;
     let min = b.select(less, x, y, "min")?;
-    let sum = b.int_add(m.view(masked), m.view(min), "sum")?;
-    b.ret(m.view(sum))?;
+    let sum = b.int_add(m.resolve(masked)?, m.resolve(min)?, "sum")?;
+    b.ret(m.resolve(sum)?)?;
 
     // The answers on the `Mutable` handles, kept as data: the handles borrow
     // the module that verification consumes.
     let (mutable_known, mutable_operands) = {
         let data_layout = m.data_layout();
         let query: ValueTrackingQuery<'_, '_, DynBrand> = ValueTrackingQuery::new(&data_layout);
-        let known = compute_known_bits(m.view(masked).as_erased(), &query)?;
-        let matched = match_select_pattern(m.view(min).as_erased(), false, &query, 0)?
+        let known = compute_known_bits(m.resolve(masked)?.as_erased(), &query)?;
+        let matched = match_select_pattern(m.resolve(min)?.as_erased(), false, &query, 0)?
             .expect("%min is an smin");
         assert_eq!(capability(matched.lhs), TypeId::of::<Mutable>());
         (known, (matched.lhs.id(), matched.rhs.id()))
@@ -1036,10 +1141,10 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
     {
         let data_layout = verified.data_layout();
         let query: ValueTrackingQuery<'_, '_, DynBrand> = ValueTrackingQuery::new(&data_layout);
-        let masked = verified.view(masked).as_erased();
+        let masked = verified.resolve(masked)?.as_erased();
         assert_eq!(capability(masked), TypeId::of::<ReadOnly>());
         assert_eq!(compute_known_bits(masked, &query)?, mutable_known);
-        let matched = match_select_pattern(verified.view(min).as_erased(), false, &query, 0)?
+        let matched = match_select_pattern(verified.resolve(min)?.as_erased(), false, &query, 0)?
             .expect("%min is an smin");
         assert_eq!(matched.result.flavor, SelectPatternFlavor::Smin);
         assert_eq!(capability(matched.lhs), TypeId::of::<ReadOnly>());
@@ -1080,19 +1185,19 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     let m = key.module();
     let callee = m.add_typed_function::<i32, (i32, i32), _>("callee", Linkage::External)?;
     let caller = m.add_typed_function::<i32, (i32,), _>("caller", Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<i32>(&mut key).try_position_at_end(entry)?;
-    let (x,) = m.view(caller).params();
+    let (x,) = m.resolve(caller)?.params();
     assert_eq!(capability(x), TypeId::of::<Mutable>());
     let call = b.call(callee, (x, m.i32_type().const_int(1_i32)), "r")?;
-    let r = b.view(call).result();
+    let r = b.resolve(call)?.result();
     assert_eq!(capability(r), TypeId::of::<Mutable>());
     b.ret(r)?;
 
     // `@g`, `@k` and `@h` are each named only through a `ReadOnly` handle of
     // this same module.
     let g = m.add_typed_function::<(), (), _>("g", Linkage::External)?;
-    let g_read_only = m.view(g).as_function().read_only();
+    let g_read_only = m.resolve(g)?.as_function().read_only();
     // An empty slice names no capability, so it spells one.
     let no_parameters: &[llvmkit_ir::Type<'_, DynBrand, ReadOnly>] = &[];
     let (body, _) = IrBuilder::new_for::<()>(&mut key).append_block_with_params(
@@ -1118,12 +1223,12 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     );
     let k = m.add_typed_function::<(), (), _>("k", Linkage::External)?;
     let (k_body, ()) = IrBuilder::new_for::<()>(&mut key)
-        .append_block_typed::<(), _, _>(m.view(k).as_function().read_only(), "body")?;
+        .append_block_typed::<(), _, _>(m.resolve(k)?.as_function().read_only(), "body")?;
     IrBuilder::new_for::<()>(&mut key)
         .try_position_at_end(k_body)?
         .ret_void()?;
     let h = m.add_typed_function::<(), (), _>("h", Linkage::External)?;
-    SsaState::for_function(m, m.view(h).as_function().read_only())?;
+    SsaState::for_function(m, m.resolve(h)?.as_function().read_only())?;
 
     // Block parameter types of either capability: a view mints `ReadOnly`
     // ones, and a `ReshapeCfg` pass holds no module token to re-mint them. In
@@ -1136,14 +1241,14 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     let read_only_i32 = scratch.as_view().i32_type();
     assert_eq!(capability(read_only_i32), TypeId::of::<ReadOnly>());
     let (_, parameters) = IrBuilder::new_for::<()>(&mut scratch_key).append_block_with_params(
-        scratch.view(p).as_function(),
+        scratch.resolve(p)?.as_function(),
         &[read_only_i32.as_type()],
         "join",
     )?;
     assert_eq!(parameters.len(), 1);
     let (_, parameters) = IrBuilder::new_for::<()>(&mut scratch_key)
         .append_block_with_named_params(
-            scratch.view(p).as_function(),
+            scratch.resolve(p)?.as_function(),
             [(read_only_i32.as_type(), "x")],
             "named",
         )?;
@@ -1155,17 +1260,17 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     let other = Module::dynamic("other");
     let foreign = other.add_typed_function::<(), (), _>("f", Linkage::External)?;
     let refused = IrBuilder::new_for::<()>(&mut key)
-        .append_block_typed::<(), _, _>(other.view(foreign).as_function().read_only(), "x");
+        .append_block_typed::<(), _, _>(other.resolve(foreign)?.as_function().read_only(), "x");
     assert!(
         matches!(refused, Err(IrError::ForeignValueId)),
         "{refused:?}"
     );
 
     let verified = module.verify()?;
-    let (x,) = verified.view(caller).params();
+    let (x,) = verified.resolve(caller)?.params();
     assert_eq!(capability(x), TypeId::of::<ReadOnly>());
     assert_eq!(
-        capability(verified.view(call).result()),
+        capability(verified.resolve(call)?.result()),
         TypeId::of::<ReadOnly>()
     );
     Ok(())
@@ -1232,8 +1337,8 @@ fn a_patch_body_pass_builds_with_a_type_read_through_its_view() -> Result<(), Ir
         m.function_type(i32_ty, [i32_ty.as_type()])?,
         Linkage::External,
     )?;
-    let parameter: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let parameter: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let (_, ret) = IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)?
         .ret(parameter)?;

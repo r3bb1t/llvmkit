@@ -6,15 +6,25 @@
 use llvmkit_ir::{Dyn, IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("retained-landingpad"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("retained-landingpad");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let ptr_ty = m.ptr_type_in::<0>();
     let void_ty = m.void_type();
-    let fn_ty = m.function_type(void_ty, Vec::<llvmkit_ir::Type<_>>::new()).expect("valid function type");
+    let fn_ty = m
+        .function_type(void_ty, Vec::<llvmkit_ir::Type<_>>::new())
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let null_ptr = ptr_ty.const_null();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry).unwrap();
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
     let lp = b.landingpad(i32_ty.as_type(), true, "lp").unwrap();
 
     let _closed = lp.finish();

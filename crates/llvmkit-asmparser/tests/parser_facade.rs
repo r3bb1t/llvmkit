@@ -271,7 +271,7 @@ fn parser_object_locations() {
     );
     parser::parse_assembly_with_context(source.as_bytes(), |module, _parsed, context| {
         let main_id = module.function_dyn("main").expect("@main is defined");
-        let main_fn = module.view(main_id);
+        let main_fn = module.resolve(main_id).expect("live ID");
 
         let main_loc = context
             .function_location(main_fn)
@@ -331,8 +331,12 @@ fn parser_context_records_several_functions_on_one_line() {
     // start the line it is on.
     let source = "define void @a() { entry: ret void } define void @b() { entry: ret void }\n";
     parser::parse_assembly_with_context(source.as_bytes(), |module, _parsed, context| {
-        let a = module.view(module.function_dyn("a").expect("@a is defined"));
-        let b = module.view(module.function_dyn("b").expect("@b is defined"));
+        let a = module
+            .resolve(module.function_dyn("a").expect("@a is defined"))
+            .expect("live ID");
+        let b = module
+            .resolve(module.function_dyn("b").expect("@b is defined"))
+            .expect("live ID");
         let a_loc = context.function_location(a).expect("@a has a range");
         let b_loc = context.function_location(b).expect("@b has a range");
         assert_eq_loc(

@@ -421,14 +421,14 @@ fn direct_manager_cache_expires_when_module_is_reverified() -> IrResult<()> {
     let (module, function) = fixture();
     let mut fam = FunctionAnalysisManager::new();
     fam.register_pass(DominatorTreeAnalysis);
-    let view = FunctionView::from(module.view(function));
+    let view = FunctionView::from(module.resolve(function)?);
     fam.result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)?;
     assert!(
         fam.cached_result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)
             .is_some()
     );
     let module = module.unverify().verify()?;
-    let view = FunctionView::from(module.view(function));
+    let view = FunctionView::from(module.resolve(function)?);
     assert!(
         fam.cached_result::<DominatorTreeAnalysis, _>(module.analysis_read(), view)
             .is_none()
@@ -611,10 +611,7 @@ fn module_read_rejects_invalid_ir_after_a_rewrite() {
     let pass = iterative_module(move |phases: &mut ModulePhases<'_, '_, '_, DynBrand>| {
         phases.read(|_: VerifiedRead<'_, DynBrand>| ())?;
         phases.edit(|editor| {
-            let token = editor.module_mut();
-            token
-                .view(function)
-                .append_basic_block(token, "missing_terminator");
+            editor.append_basic_block(function, "missing_terminator")?;
             Ok(())
         })?;
         phases.read(|_: VerifiedRead<'_, DynBrand>| panic!("the verifier must reject the rewrite"))

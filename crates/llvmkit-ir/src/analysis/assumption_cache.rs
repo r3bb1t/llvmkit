@@ -41,7 +41,7 @@ use crate::instr_types::{
 };
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::intrinsics::descriptor_for_callee;
-use crate::module::{ModuleBrand, ModuleRef};
+use crate::module::{ModuleBrand, ModuleId, ModuleRef};
 use crate::pass_context::FunctionView;
 use crate::r#type::{TypeKind, TypeSlotAccess};
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
@@ -293,6 +293,39 @@ fn add_compare_operands<'ctx, B, C, F>(
 // Assumption validity
 // --------------------------------------------------------------------------
 
+// LLVM takes instructions from a common function. Check that premise before
+// comparing blocks, taking an entry-block shortcut or scanning either range.
+struct InstructionRange {
+    function: ValueSlot,
+    assume_block: ValueSlot,
+    context_block: ValueSlot,
+    assume_slot: ValueSlot,
+    context_slot: ValueSlot,
+}
+
+fn instruction_range<B: ModuleBrand, C: Capability>(
+    assume: &InstructionView<'_, B, C>,
+    context: &InstructionView<'_, B, C>,
+) -> Option<InstructionRange> {
+    let anchor = assume.to_erased();
+    let owner = anchor.module.id();
+    let assume_slot = assume.slot_in(owner).ok()?;
+    let context_slot = context.slot_in(owner).ok()?;
+    let assume_block = assume.parent_slot()?;
+    let context_block = context.parent_slot()?;
+    let function = anchor.local_parent_function_id()?;
+    if context.to_erased().local_parent_function_id()? != function {
+        return None;
+    }
+    Some(InstructionRange {
+        function,
+        assume_block,
+        context_block,
+        assume_slot,
+        context_slot,
+    })
+}
+
 /// Whether the assumption `assume` may be used at `context`.
 ///
 /// Ports `llvm::isValidAssumeForContext`. There are two restrictions, and
@@ -315,25 +348,20 @@ pub fn is_valid_assume_for_context<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     dominator_tree: Option<&DominatorTree>,
     allow_ephemerals: bool,
 ) -> bool {
-    // An assume or context instruction in no block has no block layout to
-    // reason about; upstream's callers only ever pass instructions that are in
-    // one, and a missing block cannot establish the assumption.
-    let (Some(assume_block), Some(context_block)) = (assume.parent(), context.parent()) else {
+    let Some(InstructionRange {
+        function,
+        assume_block,
+        context_block,
+        assume_slot,
+        context_slot,
+    }) = instruction_range(assume, context)
+    else {
         return false;
     };
-    // boundary (F2): Task 27
-    // The two caller instructions' parent block ids: compared with each other,
-    // and `context_block` is read through `assume`'s module below.
-    let assume_block = assume_block.slot_unchecked_at_marked_boundary();
-    // boundary (F2): Task 27
-    let context_block = context_block.slot_unchecked_at_marked_boundary();
     let anchor = assume.to_erased();
-    // boundary (F2): Task 27
-    // `assume` and `context` are both the caller's; their slots are compared
-    // and looked up in `assume`'s blocks as if they shared an arena.
-    let assume_slot = assume.slot_trusting_same_module();
-    // boundary (F2): Task 27
-    let context_slot = context.slot_trusting_same_module();
+    if dominator_tree.is_some_and(|tree| !tree.describes(anchor.module.id(), function)) {
+        return false;
+    }
 
     if assume_block == context_block {
         // The assume runs first: nothing in between can matter.
@@ -382,20 +410,16 @@ pub fn will_not_free_between<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     context: &InstructionView<'ctx, B, C>,
 ) -> bool {
     let anchor = assume.to_erased();
-    // As in `is_valid_assume_for_context`: no block, no layout to scan.
-    let (Some(assume_block), Some(context_block)) = (assume.parent(), context.parent()) else {
+    let Some(InstructionRange {
+        assume_block,
+        context_block,
+        assume_slot,
+        context_slot,
+        ..
+    }) = instruction_range(assume, context)
+    else {
         return false;
     };
-    // boundary (F2): Task 27
-    // As in `is_valid_assume_for_context`: two caller instructions' blocks.
-    let assume_block = assume_block.slot_unchecked_at_marked_boundary();
-    // boundary (F2): Task 27
-    let context_block = context_block.slot_unchecked_at_marked_boundary();
-    // boundary (F2): Task 27
-    // As in `is_valid_assume_for_context`: two caller instructions.
-    let assume_slot = assume.slot_trusting_same_module();
-    // boundary (F2): Task 27
-    let context_slot = context.slot_trusting_same_module();
 
     if !enclosing_function_has_attribute(anchor, context_block, AttrKind::NoSync) {
         return false;
@@ -545,15 +569,47 @@ pub enum AssumptionSource {
     Bundle(usize),
 }
 
+/// A weak instruction reference, including its original function. Resolving
+/// one mints a live view, so a historical owner match alone is insufficient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CachedInstruction {
+    owner: ModuleId,
+    function: ValueSlot,
+    slot: ValueSlot,
+}
+
+impl CachedInstruction {
+    fn resolve<'ctx, B: ModuleBrand, C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<Value<'ctx, B, C>> {
+        if self.owner != module.id() {
+            return None;
+        }
+        let data = module.live_value_data(self.slot).ok()?;
+        let value = Value::from_parts(self.slot, module, data.ty);
+        (value.local_parent_function_id()? == self.function).then_some(value)
+    }
+
+    fn assume<'ctx, B: ModuleBrand, C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<InstructionView<'ctx, B, C>> {
+        let value = self.resolve(module)?;
+        if !is_assume_call(value) {
+            return None;
+        }
+        InstructionView::try_from(value).ok()
+    }
+}
+
 /// One assumption that mentions a value.
 ///
 /// Ports `AssumptionCache::ResultElem`. `assume` is the `@llvm.assume` call
-/// itself; upstream stores a `WeakVH` that may have been nulled out, which the
-/// consumer skips — llvmkit has no dangling-handle state, so there is no
-/// counterpart to that check.
+/// itself. An erased call resolves to `None` like LLVM's null `WeakVH`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Assumption {
-    assume: ValueSlot,
+    site: CachedInstruction,
     source: AssumptionSource,
 }
 
@@ -563,8 +619,7 @@ impl Assumption {
         &self,
         module: ModuleRef<'ctx, B, C>,
     ) -> Option<InstructionView<'ctx, B, C>> {
-        let data = module.value_data(self.assume);
-        InstructionView::try_from(Value::from_parts(self.assume, module, data.ty)).ok()
+        self.site.assume(module)
     }
 
     /// Which part of the assume mentions the value this was looked up by.
@@ -584,7 +639,7 @@ impl Assumption {
 #[derive(Debug, Default, Clone)]
 pub struct AssumptionCache {
     affected: HashMap<ValueSlot, Vec<Assumption>>,
-    assumes: Vec<ValueSlot>,
+    assumes: Vec<CachedInstruction>,
 }
 
 impl AssumptionCache {
@@ -594,14 +649,21 @@ impl AssumptionCache {
     /// `updateAffectedValues` it ends with.
     pub fn new<'ctx, B: ModuleBrand + 'ctx>(function: FunctionView<'ctx, B>) -> Self {
         let mut cache = Self::default();
+        let owner = function.module().id();
+        let function_slot = function.as_function().slot_trusting_same_module();
         for block in function.basic_blocks() {
             for instruction in block.instructions() {
                 let value = instruction.to_erased();
                 if !is_assume_call(value) {
                     continue;
                 }
-                cache.assumes.push(instruction.slot_trusting_same_module());
-                cache.update_affected_values(value);
+                let site = CachedInstruction {
+                    owner,
+                    function: function_slot,
+                    slot: instruction.slot_trusting_same_module(),
+                };
+                cache.assumes.push(site);
+                cache.update_affected_values(value, site);
             }
         }
         cache
@@ -615,7 +677,7 @@ impl AssumptionCache {
     /// skipped — which is why this is **not** an [`ExactSizeIterator`]: the
     /// count is only known after the walk.
     ///
-    /// The slot list is snapshotted (a `Vec<ValueSlot>` clone, no IR touched)
+    /// The instruction list is snapshotted without touching the IR
     /// so the receiver stays out of the returned opaque type and the iterator
     /// chains off a borrowed cache.
     ///
@@ -625,11 +687,10 @@ impl AssumptionCache {
         module: ModuleRef<'ctx, B, C>,
     ) -> impl DoubleEndedIterator<Item = InstructionView<'ctx, B, C>> + FusedIterator + use<'ctx, B, C>
     {
-        let assumes = self.assumes.clone();
-        assumes.into_iter().filter_map(move |slot| {
-            let data = module.value_data(slot);
-            InstructionView::try_from(Value::from_parts(slot, module, data.ty)).ok()
-        })
+        self.assumes
+            .clone()
+            .into_iter()
+            .filter_map(move |site| site.assume(module))
     }
 
     /// The assumptions that mention `value`.
@@ -639,11 +700,16 @@ impl AssumptionCache {
         &self,
         value: Value<'ctx, B, C>,
     ) -> &[Assumption] {
+        let Some(site) = self.assumes.first() else {
+            return &[];
+        };
+        let Ok(slot) = value.slot_in(site.owner) else {
+            return &[];
+        };
         self.affected
-            // boundary (F2): Task 27
-            // A caller's value looked up in a cache built for one function.
-            .get(&value.slot_trusting_same_module())
-            .map_or(&[], |entries| entries.as_slice())
+            .get(&slot)
+            .filter(|_| value.require_operand_owner(site.function).is_ok())
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Ports `AssumptionCache::updateAffectedValues`, whose own `findAffectedValues`
@@ -652,6 +718,7 @@ impl AssumptionCache {
     fn update_affected_values<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &mut self,
         assume: Value<'ctx, B, C>,
+        site: CachedInstruction,
     ) {
         let mut affected: Vec<(ValueSlot, AssumptionSource)> = Vec::new();
 
@@ -673,13 +740,9 @@ impl AssumptionCache {
             });
         }
 
-        let assume_slot = assume.slot_trusting_same_module();
         for (slot, source) in affected {
             let entries = self.affected.entry(slot).or_default();
-            let record = Assumption {
-                assume: assume_slot,
-                source,
-            };
+            let record = Assumption { site, source };
             if !entries.contains(&record) {
                 entries.push(record);
             }
@@ -700,7 +763,9 @@ impl AssumptionCache {
 /// dropping and rebuilding is the llvmkit shape.
 #[derive(Debug, Default, Clone)]
 pub struct DomConditionCache {
-    affected: HashMap<ValueSlot, Vec<ValueSlot>>,
+    // Registration is independent of any one function or module. Keep the
+    // owner in the lookup key as well as in the cached branch.
+    affected: HashMap<(ModuleId, ValueSlot), Vec<CachedInstruction>>,
 }
 
 impl DomConditionCache {
@@ -718,17 +783,28 @@ impl DomConditionCache {
         &mut self,
         branch: Value<'ctx, B, C>,
     ) {
+        let owner = branch.module.id();
+        let Ok(slot) = branch.slot_in(owner) else {
+            return;
+        };
         let Some(condition) = conditional_branch_condition(branch) else {
             return;
         };
-        let branch_slot = branch.slot_trusting_same_module();
+        let Some(function) = branch.local_parent_function_id() else {
+            return;
+        };
+        let site = CachedInstruction {
+            owner,
+            function,
+            slot,
+        };
         find_values_affected_by_condition(condition, false, |value| {
             let entries = self
                 .affected
-                .entry(value.slot_trusting_same_module())
+                .entry((owner, value.slot_trusting_same_module()))
                 .or_default();
-            if !entries.contains(&branch_slot) {
-                entries.push(branch_slot);
+            if !entries.contains(&site) {
+                entries.push(site);
             }
         });
     }
@@ -738,9 +814,8 @@ impl DomConditionCache {
     /// Ports `DomConditionCache::conditionsFor`. A value with no registered
     /// branch yields nothing, exactly as upstream's empty `ArrayRef` does.
     ///
-    /// The slot list is snapshotted (a `Vec<ValueSlot>` clone) rather than
-    /// borrowed, so the receiver stays out of the returned opaque type; every
-    /// slot maps to a value, so the count is exact.
+    /// Resolve at query time so the iterator has an exact length even if
+    /// the cache still names a removed branch.
     pub fn conditions_for<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         value: Value<'ctx, B, C>,
@@ -748,16 +823,27 @@ impl DomConditionCache {
     + DoubleEndedIterator
     + FusedIterator
     + use<'ctx, B, C> {
-        let slots = self
-            .affected
-            // boundary (F2): Task 27
-            // A caller's value looked up in a cache built for one function.
-            .get(&value.slot_trusting_same_module())
-            .cloned()
-            .unwrap_or_default();
-        slots
+        self.live_branches(value)
+            .filter(|branch| conditional_branch_condition(*branch).is_some())
+            .collect::<Vec<_>>()
             .into_iter()
-            .map(move |slot| value_from_slot(value, slot))
+    }
+
+    /// Value tracking inspects the branch kind itself and doesn't need an
+    /// exact size. Keep its walk lazy, including when a value has many sites.
+    pub(super) fn live_branches<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        value: Value<'ctx, B, C>,
+    ) -> impl Iterator<Item = Value<'ctx, B, C>> {
+        let owner = value.module.id();
+        value
+            .slot_in(owner)
+            .ok()
+            .and_then(|slot| self.affected.get(&(owner, slot)))
+            .into_iter()
+            .flatten()
+            .filter(move |site| value.require_operand_owner(site.function).is_ok())
+            .filter_map(move |site| site.resolve(value.module))
     }
 }
 

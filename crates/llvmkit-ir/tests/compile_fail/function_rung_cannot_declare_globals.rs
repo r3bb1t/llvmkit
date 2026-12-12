@@ -12,15 +12,8 @@
 //! outside this function's body is preserved, and a fresh global falsifies that
 //! claim while the report keeps making it.
 //!
-//! Mechanism: `FnPatch::module_mut` — the `&Module<Unverified>` token that
-//! carries those declarations — is `pub(crate)` (`pass_context.rs`). Only
-//! `ModRewrite::module_mut` stays public, and that rung's floor is already
-//! `none()` (nothing preserved), so there is nothing left for a declaration to
-//! falsify. The narrowing costs a pass author nothing: types come from
-//! `patch.module()`, a positioned builder from `patch.builder_at(ip)`, and
-//! instruction construction from `IrBuilder::at_end(bb)`.
-//!
-//! Primary error: `error[E0624]: method `module_mut` is private`.
+//! A module rewrite borrows `ModuleEditor::globals`. The function
+//! mutator has no such permission.
 
 use llvmkit_ir::{FnCx, FnReport, FunctionPass, IrResult, ModuleBrand, PatchBody};
 
@@ -36,12 +29,10 @@ impl<B: ModuleBrand> FunctionPass<B> for DeclareGlobalFromPatchBody {
         'ctx: 'm,
         Self: 'ctx,
     {
-        let patch = cx.mutate();
+        let mut patch = cx.mutate();
         // The neutral half compiles: a type comes off the read-only view.
         let i32_ty = patch.module().i32_type();
-        // The structural half does not: `module_mut` is `pub(crate)`, so this
-        // rung cannot declare a global and then report the body-level floor.
-        patch.module_mut().add_global("g", i32_ty.const_zero())?;
+        patch.globals().add_global("g", i32_ty.const_zero())?;
         Ok(patch.done())
     }
 }

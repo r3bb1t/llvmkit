@@ -86,7 +86,11 @@ fn defined_function<'m>(
 /// a declaration has no entry block, so a tree built from it is empty and every
 /// dominance query silently answers false.
 fn dominator_tree(module: &Module<DynBrand, Unverified>) -> DominatorTree {
-    DominatorTree::new(module.view(defined_function(module).id()))
+    DominatorTree::new(
+        module
+            .resolve(defined_function(module).id())
+            .expect("live ID"),
+    )
 }
 
 /// The defined function's parameter at `index`.
@@ -95,7 +99,8 @@ fn parameter<'m>(
     index: usize,
 ) -> Value<'m, DynBrand, llvmkit_ir::ReadOnly> {
     module
-        .view(defined_function(module).id())
+        .resolve(defined_function(module).id())
+        .expect("live ID")
         .params()
         .nth(index)
         .expect("fixture has that many parameters")
@@ -996,7 +1001,8 @@ define i32 @test(i32 %x) nosync {
         .find(|function| function.name().as_deref() == Some("llvm.assume"))
         .expect("the fixture declares @llvm.assume");
     module
-        .view(declaration.id())
+        .resolve(declaration.id())
+        .expect("live ID")
         .set_attributes(&module, llvmkit_ir::AttributeStorage::new());
     assert!(!will_not_free_between(
         &assume(&module, 0),

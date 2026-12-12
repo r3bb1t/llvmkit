@@ -14,14 +14,25 @@ use llvmkit_ir::{
 };
 
 fn main() {
-    let mut module = Module::dynamic("m"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f32_ty = m.f32_type();
     let f = m
-        .add_function_dyn("f", m.function_type_no_parameters(f32_ty).expect("valid function type"), Linkage::External)
+        .add_function_dyn(
+            "f",
+            m.function_type_no_parameters(f32_ty)
+                .expect("valid function type"),
+            Linkage::External,
+        )
         .expect("f");
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     let (join, params) = IrBuilder::new_for::<Dyn>(&mut key)
-        .append_block_with_params(m.view(f), &[f32_ty.as_type()], "join")
+        .append_block_with_params(m.resolve(f).expect("live ID"), &[f32_ty.as_type()], "join")
         .expect("join");
     let join_label = join.id();
     IrBuilder::new_for::<Dyn>(&mut key)
@@ -33,17 +44,19 @@ fn main() {
     IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(join)
         .expect("position")
-        .ret(m.view(parameter))
+        .ret(m.resolve(parameter).expect("live ID"))
         .expect("ret");
-    let Some(InstructionKind::Phi(PhiKind::Fp(phi))) = InstructionView::try_from(m.view(parameter))
-        .expect("the parameter is an instruction")
-        .kind()
+    let Some(InstructionKind::Phi(PhiKind::Fp(phi))) =
+        InstructionView::try_from(m.resolve(parameter).expect("live ID"))
+            .expect("the parameter is an instruction")
+            .kind()
     else {
         panic!("the parameter is a float phi");
     };
     let phi = phi.id();
     let m = module.verify().expect("verifies");
-    m.view(phi)
+    m.resolve(phi)
+        .expect("live ID")
         .set_fast_math_flags(FastMathFlags::fast())
         .expect("set");
 }

@@ -143,7 +143,7 @@ pub(super) fn effect<'read, B: ModuleBrand>(
     if size == 0 {
         return Ok(Effect::Irrelevant);
     }
-    let pointer = read.module().view(location.pointer());
+    let pointer = read.module().resolve(location.pointer())?;
     let layout = read.module().data_layout();
     if pointer.ty().address_space() != AddressSpace::DEFAULT
         || layout.index_size_in_bits(AddressSpace::DEFAULT) > 64

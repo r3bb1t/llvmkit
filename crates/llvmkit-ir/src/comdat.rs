@@ -184,7 +184,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> ComdatRef<'ctx, B, C> {
 
     // No public `id()`. `ComdatId` is a bare `u32` index carrying neither a
     // `ModuleId` tag nor a brand, so it is not a member of the 2.0 id family
-    // and `Module::view` cannot resolve it — which is exactly why
+    // and `Module::resolve` cannot resolve it — which is exactly why
     // `Module::comdat` returns this handle rather than an id. Handing the
     // raw index out anyway would have published a token no public API accepts,
     // strictly weaker than the handle it came from. It is crate-internal

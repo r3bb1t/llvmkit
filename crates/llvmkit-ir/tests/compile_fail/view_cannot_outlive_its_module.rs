@@ -11,7 +11,7 @@
 //! This is the law that makes ids necessary rather than merely convenient: the
 //! **id** form of exactly this program *does* compile, because `BlockId<R, B>`
 //! is `'static` — it carries the brand and a `ModuleId` tag but no borrow. That
-//! is why a stale id is a run-time `IrError::ForeignValueId` / `view` panic
+//! is why a stale id is a run-time `IrError::ForeignValueId` from `resolve`
 //! (locked by `tests/module_ownership.rs`) rather than a compile error, while a
 //! stale *view* like this one can never be built at all.
 //!
@@ -22,14 +22,19 @@ use llvmkit_ir::{Linkage, Module};
 
 fn main() {
     let escaped = {
-        let m = Module::dynamic("m");
+        let mut m_owner = Module::dynamic("m");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let f = m
             .add_typed_function::<(), (), _>("f", Linkage::External)
             .unwrap()
             .as_function();
         // Borrows `m`. Replacing this with `.id()` would compile — that is the
         // whole point of the storable id family.
-        m.view(f).append_basic_block(&m, "entry")
+        m.resolve(f)
+            .expect("live ID")
+            .append_basic_block(&mut m_layout, "entry")
+            .expect("append block")
     };
     let _ = escaped;
 }

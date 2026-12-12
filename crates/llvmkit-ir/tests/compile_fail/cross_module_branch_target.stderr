@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `llvmkit_ir::BasicBlock<'_, (), Unterminated, Left>: IntoBasicBlockLabel<'_, (), Right>` is not satisfied
-  --> tests/compile_fail/cross_module_branch_target.rs:37:24
+  --> tests/compile_fail/cross_module_branch_target.rs:51:24
    |
-37 |     let _ = builder.br(left_target);
+51 |     let _ = builder.br(left_target);
    |                     -- ^^^^^^^^^^^ the trait `IntoBasicBlockLabel<'_, (), Right>` is not implemented for `llvmkit_ir::BasicBlock<'_, (), Unterminated, Left>`
    |                     |
    |                     required by a bound introduced by this call

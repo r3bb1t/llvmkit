@@ -20,10 +20,10 @@ fn module_for(op: &str) -> Result<String, IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
     let f = m.add_function_dyn(op, fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    let x: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i64, _> = m.view(f).param(1)?.try_into()?;
+    let x: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i64, _> = m.resolve(f)?.param(1)?.try_into()?;
     let r = match op {
         "udiv" => b.int_udiv(x, y, "z")?,
         "sdiv" => b.int_sdiv(x, y, "z")?,
@@ -78,10 +78,10 @@ fn udiv_exact() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
     let f = m.add_function_dyn("udiv_exact", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i64, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i64, _> = m.resolve(f)?.param(1)?.try_into()?;
     let r = b.int_udiv_with_flags(lhs, rhs, UdivFlags::new().exact(), "z")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -98,10 +98,10 @@ fn sdiv_exact() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
     let f = m.add_function_dyn("sdiv_exact", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i64, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i64, _> = m.resolve(f)?.param(1)?.try_into()?;
     let r = b.int_sdiv_with_flags(lhs, rhs, SdivFlags::new().exact(), "z")?;
     b.ret(r)?;
     let text = format!("{m}");

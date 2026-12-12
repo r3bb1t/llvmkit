@@ -30,6 +30,7 @@ use crate::attributes::{AttrIndex, AttrKind, Attribute};
 use crate::calling_conv::CallingConv;
 use crate::error::IrResult;
 use crate::function::FunctionValue;
+use crate::layout_token::LayoutToken;
 use crate::marker::Dyn;
 use crate::metadata::MetadataId;
 use crate::module::{Module, ModuleBrand, Unverified};
@@ -679,10 +680,8 @@ fn narrow(value: u64) -> u32 {
 ///
 /// Upstream walks `M.globals()` only — functions carry sections too, and are
 /// deliberately not visited.
-pub fn upgrade_section_attributes<'ctx, B: ModuleBrand + 'ctx>(
-    module: &'ctx Module<B, Unverified>,
-) {
-    for global in module.globals() {
+pub fn upgrade_section_attributes<B: ModuleBrand>(layout: &mut LayoutToken<'_, B>) -> IrResult<()> {
+    for global in layout.module().globals() {
         // `if (!GV.hasSection()) continue;`
         let Some(section) = global.section() else {
             continue;
@@ -692,8 +691,12 @@ pub fn upgrade_section_attributes<'ctx, B: ModuleBrand + 'ctx>(
         }
         // __DATA, __objc_catlist, regular, no_dead_strip
         // __DATA,__objc_catlist,regular,no_dead_strip
-        global.set_section(module, trim_spaces(&section));
+        layout
+            .globals()
+            .edit_global(global.id())?
+            .set_section(trim_spaces(&section))?;
     }
+    Ok(())
 }
 
 /// `UpgradeSectionAttributes`'s `TrimSpaces` lambda: split on `,`, trim each

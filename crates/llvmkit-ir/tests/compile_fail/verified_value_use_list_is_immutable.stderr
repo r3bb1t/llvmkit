@@ -1,11 +1,11 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_use_list_is_immutable.rs:27:37
+  --> tests/compile_fail/verified_value_use_list_is_immutable.rs:44:10
    |
-27 |     let _ = m.view(sum).as_erased().sort_use_list(&[0]);
-   |                                     ^^^^^^^^^^^^^ this handle was minted read-only
+44 |         .sort_use_list(&[0]);
+   |          ^^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |

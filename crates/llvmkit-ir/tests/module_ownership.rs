@@ -118,13 +118,20 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
     let i32_ty = module.i32_type();
     let fn_ty = module.function_type(i32_ty, [i32_ty.as_type()])?;
     let f: FunctionId<Dyn, Handoff> = module.add_function_dyn("half", fn_ty, Linkage::External)?;
-    let entry: BlockId<Dyn, Handoff> = module.view(f).append_basic_block(&module, "entry").id();
+    let entry: BlockId<Dyn, Handoff> = {
+        let mut layout = module.layout_token();
+        layout
+            .module()
+            .resolve(f)?
+            .append_basic_block(&mut layout, "entry")?
+            .id()
+    };
 
     {
         let mut key = module.layout_token();
         let m = key.module();
         let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry)?;
-        let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+        let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
         builder.int_add(n, 1_i32, "sum")?;
         // Deliberately no terminator yet: the module is unfinished, and an
         // unfinished module is exactly what could not previously be moved.
@@ -137,7 +144,7 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
         let m = key.module();
         let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry)?;
         let sum: IntValue<'_, i32, _> = m
-            .view(f)
+            .resolve(f)?
             .basic_blocks()
             .next()
             .expect("entry block")
@@ -174,9 +181,9 @@ fn splitting_authoring_across_threads_emits_identical_ir() -> Result<(), IrError
         let i32_ty = module.i32_type();
         let fn_ty = module.function_type(i32_ty, [i32_ty.as_type()])?;
         let f = module.add_function_dyn("split", fn_ty, Linkage::External)?;
-        let entry = module.view(f).append_basic_block(module, "entry").id();
+        let entry = module.resolve(f)?.append_basic_block(key, "entry")?.id();
         let builder = IrBuilder::new_for::<Dyn>(key).position_at_end_dyn(entry)?;
-        let n: IntValue<'_, i32, _> = module.view(f).param(0)?.try_into()?;
+        let n: IntValue<'_, i32, _> = module.resolve(f)?.param(0)?.try_into()?;
         builder.int_add(n, 7_i32, "sum")?;
         Ok((f, entry))
     }
@@ -189,7 +196,7 @@ fn splitting_authoring_across_threads_emits_identical_ir() -> Result<(), IrError
         let module = key.module();
         let builder = IrBuilder::new_for::<Dyn>(key).position_at_end_dyn(entry)?;
         let sum: IntValue<'_, i32, _> = module
-            .view(f)
+            .resolve(f)?
             .basic_blocks()
             .next()
             .expect("entry block")
@@ -236,9 +243,11 @@ fn a_module_lives_in_a_struct_field() -> Result<(), IrError> {
     }
 
     fn compile(source_name: &str) -> Result<TranslationUnit, IrError> {
-        let module = Module::dynamic(source_name);
-        let i32_ty = module.i32_type();
-        module.add_global("counter", i32_ty.const_int(0_i32))?;
+        let mut module = Module::dynamic(source_name);
+        module
+            .layout_token()
+            .globals()
+            .add_global("counter", 0_i32)?;
         Ok(TranslationUnit {
             source_name: source_name.to_owned(),
             module,
@@ -261,10 +270,9 @@ fn a_module_lives_in_a_struct_field() -> Result<(), IrError> {
 #[test]
 fn modules_collect_into_a_vec_and_are_drained_later() -> Result<(), IrError> {
     let mut units: Vec<Module<DynBrand, Unverified>> = Vec::new();
-    for i in 0..8 {
-        let module = Module::dynamic(format!("tu{i}"));
-        let i32_ty = module.i32_type();
-        module.add_global("g", i32_ty.const_int(i))?;
+    for i in 0i32..8 {
+        let mut module = Module::dynamic(format!("tu{i}"));
+        module.layout_token().globals().add_global("g", i)?;
         units.push(module);
     }
     assert_eq!(units.len(), 8);
@@ -327,23 +335,32 @@ fn a_stale_id_from_a_dead_generation_is_refused_by_its_successor() -> Result<(),
 
     // --- generation 1: mint an id, then die ---
     let (stale, stale_block): (FunctionId<Dyn, Generation>, BlockId<Dyn, Generation>) = {
-        let gen1 = Module::branded::<Generation, _>("gen1")?;
+        let mut gen1_owner = Module::branded::<Generation, _>("gen1")?;
+        let mut gen1_layout = gen1_owner.layout_token();
+        let gen1 = gen1_layout.module();
         let void_ty = gen1.void_type();
         let fn_ty = gen1.function_type_no_parameters(void_ty)?;
         let f = gen1.add_function_dyn("predecessor", fn_ty, Linkage::External)?;
-        let bb = gen1.view(f).append_basic_block(&gen1, "entry").id();
+        let bb = gen1
+            .resolve(f)?
+            .append_basic_block(&mut gen1_layout, "entry")?
+            .id();
         (f, bb)
         // `gen1` drops here, releasing the brand. Both ids survive it.
     };
 
     // --- generation 2: same brand, fresh storage ---
-    let mut gen2 = Module::branded::<Generation, _>("gen2")?;
+    let mut gen2_owner = Module::branded::<Generation, _>("gen2")?;
+    let mut gen2_layout = gen2_owner.layout_token();
+    let gen2 = gen2_layout.module();
     // Occupy the same arena slot shape, so a tag-blind resolver would find
     // *something* plausible rather than an empty slot.
     let void_ty = gen2.void_type();
     let fn_ty = gen2.function_type_no_parameters(void_ty)?;
     let fresh = gen2.add_function_dyn("successor", fn_ty, Linkage::External)?;
-    let _fresh_block = gen2.view(fresh).append_basic_block(&gen2, "entry");
+    let _fresh_block = gen2
+        .resolve(fresh)?
+        .append_basic_block(&mut gen2_layout, "entry")?;
 
     // The stale id still type-checks — same brand type — which is precisely why
     // the runtime tag has to carry the guarantee.
@@ -353,36 +370,32 @@ fn a_stale_id_from_a_dead_generation_is_refused_by_its_successor() -> Result<(),
     );
     // ...and the live one does resolve, so the check is discriminating rather
     // than blanket-refusing.
-    assert_eq!(gen2.view(fresh).name().as_deref(), Some("successor"));
+    assert_eq!(gen2.resolve(fresh)?.name().as_deref(), Some("successor"));
 
     // The fallible id-consuming surfaces report it as a foreign id rather than
     // reopening whatever block now sits at that index.
     assert!(matches!(
-        IrBuilder::new_for::<Dyn>(&mut gen2.layout_token()).position_at_end_dyn(stale_block),
+        IrBuilder::new_for::<Dyn>(&mut gen2_layout).position_at_end_dyn(stale_block),
         Err(IrError::ForeignValueId)
     ));
     Ok(())
 }
 
-/// The panicking resolver is equally deterministic: `view` panics rather than
-/// mis-resolving.
+/// llvmkit-specific. A reused brand does not transfer a retired owner's IDs.
 #[test]
-#[should_panic(expected = "id does not resolve in this module")]
-fn viewing_a_stale_id_panics_rather_than_mis_resolving() {
-    brand!(GenerationPanic);
-
-    let stale: FunctionId<Dyn, GenerationPanic> = {
-        let gen1 = Module::branded::<GenerationPanic, _>("gen1").expect("fresh brand");
-        let void_ty = gen1.void_type();
-        let fn_ty = gen1
-            .function_type_no_parameters(void_ty)
-            .expect("valid function type");
-        gen1.add_function_dyn("predecessor", fn_ty, Linkage::External)
-            .expect("declaration succeeds")
+fn stale_id_reports_a_foreign_owner() -> Result<(), IrError> {
+    brand!(GenerationChecked);
+    let stale: FunctionId<Dyn, GenerationChecked> = {
+        let first = Module::branded::<GenerationChecked, _>("first")?;
+        let signature = first.function_type_no_parameters(first.void_type())?;
+        first.add_function_dyn("predecessor", signature, Linkage::External)?
     };
-
-    let gen2 = Module::branded::<GenerationPanic, _>("gen2").expect("brand released on drop");
-    let _ = gen2.view(stale);
+    let successor = Module::branded::<GenerationChecked, _>("successor")?;
+    assert!(matches!(
+        successor.resolve(stale),
+        Err(IrError::ForeignValueId)
+    ));
+    Ok(())
 }
 
 /// `branded_once` closes the loophole entirely: the brand is *retired* on drop,
@@ -495,10 +508,12 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
 
     // ---- attachment setters on the global / function handles ----
     let i8_ty = b.i8_type();
-    let g = b.add_global("g", i8_ty.const_zero())?;
+    let g = b_key.globals().add_global("g", i8_ty.const_zero())?;
     assert!(matches!(
-        b.view(g)
-            .set_metadata(b, MetadataAttachmentKind::AbsoluteSymbol, a_node),
+        b_key
+            .globals()
+            .edit_global(g)?
+            .set_metadata(MetadataAttachmentKind::AbsoluteSymbol, a_node),
         Err(IrError::ForeignMetadataId)
     ));
 
@@ -506,12 +521,12 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     let void_ty = b.void_type();
     let fn_ty = b.function_type_no_parameters(void_ty)?;
     let f = b.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = b.view(f).append_basic_block(b, "entry");
+    let entry = b.resolve(f)?.append_basic_block(&mut b_key, "entry")?;
     let builder = IrBuilder::with_folder(&mut b_key, NoFolder).try_position_at_end(entry)?;
     let sum =
         builder.int_add::<i8, _, _, _>(i8_ty.const_int(1_u8), i8_ty.const_int(2_u8), "sum")?;
     builder.ret_void()?;
-    let inst = InstructionView::try_from(b.view(sum).as_erased())?;
+    let inst = InstructionView::try_from(b.resolve(sum)?.as_erased())?;
 
     assert!(matches!(
         b_key.set_instruction_metadata(inst.to_erased().id(), MetadataAttachmentKind::Prof, a_node),
@@ -534,7 +549,7 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     let a_void_ty = a.void_type();
     let a_fn_ty = a.function_type_no_parameters(a_void_ty)?;
     let a_fn = a.add_function_dyn("a_fn", a_fn_ty, Linkage::External)?;
-    let a_entry = a.view(a_fn).append_basic_block(a, "entry");
+    let a_entry = a.resolve(a_fn)?.append_basic_block(&mut a_key, "entry")?;
     let a_builder = IrBuilder::with_folder(&mut a_key, NoFolder).try_position_at_end(a_entry)?;
     let a_i8 = a.i8_type();
     let a_sum =
@@ -545,7 +560,7 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
             inst.to_erased().id(),
             DebugRecord::Variable(DebugVariableRecord::new(
                 DebugVariableRecordKind::Value,
-                DebugMetadataOperand::Value(a.view(a_sum).as_erased().id()),
+                DebugMetadataOperand::Value(a.resolve(a_sum)?.as_erased().id()),
                 b_node,
                 b_node,
                 b_node,

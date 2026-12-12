@@ -17,14 +17,20 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module, Type};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
-    let fn_ty = m.function_type(i32_ty, Vec::<Type<_>>::new()).expect("valid function type");
+    let fn_ty = m
+        .function_type(i32_ty, Vec::<Type<_>>::new())
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
 
     let b = IrBuilder::new_for::<llvmkit_ir::marker::Dyn>(&mut key);
     // `head` carries a TWO-i32 typed parameter schema (arity 2).
-    let (head, _params) = b.append_block_typed::<(i32, i32), _, _>(m.view(f), "head").unwrap();
+    let (head, _params) = b
+        .append_block_typed::<(i32, i32), _, _>(m.resolve(f).expect("live ID"), "head")
+        .unwrap();
 
     // `(x,)` is a 1-tuple; there is no `CallArgs<'_, (i32, i32), _>` impl for
     // a 1-element tuple, so `.call` does not type-check — the arity mismatch

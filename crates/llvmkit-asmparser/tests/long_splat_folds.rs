@@ -130,16 +130,18 @@ fn a_fold_that_builds_every_lane_of_a_long_splat_declines() {
 #[test]
 fn select_over_a_long_splat_condition_walks_no_lanes() {
     within_a_minute(|| {
-        let module = parse(LONG_SPLATS);
-        let condition = initializer(&module, "condition");
-        let ones = initializer(&module, "ones");
-        let twos = initializer(&module, "twos");
+        let mut owner = parse(LONG_SPLATS);
+        let mut key = owner.layout_token();
+        let module = key.module();
+        let condition = initializer(module, "condition");
+        let ones = initializer(module, "ones");
+        let twos = initializer(module, "twos");
         assert_eq!(
-            constant_fold_select_instruction(condition, ones, twos).expect("one module"),
+            constant_fold_select_instruction(&mut key, condition, ones, twos).expect("one module"),
             None
         );
         assert_eq!(
-            constant_fold_select_instruction(condition, ones, ones).expect("one module"),
+            constant_fold_select_instruction(&mut key, condition, ones, ones).expect("one module"),
             Some(ones)
         );
     });
@@ -200,17 +202,24 @@ fn lane_tests_ask_a_long_splat_once() {
 #[test]
 fn a_lane_changing_bitcast_of_a_long_splat_declines() {
     within_a_minute(|| {
-        let module = parse(concat!(
+        let mut owner = parse(concat!(
             "@wide = global <4294967294 x i32> splat (i32 1)\n",
             "@narrow = global <2147483647 x i64> zeroinitializer\n",
         ));
+        let mut key = owner.layout_token();
+        let module = key.module();
         let data_layout = DataLayout::default();
-        let wide = initializer(&module, "wide");
-        let narrow = initializer(&module, "narrow");
-        let folded =
-            constant_fold_cast_operand(CastOpcode::BitCast, wide, narrow.ty(), &data_layout)
-                .expect("one module")
-                .expect("a bitcast always answers");
+        let wide = initializer(module, "wide");
+        let narrow = initializer(module, "narrow");
+        let folded = constant_fold_cast_operand(
+            &mut key,
+            CastOpcode::BitCast,
+            wide,
+            narrow.ty(),
+            &data_layout,
+        )
+        .expect("one module")
+        .expect("a bitcast always answers");
         assert_eq!(
             folded.to_string(),
             "<2147483647 x i64> bitcast (<4294967294 x i32> splat (i32 1) to <2147483647 x i64>)"
@@ -249,30 +258,43 @@ fn a_splat_mask_demands_what_its_lanes_demand() {
 #[test]
 fn a_bitcast_that_splits_a_short_list_into_many_lanes_declines() {
     within_a_minute(|| {
-        let module = parse(concat!(
+        let mut owner = parse(concat!(
             "@pair = global <2 x i65536> <i65536 1, i65536 2>\n",
             "@bits = global <131072 x i1> zeroinitializer\n",
             "@small = global <2 x i16> <i16 1, i16 2>\n",
             "@bytes = global <4 x i8> zeroinitializer\n",
         ));
+        let mut key = owner.layout_token();
+        let module = key.module();
         let data_layout = DataLayout::default();
-        let pair = initializer(&module, "pair");
-        let bits = initializer(&module, "bits");
-        let folded = constant_fold_cast_operand(CastOpcode::BitCast, pair, bits.ty(), &data_layout)
-            .expect("one module")
-            .expect("a bitcast always answers");
+        let pair = initializer(module, "pair");
+        let bits = initializer(module, "bits");
+        let folded = constant_fold_cast_operand(
+            &mut key,
+            CastOpcode::BitCast,
+            pair,
+            bits.ty(),
+            &data_layout,
+        )
+        .expect("one module")
+        .expect("a bitcast always answers");
         assert!(
             folded
                 .to_string()
                 .starts_with("<131072 x i1> bitcast (<2 x i65536> <i65536 1, i65536 2> to"),
             "{folded}"
         );
-        let small = initializer(&module, "small");
-        let bytes = initializer(&module, "bytes");
-        let folded =
-            constant_fold_cast_operand(CastOpcode::BitCast, small, bytes.ty(), &data_layout)
-                .expect("one module")
-                .expect("a bitcast always answers");
+        let small = initializer(module, "small");
+        let bytes = initializer(module, "bytes");
+        let folded = constant_fold_cast_operand(
+            &mut key,
+            CastOpcode::BitCast,
+            small,
+            bytes.ty(),
+            &data_layout,
+        )
+        .expect("one module")
+        .expect("a bitcast always answers");
         assert_eq!(folded.to_string(), "<4 x i8> <i8 1, i8 0, i8 2, i8 0>");
     });
 }
@@ -286,17 +308,24 @@ fn a_bitcast_that_splits_a_short_list_into_many_lanes_declines() {
 #[test]
 fn a_bitcast_of_a_long_splat_to_a_scalar_declines() {
     within_a_minute(|| {
-        let module = parse(concat!(
+        let mut owner = parse(concat!(
             "@lanes = global <4194304 x i2> splat (i2 1)\n",
             "@scalar = global i8388608 0\n",
         ));
+        let mut key = owner.layout_token();
+        let module = key.module();
         let data_layout = DataLayout::default();
-        let lanes = initializer(&module, "lanes");
-        let scalar = initializer(&module, "scalar");
-        let folded =
-            constant_fold_cast_operand(CastOpcode::BitCast, lanes, scalar.ty(), &data_layout)
-                .expect("one module")
-                .expect("a bitcast always answers");
+        let lanes = initializer(module, "lanes");
+        let scalar = initializer(module, "scalar");
+        let folded = constant_fold_cast_operand(
+            &mut key,
+            CastOpcode::BitCast,
+            lanes,
+            scalar.ty(),
+            &data_layout,
+        )
+        .expect("one module")
+        .expect("a bitcast always answers");
         assert_eq!(
             folded.to_string(),
             "i8388608 bitcast (<4194304 x i2> splat (i2 1) to i8388608)"
@@ -380,11 +409,13 @@ fn a_long_splat_beside_a_stored_list_is_walked() {
 #[test]
 fn an_insertvalue_into_a_long_zero_array_declines() {
     within_a_minute(|| {
-        let module = parse(concat!(
+        let mut owner = parse(concat!(
             "@long = global [70000 x i32] zeroinitializer\n",
             "@short = global [100 x i32] zeroinitializer\n",
             "@one = global i32 1\n",
         ));
+        let mut key = owner.layout_token();
+        let module = key.module();
         let one = module
             .as_view()
             .globals()
@@ -392,14 +423,23 @@ fn an_insertvalue_into_a_long_zero_array_declines() {
             .and_then(|global| global.initializer())
             .expect("@one");
         assert_eq!(
-            constant_fold_insert_value_instruction(initializer(&module, "long"), one, &[0])
-                .expect("one module"),
+            constant_fold_insert_value_instruction(
+                &mut key,
+                initializer(module, "long"),
+                one,
+                &[0]
+            )
+            .expect("one module"),
             None
         );
-        let short =
-            constant_fold_insert_value_instruction(initializer(&module, "short"), one, &[0])
-                .expect("one module")
-                .expect("upstream folds it");
+        let short = constant_fold_insert_value_instruction(
+            &mut key,
+            initializer(module, "short"),
+            one,
+            &[0],
+        )
+        .expect("one module")
+        .expect("upstream folds it");
         assert_eq!(
             short
                 .aggregate_element(0)
@@ -445,14 +485,20 @@ fn an_elementwise_fold_of_uniform_operands_answers_from_one_lane() {
 fn an_insertvalue_into_a_long_zero_struct_folds() {
     within_a_minute(|| {
         let fields = vec!["i32"; 70000].join(", ");
-        let module = parse(&format!(
+        let mut owner = parse(&format!(
             "@record = global {{ {fields} }} zeroinitializer\n@one = global i32 1\n"
         ));
-        let one = initializer(&module, "one");
-        let folded =
-            constant_fold_insert_value_instruction(initializer(&module, "record"), one, &[0])
-                .expect("one module")
-                .expect("upstream folds it");
+        let mut key = owner.layout_token();
+        let module = key.module();
+        let one = initializer(module, "one");
+        let folded = constant_fold_insert_value_instruction(
+            &mut key,
+            initializer(module, "record"),
+            one,
+            &[0],
+        )
+        .expect("one module")
+        .expect("upstream folds it");
         assert_eq!(
             folded.aggregate_element(0).map(|field| field.to_string()),
             Some("i32 1".to_string())

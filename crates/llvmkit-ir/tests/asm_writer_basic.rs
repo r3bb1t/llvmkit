@@ -22,11 +22,11 @@ fn module_prints_simple_add_function() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("add", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let lhs: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let rhs: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let lhs: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let rhs: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add(lhs, rhs, "sum")?;
     b.ret(sum)?;
 
@@ -59,9 +59,9 @@ fn module_prints_blank_line_between_type_identities_and_first_function() -> Resu
 
     let fn_ty = m.function_type(m.void_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .ret_void()?;
 
     let expected = "; ModuleID = 'type_separator'\n\
@@ -97,9 +97,9 @@ fn dollar_names_print_quoted() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("foo$bar", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry$bb");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry$bb")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let sum = b.int_add::<i32, _, _, _>(arg, 1_i32, "sum$value")?;
     b.ret(sum)?;
 
@@ -123,16 +123,16 @@ fn function_local_names_share_argument_block_and_instruction_namespace() -> Resu
         .function_builder::<i32, _>("f", fn_ty)
         .param_name(0, "entry")
         .build()?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let entry_name = entry.name();
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let result = b.int_add::<i32, _, _, _>(arg, 1_i32, "entry")?;
     b.ret(result)?;
 
-    assert_eq!(m.view(f).param(0)?.name().as_deref(), Some("entry"));
+    assert_eq!(m.resolve(f)?.param(0)?.name().as_deref(), Some("entry"));
     assert_eq!(entry_name.as_deref(), Some("entry1"));
-    assert_eq!(m.view(result).name().as_deref(), Some("entry2"));
+    assert_eq!(m.resolve(result)?.name().as_deref(), Some("entry2"));
 
     let expected = "; ModuleID = 'local_names'\n\
         \n\
@@ -157,18 +157,20 @@ fn set_name_reinserts_and_frees_old_binding() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let first = b.int_add::<i32, _, _, _>(arg, 1_i32, "tmp")?;
     let second = b.int_add::<i32, _, _, _>(first, 1_i32, "other")?;
-    b.view(second).set_name(m, "tmp")?;
+    let block = b.into_insert_block();
+    m.resolve(second)?.set_name(&mut key, "tmp")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(block)?;
     let third = b.int_add::<i32, _, _, _>(second, first, "other")?;
     b.ret(third)?;
 
-    assert_eq!(m.view(second).name().as_deref(), Some("tmp1"));
-    assert_eq!(m.view(third).name().as_deref(), Some("other"));
+    assert_eq!(m.resolve(second)?.name().as_deref(), Some("tmp1"));
+    assert_eq!(m.resolve(third)?.name().as_deref(), Some("other"));
     let text = format!("{m}");
     assert!(text.contains("%tmp = add i32 %0, 1\n"), "{text}");
     assert!(text.contains("%tmp1 = add i32 %tmp, 1\n"), "{text}");
@@ -192,9 +194,9 @@ fn module_prints_const_folded_arithmetic() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("answer", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let a = i32_ty.const_int(40_i32);
     let bb = i32_ty.const_int(2_i32);
     // int_add on two constants: the folder produces a constant.
@@ -226,13 +228,13 @@ fn function_print_standalone_matches_module_section() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("identity", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.ret(arg)?;
 
-    let standalone = format!("{}", m.view(f));
+    let standalone = format!("{}", m.resolve(f)?);
     let module = format!("{m}");
     assert!(module.contains(&standalone), "module did not include f");
     Ok(())
@@ -284,12 +286,12 @@ fn unnamed_basic_block_uses_slot_label() -> Result<(), IrError> {
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("anon", fn_ty, Linkage::External)?;
     // No name on either block.
-    let entry = m.view(f).append_basic_block(m, "");
-    let tail = m.view(f).append_basic_block(m, "");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "")?;
+    let tail = m.resolve(f)?.append_basic_block(&mut key, "")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(&tail)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(tail);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(tail)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.ret(arg)?;
     let text = format!("{m}");
     // Slot 0 is claimed by the unnamed argument `%0`, so the entry block is
@@ -378,16 +380,18 @@ fn module_prints_a_blank_line_before_every_function_including_the_first() -> Res
 /// parent.
 #[test]
 fn an_argument_with_no_slot_prints_upstreams_badref() -> Result<(), IrError> {
-    let m = module_new!("badref")?;
+    let mut m_owner = module_new!("badref")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let arg = m.view(f).param(0)?;
+    let arg = m.resolve(f)?.param(0)?;
     assert_eq!(format!("{arg}"), "i32 <badref>");
 
     // The `BasicBlock` arm of the same `if`, reached the same way: an
     // unnamed block printed as an *operand* with no tracker.
-    let entry = m.view(f).append_basic_block(&m, "");
+    let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "")?;
     let block = entry.to_erased();
     assert_eq!(format!("{block}"), "label <badref>");
     Ok(())

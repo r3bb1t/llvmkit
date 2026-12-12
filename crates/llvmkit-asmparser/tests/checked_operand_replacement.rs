@@ -37,7 +37,8 @@ entry:
                 let old = observed.operand();
                 let new = editor
                     .module()
-                    .view(editor.function().id())
+                    .resolve(editor.function().id())
+                    .expect("live ID")
                     .param(1)?
                     .as_erased();
                 assert!(matches!(
@@ -94,7 +95,10 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let signature = editor.module().view(editor.function().id());
+                let signature = editor
+                    .module()
+                    .resolve(editor.function().id())
+                    .expect("live ID");
                 let old = signature.param(0)?.as_erased();
                 let address = signature.param(1)?.as_erased();
                 let input = signature.param(2)?.as_erased();
@@ -137,7 +141,10 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let signature = editor.module().view(editor.function().id());
+                let signature = editor
+                    .module()
+                    .resolve(editor.function().id())
+                    .expect("live ID");
                 let ordinary = signature.param(0)?.as_erased();
                 let argument = signature.param(1)?.as_erased();
                 let mut instructions = editor.function().entry_block().unwrap().instructions();

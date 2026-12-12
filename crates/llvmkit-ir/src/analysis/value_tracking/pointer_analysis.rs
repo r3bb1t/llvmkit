@@ -118,7 +118,7 @@ fn peel_one_layer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         if global_is_interposable(value.module(), value.slot_trusting_same_module()) {
             return None;
         }
-        return Some(value_from_slot(value, alias.aliasee.get()));
+        return Some(value_from_slot(value, alias.aliasee()));
     }
 
     match instruction_kind(value) {
@@ -388,7 +388,7 @@ pub(crate) fn strip_and_accumulate_constant_offsets<'ctx, B: ModuleBrand + 'ctx,
             if global_is_interposable(current.module(), current.slot_trusting_same_module()) {
                 current
             } else {
-                value_from_slot(current, alias.aliasee.get())
+                value_from_slot(current, alias.aliasee())
             }
         } else if is_call_base(current) {
             returned_arg_operand(current).unwrap_or(current)
@@ -1353,7 +1353,7 @@ fn strip_pointer_casts_and_offsets<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
                     ValueKindData::GlobalAlias(alias)
                         if kind == PointerStripKind::ZeroIndicesAndAliases =>
                     {
-                        value_from_slot(current, alias.aliasee.get())
+                        value_from_slot(current, alias.aliasee())
                     }
                     // `else { if (const auto *Call = dyn_cast<CallBase>(V)) { if
                     //    (const Value *RV = Call->getReturnedArgOperand()) { V =
@@ -1433,7 +1433,7 @@ pub(crate) fn strip_in_bounds_offsets<'ctx, B: ModuleBrand + 'ctx, C: Capability
 /// ports (`Verifier::visitGlobalIFunc`).
 ///
 /// What that caller reaches, since it hands in an ifunc's resolver — a
-/// constant (`GlobalIfunc::set_resolver` and `GlobalIfuncBuilder` take an
+/// constant (`GlobalEditor::set_resolver` and `GlobalIfuncBuilder` take an
 /// `IsConstant`) — and every step goes to a constant's operand or an alias's
 /// aliasee, itself a constant:
 /// - both `getelementptr` exits, on both forms of constant GEP. A zero-index
@@ -1442,12 +1442,9 @@ pub(crate) fn strip_in_bounds_offsets<'ctx, B: ModuleBrand + 'ctx, C: Capability
 ///   and non-zero, by
 ///   `parser_module_level.rs::an_ifunc_resolver_is_stripped_through_a_zero_index_getelementptr`.
 ///   llvmkit's compact `GepOffset` form survives at offset 0 when
-///   `FunctionValue::as_aggregate_ptr`, or `GlobalVariable::as_global_constant_ptr_offset`
-///   / `ptr_offset` given 0, interns it without folding — the fourth
-///   `intern_constant_gep_offset` caller, `constant_folding::build_canonical_i8_gep`,
-///   returns the base for a zero offset (`rg -n "intern_constant_gep_offset\("
-///   crates/llvmkit-ir/src` lists those four calls and the definition) —
-///   locked, zero and non-zero, by
+///   `Globals::as_aggregate_ptr` or `Globals::global_ptr_offset` interns it
+///   without folding. `constant_folding::build_canonical_i8_gep` returns the
+///   base for a zero offset. Both cases are covered by
 ///   `globals_basic.rs::an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr`;
 /// - the `bitcast` arm only through a non-pointer operand (`bitcast (<1 x ptr>
 ///   … to ptr)`, pinned by

@@ -31,8 +31,12 @@ fn parse(source: &str) -> Module<DynBrand, Unverified> {
 #[test]
 fn a_value_is_a_block_only_of_its_own_function_and_module() {
     let module = parse(SOURCE);
-    let f = module.view(module.function_dyn("f").expect("@f"));
-    let g = module.view(module.function_dyn("g").expect("@g"));
+    let f = module
+        .resolve(module.function_dyn("f").expect("@f"))
+        .expect("live ID");
+    let g = module
+        .resolve(module.function_dyn("g").expect("@g"))
+        .expect("live ID");
 
     let next = f.basic_blocks().nth(1).expect("@f has %next");
     let found = f.basic_block(next.to_erased()).expect("%next is @f's");
@@ -48,7 +52,9 @@ fn a_value_is_a_block_only_of_its_own_function_and_module() {
     assert!(f.basic_block(argument).is_none(), "not a block");
 
     let other = parse(SOURCE);
-    let other_f = other.view(other.function_dyn("f").expect("@f"));
+    let other_f = other
+        .resolve(other.function_dyn("f").expect("@f"))
+        .expect("live ID");
     let other_next = other_f
         .basic_blocks()
         .nth(1)

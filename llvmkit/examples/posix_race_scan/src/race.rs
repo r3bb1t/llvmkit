@@ -142,7 +142,7 @@ fn instructions<B: ModuleBrand>(
     read: VerifiedRead<'_, B>,
     function: Function<B>,
 ) -> Result<impl Iterator<Item = LocatedInstruction<'_, B>>, BodyGap> {
-    let body = read.module().view(function);
+    let body = read.module().resolve(function).expect("live ID");
     let block = body
         .entry_block()
         .filter(|_| body.basic_blocks().len() == 1)
@@ -171,7 +171,12 @@ fn worker_frame<B: ModuleBrand>(
     function: Function<B>,
     caller: Option<Site<B>>,
 ) -> Result<Frame<B, impl Iterator<Item = LocatedInstruction<'_, B>>>, Gap<B>> {
-    let body = if read.module().view(function).has_exact_definition() {
+    let body = if read
+        .module()
+        .resolve(function)
+        .expect("live ID")
+        .has_exact_definition()
+    {
         instructions(read, function)
     } else {
         Err(BodyGap::Inexact)

@@ -58,8 +58,11 @@ fn main() -> Result<(), ExampleError> {
                     None => "unknown",
                 };
                 let module = read.module();
-                let function_name = module.view(function).name().expect("named sample function");
-                let global_name = module.view(global).name().expect("named sample global");
+                let function_name = module
+                    .resolve(function)?
+                    .name()
+                    .expect("named sample function");
+                let global_name = module.resolve(global)?.name().expect("named sample global");
                 println!("@{function_name} on @{global_name}: {description}");
                 Ok(())
             };
@@ -72,14 +75,14 @@ fn main() -> Result<(), ExampleError> {
             // from the load of @counter and the call from @update's body.
             let module = read.module();
             let counter_load = module
-                .view(increment)
+                .resolve(increment)?
                 .entry_block()
                 .expect("increment has a body")
                 .instructions()
                 .next()
                 .expect("load");
             let update_call = module
-                .view(update)
+                .resolve(update)?
                 .entry_block()
                 .expect("update has a body")
                 .instructions()
@@ -101,7 +104,7 @@ fn main() -> Result<(), ExampleError> {
             let alias = AAResults::with_basic_aa(&read, read_untouched.as_dyn())?
                 .with_globals_mod_ref(&effects)?;
             let body = module
-                .view(read_untouched)
+                .resolve(read_untouched)?
                 .entry_block()
                 .expect("function body");
             let mut instructions = body.instructions();

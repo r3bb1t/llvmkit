@@ -89,8 +89,8 @@ use crate::instr_types::{
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::marker::Dyn;
 use crate::metadata::{
-    DebugMetadataOperand, DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet,
-    MetadataFieldValue, MetadataId, MetadataKind, MetadataSlot, MetadataStore, StoredBrand,
+    DebugMetadataOperand, DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId,
+    MetadataKind, MetadataSlot, MetadataStore, StoredBrand,
 };
 use crate::module::{Invariant, ModuleBrand, ModuleCore, ModuleView};
 use crate::module_flags::{ModuleFlagBehavior, module_flag_tuple, resolve_metadata_ref};
@@ -374,7 +374,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         //   `GlobalIfuncBuilder::build` refuses a resolver whose arena type
         //   moved since (`IfuncResolverTypeChangedBeforeBuild`) or is not an
         //   opaque `ptr`;
-        // - `GlobalIfunc::set_resolver` refuses a resolver that is not a `ptr`
+        // - `GlobalEditor::set_resolver` refuses a resolver that is not a `ptr`
         //   of the ifunc's address space;
         // - the placeholder replace-all-uses path,
         //   `constants::replace_placeholder_uses_with` →
@@ -566,34 +566,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             for id in node.value_operands() {
                 self.verify_metadata_operand(id.slot_trusting_same_module(), owner)?;
             }
-            let mut push = |id: &MetadataId<StoredBrand>, scope| {
-                let key = (id.slot_trusting_same_module(), scope);
+            node.for_each_metadata_operand(owner, |child, scope| {
+                let key = (child, scope);
                 if seen.insert(key) {
                     pending.push(key);
                 }
-            };
-            match node {
-                MetadataKind::Ref(id) => push(id, owner),
-                MetadataKind::Tuple { operands, .. } => {
-                    for id in operands {
-                        push(id, None);
-                    }
-                }
-                MetadataKind::Specialized(special) => {
-                    for field in special.fields() {
-                        match field.value() {
-                            MetadataFieldValue::Metadata(id) => push(id, None),
-                            MetadataFieldValue::MetadataList(ids) => {
-                                for id in ids {
-                                    push(id, None);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
+            });
             let Some(next) = pending.pop() else {
                 return Ok(());
             };
@@ -606,38 +584,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         record: &DebugRecord<StoredBrand>,
         owner: ValueSlot,
     ) -> IrResult<()> {
-        let visit = |id: MetadataId<StoredBrand>| {
-            self.verify_metadata_values(id.slot_trusting_same_module(), None)
-        };
-        match record {
-            DebugRecord::Variable(variable) => {
-                for operand in [Some(variable.location()), variable.address_location()]
-                    .into_iter()
-                    .flatten()
-                {
-                    match operand {
-                        DebugMetadataOperand::Metadata(id) => self
-                            .verify_metadata_values(id.slot_trusting_same_module(), Some(owner))?,
-                        DebugMetadataOperand::Value(value) => self.verify_metadata_operand(
-                            value.slot_trusting_same_module(),
-                            Some(owner),
-                        )?,
-                    }
+        for location in record.locations() {
+            match location {
+                DebugMetadataOperand::Metadata(id) => {
+                    self.verify_metadata_values(id.slot_trusting_same_module(), Some(owner))?
                 }
-                visit(variable.variable())?;
-                visit(variable.expression())?;
-                visit(variable.debug_loc())?;
-                if let Some(id) = variable.assign_id() {
-                    visit(id)?;
-                }
-                if let Some(id) = variable.address_expression() {
-                    visit(id)?;
+                DebugMetadataOperand::Value(value) => {
+                    self.verify_metadata_operand(value.slot_trusting_same_module(), Some(owner))?
                 }
             }
-            DebugRecord::Label { label, debug_loc } => {
-                visit(*label)?;
-                visit(*debug_loc)?;
-            }
+        }
+        for slot in record.global_metadata() {
+            self.verify_metadata_values(slot, None)?;
         }
         Ok(())
     }
@@ -7001,8 +6959,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             let index = u32::try_from(index).map_err(|_| IrError::OperandIndexOverflow)?;
             let op_data = self.module.context().value_data(op_id);
             // Verifier::visitInstruction checks local membership before
-            // verifyDominatesUse. Dominance alone accepts foreign arguments.
-            match &op_data.kind {
+            // verifyDominatesUse. Keep the admitted position for the query.
+            let position = match &op_data.kind {
                 ValueKindData::Argument { parent_fn, .. } if *parent_fn != owner => {
                     return Err(self.fail(
                         f,
@@ -7028,18 +6986,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     if !is_phi && parent == Some(current) {
                         continue;
                     }
-                    if cx
+                    let Some(position) = cx
                         .dom_tree
                         .instruction_position(op_id)
-                        .is_none_or(|(block, _)| Some(block) != parent)
-                    {
+                        .filter(|position| Some(position.block) == parent)
+                    else {
                         return Err(self.fail(
                             f,
                             bb,
                             VerifierRule::ForeignFunctionOperand,
                             "Referring to an instruction in another function!".into(),
                         ));
-                    }
+                    };
+                    position
                 }
                 ValueKindData::Constant(data) => {
                     self.verify_constant_data(op_id, data)?;
@@ -7049,12 +7008,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     self.verify_metadata_values(*slot, Some(owner))?;
                     continue;
                 }
-                // DominatorTree::dominates_use accepts every non-instruction.
                 _ => continue,
-            }
-            let operand = crate::Value::from_parts(op_id, self.module, op_data.ty);
-            let use_edge = crate::Use::new(inst.as_erased(), operand, index);
-            if !cx.dom_tree.dominates_use(operand, use_edge) {
+            };
+            if !cx
+                .dom_tree
+                .dominates_operand(position, inst.slot_trusting_same_module(), index)
+            {
                 return Err(self.fail(
                     f,
                     bb,
@@ -7107,9 +7066,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 // The freshly built tree attests actual membership and
                 // order, including in an unreachable block. A parent slot
                 // alone is insufficient for either fact.
-                let Some((_, op_idx)) = tree
+                let Some(position) = tree
                     .instruction_position(op_id)
-                    .filter(|(block, _)| *block == current)
+                    .filter(|position| position.block == current)
                 else {
                     return Err(self.fail(
                         f,
@@ -7118,7 +7077,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                         "Referring to an instruction in another function!".into(),
                     ));
                 };
-                if op_idx >= index_in_block {
+                if position.index >= index_in_block {
                     return Err(self.fail(
                         f,
                         bb,
@@ -7605,11 +7564,18 @@ mod tests {
             .function_type(ret_ty, params.iter().copied())
             .expect("valid function type");
         let f = m.add_function_dyn(name, fn_ty, Linkage::External).unwrap();
-        let bb = m.view(f).append_basic_block(m, "entry");
+        let bb = m
+            .resolve(f)
+            .expect("live ID")
+            .append_basic_block(&mut crate::LayoutToken::over(m), "entry")
+            .expect("append block");
         // Reach the value-id pair without leaking the return marker.
         let f_id = {
             // FunctionValue<Dyn> has a private id field; widen via as_dyn.
-            m.view(f).as_dyn().slot_trusting_same_module()
+            m.resolve(f)
+                .expect("live ID")
+                .as_dyn()
+                .slot_trusting_same_module()
         };
         let bb_id = bb.as_dyn().slot_trusting_same_module();
         (f_id, bb_id)
@@ -7663,7 +7629,11 @@ mod tests {
             let f = m
                 .get_or_insert_intrinsic_declaration_by_name("llvm.abs.i32")
                 .expect("intrinsic declaration");
-            *m.view(f).data().attributes.borrow_mut() = AttributeStorage::new();
+            *m.resolve(f)
+                .expect("live ID")
+                .data()
+                .attributes
+                .borrow_mut() = AttributeStorage::new();
             m.verify_borrowed()
                 .expect_err("missing generated attrs rejected")
         };
@@ -7688,7 +7658,12 @@ mod tests {
             let f = m
                 .get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")
                 .expect("intrinsic declaration");
-            m.view(f).data().function_attr_groups.borrow_mut().push(0);
+            m.resolve(f)
+                .expect("live ID")
+                .data()
+                .function_attr_groups
+                .borrow_mut()
+                .push(0);
             m.verify_borrowed().expect_err("extra attr group rejected")
         };
 
@@ -7768,18 +7743,24 @@ mod tests {
     /// Mirrors `Verifier::visitBranchInst`.
     #[test]
     fn br_condition_not_i1() {
-        let m = crate::module_new!("t").expect("fresh module");
+        let mut m_owner = crate::module_new!("t").expect("fresh module");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let void_ty = m.void_type().as_type();
         let i32_ty = m.i32_type().as_type();
-        let (f_id, entry_id) = skeleton(&m, void_ty, &[i32_ty], "f");
+        let (f_id, entry_id) = skeleton(m, void_ty, &[i32_ty], "f");
         let f = FunctionValue::<'_, Dyn, _>::from_parts_unchecked(f_id, m.capability_ref());
-        let then_bb = f.append_basic_block(&m, "then");
-        let else_bb = f.append_basic_block(&m, "else");
-        append_ret_void(&m, then_bb.slot_trusting_same_module());
-        append_ret_void(&m, else_bb.slot_trusting_same_module());
+        let then_bb = f
+            .append_basic_block(&mut m_layout, "then")
+            .expect("append block");
+        let else_bb = f
+            .append_basic_block(&mut m_layout, "else")
+            .expect("append block");
+        append_ret_void(m, then_bb.slot_trusting_same_module());
+        append_ret_void(m, else_bb.slot_trusting_same_module());
         let p0 = f.param(0).unwrap();
         fabricate_instruction(
-            &m,
+            m,
             entry_id,
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Br(BranchInstData {
@@ -7927,16 +7908,20 @@ mod tests {
     /// 130), so its `CHECK` text is asserted here, on a phi built in the arena.
     #[test]
     fn ambiguous_phi_duplicate_predecessor() {
-        let m = crate::module_new!("t").expect("fresh module");
+        let mut m_owner = crate::module_new!("t").expect("fresh module");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let i1_ty = m.bool_type().as_type();
         let i32_ty = m.i32_type().as_type();
         let void_ty = m.void_type().as_type();
-        let (f_id, entry_id) = skeleton(&m, void_ty, &[i1_ty], "f");
+        let (f_id, entry_id) = skeleton(m, void_ty, &[i1_ty], "f");
         let f = FunctionValue::<'_, Dyn, _>::from_parts_unchecked(f_id, m.capability_ref());
-        let target = f.append_basic_block(&m, "target");
+        let target = f
+            .append_basic_block(&mut m_layout, "target")
+            .expect("append block");
         let cond_id = ValueSlotAccess::slot_trusting_same_module(f.param(0).unwrap());
         fabricate_instruction(
-            &m,
+            m,
             entry_id,
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Br(BranchInstData {
@@ -7947,8 +7932,8 @@ mod tests {
                 }),
             }),
         );
-        let one = fab_const_int_id(&m, i32_ty.slot_trusting_same_module(), 1);
-        let two = fab_const_int_id(&m, i32_ty.slot_trusting_same_module(), 2);
+        let one = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 1);
+        let two = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 2);
         let phi = PhiData::new();
         phi.incoming
             .borrow_mut()
@@ -7957,12 +7942,12 @@ mod tests {
             .borrow_mut()
             .push((core::cell::Cell::new(two), entry_id));
         fabricate_instruction(
-            &m,
+            m,
             target.slot_trusting_same_module(),
             i32_ty.slot_trusting_same_module(),
             InstructionKindData::Phi(phi),
         );
-        append_ret_void(&m, target.slot_trusting_same_module());
+        append_ret_void(m, target.slot_trusting_same_module());
         let err = m.verify_borrowed().unwrap_err();
         assert_rule_and_check_line(
             &err,
@@ -7974,15 +7959,21 @@ mod tests {
     /// Phi references a block that is not a CFG predecessor.
     #[test]
     fn phi_predecessor_mismatch() {
-        let m = crate::module_new!("t").expect("fresh module");
+        let mut m_owner = crate::module_new!("t").expect("fresh module");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let i32_ty = m.i32_type().as_type();
         let void_ty = m.void_type().as_type();
-        let (f_id, entry_id) = skeleton(&m, void_ty, &[], "f");
+        let (f_id, entry_id) = skeleton(m, void_ty, &[], "f");
         let f = FunctionValue::<'_, Dyn, _>::from_parts_unchecked(f_id, m.capability_ref());
-        let target = f.append_basic_block(&m, "target");
-        let unrelated = f.append_basic_block(&m, "unrelated");
+        let target = f
+            .append_basic_block(&mut m_layout, "target")
+            .expect("append block");
+        let unrelated = f
+            .append_basic_block(&mut m_layout, "unrelated")
+            .expect("append block");
         fabricate_instruction(
-            &m,
+            m,
             entry_id,
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Br(BranchInstData {
@@ -7991,20 +7982,20 @@ mod tests {
                 )),
             }),
         );
-        append_ret_void(&m, unrelated.slot_trusting_same_module());
-        let bogus = fab_const_int_id(&m, i32_ty.slot_trusting_same_module(), 7);
+        append_ret_void(m, unrelated.slot_trusting_same_module());
+        let bogus = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 7);
         let phi = PhiData::new();
         phi.incoming.borrow_mut().push((
             core::cell::Cell::new(bogus),
             unrelated.slot_trusting_same_module(),
         ));
         fabricate_instruction(
-            &m,
+            m,
             target.slot_trusting_same_module(),
             i32_ty.slot_trusting_same_module(),
             InstructionKindData::Phi(phi),
         );
-        append_ret_void(&m, target.slot_trusting_same_module());
+        append_ret_void(m, target.slot_trusting_same_module());
         let err = m.verify_borrowed().unwrap_err();
         assert_rule(&err, VerifierRule::PhiPredecessorMismatch);
     }
@@ -8013,7 +8004,9 @@ mod tests {
     /// argc. Mirrors `Verifier::visitCallBase`.
     #[test]
     fn call_arg_count_mismatch() {
-        let m = crate::module_new!("t").expect("fresh module");
+        let mut m_owner = crate::module_new!("t").expect("fresh module");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let i32_ty = m.i32_type().as_type();
         let void_ty = m.void_type().as_type();
         // Callee: `define i32 @callee(i32, i32)` -- empty body, terminator
@@ -8024,10 +8017,14 @@ mod tests {
         let callee = m
             .add_function_dyn("callee", callee_fn_ty, Linkage::External)
             .unwrap();
-        let cb = m.view(callee).append_basic_block(&m, "entry");
-        let zero = fab_const_int_id(&m, i32_ty.slot_trusting_same_module(), 0);
+        let cb = m
+            .resolve(callee)
+            .expect("live ID")
+            .append_basic_block(&mut m_layout, "entry")
+            .expect("append block");
+        let zero = fab_const_int_id(m, i32_ty.slot_trusting_same_module(), 0);
         fabricate_instruction(
-            &m,
+            m,
             cb.slot_trusting_same_module(),
             void_ty.slot_trusting_same_module(),
             InstructionKindData::Ret(ReturnOpData::new(Some(zero))),
@@ -8039,14 +8036,22 @@ mod tests {
         let caller = m
             .add_function_dyn("caller", caller_fn_ty, Linkage::External)
             .unwrap();
-        let entry = m.view(caller).append_basic_block(&m, "entry");
-        let arg_id = ValueSlotAccess::slot_trusting_same_module(m.view(caller).param(0).unwrap());
+        let entry = m
+            .resolve(caller)
+            .expect("live ID")
+            .append_basic_block(&mut m_layout, "entry")
+            .expect("append block");
+        let arg_id = ValueSlotAccess::slot_trusting_same_module(
+            m.resolve(caller).expect("live ID").param(0).unwrap(),
+        );
         fabricate_instruction(
-            &m,
+            m,
             entry.slot_trusting_same_module(),
             i32_ty.slot_trusting_same_module(),
             InstructionKindData::Call(CallInstData::new(
-                m.view(callee).slot_trusting_same_module(),
+                m.resolve(callee)
+                    .expect("live ID")
+                    .slot_trusting_same_module(),
                 callee_fn_ty.as_type().slot_trusting_same_module(),
                 [arg_id],
                 crate::instr_types::TailCallKind::None,
@@ -8057,7 +8062,7 @@ mod tests {
                 ),
             )),
         );
-        append_ret_void(&m, entry.slot_trusting_same_module());
+        append_ret_void(m, entry.slot_trusting_same_module());
         let err = m.verify_borrowed().unwrap_err();
         assert_rule(&err, VerifierRule::CallArgCountMismatch);
     }

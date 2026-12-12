@@ -6,11 +6,13 @@
 use llvmkit_ir::{IntPredicate, IrBuilder, IrError, Linkage, NoFolder, Ptr, module_new};
 
 fn main() -> Result<(), IrError> {
-    let mut module = module_new!("c")?; let mut key = module.layout_token(); let m = key.module();
+    let mut module = module_new!("c")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m.add_typed_function_of::<fn(Ptr, Ptr<1>), _>("f", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::with_folder(&mut key,NoFolder).position_at_end(entry);
-    let (p, q) = m.view(f).params();
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let (p, q) = m.resolve(f)?.params();
     let _ = b.pointer_cmp(IntPredicate::Eq, p, q, "eq");
     Ok(())
 }

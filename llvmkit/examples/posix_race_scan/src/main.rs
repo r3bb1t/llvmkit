@@ -39,7 +39,7 @@ fn run(arguments: Arguments) -> Result<(), Error> {
     let module = parse_into(input, std::fs::read(arguments.input)?)?.verify()?;
     let entry = module
         .function_dyn(&arguments.entry)
-        .filter(|&id| module.view(id).entry_block().is_some())
+        .filter(|&id| module.resolve(id).expect("live ID").entry_block().is_some())
         .ok_or(Error::MissingDefinition(arguments.entry))?;
     let scan = race::analyze(module.verified_read(), entry)?;
     scan.write_to(module.as_view(), &mut io::stdout().lock())?;

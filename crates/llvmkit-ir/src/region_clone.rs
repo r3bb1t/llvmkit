@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::cfg::{FunctionCfg, kind_successor_ids, replace_successor_with, successor_ids};
 use super::dominators::DominatorTree;
+use super::function::BlockPlacement;
 use super::instr_types::{BranchInstData, BranchKind, Opcode};
 use super::instruction::{
     InstructionKindData, build_instruction_value, copy_debug_location, push_instruction,
@@ -120,7 +121,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
             .copied()
             .map(admit)
             .collect::<IrResult<HashSet<_>>>()?;
-        let dispatch = module.view(dispatch).to_block::<Unterminated>();
+        let dispatch = module.resolve(dispatch)?.to_block::<Unterminated>();
         let branch = dispatch
             .terminator()
             .ok_or(RegionCloneError::InvalidEntryEdge)?;
@@ -171,7 +172,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
             return Err(RegionCloneError::DisconnectedRegion.into());
         }
         let blocks: Vec<_> = module
-            .view(function.id())
+            .resolve(function.id())?
             .basic_blocks()
             .filter(|block| selected.contains(&block.slot_trusting_same_module()))
             .map(BasicBlock::retag_termination::<Unterminated>)
@@ -277,7 +278,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
 ) -> IrResult<ClonedRegion<B>> {
     module.core_ref().require_coherent()?;
     let region = ValidatedRegion::new(module, function, blocks, dispatch, condition)?;
-    let function = module.view(function.id());
+    let function = module.resolve(function.id())?;
     let core = module.core_ref();
     let context = core.context();
     let module_ref = module.capability_ref();
@@ -285,17 +286,34 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     let mut value_map = HashMap::new();
     let mut instructions = Vec::new();
 
+    // CloneBasicBlock requests names in block order, with the cloned
+    // instructions after their block. A late name conflict must not
+    // leave a partially cloned region or consume a suffix.
+    let mut names = function.data().symbol_table.local_name_plan();
+    let mut planned = Vec::with_capacity(region.blocks.len());
+    for source in &region.blocks {
+        let name = source.name().map_or_else(String::new, |name| name + suffix);
+        let block = names.prepare(&name)?;
+        let mut body = Vec::new();
+        for instruction in source.instructions() {
+            let name = instruction
+                .name()
+                .map(|name| names.prepare(&(name + suffix)))
+                .transpose()?;
+            body.push((instruction.slot_trusting_same_module(), name));
+        }
+        planned.push((source.slot_trusting_same_module(), block, body));
+    }
+
     let edit = core.begin_semantic_edit()?;
     // CloneBasicBlock (CloneFunction.cpp): clone the payloads and assign
     // fresh identities first. Register uses after the remap pass, so a
     // forward reference never enters an original value's reverse-use list.
-    for source in &region.blocks {
-        let name = source.name().map_or_else(String::new, |name| name + suffix);
-        let cloned = function.append_basic_block(module, name);
+    for (source, name, body) in planned {
+        let cloned = function.insert_basic_block_unchecked(&edit, BlockPlacement::End, name);
         let cloned_slot = cloned.slot_trusting_same_module();
-        block_map.insert(source.slot_trusting_same_module(), cloned_slot);
-        for source in source.instructions() {
-            let origin = source.slot_trusting_same_module();
+        block_map.insert(source, cloned_slot);
+        for (origin, name) in body {
             let data = context.value_data(origin);
             let ValueKindData::Instruction(payload) = &data.kind else {
                 unreachable!("source was validated");
@@ -306,9 +324,9 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                 payload.kind.clone(),
                 None,
             ));
-            cloned.append_instruction(id);
-            if let Some(name) = source.name() {
-                function.set_local_value_name(id, Some(&(name + suffix)));
+            cloned.append_instruction(&edit, id);
+            if let Some(name) = name {
+                name.publish(&edit, id);
             }
             value_map.insert(origin, id);
             instructions.push((origin, id));
@@ -338,8 +356,8 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
                 }
             }
         }
-        register_instruction_uses(core, cloned, &payload.kind);
-        copy_debug_location(core, origin, cloned);
+        register_instruction_uses(&edit, cloned, &payload.kind);
+        copy_debug_location(&edit, origin, cloned);
         // Same-function records share their variable, expression and location
         // metadata. Remap their direct value operands as in RemapDbgRecord.
         let records = instruction_data(module_ref, origin).debug_records.borrow();
@@ -399,7 +417,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     let cloned_entry = block_map[&region.entry];
     let dispatch = region.dispatch.slot_trusting_same_module();
     let branch = push_instruction(
-        core,
+        &edit,
         module.void_type().as_type().slot_trusting_same_module(),
         Some(dispatch),
         InstructionKindData::Br(BranchInstData {
@@ -411,10 +429,10 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         }),
         None,
     );
-    copy_debug_location(core, region.branch, branch);
-    region.dispatch.append_instruction(branch);
+    copy_debug_location(&edit, region.branch, branch);
+    region.dispatch.append_instruction(&edit, branch);
     Instruction::<state::Attached, B>::from_parts(region.branch, module_ref)
-        .erase_from_parent_in(module);
+        .erase_from_parent_in(&edit);
     updates.push(CfgUpdate::insert(
         raw_block(dispatch),
         raw_block(cloned_entry),

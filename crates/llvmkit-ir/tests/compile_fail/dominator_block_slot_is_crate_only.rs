@@ -3,14 +3,14 @@
 //! The trait is sealed, and the seal carries the method the tree reads a
 //! block's slot through. Sealing alone did not hide it: a bound on the public
 //! trait brings the seal's methods into scope even where the seal cannot be
-//! named, so before the method took an argument (at `5910b3e`) this call
-//! returned the slot. It now also takes a value only llvmkit can build, so
-//! the call has no argument a caller can supply (`E0061`).
+//! named. Knowing a module tag should never be enough to extract the raw
+//! slot. The snapshot method also needs a token only llvmkit can supply
+//! (`E0061`).
 
-use llvmkit_ir::DominatorTreeBlock;
+use llvmkit_ir::{DominatorTreeBlock, ModuleId};
 
-fn leak<'ctx, T: DominatorTreeBlock<'ctx>>(block: T) {
-    let _ = block.dominator_block_id();
+fn leak<'ctx, T: DominatorTreeBlock<'ctx>>(block: T, owner: ModuleId) {
+    let _ = block.snapshot_block_slot(owner);
 }
 
 fn main() {}

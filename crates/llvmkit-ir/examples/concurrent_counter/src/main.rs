@@ -81,7 +81,7 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
     // is the whole schema (returns `i32`, takes one pointer), so there is no
     // separately built `FunctionType`.
     let f = m.add_typed_function::<i32, (Ptr,), _>("atomic_inc", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::at_end(key, entry)?;
 
     // fence release
@@ -90,7 +90,7 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
     // %old = atomicrmw add ptr %counter, i32 1 monotonic
     // `f.params()` hands back the parameter already typed as `PointerValue`
     // — no `f.param(0)?.try_into()?` narrowing step.
-    let (counter,) = m.view(f).params();
+    let (counter,) = m.resolve(f)?.params();
     let one = i32_ty.const_int(1_i32);
     let old = b.atomicrmw(
         AtomicRmwBinOp::Add,
@@ -104,7 +104,7 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
     let _ = b.fence(AtomicOrdering::Acquire, SyncScope::System, "")?;
 
     // ret i32 %old
-    let result: IntValue<'_, i32, _> = b.view(old).to_erased().try_into()?;
+    let result: IntValue<'_, i32, _> = b.resolve(old)?.to_erased().try_into()?;
     b.ret(result)?;
     Ok(())
 }
@@ -120,11 +120,11 @@ pub fn build_dispatch<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<()
     // `add_typed_function::<i32, (i32, i32, i32)>` is the typed primary: the
     // turbofish *is* the signature, so no separate `FunctionType` is built.
     let f = m.add_typed_function::<i32, (i32, i32, i32), _>("dispatch", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let do_add = m.view(f).append_basic_block(m, "do_add");
-    let do_sub = m.view(f).append_basic_block(m, "do_sub");
-    let do_mul = m.view(f).append_basic_block(m, "do_mul");
-    let default_bb = m.view(f).append_basic_block(m, "default");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let do_add = m.resolve(f)?.append_basic_block(key, "do_add")?;
+    let do_sub = m.resolve(f)?.append_basic_block(key, "do_sub")?;
+    let do_mul = m.resolve(f)?.append_basic_block(key, "do_mul")?;
+    let default_bb = m.resolve(f)?.append_basic_block(key, "default")?;
     let do_add_label = do_add.id();
     let do_sub_label = do_sub.id();
     let do_mul_label = do_mul.id();
@@ -133,7 +133,7 @@ pub fn build_dispatch<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<()
     // `f.params()` returns the three arguments already typed as `IntValue<i32>`
     // in declaration order — no per-argument `f.param(n)?.try_into()?` narrowing.
     // Each case body computes a single arithmetic op and returns.
-    let (op, a, b_op) = m.view(f).params();
+    let (op, a, b_op) = m.resolve(f)?.params();
     {
         let bb = IrBuilder::at_end(key, do_add)?;
         let r = bb.int_add(a, b_op, "r_add")?;

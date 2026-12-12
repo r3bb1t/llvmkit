@@ -14,7 +14,10 @@ fn global_initializer_is_not_a_marker_use() {
     .unwrap()
     .verify()
     .unwrap();
-    let global = module.view(module.global("g1").unwrap()).as_erased();
+    let global = module
+        .resolve(module.global("g1").unwrap())
+        .expect("live ID")
+        .as_erased();
     assert!(!only_used_by_lifetime_markers(global));
     assert!(!only_used_by_lifetime_markers_or_droppable_instructions(
         global

@@ -37,15 +37,15 @@ fn build() -> Result<String, IrError> {
     // through it meanwhile.
     let mut key = module.layout_token();
     let m = key.module();
-    // `add_typed_function_of` returns a storable `TypedFunctionId`; `m.view(f)`
+    // `add_typed_function_of` returns a storable `TypedFunctionId`; `m.resolve(f)?`
     // is the ephemeral borrowing facade you call methods on.
     let f = m.add_typed_function_of::<NormalizePlacement, _>(
         "normalize_window_placement",
         Linkage::External,
     )?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
-    let (placement,) = m.view(f).params();
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let (placement,) = m.resolve(f)?.params();
 
     let normal_position = placement.normal_position(&b);
     let min = normal_position.min(&b);
@@ -295,7 +295,7 @@ Use the generated `TryFrom` impls when a raw value already exists and should be
 validated against a known schema:
 
 ```rust
-let raw = m.view(f).as_function().param(0)?;
+let raw = m.resolve(f)?.as_function().param(0)?;
 let placement = WindowPlacementValue::try_from(raw)?;
 let normal_position = placement.normal_position(&builder);
 ```
@@ -313,7 +313,7 @@ A derived struct can appear directly in typed function facades:
 ```rust
 type NormalizePlacement = fn(WindowPlacement) -> WindowPlacement;
 let f = m.add_typed_function_of::<NormalizePlacement, _>("normalize", Linkage::External)?;
-let (placement,) = m.view(f).params(); // WindowPlacementValue<'ctx, B>
+let (placement,) = m.resolve(f)?.params(); // WindowPlacementValue<'ctx, B>
 ```
 
 The function-pointer alias is parsed at compile time. `fn`, `unsafe fn`,
@@ -334,9 +334,9 @@ let f = m.add_typed_function::<WindowPlacement, StructFields<WindowPlacement>, _
     "normalize_fields",
     Linkage::External,
 )?;
-let entry = m.view(f).append_basic_block(&m, "entry");
-let b = m.view(f).builder(&m).position_at_end(entry);
-let (show_cmd, normal_position) = m.view(f).params();
+let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+let b = m.resolve(f)?.builder(&mut key).position_at_end(entry)?;
+let (show_cmd, normal_position) = m.resolve(f)?.params();
 let rebuilt = m
     .get_or_insert_struct_of::<WindowPlacement>()?
     .build(&b, show_cmd, normal_position, "rebuilt");

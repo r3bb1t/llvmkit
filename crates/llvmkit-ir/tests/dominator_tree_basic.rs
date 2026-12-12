@@ -23,35 +23,35 @@ fn reachable_and_unreachable_block_dominance() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
-    let join = m.view(f).append_basic_block(m, "join");
-    let dead = m.view(f).append_basic_block(m, "dead");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
+    let dead = m.resolve(f)?.append_basic_block(&mut key, "dead")?;
     let entry_label = entry.id();
     let then_label = then_bb.id();
     let else_label = else_bb.id();
     let join_label = join.id();
     let dead_label = dead.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let cond = b.int_cmp(IntPredicate::Eq, x, 0_i32, "cond")?;
     b.cond_br(cond, then_label, else_label)?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(then_bb)
+        .position_at_end(then_bb)?
         .br(join_label)?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(else_bb)
+        .position_at_end(else_bb)?
         .br(join_label)?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(join)
+        .position_at_end(join)?
         .ret(x)?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(dead)
+        .position_at_end(dead)?
         .ret(x)?;
 
-    let dt = DominatorTree::new(m.view(f).as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
     assert!(dt.is_reachable_from_entry(entry_label));
     assert!(dt.is_reachable_from_entry(then_label));
     assert!(dt.is_reachable_from_entry(else_label));
@@ -84,25 +84,25 @@ fn same_block_instruction_order_and_unreachable_use_semantics() -> Result<(), Ir
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dead = m.view(f).append_basic_block(m, "dead");
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let dead = m.resolve(f)?.append_basic_block(&mut key, "dead")?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let y1 = b.int_add(x, 1_i32, "y1")?;
     let y2 = b.int_add(y1, 1_i32, "y2")?;
     b.ret(y2)?;
 
-    let bd = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dead);
+    let bd = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(dead)?;
     let z1 = bd.int_add(x, 1_i32, "z1")?;
     let z2 = bd.int_add(z1, 1_i32, "z2")?;
     bd.ret(z2)?;
 
-    let y1i = inst(m.view(y1).as_erased())?;
-    let y2i = inst(m.view(y2).as_erased())?;
-    let z1i = inst(m.view(z1).as_erased())?;
-    let z2i = inst(m.view(z2).as_erased())?;
-    let dt = DominatorTree::new(m.view(f).as_dyn());
+    let y1i = inst(m.resolve(y1)?.as_erased())?;
+    let y2i = inst(m.resolve(y2)?.as_erased())?;
+    let z1i = inst(m.resolve(z1)?.as_erased())?;
+    let z2i = inst(m.resolve(z2)?.as_erased())?;
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
 
     assert!(!dt.dominates_instruction(&y1i, &y1i));
     assert!(dt.dominates_instruction(&y1i, &y2i));
@@ -127,47 +127,48 @@ fn phi_operands_are_dominated_on_incoming_edges() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
     let then_label = then_bb.id();
     let else_label = else_bb.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let cond: IntValue<'_, bool, _> = m.view(f).param(1)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let cond: IntValue<'_, bool, _> = m.resolve(f)?.param(1)?.try_into()?;
 
     // join(%p: i32): the merge head-phi. Its incomings arrive in branch
     // order — `then` carries `%y` first, then `else` carries `%x` — so the
     // head-phi records `[%y, then], [%x, else]` and `%p` (params[0]) is the
     // phi result, exactly the explicit phi this test used before.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+    let (join, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let join_label = join.id();
 
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .cond_br(cond, then_label, else_label)?;
-    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb);
+    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb)?;
     let y = bt.int_add(x, 1_i32, "y")?;
-    bt.br_with_args(join_label, &[m.view(y).as_erased()])?;
+    bt.br_with_args(join_label, &[m.resolve(y)?.as_erased()])?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(else_bb)
+        .position_at_end(else_bb)?
         .br_with_args(join_label, &[x.as_erased()])?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(join)
+        .position_at_end(join)?
         .ret(p)?;
 
-    let yi = inst(m.view(y).as_erased())?;
+    let yi = inst(m.resolve(y)?.as_erased())?;
     // The phi is the join block's head param; recover its view from
     // `params[0]`. `operand_use` consumes the view, so recover it twice.
     let phii = inst(params[0])?;
     let y_use = inst(params[0])?
         .operand_use(0)
         .expect("phi has first incoming use");
-    let dt = DominatorTree::new(m.view(f).as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
 
     assert!(!dt.dominates_instruction(&yi, &phii));
-    assert!(dt.dominates_use(m.view(y).as_erased(), y_use));
+    assert!(dt.dominates_use(m.resolve(y)?.as_erased(), y_use));
     Ok(())
 }
 
@@ -184,17 +185,17 @@ fn invoke_result_dominates_normal_destination_but_not_unwind() -> Result<(), IrE
     let callee = m.add_function_dyn("callee", callee_ty, Linkage::External)?;
     let caller_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", caller_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let normal = m.view(f).append_basic_block(m, "normal");
-    let unwind = m.view(f).append_basic_block(m, "unwind");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let normal = m.resolve(f)?.append_basic_block(&mut key, "normal")?;
+    let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
     let normal_label = normal.id();
     let unwind_label = unwind.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let (_sealed, invoke) = IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .invoke_dyn(
-            m.view(callee),
+            m.resolve(callee)?,
             Vec::<llvmkit_ir::Value<'_, _>>::new(),
             normal_label,
             unwind_label,
@@ -202,17 +203,17 @@ fn invoke_result_dominates_normal_destination_but_not_unwind() -> Result<(), IrE
         )?;
     let invoke_value: IntValue<'_, i32, _> = invoke.to_erased().try_into()?;
 
-    let bn = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(normal);
+    let bn = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(normal)?;
     let normal_use = bn.int_add(invoke_value, 1_i32, "normal_use")?;
     bn.ret(normal_use)?;
-    let bu = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(unwind);
+    let bu = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(unwind)?;
     let unwind_use = bu.int_add(invoke_value, 1_i32, "unwind_use")?;
     bu.ret(x)?;
 
     let invoke_inst = invoke.as_view();
-    let normal_use_inst = inst(m.view(normal_use).as_erased())?;
-    let unwind_use_inst = inst(m.view(unwind_use).as_erased())?;
-    let dt = DominatorTree::new(m.view(f).as_dyn());
+    let normal_use_inst = inst(m.resolve(normal_use)?.as_erased())?;
+    let unwind_use_inst = inst(m.resolve(unwind_use)?.as_erased())?;
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
 
     assert!(dt.dominates_instruction(&invoke_inst, &normal_use_inst));
     assert!(!dt.dominates_instruction(&invoke_inst, &unwind_use_inst));
@@ -231,20 +232,21 @@ fn duplicate_edges_do_not_dominate_successor() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let cond: IntValue<'_, bool, _> = m.view(f).param(1)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let cond: IntValue<'_, bool, _> = m.resolve(f)?.param(1)?.try_into()?;
 
     // join(%p: i32): both arms of the conditional branch target join (a
     // duplicate edge), each carrying the same `%x`. The head-phi therefore
     // records `[%x, entry], [%x, entry]` — the same-value duplicate for the
     // shared predecessor is accepted.
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+    let (join, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let join_label = join.id();
 
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .cond_br_with_args(
             cond,
             join_label,
@@ -254,12 +256,12 @@ fn duplicate_edges_do_not_dominate_successor() -> Result<(), IrError> {
         )?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(join)
+        .position_at_end(join)?
         .ret(p)?;
 
-    let cfg = FunctionCfg::new(m.view(f).as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
     let edge: BasicBlockEdge<_> = cfg.edges().next().expect("conditional branch has an edge");
-    let dt = DominatorTree::new(m.view(f).as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
 
     assert!(!dt.dominates_edge(edge, join_label));
     Ok(())

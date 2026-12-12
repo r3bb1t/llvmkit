@@ -1,12 +1,12 @@
 error[E0382]: use of moved value: `cs`
-  --> tests/compile_fail/retained_open_catchswitch_cannot_add_after_finish.rs:20:13
+  --> tests/compile_fail/retained_open_catchswitch_cannot_add_after_finish.rs:34:13
    |
-17 |     let (_sealed, cs) = b.catch_switch_within_none_to_caller("cs").unwrap();
+31 |     let (_sealed, cs) = b.catch_switch_within_none_to_caller("cs").unwrap();
    |                   -- move occurs because `cs` has type `CatchSwitchInst<'_, Open, DynBrand>`, which does not implement the `Copy` trait
-18 |
-19 |     let _closed = cs.finish();
+32 |
+33 |     let _closed = cs.finish();
    |                      -------- `cs` moved due to this method call
-20 |     let _ = cs.add_handler(handler_label);
+34 |     let _ = cs.add_handler(handler_label);
    |             ^^ value used here after move
    |
 note: `CatchSwitchInst::<'ctx, Open, B>::finish` takes ownership of the receiver `self`, which moves `cs`

@@ -66,30 +66,30 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m
-        .view(
+        .resolve(
             m.function_builder::<i32, _>("factorial", fn_ty)
                 .linkage(Linkage::External)
                 .param_name(0, "n")
                 .build()?,
-        )
+        )?
         .with_typed_params::<(i32,)>()?;
 
-    let mut st_b = SsaState::for_function(m, m.view(f).as_function())?;
-    let mut b = SsaBuilder::for_function(key, m.view(f).as_function(), &mut st_b)?;
+    let mut st_b = SsaState::for_function(m, m.resolve(f)?.as_function())?;
+    let mut b = SsaBuilder::for_function(key, m.resolve(f)?.as_function(), &mut st_b)?;
 
     // Same block names, same creation order as the manual example:
     // entry (auto-sealed), base, loop, exit.
-    let entry = b.create_block("entry");
-    let base = b.create_block("base");
-    let loop_bb = b.create_block("loop");
-    let exit = b.create_block("exit");
+    let entry = b.create_block("entry")?;
+    let base = b.create_block("base")?;
+    let loop_bb = b.create_block("loop")?;
+    let exit = b.create_block("exit")?;
 
     // Variable names ARE the phi result names once the engine inserts
     // them -- declare with exactly the names the manual phis print as.
     let acc_var = b.declare_int_var::<i32, _>("acc");
     let i_var = b.declare_int_var::<i32, _>("i");
 
-    let (n,) = m.view(f).params();
+    let (n,) = m.resolve(f)?.params();
 
     // entry: %is_zero = icmp eq i32 %n, 0; def acc=1, i=n (this loop's
     // entry-edge incoming values belong to `entry`, the block they're

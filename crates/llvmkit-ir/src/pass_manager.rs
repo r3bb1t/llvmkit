@@ -58,7 +58,7 @@
 //!     let i32_ty = m.i32_type();
 //!     let fn_ty = m.function_type_no_parameters(i32_ty)?;
 //!     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-//!     let entry = m.view(f).append_basic_block(m, "entry");
+//!     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 //!     let b = IrBuilder::at_end(&mut key, entry)?;
 //!     b.ret(i32_ty.const_int(1_u32))?;
 //!
@@ -370,10 +370,7 @@ where
     S: ModuleState,
     'ctx: 'a,
 {
-    module
-        .try_view(function)
-        .map(FunctionView::from)
-        .ok_or(IrError::ForeignValueId)
+    module.resolve(function).map(FunctionView::from)
 }
 
 mod fn_rung_sealed {

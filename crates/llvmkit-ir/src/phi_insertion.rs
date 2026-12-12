@@ -129,11 +129,12 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
     module: &'edit Module<B, Unverified>,
     function: FunctionView<'edit, B>,
     declarations: &[PhiInsertion<'edit, B>],
+    writer_revision: &core::cell::Cell<u64>,
 ) -> IrResult<Vec<ValueId<B>>> {
+    module.core_ref().require_coherent()?;
     if declarations.is_empty() {
         return Ok(Vec::new());
     }
-    module.core_ref().require_coherent()?;
     let owner = function.as_function().slot_trusting_same_module();
     let module_ref = module.capability_ref();
     let cfg = FunctionCfg::new(function.as_function());
@@ -248,12 +249,22 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
     // order, then wire their operands. No caller can observe an open phi.
     let builder = IrBuilder::new_for_unkeyed::<Dyn>(module);
     let label = module.label_type().as_type().slot_trusting_same_module();
-    let edit = module.core_ref().begin_semantic_edit()?;
+    let names = function
+        .as_function()
+        .data()
+        .symbol_table
+        .prepare_local_names(
+            declarations
+                .iter()
+                .map(|declaration| declaration.name.as_str()),
+        )?;
+    let edit = module.core_ref().begin_publication(Some(writer_revision))?;
     let values: Vec<_> = validated
         .iter()
         .zip(declarations)
-        .map(|(phi, declaration)| {
-            let value = builder.prepend_phi_in_block(&edit, phi.block, phi.ty, &declaration.name);
+        .zip(names)
+        .map(|((phi, declaration), name)| {
+            let value = builder.prepend_phi_in_block(&edit, phi.block, phi.ty, name);
             if matches!(declaration.debug_location, PhiDebugLocation::FirstNonPhi) {
                 let block = crate::BasicBlock::<Dyn, crate::Terminated, B>::from_parts(
                     phi.block, module_ref, label,
@@ -263,7 +274,7 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
                     .find(|view| !matches!(view.kind(), Some(crate::InstructionKind::Phi(_))))
                 {
                     crate::instruction::copy_debug_location(
-                        module.core_ref(),
+                        &edit,
                         first.slot_trusting_same_module(),
                         value.slot_trusting_same_module(),
                     );

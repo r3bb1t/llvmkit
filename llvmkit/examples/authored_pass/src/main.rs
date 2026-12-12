@@ -83,7 +83,7 @@ fn missing_marker<B: ModuleBrand>(module: ModuleView<'_, B>) -> Option<&'static 
 }
 
 fn add_marker<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>, marker: &str) -> IrResult<()> {
-    editor.module_mut().add_global(marker, 0i32)?;
+    editor.globals().add_global(marker, 0i32)?;
     Ok(())
 }
 
@@ -92,7 +92,9 @@ fn main() -> IrResult<()> {
     let mut layout = module.layout_token();
     let context = layout.module();
     let function = context.add_typed_function::<i32, (), _>("f", Linkage::External)?;
-    let entry = context.view(function).append_basic_block(context, "entry");
+    let entry = context
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
     let builder = IrBuilder::at_end(&mut layout, entry)?;
 
     // The allocation starts at the first i32. GEP advances one i32 to the

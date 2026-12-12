@@ -237,7 +237,7 @@ impl<
 
 /// Copyable, borrowing *view* of a basic block — the handle a
 /// [`BlockId`] resolves to through
-/// [`Module::view`](crate::Module::view) / [`IrBuilder::view`](crate::IrBuilder::view).
+/// [`Module::resolve`](crate::Module::resolve) / [`IrBuilder::resolve`](crate::IrBuilder::resolve).
 ///
 /// Unlike [`BasicBlock`], this is not an insertion capability: it can name a
 /// branch target or PHI predecessor, but it cannot be passed to
@@ -337,7 +337,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
     }
 
     /// Storable, module-tagged [`BlockId<R, B, Params>`] for this block
-    /// (0.0.4), resolvable via [`Module::view`](crate::Module::view) /
+    /// (0.0.4), resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view) back into a copyable
     /// [`BasicBlockLabel`]. Preserves the return-shape and parameter markers.
     #[inline]
@@ -387,9 +387,22 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
     }
 }
 
-mod block_label_sealed {
-    pub trait Sealed {}
+pub(super) mod block_label_sealed {
+    use crate::CrateOnly;
+    use crate::module::ModuleId;
+    use crate::value::SealedValueSlot;
+
+    /// CFG and dominator snapshots compare identities without minting live
+    /// labels. A public trait bound brings these methods into scope, so a
+    /// caller still needs the crate's token and cannot extract a raw slot.
+    pub trait Sealed {
+        fn snapshot_block_slot(self, _: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot>;
+    }
 }
+
+use crate::CrateOnly;
+use crate::module::ModuleId;
+use crate::value::SealedValueSlot;
 
 /// Values accepted where an instruction names a basic-block label.
 ///
@@ -424,6 +437,9 @@ pub trait IntoBasicBlockLabel<'ctx, R: ReturnMarker, B: ModuleBrand>:
 impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> block_label_sealed::Sealed
     for BlockId<R, B, Params>
 {
+    fn snapshot_block_slot(self, _: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        self.snapshot_slot_in(owner).map(SealedValueSlot)
+    }
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams>
@@ -441,6 +457,9 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams>
 impl<'ctx, R: ReturnMarker, B: ModuleBrand, C: Capability> block_label_sealed::Sealed
     for BasicBlockLabel<'ctx, R, B, BlockParamsDyn, C>
 {
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        self.id().snapshot_block_slot(token, owner)
+    }
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntoBasicBlockLabel<'ctx, R, B>
@@ -467,6 +486,9 @@ where
     Params: BlockParams,
     C: Capability,
 {
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        self.id().snapshot_block_slot(token, owner)
+    }
 }
 
 impl<'ctx, R, Term, B, Params, C> IntoBasicBlockLabel<'ctx, R, B>
@@ -499,6 +521,9 @@ where
     Params: BlockParams,
     C: Capability,
 {
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        self.id().snapshot_block_slot(token, owner)
+    }
 }
 
 impl<'ctx, R, Term, B, Params, C> IntoBasicBlockLabel<'ctx, R, B>
@@ -528,6 +553,9 @@ where
 impl<R: ReturnMarker, B: ModuleBrand> block_label_sealed::Sealed
     for super::ssa_builder::SsaBlock<R, B>
 {
+    fn snapshot_block_slot(self, token: CrateOnly, owner: ModuleId) -> Option<SealedValueSlot> {
+        self.id().snapshot_block_slot(token, owner)
+    }
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoBasicBlockLabel<'ctx, R, B>
@@ -783,8 +811,8 @@ impl<
     /// Crate-internal since 0.0.4: [`BlockId`] is the branch-target and
     /// PHI-predecessor currency a caller stores and passes around, minted with
     /// [`id`](Self::id); [`BasicBlockLabel`] is the ephemeral view, reached
-    /// publicly through [`Module::view`](crate::Module::view) /
-    /// [`IrBuilder::view`](crate::IrBuilder::view) like every other handle.
+    /// publicly through [`Module::resolve`](crate::Module::resolve) /
+    /// [`IrBuilder::resolve`](crate::IrBuilder::resolve) like every other handle.
     /// In-crate this stays the cheap way to get a label from a block that
     /// already carries its module.
     ///
@@ -822,7 +850,7 @@ impl<
     }
 
     /// Storable, module-tagged [`BlockId<R, B, Params>`] for this block
-    /// (0.0.4), resolvable via [`Module::view`](crate::Module::view) /
+    /// (0.0.4), resolvable via [`Module::resolve`](crate::Module::resolve) /
     /// [`Module::try_view`](crate::Module::try_view) back into a copyable
     /// [`BasicBlockLabel`]. The block handle is linear (`!Copy`), so this
     /// borrows `self` and leaves it usable — minting a `Copy` id from a
@@ -910,29 +938,23 @@ impl<
     /// [`IrError::InvalidValueName`] for a name `Value::setNameImpl` asserts
     /// against; the block keeps its name.
     ///
-    /// # Panics
-    ///
-    /// Panics if `module_token` is not this block's module.
+    /// A foreign layout token or retired value is refused before mutation.
     #[inline]
-    pub fn set_name<Name>(
-        &self,
-        module_token: &'ctx Module<B, Unverified>,
-        name: Name,
-    ) -> IrResult<()>
+    pub fn set_name<Name>(&self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
         C: CanMutate,
     {
-        self.to_erased().set_name(module_token, name)
+        self.to_erased().set_name(key, name)
     }
 
     /// Clear the textual name.
     #[inline]
-    pub fn clear_name(&self, module_token: &'ctx Module<B, Unverified>)
+    pub fn clear_name(&self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
     where
         C: CanMutate,
     {
-        self.to_erased().clear_name(module_token);
+        self.to_erased().clear_name(key)
     }
 
     /// Owning module reference.
@@ -1119,13 +1141,12 @@ impl<
         }
     }
 
-    /// Append an instruction value-id to the block. Crate-internal:
-    /// only the IR builder calls this.
-    pub(super) fn append_instruction(&self, instr: ValueSlot)
+    /// Append an instruction under the same guard as its use-list updates.
+    pub(super) fn append_instruction(&self, edit: &PendingSemanticEdit<'_>, instr: ValueSlot)
     where
         C: CanMutate,
     {
-        let data = self.data();
+        let data = edit.block(self.id);
         let mut list = data.instructions.borrow_mut();
         if data.placement_observed.get() {
             self.invalidate_adjacent(list.last());
@@ -1141,11 +1162,15 @@ impl<
     ///
     /// Mirrors LLVM's `BasicBlock::getInstList().remove(I)`
     /// (`lib/IR/BasicBlock.cpp`), in constant time as its unlinking is.
-    pub(super) fn remove_instruction(&self, instr: ValueSlot) -> bool
+    pub(super) fn remove_instruction(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        instr: ValueSlot,
+    ) -> bool
     where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.borrow_mut();
         self.invalidate_neighbours(&list, instr);
         list.remove(instr)
     }
@@ -1159,13 +1184,14 @@ impl<
     /// (`lib/IR/BasicBlock.cpp`).
     pub(super) fn insert_instruction_before(
         &self,
+        edit: &PendingSemanticEdit<'_>,
         instr: ValueSlot,
         before: ValueSlot,
     ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.borrow_mut();
         if list.insert_before(before, instr) {
             self.invalidate_neighbours(&list, instr);
             Ok(())
@@ -1179,13 +1205,14 @@ impl<
     /// `after` is not present in this block.
     pub(super) fn insert_instruction_after(
         &self,
+        edit: &PendingSemanticEdit<'_>,
         instr: ValueSlot,
         after: ValueSlot,
     ) -> IrResult<()>
     where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.borrow_mut();
         if list.insert_after(after, instr) {
             self.invalidate_neighbours(&list, instr);
             Ok(())
@@ -1201,16 +1228,19 @@ impl<
     /// the cursor sits past a non-phi still lands at the phi head. Mirrors
     /// the placement `IRBuilder::SetInsertPoint(&BB.getFirstNonPHI())`
     /// gives phis in `llvm/lib/IR/IRBuilder.cpp`.
-    pub(crate) fn insert_instruction_at_phi_head(&self, id: ValueSlot)
-    where
+    pub(crate) fn insert_instruction_at_phi_head(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        id: ValueSlot,
+    ) where
         C: CanMutate,
     {
-        let mut list = self.data().instructions.borrow_mut();
+        let mut list = edit.block(self.id).instructions.borrow_mut();
         // The first instruction that is not a phi; the walk costs the
         // leading phis, as `getFirstNonPHI` does.
         let first_non_phi = list.iter().find(|iid| {
             !matches!(
-                &self.module.module().context().value_data(*iid).kind,
+                &edit.core().context().value_data(*iid).kind,
                 ValueKindData::Instruction(i)
                     if matches!(i.kind, InstructionKindData::Phi(_))
             )
@@ -1225,11 +1255,11 @@ impl<
     }
 
     /// Prepend a phi before any existing phis, as in PromoteMem2Reg::QueuePhiNode.
-    pub(super) fn prepend_phi(&self, id: ValueSlot)
+    pub(super) fn prepend_phi(&self, edit: &PendingSemanticEdit<'_>, id: ValueSlot)
     where
         C: CanMutate,
     {
-        let mut instructions = self.data().instructions.borrow_mut();
+        let mut instructions = edit.block(self.id).instructions.borrow_mut();
         let first = instructions.iter().next();
         if let Some(first) = first {
             instructions.insert_before(first, id);
@@ -1250,11 +1280,22 @@ impl<
     /// [`Cell`] read for [`require_no_block_parameters`], so an argument-less
     /// branch to an ordinary block never walks an instruction list.
     #[inline]
-    pub(crate) fn set_parameter_count(&self, count: usize)
+    pub(crate) fn set_parameter_count(&self, edit: &PendingSemanticEdit<'_>, count: usize)
     where
         C: CanMutate,
     {
-        self.data().parameter_count.set(count);
+        edit.block(self.id).parameter_count.set(count);
+    }
+}
+
+impl PendingSemanticEdit<'_> {
+    /// The caller has admitted an existing destination or just created it
+    /// in this edit. A second public admission would see an active writer.
+    fn block(&self, id: ValueSlot) -> &BasicBlockData {
+        match &self.core().context().value_data(id).kind {
+            ValueKindData::BasicBlock(block) => block,
+            _ => unreachable!("the destination was admitted as a basic block"),
+        }
     }
 }
 
@@ -1409,36 +1450,40 @@ impl<
         if self.id == dest_id || self.data().instructions.borrow().is_empty() {
             return Ok(());
         }
+        let names = if rehome_names && let Some(dest_fn_id) = dest_fn_id {
+            let dest_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(dest_fn_id, own);
+            let requested: Vec<_> = self
+                .instructions()
+                .map(|instruction| instruction.name().unwrap_or_default())
+                .collect();
+            dest_fn
+                .data()
+                .symbol_table
+                .prepare_local_names(requested.iter().map(String::as_str))?
+        } else {
+            Vec::new()
+        };
         let edit = module.begin_semantic_edit()?;
         let drained: Vec<ValueSlot> = {
-            let mut src = self.data().instructions.borrow_mut();
+            let mut src = edit.block(self.id).instructions.borrow_mut();
             core::mem::take(&mut *src).to_vec()
         };
         if rehome_names && let Some(source_fn_id) = source_fn_id {
             let source_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(source_fn_id, own);
             for id in &drained {
-                source_fn.remove_local_value_name(*id);
+                source_fn.remove_local_value_name(&edit, *id);
             }
         }
         {
-            let mut dst = dest.data().instructions.borrow_mut();
+            let mut dst = edit.block(dest_id).instructions.borrow_mut();
             dest.invalidate_adjacent(dst.last());
             dst.extend(drained.iter().copied());
         }
         for id in &drained {
-            module.context().set_instruction_parent(*id, dest_id);
+            edit.attach_instruction(*id, dest_id);
         }
-        if rehome_names && let Some(dest_fn_id) = dest_fn_id {
-            let dest_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(dest_fn_id, own);
-            for id in &drained {
-                let ty = module.context().value_data(*id).ty;
-                let value = Value::from_parts(*id, own, ty);
-                let current_name = value.name();
-                if let Some(name) = current_name.as_deref() {
-                    value.set_name_internal(None);
-                    dest_fn.set_local_value_name(*id, Some(name));
-                }
-            }
+        for (name, &id) in names.into_iter().zip(&drained) {
+            name.publish(&edit, id);
         }
         edit.complete();
         Ok(())
@@ -1491,14 +1536,16 @@ impl<
     /// block's leading phis that names `old` names `new` instead
     /// (`PHINode::replaceIncomingBlockWith`). A phi's incoming blocks are not
     /// `Use`s upstream or here, so no use list changes.
-    pub(crate) fn replace_phi_uses_with(&self, old: ValueSlot, new: ValueSlot)
+    fn replace_phi_uses_with(&self, edit: &PendingSemanticEdit<'_>, old: ValueSlot, new: ValueSlot)
     where
         C: CanMutate,
     {
         // N.B. This might not be a complete BasicBlock, so don't assume
         // that it ends with a non-phi instruction.
         for instruction in self.instruction_ids() {
-            let ValueKindData::Instruction(data) = &self.module.value_data(instruction).kind else {
+            let ValueKindData::Instruction(data) =
+                &edit.core().context().value_data(instruction).kind
+            else {
                 break;
             };
             let InstructionKindData::Phi(phi) = &data.kind else {
@@ -1515,8 +1562,12 @@ impl<
     /// Ports `BasicBlock::replaceSuccessorsPhiUsesWith(Old, New)`: the phi
     /// rewrite, applied to each successor of this block's terminator,
     /// duplicate edges included.
-    pub(crate) fn replace_successors_phi_uses_with(&self, old: ValueSlot, new: ValueSlot)
-    where
+    fn replace_successors_phi_uses_with(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        old: ValueSlot,
+        new: ValueSlot,
+    ) where
         C: CanMutate,
     {
         let Some(terminator) = self.terminator_slot() else {
@@ -1533,7 +1584,7 @@ impl<
                 self.module,
                 self.ty,
             )
-            .replace_phi_uses_with(old, new);
+            .replace_phi_uses_with(edit, old, new);
         }
     }
 }
@@ -1583,7 +1634,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C2: Capability,
     {
         key.admit(self.module.id())?;
-        self.split_at_in(key.module(), before, name)
+        self.split_at_in(key.module(), before, name, None)
     }
 
     /// Crate-internal body of [`split_at`](Self::split_at), for a caller that
@@ -1594,6 +1645,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         module_token: &'ctx Module<B, Unverified>,
         before: &InstructionView<'ctx, B, C2>,
         name: Name,
+        writer_revision: Option<&Cell<u64>>,
     ) -> IrResult<BasicBlock<'ctx, R, Terminated, B>>
     where
         Name: Into<String>,
@@ -1618,32 +1670,37 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // DebugLoc Loc = I->getStableDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
         // The source is in this owner. If removing the atom creates a
         // metadata node it belongs to the same publication as the splice.
-        let name = name.into();
+        let name = parent_fn
+            .data()
+            .symbol_table
+            .prepare_local_name(&name.into())?;
         let module = module_token.core_ref();
         // Removing the atom can itself publish a fresh metadata node.
-        let edit = module.begin_semantic_edit()?;
+        let edit = module.begin_publication(writer_revision)?;
         let location = split_point_location(&edit, before);
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(),
         //                                      this->getNextNode());
-        let new_block = parent_fn
-            .insert_basic_block_unchecked(crate::function::BlockPlacement::After(self.id), name);
+        let new_block = parent_fn.insert_basic_block_unchecked(
+            &edit,
+            crate::function::BlockPlacement::After(self.id),
+            name,
+        );
         // Internal: the block was minted in this module just above.
         let new_id = new_block.slot_trusting_same_module();
 
         // New->splice(New->end(), this, I, end());
-        let suffix: Vec<ValueSlot> = self
-            .data()
+        let suffix: Vec<ValueSlot> = edit
+            .block(self.id)
             .instructions
             .borrow_mut()
             .split_off_from(split_point);
-        new_block
-            .data()
+        edit.block(new_id)
             .instructions
             .borrow_mut()
             .extend(suffix.iter().copied());
         for id in &suffix {
-            module.context().set_instruction_parent(*id, new_id);
+            edit.attach_instruction(*id, new_id);
         }
 
         // BranchInst *BI = BranchInst::Create(New, this);
@@ -1657,16 +1714,16 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
         absorb_debug_records(
-            module,
+            &edit,
             split_id,
             branch.slot_trusting_same_module(),
             DebugRecordPlacement::After,
         );
         // BI->setDebugLoc(Loc);
-        set_debug_location(own, branch.slot_trusting_same_module(), location);
+        edit.set_split_branch_location(branch.slot_trusting_same_module(), location);
 
         // New->replaceSuccessorsPhiUsesWith(this, New);
-        new_block.replace_successors_phi_uses_with(self.id, new_id);
+        new_block.replace_successors_phi_uses_with(&edit, self.id, new_id);
         edit.complete();
         Ok(new_block.retag_termination::<Terminated>())
     }
@@ -1739,34 +1796,39 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         }
         let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
-        let name = name.into();
+        let name = parent_fn
+            .data()
+            .symbol_table
+            .prepare_local_name(&name.into())?;
         let module = key.module().core_ref();
         // Removing the atom can itself publish a fresh metadata node.
         let edit = module.begin_semantic_edit()?;
         let location = split_point_location(&edit, before);
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(), this);
-        let new_block = parent_fn
-            .insert_basic_block_unchecked(crate::function::BlockPlacement::Before(self.id), name);
+        let new_block = parent_fn.insert_basic_block_unchecked(
+            &edit,
+            crate::function::BlockPlacement::Before(self.id),
+            name,
+        );
         // Internal: the block was minted in this module just above.
         let new_id = new_block.slot_trusting_same_module();
 
         // New->splice(New->end(), this, begin(), I);
-        let prefix: Vec<ValueSlot> = self
-            .data()
+        let prefix: Vec<ValueSlot> = edit
+            .block(self.id)
             .instructions
             .borrow_mut()
             .take_before(split_point);
         if !prefix.is_empty() {
             self.invalidate_adjacent(Some(split_point));
         }
-        new_block
-            .data()
+        edit.block(new_id)
             .instructions
             .borrow_mut()
             .extend(prefix.iter().copied());
         for id in &prefix {
-            module.context().set_instruction_parent(*id, new_id);
+            edit.attach_instruction(*id, new_id);
         }
 
         // SmallVector<BasicBlock *, 4> Predecessors(predecessors(this));
@@ -1786,10 +1848,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             if let ValueKindData::Instruction(data) = &self.module.value_data(terminator).kind {
                 crate::cfg::replace_successor_with(&data.kind, self.id, new_id);
             }
-            crate::cfg::sync_block_uses(own, terminator, self.id);
-            crate::cfg::sync_block_uses(own, terminator, new_id);
+            crate::cfg::sync_block_uses(&edit, terminator, self.id);
+            crate::cfg::sync_block_uses(&edit, terminator, new_id);
             // this->replacePhiUsesWith(Pred, New);
-            self.replace_phi_uses_with(predecessor, new_id);
+            self.replace_phi_uses_with(&edit, predecessor, new_id);
         }
 
         // BranchInst *BI = BranchInst::Create(this, New);
@@ -1801,13 +1863,13 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // the branch there adopts them (`Instruction::insertBefore`).
         // Internal: the branch was minted in this module just above.
         absorb_debug_records(
-            module,
+            &edit,
             split_id,
             branch.slot_trusting_same_module(),
             DebugRecordPlacement::After,
         );
         // BI->setDebugLoc(Loc);
-        set_debug_location(own, branch.slot_trusting_same_module(), location);
+        edit.set_split_branch_location(branch.slot_trusting_same_module(), location);
         edit.complete();
         Ok(BasicBlock::from_parts(new_id, own, self.ty))
     }
@@ -1859,21 +1921,6 @@ fn is_atom_field<B: ModuleBrand>(field: &MetadataField<B>) -> bool {
 /// under which `DILocation::getWithoutAtom` builds a new location.
 fn is_nonzero_atom_field<B: ModuleBrand>(field: &MetadataField<B>) -> bool {
     is_atom_field(field) && !matches!(field.value(), MetadataFieldValue::Integer(0))
-}
-
-/// `BI->setDebugLoc(Loc)` on a branch created a moment earlier: the location
-/// becomes its `!dbg` attachment, and an empty `Loc` leaves none.
-fn set_debug_location<B: ModuleBrand>(
-    module: ModuleRef<'_, B>,
-    instruction: ValueSlot,
-    location: Option<MetadataId<StoredBrand>>,
-) {
-    let Some(location) = location else {
-        return;
-    };
-    if let ValueKindData::Instruction(data) = &module.value_data(instruction).kind {
-        data.initialize_split_branch_location(location);
-    }
 }
 
 impl<
@@ -1934,15 +1981,15 @@ impl<
 > SetName<'ctx, B> for BasicBlock<'ctx, R, Term, B, Params, C>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        BasicBlock::set_name(&self, module_token, name)
+        BasicBlock::set_name(&self, key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        BasicBlock::clear_name(&self, module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        BasicBlock::clear_name(&self, key)
     }
 }
 impl<
@@ -2055,13 +2102,19 @@ mod tests {
 
     #[test]
     fn erased_block_value_narrows_to_dyn_params_label() {
-        let m = crate::module_new!("bp-slice1-narrow").expect("fresh module");
+        let mut m_owner = crate::module_new!("bp-slice1-narrow").expect("fresh module");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let void_ty = m.void_type().as_type();
         let fn_ty = m
             .function_type_no_parameters(void_ty)
             .expect("valid function type");
         let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-        let bb = m.view(f).append_basic_block(&m, "entry");
+        let bb = m
+            .resolve(f)
+            .expect("live ID")
+            .append_basic_block(&mut m_layout, "entry")
+            .expect("append block");
 
         // A label recovered from an untyped `Value` carries no static
         // parameter promise, so it must land in the `BlockParamsDyn`
@@ -2079,13 +2132,19 @@ mod tests {
 
     #[test]
     fn label_to_erased_round_trips_to_dyn_params() {
-        let m = crate::module_new!("bp-slice1-roundtrip").expect("fresh module");
+        let mut m_owner = crate::module_new!("bp-slice1-roundtrip").expect("fresh module");
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         let void_ty = m.void_type().as_type();
         let fn_ty = m
             .function_type_no_parameters(void_ty)
             .expect("valid function type");
         let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-        let bb = m.view(f).append_basic_block(&m, "entry");
+        let bb = m
+            .resolve(f)
+            .expect("live ID")
+            .append_basic_block(&mut m_layout, "entry")
+            .expect("append block");
         let label = bb.label();
 
         let round: BasicBlockLabel<'_, Dyn, _, BlockParamsDyn> = label

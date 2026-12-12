@@ -107,9 +107,9 @@ fn build_trunc_emits_trunc_to_dst_type() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i64_ty.as_type()])?;
     let f = m.add_function_dyn("narrow", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
     let truncated = b.trunc(arg, i32_ty, "narrow")?;
     b.ret(truncated)?;
 
@@ -146,9 +146,9 @@ fn build_trunc_dyn_runtime_check_widening_rejected() -> Result<(), IrError> {
     let dyn_i64: IntType<'_, IntDyn, _> = m.custom_width_int_type(64)?;
     let fn_ty = m.function_type(dyn_i64.as_type(), [dyn_i32.as_type()])?;
     let f = m.add_function_dyn("bad", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, IntDyn, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, IntDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let err = b
         .trunc_dyn(arg, dyn_i64, "bad")
         .expect_err("trunc to wider type must error");
@@ -174,9 +174,9 @@ fn build_trunc_preserves_anonymous_slot_naming() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i64_ty.as_type()])?;
     let f = m.add_function_dyn("anon", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
     let t = b.trunc(arg, i32_ty, "")?;
     b.ret(t)?;
 
@@ -196,9 +196,9 @@ fn build_zext_static_static_emits_zext() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("widen", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let widened = b.zext(arg, i64_ty, "z")?;
     b.ret(widened)?;
 
@@ -218,9 +218,9 @@ fn build_sext_static_static_emits_sext() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("widen", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let widened = b.sext(arg, i64_ty, "s")?;
     b.ret(widened)?;
 
@@ -241,12 +241,12 @@ fn default_constant_folder_folds_zext_to_constant() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("widen", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let value: IntValue<'_, i32, _> = i32_ty.const_int(42_i32).as_erased().try_into()?;
     let result = b.zext(value, i64_ty, "z")?;
     let folded =
-        ConstantIntValue::<i64, _>::try_from(Constant::try_from(b.view(result).as_erased())?)?;
+        ConstantIntValue::<i64, _>::try_from(Constant::try_from(b.resolve(result)?.as_erased())?)?;
     assert_eq!(folded.ap_int().try_zext_u64(), Some(42));
     Ok(())
 }
@@ -263,9 +263,9 @@ fn typed_zext_nneg_prints_flag() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("widen", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let widened = b.zext_with_flags(arg, i64_ty, ZextFlags::new().nneg(), "res")?;
     b.ret(widened)?;
     let text = format!("{m}");
@@ -291,9 +291,9 @@ fn typed_trunc_nuw_nsw_prints_flags() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i32_ty, [i64_ty.as_type()])?;
     let f = m.add_function_dyn("narrow", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
     let truncated = b.trunc_with_flags(arg, i32_ty, TruncFlags::new().nuw().nsw(), "res")?;
     b.ret(truncated)?;
     let text = format!("{m}");
@@ -316,9 +316,9 @@ fn typed_uitofp_nneg_prints_flag() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("to_float", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let converted = b.ui_to_fp_with_flags(arg, f32_ty, UiToFpFlags::new().nneg(), "res")?;
     b.ret(converted)?;
     let text = format!("{m}");

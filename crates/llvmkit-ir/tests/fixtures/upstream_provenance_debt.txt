@@ -296,7 +296,6 @@ crates/llvmkit-ir/tests/id_roundtrip.rs::try_view_returns_none_for_a_foreign_tag
 crates/llvmkit-ir/tests/id_roundtrip.rs::try_view_returns_some_for_owned_ids
 crates/llvmkit-ir/tests/id_roundtrip.rs::typed_ids_are_call_args
 crates/llvmkit-ir/tests/id_roundtrip.rs::typed_ids_lift_at_operand_positions
-crates/llvmkit-ir/tests/id_roundtrip.rs::view_panics_on_a_foreign_tag
 crates/llvmkit-ir/tests/id_roundtrip.rs::view_works_on_verified_module
 crates/llvmkit-ir/tests/matchers.rs::m_phi_binds_phi_kind
 crates/llvmkit-ir/tests/matchers.rs::m_phi_composes_with_m_one_use

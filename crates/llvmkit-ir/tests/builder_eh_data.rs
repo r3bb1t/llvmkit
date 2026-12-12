@@ -20,13 +20,13 @@ fn landingpad_cleanup_only() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("f.no_personality", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let exception = m.view(f).append_basic_block(m, "exception");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let exception = m.resolve(f)?.append_basic_block(&mut key, "exception")?;
     {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         bb_b.ret_void()?;
     }
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exception);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exception)?;
     let lp = b.landingpad(i8_ty.as_type(), true, "cleanup")?;
     let _closed = lp.finish();
     b.ret_void()?;
@@ -57,13 +57,13 @@ fn landingpad_cleanup_plus_catch() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("instructions.landingpad", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let catch2 = m.view(f).append_basic_block(m, "catch2");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let catch2 = m.resolve(f)?.append_basic_block(&mut key, "catch2")?;
     {
-        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+        let bb_b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
         bb_b.ret_void()?;
     }
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(catch2);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(catch2)?;
     let null_ptr = ptr_ty.const_null();
     let lp = b.landingpad(i32_ty.as_type(), true, "")?;
     let _closed = lp.add_catch_clause(null_ptr)?.finish();
@@ -93,8 +93,8 @@ fn resume_i32_undef() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let exc = m.view(f).append_basic_block(m, "exc");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exc);
+    let exc = m.resolve(f)?.append_basic_block(&mut key, "exc")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exc)?;
     let undef = i32_ty.as_type().undef();
     let _ = b.resume(undef, "")?;
     let text = format!("{m}");
@@ -116,8 +116,8 @@ fn landingpad_followed_by_resume() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let fn_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("g", fn_ty, Linkage::External)?;
-    let exc = m.view(f).append_basic_block(m, "exc");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exc);
+    let exc = m.resolve(f)?.append_basic_block(&mut key, "exc")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exc)?;
     let lp = b.landingpad(i32_ty.as_type(), true, "cleanup")?;
     let _closed = lp.finish();
     let undef = i32_ty.as_type().undef();

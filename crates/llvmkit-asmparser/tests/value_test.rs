@@ -8,12 +8,16 @@ use llvmkit_asmparser::parser;
 #[test]
 fn set_name_shrink() {
     let module_string = concat!("define void @f1() {\n", "bb0:\n", "  ret void\n", "}\n");
-    let m = parser::parse_dynamic(module_string).expect("the module parses");
+    let mut module = parser::parse_dynamic(module_string).expect("the module parses");
 
-    let f = m.view(m.function_dyn("f1").expect("@f1 is declared"));
+    let mut key = module.layout_token();
+    let m = key.module();
+    let f = m
+        .resolve(m.function_dyn("f1").expect("@f1 is declared"))
+        .expect("live ID");
     let mut name = f.name().unwrap_or_default();
     name.pop();
-    f.set_name(&m, name)
+    f.set_name(&mut key, name)
         .expect("the shortened name is accepted");
     assert_eq!(f.name().unwrap_or_default(), "f");
 }

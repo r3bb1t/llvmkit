@@ -18,13 +18,21 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("c");
+    let mut key = module.layout_token();
+    let m = key.module();
     let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)
         .unwrap()
         .as_function();
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let b = IrBuilder::new_for::<()>(&mut key).try_position_at_end(entry).unwrap();
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let b = IrBuilder::new_for::<()>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
     let (_terminated_bb, _term) = b.ret_void().unwrap();
     // `ret_void` took `b` by value: there is no builder left to terminate
     // a second time.

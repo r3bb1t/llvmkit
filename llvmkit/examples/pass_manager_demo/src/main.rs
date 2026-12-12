@@ -46,29 +46,29 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
     let m = key.module();
     let i32_ty = m.i32_type();
     let f = m.add_typed_function::<i32, (bool, i32, i32), _>("select_or_add", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(key, "else")?;
     // `merge`'s single `i32` parameter is the diamond's head-phi: the `then`
     // and `else` arms carry their values in as block arguments below.
     let bwp = IrBuilder::new_for::<i32>(key);
     let (merge, params) =
-        bwp.append_block_with_params(m.view(f).as_function(), &[i32_ty.as_type()], "merge")?;
+        bwp.append_block_with_params(m.resolve(f)?.as_function(), &[i32_ty.as_type()], "merge")?;
     let then_label = then_bb.id();
     let else_label = else_bb.id();
     let merge_label = merge.id();
 
-    let (cond, x, y) = m.view(f).params();
+    let (cond, x, y) = m.resolve(f)?.params();
 
     IrBuilder::at_end(key, entry)?.cond_br(cond, then_label, else_label)?;
 
     let bt = IrBuilder::at_end(key, then_bb)?;
     let add_xy = bt.int_add(x, y, "add_xy")?;
-    bt.br_with_args(merge_label, &[m.view(add_xy).as_erased()])?;
+    bt.br_with_args(merge_label, &[m.resolve(add_xy)?.as_erased()])?;
 
     let be = IrBuilder::at_end(key, else_bb)?;
     let sub_xy = be.int_sub(x, y, "sub_xy")?;
-    be.br_with_args(merge_label, &[m.view(sub_xy).as_erased()])?;
+    be.br_with_args(merge_label, &[m.resolve(sub_xy)?.as_erased()])?;
 
     let bm = IrBuilder::at_end(key, merge)?;
     // `params[0]` is `merge`'s head-phi, seeded with `[ %add_xy, %then ]` and
@@ -89,12 +89,12 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
         .function_dyn("select_or_add")
         .expect("demo function is present");
     let entry = m
-        .view(function)
+        .resolve(function)?
         .entry_block()
         .expect("demo function has an entry block")
         .id();
     let merge = m
-        .view(function)
+        .resolve(function)?
         .basic_blocks()
         .find(|bb| bb.name().as_deref() == Some("merge"))
         .expect("demo function has a merge block")

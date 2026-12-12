@@ -14,11 +14,11 @@
 //! (`Module::getValueSymbolTable`).
 
 use core::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
-use crate::NamedPublicationError;
-use crate::value::{ValueData, ValueSlot};
+use super::module::PendingSemanticEdit;
+use super::value::ValueSlot;
+use crate::{IrError, IrResult, NamedPublicationError};
 
 /// Flat name → value-id table. Wrapped in `RefCell` so the same
 /// `&'ctx Function<'ctx>` borrow can read and write it.
@@ -28,7 +28,7 @@ pub(crate) struct ValueSymbolTable {
     last_unique: Cell<u32>,
     // Let a unit test fill the suffix space without allocating billions of names.
     #[cfg(test)]
-    test_suffix_mask: Option<u32>,
+    test_suffix_mask: Cell<Option<u32>>,
 }
 
 fn unique_spelling(requested: &str, suffix: u32, append_dot: bool) -> String {
@@ -46,79 +46,239 @@ fn unique_spelling(requested: &str, suffix: u32, append_dot: bool) -> String {
     candidate
 }
 
+/// A spelling chosen against the live table plus any earlier members
+/// of this compound edit. There is no callback between planning and
+/// publication. Consume these in declaration order under the same guard.
+pub(super) struct PreparedLocalName<'a> {
+    table: &'a ValueSymbolTable,
+    spelling: String,
+    suffix: u32,
+}
+
+impl PreparedLocalName<'_> {
+    /// Set the new binding before dropping the old one, as in
+    /// `Value::setNameImpl`. A moved value may still carry the spelling
+    /// it had in another table, hence the identity check on removal.
+    pub(super) fn publish(self, edit: &PendingSemanticEdit<'_>, id: ValueSlot) {
+        let value = edit.core().context().value_data(id);
+        let mut current = value.name.borrow_mut();
+        let next = if self.spelling.is_empty() {
+            None
+        } else {
+            self.table
+                .bind(edit, self.spelling.clone(), id, self.suffix);
+            Some(self.spelling)
+        };
+        if let Some(old) = current.as_deref()
+            && Some(old) != next.as_deref()
+        {
+            self.table.remove_value_name(edit, old, id);
+        }
+        *current = next;
+    }
+}
+
+/// A temporary overlay for names reserved by an edit. Existing bindings
+/// remain in the live table. Nothing changes there if preflight fails.
+pub(super) struct LocalNamePlan<'a> {
+    table: &'a ValueSymbolTable,
+    pending: HashSet<String>,
+    suffix: u32,
+}
+
+impl<'a> LocalNamePlan<'a> {
+    pub(super) fn prepare(
+        &mut self,
+        requested: &str,
+    ) -> Result<PreparedLocalName<'a>, NamedPublicationError> {
+        let spelling = self
+            .table
+            .select(requested, false, &mut self.suffix, |name| {
+                self.pending.contains(name)
+            })?;
+        if !spelling.is_empty() {
+            self.pending.insert(spelling.clone());
+        }
+        Ok(PreparedLocalName {
+            table: self.table,
+            spelling,
+            suffix: self.suffix,
+        })
+    }
+}
+
+/// FunctionBuilder may set a slot repeatedly. Simulate the renames
+/// against an empty namespace, releasing the previous spelling only
+/// after choosing its replacement, like Value::setNameImpl.
+pub(super) struct ParameterNames {
+    names: HashMap<usize, String>,
+    suffix: u32,
+}
+
+impl ParameterNames {
+    pub(super) fn prepare(count: usize, requests: Vec<(u32, String)>) -> IrResult<Self> {
+        let mut names = HashMap::<usize, String>::new();
+        let empty = ValueSymbolTable::new();
+        let mut plan = empty.local_name_plan();
+        for (index, requested) in requests {
+            let slot = usize::try_from(index).unwrap_or(usize::MAX);
+            if slot >= count {
+                return Err(IrError::ArgumentIndexOutOfRange {
+                    index,
+                    count: u32::try_from(count).unwrap_or(u32::MAX),
+                });
+            }
+            if names.get(&slot).is_some_and(|name| name == &requested) {
+                continue;
+            }
+            let name = plan.prepare(&requested)?;
+            if let Some(old) = names.insert(slot, name.spelling) {
+                plan.pending.remove(&old);
+            }
+        }
+        Ok(Self {
+            names,
+            suffix: plan.suffix,
+        })
+    }
+
+    pub(super) fn publish(
+        self,
+        edit: &PendingSemanticEdit<'_>,
+        table: &ValueSymbolTable,
+        args: &[ValueSlot],
+    ) {
+        table.last_unique.set(self.suffix);
+        for (index, name) in self.names {
+            // The declaration used the exact signature admitted in prepare.
+            table.bind_fresh(edit, args[index], &name);
+        }
+    }
+}
+
+type PendingInsertion<'a, T> = (ValueSlot, (T, PendingSemanticEdit<'a>));
+
 impl ValueSymbolTable {
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// Validate and reserve a fresh instruction's nonempty name before inserting it.
-    ///
-    /// The private insertion closure puts the selected name directly in the
-    /// new value. It must leave the table alone and retain the edit guard
-    /// until this method returns. A failed insertion leaves the bindings
-    /// and suffix counter unchanged.
-    pub(super) fn insert_local_name<T, E: From<NamedPublicationError>>(
+    pub(super) fn validate_name(requested: &str) -> Result<(), NamedPublicationError> {
+        if requested.contains('\0') {
+            return Err(NamedPublicationError::ContainsNul(requested.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// LLVM advances the same uint32_t counter for each collision,
+    /// including across distinct requested names. Use a private copy
+    /// until the associated publication succeeds. The starting suffix
+    /// is the last candidate before a full cycle.
+    fn select(
         &self,
         requested: &str,
-        insert: impl FnOnce(String) -> Result<(ValueSlot, T), E>,
-    ) -> Result<T, E> {
-        if requested.contains('\0') {
-            return Err(NamedPublicationError::ContainsNul(requested.to_owned()).into());
+        append_dot: bool,
+        suffix: &mut u32,
+        pending: impl Fn(&str) -> bool,
+    ) -> Result<String, NamedPublicationError> {
+        Self::validate_name(requested)?;
+        let names = self.by_name.borrow();
+        let occupied = |name: &str| names.contains_key(name) || pending(name);
+        if requested.is_empty() || !occupied(requested) {
+            return Ok(requested.to_owned());
         }
-        let mut names = self.by_name.borrow_mut();
-        // Avoid allocating an owned key for the unchanged spelling on collisions.
-        if !names.contains_key(requested)
-            && let Entry::Vacant(entry) = names.entry(requested.to_owned())
-        {
-            let (slot, value) = insert(entry.key().clone())?;
-            entry.insert(slot);
-            return Ok(value);
+        let mask = u32::MAX;
+        #[cfg(test)]
+        let mask = self.test_suffix_mask.get().unwrap_or(mask);
+        for _ in 0..=mask {
+            *suffix = suffix.wrapping_add(1) & mask;
+            let candidate = unique_spelling(requested, *suffix, append_dot);
+            if !occupied(&candidate) {
+                return Ok(candidate);
+            }
         }
-        let starting_suffix = self.last_unique.get();
-        let mut suffix = starting_suffix;
-        loop {
-            suffix = suffix.wrapping_add(1);
-            #[cfg(test)]
-            if let Some(mask) = self.test_suffix_mask {
-                suffix &= mask;
-            }
-            if let Entry::Vacant(entry) = names.entry(unique_spelling(requested, suffix, false)) {
-                let (slot, value) = insert(entry.key().clone())?;
-                entry.insert(slot);
-                self.last_unique.set(suffix);
-                return Ok(value);
-            }
-            if suffix == starting_suffix {
-                return Err(NamedPublicationError::NameExhausted.into());
-            }
+        Err(NamedPublicationError::NameExhausted)
+    }
+
+    pub(super) fn local_name_plan(&self) -> LocalNamePlan<'_> {
+        LocalNamePlan {
+            table: self,
+            pending: HashSet::new(),
+            suffix: self.last_unique.get(),
         }
     }
 
-    pub(crate) fn create_value_name(
+    pub(super) fn prepare_local_names<'a>(
+        &self,
+        requested: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<PreparedLocalName<'_>>, NamedPublicationError> {
+        let mut plan = self.local_name_plan();
+        requested
+            .into_iter()
+            .map(|name| plan.prepare(name))
+            .collect()
+    }
+
+    pub(super) fn prepare_local_name(
         &self,
         requested: &str,
-        id: ValueSlot,
+    ) -> Result<PreparedLocalName<'_>, NamedPublicationError> {
+        self.prepare_name(requested, false)
+    }
+
+    pub(super) fn prepare_name(
+        &self,
+        requested: &str,
         append_dot: bool,
-    ) -> String {
-        let mut map = self.by_name.borrow_mut();
-        if !map.contains_key(requested) {
-            let final_name = requested.to_owned();
-            map.insert(final_name.clone(), id);
-            return final_name;
-        }
+    ) -> Result<PreparedLocalName<'_>, NamedPublicationError> {
+        let mut suffix = self.last_unique.get();
+        let spelling = self.select(requested, append_dot, &mut suffix, |_| false)?;
+        Ok(PreparedLocalName {
+            table: self,
+            spelling,
+            suffix,
+        })
+    }
 
-        loop {
-            // `S << ++LastUnique;` on a `uint32_t`, which wraps to 0 past
-            // `UINT32_MAX` and keeps searching.
-            let next_unique = self.last_unique.get().wrapping_add(1);
-            self.last_unique.set(next_unique);
-
-            let candidate = unique_spelling(requested, next_unique, append_dot);
-            if !map.contains_key(&candidate) {
-                map.insert(candidate.clone(), id);
-                return candidate;
-            }
+    /// The caller has already selected a fresh global or argument binding.
+    pub(super) fn bind_fresh(&self, edit: &PendingSemanticEdit<'_>, id: ValueSlot, name: &str) {
+        if !name.is_empty() {
+            self.bind(edit, name.to_owned(), id, self.last_unique.get());
+            *edit.core().context().value_data(id).name.borrow_mut() = Some(name.to_owned());
         }
+    }
+
+    fn bind(&self, _edit: &PendingSemanticEdit<'_>, name: String, id: ValueSlot, suffix: u32) {
+        self.by_name.borrow_mut().insert(name, id);
+        self.last_unique.set(suffix);
+    }
+
+    /// The closure must hand back the pending edit alongside the inserted
+    /// instruction. Completion is possible only after binding the name.
+    pub(super) fn insert_local_name<'a, T, E: From<NamedPublicationError>>(
+        &self,
+        requested: &str,
+        insert: impl FnOnce(String) -> Result<PendingInsertion<'a, T>, E>,
+    ) -> Result<(T, PendingSemanticEdit<'a>), E> {
+        let name = self.prepare_local_name(requested)?;
+        let (slot, (value, edit)) = insert(name.spelling.clone())?;
+        self.bind(&edit, name.spelling, slot, name.suffix);
+        Ok((value, edit))
+    }
+
+    #[cfg(test)]
+    fn create_value_name(&self, requested: &str, id: ValueSlot, append_dot: bool) -> String {
+        let name = self
+            .prepare_name(requested, append_dot)
+            .expect("available spelling");
+        let owner = crate::Module::dynamic("table");
+        let edit = owner
+            .core_ref()
+            .begin_semantic_edit()
+            .expect("fresh revision");
+        self.bind(&edit, name.spelling.clone(), id, name.suffix);
+        edit.complete();
+        name.spelling
     }
 
     /// The value named `name`, if any. Mirrors `ValueSymbolTable::lookup`;
@@ -128,58 +288,17 @@ impl ValueSymbolTable {
         self.by_name.borrow().get(name).copied()
     }
 
-    /// Rename `value` (slot `id`) through this table and store the name it
-    /// ends up with: `Value::setNameImpl`'s symbol-table arm, with the
-    /// `ValueName` it keeps on the value spelled as [`ValueData::name`]. The
-    /// one routine both kinds of table run — a function's for its locals, the
-    /// module's for its global values; `append_dot` is
-    /// `ValueSymbolTable::makeUniqueName`'s choice, which the caller knows.
-    pub(crate) fn set_value_name(
-        &self,
-        value: &ValueData,
-        id: ValueSlot,
-        requested: Option<&str>,
-        append_dot: bool,
-    ) {
-        let current = value.name.borrow().clone();
-        let final_name = self.rename_value(current.as_deref(), requested, id, append_dot);
-        *value.name.borrow_mut() = final_name;
+    pub(super) fn remove_binding(&self, edit: &PendingSemanticEdit<'_>, id: ValueSlot) {
+        let value = edit.core().context().value_data(id);
+        if let Some(name) = value.name.borrow().as_deref() {
+            self.remove_value_name(edit, name, id);
+        }
     }
 
-    pub(crate) fn remove_value_name(&self, name: &str, id: ValueSlot) {
+    fn remove_value_name(&self, _edit: &PendingSemanticEdit<'_>, name: &str, id: ValueSlot) {
         let mut map = self.by_name.borrow_mut();
         if map.get(name).copied() == Some(id) {
             map.remove(name);
-        }
-    }
-
-    pub(crate) fn rename_value(
-        &self,
-        current: Option<&str>,
-        requested: Option<&str>,
-        id: ValueSlot,
-        append_dot: bool,
-    ) -> Option<String> {
-        let current = current.filter(|name| !name.is_empty());
-        let requested = requested.filter(|name| !name.is_empty());
-        if requested == current {
-            return current.map(str::to_owned);
-        }
-
-        match requested {
-            Some(requested_name) => {
-                let final_name = self.create_value_name(requested_name, id, append_dot);
-                if let Some(current_name) = current {
-                    self.remove_value_name(current_name, id);
-                }
-                Some(final_name)
-            }
-            None => {
-                if let Some(current_name) = current {
-                    self.remove_value_name(current_name, id);
-                }
-                None
-            }
         }
     }
 }
@@ -240,7 +359,7 @@ mod tests {
         table.last_unique.set(u32::MAX);
 
         assert!(matches!(
-            table.insert_local_name("sum\0", |_| -> crate::IrResult<(ValueSlot, ())> {
+            table.insert_local_name::<(), IrError>("sum\0", |_| {
                 panic!("invalid names must be refused before insertion")
             }),
             Err(IrError::InvalidValueName {
@@ -249,18 +368,23 @@ mod tests {
             })
         ));
         assert!(matches!(
-            table.insert_local_name("sum", |spelling| {
+            table.insert_local_name::<(), IrError>("sum", |spelling| {
                 assert_eq!(spelling, "sum1");
-                Err::<(ValueSlot, ()), _>(IrError::EditRevisionExhausted)
+                Err(IrError::EditRevisionExhausted)
             }),
             Err(IrError::EditRevisionExhausted)
         ));
         assert_eq!(table.last_unique.get(), u32::MAX);
         assert_eq!(table.lookup("sum1"), None);
 
-        let spelling = table
-            .insert_local_name("sum", |spelling| Ok::<_, IrError>((emitted, spelling)))
+        let owner = crate::Module::dynamic("instruction-name");
+        let (spelling, edit) = table
+            .insert_local_name("sum", |spelling| {
+                let edit = owner.core_ref().begin_semantic_edit()?;
+                Ok::<_, IrError>((emitted, (spelling, edit)))
+            })
             .expect("emit into the selected vacancy");
+        edit.complete();
         assert_eq!(spelling, "sum1");
         assert_eq!(table.last_unique.get(), 1);
         assert_eq!(table.lookup("sum"), Some(original));

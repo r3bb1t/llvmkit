@@ -1,0 +1,243 @@
+//! Admission and publication regressions specific to llvmkit's owned SSA state.
+
+use llvmkit_ir::{
+    Analyses, CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgTerminator, DynBrand,
+    FunctionPhases, IrError, IrResult, Linkage, Module, PatchBody, PhiIncoming, PhiIncomingValue,
+    PhiInsertion, SsaBuilder, SsaState, iterative_function, iterative_patch, run_function_pass,
+};
+
+/// llvmkit-specific checks before BasicBlock::Create and
+/// SSAUpdater::Initialize. DynBrand admits independent runtime owners.
+#[test]
+fn foreign_variable_types_and_bad_block_names_preserve_the_session() -> IrResult<()> {
+    let other = Module::dynamic("other");
+    let mut module = Module::dynamic("local");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+    let int = other.custom_width_int_type(17)?;
+    let float = other
+        .half_type()
+        .as_type()
+        .try_into()
+        .expect("floating-point type");
+    let pointer = other.ptr_type_in::<0>();
+    assert!(matches!(
+        b.declare_int_var_dyn(int, "x"),
+        Err(IrError::ForeignType)
+    ));
+    assert!(matches!(
+        b.declare_int_var_dyn_poison(int, "x"),
+        Err(IrError::ForeignType)
+    ));
+    assert!(matches!(
+        b.declare_float_var_dyn(float, "x"),
+        Err(IrError::ForeignType)
+    ));
+    assert!(matches!(
+        b.declare_float_var_dyn_poison(float, "x"),
+        Err(IrError::ForeignType)
+    ));
+    assert!(matches!(
+        b.declare_pointer_var_in_addrspace(pointer, "x"),
+        Err(IrError::ForeignType)
+    ));
+    assert!(matches!(
+        b.declare_pointer_var_in_addrspace_poison(pointer, "x"),
+        Err(IrError::ForeignType)
+    ));
+    assert!(matches!(
+        b.create_block("bad\0name"),
+        Err(llvmkit_ir::NamedPublicationError::ContainsNul(_))
+    ));
+    assert!(ir.resolve(f)?.entry_block().is_none());
+    let entry = b.create_block("entry")?;
+    b.switch_to_block(entry)?;
+    b.ret_void()?;
+    b.finish()?;
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific. Unlike LLVM's SSAUpdater::GetValueAtEndOfBlock,
+/// a builder can restore a snapshot taken before a declaration or block.
+#[test]
+fn restored_state_rejects_abandoned_declarations_and_blocks() -> IrResult<()> {
+    let mut module = Module::dynamic("snapshot");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let entry =
+        SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?.create_block("entry")?;
+    let mut restored = state.clone();
+    let (x, block) = {
+        let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        (b.declare_int_var::<i32, _>("x"), b.create_block("new")?)
+    };
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut restored)?;
+    b.switch_to_block(entry)?;
+    let y = b.declare_int_var::<i32, _>("y");
+    b.def_int_var(y, 1_i32)?;
+    assert!(matches!(
+        b.def_int_var(x, 2_i32),
+        Err(IrError::SsaForeignVariable)
+    ));
+    assert!(matches!(b.use_int_var(x), Err(IrError::SsaForeignVariable)));
+    assert!(matches!(b.br(block), Err(IrError::SsaForeignBlock)));
+    assert_eq!(
+        b.use_int_var(y)?.as_erased(),
+        ir.i32_type().const_int(1).as_erased()
+    );
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM's SSAUpdater::GetValueInMiddleOfBlock can
+/// simplify and erase a PHI. A prior snapshot must not reissue its ID.
+#[test]
+fn restored_state_rejects_a_retired_incomplete_phi() -> IrResult<()> {
+    let mut module = Module::dynamic("retired");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let (next, x, phi) = {
+        let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+        let entry = b.create_block("entry")?;
+        let next = b.create_block("next")?;
+        let x = b.declare_int_var::<i32, _>("x");
+        b.switch_to_block(entry)?;
+        b.def_int_var(x, 1_i32)?;
+        b.br(next)?;
+        b.switch_to_block(next)?;
+        (next, x, b.use_int_var(x)?.id())
+    };
+    let mut restored = state.clone();
+    SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?.seal_block(next)?;
+    assert!(ir.try_view(phi).is_none());
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut restored)?;
+    b.switch_to_block(next)?;
+    assert!(matches!(b.use_int_var(x), Err(IrError::ErasedValueId)));
+    assert!(matches!(b.seal_block(next), Err(IrError::ErasedValueId)));
+    Ok(())
+}
+
+/// llvmkit-specific admission before SSAUpdater::AddAvailableValue.
+/// Mirrors the cross-function restriction in VerifierTest.CrossFunctionRef.
+#[test]
+fn ssa_definitions_require_a_local_or_global_definition() -> IrResult<()> {
+    let mut module = Module::dynamic("definitions");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let g = ir.add_typed_function::<(), (i32,), _>("g", Linkage::External)?;
+    let (foreign,) = ir.resolve(g)?.params();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+    let entry = b.create_block("entry")?;
+    let x = b.declare_int_var::<i32, _>("x");
+    b.switch_to_block(entry)?;
+    b.def_int_var(x, 1_i32)?;
+    assert!(matches!(b.def_int_var(x, foreign), Err(IrError::Block(_))));
+    assert_eq!(
+        b.use_int_var(x)?.as_erased(),
+        ir.i32_type().const_int(1).as_erased()
+    );
+    b.ret_void()?;
+    b.finish()?;
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific refusal before BasicBlock::Create and PHINode::Create.
+/// The rejected name follows a colliding name in each batch.
+#[test]
+fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
+    let mut module = Module::dynamic("plan");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = ir
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function();
+    let mut state = SsaState::for_function(ir, ir.resolve(f)?)?;
+    let mut b = SsaBuilder::for_function(&mut key, ir.resolve(f)?, &mut state)?;
+    let entry = b.create_block("entry")?;
+    let exit = b.create_block("exit")?;
+    b.switch_to_block(entry)?;
+    b.br(exit)?;
+    b.switch_to_block(exit)?;
+    b.ret_void()?;
+    b.finish()?;
+    let verified = module.verify()?;
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let exit = function.basic_blocks().last().unwrap().id();
+            let mut plan = CfgEditPlan::new();
+            for name in ["entry", "bad\0name"] {
+                let pending = plan.reserve_block(CfgBlockPlacement::End, name);
+                plan.terminate_block(
+                    pending,
+                    CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                        block: exit,
+                        incoming: vec![],
+                    }),
+                )?;
+            }
+            assert!(matches!(
+                editor.apply_cfg_edit(plan),
+                Err(IrError::InvalidValueName { .. })
+            ));
+            assert!(!editor.is_dirty());
+            assert_eq!(editor.pending_cfg_updates().len(), 0);
+            assert_eq!(function.basic_blocks().len(), 2);
+            Ok(())
+        })
+    });
+    let verified = run_function_pass(pass, verified, f.as_dyn(), &mut Analyses::new())?.verify()?;
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            phases.edit(|editor| {
+                let function = editor.function();
+                let entry = function.entry_block().unwrap().id();
+                let exit = function.basic_blocks().last().unwrap().id();
+                let value = editor.module().i32_type().const_int(1).as_erased();
+                let phi = |name| {
+                    PhiInsertion::new(
+                        exit,
+                        value.ty(),
+                        name,
+                        vec![PhiIncoming::new(
+                            PhiIncomingValue::ExistingValue(value.id()),
+                            entry,
+                        )],
+                    )
+                };
+                assert!(matches!(
+                    editor.insert_phi_batch_erased(&[phi("entry"), phi("bad\0name")]),
+                    Err(IrError::InvalidValueName { .. })
+                ));
+                assert!(!value.has_uses());
+                assert!(!editor.is_dirty());
+                let inserted = editor.insert_phi_batch_erased(&[phi("entry"), phi("entry")])?;
+                let names: Vec<_> = inserted
+                    .iter()
+                    .map(|&id| Ok(editor.module().resolve(id)?.name()))
+                    .collect::<IrResult<_>>()?;
+                assert_eq!(names, [Some("entry1".into()), Some("entry2".into())]);
+                Ok(())
+            })
+        },
+    );
+    run_function_pass(pass, verified, f.as_dyn(), &mut Analyses::new())?
+        .verify()
+        .map(|_| ())
+}

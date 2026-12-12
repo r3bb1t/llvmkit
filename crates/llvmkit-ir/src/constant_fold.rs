@@ -2,6 +2,10 @@
 //!
 //! Mirrors the pure-constant portions of `llvm/lib/IR/ConstantFold.cpp`.
 //!
+//! A fold may intern a new constant user and change existing reverse uses,
+//! even when its operands are read-only. Those operations borrow the module's
+//! layout token. Reading an aggregate element needs no writer.
+//!
 //! ## One module per fold
 //!
 //! A fold reads each handle through the module that minted it and builds its
@@ -38,7 +42,8 @@ use super::instr_types::{BinaryOpcode, CastOpcode, ShuffleMaskElem, UnaryOpcode}
 use super::instruction::{InstructionKindData, InstructionView};
 use super::instructions::{cast_is_valid, is_eliminable_cast_pair};
 use super::int_width::IntDyn;
-use super::module::{ModuleBrand, ModuleRef, ModuleView};
+use super::layout_token::LayoutToken;
+use super::module::{ModuleBrand, ModuleId, ModuleRef, ModuleView};
 use super::r#type::{IrType, Type, TypeData, TypeSlotAccess};
 use super::type_components::lanes;
 use super::unnamed_addr::UnnamedAddr;
@@ -49,6 +54,15 @@ use crate::support::alignment::Align;
 use crate::support::ap_float::{ApFloatCmpResult, ApFloatSemantics, ApFloatSign, NanPayload};
 use crate::support::ap_int::{ApInt, Signedness};
 
+impl<B: ModuleBrand> LayoutToken<'_, B> {
+    /// Fresh users change their operands' use lists. Validate the authority
+    /// before entering the folder, even when the answer might be cached.
+    pub(crate) fn admit_fold(&mut self, owner: ModuleId) -> IrResult<()> {
+        self.admit(owner)?;
+        self.module().core_ref().require_coherent()
+    }
+}
+
 /// Dispatch an instruction to the target-independent pure-constant folds
 /// mirrored from `llvm/lib/IR/ConstantFold.cpp`.
 ///
@@ -56,12 +70,14 @@ use crate::support::ap_int::{ApInt, Signedness};
 /// pure-constant fold. DataLayout / TLI analysis folds live in
 /// [`crate::analysis::constant_folding`].
 pub fn constant_fold_instruction<'ctx, B, C>(
+    key: &mut LayoutToken<'ctx, B>,
     instruction: &InstructionView<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>>
 where
     B: ModuleBrand + 'ctx,
     C: Capability,
 {
+    instruction.slot_in(key.module().id())?;
     let value = instruction.as_erased();
     // The operands are minted on the instruction's own reference, so a fold
     // keeps the instruction's capability (R12).
@@ -125,7 +141,7 @@ where
             let Some(src) = constant_from_id(module, fneg.src.get()) else {
                 return Ok(None);
             };
-            constant_fold_unary_instruction(UnaryOpcode::Fneg, src)
+            fold_resolved_unary(UnaryOpcode::Fneg, src)
         }
         InstructionKindData::Select(select) => {
             let Some(cond) = constant_from_id(module, select.cond.get()) else {
@@ -313,7 +329,20 @@ fn binary_instruction_parts(
     Some((opcode, data.lhs.get(), data.rhs.get()))
 }
 
-/// `dyn_cast<Constant>(V)` for the value at `id`.
+/// A placeholder and its constant users can still be rewritten by the
+/// parser. Even an identity or an absorber must leave those uses intact.
+#[inline]
+pub(super) fn unresolved<'ctx, B: ModuleBrand, C: Capability>(
+    operand: Constant<'ctx, B, C>,
+) -> bool {
+    operand
+        .module
+        .context()
+        .is_unresolved_constant(operand.slot_trusting_same_module())
+}
+
+/// `dyn_cast<Constant>(V)` for folding the value at `id`. LLVM uses an
+/// Argument for a local forward reference, so it fails that cast.
 ///
 /// `isa<Constant>` is true of every `GlobalValue` upstream. llvmkit stores each
 /// global kind in its own [`ValueKindData`] variant, so each is answered here as
@@ -325,6 +354,7 @@ pub(crate) fn constant_from_id<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 ) -> Option<Constant<'ctx, B, C>> {
     let data = module.context().value_data(id);
     match &data.kind {
+        ValueKindData::Constant(_) if module.context().is_unresolved_constant(id) => None,
         ValueKindData::Constant(_) => {
             Some(Constant::from_parts(Value::from_parts(id, module, data.ty)))
         }
@@ -366,6 +396,18 @@ where
 
 /// Fold a unary instruction with constant operands.
 pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
+    opcode: UnaryOpcode,
+    operand: Constant<'ctx, B, C>,
+) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(operand.module.id())?;
+    if unresolved(operand) {
+        return Ok(None);
+    }
+    fold_resolved_unary(opcode, operand)
+}
+
+pub(crate) fn fold_resolved_unary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: UnaryOpcode,
     operand: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
@@ -381,7 +423,7 @@ pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabilit
             if let Some((element_ty, lanes, scalable)) = operand.ty().data().as_vector() {
                 let element_ty = Type::new(element_ty, operand.module);
                 if let Some(splat) = operand.splat_value(false) {
-                    let Some(folded) = constant_fold_unary_instruction(opcode, splat)? else {
+                    let Some(folded) = fold_resolved_unary(opcode, splat)? else {
                         return Ok(None);
                     };
                     return vector_splat_constant(operand.ty(), folded);
@@ -398,7 +440,7 @@ pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabilit
                 };
                 let mut folded = Vec::with_capacity(elements.len());
                 for element in elements {
-                    let Some(result) = constant_fold_unary_instruction(opcode, element)? else {
+                    let Some(result) = fold_resolved_unary(opcode, element)? else {
                         return Ok(None);
                     };
                     folded.push(result);
@@ -419,12 +461,17 @@ pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabilit
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_binary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     constant_fold_binary_instruction_trusting_same_module(opcode, lhs, rhs)
 }
 
@@ -638,13 +685,18 @@ fn constant_expr_binary_opcode_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Errors with [`IrError::ForeignType`](crate::IrError::ForeignType) if `dest_ty` belongs to a module other
 /// than `operand`'s.
 pub fn constant_fold_cast_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(operand.module.id())?;
     // Boundary: the caller's destination type, admitted against `operand`'s
     // module.
     dest_ty.slot_in(operand.module.id())?;
+    if unresolved(operand) {
+        return Ok(None);
+    }
     constant_fold_cast_instruction_trusting_same_module(opcode, operand, dest_ty)
 }
 
@@ -861,12 +913,17 @@ fn fold_maybe_undesirable_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_compare_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     predicate: CmpPredicate,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     constant_fold_compare_instruction_trusting_same_module(predicate, lhs, rhs)
 }
 
@@ -1342,10 +1399,10 @@ pub(crate) fn global_is_dso_local<B: ModuleBrand>(
     id: ValueSlot,
 ) -> bool {
     match &module.context().value_data(id).kind {
-        ValueKindData::GlobalVariable(data) => data.is_dso_local(),
+        ValueKindData::GlobalVariable(data) => data.properties().dso_local,
         ValueKindData::Function(data) => data.is_dso_local(),
-        ValueKindData::GlobalAlias(data) => data.dso_local.get(),
-        ValueKindData::GlobalIfunc(data) => data.dso_local.get(),
+        ValueKindData::GlobalAlias(data) => data.properties().dso_local,
+        ValueKindData::GlobalIfunc(data) => data.properties().dso_local,
         _ => false,
     }
 }
@@ -1371,10 +1428,10 @@ fn global_has_external_weak_linkage<B: ModuleBrand>(
 
 fn global_linkage<B: ModuleBrand>(module: ModuleView<'_, B>, id: ValueSlot) -> Option<Linkage> {
     match &module.context().value_data(id).kind {
-        ValueKindData::GlobalVariable(data) => Some(data.linkage.get()),
+        ValueKindData::GlobalVariable(data) => Some(data.properties().linkage),
         ValueKindData::Function(data) => Some(data.linkage()),
-        ValueKindData::GlobalAlias(data) => Some(data.linkage.get()),
-        ValueKindData::GlobalIfunc(data) => Some(data.linkage.get()),
+        ValueKindData::GlobalAlias(data) => Some(data.properties().linkage),
+        ValueKindData::GlobalIfunc(data) => Some(data.properties().linkage),
         _ => None,
     }
 }
@@ -1384,9 +1441,11 @@ fn global_has_global_unnamed_addr<B: ModuleBrand>(
     id: ValueSlot,
 ) -> bool {
     match &module.context().value_data(id).kind {
-        ValueKindData::GlobalVariable(data) => data.unnamed_addr.get() == UnnamedAddr::Global,
+        ValueKindData::GlobalVariable(data) => {
+            data.properties().unnamed_addr == UnnamedAddr::Global
+        }
         ValueKindData::Function(data) => *data.unnamed_addr.borrow() == UnnamedAddr::Global,
-        ValueKindData::GlobalAlias(data) => data.unnamed_addr.get() == UnnamedAddr::Global,
+        ValueKindData::GlobalAlias(data) => data.properties().unnamed_addr == UnnamedAddr::Global,
         _ => false,
     }
 }
@@ -1415,14 +1474,19 @@ fn type_is_empty<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if either arm belongs to a module
 /// other than `condition`'s.
 pub fn constant_fold_select_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     condition: Constant<'ctx, B, C>,
     true_value: Constant<'ctx, B, C>,
     false_value: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(condition.module.id())?;
     // Boundary: the caller's arms, admitted against `condition`'s module.
     let owner = condition.module.id();
     true_value.slot_in(owner)?;
     false_value.slot_in(owner)?;
+    if unresolved(condition) || unresolved(true_value) || unresolved(false_value) {
+        return Ok(None);
+    }
     constant_fold_select_instruction_trusting_same_module(condition, true_value, false_value)
 }
 
@@ -1549,11 +1613,16 @@ pub(crate) fn constant_fold_select_instruction_trusting_same_module<
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `index` belongs to a module other
 /// than `vector`'s.
 pub fn constant_fold_extract_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     vector: Constant<'ctx, B, C>,
     index: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(vector.module.id())?;
     // Boundary: the caller's index, admitted against `vector`'s module.
     index.slot_in(vector.module.id())?;
+    if unresolved(vector) || unresolved(index) {
+        return Ok(None);
+    }
     constant_fold_extract_element_instruction_trusting_same_module(vector, index)
 }
 
@@ -1696,15 +1765,20 @@ pub(crate) fn constant_fold_extract_element_instruction_trusting_same_module<
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `value` or `index` belongs to a
 /// module other than `vector`'s.
 pub fn constant_fold_insert_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     vector: Constant<'ctx, B, C>,
     value: Constant<'ctx, B, C>,
     index: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(vector.module.id())?;
     // Boundary: the caller's element and index, admitted against `vector`'s
     // module.
     let owner = vector.module.id();
     value.slot_in(owner)?;
     index.slot_in(owner)?;
+    if unresolved(vector) || unresolved(value) || unresolved(index) {
+        return Ok(None);
+    }
     constant_fold_insert_element_instruction_trusting_same_module(vector, value, index)
 }
 
@@ -1763,12 +1837,17 @@ pub(crate) fn constant_fold_insert_element_instruction_trusting_same_module<
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_shuffle_vector_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     mask: &[ShuffleMaskElem],
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     constant_fold_shuffle_vector_instruction_trusting_same_module(lhs, rhs, mask)
 }
 
@@ -1985,14 +2064,12 @@ pub fn constant_fold_extract_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: C
     aggregate: Constant<'ctx, B, C>,
     indices: &[u32],
 ) -> Option<Constant<'ctx, B, C>> {
-    // Base case: no indices, so return the entire value.
-    let Some((&first, rest)) = indices.split_first() else {
-        return Some(aggregate);
-    };
-    // `if (Constant *C = Agg->getAggregateElement(Idxs[0])) return
-    // ConstantFoldExtractValueInstruction(C, Idxs.slice(1)); return nullptr;`
-    let element = aggregate.aggregate_element(first)?;
-    constant_fold_extract_value_instruction(element, rest)
+    if unresolved(aggregate) {
+        return None;
+    }
+    indices
+        .iter()
+        .try_fold(aggregate, |value, &index| value.aggregate_element(index))
 }
 
 /// Fold an `insertvalue` with constant operands.
@@ -2000,13 +2077,18 @@ pub fn constant_fold_extract_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: C
 /// Errors with [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if `value` belongs to a module
 /// other than `aggregate`'s.
 pub fn constant_fold_insert_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     aggregate: Constant<'ctx, B, C>,
     value: Constant<'ctx, B, C>,
     indices: &[u32],
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(aggregate.module.id())?;
     // Boundary: the caller's inserted value, admitted against `aggregate`'s
     // module.
     value.slot_in(aggregate.module.id())?;
+    if unresolved(aggregate) || unresolved(value) {
+        return Ok(None);
+    }
     constant_fold_insert_value_instruction_trusting_same_module(aggregate, value, indices)
 }
 
@@ -2048,17 +2130,22 @@ pub(crate) fn constant_fold_insert_value_instruction_trusting_same_module<
 /// [`IrError::ForeignValueId`](crate::IrError::ForeignValueId) if an index, belongs to a module other than
 /// `pointer`'s.
 pub fn constant_fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     source_ty: Type<'ctx, B, C>,
     pointer: Constant<'ctx, B, C>,
     indices: &[Constant<'ctx, B, C>],
     in_range: Option<&ConstantExprInRange>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(pointer.module.id())?;
     // Boundary: the caller's source type and indices, admitted against
     // `pointer`'s module.
     let owner = pointer.module.id();
     source_ty.slot_in(owner)?;
     for index in indices {
         index.slot_in(owner)?;
+    }
+    if unresolved(pointer) || indices.iter().copied().any(unresolved) {
+        return Ok(None);
     }
     // `source_ty` is upstream's `PointeeTy`: `ConstantFoldGetElementPtr` takes
     // it and reads it in none of its folds (`ConstantFold.cpp`), so it is
@@ -2409,7 +2496,7 @@ fn global_pointer_alignment<B: ModuleBrand>(
             Align::new(4).ok()
         }
         ValueKindData::GlobalVariable(data) => {
-            if let Some(explicit) = data.align.get().align() {
+            if let Some(explicit) = data.align().align() {
                 return Some(explicit);
             }
             // Upstream's `if (!ObjectType->isSized()) return Align(1)`, kept as
@@ -2418,8 +2505,8 @@ fn global_pointer_alignment<B: ModuleBrand>(
                 return Some(Align::ONE);
             };
             let dl = module.data_layout();
-            let linkage = data.linkage.get();
-            let has_initializer = data.initializer.get().is_some();
+            let linkage = data.properties().linkage;
+            let has_initializer = data.initializer().is_some();
             if has_initializer
                 && linkage != Linkage::AvailableExternally
                 && !linkage_is_weak_for_linker(linkage)

@@ -21,7 +21,9 @@ use llvmkit_ir::{
 /// asked twice for the same value.
 #[test]
 fn structurally_equal_constants_are_one_node() -> Result<(), IrError> {
-    let m = module_new!("uniquing")?;
+    let mut module = module_new!("uniquing")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let f32_ty = m.f32_type();
@@ -42,62 +44,66 @@ fn structurally_equal_constants_are_one_node() -> Result<(), IrError> {
     );
 
     // The four kinds this cycle added maps for.
-    let g = m.add_global_constant("g", i8_ty.const_int(0_i8))?;
-    let h = m.add_global_constant("h", i8_ty.const_int(0_i8))?;
+    let g = key
+        .globals()
+        .add_global_constant("g", i8_ty.const_int(0_i8))?;
+    let h = key
+        .globals()
+        .add_global_constant("h", i8_ty.const_int(0_i8))?;
 
     assert_eq!(
-        m.view(g).as_global_constant_ptr(),
-        m.view(g).as_global_constant_ptr(),
+        m.resolve(g)?.as_global_constant_ptr(),
+        m.resolve(g)?.as_global_constant_ptr(),
         "GlobalValueRef uniques on (type, global)"
     );
     assert_ne!(
-        m.view(g).as_global_constant_ptr(),
-        m.view(h).as_global_constant_ptr(),
+        m.resolve(g)?.as_global_constant_ptr(),
+        m.resolve(h)?.as_global_constant_ptr(),
         "different globals key differently"
     );
 
     assert_eq!(
-        m.view(g).ptr_offset(4),
-        m.view(g).ptr_offset(4),
+        key.globals().ptr_offset(g, 4)?,
+        key.globals().ptr_offset(g, 4)?,
         "GepOffset uniques on (type, global, offset)"
     );
     assert_ne!(
-        m.view(g).ptr_offset(4),
-        m.view(g).ptr_offset(8),
+        key.globals().ptr_offset(g, 4)?,
+        key.globals().ptr_offset(g, 8)?,
         "the offset is part of the key"
     );
     assert_ne!(
-        m.view(g).ptr_offset(4),
-        m.view(h).ptr_offset(4),
+        key.globals().ptr_offset(g, 4)?,
+        key.globals().ptr_offset(h, 4)?,
         "the base global is part of the key"
     );
     assert_ne!(
-        m.view(g)
-            .as_global_constant_ptr_offset(4, llvmkit_ir::AddressSpace::DEFAULT),
-        m.view(g)
-            .as_global_constant_ptr_offset(4, llvmkit_ir::address_space::<1>()),
+        key.globals()
+            .as_global_constant_ptr_offset(g, 4, llvmkit_ir::AddressSpace::DEFAULT)?,
+        key.globals()
+            .as_global_constant_ptr_offset(g, 4, llvmkit_ir::address_space::<1>())?,
         "the pointer type — and so the address space — is part of the key"
     );
 
     assert_eq!(
-        m.view(g).try_delta_from(m.view(h))?,
-        m.view(g).try_delta_from(m.view(h))?,
+        key.globals().try_delta_from(g, h)?,
+        key.globals().try_delta_from(g, h)?,
         "SymbolDelta uniques on (type, hi, lo)"
     );
     assert_ne!(
-        m.view(g).try_delta_from(m.view(h))?,
-        m.view(h).try_delta_from(m.view(g))?,
+        key.globals().try_delta_from(g, h)?,
+        key.globals().try_delta_from(h, g)?,
         "the delta is not commutative, so operand order is part of the key"
     );
 
     assert_eq!(
-        m.view(g).try_delta_from_plus(m.view(h), 42)?,
-        m.view(g).try_delta_from_plus(m.view(h), 42)?,
+        key.globals().try_delta_from_plus(g, h, 42)?,
+        key.globals().try_delta_from_plus(g, h, 42)?,
         "SymbolDeltaPlus uniques on (type, hi, lo, addend)"
     );
     assert_ne!(
-        m.view(g).try_delta_from_plus(m.view(h), 42)?,
-        m.view(g).try_delta_from_plus(m.view(h), 43)?,
+        key.globals().try_delta_from_plus(g, h, 42)?,
+        key.globals().try_delta_from_plus(g, h, 43)?,
         "the addend is part of the key"
     );
     Ok(())
@@ -175,16 +181,28 @@ fn uniquing_does_not_cross_modules() {
 /// in the context.
 #[test]
 fn separate_users_name_one_constant() -> Result<(), IrError> {
-    let m = module_new!("uniquing-uses")?;
+    let mut module = module_new!("uniquing-uses")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let g = m.add_global_constant("g", i8_ty.const_int(0_i8))?;
+    let g = key
+        .globals()
+        .add_global_constant("g", i8_ty.const_int(0_i8))?;
 
     // Two globals whose initialiser is the same pointer-into-@g constant.
-    let first = m.add_global("user0", m.view(g).ptr_offset(4))?;
-    let second = m.add_global("user1", m.view(g).ptr_offset(4))?;
+    let offset = key.globals().ptr_offset(g, 4)?;
+    let first = key.globals().add_global("user0", offset)?;
+    let offset = key.globals().ptr_offset(g, 4)?;
+    let second = key.globals().add_global("user1", offset)?;
 
-    let first_init = m.view(first).initializer().expect("initialised at birth");
-    let second_init = m.view(second).initializer().expect("initialised at birth");
+    let first_init = m
+        .resolve(first)?
+        .initializer()
+        .expect("initialised at birth");
+    let second_init = m
+        .resolve(second)?
+        .initializer()
+        .expect("initialised at birth");
     assert_eq!(
         first_init, second_init,
         "both initialisers are the one uniqued constant"
@@ -213,17 +231,23 @@ fn int_constants_key_on_width() -> Result<(), IrError> {
 /// the fold declined — an under-fold, never a wrong answer.
 #[test]
 fn select_with_independently_built_equal_arms_folds() -> Result<(), IrError> {
-    let m = module_new!("uniquing-select")?;
+    let mut module = module_new!("uniquing-select")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let i8_ty = m.i8_type();
-    let g = m.add_global_constant("g", i8_ty.const_int(0_i8))?;
-    let arm = || m.view(g).ptr_offset(4);
+    let g = key
+        .globals()
+        .add_global_constant("g", i8_ty.const_int(0_i8))?;
+    let left = key.globals().ptr_offset(g, 4)?;
+    let right = key.globals().ptr_offset(g, 4)?;
 
     let folded = constant_fold_select_instruction(
+        &mut key,
         m.bool_type().const_int(true).as_constant(),
-        arm(),
-        arm(),
+        left,
+        right,
     )?
     .expect("both arms are the same constant, so the select folds to it");
-    assert_eq!(folded, arm());
+    assert_eq!(folded, left);
     Ok(())
 }

@@ -42,7 +42,7 @@ use crate::value_id::BlockId;
 /// the payload of a recorded update, so the reshape mutator can own a plain
 /// `Vec<CfgUpdate<B>>` and the driver can drain it after the borrow of the
 /// function ends. Like every id, each endpoint carries its module's tag;
-/// resolve one with [`Module::view`](crate::Module::view) to read the block.
+/// resolve one with [`Module::resolve`](crate::Module::resolve) to read the block.
 ///
 /// Fields are private: an edge — and therefore a [`CfgUpdate`] — can only be
 /// constructed inside the crate. Downstream analyses implementing

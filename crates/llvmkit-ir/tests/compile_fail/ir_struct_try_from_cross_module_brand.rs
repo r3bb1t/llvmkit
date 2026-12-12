@@ -27,13 +27,17 @@ fn main() -> Result<(), IrError> {
     let point_ty = left.get_or_insert_struct_of::<Point>()?;
     let fn_ty = left.function_type(left.void_type(), [point_ty.as_type()])?;
     let left_fn = left.add_function_dyn("left", fn_ty, Linkage::External)?;
-    let left_point = PointValue::try_from(left.view(left_fn).param(0)?)?;
+    let left_point = PointValue::try_from(left.resolve(left_fn)?.param(0)?)?;
 
-    let mut right_module = Module::branded::<Right, _>("right")?; let mut right_key = right_module.layout_token(); let right = right_key.module();
+    let mut right_module = Module::branded::<Right, _>("right")?;
+    let mut right_key = right_module.layout_token();
+    let right = right_key.module();
     let right_fn = right
         .add_typed_function::<(), (), _>("right", Linkage::External)?
         .as_function();
-    let entry = right.view(right_fn).append_basic_block(&right, "entry");
+    let entry = right
+        .resolve(right_fn)?
+        .append_basic_block(&mut right_key, "entry")?;
     let builder = IrBuilder::new_for::<()>(&mut right_key).try_position_at_end(entry)?;
     let _ = builder.insert_field::<Point, i32, _, _, _>(left_point, 1_i32, 0, "wrong_module")?;
     builder.ret_void();

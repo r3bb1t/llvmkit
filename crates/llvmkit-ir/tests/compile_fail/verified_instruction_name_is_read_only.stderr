@@ -1,11 +1,11 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:29:29
+  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:30:29
    |
-29 |                 instruction.set_name(&other, "renamed");
+30 |                 instruction.set_name(&mut other_key, "renamed");
    |                             ^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -14,20 +14,20 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `InstructionView::<'ctx, B, C>::set_name`
   --> src/instruction.rs
    |
-   |     pub fn set_name<Name>(
+   |     pub fn set_name<Name>(&self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
    |            -------- required by a bound in this associated function
 ...
    |         C: CanMutate,
    |            ^^^^^^^^^ required by this bound in `InstructionView::<'ctx, B, C>::set_name`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:30:29
+  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:31:29
    |
-30 |                 instruction.clear_name(&other);
+31 |                 instruction.clear_name(&mut other_key);
    |                             ^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -36,7 +36,7 @@ help: the trait `CanMutate` is implemented for `Mutable`
 note: required by a bound in `InstructionView::<'ctx, B, C>::clear_name`
   --> src/instruction.rs
    |
-   |     pub fn clear_name(&self, module_token: &'ctx Module<B, Unverified>)
+   |     pub fn clear_name(&self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()>
    |            ---------- required by a bound in this associated function
    |     where
    |         C: CanMutate,

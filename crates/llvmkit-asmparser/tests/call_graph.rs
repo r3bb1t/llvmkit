@@ -28,7 +28,7 @@ fn callback_edges_follow_the_broker_call() -> IrResult<()> {
     let broker = function(&module, "broker");
     let callback = function(&module, "callback");
     let site = module
-        .view(caller)
+        .resolve(caller)?
         .entry_block()
         .unwrap()
         .instructions()
@@ -260,7 +260,7 @@ fn discovered_call_targets_preserve_identity_signature_and_capability() -> IrRes
     ",
     )?;
     let target = function(&module, "target");
-    let caller = module.view(function(&module, "caller"));
+    let caller = module.resolve(function(&module, "caller"))?;
     let calls: Vec<_> = caller
         .entry_block()
         .unwrap()

@@ -19,11 +19,11 @@ fn inline_asm_call_with_side_effects() -> Result<(), IrError> {
     // The function the host body lives in: i64 @add_via_asm(i64 %a, i64 %b).
     let host_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
     let host = m.add_function_dyn("add_via_asm", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
-    let a = m.view(host).param(0).expect("param 0");
-    let bb = m.view(host).param(1).expect("param 1");
+    let a = m.resolve(host)?.param(0).expect("param 0");
+    let bb = m.resolve(host)?.param(1).expect("param 1");
 
     // i64 (i64, i64) inline asm with sideeffect.
     let asm_fn_ty = m.function_type(i64_ty, [i64_ty.as_type(), i64_ty.as_type()])?;
@@ -35,7 +35,7 @@ fn inline_asm_call_with_side_effects() -> Result<(), IrError> {
     );
 
     let r = b.inline_asm_call::<i64, _, _, _>(asm, [a, bb], "r")?;
-    let ret = b.view(r).return_int_value();
+    let ret = b.resolve(r)?.return_int_value();
     b.ret(ret)?;
 
     let text = format!("{m}");
@@ -75,10 +75,10 @@ fn inline_asm_call_without_side_effects() -> Result<(), IrError> {
 
     let host_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let host = m.add_function_dyn("neg_via_asm", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
-    let x = m.view(host).param(0).expect("param 0");
+    let x = m.resolve(host)?.param(0).expect("param 0");
 
     let asm_fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let asm = m.inline_asm(
@@ -89,7 +89,7 @@ fn inline_asm_call_without_side_effects() -> Result<(), IrError> {
     );
 
     let r = b.inline_asm_call::<i32, _, _, _>(asm, [x], "r")?;
-    let ret = b.view(r).return_int_value();
+    let ret = b.resolve(r)?.return_int_value();
     b.ret(ret)?;
 
     let text = format!("{m}");
@@ -119,8 +119,8 @@ fn inline_asm_multiline_escapes_newline() -> Result<(), IrError> {
 
     let host_ty = m.function_type_no_parameters(void_ty.as_type())?;
     let host = m.add_function_dyn("fence_via_asm", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let asm_fn_ty = m.function_type_no_parameters(void_ty.as_type())?;
     // Two instructions separated by a newline in the template.
@@ -165,10 +165,10 @@ fn indirect_call_rejects_wrong_return_marker() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let host_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let callee_ptr = llvmkit_ir::PointerValue::<llvmkit_ir::SpaceDyn, _, _>::try_from(
-        m.view(host).param(0).expect("callee ptr"),
+        m.resolve(host)?.param(0).expect("callee ptr"),
     )?;
     let callee_ty = m.function_type(void_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let err = b
@@ -196,8 +196,8 @@ fn inline_asm_call_rejects_label_constraint() -> Result<(), IrError> {
     let void_ty = m.void_type();
     let host_ty = m.function_type_no_parameters(void_ty.as_type())?;
     let host = m.add_function_dyn("host", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let asm_ty = m.function_type_no_parameters(void_ty.as_type())?;
     let asm = m.inline_asm(asm_ty, "", "!i", llvmkit_ir::InlineAsmOptions::new());
     b.inline_asm_call::<(), _, _, _>(asm, Vec::<llvmkit_ir::Value<'_, _>>::new(), "")?;
@@ -225,9 +225,9 @@ fn inline_asm_intel_dialect_keyword() -> Result<(), IrError> {
 
     let host_ty = m.function_type(i64_ty, [i64_ty.as_type()])?;
     let host = m.add_function_dyn("id_via_asm", host_ty, Linkage::External)?;
-    let entry = m.view(host).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x = m.view(host).param(0).expect("param 0");
+    let entry = m.resolve(host)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x = m.resolve(host)?.param(0).expect("param 0");
 
     let asm_fn_ty = m.function_type(i64_ty, [i64_ty.as_type()])?;
     let asm = m.inline_asm(
@@ -238,7 +238,7 @@ fn inline_asm_intel_dialect_keyword() -> Result<(), IrError> {
     );
 
     let r = b.inline_asm_call::<i64, _, _, _>(asm, [x], "r")?;
-    let ret = b.view(r).return_int_value();
+    let ret = b.resolve(r)?.return_int_value();
     b.ret(ret)?;
 
     let text = format!("{m}");

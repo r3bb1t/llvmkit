@@ -1,7 +1,7 @@
 error[E0277]: `DynBrand` can name more than one live module
-  --> tests/compile_fail/field_read_on_dyn_brand.rs:22:19
+  --> tests/compile_fail/field_read_on_dyn_brand.rs:24:19
    |
-22 |     let _ = point.x(&b);
+24 |     let _ = point.x(&b);
    |                   ^ the trait `UniqueBrand` is not implemented for `DynBrand`
    |
    = note: in brand-generic code, add `B: UniqueBrand`; for a `Module::dynamic` module, use the `try_` form, which checks

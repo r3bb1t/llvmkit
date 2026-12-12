@@ -1914,6 +1914,9 @@ pub enum IrError {
     /// The IR edit revision has no successor.
     #[error("module edit revision is exhausted")]
     EditRevisionExhausted,
+    /// The module cannot issue another distinct SSA session or declaration scope.
+    #[error("module SSA identity counter is exhausted")]
+    SsaIdentityExhausted,
     /// A structural change began but failed to complete.
     #[error("an interrupted IR mutation must be repaired before continuing")]
     MutationInterrupted,
@@ -2084,9 +2087,9 @@ pub enum IrError {
     /// Raised for a value or constant *handle* from another module too, by the
     /// APIs that keep only the handle's slot, which names a different value —
     /// or nothing — in this module's arena: the global, alias and ifunc
-    /// builders, [`GlobalVariable::set_initializer`](crate::GlobalVariable::set_initializer),
-    /// [`GlobalAlias::set_aliasee`](crate::GlobalAlias::set_aliasee),
-    /// [`GlobalIfunc::set_resolver`](crate::GlobalIfunc::set_resolver) and
+    /// builders, [`GlobalEditor::set_initializer`](crate::GlobalEditor::set_initializer),
+    /// [`GlobalEditor::set_aliasee`](crate::GlobalEditor::set_aliasee),
+    /// [`GlobalEditor::set_resolver`](crate::GlobalEditor::set_resolver) and
     /// [`Module::metadata_constant`](crate::Module::metadata_constant). And
     /// for a block of another module by every builder-positioning entry —
     /// [`IrBuilder::at_end`](crate::IrBuilder::at_end),
@@ -2221,7 +2224,7 @@ pub enum IrError {
     /// sharing a brand (`DynBrand`, or a re-issued named brand) accept each
     /// other's `ComdatRef` handles without a type error, and the module tag is
     /// what refuses them. Raised by
-    /// [`GlobalVariable::set_comdat`](crate::GlobalVariable::set_comdat),
+    /// [`GlobalEditor::set_comdat`](crate::GlobalEditor::set_comdat),
     /// [`FunctionValue::set_comdat`](crate::FunctionValue::set_comdat) and the
     /// `build` of the global and function builders.
     #[error("comdat belongs to a different Module")]
@@ -2502,6 +2505,7 @@ impl IrError {
             Self::PassRequiresManagedExecution
             | Self::VerificationGenerationExhausted
             | Self::EditRevisionExhausted
+            | Self::SsaIdentityExhausted
             | Self::MutationInterrupted
             | Self::DebugifyCounterExhausted
             | Self::DebugifyOutput { .. }
@@ -2889,18 +2893,18 @@ impl From<PublicationError> for IrError {
     }
 }
 
-/// Failures after type and placement admission for a named instruction.
+/// Failures when choosing and publishing a value name.
 /// A folded result never requests a binding.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NamedPublicationError {
     /// The owner cannot publish this change.
     #[error(transparent)]
     Publication(#[from] PublicationError),
-    /// The requested local name contains an embedded NUL.
-    #[error("local name contains NUL: {0:?}")]
+    /// The requested name contains an embedded NUL.
+    #[error("value name contains NUL: {0:?}")]
     ContainsNul(String),
-    /// Every spelling in the local suffix sequence already has a binding.
-    #[error("no unique spelling remains for the requested instruction name")]
+    /// Every spelling in the suffix sequence already has a binding.
+    #[error("no unique spelling remains for the requested value name")]
     NameExhausted,
 }
 
@@ -2951,12 +2955,11 @@ pub enum BuilderError {
     /// An operand's definition has no availability proof at this position.
     #[error("value is unavailable at this insertion position")]
     OperandUnavailable,
-    /// The requested local name and all LLVM numeric suffixes are occupied.
-    #[error("no unique spelling remains for the requested instruction name")]
+    /// The requested value name and all LLVM numeric suffixes are occupied.
+    #[error("no unique spelling remains for the requested value name")]
     InstructionNameExhausted,
-    /// `position_at_end_dyn` of a block that already ends in a terminator
-    /// (the typed `position_at_end` takes only an `Unterminated` block, so it
-    /// cannot ask this).
+    /// The block already ends in a terminator. An earlier open-block
+    /// handle can survive termination via an independent block ID.
     #[error("cannot position at end of a terminated block")]
     PositionAfterTerminator,
     /// `restore_insert_point` at the end of a block that has since been

@@ -172,21 +172,26 @@ mod tests {
     /// caught only by post-hoc lookups.
     #[test]
     fn slot_mapping_records_typed_globals() {
-        let m = module_new!("slot_mapping_records_typed_globals").expect("fresh module");
+        let mut module = module_new!("slot_mapping_records_typed_globals").expect("fresh module");
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
-        let g = m
+        let g = key
+            .globals()
             .add_external_global("g", i32_ty.as_type())
             .expect("fresh global");
 
         let mut mapping: SlotMapping<'_, _> = SlotMapping::new();
         mapping
             .global_values
-            .add(0, GlobalRef::Variable(m.view(g)))
+            .add(0, GlobalRef::Variable(m.resolve(g).expect("live ID")))
             .expect("first slot");
 
         assert_eq!(mapping.global_values.next_unused_id(), 1);
         match mapping.global_values.get(0) {
-            Some(GlobalRef::Variable(stored)) => assert_eq!(*stored, m.view(g)),
+            Some(GlobalRef::Variable(stored)) => {
+                assert_eq!(*stored, m.resolve(g).expect("live ID"))
+            }
             other => panic!("unexpected entry: {other:?}"),
         }
     }

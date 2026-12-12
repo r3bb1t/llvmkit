@@ -47,7 +47,8 @@ impl<B: ModuleBrand> fmt::Display for Reason<B> {
 
 fn name<B: ModuleBrand>(module: ModuleView<'_, B>, function: Function<B>) -> String {
     module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .name()
         .unwrap_or_else(|| "<unnamed>".into())
 }
@@ -110,7 +111,8 @@ impl<B: ModuleBrand> Scan<B> {
         for finding in self.findings() {
             count += 1_u64;
             let global = module
-                .view(finding.first.observation.access.global())
+                .resolve(finding.first.observation.access.global())
+                .expect("live ID")
                 .name();
             writeln!(
                 out,
@@ -139,7 +141,11 @@ impl<B: ModuleBrand> Scan<B> {
                     bytes.start,
                     bytes.end
                 )?;
-                if let Some(result) = module.view(observation.site.instruction).name() {
+                if let Some(result) = module
+                    .resolve(observation.site.instruction)
+                    .expect("live ID")
+                    .name()
+                {
                     write!(out, " (%{result})")?;
                 }
                 for call in &observation.calls {

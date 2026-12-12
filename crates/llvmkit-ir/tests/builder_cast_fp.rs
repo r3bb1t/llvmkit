@@ -23,9 +23,9 @@ fn fpext_f32_to_f64() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f64_ty, [f32_ty.as_type()])?;
     let f = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.fp_ext(arg, f64_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -47,9 +47,9 @@ fn fptrunc_f64_to_f32() -> Result<(), IrError> {
     let f64_ty = m.f64_type();
     let fn_ty = m.function_type(f32_ty, [f64_ty.as_type()])?;
     let f = m.add_function_dyn("tr", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::FloatValue<'_, f64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.fp_trunc(arg, f32_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -85,9 +85,9 @@ fn fpext_f64_to_x86_fp80() -> Result<(), IrError> {
     let x86_ty = m.x86_fp80_type();
     let fn_ty = m.function_type(x86_ty, [f64_ty.as_type()])?;
     let f = m.add_function_dyn("ext", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::FloatValue<'_, f64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::FloatValue<'_, f64, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.fp_ext(arg, x86_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -109,9 +109,9 @@ fn fptosi_f32_to_i32() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [f32_ty.as_type()])?;
     let f = m.add_function_dyn("toi", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.fp_to_si(arg, i32_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -130,9 +130,9 @@ fn fptoui_f32_to_i32() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [f32_ty.as_type()])?;
     let f = m.add_function_dyn("tou", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.fp_to_ui(arg, i32_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -151,9 +151,9 @@ fn sitofp_i32_to_f32() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(f32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("sif", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.si_to_fp(arg, f32_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -172,9 +172,9 @@ fn uitofp_i32_to_f32() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(f32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("uif", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let arg: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let arg: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let r = b.ui_to_fp(arg, f32_ty, "y")?;
     b.ret(r)?;
     let text = format!("{m}");
@@ -194,13 +194,13 @@ fn default_constant_folder_folds_fptosi_to_constant() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("toi", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let value: llvmkit_ir::FloatValue<'_, f32, _> =
         f32_ty.const_float(42.0).as_erased().try_into()?;
     let result = b.fp_to_si(value, i32_ty, "y")?;
     let folded =
-        ConstantIntValue::<i32, _>::try_from(Constant::try_from(b.view(result).as_erased())?)?;
+        ConstantIntValue::<i32, _>::try_from(Constant::try_from(b.resolve(result)?.as_erased())?)?;
     assert_eq!(folded.ap_int().try_zext_u64(), Some(42));
     Ok(())
 }

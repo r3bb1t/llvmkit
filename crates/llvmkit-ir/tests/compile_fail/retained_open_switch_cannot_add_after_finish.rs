@@ -6,16 +6,30 @@
 use llvmkit_ir::{Dyn, IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("retained-switch"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("retained-switch");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let void_ty = m.void_type();
-    let fn_ty = m.function_type(void_ty, [i32_ty.as_type()]).expect("valid function type");
+    let fn_ty = m
+        .function_type(void_ty, [i32_ty.as_type()])
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-    let entry = m.view(f).append_basic_block(&m, "entry");
-    let dest = m.view(f).append_basic_block(&m, "dest");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
+    let dest = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "dest")
+        .expect("append block");
     let dest_label = dest.id();
-    let cond = m.view(f).param(0).unwrap();
-    let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry).unwrap();
+    let cond = m.resolve(f).expect("live ID").param(0).unwrap();
+    let b = IrBuilder::new_for::<Dyn>(&mut key)
+        .try_position_at_end(entry)
+        .unwrap();
     let (_sealed, switch) = b.switch_dyn(cond, dest_label, "").unwrap();
 
     let _closed = switch.finish();

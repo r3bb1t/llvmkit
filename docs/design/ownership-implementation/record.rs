@@ -12,8 +12,8 @@ fn main() -> IrResult<()> {
     let ir = key.module();
     let function = ir.add_typed_function::<i64, (), _>("increment", Linkage::External)?;
     let view = ir.resolve(function)?;
-    let entry = view.append_basic_block(ir, "entry");
-    let builder = view.builder(&mut key).position_at_end(entry);
+    let entry = view.append_basic_block(&mut key, "entry")?;
+    let builder = view.builder(&mut key).position_at_end(entry)?;
     let record = builder.typed_alloca::<Record, _>("")?;
     let offset = builder.field_gep::<_, _, 1, _>(record, "")?;
     builder.typed_store(ir.i64_type().const_int(0), offset)?;

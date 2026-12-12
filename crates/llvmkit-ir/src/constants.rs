@@ -14,7 +14,7 @@
 //! ...)` — same shape inkwell uses.
 //!
 //! Every constant goes through the per-kind interning maps maintained
-//! by the owning [`Module`]'s internal context, so structurally-equal
+//! by the owning [`Module`](crate::Module)'s internal context, so structurally-equal
 //! constants in the same module share a single value-id. That mirrors
 //! LLVM's pointer-identity-after-uniquing semantics with no
 //! pointer-based identity in our own code.
@@ -51,8 +51,9 @@ use super::error::{
 use super::function::FunctionValue;
 use super::instruction::{rewrite_debug_record_value, rewrite_operand_cells};
 use super::instructions::cast_is_valid;
+use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
-use super::module::{DynBrand, Module, ModuleBrand, ModuleCore, ModuleRef, Unverified};
+use super::module::{DynBrand, ModuleBrand, ModuleCore, ModuleRef, PendingSemanticEdit};
 use crate::support::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
 use crate::support::ap_int::ApInt;
 // `Type::getScalarType` / `isIntOrIntVectorTy` / `isPtrOrPtrVectorTy` are
@@ -156,9 +157,9 @@ macro_rules! decl_constant_handle {
         }
         impl<'ctx, B: ModuleBrand + 'ctx, Cap: CanMutate> SetName<'ctx, B> for $name<'ctx, B, Cap> {
             #[inline]
-            fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()> where Name: Into<String> { self.as_erased().set_name(module_token, name) }
+            fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()> where Name: Into<String> { self.as_erased().set_name(key, name) }
             #[inline]
-            fn clear_name(self, module_token: &'ctx Module<B, Unverified>) { self.as_erased().clear_name(module_token); }
+            fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> { self.as_erased().clear_name(key) }
         }
         impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> HasDebugLoc for $name<'ctx, B, Cap> {
             #[inline]
@@ -345,15 +346,15 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, Cap: CanMutate> SetName<'ctx, B>
     for ConstantPointerNull<'ctx, A, B, Cap>
 {
     #[inline]
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
     #[inline]
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        self.as_erased().clear_name(module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        self.as_erased().clear_name(key)
     }
 }
 impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, Cap: Capability> HasDebugLoc
@@ -528,14 +529,14 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, Cap: Capability> HasName<'ctx, B>
 impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, Cap: CanMutate> SetName<'ctx, B>
     for ConstantIntValue<'ctx, W, B, Cap>
 {
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        self.as_erased().clear_name(module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        self.as_erased().clear_name(key)
     }
 }
 impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, Cap: Capability> HasDebugLoc
@@ -739,14 +740,14 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, Cap: Capability> HasName<'ctx, B
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, Cap: CanMutate> SetName<'ctx, B>
     for ConstantFloatValue<'ctx, K, B, Cap>
 {
-    fn set_name<Name>(self, module_token: &'ctx Module<B, Unverified>, name: Name) -> IrResult<()>
+    fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
     where
         Name: Into<String>,
     {
-        self.as_erased().set_name(module_token, name)
+        self.as_erased().set_name(key, name)
     }
-    fn clear_name(self, module_token: &'ctx Module<B, Unverified>) {
-        self.as_erased().clear_name(module_token);
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        self.as_erased().clear_name(key)
     }
 }
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, Cap: Capability> HasDebugLoc
@@ -1884,8 +1885,13 @@ impl<'ctx, B: ModuleBrand + 'ctx, Cap: Capability> Type<'ctx, B, Cap> {
     /// `APFloat::getAllOnesValue` (the all-ones bit pattern), and for a vector
     /// `ConstantVector::getSplat` of its element's. `None` for any other type,
     /// where upstream's closing `cast<VectorType>(Ty)` asserts.
-    pub fn all_ones_value(self) -> Option<Constant<'ctx, B, Cap>> {
-        crate::constant_fold::all_ones_constant_for_type(self)
+    /// Building the vector splat may add a reverse use of its scalar element.
+    pub fn all_ones_value(
+        self,
+        key: &mut LayoutToken<'ctx, B>,
+    ) -> IrResult<Option<Constant<'ctx, B, Cap>>> {
+        key.admit_fold(self.module.id())?;
+        Ok(crate::constant_fold::all_ones_constant_for_type(self))
     }
 
     /// The all-zero constant of this type, or `None` for a type that has
@@ -2220,7 +2226,7 @@ pub(super) fn replace_placeholder_uses_with<'ctx, B: ModuleBrand + 'ctx>(
     }
     drop(uses);
     let edit = module.begin_semantic_edit()?;
-    replace_value_uses_with(module, from_slot, replacement_slot)?;
+    replace_value_uses_with(&edit, from_slot, replacement_slot)?;
     edit.complete();
     Ok(())
 }
@@ -2261,10 +2267,11 @@ fn is_constant_value(module: &ModuleCore, id: ValueSlot) -> bool {
 /// [`replace_constant_operand`] for how a re-interned constant keeps the place
 /// upstream's mutated one keeps.
 fn replace_value_uses_with(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     from_id: ValueSlot,
     replacement_id: ValueSlot,
 ) -> IrResult<()> {
+    let module = edit.core();
     let user_edges = module.context().use_list_of(from_id).borrow().to_vec();
     let mut direct_users = Vec::new();
     for edge in user_edges.iter().copied() {
@@ -2278,7 +2285,7 @@ fn replace_value_uses_with(
             }
             ValueUse::Constant(user_id) => {
                 replace_constant_operand(
-                    module,
+                    edit,
                     user_id,
                     from_id,
                     replacement_id,
@@ -2294,9 +2301,13 @@ fn replace_value_uses_with(
                 direct_users.push(edge);
             }
             ValueUse::GlobalField { owner, field } => {
-                module
-                    .context()
-                    .rewrite_global_field_cell(owner, field, from_id, replacement_id);
+                module.context().rewrite_global_field_cell(
+                    edit,
+                    owner,
+                    field,
+                    from_id,
+                    replacement_id,
+                );
                 direct_users.push(edge);
             }
         }
@@ -2341,12 +2352,13 @@ enum ReplacedOperand {
 /// old one's edges were, and [`move_users_in_place`] hands it the old one's
 /// users in their order. Anything else is upstream's other answer.
 fn replace_constant_operand(
-    module: &ModuleCore,
+    edit: &PendingSemanticEdit<'_>,
     user_id: ValueSlot,
     from_id: ValueSlot,
     replacement_id: ValueSlot,
     replaced: ReplacedOperand,
 ) -> IrResult<()> {
+    let module = edit.core();
     let fresh_from = module.context().value_count();
     let Some(rewritten_id) =
         constant_with_replaced_operand(module, user_id, from_id, replacement_id)?
@@ -2374,7 +2386,7 @@ fn replace_constant_operand(
             replacement_id,
             replaced,
         );
-        return move_users_in_place(module, user_id, rewritten_id);
+        return move_users_in_place(edit, user_id, rewritten_id);
     }
     // A `ConstantVector` whose lanes the change makes all one value is the
     // splat `ConstantData::Splat` stores as one operand, so the count test
@@ -2396,10 +2408,10 @@ fn replace_constant_operand(
         // splat keeps one (`docs/divergences.md` D39), at the place of the
         // list's first edge.
         take_edge_place(module, *element, user_id, rewritten_id, OldEdges::DropLater);
-        return move_users_in_place(module, user_id, rewritten_id);
+        return move_users_in_place(edit, user_id, rewritten_id);
     }
     // `replaceAllUsesWith(Replacement); destroyConstant();`
-    replace_value_uses_with(module, user_id, rewritten_id)?;
+    replace_value_uses_with(edit, user_id, rewritten_id)?;
     for operand in old_operands {
         // An operand updated in place left its list to its replacement.
         let holder = match replaced {
@@ -2503,7 +2515,12 @@ fn take_edge_place(
 /// `new_id`. The users of a constant upstream updated in place still hold the
 /// same object, so their `Use`s never move; a constant user is itself
 /// re-interned, under [`ReplacedOperand::InPlace`].
-fn move_users_in_place(module: &ModuleCore, old_id: ValueSlot, new_id: ValueSlot) -> IrResult<()> {
+fn move_users_in_place(
+    edit: &PendingSemanticEdit<'_>,
+    old_id: ValueSlot,
+    new_id: ValueSlot,
+) -> IrResult<()> {
+    let module = edit.core();
     let context = module.context();
     let moved = core::mem::take(&mut *context.use_list_of(old_id).borrow_mut()).to_vec();
     {
@@ -2521,20 +2538,14 @@ fn move_users_in_place(module: &ModuleCore, old_id: ValueSlot, new_id: ValueSlot
                 }
             }
             ValueUse::Constant(user_id) => {
-                replace_constant_operand(
-                    module,
-                    user_id,
-                    old_id,
-                    new_id,
-                    ReplacedOperand::InPlace,
-                )?;
+                replace_constant_operand(edit, user_id, old_id, new_id, ReplacedOperand::InPlace)?;
             }
             ValueUse::Metadata(id) => module.rewrite_metadata_value(id, old_id, new_id),
             ValueUse::DebugRecord { inst, record } => {
                 rewrite_debug_record_value(module, inst, record, old_id, new_id);
             }
             ValueUse::GlobalField { owner, field } => {
-                context.rewrite_global_field_cell(owner, field, old_id, new_id);
+                context.rewrite_global_field_cell(edit, owner, field, old_id, new_id);
             }
         }
     }
@@ -3528,7 +3539,7 @@ mod tests {
         }
         let id = crate::IntValue::<i64, _>::try_from(expr.as_erased())?.id();
         let f = ir.add_typed_function::<i64, (), _>("f", crate::Linkage::External)?;
-        let entry = ir.view(f).append_basic_block(ir, "entry");
+        let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let mut builder = crate::IrBuilder::at_end(&mut key, entry)?;
         assert!(matches!(
             builder.with_position(|position| Ok(position.available_value(id)?.id())),
@@ -3549,14 +3560,16 @@ mod tests {
     /// path, so foldable expressions reduce before interning.
     #[test]
     fn rewritten_constant_expr_folds_before_reinterning() -> IrResult<()> {
-        let m = crate::module_new!("constexpr-rewrite-fold")?;
+        let mut module = crate::module_new!("constexpr-rewrite-fold")?;
+        let mut key = module.layout_token();
+        let m = key.module();
         let i32_ty = m.i32_type();
         let i64_ty = m.i64_type();
-        let global = m.add_global("g", i32_ty.const_zero())?;
+        let global = key.globals().add_global("g", i32_ty.const_zero())?;
         let ptr_as_int = m.constant_expr(
             i64_ty.as_type(),
             ConstantExprOpcode::PtrToInt,
-            [m.view(global).as_global_constant_ptr().as_erased()],
+            [m.resolve(global)?.as_global_constant_ptr().as_erased()],
             [],
             [],
             ConstantExprFlags::none(),

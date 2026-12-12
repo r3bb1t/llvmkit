@@ -22,8 +22,8 @@ fn alloca_plain() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("a", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p = b.alloca(i32_ty, "p")?;
     b.ret(p)?;
     let text = format!("{m}");
@@ -43,9 +43,9 @@ fn alloca_array_size() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("a", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let n: llvmkit_ir::IntValue<'_, llvmkit_ir::IntDyn, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let n: llvmkit_ir::IntValue<'_, llvmkit_ir::IntDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let p = b.array_alloca(i32_ty, n, "p")?;
     b.ret(p)?;
     let text = format!("{m}");
@@ -64,8 +64,8 @@ fn alloca_aligned() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(ptr_ty.as_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("a", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let p = b.alloca_with_align(i32_ty, Align::new(8)?, "p")?;
     b.ret(p)?;
     let text = format!("{m}");
@@ -92,8 +92,8 @@ fn alloca_load_and_store_refuse_to_guess_an_unsized_alignment() -> Result<(), Ir
     let holder = m.struct_type([m.i8_type().as_type(), opaque.as_type()])?;
     let fn_ty = m.function_type(m.void_type(), [m.ptr_type_in::<0>().as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let refused = |result: Result<(), IrError>| {
         result
             == Err(IrError::UnsizedType {
@@ -101,7 +101,7 @@ fn alloca_load_and_store_refuse_to_guess_an_unsized_alignment() -> Result<(), Ir
             })
     };
     assert!(refused(b.alloca(holder, "a").map(|_| ())));
-    let pointer: PointerValue<'_, SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
+    let pointer: PointerValue<'_, SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     assert!(refused(b.load(holder, pointer, "v").map(|_| ())));
     assert!(refused(
         b.load_from(pointer).erased(holder, "w").map(|_| ())

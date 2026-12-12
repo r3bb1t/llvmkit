@@ -45,8 +45,8 @@ use crate::analysis::floating_point_predicate_utils::{
 };
 use crate::analysis::value_tracking::{
     LogicalOperation, LogicalOperator, MAX_ANALYSIS_RECURSION_DEPTH, ShuffleSourceDemands,
-    ValueTrackingQuery, assume_argument, compute_known_bits_at_depth, is_known_not_undef,
-    is_sign_bit_check, logical_op_parts, not_operand, parent_block, shuffle_source_demands,
+    ValueTrackingQuery, assume_argument, compute_known_bits_at_depth, fold_dominating_conditions,
+    is_known_not_undef, is_sign_bit_check, logical_op_parts, not_operand, shuffle_source_demands,
 };
 use crate::analysis::vector_utils::splat_value;
 use crate::attributes::AttrIndex;
@@ -55,7 +55,7 @@ use crate::cmp_predicate::{FloatPredicate, IntPredicate};
 use crate::constant::ConstantData;
 use crate::fmf::FastMathFlags;
 use crate::instr_types::{
-    BranchKind, CallBaseParts, CastOpcode, ExtractElementInstData, InsertElementInstData, PhiData,
+    CallBaseParts, CastOpcode, ExtractElementInstData, InsertElementInstData, PhiData,
     ShuffleVectorInstData,
 };
 use crate::instruction::{InstructionKindData, InstructionView};
@@ -1377,40 +1377,18 @@ fn known_fp_class_from_context<'a, 'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     };
 
     // Handle dominating conditions.
-    if let (Some(cache), Some(dominator_tree), Some(context_block)) = (
-        query.dominating_conditions(),
-        query.dominator_tree(),
-        parent_block(context_instruction),
-    ) {
-        for branch in cache.conditions_for(value) {
-            let Some(InstructionKindData::Br(data)) = instruction_kind(branch) else {
-                continue;
-            };
-            let (condition, then_block, else_block) = match &*data.kind.borrow() {
-                BranchKind::Unconditional(_) => continue,
-                BranchKind::Conditional {
-                    cond,
-                    then_bb,
-                    else_bb,
-                } => (cond.get(), *then_bb, *else_bb),
-            };
-            let Some(branch_block) = parent_block(branch) else {
-                continue;
-            };
-            let condition = value_from_slot(branch, condition);
-            for (successor, condition_is_true) in [(then_block, true), (else_block, false)] {
-                if dominator_tree.dominates_edge_slots(branch_block, successor, context_block) {
-                    known_fp_class_from_cond(
-                        value,
-                        condition,
-                        condition_is_true,
-                        &mut known,
-                        query,
-                        0,
-                    );
-                }
-            }
-        }
+    if let (Some(cache), Some(tree)) = (query.dominating_conditions(), query.dominator_tree()) {
+        known = fold_dominating_conditions(
+            value,
+            context_instruction,
+            cache,
+            tree,
+            known,
+            |mut known, condition, is_true| {
+                known_fp_class_from_cond(value, condition, is_true, &mut known, query, 0);
+                known
+            },
+        );
     }
 
     let Some(cache) = query.assumptions() else {

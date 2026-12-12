@@ -18,10 +18,10 @@ fn module_with(op: &str) -> Result<String, IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn(op, fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let r = match op {
         "and" => b.int_and(x, y, "z")?,
         "or" => b.int_or(x, y, "z")?,

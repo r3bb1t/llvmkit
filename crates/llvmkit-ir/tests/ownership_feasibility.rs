@@ -51,9 +51,9 @@ fn function_dso_local_is_edited_through_its_owner() -> IrResult<()> {
         other.set_function_dso_local(id, true),
         Err(IrError::ForeignValueId)
     ));
-    assert!(!module.view(id).is_dso_local());
+    assert!(!module.resolve(id)?.is_dso_local());
     module.set_function_dso_local(id, true)?;
-    assert!(module.view(id).is_dso_local());
+    assert!(module.resolve(id)?.is_dso_local());
     Ok(())
 }
 
@@ -71,7 +71,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for ConfiguredValue {
         'context: 'read,
     {
         Ok(ConfiguredValueResult(
-            self.0 + u32::from(function.module().view(function.id()).is_dso_local()),
+            self.0 + u32::from(function.module().resolve(function.id())?.is_dso_local()),
         ))
     }
 }
@@ -92,7 +92,7 @@ fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
     first.register_function_analysis(ConfiguredValue(1));
     second.register_function_analysis(ConfiguredValue(2));
     let function_id = function;
-    let function = module.view(function_id);
+    let function = module.resolve(function_id)?;
     assert_eq!(
         first
             .function_result::<ConfiguredValue, _>(module.analysis_read(), function)?
@@ -154,8 +154,10 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
     let integer = ir.i32_type();
     let signature = ir.function_type(integer, [integer.as_type()])?;
     let function = ir.add_function_dyn("f", signature, Linkage::External)?;
-    let input = IntValue::<i32, _>::try_from(ir.view(function).param(0)?.as_erased())?.id();
-    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let input = IntValue::<i32, _>::try_from(ir.resolve(function)?.param(0)?.as_erased())?.id();
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
     let calls = Cell::new(0);
     let mut builder = IrBuilder::<_, _, _, Dyn>::with_folder(&mut layout, RejectSecond(&calls))
         .try_position_at_end(entry)?;
@@ -164,7 +166,14 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
             let input = position.available_value(input)?;
             let sum = position.int_add(input, 1i32, "sum")?;
             assert_eq!(calls.get(), 1);
-            assert_eq!(position.view(sum.id()).name().as_deref(), Some("sum"));
+            assert_eq!(
+                position
+                    .resolve(sum.id())
+                    .expect("live ID")
+                    .name()
+                    .as_deref(),
+                Some("sum")
+            );
             assert!(matches!(
                 position.int_add(input, sum, "rejected"),
                 Err(IrError::ForeignValueId)
@@ -176,17 +185,17 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
             ));
             Ok((sum.id(), equal.id()))
         })?;
-    assert_eq!(builder.view(equal).name().as_deref(), Some("equal"));
+    assert_eq!(builder.resolve(equal)?.name().as_deref(), Some("equal"));
     builder.ret(sum)?;
     let sum_users: Vec<_> = ir
-        .view(sum)
+        .resolve(sum)?
         .as_erased()
         .users()
         .map(|instruction| instruction.opcode())
         .collect();
     assert_eq!(sum_users, [Opcode::Ret, Opcode::Icmp]);
-    assert_eq!(ir.view(input).as_erased().num_uses(), 2);
-    assert_eq!(ir.view(equal).as_erased().num_uses(), 0);
+    assert_eq!(ir.resolve(input)?.as_erased().num_uses(), 2);
+    assert_eq!(ir.resolve(equal)?.as_erased().num_uses(), 0);
 
     fn inspect<'module, 'function>(
         dominators: Dominators<'_, DynBrand, InFunction<'module, 'function>>,
@@ -245,20 +254,24 @@ fn scoped_admission_checks_where_a_custom_fold_result_is_defined() -> IrResult<(
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let function = ir.view(function);
+    let function = ir.resolve(function)?;
     let (input,) = function.params();
-    let entry = function.as_function().append_basic_block(ir, "entry");
+    let entry = function
+        .as_function()
+        .append_basic_block(&mut layout, "entry")?;
     let builder = IrBuilder::at_end(&mut layout, entry)?;
     let anchor = builder.int_add(input, 1i32, "anchor")?;
     let late = builder.int_add(anchor, 1i32, "late")?;
     builder.ret(late)?;
 
-    let before = InstructionView::try_from(ir.view(anchor).as_erased())?
+    let before = InstructionView::try_from(ir.resolve(anchor)?.as_erased())?
         .placed()
         .expect("anchor is linked");
-    let mut builder =
-        IrBuilder::<_, _, _, Dyn>::with_folder(&mut layout, Substitute(ir.view(late).as_erased()))
-            .position_before(before)?;
+    let mut builder = IrBuilder::<_, _, _, Dyn>::with_folder(
+        &mut layout,
+        Substitute(ir.resolve(late)?.as_erased()),
+    )
+    .position_before(before)?;
     assert!(matches!(
         builder.int_add(input, input, "refused"),
         Err(IrError::Builder(BuilderError::OperandUnavailable))
@@ -289,12 +302,12 @@ fn scoped_emission_preserves_a_musttail_suffix() -> IrResult<()> {
     let callee = ir.add_typed_function::<i32, (), _>("callee", Linkage::External)?;
     let caller = ir.add_typed_function::<i32, (), _>("caller", Linkage::External)?;
     let entry = ir
-        .view(caller)
+        .resolve(caller)?
         .as_function()
-        .append_basic_block(ir, "entry");
+        .append_basic_block(&mut layout, "entry")?;
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let call = builder.typed_call_builder(callee, ()).must_tail().build()?;
-    let result = builder.view(call).result().id();
+    let result = builder.resolve(call)?.result().id();
     assert!(matches!(
         builder.with_position(|_| Ok(())),
         Err(IrError::Builder(BuilderError::IllegalInsertionPosition))
@@ -336,7 +349,13 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
             builder.with_position(|position| {
                 let input = position.available_value(self.input)?;
                 let folded = position.int_add(1i32, 2i32, "sum")?;
-                assert!(position.view(folded.id()).name().is_none());
+                assert!(
+                    position
+                        .resolve(folded.id())
+                        .expect("live ID")
+                        .name()
+                        .is_none()
+                );
                 let sum = position.int_add(input, 1i32, "sum")?;
                 let _ = emit_comparison(position, sum)?;
                 // Refuse the requested instrumentation after keeping its earlier steps.
@@ -350,12 +369,17 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let function_view = ir.view(function);
+    let function_view = ir.resolve(function)?;
     let (input,) = function_view.params();
-    let entry = function_view.as_function().append_basic_block(ir, "entry");
+    let entry = function_view
+        .as_function()
+        .append_basic_block(&mut layout, "entry")?;
     let builder = IrBuilder::at_end(&mut layout, entry)?;
     let baseline_flag = emit_comparison(&builder, input.id())?;
-    assert_eq!(builder.view(baseline_flag).name().as_deref(), Some("zero"));
+    assert_eq!(
+        builder.resolve(baseline_flag)?.name().as_deref(),
+        Some("zero")
+    );
     builder.ret(input)?;
     let id = input.id();
 
@@ -473,10 +497,10 @@ fn each_checked_write_expires_independent_results() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let view = ir.view(function);
+    let view = ir.resolve(function)?;
     let (param,) = view.params();
     let parameter = param.id();
-    let block = view.append_basic_block(ir, "entry");
+    let block = view.append_basic_block(&mut layout, "entry")?;
     IrBuilder::at_end(&mut layout, block)?.ret(param)?;
     let mut function_cache = FunctionAnalysisManager::new();
     function_cache.register_pass(CountInstructions);
@@ -494,7 +518,7 @@ fn each_checked_write_expires_independent_results() -> IrResult<()> {
             before
         );
         {
-            let view = layout.module().view(function.as_function());
+            let view = layout.module().resolve(function.as_function())?;
             let anchor = view
                 .entry_block()
                 .unwrap()
@@ -635,12 +659,12 @@ fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let function = ir.view(function);
+    let function = ir.resolve(function)?;
     let (argument,) = function.params();
     let float = FloatValue::<f32, _>::try_from(ir.f32_type().const_float(1.0).as_erased())?.id();
     let pointer_id = pointer(ir)?;
     let foreign = pointer(&other)?;
-    let block = function.append_basic_block(ir, "entry");
+    let block = function.append_basic_block(&mut layout, "entry")?;
     let mut builder = IrBuilder::at_end(&mut layout, block)?;
     let result = builder.with_position(|position| {
         let integer: Available<'_, IntValueId<i32, _>> = position.available_value(argument.id())?;
@@ -666,23 +690,27 @@ fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
 fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
     let mut module = Module::dynamic("owner");
     let mut foreign = Module::dynamic("foreign");
-    let global = module.add_global("target", 0i32)?;
+    let global = module.layout_token().globals().add_global("target", 0i32)?;
     assert!(matches!(
-        foreign.set_global_dso_local(global, true),
+        foreign.layout_token().globals().edit_global(global),
         Err(IrError::ForeignValueId)
     ));
-    assert!(!module.view(global).is_dso_local());
-    module.set_global_dso_local(global, true)?;
-    assert!(module.view(global).is_dso_local());
+    assert!(!module.resolve(global)?.is_dso_local());
+    module
+        .layout_token()
+        .globals()
+        .edit_global(global)?
+        .set_dso_local(true)?;
+    assert!(module.resolve(global)?.is_dso_local());
 
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
     let block = ir
-        .view(function)
+        .resolve(function)?
         .as_function()
         .as_dyn()
-        .append_basic_block(ir, "entry");
+        .append_basic_block(&mut layout, "entry")?;
     let (_, instruction) = IrBuilder::at_end(&mut layout, block)?.ret_void()?;
     let target = instruction.to_erased().id();
     let kind = MetadataAttachmentKind::Custom("example".to_owned());
@@ -739,7 +767,9 @@ fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.add_typed_function::<(), (), _>("f", Linkage::External)?;
-    let entry = ir.view(function).append_basic_block(ir, "entry");
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
     let (_, instruction) = IrBuilder::at_end(&mut layout, entry)?.ret_void()?;
     let instruction = instruction.to_erased().id();
     let mut manager = FunctionAnalysisManager::new();
@@ -775,7 +805,7 @@ fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult
 #[test]
 fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
     fn edit(editor: &mut ModuleEditor<'_, DynBrand>, name: &str) -> IrResult<()> {
-        editor.module_mut().add_global(name, 0i32)?;
+        editor.globals().add_global(name, 0i32)?;
         Err(BuilderError::OperandUnavailable.into())
     }
 

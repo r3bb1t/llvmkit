@@ -32,7 +32,8 @@ fn named<'m>(
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     let found = module
-        .view(function)
+        .resolve(function)
+        .expect("live ID")
         .basic_blocks()
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name));
@@ -41,23 +42,32 @@ fn named<'m>(
 
 /// What the dispatcher with a `DataLayout` folds `%name` of `@function` to.
 fn with_layout(
-    module: &Module<DynBrand, Unverified>,
+    module: &mut Module<DynBrand, Unverified>,
     layout: &DataLayout,
     function: &str,
     name: &str,
 ) -> Option<String> {
-    constant_folding::constant_fold_instruction(&named(module, function, name), layout, None)
-        .expect("the fold succeeds")
-        .map(|folded| folded.to_string())
+    let mut key = module.layout_token();
+    let module = key.module();
+    constant_folding::constant_fold_instruction(
+        &mut key,
+        &named(module, function, name),
+        layout,
+        None,
+    )
+    .expect("the fold succeeds")
+    .map(|folded| folded.to_string())
 }
 
 /// What the dispatcher with no `DataLayout` folds `%name` of `@function` to.
 fn without_layout(
-    module: &Module<DynBrand, Unverified>,
+    module: &mut Module<DynBrand, Unverified>,
     function: &str,
     name: &str,
 ) -> Option<String> {
-    llvmkit_ir::constant_fold_instruction(&named(module, function, name))
+    let mut key = module.layout_token();
+    let module = key.module();
+    llvmkit_ir::constant_fold_instruction(&mut key, &named(module, function, name))
         .expect("the fold succeeds")
         .map(|folded| folded.to_string())
 }
@@ -68,7 +78,7 @@ fn without_layout(
 /// `GlobalVariable` is a `Constant`.
 #[test]
 fn a_load_of_a_global_folds() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @g2 = constant double 1.0
 
@@ -80,7 +90,7 @@ define i64 @test6() {
     );
     let layout = module.data_layout().clone();
     assert_eq!(
-        with_layout(&module, &layout, "test6", "r").as_deref(),
+        with_layout(&mut module, &layout, "test6", "r").as_deref(),
         Some("i64 4607182418800017408")
     );
 }
@@ -93,7 +103,7 @@ define i64 @test6() {
 /// read.
 #[test]
 fn a_load_the_fold_may_not_read_stays() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @constant = constant i32 7
 @variable = global i32 7
@@ -109,7 +119,7 @@ define void @f() {
 "#,
     );
     let layout = module.data_layout().clone();
-    let fold = |name| with_layout(&module, &layout, "f", name);
+    let mut fold = |name| with_layout(&mut module, &layout, "f", name);
     assert_eq!(fold("plain").as_deref(), Some("i32 7"));
     assert_eq!(fold("volatile"), None);
     assert_eq!(fold("variable"), None);
@@ -123,7 +133,7 @@ define void @f() {
 /// `ConstantFoldCompareInstOperands` ends in `ConstantFoldCompareInstruction`.
 #[test]
 fn a_global_is_compared_with_null() {
-    let module = parse(
+    let mut module = parse(
         r#"
 define i1 @ule_null_constexpr(ptr %x) {
   %cmp = icmp ule ptr null, @ule_null_constexpr
@@ -186,12 +196,12 @@ define i1 @global_sgt_null() {
         ("global_sgt_null", None),
     ] {
         assert_eq!(
-            without_layout(&module, function, "cmp").as_deref(),
+            without_layout(&mut module, function, "cmp").as_deref(),
             expected,
             "no DataLayout, @{function}"
         );
         assert_eq!(
-            with_layout(&module, &layout, function, "cmp").as_deref(),
+            with_layout(&mut module, &layout, function, "cmp").as_deref(),
             expected,
             "DataLayout, @{function}"
         );
@@ -203,7 +213,7 @@ define i1 @global_sgt_null() {
 /// instruction is `@a`. Its `common` linkage does not matter here.
 #[test]
 fn a_getelementptr_of_a_global_with_no_offset_is_the_global() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @a = common global [1 x i32] zeroinitializer, align 4
 
@@ -214,7 +224,7 @@ define void @PR31262() {
 "#,
     );
     assert_eq!(
-        without_layout(&module, "PR31262", "idx").as_deref(),
+        without_layout(&mut module, "PR31262", "idx").as_deref(),
         Some("ptr @a")
     );
 }
@@ -226,7 +236,7 @@ define void @PR31262() {
 /// which has no fold for it.
 #[test]
 fn an_address_space_cast_of_a_global_is_a_constant_expression() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @G = global i32 0
 
@@ -238,10 +248,13 @@ define void @addrspacecast_to_gep() {
     );
     let layout = module.data_layout().clone();
     assert_eq!(
-        with_layout(&module, &layout, "addrspacecast_to_gep", "p").as_deref(),
+        with_layout(&mut module, &layout, "addrspacecast_to_gep", "p").as_deref(),
         Some("ptr addrspace(1) addrspacecast (ptr @G to ptr addrspace(1))")
     );
-    assert_eq!(without_layout(&module, "addrspacecast_to_gep", "p"), None);
+    assert_eq!(
+        without_layout(&mut module, "addrspacecast_to_gep", "p"),
+        None
+    );
 }
 
 /// **No upstream counterpart**: `isa<Constant>` is true of every `GlobalValue`,
@@ -250,7 +263,7 @@ define void @addrspacecast_to_gep() {
 /// `InstSimplify` fixture has a `select` of a constant condition over globals.
 #[test]
 fn each_kind_of_global_is_a_constant_operand() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @variable = global i32 0
 @alias = alias i32, ptr @variable
@@ -273,20 +286,20 @@ define void @f() {
     for name in ["variable", "alias", "ifunc"] {
         let expected = format!("ptr @{name}");
         assert_eq!(
-            without_layout(&module, "f", name).as_deref(),
+            without_layout(&mut module, "f", name).as_deref(),
             Some(expected.as_str())
         );
         assert_eq!(
-            with_layout(&module, &layout, "f", name).as_deref(),
+            with_layout(&mut module, &layout, "f", name).as_deref(),
             Some(expected.as_str())
         );
     }
     assert_eq!(
-        without_layout(&module, "f", "function").as_deref(),
+        without_layout(&mut module, "f", "function").as_deref(),
         Some("ptr @resolver")
     );
     assert_eq!(
-        with_layout(&module, &layout, "f", "function").as_deref(),
+        with_layout(&mut module, &layout, "f", "function").as_deref(),
         Some("ptr @resolver")
     );
 }
@@ -297,7 +310,7 @@ define void @f() {
 /// `ptrtoint` has no fold in `ConstantFoldCastInstruction` and stays.
 #[test]
 fn a_global_reaches_the_other_arms_of_the_dispatcher_with_no_layout() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @g = global i32 0
 
@@ -310,7 +323,7 @@ define void @f() {
 }
 "#,
     );
-    let fold = |name| without_layout(&module, "f", name);
+    let mut fold = |name| without_layout(&mut module, "f", name);
     assert_eq!(fold("bitcast").as_deref(), Some("ptr @g"));
     assert_eq!(fold("vector").as_deref(), Some("<1 x ptr> <ptr @g>"));
     assert_eq!(fold("struct").as_deref(), Some("{ ptr } { ptr @g }"));
@@ -324,7 +337,7 @@ define void @f() {
 /// control.
 #[test]
 fn a_scalable_source_is_refused_by_the_dispatcher_with_no_layout() {
-    let module = parse(
+    let mut module = parse(
         r#"
 @g = global i32 0
 
@@ -335,9 +348,9 @@ define void @f() {
 }
 "#,
     );
-    assert_eq!(without_layout(&module, "f", "scalable"), None);
+    assert_eq!(without_layout(&mut module, "f", "scalable"), None);
     assert_eq!(
-        without_layout(&module, "f", "fixed").as_deref(),
+        without_layout(&mut module, "f", "fixed").as_deref(),
         Some("ptr @g")
     );
 }

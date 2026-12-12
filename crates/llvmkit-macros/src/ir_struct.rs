@@ -573,15 +573,11 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
             #brand_param: #ir::ModuleBrand + 'ctx,
             #capability_param: #ir::Capability,
         {
+            type Operand = #ir::StructValue<'ctx, #brand_param, #capability_param>;
+
             #[inline]
-            fn into_return_value(
-                self,
-                module: #ir::ModuleRef<'ctx, #brand_param>,
-            ) -> #ir::IrResult<#ir::Value<'ctx, #brand_param>> {
-                #ir::IntoErasedValue::into_erased_value(
-                    self.#schema_value_field.as_struct_value(),
-                    module,
-                )
+            fn into_return_operand(self) -> Self::Operand {
+                self.#schema_value_field.as_struct_value()
             }
         }
     })

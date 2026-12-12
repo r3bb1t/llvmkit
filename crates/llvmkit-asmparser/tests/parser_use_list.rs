@@ -421,7 +421,10 @@ fn function_operands_participate_in_the_use_list() {
         .expect("fixture parses");
 
     let g = module.global("g").expect("@g is defined");
-    assert_eq!(module.view(g).as_erased().num_uses(), 6);
+    assert_eq!(
+        module.resolve(g).expect("live ID").as_erased().num_uses(),
+        6
+    );
 }
 
 /// A module printed *without* the preserve option carries no directives,
@@ -508,7 +511,8 @@ fn function_operand_uses_survive_a_reversal_round_trip() {
     // `reverseUseLists`.
     let g = module.global("g").expect("@g is defined");
     module
-        .view(g)
+        .resolve(g)
+        .expect("live ID")
         .as_erased()
         .sort_use_list(&[5, 4, 3, 2, 1, 0])
         .expect("@g has six uses");
@@ -614,7 +618,8 @@ fn a_forward_referenced_constant_keeps_its_users_order() {
     // `reverseUseLists`: the expression is the only value with two uses.
     let reference = module.global("alias.ref1").expect("@alias.ref1 is defined");
     module
-        .view(reference)
+        .resolve(reference)
+        .expect("live ID")
         .initializer()
         .expect("@alias.ref1 has an initializer")
         .as_erased()

@@ -31,7 +31,7 @@ join:
 }
 ";
     let module = parse_dynamic(source).unwrap().verify()?;
-    let function = module.view(module.function_dyn("f").unwrap());
+    let function = module.resolve(module.function_dyn("f").unwrap())?;
     let cfg = FunctionCfg::new(function);
     let [_, parallel, _, only, join] = function
         .basic_blocks()
@@ -471,7 +471,8 @@ exit:
         })?;
         phases.read(
             move |function: FunctionView<'_, DynBrand>, repaired: Dominators<'_, DynBrand>| {
-                let fresh = DominatorTree::new(function.module().view(function.id()));
+                let fresh =
+                    DominatorTree::new(function.module().resolve(function.id()).expect("live ID"));
                 assert!(repaired.result().is_reachable_from_entry(forward));
                 for block in function.basic_blocks() {
                     for other in function.basic_blocks() {
@@ -588,7 +589,7 @@ exit:
 }
 ";
     let module = parse_dynamic(source).unwrap().verify()?;
-    let function = module.view(module.function_dyn("f").unwrap());
+    let function = module.resolve(module.function_dyn("f").unwrap())?;
     let observed: Vec<_> = function
         .basic_blocks()
         .map(|block| {

@@ -53,12 +53,12 @@ pub fn compile_batch<B: UniqueBrand>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("batch", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<llvmkit_ir::Dyn>(&mut key).position_at_end(entry);
-    let x: llvmkit_ir::IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<llvmkit_ir::Dyn>(&mut key).position_at_end(entry)?;
+    let x: llvmkit_ir::IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let sum = b.int_add(x, n, "sum")?;
-    b.ret(m.view(sum))?;
+    b.ret(m.resolve(sum)?)?;
 
     module.verify()
 }
@@ -94,7 +94,7 @@ pub fn stale_id_is_refused_by_the_next_batch() -> Result<bool, IrError> {
     let first = compile_batch(Module::branded::<Jit, _>("batch0")?, 0)?;
     let batch_fn = first.function_dyn("batch").expect("declared just above");
     let stale: ValueId<Jit> = first
-        .view(batch_fn)
+        .resolve(batch_fn)?
         .basic_blocks()
         .next()
         .expect("entry")

@@ -24,13 +24,14 @@ use llvmkit_ir::{Module, SetName};
 
 fn main() {
     // A second unverified module of the same brand: its token type-checks.
-    let other = Module::dynamic("other");
+    let mut other = Module::dynamic("other");
+    let mut other_key = other.layout_token();
     let m = Module::dynamic("m").verify().expect("verifies");
     for function in m.as_view().functions() {
         for block in function.basic_blocks() {
             for instruction in block.instructions() {
-                SetName::set_name(instruction, &other, "renamed");
-                SetName::clear_name(instruction, &other);
+                SetName::set_name(instruction, &mut other_key, "renamed");
+                SetName::clear_name(instruction, &mut other_key);
             }
         }
     }

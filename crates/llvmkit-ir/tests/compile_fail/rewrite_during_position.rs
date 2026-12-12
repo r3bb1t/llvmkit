@@ -7,9 +7,9 @@ fn main() -> llvmkit_ir::IrResult<()> {
     let mut key = module.layout_token();
     let ir = key.module();
     let f = ir.add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
-    let view = ir.view(f);
+    let view = ir.resolve(f)?;
     let (param,) = view.params();
-    let entry = view.append_basic_block(ir, "entry");
+    let entry = view.append_basic_block(&mut key, "entry")?;
     let builder = IrBuilder::at_end(&mut key, entry)?;
     let id = builder.int_add(param, 1i32, "first")?;
     let (inst, cursor) = BlockCursor::at_start(builder.into_insert_block())

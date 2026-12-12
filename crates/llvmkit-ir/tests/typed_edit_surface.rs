@@ -105,13 +105,13 @@ fn build_invoke_caller<'ctx, B: UniqueBrand + 'ctx>(
         .add_typed_function::<(), (), _>("caller", Linkage::External)?
         .as_function();
 
-    m.view(caller)
+    m.resolve(caller)?
         .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let normal = m.view(caller).append_basic_block(m, "normal");
-    let unwind = m.view(caller).append_basic_block(m, "unwind");
-    let new = m.view(caller).append_basic_block(m, "new");
-    let new_pad = m.view(caller).append_basic_block(m, "new.pad");
+    let entry = m.resolve(caller)?.append_basic_block(key, "entry")?;
+    let normal = m.resolve(caller)?.append_basic_block(key, "normal")?;
+    let unwind = m.resolve(caller)?.append_basic_block(key, "unwind")?;
+    let new = m.resolve(caller)?.append_basic_block(key, "new")?;
+    let new_pad = m.resolve(caller)?.append_basic_block(key, "new.pad")?;
     // Capture the labels before `position_at_end` consumes the block handles.
     let normal_lbl = normal.id();
     let unwind_lbl = unwind.id();
@@ -120,26 +120,26 @@ fn build_invoke_caller<'ctx, B: UniqueBrand + 'ctx>(
     let new_pad_dyn: BasicBlockLabel<'_, Dyn, _> = new_pad.to_erased().try_into()?;
     let new_pad_dyn = new_pad_dyn.id();
 
-    let bn = IrBuilder::new_for::<()>(key).position_at_end(normal);
+    let bn = IrBuilder::new_for::<()>(key).position_at_end(normal)?;
     bn.ret_void()?;
     // `Verifier::visitInvokeInst` requires the unwind destination to be an EH
     // pad, and `visitLandingPadInst` requires the `personality` set above.
-    let bu = IrBuilder::new_for::<()>(key).position_at_end(unwind);
+    let bu = IrBuilder::new_for::<()>(key).position_at_end(unwind)?;
     let _closed = bu.landingpad(m.i32_type().as_type(), true, "lp")?.finish();
     bu.ret_void()?;
-    let bnew = IrBuilder::new_for::<()>(key).position_at_end(new);
+    let bnew = IrBuilder::new_for::<()>(key).position_at_end(new)?;
     bnew.ret_void()?;
     // The unwind-redirect target: an EH pad of its own, with no predecessor
     // until the redirect gives it one.
-    let bnew_pad = IrBuilder::new_for::<()>(key).position_at_end(new_pad);
+    let bnew_pad = IrBuilder::new_for::<()>(key).position_at_end(new_pad)?;
     let _closed = bnew_pad
         .landingpad(m.i32_type().as_type(), true, "lp.new")?
         .finish();
     bnew_pad.ret_void()?;
 
-    let b = IrBuilder::new_for::<()>(key).position_at_end(entry);
+    let b = IrBuilder::new_for::<()>(key).position_at_end(entry)?;
     let _ = b.invoke_dyn(
-        m.view(callee),
+        m.resolve(callee)?,
         Vec::<Value<'_, _>>::new(),
         normal_lbl,
         unwind_lbl,
@@ -280,24 +280,24 @@ fn build_callbr_caller<'ctx, B: UniqueBrand + 'ctx>(
         .add_typed_function::<(), (), _>("caller", Linkage::External)?
         .as_function();
 
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let cont = m.view(caller).append_basic_block(m, "cont");
-    let ind = m.view(caller).append_basic_block(m, "ind");
-    let new = m.view(caller).append_basic_block(m, "new");
+    let entry = m.resolve(caller)?.append_basic_block(key, "entry")?;
+    let cont = m.resolve(caller)?.append_basic_block(key, "cont")?;
+    let ind = m.resolve(caller)?.append_basic_block(key, "ind")?;
+    let new = m.resolve(caller)?.append_basic_block(key, "new")?;
     // Capture the labels before `position_at_end` consumes the block handles.
     let cont_lbl = cont.id();
     let ind_lbl = ind.id();
     let new_dyn: BasicBlockLabel<'_, Dyn, _> = new.to_erased().try_into()?;
     let new_dyn = new_dyn.id();
 
-    let bc = IrBuilder::new_for::<()>(key).position_at_end(cont);
+    let bc = IrBuilder::new_for::<()>(key).position_at_end(cont)?;
     bc.ret_void()?;
-    let bi = IrBuilder::new_for::<()>(key).position_at_end(ind);
+    let bi = IrBuilder::new_for::<()>(key).position_at_end(ind)?;
     bi.unreachable()?;
-    let bnew = IrBuilder::new_for::<()>(key).position_at_end(new);
+    let bnew = IrBuilder::new_for::<()>(key).position_at_end(new)?;
     bnew.ret_void()?;
 
-    let b = IrBuilder::new_for::<()>(key).position_at_end(entry);
+    let b = IrBuilder::new_for::<()>(key).position_at_end(entry)?;
     let _ = b.inline_asm_callbr::<(), _, _, _, _, _, _>(
         asm,
         Vec::<Value<'_, _>>::new(),
@@ -559,11 +559,11 @@ fn build_two_functions<'ctx, B: UniqueBrand + 'ctx>(
     let other = m
         .add_typed_function::<(), (), _>("other", Linkage::External)?
         .as_function();
-    let other_entry = m.view(other).append_basic_block(m, "entry");
+    let other_entry = m.resolve(other)?.append_basic_block(key, "entry")?;
     let other_entry_label: BasicBlockLabel<'_, Dyn, _> = other_entry.to_erased().try_into()?;
     let other_entry_id = other_entry_label.id();
     let (_block, ret) = IrBuilder::new_for::<()>(key)
-        .position_at_end(other_entry)
+        .position_at_end(other_entry)?
         .ret_void()?;
     let before_other_ret = IrBuilder::new_for::<()>(key)
         .position_before(ret.placed())?
@@ -794,20 +794,20 @@ fn build_cond_br_fn<'ctx, B: UniqueBrand + 'ctx>(
     let f = m
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(key, "else")?;
     // Capture the labels before `position_at_end` consumes the block handles.
     let then_lbl = then_bb.id();
     let else_lbl = else_bb.id();
 
-    let bt = IrBuilder::new_for::<i32>(key).position_at_end(then_bb);
+    let bt = IrBuilder::new_for::<i32>(key).position_at_end(then_bb)?;
     bt.ret(i32_ty.const_int(0_u32))?;
-    let be = IrBuilder::new_for::<i32>(key).position_at_end(else_bb);
+    let be = IrBuilder::new_for::<i32>(key).position_at_end(else_bb)?;
     be.ret(i32_ty.const_int(1_u32))?;
 
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let c = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "c")?;
     b.cond_br(c, then_lbl, else_lbl)?;
     Ok(f)
@@ -909,11 +909,11 @@ fn build_switch_fn<'ctx, B: UniqueBrand + 'ctx>(
     let f = m
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dflt = m.view(f).append_basic_block(m, "dflt");
-    let case0 = m.view(f).append_basic_block(m, "case0");
-    let case1 = m.view(f).append_basic_block(m, "case1");
-    let new = m.view(f).append_basic_block(m, "new");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let dflt = m.resolve(f)?.append_basic_block(key, "dflt")?;
+    let case0 = m.resolve(f)?.append_basic_block(key, "case0")?;
+    let case1 = m.resolve(f)?.append_basic_block(key, "case1")?;
+    let new = m.resolve(f)?.append_basic_block(key, "new")?;
     // Capture the labels before `position_at_end` consumes the block handles.
     let dflt_lbl = dflt.id();
     let case0_lbl = case0.id();
@@ -924,12 +924,12 @@ fn build_switch_fn<'ctx, B: UniqueBrand + 'ctx>(
     let new_dyn = new_dyn.id();
 
     for (bb, k) in [(dflt, 0_u32), (case0, 1), (case1, 2), (new, 3)] {
-        let bb_b = IrBuilder::new_for::<i32>(key).position_at_end(bb);
+        let bb_b = IrBuilder::new_for::<i32>(key).position_at_end(bb)?;
         bb_b.ret(i32_ty.const_int(k))?;
     }
 
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let (_sealed, sw) = b.switch_dyn(a, dflt_lbl, "")?;
     let sw = sw.add_case(i32_ty.const_int(0_u32), case0_lbl)?;
     sw.add_case(i32_ty.const_int(1_u32), case1_lbl)?.finish();
@@ -1052,13 +1052,13 @@ fn build_switch_bogus_fn<'ctx, B: UniqueBrand + 'ctx>(
     let f = m
         .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dflt = m.view(f).append_basic_block(m, "dflt");
-    let case0 = m.view(f).append_basic_block(m, "case0");
-    let bogus = m.view(f).append_basic_block(m, "bogus");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let dflt = m.resolve(f)?.append_basic_block(key, "dflt")?;
+    let case0 = m.resolve(f)?.append_basic_block(key, "case0")?;
+    let bogus = m.resolve(f)?.append_basic_block(key, "bogus")?;
     // new(%np: i32): a head-phi authored as a block parameter, seeded by `dflt`.
     let (new, new_params) = IrBuilder::new_for::<i32>(key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "new",
     )?;
@@ -1072,32 +1072,32 @@ fn build_switch_bogus_fn<'ctx, B: UniqueBrand + 'ctx>(
     let new_dyn = new_dyn.id();
 
     // entry: %ev = add %a, 3 ; switch %a, default %dflt [ 0 -> case0 ]
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let ev = b.int_add(a, 3_i32, "ev")?;
     let (_sealed, sw) = b.switch_dyn(a, dflt_lbl, "")?;
     sw.add_case(i32_ty.const_int(0_u32), case0_lbl)?.finish();
 
     // dflt: %nd = add %a, 5 ; br new(%nd)
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(dflt);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(dflt)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let nd = b.int_add(a, 5_i32, "nd")?;
-    b.br_with_args(new_lbl, &[m.view(nd).as_erased()])?;
+    b.br_with_args(new_lbl, &[m.resolve(nd)?.as_erased()])?;
 
     // case0: ret 0
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(case0);
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(case0)?;
     b.ret(i32_ty.const_int(0_u32))?;
 
     // bogus: ret 99 (a real block, but not reached from the switch's cases).
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(bogus);
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(bogus)?;
     b.ret(i32_ty.const_int(99_u32))?;
 
     // new: ret %np (the head-phi param carrying dflt's branch argument).
-    let b = IrBuilder::new_for::<i32>(key).position_at_end(new);
+    let b = IrBuilder::new_for::<i32>(key).position_at_end(new)?;
     let np: IntValue<'_, i32, _> = new_params[0].try_into()?;
     b.ret(np)?;
 
-    Ok((f, bogus_dyn, new_dyn, m.view(ev).as_erased().id()))
+    Ok((f, bogus_dyn, new_dyn, m.resolve(ev)?.as_erased().id()))
 }
 
 /// `redirect_successor` rejects an `old_to` that is not a case successor of the
@@ -1197,8 +1197,8 @@ fn edit_terminator_ret_is_uneditable() -> Result<(), IrError> {
     let f = m
         .add_typed_function::<i32, (), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(0_u32))?;
 
     let verified = module.verify()?;

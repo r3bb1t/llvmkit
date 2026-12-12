@@ -105,9 +105,7 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
         let site = instruction.instruction();
         let module = site.module();
         self.check_module(module.id())?;
-        let pointer = module
-            .try_view(location.pointer())
-            .ok_or(IrError::ForeignValueId)?;
+        let pointer = module.resolve(location.pointer())?;
         let Some(call) = site.call_parts() else {
             return Ok(None);
         };

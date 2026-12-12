@@ -234,7 +234,7 @@ fn a_scalable_splat_is_read_as_the_expression_it_is_upstream() {
     use llvmkit_ir::{
         BytewiseValue, DataLayout, constant_fold_select_instruction, is_bytewise_value,
     };
-    let module = parser::parse_dynamic(concat!(
+    let mut owner = parser::parse_dynamic(concat!(
         "@g = global i8 0\n",
         "@fixed = global <4 x i32> splat (i32 16843009)\n",
         "@scalable = global <vscale x 4 x i32> splat (i32 16843009)\n",
@@ -245,25 +245,26 @@ fn a_scalable_splat_is_read_as_the_expression_it_is_upstream() {
         "@other = global <vscale x 2 x i32> shufflevector (<vscale x 2 x i32> insertelement (<vscale x 2 x i32> poison, i32 1, i32 0), <vscale x 2 x i32> poison, <vscale x 2 x i32> zeroinitializer)\n",
     ))
     .expect("parses");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let data_layout = DataLayout::default();
     assert!(matches!(
-        is_bytewise_value(initializer(&module, "fixed").as_erased(), &data_layout),
+        is_bytewise_value(initializer(module, "fixed").as_erased(), &data_layout),
         Some(BytewiseValue::Byte(1))
     ));
-    assert!(
-        is_bytewise_value(initializer(&module, "scalable").as_erased(), &data_layout).is_none()
-    );
+    assert!(is_bytewise_value(initializer(module, "scalable").as_erased(), &data_layout).is_none());
 
-    let condition = initializer(&module, "condition");
-    let undefined = initializer(&module, "undefined");
-    let scalable = initializer(&module, "scalable");
+    let condition = initializer(module, "condition");
+    let undefined = initializer(module, "undefined");
+    let scalable = initializer(module, "scalable");
     assert_eq!(
-        constant_fold_select_instruction(condition, undefined, scalable).expect("one module"),
+        constant_fold_select_instruction(&mut key, condition, undefined, scalable)
+            .expect("one module"),
         None
     );
 
-    assert_eq!(initializer(&module, "short"), initializer(&module, "long"));
-    assert_ne!(initializer(&module, "short"), initializer(&module, "other"));
+    assert_eq!(initializer(module, "short"), initializer(module, "long"));
+    assert_ne!(initializer(module, "short"), initializer(module, "other"));
     let printed = format!("{module}");
     for name in ["short", "long", "other"] {
         assert!(
@@ -309,18 +310,25 @@ fn known_bits_with_no_demanded_lane_are_unknown() {
 #[test]
 fn a_flushed_list_with_an_expression_lane_answers_nothing() {
     use llvmkit_ir::{DenormalMode, DenormalModeKind, DenormalModeSide, flush_fp_constant};
-    let module = parser::parse_dynamic(concat!(
+    let mut owner = parser::parse_dynamic(concat!(
         "@g = global i8 0\n",
         "@list = global <2 x float> <float 0x36A0000000000000, float bitcast (i32 ptrtoint (ptr @g to i32) to float)>\n",
     ))
     .expect("parses");
+    let mut key = owner.layout_token();
+    let module = key.module();
     let mode = DenormalMode::new(
         DenormalModeKind::PreserveSign,
         DenormalModeKind::PreserveSign,
     );
     assert_eq!(
-        flush_fp_constant(initializer(&module, "list"), mode, DenormalModeSide::Input)
-            .expect("one module"),
+        flush_fp_constant(
+            &mut key,
+            initializer(module, "list"),
+            mode,
+            DenormalModeSide::Input
+        )
+        .expect("one module"),
         None
     );
 }
@@ -339,22 +347,34 @@ fn a_flushed_list_with_an_expression_lane_answers_nothing() {
 #[test]
 fn only_the_uniqued_splat_is_a_binary_identity() {
     use llvmkit_ir::{BinaryOpcode, constant_fold_binary_instruction};
-    let module = parser::parse_dynamic(concat!(
+    let mut owner = parser::parse_dynamic(concat!(
         "@g = global i8 0\n",
         "@value = global <vscale x 4 x i32> insertelement (<vscale x 4 x i32> poison, i32 5, i64 1)\n",
         "@one = global <vscale x 4 x i32> splat (i32 1)\n",
         "@spelled = global <vscale x 4 x i32> shufflevector (<vscale x 4 x i32> insertelement (<vscale x 4 x i32> undef, i32 1, i32 0), <vscale x 4 x i32> undef, <vscale x 4 x i32> zeroinitializer)\n",
     ))
     .expect("parses");
-    let value = initializer(&module, "value");
+    let mut key = owner.layout_token();
+    let module = key.module();
+    let value = initializer(module, "value");
     assert_eq!(
-        constant_fold_binary_instruction(BinaryOpcode::Mul, value, initializer(&module, "one"))
-            .expect("one module"),
+        constant_fold_binary_instruction(
+            &mut key,
+            BinaryOpcode::Mul,
+            value,
+            initializer(module, "one")
+        )
+        .expect("one module"),
         Some(value)
     );
     assert_eq!(
-        constant_fold_binary_instruction(BinaryOpcode::Mul, value, initializer(&module, "spelled"))
-            .expect("one module"),
+        constant_fold_binary_instruction(
+            &mut key,
+            BinaryOpcode::Mul,
+            value,
+            initializer(module, "spelled")
+        )
+        .expect("one module"),
         None
     );
 }

@@ -15,8 +15,8 @@ fn exercise_tables<'ctx, B: UniqueBrand + 'ctx>(mut module: Module<B, Unverified
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty.as_type(), [i64_ty.as_type()])?;
     let function = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(function).append_basic_block(m, "entry");
-    let parameter: IntValue<'_, i64, _> = m.view(function).param(0)?.try_into()?;
+    let entry = m.resolve(function)?.append_basic_block(&mut key, "entry")?;
+    let parameter: IntValue<'_, i64, _> = m.resolve(function)?.param(0)?.try_into()?;
 
     let mut values = HashMap::<&str, Value<'_, _>>::new();
     values.insert("parameter", parameter.as_erased());
@@ -25,7 +25,7 @@ fn exercise_tables<'ctx, B: UniqueBrand + 'ctx>(mut module: Module<B, Unverified
 
     let lhs = *integers.get("parameter").expect("int value");
     let rhs: IntValue<'_, i64, _> = (*values.get("parameter").expect("value")).try_into()?;
-    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let builder = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let sum = builder.int_add(lhs, rhs, "sum")?;
     builder.ret(sum)?;
 
@@ -58,11 +58,11 @@ fn generic_function_display_preserves_brand() -> IrResult<()> {
     let function = m
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(function).append_basic_block(m, "entry");
+    let entry = m.resolve(function)?.append_basic_block(&mut key, "entry")?;
     IrBuilder::new_for::<()>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .ret_void()?;
-    assert!(format_generic_function(m.view(function)).contains("define void @f()"));
+    assert!(format_generic_function(m.resolve(function)?).contains("define void @f()"));
     Ok(())
 }
 

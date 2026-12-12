@@ -4335,6 +4335,50 @@ impl<'ctx, B: ModuleBrand + 'ctx> CondContext<'ctx, B> {
     }
 }
 
+/// The dominating-condition loop shared by computeKnownBitsFromContext and
+/// computeKnownFPClassFromContext. Visit each dominating branch condition
+/// with the truth value of its edge. Both endpoints and the context must
+/// come from the same tree before comparing their block slots.
+fn fold_dominating_conditions<'ctx, B: ModuleBrand + 'ctx, T>(
+    value: Value<'ctx, B, ReadOnly>,
+    context: Value<'ctx, B, ReadOnly>,
+    cache: &DomConditionCache,
+    tree: &DominatorTree,
+    mut known: T,
+    mut refine: impl FnMut(T, Value<'ctx, B, ReadOnly>, bool) -> T,
+) -> T {
+    let Some(context_block) = tree.context_block(context, value.module.id()) else {
+        return known;
+    };
+    for branch in cache.live_branches(value) {
+        // The cache already checked the live branch in value's module.
+        let Some(position) = tree.instruction_position(branch.slot_trusting_same_module()) else {
+            continue;
+        };
+        if parent_block(branch) != Some(position.block) {
+            continue;
+        }
+        let Some(InstructionKindData::Br(data)) = instruction_kind(branch) else {
+            continue;
+        };
+        let (condition, then_block, else_block) = match &*data.kind.borrow() {
+            BranchKind::Unconditional(_) => continue,
+            BranchKind::Conditional {
+                cond,
+                then_bb,
+                else_bb,
+            } => (cond.get(), *then_bb, *else_bb),
+        };
+        let condition = value_from_slot(branch, condition);
+        for (successor, is_true) in [(then_block, true), (else_block, false)] {
+            if tree.dominates_edge_slots(position.block, successor, context_block) {
+                known = refine(known, condition, is_true);
+            }
+        }
+    }
+    known
+}
+
 /// Merge bits known from context-dependent facts into `known`.
 ///
 /// Ports `llvm::computeKnownBitsFromContext`. Three sources feed it, each
@@ -4392,33 +4436,17 @@ fn known_bits_from_context<'a, 'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     };
 
     // Handle dominating conditions.
-    if let (Some(cache), Some(dominator_tree), Some(context_block)) = (
-        query.dominating_conditions(),
-        query.dominator_tree(),
-        parent_block(context_instruction),
-    ) {
-        for branch in cache.conditions_for(value) {
-            let Some(InstructionKindData::Br(data)) = instruction_kind(branch) else {
-                continue;
-            };
-            let (condition, then_block, else_block) = match &*data.kind.borrow() {
-                BranchKind::Unconditional(_) => continue,
-                BranchKind::Conditional {
-                    cond,
-                    then_bb,
-                    else_bb,
-                } => (cond.get(), *then_bb, *else_bb),
-            };
-            let Some(branch_block) = parent_block(branch) else {
-                continue;
-            };
-            let condition = value_from_slot(branch, condition);
-            for (successor, invert) in [(then_block, false), (else_block, true)] {
-                if dominator_tree.dominates_edge_slots(branch_block, successor, context_block) {
-                    known = known_bits_from_cond(value, condition, known, query, invert, depth);
-                }
-            }
-        }
+    if let (Some(cache), Some(tree)) = (query.dominating_conditions(), query.dominator_tree()) {
+        known = fold_dominating_conditions(
+            value,
+            context_instruction,
+            cache,
+            tree,
+            known,
+            |known, condition, is_true| {
+                known_bits_from_cond(value, condition, known, query, !is_true, depth)
+            },
+        );
 
         if known.has_conflict() {
             known = KnownBits::unknown(known.bit_width());
@@ -7077,7 +7105,7 @@ fn dominating_condition_proves_well_defined<'a, 'ctx, B: ModuleBrand + 'ctx, C: 
     let Some(dominator_tree) = query.dominator_tree() else {
         return false;
     };
-    let Some(context_block) = parent_block(context) else {
+    let Some(context_block) = dominator_tree.context_block(context, anchor.module.id()) else {
         return false;
     };
 
@@ -7088,7 +7116,7 @@ fn dominating_condition_proves_well_defined<'a, 'ctx, B: ModuleBrand + 'ctx, C: 
     }
 
     for block in dominator_tree.strictly_dominating_blocks(context_block) {
-        let Some(terminator) = block_terminator(anchor, block) else {
+        let Some(terminator) = block_terminator(anchor, block, dominator_tree) else {
             continue;
         };
         let Some(condition) = branch_or_switch_condition(terminator) else {
@@ -7172,9 +7200,7 @@ fn is_condition_target<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     target: ConditionTarget,
 ) -> bool {
     match target {
-        // boundary (F2): Task 27
-        // Conditions read from the query's dominator tree and context,
-        // compared with the caller's value.
+        // context_block admitted the tree against the target's module.
         ConditionTarget::Stored(stored) => slot == stored,
         ConditionTarget::PtrToInt { global } => stores_ptr_to_int_of(anchor, slot, global),
         ConditionTarget::SymbolDelta { hi, lo } => stores_symbol_delta_of(anchor, slot, hi, lo),
@@ -7265,11 +7291,15 @@ fn is_i64<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 fn block_terminator<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     anchor: Value<'ctx, B, C>,
     block: ValueSlot,
+    tree: &DominatorTree,
 ) -> Option<Value<'ctx, B, C>> {
     let module = module_ref(anchor);
-    let ValueKindData::BasicBlock(data) = &module.value_data(block).kind else {
+    let ValueKindData::BasicBlock(data) = &module.live_value_data(block).ok()?.kind else {
         return None;
     };
+    if !tree.describes(module.id(), data.parent_id()?) {
+        return None;
+    }
     let terminator = data.instructions.borrow().last()?;
     Some(value_from_slot(anchor, terminator))
 }
@@ -7555,7 +7585,9 @@ mod tests {
     /// selects the index width.
     #[test]
     fn vector_gep_uses_element_pointer_address_space_for_index_width() -> crate::IrResult<()> {
-        let m = crate::module_new!("vt-vector-gep-as")?;
+        let mut m_owner = crate::module_new!("vt-vector-gep-as")?;
+        let mut m_layout = m_owner.layout_token();
+        let m = m_layout.module();
         m.set_data_layout(DataLayout::parse("p1:64:64:64:32")?);
         let i8_ty = m.i8_type();
         let i32_ty = m.i32_type();
@@ -7563,13 +7595,13 @@ mod tests {
         let ptr_vec_ty = VectorType::of(ptr1_ty, lanes::<2>());
         let fn_ty = m.function_type_no_parameters(m.void_type())?;
         let f = m.add_function_dyn("f", fn_ty, crate::Linkage::External)?;
-        let entry = m.view(f).append_basic_block(&m, "entry");
+        let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
 
         let base = ptr_vec_ty.const_vector([ptr1_ty.const_null(); 2])?;
         let minus_one = i32_ty.const_int(-1_i32);
         let gep_ty = ptr_vec_ty.as_type();
         let gep_id = fabricate_instruction(
-            &m,
+            m,
             entry.slot_trusting_same_module(),
             gep_ty.slot_trusting_same_module(),
             InstructionKindData::Gep(GepInstData::new(
@@ -7579,7 +7611,7 @@ mod tests {
                 crate::GepNoWrapFlags::empty(),
             )),
         );
-        let gep = fabricated_value(&m, gep_id, gep_ty.slot_trusting_same_module());
+        let gep = fabricated_value(m, gep_id, gep_ty.slot_trusting_same_module());
         let dl = m.data_layout();
         let query = ValueTrackingQuery::new(&dl);
 

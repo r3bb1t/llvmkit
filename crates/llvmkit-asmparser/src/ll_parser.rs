@@ -44,7 +44,10 @@ use llvmkit_ir::metadata::{
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
-use llvmkit_ir::{AddressSpace, ArrayType, DataLayout, FunctionValue, IsValue, LayoutToken};
+use llvmkit_ir::{
+    AddressSpace, ArrayType, BlockEmission, DataLayout, ForwardBlocks, FunctionValue, IsValue,
+    LayoutToken,
+};
 use llvmkit_ir::{
     Align, AnyTypeEnum, ApFloat, ApFloatSemantics, ApFloatSign, ApInt, AtomicOrdering,
     AtomicRmwBinOp, CallingConv, CastOperation, Constant, ConstantError, ConstantExprError,
@@ -297,9 +300,9 @@ pub struct Parser<'src, 'ctx, B: ModuleBrand> {
     /// The module token being populated.
     module: &'ctx Module<B, Unverified>,
 
-    /// The module's layout permission, owned for the parser's life. Out of
-    /// this field only while one basic block is being parsed, borrowed by
-    /// that block's builder (`parse_basic_block`); blocks do not nest.
+    /// A function definition borrows layout authority for emitting blocks
+    /// and for declaring forward labels. Restore it on either result before
+    /// returning to module-level parsing.
     /// `None` from the start for a standalone type or constant parser
     /// (`for_standalone`), which parses no block.
     layout: Option<LayoutToken<'ctx, B>>,
@@ -582,7 +585,7 @@ struct PendingInstructionAttachment<B: ModuleBrand> {
 }
 
 impl<B: ModuleBrand> PendingInstructionAttachment<B> {
-    fn apply(self, layout: &mut LayoutToken<'_, B>) -> ParseResult<()> {
+    fn apply(self, layout: &mut BlockEmission<'_, '_, B>) -> ParseResult<()> {
         layout
             .set_instruction_metadata(self.instruction, self.kind, self.node)
             .map_err(|error| ParseError::InstructionMetadataAttachment {
@@ -1214,6 +1217,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         Self::with_layout(src, key.module(), Some(key))
     }
 
+    /// A standalone parser has no editing authority. A block parser
+    /// lends its token to the builder until the current block ends.
+    fn layout_mut(&mut self) -> ParseResult<&mut LayoutToken<'ctx, B>> {
+        let loc = self.loc();
+        self.layout
+            .as_mut()
+            .ok_or(ParseError::LayoutUnavailable { loc })
+    }
+
     /// Crate-internal: a parser that holds no [`LayoutToken`], for the
     /// standalone type and constant entries (`parse_type`,
     /// `parse_constant_value` and their `_with_slots` and `_at_beginning`
@@ -1569,7 +1581,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         self.upgrade_tbaa_tags()?;
         llvmkit_ir::auto_upgrade::upgrade_module_flags(self.module);
         llvmkit_ir::auto_upgrade::upgrade_nvvm_annotations(self.module);
-        llvmkit_ir::auto_upgrade::upgrade_section_attributes(self.module);
+        llvmkit_ir::auto_upgrade::upgrade_section_attributes(self.layout_mut()?)
+            .map_err(|error| self.builder_err("global section", error))?;
 
         // `Run` is `parseTopLevelEntities() || validateEndOfModule(...) ||
         // validateEndOfIndex()`, in that order, so an unresolved `^N` is
@@ -1599,16 +1612,16 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             };
             let upgraded = llvmkit_ir::auto_upgrade::upgrade_tbaa_node(self.module, tag);
             if upgraded != tag {
-                let Some(layout) = self.layout.as_mut() else {
-                    unreachable!("only a module parser can collect instruction TBAA attachments");
-                };
-                PendingInstructionAttachment {
-                    instruction: inst.to_erased().id(),
-                    kind: MetadataAttachmentKind::Tbaa,
-                    node: upgraded,
-                    loc,
-                }
-                .apply(layout)?;
+                self.layout_mut()?
+                    .set_instruction_metadata(
+                        inst.to_erased().id(),
+                        MetadataAttachmentKind::Tbaa,
+                        upgraded,
+                    )
+                    .map_err(|error| ParseError::InstructionMetadataAttachment {
+                        source: Box::new(error),
+                        loc,
+                    })?;
             }
         }
         Ok(())
@@ -1704,7 +1717,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `LLParser::PerFunctionState::resolveForwardRefBlockAddresses`.
     fn resolve_block_addresses_for_function(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         function_ref: &NameOrId,
     ) -> ParseResult<()> {
         let mut pending = Vec::new();
@@ -1810,11 +1823,17 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     other => other,
                 })?;
             match item.object {
-                DeferredAliasObject::Alias(a) => a
-                    .set_aliasee(self.module, target)
+                DeferredAliasObject::Alias(a) => self
+                    .layout_mut()?
+                    .globals()
+                    .edit_alias(a.id())
+                    .and_then(|mut alias| alias.set_aliasee(target))
                     .map_err(|e| self.builder_err("deferred alias target", e))?,
-                DeferredAliasObject::Ifunc(i) => i
-                    .set_resolver(self.module, target)
+                DeferredAliasObject::Ifunc(i) => self
+                    .layout_mut()?
+                    .globals()
+                    .edit_ifunc(i.id())
+                    .and_then(|mut ifunc| ifunc.set_resolver(target))
                     .map_err(|e| self.builder_err("deferred ifunc resolver", e))?,
             }
         }
@@ -2024,7 +2043,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 if let Some(entry) = self.forward_ref_globals.remove(name.as_str()) {
                     return Ok(Some(entry));
                 }
-                if self.global_symbol_lookup(name).is_some() {
+                if self.global_symbol_lookup(name)?.is_some() {
                     return Err(ParseError::Redefinition {
                         kind: SymbolKind::Global,
                         id: SymbolId::Named(name.clone()),
@@ -2159,19 +2178,25 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         message: format!("cannot declare incomplete forward reference: {e}").into(),
                         loc,
                     })?;
-                Ok(GlobalRef::Function(self.module.view(id)))
+                Ok(GlobalRef::Function(self.module.resolve(id).map_err(
+                    |error| self.builder_err("value identity", error),
+                )?))
             }
             // `else GV = new GlobalVariable(*M, Ty, false, ExternalLinkage,
             //    nullptr, Name);` with `Ty = Type::getInt8Ty(Context)`.
             None => {
+                let ty = self.module.i8_type();
                 let id = self
-                    .module
-                    .add_external_global(name, self.module.i8_type().as_type())
+                    .layout_mut()?
+                    .globals()
+                    .add_external_global(name, ty)
                     .map_err(|e| ParseError::Message {
                         message: format!("cannot declare incomplete forward reference: {e}").into(),
                         loc,
                     })?;
-                Ok(GlobalRef::Variable(self.module.view(id)))
+                Ok(GlobalRef::Variable(self.module.resolve(id).map_err(
+                    |error| self.builder_err("value identity", error),
+                )?))
             }
         }
     }
@@ -5464,7 +5489,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `'uselistorder' Type Value ',' UseListOrderIndexes`. Mirrors
     /// `LLParser::parseUseListOrder`; `pfs` is its `PerFunctionState *`,
     /// null at module level.
-    fn parse_use_list_order(&mut self, pfs: Option<&PerFunctionState<'ctx, B>>) -> ParseResult<()> {
+    fn parse_use_list_order(
+        &mut self,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
+    ) -> ParseResult<()> {
         let loc = self.loc();
         self.expect_keyword(Keyword::Uselistorder, "uselistorder directive")?;
         let ty = self.parse_type(false)?;
@@ -5509,7 +5537,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // with any global value, so "not a function" and "not defined yet" are
         // separate verdicts with separate texts.
         let global = match &function_id.kind {
-            ValIdKind::GlobalName(name) => self.named_global_value(name),
+            ValIdKind::GlobalName(name) => self.named_global_value(name)?,
             ValIdKind::GlobalId(id) => self.numbered_globals.get(*id).copied(),
             _ => {
                 return Err(self.expected_at(function_loc, "function name in uselistorder_bb"));
@@ -5553,18 +5581,27 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
     /// `Module::getNamedValue` — the one symbol table every global value kind
     /// shares. llvmkit keeps four maps, so the lookup is spelled as four.
-    fn named_global_value(&self, name: &str) -> Option<GlobalRef<'ctx, B>> {
-        if let Some(id) = self.module.function_dyn(name) {
-            Some(GlobalRef::Function(self.module.view(id)))
+    fn named_global_value(&self, name: &str) -> ParseResult<Option<GlobalRef<'ctx, B>>> {
+        let found = if let Some(id) = self.module.function_dyn(name) {
+            Some(GlobalRef::Function(self.module.resolve(id).map_err(
+                |error| self.builder_err("global identity", error),
+            )?))
         } else if let Some(id) = self.module.global(name) {
-            Some(GlobalRef::Variable(self.module.view(id)))
+            Some(GlobalRef::Variable(self.module.resolve(id).map_err(
+                |error| self.builder_err("global identity", error),
+            )?))
         } else if let Some(id) = self.module.alias(name) {
-            Some(GlobalRef::Alias(self.module.view(id)))
+            Some(GlobalRef::Alias(self.module.resolve(id).map_err(
+                |error| self.builder_err("global identity", error),
+            )?))
         } else {
             self.module
                 .ifunc(name)
-                .map(|id| GlobalRef::Ifunc(self.module.view(id)))
-        }
+                .map(|id| self.module.resolve(id).map(GlobalRef::Ifunc))
+                .transpose()
+                .map_err(|error| self.builder_err("global identity", error))?
+        };
+        Ok(found)
     }
 
     /// `module asm STRING`. Mirrors `LLParser::parseModuleAsm`.
@@ -5751,7 +5788,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_value_as_metadata(
         &mut self,
         type_msg: &'static str,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
     ) -> ParseResult<MetadataId<B>> {
         let value = self.parse_metadata_value(type_msg, pfs)?;
         // `MD = ValueAsMetadata::get(V);`
@@ -5765,7 +5802,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_metadata_value(
         &mut self,
         type_msg: &'static str,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
     ) -> ParseResult<llvmkit_ir::ValueId<B>> {
         // `LocTy Loc;` then `if (parseType(Ty, TypeMsg, Loc)) return true;` —
         // upstream records `Loc` before the parse, so the guard below anchors
@@ -5804,7 +5841,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// forwards it to `parseMetadata`'s nullable `PerFunctionState *`.
     fn parse_metadata_as_value(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         self.parse_metadata_value_operand(Some(state))
     }
@@ -5825,7 +5862,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// reason the state is threaded here at all.
     fn parse_metadata_value_operand(
         &mut self,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let id = self.parse_metadata(pfs)?;
         // `parseMetadataAsValue`'s second statement,
@@ -5839,7 +5876,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// a `MetadataAsValue`.
     fn parse_metadata(
         &mut self,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
     ) -> ParseResult<MetadataId<B>> {
         if matches!(self.peek(), Token::MetadataVar(_)) {
             // `// DIArgLists are a special case, as they are a list of
@@ -6792,7 +6829,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// reason `parseNamedMetadata` refuses one outright.
     fn parse_di_arg_list(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<MetadataId<B>> {
         self.bump()?; // eat `!DIArgList`
         self.expect_punct(PunctKind::LParen, "'(' here")?;
@@ -6855,7 +6892,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// spelling.
     fn parse_debug_metadata_operand(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<DebugMetadataOperand<B>> {
         if matches!(self.peek(), Token::Exclaim | Token::MetadataVar(_)) {
             return self
@@ -6871,7 +6908,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
     fn parse_debug_record(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<DebugRecord<B>> {
         use llvmkit_ir::metadata::{DebugRecord, DebugVariableRecord, DebugVariableRecordKind};
 
@@ -6956,7 +6993,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// records at the same point, after the `switch` that consumed it.
     fn finish_trailing_metadata(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         bb_value: llvmkit_ir::Value<'ctx, B>,
         pending_debug_records: &mut Vec<DebugRecord<B>>,
         builder: Option<&mut ParsedBlockBuilder<'_, 'ctx, B>>,
@@ -7978,8 +8015,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             NameOrId::Name(n) => n.clone(),
             NameOrId::Id(_) => String::new(),
         };
+        let comdat = comdat_name.map(|name| self.comdat_ref(&name, decl_loc));
         let mut builder = self
-            .module
+            .layout_mut()?
+            .globals()
             .global_builder(&name_string, ty)
             .linkage(linkage)
             .dso_local(dso_local)
@@ -8004,8 +8043,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         if let Some(p) = partition {
             builder = builder.partition(p);
         }
-        if let Some(name) = comdat_name {
-            let comdat = self.comdat_ref(&name, decl_loc);
+        if let Some(comdat) = comdat {
             builder = builder.comdat(comdat);
         }
         let g = builder.build().map_err(|e| ParseError::Expected {
@@ -8014,15 +8052,27 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         })?;
         // The parser threads borrowing handles through its deferred-fixup and
         // slot-numbering tables, so resolve the freshly minted id once here.
-        let g = self.module.view(g);
-        if let Some(model) = code_model {
-            g.set_code_model(self.module, model);
-        }
-        if let Some(metadata) = sanitizer {
-            g.set_sanitizer_metadata(self.module, metadata);
-        }
-        for (kind, id) in metadata {
-            own_metadata(g.set_metadata(self.module, kind, id));
+        let g = self
+            .module
+            .resolve(g)
+            .map_err(|error| self.builder_err("value identity", error))?;
+        if code_model.is_some() || sanitizer.is_some() || !metadata.is_empty() {
+            self.layout_mut()?
+                .globals()
+                .edit_global(g.id())
+                .and_then(|mut global| {
+                    if let Some(model) = code_model {
+                        global.set_code_model(model)?;
+                    }
+                    if let Some(sanitizer) = sanitizer {
+                        global.set_sanitizer_metadata(sanitizer)?;
+                    }
+                    for (kind, id) in metadata {
+                        global.set_metadata(kind, id)?;
+                    }
+                    Ok(())
+                })
+                .map_err(|error| self.builder_err_at(decl_loc, "global properties", error))?;
         }
         // The `GVal->replaceAllUsesWith(GV); GVal->eraseFromParent();` half of
         // the block above, run once the definition exists.
@@ -8172,7 +8222,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
         if is_alias {
             let mut builder = self
-                .module
+                .layout_mut()?
+                .globals()
                 .alias_builder(&name_string, value_type, target)
                 .linkage(linkage)
                 .dso_local(dso_local)
@@ -8187,7 +8238,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 expected: format!("valid alias definition: {e}").into(),
                 loc: decl_loc,
             })?;
-            let a_view = self.module.view(a);
+            let a_view = self
+                .module
+                .resolve(a)
+                .map_err(|error| self.builder_err("value identity", error))?;
             Self::resolve_alias_forward_ref(
                 forward_ref,
                 a_view.as_global_constant_ptr(),
@@ -8213,7 +8267,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             }
         } else {
             let mut builder = self
-                .module
+                .layout_mut()?
+                .globals()
                 .ifunc_builder(&name_string, value_type, target)
                 .linkage(linkage)
                 .dso_local(dso_local)
@@ -8231,15 +8286,27 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 expected: format!("valid ifunc definition: {e}").into(),
                 loc: decl_loc,
             })?;
-            let i_view = self.module.view(i);
+            let i_view = self
+                .module
+                .resolve(i)
+                .map_err(|error| self.builder_err("value identity", error))?;
             Self::resolve_alias_forward_ref(
                 forward_ref,
                 i_view.as_global_constant_ptr(),
                 target_ty,
                 explicit_type_loc,
             )?;
-            for (kind, id) in ifunc_metadata {
-                own_metadata(i_view.set_metadata(self.module, kind, id));
+            if !ifunc_metadata.is_empty() {
+                self.layout_mut()?
+                    .globals()
+                    .edit_ifunc(i)
+                    .and_then(|mut ifunc| {
+                        for (kind, id) in ifunc_metadata {
+                            ifunc.set_metadata(kind, id)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(|error| self.builder_err_at(decl_loc, "ifunc metadata", error))?;
             }
             if let Some(name) = forward_target {
                 self.deferred_alias_targets.push(DeferredAliasTarget {
@@ -8328,7 +8395,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// token is consumed, so it survives everything the body goes on to read.
     fn parse_val_id(
         &mut self,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
         expected_ty: Option<Type<'ctx, B>>,
     ) -> ParseResult<ValId<'ctx, B>> {
         let loc = self.loc();
@@ -8341,7 +8408,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// upstream's.
     fn parse_val_id_kind(
         &mut self,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
         expected_ty: Option<Type<'ctx, B>>,
     ) -> ParseResult<ValIdKind<'ctx, B>> {
         let loc = self.loc();
@@ -8885,7 +8952,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         &mut self,
         ty: Type<'ctx, B>,
         id: ValId<'ctx, B>,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let loc = id.loc;
         self.reject_function_typed_value(loc, ty)?;
@@ -9110,18 +9177,27 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
     /// `M->getValueSymbolTable().lookup(Name)`, narrowed to the four global
     /// kinds llvmkit keeps in separate tables.
-    fn global_symbol_lookup(&self, name: &str) -> Option<GlobalRef<'ctx, B>> {
-        if let Some(id) = self.module.global(name) {
-            Some(GlobalRef::Variable(self.module.view(id)))
+    fn global_symbol_lookup(&self, name: &str) -> ParseResult<Option<GlobalRef<'ctx, B>>> {
+        let found = if let Some(id) = self.module.global(name) {
+            Some(GlobalRef::Variable(self.module.resolve(id).map_err(
+                |error| self.builder_err("global identity", error),
+            )?))
         } else if let Some(id) = self.module.function_dyn(name) {
-            Some(GlobalRef::Function(self.module.view(id)))
+            Some(GlobalRef::Function(self.module.resolve(id).map_err(
+                |error| self.builder_err("global identity", error),
+            )?))
         } else if let Some(id) = self.module.alias(name) {
-            Some(GlobalRef::Alias(self.module.view(id)))
+            Some(GlobalRef::Alias(self.module.resolve(id).map_err(
+                |error| self.builder_err("global identity", error),
+            )?))
         } else {
             self.module
                 .ifunc(name)
-                .map(|id| GlobalRef::Ifunc(self.module.view(id)))
-        }
+                .map(|id| self.module.resolve(id).map(GlobalRef::Ifunc))
+                .transpose()
+                .map_err(|error| self.builder_err("global identity", error))?
+        };
+        Ok(found)
     }
 
     /// `getGlobalVal`'s
@@ -9162,7 +9238,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         ty: Type<'ctx, B>,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         self.check_global_reference_pointer_type(loc, ty)?;
-        if let Some(resolved) = self.global_symbol_lookup(&name) {
+        if let Some(resolved) = self.global_symbol_lookup(&name)? {
             self.check_resolved_global_type(loc, &format!("@{name}"), ty, resolved)?;
             return Ok(self.global_ref_to_value(resolved));
         }
@@ -9192,7 +9268,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         ty: Type<'ctx, B>,
     ) -> ParseResult<llvmkit_ir::Constant<'ctx, B>> {
         self.check_global_reference_pointer_type(loc, ty)?;
-        if let Some(resolved) = self.global_symbol_lookup(&name) {
+        if let Some(resolved) = self.global_symbol_lookup(&name)? {
             self.check_resolved_global_type(loc, &format!("@{name}"), ty, resolved)?;
             return Ok(self.global_ref_to_constant(resolved));
         }
@@ -9267,7 +9343,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     }
 
     fn resolve_global_name_as_ref(&self, name: String) -> ParseResult<GlobalRef<'ctx, B>> {
-        self.global_symbol_lookup(&name)
+        self.global_symbol_lookup(&name)?
             .ok_or_else(|| ParseError::UndefinedSymbol {
                 kind: SymbolKind::Global,
                 id: SymbolId::Named(name),
@@ -9287,7 +9363,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .ok_or_else(|| self.expected(expected))?;
                 self.bump()?;
                 if let Some(id) = self.module.function_dyn(&name) {
-                    Ok(ParsedBlockAddressFunction::Resolved(self.module.view(id)))
+                    Ok(ParsedBlockAddressFunction::Resolved(
+                        self.module
+                            .resolve(id)
+                            .map_err(|error| self.builder_err("value identity", error))?,
+                    ))
                 } else if self.module.global(&name).is_some()
                     || self.module.alias(&name).is_some()
                     || self.module.ifunc(&name).is_some()
@@ -9327,7 +9407,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         &mut self,
         value_loc: Span,
         expected_ty: Type<'ctx, B>,
-        pfs: Option<&PerFunctionState<'ctx, B>>,
+        pfs: Option<&PerFunctionState<'_, 'ctx, B>>,
     ) -> ParseResult<llvmkit_ir::Constant<'ctx, B>> {
         self.expect_keyword(Keyword::Blockaddress, "'blockaddress'")?;
         self.expect_punct(PunctKind::LParen, "'(' in blockaddress")?;
@@ -11572,7 +11652,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
     fn parse_optional_operand_bundles(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<Vec<llvmkit_ir::OperandBundleDef<'ctx, B>>> {
         let begin_loc = self.loc();
         if !self.eat_punct(PunctKind::LSquare)? {
@@ -11791,7 +11871,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .module
                     .get_or_insert_intrinsic_declaration(&descriptor)
                     .map_err(|e| self.intrinsic_parse_error(decl_loc, e))?;
-                let f = self.module.view(f);
+                let f = self
+                    .module
+                    .resolve(f)
+                    .map_err(|error| self.builder_err("value identity", error))?;
                 // `if (FwdFn) { FwdFn->replaceAllUsesWith(Fn);
                 // FwdFn->eraseFromParent(); }`.
                 if let Some(entry) = forward_ref {
@@ -11807,10 +11890,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                             expected: format!("function parameter slot {slot}: {e}").into(),
                             loc: decl_loc,
                         })?;
-                        // `set_name` refuses only what text cannot spell here:
-                        // the lexer rejects a NUL in a name, and an argument
-                        // is never `void`.
-                        arg.set_name(self.module, &name)
+                        arg.set_name(self.layout_mut()?, &name)
                             .map_err(|e| self.builder_err_at(decl_loc, "parameter name", e))?;
                     }
                 }
@@ -11839,7 +11919,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 expected: format!("valid function declaration: {e}").into(),
                 loc: decl_loc,
             })?;
-        let f = self.module.view(f);
+        let f = self
+            .module
+            .resolve(f)
+            .map_err(|error| self.builder_err("value identity", error))?;
         for (slot, name) in param_names.into_iter().enumerate() {
             if let Some(name) = name {
                 let slot = u32::try_from(slot).map_err(|_| ParseError::Expected {
@@ -11850,8 +11933,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     expected: format!("function parameter slot {slot}: {e}").into(),
                     loc: decl_loc,
                 })?;
-                // Unreachable from text, as in the intrinsic arm above.
-                arg.set_name(self.module, &name)
+                arg.set_name(self.layout_mut()?, &name)
                     .map_err(|e| self.builder_err_at(decl_loc, "parameter name", e))?;
             }
         }
@@ -12056,7 +12138,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 expected: format!("valid function definition: {e}").into(),
                 loc: decl_loc,
             })?;
-        let f = self.module.view(f);
+        let f = self
+            .module
+            .resolve(f)
+            .map_err(|error| self.builder_err("value identity", error))?;
         for (slot, p) in param_names.iter().enumerate() {
             if let Some(n) = p {
                 let slot_u32 = u32::try_from(slot).map_err(|_| ParseError::Expected {
@@ -12067,10 +12152,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     expected: format!("function parameter slot {slot}: {e}").into(),
                     loc: decl_loc,
                 })?;
-                // `set_name` refuses only what text cannot spell here: the
-                // lexer rejects a NUL in a name, and an argument is never
-                // `void`.
-                arg.set_name(self.module, n)
+                arg.set_name(self.layout_mut()?, n)
                     .map_err(|e| self.builder_err_at(decl_loc, "parameter name", e))?;
             }
         }
@@ -12155,63 +12237,79 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
         self.expect_punct(PunctKind::LBrace, "'{' in function body")?;
 
-        let mut state = PerFunctionState::new(f);
-        // Mirrors `PerFunctionState::PerFunctionState`, which walks the
-        // created function's arguments and hands every *unnamed* one the next
-        // entry of `UnnamedArgNums`. The numbering rule itself lives in
-        // `parseArgumentList`'s `checkValueID`, so there is nothing to
-        // re-check here.
-        let mut unnamed = unnamed_arg_nums.into_iter();
-        for (slot, name) in param_names.into_iter().enumerate() {
-            let slot_u32 = u32::try_from(slot).map_err(|_| ParseError::Expected {
-                expected: "parameter slot fits in u32".into(),
-                loc: decl_loc,
-            })?;
-            let arg = f.param(slot_u32).map_err(|e| ParseError::Expected {
-                expected: format!("function parameter slot {slot}: {e}").into(),
-                loc: decl_loc,
-            })?;
-            let v = arg.as_erased();
-            match name {
-                Some(n) => {
-                    state.local_named.insert(n, v);
-                }
-                None => {
-                    let Some(id) = unnamed.next() else {
-                        unreachable!(
-                            "parse_argument_list pushes one number per unnamed argument, \
+        let mut layout = self
+            .layout
+            .take()
+            .ok_or(ParseError::LayoutUnavailable { loc: decl_loc })?;
+        let parsed = (|| {
+            let llvmkit_ir::BlockWriters {
+                declarations,
+                mut emission,
+            } = layout
+                .forward_blocks(f)
+                .map_err(|source| ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc: decl_loc,
+                })?;
+            let mut state = PerFunctionState::new(f, declarations);
+            // Mirrors `PerFunctionState::PerFunctionState`, which walks the
+            // created function's arguments and hands every *unnamed* one the next
+            // entry of `UnnamedArgNums`. The numbering rule itself lives in
+            // `parseArgumentList`'s `checkValueID`, so there is nothing to
+            // re-check here.
+            let mut unnamed = unnamed_arg_nums.into_iter();
+            for (slot, name) in param_names.into_iter().enumerate() {
+                let slot_u32 = u32::try_from(slot).map_err(|_| ParseError::Expected {
+                    expected: "parameter slot fits in u32".into(),
+                    loc: decl_loc,
+                })?;
+                let arg = f.param(slot_u32).map_err(|e| ParseError::Expected {
+                    expected: format!("function parameter slot {slot}: {e}").into(),
+                    loc: decl_loc,
+                })?;
+                let v = arg.as_erased();
+                match name {
+                    Some(n) => {
+                        state.local_named.insert(n, v);
+                    }
+                    None => {
+                        let Some(id) = unnamed.next() else {
+                            unreachable!(
+                                "parse_argument_list pushes one number per unnamed argument, \
                              and param_names is that same list"
-                        )
-                    };
-                    state.local_numbered.insert(id, v);
-                    state.next_unnamed_value_id = id.saturating_add(1);
+                            )
+                        };
+                        state.local_numbered.insert(id, v);
+                        state.next_unnamed_value_id = id.saturating_add(1);
+                    }
                 }
             }
-        }
 
-        self.parse_function_body(&mut state)?;
-        // Upstream drains `ForwardRefBlockAddresses` for this function as the
-        // body *opens* (`PerFunctionState::resolveForwardRefBlockAddresses`),
-        // because its own `PerFunctionState` will forward-declare whatever
-        // blocks the addresses name. llvmkit resolves at the close instead —
-        // by then every block exists for real, so no placeholder blocks are
-        // needed, and the labels are still numbered.
-        self.resolve_block_addresses_for_function(&state, &name_id)?;
-        // Upstream eats the `}` *then* runs `PFS.finishFunction()`, so a body
-        // that both ends early and leaves a value undefined reports the
-        // missing brace first.
-        self.expect_punct(PunctKind::RBrace, "'}' to close function body")?;
-        // `ParserContext->addFunctionLocation(F, FileLocRange(FunctionStart,
-        // Lex.getPrevTokEndLineColumnPos()))`, the `}` being the previous
-        // token by now.
-        //
-        // Upstream records the range even when the body failed to parse — it
-        // collects `RetValue` first and only then calls in. llvmkit propagates
-        // with `?` instead, so a failed `define` records nothing; the parse has
-        // failed either way and the registry never reaches a caller.
-        self.record_function_location(f, function_start);
-        state.finish(self.module)?;
-        Ok(())
+            self.parse_function_body(&mut state, &mut emission)?;
+            // Upstream drains `ForwardRefBlockAddresses` for this function as the
+            // body *opens* (`PerFunctionState::resolveForwardRefBlockAddresses`),
+            // because its own `PerFunctionState` will forward-declare whatever
+            // blocks the addresses name. llvmkit resolves at the close instead —
+            // by then every block exists for real, so no placeholder blocks are
+            // needed, and the labels are still numbered.
+            self.resolve_block_addresses_for_function(&state, &name_id)?;
+            // Upstream eats the `}` *then* runs `PFS.finishFunction()`, so a body
+            // that both ends early and leaves a value undefined reports the
+            // missing brace first.
+            self.expect_punct(PunctKind::RBrace, "'}' to close function body")?;
+            // `ParserContext->addFunctionLocation(F, FileLocRange(FunctionStart,
+            // Lex.getPrevTokEndLineColumnPos()))`, the `}` being the previous
+            // token by now.
+            //
+            // Upstream records the range even when the body failed to parse — it
+            // collects `RetValue` first and only then calls in. llvmkit propagates
+            // with `?` instead, so a failed `define` records nothing; the parse has
+            // failed either way and the registry never reaches a caller.
+            self.record_function_location(f, function_start);
+            state.finish(self.module)
+        })();
+        self.layout = Some(layout);
+        parsed
     }
 
     /// `ParserContext->addFunctionLocation(...)`, a no-op when the parser was
@@ -12242,7 +12340,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// blocks. llvmkit ran one loop that took either at any point, so
     /// `define void @f() { }` parsed as a body with no blocks, and a block
     /// after a `uselistorder` was accepted.
-    fn parse_function_body(&mut self, state: &mut PerFunctionState<'ctx, B>) -> ParseResult<()> {
+    fn parse_function_body(
+        &mut self,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
+        emission: &mut BlockEmission<'_, 'ctx, B>,
+    ) -> ParseResult<()> {
         // "We need at least one basic block."
         if matches!(
             self.peek(),
@@ -12267,19 +12369,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         .current_label_str()
                         .ok_or_else(|| self.expected("basic-block label"))?;
                     self.bump()?;
-                    self.parse_basic_block(state, BlockHeader::Named(label), label_loc)?;
+                    self.parse_basic_block(state, emission, BlockHeader::Named(label), label_loc)?;
                 }
                 Token::LabelId(id) => {
                     let label_loc = self.loc();
                     let id = *id;
                     self.bump()?;
-                    self.parse_basic_block(state, BlockHeader::Numbered(id), label_loc)?;
+                    self.parse_basic_block(state, emission, BlockHeader::Numbered(id), label_loc)?;
                 }
                 _ => {
                     // LLVM defines an unlabeled block with the next shared
                     // function-local numbered value slot.
                     let loc = self.loc();
-                    self.parse_basic_block(state, BlockHeader::Implicit, loc)?;
+                    self.parse_basic_block(state, emission, BlockHeader::Implicit, loc)?;
                 }
             }
         }
@@ -12308,37 +12410,25 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// inside `parseBasicBlock`.
     fn parse_basic_block(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
+        layout: &mut BlockEmission<'_, 'ctx, B>,
         header: BlockHeader,
         header_loc: Span,
     ) -> ParseResult<()> {
-        let bb = state.define_basic_block(self.module, header, header_loc)?;
+        let bb = state.define_basic_block(self.module, layout, header, header_loc)?;
         let bb_value = bb.to_erased();
-        // Drive the typed builder for this block. It borrows the layout token
-        // taken out of `self`, so `self` stays free for the block's parse, and
-        // the token goes back before any error is propagated.
-        let Some(mut layout) = self.layout.take() else {
-            unreachable!(
-                "a parser holds its layout token except while one block is being parsed, and \
-                 blocks do not nest; a parser made without one (`for_standalone`) parses only a \
-                 type or a constant, never a block (invariant)"
-            );
-        };
-        // The parser's module may be a `Module::dynamic` one, so the block is
-        // positioned through the checked form.
-        let builder = match IrBuilder::with_folder(&mut layout, NoFolder).try_position_at_end(bb) {
-            Ok(builder) => builder,
-            Err(_) => unreachable!(
-                "the parser appends every block to a function of its own module, the one its \
-                 layout token is for (invariant)"
-            ),
-        };
+        let builder = layout
+            .at_end(bb)
+            .map_err(|source| ParseError::BlockConstruction {
+                source: Box::new(source),
+                loc: header_loc,
+            })?;
         let parsed = self.parse_basic_block_instructions(state, Some(builder), bb_value);
         // The builder held the layout loan while parsing operands. Apply the
         // attachments already parsed even if a later token refused the block.
         let attachments = core::mem::take(&mut self.pending_instruction_attachments)
             .into_iter()
-            .try_for_each(|attachment| attachment.apply(&mut layout));
+            .try_for_each(|attachment| attachment.apply(layout));
         let records = core::mem::take(&mut self.terminal_records)
             .into_iter()
             .try_for_each(|(id, record, loc)| {
@@ -12349,7 +12439,6 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                         loc,
                     })
             });
-        self.layout = Some(layout);
         let terminal = parsed?;
         attachments?;
         records?;
@@ -12371,7 +12460,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// same one [`Self::finish_trailing_metadata`] already performs on it.
     fn record_block_location(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         bb_value: llvmkit_ir::Value<'ctx, B>,
         start: u32,
     ) -> ParseResult<()> {
@@ -12390,7 +12479,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
     fn parse_basic_block_instructions(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         builder: Option<ParsedBlockBuilder<'_, 'ctx, B>>,
         bb_value: llvmkit_ir::Value<'ctx, B>,
     ) -> ParseResult<Option<TerminalBinding<'ctx, B>>> {
@@ -12861,7 +12950,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `ret void` or `ret TYPE VALUE`. Mirrors `LLParser::parseRet`.
     fn parse_ret(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `ret`
@@ -12904,7 +12993,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `LLParser::parseBr`.
     fn parse_br(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `br`
@@ -12955,7 +13044,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Mirrors `LLParser::parseArithmetic` / `parseLogical` (LLParser.cpp ~8132 / 8152).
     fn parse_int_binop(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         op: IntBinOp,
         result_name: &LocalLhs,
@@ -13017,7 +13106,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let v = b
                 .int_binop_erased(op.opcode(), lhs_v, rhs_v, flags, name)
                 .map_err(|e| self.builder_err(op.mnemonic(), e))?;
-            return Ok(b.view(v));
+            return b
+                .resolve(v)
+                .map_err(|error| self.builder_err("value identity", error));
         }
 
         let lhs: IntValue<'ctx, IntDyn, B> = lhs_v
@@ -13126,13 +13217,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 .int_xor::<llvmkit_ir::IntDyn, _, _, _>(lhs, rhs, name)
                 .map_err(|e| self.builder_err("xor", e))?,
         };
-        Ok(b.view(v).as_erased())
+        Ok(b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .as_erased())
     }
 
     /// `icmp [samesign] PRED TYPE LHS, RHS`. Mirrors `LLParser::parseCompare`.
     fn parse_icmp(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13179,7 +13272,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let r = b
                 .int_cmp_erased(pred, lhs_v, rhs_v, flags, name)
                 .map_err(|e| self.builder_err("icmp", e))?;
-            return Ok(b.view(r));
+            return b
+                .resolve(r)
+                .map_err(|error| self.builder_err("value identity", error));
         }
 
         let lhs: llvmkit_ir::IntValue<'ctx, llvmkit_ir::IntDyn, B> = lhs_v
@@ -13197,7 +13292,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let r = b
             .int_cmp_with_flags_dyn(pred, lhs, rhs, flags, name)
             .map_err(|e| self.builder_err("icmp", e))?;
-        Ok(b.view(r).as_erased())
+        Ok(b.resolve(r)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .as_erased())
     }
 
     /// Mirrors `LLParser::parseCast`, the one routine every cast instruction
@@ -13206,7 +13303,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `parseInstruction`'s cast arms, and arrive in `operation`.
     fn parse_cast(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         operation: CastOperation,
         result_name: &LocalLhs,
@@ -13227,13 +13324,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .cast_erased(operation, src_v, dst_ty, result_name.as_str())
             .map_err(|e| self.builder_err(operation.opcode().keyword(), e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `fneg [nnan ninf ...] TYPE VALUE`. Mirrors `LLParser::parseUnaryOp` for `Instruction::FNeg`.
     fn parse_fneg(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13245,14 +13343,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let r = b
             .fp_neg_erased(v, fmf, result_name.as_str())
             .map_err(|e| self.builder_err("fneg", e))?;
-        Ok(b.view(r))
+        b.resolve(r)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `OP [nnan ninf ...] TYPE LHS, RHS` for fadd/fsub/fmul/fdiv/frem.
     /// Mirrors `LLParser::parseArithmetic` FP arm.
     fn parse_fp_binop(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         op: FpBinOp,
         result_name: &LocalLhs,
@@ -13277,13 +13376,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .fp_binop_erased(opcode, lhs_v, rhs_v, fmf, result_name.as_str())
             .map_err(|e| self.builder_err(what, e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `fcmp [nnan ninf ...] PRED TYPE LHS, RHS`. Mirrors `LLParser::parseCompare` FP arm.
     fn parse_fcmp(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13325,14 +13425,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let r = b
             .fp_cmp_erased(pred, lhs_v, rhs_v, fmf, result_name.as_str())
             .map_err(|e| self.builder_err("fcmp", e))?;
-        Ok(b.view(r))
+        b.resolve(r)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `alloca TYPE [, TYPE COUNT] [, align N]`.
     /// Mirrors `LLParser::parseAlloc` (LLParser.cpp ~8540).
     fn parse_alloca(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13376,7 +13477,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             alloca = alloca.swifterror();
         }
         let r = alloca.build().map_err(|e| self.builder_err("alloca", e))?;
-        Ok(b.view(r).as_erased())
+        Ok(b.resolve(r)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .as_erased())
     }
 
     /// Optional `, <intty> <size>` array-size operand for `alloca`, present
@@ -13386,7 +13489,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `, align N` clause is left intact for that method.
     fn parse_optional_comma_array_size(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<Option<llvmkit_ir::IntValue<'ctx, llvmkit_ir::IntDyn, B>>> {
         if !matches!(self.peek(), Token::Comma) {
             return Ok(None);
@@ -13486,7 +13589,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Mirrors `LLParser::parseLoad` (LLParser.cpp ~8608).
     fn parse_load(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13561,7 +13664,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = load
             .erased(ty, result_name.as_str())
             .map_err(|e| self.builder_err("load", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `store [volatile] TYPE VALUE, ptr PTR [, align N]` or
@@ -13569,7 +13673,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Mirrors `LLParser::parseStore` (LLParser.cpp ~8658). Returns no value.
     fn parse_store(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         let is_atomic = self.eat_keyword(Keyword::Atomic)?;
@@ -13639,7 +13743,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Mirrors `LLParser::parseGetElementPtr` (LLParser.cpp).
     fn parse_gep(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13740,7 +13844,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .gep_erased(source_ty, ptr_v, index_values, flags, name)
             .map_err(|e| self.builder_err("getelementptr", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `select i1 COND, TYPE TRUE, TYPE FALSE`, and the `<N x i1>` condition
@@ -13761,7 +13866,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// else is left to the builder, which ports `areInvalidOperands` whole.
     fn parse_select(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
         opcode_loc: Span,
@@ -13823,7 +13928,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let id = b
             .select_erased_with_fmf(cond_value, true_v, false_v, fmf, result_name.as_str())
             .map_err(|e| self.builder_err("select", e))?;
-        Ok(b.view(id))
+        b.resolve(id)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     // ── S3.2: new opcode parsers ──────────────────────────────────────────
@@ -13834,7 +13940,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/extractelement.ll`.
     fn parse_extractelement(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13856,7 +13962,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .extract_element(vec_v, idx, result_name.as_str())
             .map_err(|e| self.builder_err("extractelement", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `insertelement <vec-ty> <vec>, <elt-ty> <elt>, <idx-ty> <idx>`.
@@ -13865,7 +13972,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/insertelement.ll`.
     fn parse_insertelement(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13893,7 +14000,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .insert_element(vec_v, elt_v, idx, result_name.as_str())
             .map_err(|e| self.builder_err("insertelement", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `shufflevector <ty> <v1>, <ty> <v2>, <mask-ty> <mask>`. Mirrors
@@ -13909,7 +14017,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// (`Instructions.cpp`).
     fn parse_shufflevector(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13961,7 +14069,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .shuffle_vector(v1, v2, &decoded, result_name.as_str())
             .map_err(|e| self.builder_err("shufflevector", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `extractvalue <agg-ty> <agg>, <idx>, ...`. Mirrors
@@ -13970,7 +14079,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/extractvalue.ll`.
     fn parse_extractvalue(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -13987,7 +14096,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .extract_value_dyn(agg_v, &indices, result_name.as_str())
             .map_err(|e| self.builder_err("extractvalue", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `(',' uint32)+` — mirrors `LLParser::parseIndexList`, which
@@ -14032,7 +14142,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/insertvalue.ll`.
     fn parse_insertvalue(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -14064,7 +14174,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .insert_value_dyn(agg_v, elt_v, &indices, result_name.as_str())
             .map_err(|e| self.builder_err("insertvalue", e))?;
-        Ok(b.view(v))
+        b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))
     }
 
     /// `phi <ty> [ <val>, <label> ], ...`. Handles any first-class *data*
@@ -14077,7 +14188,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/phi.ll`.
     fn parse_phi(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
         opcode_loc: Span,
@@ -14111,13 +14222,17 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 let phi = b
                     .int_phi_dyn(int_ty, name)
                     .map_err(|e| self.builder_err("phi", e))?;
-                b.view(phi).to_erased()
+                b.resolve(phi)
+                    .map_err(|error| self.builder_err("value identity", error))?
+                    .to_erased()
             }
             AnyTypeEnum::Float(fp_ty) => {
                 let phi = b
                     .fp_phi_dyn(fp_ty, name)
                     .map_err(|e| self.builder_err("phi", e))?;
-                let phi = b.view(phi);
+                let phi = b
+                    .resolve(phi)
+                    .map_err(|error| self.builder_err("value identity", error))?;
                 phi.set_fast_math_flags(fmf)
                     .map_err(|e| self.builder_err("phi", e))?;
                 phi.to_erased()
@@ -14126,7 +14241,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 let phi = b
                     .pointer_phi_in_addrspace(ptr_ty, name)
                     .map_err(|e| self.builder_err("phi", e))?;
-                b.view(phi).to_erased()
+                b.resolve(phi)
+                    .map_err(|error| self.builder_err("value identity", error))?
+                    .to_erased()
             }
             // The remaining first-class *data* types — vector, array, and
             // non-opaque struct — are legal phi result types. Route them through
@@ -14141,7 +14258,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 let phi = b
                     .phi_dyn(ty, name)
                     .map_err(|e| self.builder_err("phi", e))?;
-                let phi = b.view(phi);
+                let phi = b
+                    .resolve(phi)
+                    .map_err(|error| self.builder_err("value identity", error))?;
                 // A `<N x float>` phi is an `FPMathOperator` too; the guard
                 // above already rejected flags on any non-FP result.
                 phi.set_fast_math_flags(fmf)
@@ -14218,7 +14337,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     }
 
     /// Parse the label in a `[ val, label %name ]` phi pair.
-    fn parse_phi_label(&mut self, state: &mut PerFunctionState<'ctx, B>) -> ParseResult<BlockRef> {
+    fn parse_phi_label(
+        &mut self,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
+    ) -> ParseResult<BlockRef> {
         let loc = self.loc();
         match self.peek() {
             Token::LocalVar(_) => {
@@ -14261,7 +14383,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// [`ParseError::Message`].
     fn parse_parameter_list(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         tail: CallTail,
     ) -> ParseResult<Vec<ParamInfo<'ctx, B>>> {
         // `if (parseToken(lltok::lparen, "expected '(' in call")) return true;`
@@ -14368,7 +14490,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/call.ll`.
     fn parse_call(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -14540,7 +14662,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .operand_bundles(operand_bundles),
             )
             .map_err(|e| self.builder_err("call", e))?;
-        Ok(b.view(call).to_erased())
+        Ok(b.resolve(call)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .to_erased())
     }
 
     /// `LLParser::parseOptionalCallingConv`, whole. An absent convention is
@@ -14721,7 +14845,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// passes a literal `0`.
     fn parse_direct_callee_ref(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         callee_addr_space: AddressSpace,
     ) -> ParseResult<ParsedDirectCallee<'ctx, B>> {
         let loc = self.loc();
@@ -14783,7 +14907,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 // `resolve_global_name_as_value`, llvmkit's port of the same
                 // routine for an ordinary operand.
                 let ptr_ty = self.module.ptr_type(callee_addr_space).as_type();
-                if let Some(resolved) = self.global_symbol_lookup(&name) {
+                if let Some(resolved) = self.global_symbol_lookup(&name)? {
                     self.check_resolved_global_type(loc, &format!("@{name}"), ptr_ty, resolved)?;
                     let GlobalRef::Function(f) = resolved else {
                         // A non-function `GlobalValue` callee stays the bare
@@ -14848,7 +14972,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                             .module
                             .get_or_insert_intrinsic_declaration(&descriptor)
                             .map_err(|e| self.intrinsic_parse_error(loc, e))?;
-                        let f = self.module.view(f);
+                        let f = self
+                            .module
+                            .resolve(f)
+                            .map_err(|error| self.builder_err("value identity", error))?;
                         // See the non-intrinsic miss arm below:
                         // `createGlobalFwdRef(M, PTy)` mints the placeholder at
                         // the *demanded* pointer type's address space.
@@ -14960,7 +15087,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/vaarg.ll`.
     fn parse_vaarg(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -14982,7 +15109,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .va_arg(list_ptr, result_ty, result_name.as_str())
             .map_err(|e| self.builder_err("va_arg", e))?;
-        Ok(b.view(v).to_erased())
+        Ok(b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .to_erased())
     }
 
     /// `freeze <ty> <val>`. Mirrors `LLParser::parseFreeze`.
@@ -14990,7 +15119,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/freeze.ll`.
     fn parse_freeze(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -14999,7 +15128,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let r = b
             .freeze(v, result_name.as_str())
             .map_err(|e| self.builder_err("freeze", e))?;
-        Ok(b.view(r).to_erased())
+        Ok(b.resolve(r)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .to_erased())
     }
 
     /// `switch <ty> <val>, label %default [ <ty> N, label %case ... ]`.
@@ -15008,7 +15139,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/switch.ll`.
     fn parse_switch(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `switch`
@@ -15076,7 +15207,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/indirectbr.ll`.
     fn parse_indirectbr(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.bump()?; // eat `indirectbr`
@@ -15144,7 +15275,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/cmpxchg.ll`.
     fn parse_cmpxchg(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -15200,7 +15331,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .atomic_cmpxchg(ptr, cmp_v, new_v, config, result_name.as_str())
             .map_err(|e| self.builder_err("cmpxchg", e))?;
-        Ok(b.view(v).to_erased())
+        Ok(b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .to_erased())
     }
 
     /// `atomicrmw [volatile] <op> ptr <ptr>, <ty> <val>
@@ -15210,7 +15343,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/atomicrmw.ll`.
     fn parse_atomicrmw(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -15293,7 +15426,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let v = b
             .atomicrmw(op, ptr, val_v, config, result_name.as_str())
             .map_err(|e| self.builder_err("atomicrmw", e))?;
-        Ok(b.view(v).to_erased())
+        Ok(b.resolve(v)
+            .map_err(|error| self.builder_err("value identity", error))?
+            .to_erased())
     }
 
     /// Parse an `atomicrmw` operation keyword.
@@ -15350,7 +15485,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/landingpad.ll`.
     fn parse_landingpad(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -15414,7 +15549,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Bitcode/compatibility.ll` `@instructions.win_eh.2`.
     fn parse_cleanuppad(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -15439,7 +15574,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Bitcode/compatibility.ll` `@instructions.win_eh.1`.
     fn parse_catchpad(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: &ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -15462,7 +15597,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Verifier/resume.ll`.
     fn parse_resume(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         let ty = self.parse_type(false)?;
@@ -15477,7 +15612,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Bitcode/compatibility.ll` `@instructions.win_eh.2`.
     fn parse_cleanupret(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.expect_keyword(Keyword::From, "'from' after cleanupret")?;
@@ -15510,7 +15645,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Bitcode/compatibility.ll` `@instructions.win_eh.2`.
     fn parse_catchret(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
     ) -> ParseResult<()> {
         self.expect_keyword(Keyword::From, "'from' after catchret")?;
@@ -15532,7 +15667,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Bitcode/compatibility.ll` `@instructions.win_eh.1`.
     fn parse_catchswitch(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
@@ -15587,7 +15722,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// %exc`). There is no `test/Assembler/invoke.ll` in LLVM 22.1.4.
     fn parse_invoke(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
@@ -15711,7 +15846,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// Upstream: `test/Assembler/callbr.ll`.
     fn parse_callbr(
         &mut self,
-        state: &mut PerFunctionState<'ctx, B>,
+        state: &mut PerFunctionState<'_, 'ctx, B>,
         b: ParsedBlockBuilder<'_, 'ctx, B>,
         result_name: &LocalLhs,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
@@ -15867,7 +16002,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// `none`, `%name` or `%N`.
     fn parse_optional_pad_token(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<Option<llvmkit_ir::Value<'ctx, B>>> {
         if matches!(self.peek(), Token::Kw(Keyword::None)) {
             self.bump()?;
@@ -15882,7 +16017,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// used by `cleanuppad` / `catchpad` argument lists.
     fn parse_bracket_value_list(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<Vec<llvmkit_ir::Value<'ctx, B>>> {
         self.expect_punct(PunctKind::LSquare, "'[' to open pad argument list")?;
         let mut args = Vec::new();
@@ -15930,7 +16065,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// after the fact.
     fn parse_type_and_value(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<(Type<'ctx, B>, llvmkit_ir::Value<'ctx, B>)> {
         let ty = self.parse_type(false)?;
         let value = self.parse_value(state, ty)?;
@@ -15952,7 +16087,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// three-argument form discards it too, so there is one routine here.
     fn parse_type_and_basic_block(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
     ) -> ParseResult<llvmkit_ir::BlockId<llvmkit_ir::Dyn, B>> {
         // `Loc = Lex.getLoc();`
         let loc = self.loc();
@@ -15969,7 +16104,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// integer literals, and `null`/`zeroinitializer`/`true`/`false`.
     fn parse_value(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         ty: Type<'ctx, B>,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         self.parse_value_no_type(state, ty)
@@ -15977,7 +16112,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
 
     fn parse_value_no_type(
         &mut self,
-        state: &PerFunctionState<'ctx, B>,
+        state: &PerFunctionState<'_, 'ctx, B>,
         ty: Type<'ctx, B>,
     ) -> ParseResult<llvmkit_ir::Value<'ctx, B>> {
         let id = self.parse_val_id(Some(state), Some(ty))?;
@@ -16177,7 +16312,8 @@ fn check_valid_variable_type<'ctx, B: ModuleBrand + 'ctx>(
 
 /// Per-function symbol tables. Mirrors `LLParser::PerFunctionState`'s
 /// named/numbered value tables and the basic-block lookup map.
-struct PerFunctionState<'ctx, B: ModuleBrand> {
+struct PerFunctionState<'edit, 'ctx, B: ModuleBrand> {
+    forward_blocks: RefCell<ForwardBlocks<'edit, 'ctx, B>>,
     func: llvmkit_ir::FunctionValue<'ctx, llvmkit_ir::Dyn, B>,
     /// `%name` to the bound SSA value.
     local_named: std::collections::HashMap<String, llvmkit_ir::Value<'ctx, B>>,
@@ -16222,8 +16358,11 @@ struct PerFunctionState<'ctx, B: ModuleBrand> {
     phi_locs: Vec<(llvmkit_ir::ValueId<B>, Span)>,
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
-    fn new(func: llvmkit_ir::FunctionValue<'ctx, llvmkit_ir::Dyn, B>) -> Self {
+impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
+    fn new(
+        func: FunctionValue<'ctx, Dyn, B>,
+        forward_blocks: ForwardBlocks<'edit, 'ctx, B>,
+    ) -> Self {
         let mut blocks = std::collections::HashMap::new();
         for bb in func.basic_blocks() {
             let name = bb.name().unwrap_or_default();
@@ -16231,6 +16370,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
         }
         Self {
             func,
+            forward_blocks: RefCell::new(forward_blocks),
             local_named: std::collections::HashMap::new(),
             local_numbered: std::collections::HashMap::new(),
             next_unnamed_value_id: 0,
@@ -16304,6 +16444,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
     fn define_basic_block(
         &mut self,
         module: &'ctx Module<B, Unverified>,
+        layout: &mut BlockEmission<'_, 'ctx, B>,
         header: BlockHeader,
         loc: Span,
     ) -> ParseResult<llvmkit_ir::BasicBlock<'ctx, llvmkit_ir::Dyn, llvmkit_ir::Unterminated, B>>
@@ -16343,17 +16484,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
         // where it was first mentioned. The handle is linear, so the erased
         // value is taken first and the block view re-derived at the end.
         //
-        // The failure arm is unreachable: the handle was minted by
-        // `append_basic_block` or `basic_block_for_construction` on *this*
-        // function, so all three of `move_basic_block_to_end`'s refusals are
-        // dead by construction — but the ban on runtime panics keeps the
-        // mapping. It spells the same `valid <label>: <e>` shape
-        // `LLParser::builder_err` uses; that helper itself is out of reach
-        // here because it hangs off `LLParser` and keys off the *current*
-        // token, where upstream's `error(Loc, …)` keys off the block's own.
+        // A definition can also fail at publication, even after the
+        // earlier forward declaration succeeded.
         let block_value = block.to_erased();
-        self.func
-            .move_basic_block_to_end(module, block)
+        layout
+            .move_to_end(self.func, block)
             .map_err(|e| ParseError::Expected {
                 expected: format!("valid basic block definition: {e}").into(),
                 loc,
@@ -16562,7 +16697,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
             BlockRef::Named(name) => self.ensure_block_label(module, name, loc)?,
             BlockRef::Numbered(id) => self.get_or_create_numbered_block_label(module, *id, loc)?,
         };
-        self.value_as_block_view(module.view(label).to_erased(), loc)
+        self.value_as_block_view(
+            module
+                .resolve(label)
+                .map_err(|source| ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc,
+                })?
+                .to_erased(),
+            loc,
+        )
     }
 
     /// The lookup half of both `PerFunctionState::getVal` overloads:
@@ -16647,7 +16791,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'ctx, B> {
                 LocalRef::Named(name) => name,
                 LocalRef::Numbered(_) => "",
             };
-            let value = self.func.append_basic_block(module, name).to_erased();
+            let value = self
+                .forward_blocks
+                .try_borrow_mut()
+                .map_err(|_| ParseError::LayoutUnavailable { loc })?
+                .append(name)
+                .map_err(|source| ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc,
+                })?
+                .to_erased();
             match reference {
                 LocalRef::Named(name) => {
                     self.blocks.borrow_mut().insert(name.to_owned(), value);

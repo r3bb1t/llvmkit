@@ -4,6 +4,9 @@
 //! The target-independent subset lives in [`crate::constant_fold`]; this module
 //! adds the folds that need `DataLayout`, denormal handling, or target-library
 //! availability.
+//!
+//! Materializing a result can add reverse uses to the module. These folds
+//! borrow its layout token, or run through a function patch during a pass.
 
 use core::num::NonZeroU32;
 use std::collections::HashMap;
@@ -33,7 +36,8 @@ use crate::constant_fold::{
     constant_fold_insert_value_instruction_trusting_same_module,
     constant_fold_select_instruction_trusting_same_module,
     constant_fold_shuffle_vector_instruction_trusting_same_module, constant_fold_unary_instruction,
-    constant_from_id, may_walk_lanes, vector_type_with_scalability,
+    constant_from_id, fold_resolved_unary, may_walk_lanes, unresolved,
+    vector_type_with_scalability,
 };
 use crate::constants::{
     ConstantExprOptions, ConstantFloatValue, ConstantIntValue, GepTypeCursor, global_value_type,
@@ -51,6 +55,7 @@ use crate::instruction::{InstructionKindData, InstructionView};
 use crate::instructions::{cast_is_valid, is_eliminable_cast_pair};
 use crate::int_width::IntDyn;
 use crate::intrinsics::BinaryIntrinsic;
+use crate::layout_token::LayoutToken;
 use crate::module::{ModuleBrand, ModuleRef};
 use crate::support::ap_float::{ApFloat, ApFloatSemantics, ApFloatSign};
 use crate::support::ap_int::Signedness;
@@ -176,6 +181,19 @@ pub fn can_constant_fold_call_to(lib_func: LibFunc, tli: &TargetLibraryInfo) -> 
 
 /// Flush one floating-point constant according to `mode`.
 pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
+    operand: Constant<'ctx, B, C>,
+    mode: DenormalMode,
+    side: DenormalModeSide,
+) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(operand.module.id())?;
+    if unresolved(operand) {
+        return Ok(None);
+    }
+    flush_fp_constant_resolved(operand, mode, side)
+}
+
+fn flush_fp_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     operand: Constant<'ctx, B, C>,
     mode: DenormalMode,
     side: DenormalModeSide,
@@ -207,7 +225,7 @@ pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         && let Some(splat) = operand.splat_value(false)
         && ConstantFloatValue::<FloatDyn, B, C>::try_from(splat).is_ok()
     {
-        let Some(folded) = flush_fp_constant(splat, mode, side)? else {
+        let Some(folded) = flush_fp_constant_resolved(splat, mode, side)? else {
             return Ok(None);
         };
         return Ok(Some(vector_ty.fold_splat(folded)?.as_constant()));
@@ -251,7 +269,7 @@ pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             }
             // `flushDenormalConstantFP(CFP, Inst, IsOutput)`: the scalar arm
             // at the head of this routine.
-            let Some(flushed_element) = flush_fp_constant(element, mode, side)? else {
+            let Some(flushed_element) = flush_fp_constant_resolved(element, mode, side)? else {
                 return Ok(None);
             };
             flushed.push(flushed_element);
@@ -341,13 +359,18 @@ pub fn is_constant_offset_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability
 /// Errors with [`IrError::ForeignType`] if `ty` belongs to a module other than
 /// `pointer`'s.
 pub fn constant_fold_load_from_const_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     pointer: Constant<'ctx, B, C>,
     ty: Type<'ctx, B, C>,
     offset: ApInt,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(pointer.module.id())?;
     // Boundary: the caller's load type, admitted against `pointer`'s module.
     ty.slot_in(pointer.module.id())?;
+    if unresolved(pointer) {
+        return Ok(None);
+    }
     constant_fold_load_from_const_ptr_trusting_same_module(pointer, ty, offset, dl)
 }
 
@@ -375,6 +398,9 @@ pub(crate) fn constant_fold_load_from_const_ptr_trusting_same_module<
     let Some(initializer) = global.initializer() else {
         return Ok(None);
     };
+    if unresolved(initializer) {
+        return Ok(None);
+    }
 
     // Upstream asserts the offset is at the pointer's index width. A public
     // caller can hand over any width, and the pointer of a load is no vector.
@@ -412,13 +438,18 @@ pub(crate) fn constant_fold_load_from_const_ptr_trusting_same_module<
 /// Errors with [`IrError::ForeignType`] if `ty` belongs to a module other than
 /// `constant`'s.
 pub fn constant_fold_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     ty: Type<'ctx, B, C>,
     offset: ApInt,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(constant.module.id())?;
     // Boundary: the caller's load type, admitted against `constant`'s module.
     ty.slot_in(constant.module.id())?;
+    if unresolved(constant) {
+        return Ok(None);
+    }
     constant_fold_load_from_const_trusting_same_module(constant, ty, offset, dl)
 }
 
@@ -931,12 +962,17 @@ fn integer_type_of_pointer_size<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Errors with [`IrError::ForeignType`] if `ty` belongs to a module other than
 /// `constant`'s.
 pub fn constant_fold_load_from_uniform_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(constant.module.id())?;
     // Boundary: the caller's load type, admitted against `constant`'s module.
     ty.slot_in(constant.module.id())?;
+    if unresolved(constant) {
+        return Ok(None);
+    }
     Ok(constant_fold_load_from_uniform_value_trusting_same_module(
         constant, ty, dl,
     ))
@@ -983,14 +1019,19 @@ pub(crate) fn constant_fold_load_from_uniform_value_trusting_same_module<
 /// Errors with [`IrError::ForeignType`] if `dest_ty` belongs to a module other
 /// than `operand`'s.
 pub fn constant_fold_cast_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     opcode: CastOpcode,
     operand: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(operand.module.id())?;
     // Boundary: the caller's destination type, admitted against `operand`'s
     // module.
     dest_ty.slot_in(operand.module.id())?;
+    if unresolved(operand) {
+        return Ok(None);
+    }
     constant_fold_cast_operand_trusting_same_module(opcode, operand, dest_ty, dl)
 }
 
@@ -1177,14 +1218,19 @@ fn fold_pointer_to_integer_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Errors with [`IrError::ForeignType`] if `dest_ty` belongs to a module other
 /// than `constant`'s.
 pub fn constant_fold_integer_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     signedness: Signedness,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(constant.module.id())?;
     // Boundary: the caller's destination type, admitted against `constant`'s
     // module.
     dest_ty.slot_in(constant.module.id())?;
+    if unresolved(constant) {
+        return Ok(None);
+    }
     constant_fold_integer_cast_trusting_same_module(constant, dest_ty, signedness, dl)
 }
 
@@ -1204,6 +1250,21 @@ pub(crate) fn constant_fold_integer_cast_trusting_same_module<
 
 /// Fold an instruction using DataLayout-aware analysis rules.
 pub fn constant_fold_instruction<'ctx, B, C>(
+    key: &mut LayoutToken<'ctx, B>,
+    instruction: &InstructionView<'ctx, B, C>,
+    dl: &DataLayout,
+    tli: Option<&TargetLibraryInfo>,
+) -> IrResult<Option<Constant<'ctx, B, C>>>
+where
+    B: ModuleBrand + 'ctx,
+    C: Capability,
+{
+    instruction.slot_in(key.module().id())?;
+    constant_fold_instruction_in(instruction, dl, tli)
+}
+
+/// The instruction is live and its owner has lent a writer to this operation.
+pub(crate) fn constant_fold_instruction_in<'ctx, B, C>(
     instruction: &InstructionView<'ctx, B, C>,
     dl: &DataLayout,
     tli: Option<&TargetLibraryInfo>,
@@ -1239,7 +1300,7 @@ where
             let Some(constant) = constant_from_id(value.module, arg) else {
                 return Ok(None);
             };
-            args.push(constant_fold_constant(constant, dl, Some(tli))?);
+            args.push(constant_fold_constant_resolved(constant, dl, Some(tli))?);
         }
         return constant_fold_call_trusting_same_module(
             lib_func,
@@ -1255,7 +1316,7 @@ where
         let Some(constant) = constant_from_id(value.module, id) else {
             return Ok(None);
         };
-        operands.push(constant_fold_constant(constant, dl, tli)?);
+        operands.push(constant_fold_constant_resolved(constant, dl, tli)?);
     }
 
     constant_fold_inst_operands_trusting_same_module(
@@ -1272,6 +1333,19 @@ where
 /// Ports `llvm::ConstantFoldConstant`, which hands `ConstantFoldConstantImpl`
 /// a fresh `FoldedOps` map.
 pub fn constant_fold_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
+    constant: Constant<'ctx, B, C>,
+    dl: &DataLayout,
+    tli: Option<&TargetLibraryInfo>,
+) -> IrResult<Constant<'ctx, B, C>> {
+    key.admit_fold(constant.module.id())?;
+    if unresolved(constant) {
+        return Ok(constant);
+    }
+    constant_fold_constant_resolved(constant, dl, tli)
+}
+
+fn constant_fold_constant_resolved<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     constant: Constant<'ctx, B, C>,
     dl: &DataLayout,
     tli: Option<&TargetLibraryInfo>,
@@ -1389,6 +1463,7 @@ fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// Errors with [`IrError::ForeignValueId`] if an operand belongs to a module
 /// other than `instruction`'s.
 pub fn constant_fold_inst_operands<'ctx, B, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     instruction: &InstructionView<'ctx, B, C>,
     operands: &[Constant<'ctx, B, C>],
     dl: &DataLayout,
@@ -1398,11 +1473,15 @@ pub fn constant_fold_inst_operands<'ctx, B, C: Capability>(
 where
     B: ModuleBrand + 'ctx,
 {
+    instruction.slot_in(key.module().id())?;
     // Boundary: the caller's operands, admitted against `instruction`'s
     // module.
     let owner = instruction.as_erased().module.id();
     for operand in operands {
         operand.slot_in(owner)?;
+    }
+    if operands.iter().copied().any(unresolved) {
+        return Ok(None);
     }
     constant_fold_inst_operands_trusting_same_module(
         instruction,
@@ -1494,7 +1573,7 @@ where
             let [operand] = operands else {
                 return Ok(None);
             };
-            constant_fold_unary_op_operand(UnaryOpcode::Fneg, *operand, dl)
+            fold_resolved_unary(UnaryOpcode::Fneg, *operand)
         }
         InstructionKindData::Select(_) => {
             let [condition, true_value, false_value] = operands else {
@@ -1684,14 +1763,19 @@ where
 /// Errors with [`IrError::ForeignValueId`] if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_compare_inst_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     predicate: CmpPredicate,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     dl: &DataLayout,
     denormal_mode: Option<DenormalMode>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     constant_fold_compare_inst_operands_trusting_same_module(predicate, lhs, rhs, dl, denormal_mode)
 }
 
@@ -1737,7 +1821,8 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
 
     let lhs = if lhs.ty().is_floating_point() {
         if let Some(mode) = denormal_mode {
-            let Some(flushed) = flush_fp_constant(lhs, mode, DenormalModeSide::Input)? else {
+            let Some(flushed) = flush_fp_constant_resolved(lhs, mode, DenormalModeSide::Input)?
+            else {
                 return Ok(None);
             };
             flushed
@@ -1749,7 +1834,8 @@ pub(crate) fn constant_fold_compare_inst_operands_trusting_same_module<
     };
     let rhs = if rhs.ty().is_floating_point() {
         if let Some(mode) = denormal_mode {
-            let Some(flushed) = flush_fp_constant(rhs, mode, DenormalModeSide::Input)? else {
+            let Some(flushed) = flush_fp_constant_resolved(rhs, mode, DenormalModeSide::Input)?
+            else {
                 return Ok(None);
             };
             flushed
@@ -2019,12 +2105,13 @@ fn swap_cmp_predicate(predicate: CmpPredicate) -> CmpPredicate {
 
 /// Fold a unary operation with a caller-provided constant operand.
 pub fn constant_fold_unary_op_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     opcode: UnaryOpcode,
     operand: Constant<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     let _ = dl;
-    constant_fold_unary_instruction(opcode, operand)
+    constant_fold_unary_instruction(key, opcode, operand)
 }
 
 /// Fold a binary operation with caller-provided constant operands.
@@ -2032,13 +2119,18 @@ pub fn constant_fold_unary_op_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability
 /// Errors with [`IrError::ForeignValueId`] if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_binary_op_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     constant_fold_binary_op_operands_trusting_same_module(opcode, lhs, rhs, dl)
 }
 
@@ -2081,16 +2173,20 @@ pub(crate) fn constant_fold_binary_op_operands_trusting_same_module<
 /// Errors with [`IrError::ForeignValueId`] if `rhs` belongs to a module other
 /// than `lhs`'s.
 pub fn constant_fold_fp_inst_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     opcode: BinaryOpcode,
-    lhs: Constant<'ctx, B, C>,
-    rhs: Constant<'ctx, B, C>,
+    [lhs, rhs]: [Constant<'ctx, B, C>; 2],
     dl: &DataLayout,
     denormal_mode: DenormalMode,
     fmf: FastMathFlags,
     allow_non_deterministic: FoldNonDeterminism,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     constant_fold_fp_inst_operands_trusting_same_module(
         opcode,
         lhs,
@@ -2116,10 +2212,10 @@ pub(crate) fn constant_fold_fp_inst_operands_trusting_same_module<
     fmf: FastMathFlags,
     allow_non_deterministic: FoldNonDeterminism,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    let Some(lhs) = flush_fp_constant(lhs, denormal_mode, DenormalModeSide::Input)? else {
+    let Some(lhs) = flush_fp_constant_resolved(lhs, denormal_mode, DenormalModeSide::Input)? else {
         return Ok(None);
     };
-    let Some(rhs) = flush_fp_constant(rhs, denormal_mode, DenormalModeSide::Input)? else {
+    let Some(rhs) = flush_fp_constant_resolved(rhs, denormal_mode, DenormalModeSide::Input)? else {
         return Ok(None);
     };
     // Mirrors `ConstantFoldFPInstOperands`'s non-determinism guard in
@@ -2140,7 +2236,8 @@ pub(crate) fn constant_fold_fp_inst_operands_trusting_same_module<
     else {
         return Ok(None);
     };
-    let Some(folded) = flush_fp_constant(folded, denormal_mode, DenormalModeSide::Output)? else {
+    let Some(folded) = flush_fp_constant_resolved(folded, denormal_mode, DenormalModeSide::Output)?
+    else {
         return Ok(None);
     };
     if matches!(allow_non_deterministic, FoldNonDeterminism::Deny) && constant_is_nan(folded) {
@@ -2169,6 +2266,9 @@ pub fn constant_fold_binary_intrinsic<'ctx, B: ModuleBrand + 'ctx, C: Capability
     let owner = lhs.module.id();
     rhs.slot_in(owner)?;
     ty.slot_in(owner)?;
+    if unresolved(lhs) || unresolved(rhs) {
+        return Ok(None);
+    }
     Ok(constant_fold_binary_intrinsic_trusting_same_module(
         intrinsic, lhs, rhs, ty, dl,
     ))
@@ -2196,13 +2296,18 @@ pub(crate) fn constant_fold_binary_intrinsic_trusting_same_module<
 /// Errors with [`IrError::ForeignType`] if `dest_ty` belongs to a module other
 /// than `constant`'s.
 pub fn constant_fold_load_through_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    key.admit_fold(constant.module.id())?;
     // Boundary: the caller's destination type, admitted against `constant`'s
     // module.
     dest_ty.slot_in(constant.module.id())?;
+    if unresolved(constant) {
+        return Ok(None);
+    }
     constant_fold_load_through_bitcast_trusting_same_module(constant, dest_ty, dl)
 }
 
@@ -2260,15 +2365,20 @@ pub(crate) fn constant_fold_load_through_bitcast_trusting_same_module<
 /// Errors with [`IrError::ForeignType`] if `inv_cast_to` belongs to a module
 /// other than `constant`'s.
 pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     inv_cast_to: Type<'ctx, B, C>,
     cast_op: CastOpcode,
     dl: &DataLayout,
 ) -> IrResult<Option<(Constant<'ctx, B, C>, PreservedCastFlags)>> {
+    key.admit_fold(constant.module.id())?;
     // Boundary: the caller's type, admitted against `constant`'s module before
     // either is read. `lossless_unsigned_trunc` and `lossless_signed_trunc`
     // forward their caller's pair here unread, so this is their check too.
     inv_cast_to.slot_in(constant.module.id())?;
+    if unresolved(constant) {
+        return Ok(None);
+    }
     match cast_op {
         CastOpcode::BitCast => {
             let Some(folded) = constant_fold_cast_operand_trusting_same_module(
@@ -2350,20 +2460,22 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
 /// Return a truncation that can be losslessly unsigned-extended back to `constant`.
 pub fn lossless_unsigned_trunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<(Constant<'ctx, B, C>, PreservedCastFlags)>> {
-    lossless_inv_cast(constant, dest_ty, CastOpcode::Zext, dl)
+    lossless_inv_cast(key, constant, dest_ty, CastOpcode::Zext, dl)
 }
 
 /// Return a truncation that can be losslessly signed-extended back to `constant`.
 pub fn lossless_signed_trunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    key: &mut LayoutToken<'ctx, B>,
     constant: Constant<'ctx, B, C>,
     dest_ty: Type<'ctx, B, C>,
     dl: &DataLayout,
 ) -> IrResult<Option<(Constant<'ctx, B, C>, PreservedCastFlags)>> {
-    lossless_inv_cast(constant, dest_ty, CastOpcode::Sext, dl)
+    lossless_inv_cast(key, constant, dest_ty, CastOpcode::Sext, dl)
 }
 /// Fold a known library call with constant operands.
 ///
@@ -2381,6 +2493,9 @@ pub fn constant_fold_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let owner = result_ty.module.id();
     for operand in operands {
         operand.slot_in(owner)?;
+    }
+    if operands.iter().copied().any(unresolved) {
+        return Ok(None);
     }
     constant_fold_call_trusting_same_module(
         lib_func,

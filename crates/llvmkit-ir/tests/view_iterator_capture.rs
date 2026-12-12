@@ -46,23 +46,23 @@ fn two_block_function<B: UniqueBrand>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty.as_type(), [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
 
     let scaffold = IrBuilder::new_for::<Dyn>(key);
     let (join, params) =
-        scaffold.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+        scaffold.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let join_label = join.id();
 
-    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let sum = b.int_add::<i32, _, _, _>(a, a, "sum")?;
-    let sum_erased = b.view(sum).as_erased();
+    let sum_erased = b.resolve(sum)?.as_erased();
     b.br_with_args(join_label, &[sum_erased])?;
 
-    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(join);
+    let b = IrBuilder::with_folder(key, NoFolder).position_at_end(join)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     let doubled = b.int_add::<i32, _, _, _>(p, p, "doubled")?;
-    let doubled_erased = b.view(doubled).as_erased();
+    let doubled_erased = b.resolve(doubled)?.as_erased();
     b.ret(doubled_erased)?;
 
     // The phi carries no name of its own (it is an anonymous block parameter),

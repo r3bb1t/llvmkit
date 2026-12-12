@@ -10,7 +10,7 @@
 //! nothing but the block's capability refuses the calls.
 //!
 //! `BasicBlock::call` needs a block with typed parameters, and a verified
-//! module hands those out only as labels (`Module::view` of a block id), whose
+//! module hands those out only as labels (`Module::resolve` of a block id), whose
 //! `call` `verified_block_label_call_is_read_only.rs` locks. So its bound is
 //! locked through a function generic over the capability, which cannot call it
 //! for every `C`.
@@ -33,38 +33,58 @@ fn call_at_any_capability<'a, C: Capability>(
 }
 
 fn main() {
-    let mut other_module = Module::dynamic("other"); let mut other_key = other_module.layout_token(); let other = other_key.module();
+    let mut other_module = Module::dynamic("other");
+    let mut other_key = other_module.layout_token();
+    let other = other_key.module();
     let g = other
         .add_function_dyn(
             "g",
-            other.function_type_no_parameters(other.void_type()).expect("valid function type"),
+            other
+                .function_type_no_parameters(other.void_type())
+                .expect("valid function type"),
             Linkage::External,
         )
         .expect("g");
-    let dest = other.view(g).append_basic_block(&other, "dest");
+    let dest = other
+        .resolve(g)
+        .expect("live ID")
+        .append_basic_block(&mut other_key, "dest")
+        .expect("append block");
 
-    let mut module = Module::dynamic("m"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("m");
+    let mut key = module.layout_token();
+    let m = key.module();
     let i32_ty = m.i32_type();
     let f = m
         .add_function_dyn(
             "f",
-            m.function_type_no_parameters(i32_ty).expect("valid function type"),
+            m.function_type_no_parameters(i32_ty)
+                .expect("valid function type"),
             Linkage::External,
         )
         .expect("f");
-    let entry = m.view(f).append_basic_block(&m, "entry");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(&mut key, "entry")
+        .expect("append block");
     IrBuilder::new_for::<Dyn>(&mut key)
         .try_position_at_end(entry)
         .expect("position")
         .ret(i32_ty.const_int(0_i32))
         .expect("ret");
     let m = module.verify().expect("verifies");
-    let block = || m.view(f).entry_block().expect("a definition");
+    let block = || {
+        m.resolve(f)
+            .expect("live ID")
+            .entry_block()
+            .expect("a definition")
+    };
     let first = block().instructions().next().expect("the ret");
 
-    block().set_name(&other, "renamed").expect("set");
-    block().clear_name(&other);
-    SetName::set_name(block(), &other, "renamed").expect("set");
+    block().set_name(&mut other_key, "renamed").expect("set");
+    block().clear_name(&mut other_key);
+    SetName::set_name(block(), &mut other_key, "renamed").expect("set");
     block().splice_into(&mut other_key, dest).expect("splice");
     let _ = block().split_at(&mut other_key, &first, "tail");
     let _ = block().split_before(&mut other_key, &first, "tail");

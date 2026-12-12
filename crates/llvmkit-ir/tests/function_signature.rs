@@ -13,10 +13,10 @@ fn typed_function_facade_builds_signature_and_params() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
 
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
-    let (lhs, rhs) = m.view(f).params();
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
+    let (lhs, rhs) = m.resolve(f)?.params();
     let sum = b.int_add::<i32, _, _, _>(lhs, rhs, "sum")?;
     b.ret(sum)?;
 
@@ -60,8 +60,8 @@ fn typed_function_facade_supports_pointer_and_float_params() -> Result<(), IrErr
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<i32, (Ptr, f32, Width<17>), _>("mixed", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let (p, x, bits) = m.view(f).params();
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let (p, x, bits) = m.resolve(f)?.params();
     let p = expect_pointer(p);
     let x = expect_float(x);
     let bits = expect_int17(bits);
@@ -70,7 +70,7 @@ fn typed_function_facade_supports_pointer_and_float_params() -> Result<(), IrErr
     assert_eq!(x.as_erased().ty().kind_label(), TypeKindLabel::Float);
     assert_eq!(bits.as_erased().ty().kind_label(), TypeKindLabel::Integer);
 
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     b.ret(0_i32)?;
     Ok(())
 }
@@ -85,7 +85,7 @@ fn typed_function_facade_rejects_wrong_arity_when_wrapping_raw_function() -> Res
         .add_typed_function::<i32, (i32,), _>("one", Linkage::External)?
         .as_function();
 
-    let err = TypedFunctionValue::<i32, (i32, i32), _>::try_from_function(m.view(raw))
+    let err = TypedFunctionValue::<i32, (i32, i32), _>::try_from_function(m.resolve(raw)?)
         .expect_err("wrong arity must be rejected");
     assert_eq!(
         err,
@@ -108,7 +108,7 @@ fn typed_function_facade_rejects_wrong_raw_param_type() -> Result<(), IrError> {
         .add_typed_function::<i32, (f64,), _>("double_param", Linkage::External)?
         .as_function();
 
-    let err = TypedFunctionValue::<i32, (i32,), _>::try_from_function(m.view(raw))
+    let err = TypedFunctionValue::<i32, (i32,), _>::try_from_function(m.resolve(raw)?)
         .expect_err("wrong parameter kind must be rejected");
     assert_eq!(
         err,
@@ -133,11 +133,11 @@ fn function_pointer_alias_builds_typed_function_and_params() -> Result<(), IrErr
     let fn_ty = m.typed_function_type_of::<AddSig>()?;
     assert_eq!(format!("{fn_ty}"), "i32 (i32, i32)");
     let f = m.add_typed_function_of::<AddSig, _>("add", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let (lhs, rhs) = m.view(f).params();
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let (lhs, rhs) = m.resolve(f)?.params();
     let _: IntValue<'_, i32, _> = lhs;
     let _: IntValue<'_, i32, _> = rhs;
-    let b = m.view(f).builder(&mut key).position_at_end(entry);
+    let b = m.resolve(f)?.builder(&mut key).position_at_end(entry)?;
     let sum = b.int_add::<i32, _, _, _>(lhs, rhs, "sum")?;
     b.ret(sum)?;
     let text = format!("{m}");
@@ -156,12 +156,12 @@ fn function_pointer_alias_builds_typed_function_and_params() -> Result<(), IrErr
 fn extern_system_signature_alias_builds_pointer_return_function() -> Result<(), IrError> {
     let m = module_new!("winapi")?;
     let f = m.add_typed_function_of::<WinApiSig, _>("call_window_proc", Linkage::External)?;
-    let (hwnd, code, scale) = m.view(f).params();
+    let (hwnd, code, scale) = m.resolve(f)?.params();
     let _: PointerValue<'_, llvmkit_ir::Space<0>, _> = hwnd;
     let _: IntValue<'_, i32, _> = code;
     let _: FloatValue<'_, f32, _> = scale;
     assert_eq!(
-        format!("{}", m.view(f).as_function().signature()),
+        format!("{}", m.resolve(f)?.as_function().signature()),
         "ptr (ptr, i32, float)"
     );
     Ok(())
@@ -176,8 +176,8 @@ fn raw_function_can_be_wrapped_with_function_pointer_signature() -> Result<(), I
     let raw = m
         .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)?
         .as_function();
-    let typed = m.view(raw).with_typed_signature::<AddSig>()?;
-    let (lhs, rhs) = m.view(typed).params();
+    let typed = m.resolve(raw)?.with_typed_signature::<AddSig>()?;
+    let (lhs, rhs) = m.resolve(typed)?.params();
     let _: IntValue<'_, i32, _> = lhs;
     let _: IntValue<'_, i32, _> = rhs;
     Ok(())
@@ -191,8 +191,8 @@ fn builder_can_be_created_from_function_pointer_return_schema() -> Result<(), Ir
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function_of::<AddSig, _>("zero", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for_return::<AddSig>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for_return::<AddSig>(&mut key).position_at_end(entry)?;
     b.ret(0_i32)?;
     let text = format!("{m}");
     assert!(text.contains("ret i32 0\n"), "got:\n{text}");

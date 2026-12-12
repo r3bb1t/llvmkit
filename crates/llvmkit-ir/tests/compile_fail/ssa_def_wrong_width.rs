@@ -17,13 +17,19 @@
 use llvmkit_ir::{Linkage, Module, SsaState};
 
 fn main() {
-    let mut module = Module::dynamic("ssa-def-wrong-width"); let mut key = module.layout_token(); let m = key.module();
+    let mut module = Module::dynamic("ssa-def-wrong-width");
+    let mut key = module.layout_token();
+    let m = key.module();
     let void_ty = m.void_type();
-    let fn_ty = m.function_type(void_ty, Vec::<llvmkit_ir::Type<_>>::new()).expect("valid function type");
+    let fn_ty = m
+        .function_type(void_ty, Vec::<llvmkit_ir::Type<_>>::new())
+        .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External).unwrap();
-    let mut state = SsaState::for_function(&m, m.view(f)).unwrap();
-    let mut b = llvmkit_ir::SsaBuilder::for_function(&mut key,m.view(f), &mut state).unwrap();
-    let entry = b.create_block("entry");
+    let mut state = SsaState::for_function(&m, m.resolve(f).expect("live ID")).unwrap();
+    let mut b =
+        llvmkit_ir::SsaBuilder::for_function(&mut key, m.resolve(f).expect("live ID"), &mut state)
+            .unwrap();
+    let entry = b.create_block("entry").unwrap();
 
     let x64 = b.declare_int_var::<i64, _>("x64");
     let x32 = b.declare_int_var::<i32, _>("x32");

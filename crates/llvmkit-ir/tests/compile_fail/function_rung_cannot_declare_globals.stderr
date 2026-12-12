@@ -1,10 +1,5 @@
-error[E0624]: method `module_mut` is private
-  --> tests/compile_fail/function_rung_cannot_declare_globals.rs:44:15
+error[E0599]: no method named `globals` found for struct `FnPatch<'m, 'r, 'ctx, B, R>` in the current scope
+  --> tests/compile_fail/function_rung_cannot_declare_globals.rs:35:15
    |
-44 |         patch.module_mut().add_global("g", i32_ty.const_zero())?;
-   |               ^^^^^^^^^^ private method
-   |
-  ::: src/pass_context.rs
-   |
-   |     pub(crate) fn module_mut(&self) -> &'m Module<B, Unverified> {
-   |     ------------------------------------------------------------ private method defined here
+35 |         patch.globals().add_global("g", i32_ty.const_zero())?;
+   |               ^^^^^^^ method not found in `FnPatch<'_, '_, 'ctx, B, ()>`

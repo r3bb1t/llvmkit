@@ -27,9 +27,9 @@ fn build_int_add_accepts_int_value_and_rust_literal() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     // Rust literal as RHS.
     let next = b.int_add(n, 1_i32, "next")?;
     b.ret(next)?;
@@ -51,9 +51,9 @@ fn build_int_ops_unique_duplicate_requested_names() -> Result<(), IrError> {
     let i64_ty = m.i64_type();
     let fn_ty = m.function_type(i64_ty, [i64_ty.as_type()])?;
     let f = m.add_function_dyn("names", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let sp: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let sp: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let first_push = b.int_sub::<i64, _, _, _>(sp, 8_i64, "push_sp")?;
     let second_push = b.int_sub::<i64, _, _, _>(first_push, 8_i64, "push_sp")?;
@@ -61,10 +61,10 @@ fn build_int_ops_unique_duplicate_requested_names() -> Result<(), IrError> {
     let second_af = b.int_xor::<i64, _, _, _>(second_push, first_af, "af_lhs_rhs")?;
     b.ret(second_af)?;
 
-    assert_eq!(m.view(first_push).name().as_deref(), Some("push_sp"));
-    assert_eq!(m.view(second_push).name().as_deref(), Some("push_sp1"));
-    assert_eq!(m.view(first_af).name().as_deref(), Some("af_lhs_rhs"));
-    assert_eq!(m.view(second_af).name().as_deref(), Some("af_lhs_rhs2"));
+    assert_eq!(m.resolve(first_push)?.name().as_deref(), Some("push_sp"));
+    assert_eq!(m.resolve(second_push)?.name().as_deref(), Some("push_sp1"));
+    assert_eq!(m.resolve(first_af)?.name().as_deref(), Some("af_lhs_rhs"));
+    assert_eq!(m.resolve(second_af)?.name().as_deref(), Some("af_lhs_rhs2"));
 
     let expected = "; ModuleID = 'names'\n\
         \n\
@@ -91,9 +91,9 @@ fn build_int_sub_accepts_constant_and_argument() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("dec", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let n: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let c = i32_ty.const_int(10_i32);
     // ConstantIntValue as LHS, IntValue as RHS.
     let r = b.int_sub(c, n, "r")?;
@@ -118,8 +118,8 @@ fn build_ret_accepts_rust_literal_directly() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<i32, (), _>("one", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<i32>(&mut key).position_at_end(entry)?;
     b.ret(1_i32)?;
 
     let text = format!("{m}");
@@ -139,12 +139,13 @@ fn default_constant_folder_preserves_wide_apint_add() -> Result<(), IrError> {
     let ty = m.int_type_n::<257>();
     let fn_ty = m.function_type(ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("wide", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let high = ty.const_ap_int(&ApInt::one_bit_set(257, 256))?;
     let result = b.int_add(high, ty.const_zero(), "sum")?;
-    let folded =
-        ConstantIntValue::<IntDyn, _>::try_from(Constant::try_from(b.view(result).as_erased())?)?;
+    let folded = ConstantIntValue::<IntDyn, _>::try_from(Constant::try_from(
+        b.resolve(result)?.as_erased(),
+    )?)?;
     assert_eq!(folded.ap_int(), ApInt::one_bit_set(257, 256));
     Ok(())
 }
@@ -161,11 +162,12 @@ fn default_constant_folder_folds_udiv_to_constant() -> Result<(), IrError> {
     let ty = m.i32_type();
     let fn_ty = m.function_type(ty, Vec::<llvmkit_ir::Type<'_, _>>::new())?;
     let f = m.add_function_dyn("quotient", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let result = b.int_udiv(ty.const_int(9_i32), ty.const_int(3_i32), "q")?;
-    let folded =
-        ConstantIntValue::<IntDyn, _>::try_from(Constant::try_from(b.view(result).as_erased())?)?;
+    let folded = ConstantIntValue::<IntDyn, _>::try_from(Constant::try_from(
+        b.resolve(result)?.as_erased(),
+    )?)?;
     assert_eq!(folded.ap_int().try_zext_u64(), Some(3));
     Ok(())
 }
@@ -189,15 +191,15 @@ fn build_int_add_infers_width_from_literals_no_turbofish() -> Result<(), IrError
     let mut key = module.layout_token();
     let m = key.module();
     let f = m.add_typed_function::<i32, (), _>("k", Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // `NoFolder` so the all-constant add materializes as a named
     // instruction; the default folder would collapse `2 + 3` to `5`.
-    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry);
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
 
     // THE LOCK: two bare `i32` literals, no `::<i32>`, no annotation.
     let sum = b.int_add(2i32, 3i32, "sum")?;
     // Width-agnostic use: does not feed a width back into `sum`.
-    assert_eq!(b.view(sum).name().as_deref(), Some("sum"));
+    assert_eq!(b.resolve(sum)?.name().as_deref(), Some("sum"));
     // Terminate with an independent literal so `sum`'s `W` stays
     // inferred from `int_add`'s arguments only.
     b.ret(0_i32)?;

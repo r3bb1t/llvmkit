@@ -73,11 +73,11 @@ fn build_and_empty_phi() -> IrResult<String> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     // to(%p: i32): reached ONLY from entry.
     let (to_bb, to_params) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "to",
     )?;
@@ -86,7 +86,7 @@ fn build_and_empty_phi() -> IrResult<String> {
 
     // entry: %c = icmp eq %a, 0 ; br %c ? to(%a) : other()
     let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let c = b.icmp_eq(a, 0_i32, "c")?;
     b.cond_br_with_args(c, to_lbl, &[a.as_erased()], other_lbl, &[])?;
 

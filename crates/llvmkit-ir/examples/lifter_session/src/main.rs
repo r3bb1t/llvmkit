@@ -202,13 +202,13 @@ fn block_at<'s, 'ctx, B: ModuleBrand + 'ctx>(
     b: &mut SsaBuilder<'s, 'ctx, B, ConstantFolder, i32>,
     blocks: &mut HashMap<u64, SsaBlock<i32, B>>,
     addr: u64,
-) -> SsaBlock<i32, B> {
+) -> Result<SsaBlock<i32, B>, IrError> {
     if let Some(&block) = blocks.get(&addr) {
-        return block;
+        return Ok(block);
     }
-    let block = b.create_block(format!("L{addr:04x}"));
+    let block = b.create_block(format!("L{addr:04x}"))?;
     blocks.insert(addr, block);
-    block
+    Ok(block)
 }
 
 /// Record that one more CFG edge into `addr` has been emitted, and Braun-seal
@@ -293,11 +293,11 @@ impl<B: ModuleBrand> LifterSession<B> {
             }
         }
 
-        let mut state = SsaState::for_function(&module, module.view(function))?;
+        let mut state = SsaState::for_function(&module, module.resolve(function)?)?;
         let registers = {
             let mut key = module.layout_token();
             let m = key.module();
-            let mut b = SsaBuilder::for_function(&mut key, m.view(function), &mut state)?;
+            let mut b = SsaBuilder::for_function(&mut key, m.resolve(function)?, &mut state)?;
             let r0 = b.declare_int_var::<i32, _>("r0");
             let r1 = b.declare_int_var::<i32, _>("r1");
             [r0, r1]
@@ -336,11 +336,11 @@ impl<B: ModuleBrand> LifterSession<B> {
 
         let mut key = self.module.layout_token();
         let m = key.module();
-        let mut b = SsaBuilder::for_function(&mut key, m.view(self.function), &mut self.state)?;
+        let mut b = SsaBuilder::for_function(&mut key, m.resolve(self.function)?, &mut self.state)?;
 
         // --- restore the cursor the previous step parked ---
         if self.leaders.contains(&addr) {
-            let next = block_at(&mut b, &mut self.blocks, addr);
+            let next = block_at(&mut b, &mut self.blocks, addr)?;
             if let Some(current) = self.cursor {
                 // The previous block ran off its end into this one: emit the
                 // fallthrough edge the guest ISA leaves implicit.
@@ -384,8 +384,8 @@ impl<B: ModuleBrand> LifterSession<B> {
                         .int_cmp::<i32, _, _, _>(IntPredicate::Eq, c, 0_i32, "is_zero")?;
                 let not_taken_addr =
                     fallthrough.expect("a conditional branch is never the last instruction");
-                let taken = block_at(&mut b, &mut self.blocks, target);
-                let not_taken = block_at(&mut b, &mut self.blocks, not_taken_addr);
+                let taken = block_at(&mut b, &mut self.blocks, target)?;
+                let not_taken = block_at(&mut b, &mut self.blocks, not_taken_addr)?;
                 b.cond_br(is_zero, taken, not_taken)?;
                 for edge in [target, not_taken_addr] {
                     note_edge(
@@ -399,7 +399,7 @@ impl<B: ModuleBrand> LifterSession<B> {
                 self.cursor = None;
             }
             Pseudo::Jmp { target } => {
-                let dest = block_at(&mut b, &mut self.blocks, target);
+                let dest = block_at(&mut b, &mut self.blocks, target)?;
                 b.br(dest)?;
                 note_edge(
                     &mut b,
@@ -433,7 +433,7 @@ impl<B: ModuleBrand> LifterSession<B> {
         {
             let mut key = self.module.layout_token();
             let m = key.module();
-            let b = SsaBuilder::for_function(&mut key, m.view(self.function), &mut self.state)?;
+            let b = SsaBuilder::for_function(&mut key, m.resolve(self.function)?, &mut self.state)?;
             b.finish()?;
         }
         self.module.verify()

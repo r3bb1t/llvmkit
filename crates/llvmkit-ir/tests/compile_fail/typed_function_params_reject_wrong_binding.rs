@@ -9,7 +9,6 @@ fn main() {
     let f = m
         .add_typed_function::<i32, (i32, i32), _>("add", Linkage::External)
         .unwrap();
-    let (_lhs, _rhs): (FloatValue<f32, _>, _) = m.view(f).params();
-    Ok::<(), llvmkit_ir::IrError>(())
-    .unwrap();
+    let (_lhs, _rhs): (FloatValue<f32, _>, _) = m.resolve(f).expect("live ID").params();
+    Ok::<(), llvmkit_ir::IrError>(()).unwrap();
 }

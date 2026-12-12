@@ -141,7 +141,7 @@ fn intrinsic_declaration_missing_generated_function_attrs_is_rejected() -> Resul
         AttrIndex::Param(1),
         Attribute::<DynBrand>::enum_attr(AttrKind::ImmArg).expect("generated immarg attribute"),
     );
-    m.view(abs).set_attributes(&m, attrs);
+    m.resolve(abs)?.set_attributes(&m, attrs);
 
     let err = m
         .verify_borrowed()
@@ -161,7 +161,7 @@ fn intrinsic_declaration_missing_generated_argument_attr_is_rejected() -> Result
     let m = module_new!("intrinsic-missing-argument-attrs")?;
     let abs =
         m.get_or_insert_intrinsic_declaration_by_id(IntrinsicId::ABS, [m.i32_type().as_type()])?;
-    m.view(abs)
+    m.resolve(abs)?
         .set_attributes(&m, abs_function_attrs_without_immarg());
 
     let err = m
@@ -188,13 +188,13 @@ fn intrinsic_declaration_by_name_leaves_its_arguments_unnamed() -> Result<(), Ir
     let intrinsic =
         m.get_or_insert_intrinsic_declaration_by_name("llvm.nvvm.tcgen05.mma.tensor")?;
 
-    let id = m.view(intrinsic).intrinsic_id().expect("an intrinsic");
+    let id = m.resolve(intrinsic)?.intrinsic_id().expect("an intrinsic");
     assert!(
         id.has_pretty_printed_args(),
         "the positive control lost its pretty-printer data"
     );
     for index in 5..=7 {
-        assert_eq!(m.view(intrinsic).param(index)?.name(), None);
+        assert_eq!(m.resolve(intrinsic)?.param(index)?.name(), None);
     }
 
     m.verify_borrowed()?;
@@ -232,10 +232,10 @@ fn intrinsic_declaration_used_as_non_callee_operand_is_rejected() -> Result<(), 
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let user_ty = m.function_type(void_ty.as_type(), no_params)?;
     let user = m.add_function_dyn("user", user_ty, Linkage::External)?;
-    let entry = m.view(user).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let argument = m.view(intrinsic).as_global_constant_ptr().as_erased();
-    b.call_dyn::<Dyn, _, _, _, _>(m.view(sink), [argument], "")?;
+    let entry = m.resolve(user)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let argument = m.resolve(intrinsic)?.as_global_constant_ptr().as_erased();
+    b.call_dyn::<Dyn, _, _, _, _>(m.resolve(sink)?, [argument], "")?;
     b.ret_void()?;
 
     let err = m
@@ -247,9 +247,12 @@ fn intrinsic_declaration_used_as_non_callee_operand_is_rejected() -> Result<(), 
         "{err}"
     );
 
-    let m = module_new!("intrinsic-noncallee-use")?;
+    let mut module = module_new!("intrinsic-noncallee-use")?;
+    let mut key = module.layout_token();
+    let m = key.module();
     let intrinsic = m.get_or_insert_intrinsic_declaration_by_name("llvm.bswap.i32")?;
-    m.add_global("g1", m.view(intrinsic).as_global_constant_ptr())?;
+    key.globals()
+        .add_global("g1", m.resolve(intrinsic)?.as_global_constant_ptr())?;
 
     let err = m
         .verify_borrowed()
@@ -295,9 +298,9 @@ fn verify_identity_function() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("id", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.ret(x)?;
     m.verify_borrowed()?;
     Ok(())
@@ -315,10 +318,10 @@ fn verify_int_arithmetic_full() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let y: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let a = b.int_add_with_flags(x, y, AddFlags::new().nuw().nsw(), "a")?;
     let s = b.int_sub_with_flags(a, y, SubFlags::new().nsw(), "s")?;
     let mu = b.int_mul_with_flags(s, x, MulFlags::new().nuw(), "mu")?;
@@ -349,10 +352,10 @@ fn verify_float_arithmetic_full() -> Result<(), IrError> {
     let f32_ty = m.f32_type();
     let fn_ty = m.function_type(f32_ty, [f32_ty.as_type(), f32_ty.as_type()])?;
     let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let x: FloatValue<'_, f32, _> = m.view(f).param(0)?.try_into()?;
-    let y: FloatValue<'_, f32, _> = m.view(f).param(1)?.try_into()?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let x: FloatValue<'_, f32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: FloatValue<'_, f32, _> = m.resolve(f)?.param(1)?.try_into()?;
     let a = b.fp_add(x, y, "a")?;
     let s = b.fp_sub(a, y, "s")?;
     let mu = b.fp_mul(s, x, "mu")?;
@@ -390,12 +393,12 @@ fn verify_casts_full() -> Result<(), IrError> {
         ],
     )?;
     let f = m.add_function_dyn("c", fn_ty, Linkage::External)?;
-    let bb = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let x: IntValue<'_, i64, _> = m.view(f).param(0)?.try_into()?;
-    let y: FloatValue<'_, f32, _> = m.view(f).param(1)?.try_into()?;
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(2)?.try_into()?;
-    let s: IntValue<'_, i8, _> = m.view(f).param(3)?.try_into()?;
+    let bb = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let x: IntValue<'_, i64, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let y: FloatValue<'_, f32, _> = m.resolve(f)?.param(1)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(2)?.try_into()?;
+    let s: IntValue<'_, i8, _> = m.resolve(f)?.param(3)?.try_into()?;
     let t: IntValueId<i32, _> = b.trunc(x, i32_ty, "t")?;
     let e: IntValueId<i64, _> = b.sext(t, i64_ty, "e")?;
     let z: IntValueId<i64, _> = b.zext(s, i64_ty, "z")?;
@@ -430,29 +433,30 @@ fn verify_memory_gep_select_control() -> Result<(), IrError> {
     let ptr_ty = m.ptr_type_in::<0>();
     let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type(), i32_ty.as_type()])?;
     let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+    let (join, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let then_label = then_bb.id();
     let else_label = else_bb.id();
     let join_label = join.id();
 
-    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.view(f).param(0)?.try_into()?;
-    let v: IntValue<'_, i32, _> = m.view(f).param(1)?.try_into()?;
+    let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let v: IntValue<'_, i32, _> = m.resolve(f)?.param(1)?.try_into()?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let slot = b.alloca(i32_ty, "slot")?;
     b.store_with_align(v, slot, Align::new(4)?)?;
-    let loaded: IntValue<'_, i32, _> = b.view(b.int_load::<i32, _, _>(p, "ld")?);
+    let loaded: IntValue<'_, i32, _> = b.resolve(b.int_load::<i32, _, _>(p, "ld")?)?;
     let cmp = b.int_cmp(IntPredicate::Slt, loaded, 0_i32, "cmp")?;
     let arr_ty = ArrayType::of(i32_ty, 4);
     let v_dyn: IntValue<'_, llvmkit_ir::IntDyn, _> = v.into();
     let _gep = b.inbounds_gep(arr_ty, p, [v_dyn], "ix")?;
     b.cond_br(cmp, then_label, else_label)?;
 
-    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb);
+    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb)?;
     let one_const = i32_ty.const_int(1_i32);
     let two_const = i32_ty.const_int(2_i32);
     // Use `loaded` for both arms; the verifier just needs same-typed
@@ -460,13 +464,13 @@ fn verify_memory_gep_select_control() -> Result<(), IrError> {
     // `SelectArm` (constants narrow through value not int-value path).
     let _ = (one_const, two_const);
     let sel = bt.select(cmp, loaded, loaded, "sel")?;
-    let sel_arg = bt.view(sel).as_erased();
+    let sel_arg = bt.resolve(sel)?.as_erased();
     bt.br_with_args(join_label, &[sel_arg])?;
 
-    let be = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb);
+    let be = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb)?;
     be.br_with_args(join_label, &[loaded.as_erased()])?;
 
-    let bj = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bj = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     bj.ret(p)?;
 
@@ -486,19 +490,19 @@ fn verify_call() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let callee = m.add_function_dyn("inc", fn_ty, Linkage::External)?;
-    let cb = m.view(callee).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cb);
-    let x: IntValue<'_, i32, _> = m.view(callee).param(0)?.try_into()?;
+    let cb = m.resolve(callee)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(cb)?;
+    let x: IntValue<'_, i32, _> = m.resolve(callee)?.param(0)?.try_into()?;
     let r = b.int_add(x, 1_i32, "r")?;
     b.ret(r)?;
 
     let caller = m.add_function_dyn("dbl", fn_ty, Linkage::External)?;
-    let bb = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb);
-    let arg: IntValue<'_, i32, _> = m.view(caller).param(0)?.try_into()?;
+    let bb = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(bb)?;
+    let arg: IntValue<'_, i32, _> = m.resolve(caller)?.param(0)?.try_into()?;
     let inst = b.call_dyn(callee, [arg.as_erased()], "c1")?;
     let one: IntValue<'_, i32, _> = b
-        .view(inst)
+        .resolve(inst)?
         .return_value()
         .expect("non-void call returns a value")
         .try_into()?;
@@ -523,20 +527,20 @@ fn verify_void_return_and_unreachable() -> Result<(), IrError> {
     let i1 = m.bool_type();
     let fn_ty = m.function_type(void, [i1.as_type()])?;
     let f = m.add_function_dyn("trap", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
     let then_label = then_bb.id();
     let else_label = else_bb.id();
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let cond: IntValue<'_, bool, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let cond: IntValue<'_, bool, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.cond_br(cond, then_label, else_label)?;
 
-    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb);
+    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb)?;
     bt.ret_void()?;
 
-    let be = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb);
+    let be = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(else_bb)?;
     be.unreachable()?;
 
     m.verify_borrowed()?;
@@ -557,8 +561,8 @@ fn verify_consuming_returns_branded_module() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("k", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.ret(i32_ty.const_int(0_i32))?;
 
     let verified = module.verify()?;
@@ -596,11 +600,13 @@ fn verifier_rule_matchable() {
 /// because the parser rejects it before the verifier runs.
 #[test]
 fn verify_function_with_empty_block_fails_missing_terminator() -> Result<(), IrError> {
-    let m = module_new!("nt")?;
+    let mut m_owner = module_new!("nt")?;
+    let mut m_layout = m_owner.layout_token();
+    let m = m_layout.module();
     let void = m.void_type();
     let fn_ty = m.function_type_no_parameters(void)?;
     let f = m.add_function_dyn("empty", fn_ty, Linkage::External)?;
-    let _entry = m.view(f).append_basic_block(&m, "entry");
+    let _entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
     // Deliberately no IrBuilder calls -- block stays empty.
     let err = m
         .verify_borrowed()
@@ -628,15 +634,15 @@ fn verify_cross_block_dominated_use_passes() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let next = m.view(f).append_basic_block(m, "next");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
     let next_label = next.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let y = b.int_add(x, 1_i32, "y")?;
     b.br(next_label)?;
-    let bn = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+    let bn = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
     let z = bn.int_add(y, 1_i32, "z")?;
     bn.ret(z)?;
 
@@ -655,26 +661,26 @@ fn verify_cross_block_branch_value_used_after_join_fails() -> Result<(), IrError
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
-    let join = m.view(f).append_basic_block(m, "join");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
+    let join = m.resolve(f)?.append_basic_block(&mut key, "join")?;
     let then_label = then_bb.id();
     let else_label = else_bb.id();
     let join_label = join.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let cond: IntValue<'_, bool, _> = m.view(f).param(1)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let cond: IntValue<'_, bool, _> = m.resolve(f)?.param(1)?.try_into()?;
 
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .cond_br(cond, then_label, else_label)?;
-    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb);
+    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb)?;
     let y = bt.int_add(x, 1_i32, "y")?;
     bt.br(join_label)?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(else_bb)
+        .position_at_end(else_bb)?
         .br(join_label)?;
-    let bj = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bj = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let z = bj.int_add(y, 1_i32, "z")?;
     bj.ret(z)?;
 
@@ -706,27 +712,28 @@ fn verify_phi_incoming_edge_dominance_passes() -> Result<(), IrError> {
     let bool_ty = m.bool_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type(), bool_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let then_bb = m.view(f).append_basic_block(m, "then");
-    let else_bb = m.view(f).append_basic_block(m, "else");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let then_bb = m.resolve(f)?.append_basic_block(&mut key, "then")?;
+    let else_bb = m.resolve(f)?.append_basic_block(&mut key, "else")?;
     let bwp = IrBuilder::new_for::<Dyn>(&mut key);
-    let (join, params) = bwp.append_block_with_params(m.view(f), &[i32_ty.as_type()], "join")?;
+    let (join, params) =
+        bwp.append_block_with_params(m.resolve(f)?, &[i32_ty.as_type()], "join")?;
     let then_label = then_bb.id();
     let else_label = else_bb.id();
     let join_label = join.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
-    let cond: IntValue<'_, bool, _> = m.view(f).param(1)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    let cond: IntValue<'_, bool, _> = m.resolve(f)?.param(1)?.try_into()?;
 
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .cond_br(cond, then_label, else_label)?;
-    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb);
+    let bt = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(then_bb)?;
     let y = bt.int_add(x, 1_i32, "y")?;
-    bt.br_with_args(join_label, &[m.view(y).as_erased()])?;
+    bt.br_with_args(join_label, &[m.resolve(y)?.as_erased()])?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(else_bb)
+        .position_at_end(else_bb)?
         .br_with_args(join_label, &[x.as_erased()])?;
-    let bj = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join);
+    let bj = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(join)?;
     let p: IntValue<'_, i32, _> = params[0].try_into()?;
     bj.ret(p)?;
 
@@ -751,19 +758,19 @@ fn verify_invoke_result_used_on_unwind_edge_fails() -> Result<(), IrError> {
     // pad, and `visitLandingPadInst` requires the `personality`. Neither is
     // what this test is about; without them the module is not IR upstream
     // accepts, and the dominance failure it does pin would never be reached.
-    m.view(f)
+    m.resolve(f)?
         .set_personality_fn(m, m.ptr_type_in::<0>().const_null())?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let normal = m.view(f).append_basic_block(m, "normal");
-    let unwind = m.view(f).append_basic_block(m, "unwind");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let normal = m.resolve(f)?.append_basic_block(&mut key, "normal")?;
+    let unwind = m.resolve(f)?.append_basic_block(&mut key, "unwind")?;
     let normal_label = normal.id();
     let unwind_label = unwind.id();
-    let x: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
 
     let (_sealed, invoke) = IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(entry)
+        .position_at_end(entry)?
         .invoke_dyn(
-            m.view(callee),
+            m.resolve(callee)?,
             Vec::<llvmkit_ir::Value<'_, _>>::new(),
             normal_label,
             unwind_label,
@@ -771,9 +778,9 @@ fn verify_invoke_result_used_on_unwind_edge_fails() -> Result<(), IrError> {
         )?;
     let invoke_value: IntValue<'_, i32, _> = invoke.to_erased().try_into()?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(normal)
+        .position_at_end(normal)?
         .ret(invoke_value)?;
-    let bu = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(unwind);
+    let bu = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(unwind)?;
     let _closed = bu.landingpad(i32_ty.as_type(), true, "lp")?.finish();
     let bad = bu.int_add(invoke_value, x, "bad")?;
     bu.ret(bad)?;
@@ -819,10 +826,10 @@ fn verify_gep_into_scalable_struct_fails() -> Result<(), IrError> {
     let struct_ty = m.struct_type([vscale_double.as_type(), vscale_double.as_type()])?;
     let fn_ty = m.function_type(void_ty.as_type(), [ptr_ty.as_type()])?;
     let f = m.add_function_dyn("gep", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
-    let base = m.view(f).param(0)?;
+    let base = m.resolve(f)?.param(0)?;
     let zero = m.i32_type().const_int(0_i32).as_erased();
     b.gep_erased(struct_ty, base, [zero], GepNoWrapFlags::empty(), "a.addr")?;
     b.ret_void()?;
@@ -865,10 +872,10 @@ fn verify_bitcast_asks_cast_is_valid() -> Result<(), IrError> {
     let dst = VectorType::scalable_of(m.i32_type(), lanes::<2>());
     let fn_ty = m.function_type(dst.as_type(), [src.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let cast = b.bitcast_dyn(m.view(f).param(0)?, dst.as_type(), "c")?;
-    b.ret(m.view(cast))?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let cast = b.bitcast_dyn(m.resolve(f)?.param(0)?, dst.as_type(), "c")?;
+    b.ret(m.resolve(cast)?)?;
     m.verify_borrowed()?;
 
     // `bitcast <vscale x 2 x i64> %0 to <vscale x 2 x i32>`: 128 x vscale bits
@@ -880,10 +887,10 @@ fn verify_bitcast_asks_cast_is_valid() -> Result<(), IrError> {
     let dst = VectorType::scalable_of(m.i32_type(), lanes::<2>());
     let fn_ty = m.function_type(dst.as_type(), [src.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let cast = b.bitcast_dyn(m.view(f).param(0)?, dst.as_type(), "c")?;
-    b.ret(m.view(cast))?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let cast = b.bitcast_dyn(m.resolve(f)?.param(0)?, dst.as_type(), "c")?;
+    b.ret(m.resolve(cast)?)?;
     let err = m
         .verify_borrowed()
         .expect_err("a bitcast between unequal sizes must fail verification");
@@ -933,12 +940,12 @@ fn verify_vector_gep_with_disagreeing_index_widths_fails() -> Result<(), IrError
         [ptr_ty.as_type(), vec2_i32.as_type(), vec4_i32.as_type()],
     )?;
     let f = m.add_function_dyn("gv", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
-    let base = m.view(f).param(0)?;
-    let two_lane = m.view(f).param(1)?;
-    let four_lane = m.view(f).param(2)?;
+    let base = m.resolve(f)?.param(0)?;
+    let two_lane = m.resolve(f)?.param(1)?;
+    let four_lane = m.resolve(f)?.param(2)?;
     // Result is `<2 x ptr>` -- the first vector index wins -- while the second
     // index has four lanes.
     b.gep_erased(
@@ -986,19 +993,21 @@ fn defined_intrinsic_called_from_a_body_is_rejected() -> Result<(), IrError> {
     let mut key = module.layout_token();
     let m = key.module();
     let intrinsic = m.get_or_insert_intrinsic_declaration_by_name("llvm.donothing")?;
-    let body = m.view(intrinsic).append_basic_block(m, "entry");
+    let body = m
+        .resolve(intrinsic)?
+        .append_basic_block(&mut key, "entry")?;
     IrBuilder::new_for::<Dyn>(&mut key)
-        .position_at_end(body)
+        .position_at_end(body)?
         .ret_void()?;
 
     let void_ty = m.void_type();
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let caller_ty = m.function_type(void_ty.as_type(), no_params)?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let no_args: [llvmkit_ir::Value<'_, _>; 0] = [];
-    b.call_dyn::<Dyn, _, _, _, _>(m.view(intrinsic), no_args, "")?;
+    b.call_dyn::<Dyn, _, _, _, _>(m.resolve(intrinsic)?, no_args, "")?;
     b.ret_void()?;
 
     let err = m
@@ -1041,8 +1050,8 @@ fn const_x86_amx_intrinsic_argument_is_rejected() -> Result<(), IrError> {
     let no_params: [llvmkit_ir::Type<'_, _>; 0] = [];
     let caller_ty = m.function_type(void_ty.as_type(), no_params)?;
     let caller = m.add_function_dyn("caller", caller_ty, Linkage::External)?;
-    let entry = m.view(caller).append_basic_block(m, "entry");
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let entry = m.resolve(caller)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
 
     let i16_ty = m.i16_type();
     let i64_ty = m.i64_type();
@@ -1053,7 +1062,7 @@ fn const_x86_amx_intrinsic_argument_is_rejected() -> Result<(), IrError> {
         i64_ty.const_int(64_i64).as_erased(),
         m.x86_amx_type().undef().as_erased(),
     ];
-    b.call_dyn::<Dyn, _, _, _, _>(m.view(intrinsic), args, "")?;
+    b.call_dyn::<Dyn, _, _, _, _>(m.resolve(intrinsic)?, args, "")?;
     b.ret_void()?;
 
     let err = m

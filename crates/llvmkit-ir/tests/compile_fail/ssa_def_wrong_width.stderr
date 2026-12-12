@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `IntValue<'_, i64, DynBrand>: IntoIntValue<'_, i32, DynBrand>` is not satisfied
-  --> tests/compile_fail/ssa_def_wrong_width.rs:37:24
+  --> tests/compile_fail/ssa_def_wrong_width.rs:43:24
    |
-37 |     b.def_int_var(x32, wide).unwrap();
+43 |     b.def_int_var(x32, wide).unwrap();
    |       -----------      ^^^^ the trait `IntoIntValue<'_, i32, DynBrand>` is not implemented for `IntValue<'_, i64, DynBrand>`
    |       |
    |       required by a bound introduced by this call

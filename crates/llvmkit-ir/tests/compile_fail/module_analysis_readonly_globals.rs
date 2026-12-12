@@ -1,8 +1,6 @@
-//! An analysis *observes*; it never edits. `ModuleAnalysis::run` is handed a
-//! read-only [`ModuleView`], and the mutating setters live only on the
-//! `Unverified`-module surface a pass rung holds — so "an analysis quietly
-//! rewrote the IR it was asked to describe", the classic source of stale
-//! analysis results, is a type error rather than a convention.
+//! An analysis receives a read-only [`ModuleView`]. Changing a global's
+//! linkage requires a [`GlobalEditor`] from an exclusive module rewrite
+//! or layout loan.
 //!
 //! The signatures below deliberately mirror the trait's own: the view region
 //! `'v` is the caller's, distinct from the manager's `'ctx`. Keeping them in

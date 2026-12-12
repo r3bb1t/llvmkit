@@ -58,14 +58,14 @@ fn reshape_pass_preserves_and_repairs_dominator_tree() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let next = m.view(f).append_basic_block(m, "next");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
     let next_label = next.id();
 
     // entry: br next    next: ret 0
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(next.id())?;
-    let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+    let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
     b2.ret(i32_ty.const_int(0_u32))?;
 
     let verified = module.verify()?;
@@ -80,7 +80,7 @@ fn reshape_pass_preserves_and_repairs_dominator_tree() -> Result<(), IrError> {
     // evicted by the `none()` floor. The view is re-minted against the
     // module the run produced; the pre-run token has been moved away.
     let layout = unverified.layout_token();
-    let f_view = layout.module().view(f);
+    let f_view = layout.module().resolve(f)?;
     let cached: Option<&DominatorTree> = analyses
         .function_manager()
         .cached_result::<DominatorTreeAnalysis, _>(layout.analysis_read(), f_view);
@@ -124,24 +124,24 @@ fn split_block_rewrites_successor_phi_incoming() -> Result<(), IrError> {
     // hands back (always `Dyn`) matches the builder's return marker without
     // a widening conversion (there isn't one — see `IntoBasicBlockLabel`).
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     // merge(%p: i32): the phi `[ %x, %entry ]` is authored as a block
     // parameter (head-phi), seeded by `entry` branching to `merge(%x)`.
     let (merge, merge_params) = IrBuilder::new(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "merge",
     )?;
     let merge_label = merge.id();
 
     // entry: %x = add %a, 1 ; br %merge(%x)
-    let b = IrBuilder::new(&mut key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new(&mut key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let x = b.int_add(a, 1_i32, "x")?;
-    b.br_with_args(merge_label, &[m.view(x).as_erased()])?;
+    b.br_with_args(merge_label, &[m.resolve(x)?.as_erased()])?;
 
     // merge: ret %p (the head-phi param carrying the branch argument).
-    let b2 = IrBuilder::new(&mut key).position_at_end(merge);
+    let b2 = IrBuilder::new(&mut key).position_at_end(merge)?;
     let p: IntValue<'_, i32, _> = merge_params[0].try_into()?;
     b2.ret(p)?;
 
@@ -242,13 +242,13 @@ fn split_block_refuses_an_instruction_of_another_block_without_mutating() -> Res
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type_no_parameters(i32_ty)?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let next = m.view(f).append_basic_block(m, "next");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let next = m.resolve(f)?.append_basic_block(&mut key, "next")?;
 
     // entry: br next    next: ret 0
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     b.br(next.id())?;
-    let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next);
+    let b2 = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(next)?;
     b2.ret(i32_ty.const_int(0_u32))?;
 
     let verified = module.verify()?;
@@ -313,7 +313,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InsertMergePhi<B> {
             .find(|bb| bb.name().as_deref() == Some(self.merge_name))
             .expect("merge block is present");
         let (first, _) = self.incomings[0];
-        let ty = reshape.module().view(first).ty();
+        let ty = reshape.module().resolve(first)?.ty();
         reshape.insert_phi_dyn(merge.id(), ty, &self.incomings)?;
         Ok(reshape.done())
     }
@@ -341,10 +341,26 @@ fn build_diamond<'ctx, B: UniqueBrand + 'ctx>(key: &mut LayoutToken<'ctx, B>) ->
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let left = m.view(f).append_basic_block(m, "left");
-    let right = m.view(f).append_basic_block(m, "right");
-    let merge = m.view(f).append_basic_block(m, "merge");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
+    let left = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "left")
+        .expect("append block");
+    let right = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "right")
+        .expect("append block");
+    let merge = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "merge")
+        .expect("append block");
     // The arm labels are `Dyn` for the `insert_phi` incoming slice (whose pred
     // labels are `Dyn`); the diamond's return marker is `Dyn` too, so the
     // conversion is an identity re-tag rather than an erasure.
@@ -352,32 +368,40 @@ fn build_diamond<'ctx, B: UniqueBrand + 'ctx>(key: &mut LayoutToken<'ctx, B>) ->
     let right_label = right.id();
 
     // entry: br (%a == 0) ? left : right
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(entry)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let cond = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "c")?;
     b.cond_br(cond, &left, &right)?;
 
     // left: %lv = add %a, 10 ; br merge
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(left);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(left)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let lv = b.int_add(a, 10_i32, "lv")?;
     b.br(merge.id())?;
 
     // right: %rv = add %a, 20 ; br merge
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(right);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(right)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let rv = b.int_add(a, 20_i32, "rv")?;
     b.br(merge.id())?;
 
     // merge: ret 0   (no phi yet — the pass inserts one)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(merge);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(merge)
+        .expect("open block");
     b.ret(i32_ty.const_int(0_u32))?;
 
     Ok((
         f,
-        m.view(lv).as_erased().id(),
+        m.resolve(lv).expect("live ID").as_erased().id(),
         left_label,
-        m.view(rv).as_erased().id(),
+        m.resolve(rv).expect("live ID").as_erased().id(),
         right_label,
     ))
 }
@@ -449,7 +473,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InsertMergePhiTyped<B> {
         // The id is typed: viewing it yields the width-marked handle directly,
         // so reading its type needs no narrowing.
         let _typed_ty: llvmkit_ir::IntType<'_, i32, B, llvmkit_ir::ReadOnly> =
-            reshape.module().view(phi).ty();
+            reshape.module().resolve(phi)?.ty();
         Ok(reshape.done())
     }
 }
@@ -467,8 +491,8 @@ fn insert_phi_typed_into_merge_block_verifies() -> Result<(), IrError> {
     // Narrow the arm value ids to the typed ids the twin takes. Erased ->
     // typed stays a *spelled* narrowing (the no-silent-erasure law), here
     // through `try_view` + `.id()`.
-    let lv: IntValue<'_, i32, _> = m.view(lv).try_into()?;
-    let rv: IntValue<'_, i32, _> = m.view(rv).try_into()?;
+    let lv: IntValue<'_, i32, _> = m.resolve(lv)?.try_into()?;
+    let rv: IntValue<'_, i32, _> = m.resolve(rv)?.try_into()?;
     let (lv, rv) = (lv.id(), rv.id());
 
     let verified = module.verify()?;
@@ -656,13 +680,25 @@ fn build_switch_redirect<'ctx, B: UniqueBrand + 'ctx>(
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let dflt = m.view(f).append_basic_block(m, "dflt");
-    let old = m.view(f).append_basic_block(m, "old");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
+    let dflt = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "dflt")
+        .expect("append block");
+    let old = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "old")
+        .expect("append block");
     // new(%np: i32): the phi `[ %nd, %dflt ]` is authored as a block parameter
     // (head-phi), seeded by `dflt` branching to `new(%nd)`.
     let (new, new_params) = IrBuilder::new_for::<Dyn>(key).append_block_with_params(
-        m.view(f),
+        m.resolve(f).expect("live ID"),
         &[i32_ty.as_type()],
         "new",
     )?;
@@ -674,28 +710,41 @@ fn build_switch_redirect<'ctx, B: UniqueBrand + 'ctx>(
     let new_dyn = new_lbl;
 
     // entry: %ev = add %a, 3 ; switch %a, default %dflt [ 0 -> old ]
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(entry)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let ev = b.int_add(a, 3_i32, "ev")?;
     let (_sealed, sw) = b.switch_dyn(a, dflt_lbl, "")?;
     sw.add_case(i32_ty.const_int(0_u32), old_lbl)?.finish();
 
     // dflt: %nd = add %a, 5 ; br new(%nd)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(dflt);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(dflt)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let nd = b.int_add(a, 5_i32, "nd")?;
-    b.br_with_args(new_lbl, &[m.view(nd).as_erased()])?;
+    b.br_with_args(new_lbl, &[m.resolve(nd).expect("live ID").as_erased()])?;
 
     // old: ret 0
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(old);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(old)
+        .expect("open block");
     b.ret(i32_ty.const_int(0_u32))?;
 
     // new: ret %np (the head-phi param carrying the dflt branch argument).
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(new)
+        .expect("open block");
     let np: IntValue<'_, i32, _> = new_params[0].try_into()?;
     b.ret(np)?;
 
-    Ok((f, old_dyn, new_dyn, m.view(ev).as_erased().id()))
+    Ok((
+        f,
+        old_dyn,
+        new_dyn,
+        m.resolve(ev).expect("live ID").as_erased().id(),
+    ))
 }
 
 /// `redirect_successor` retargets the `entry → old` switch case onto `new` AND
@@ -940,12 +989,12 @@ fn redirect_edge_retargets_a_cond_br_arm() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let old = m.view(f).append_basic_block(m, "old");
-    let other = m.view(f).append_basic_block(m, "other");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let old = m.resolve(f)?.append_basic_block(&mut key, "old")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
     // new(%np: i32): a head-phi block param seeded by the redirect.
     let (new, new_params) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "new",
     )?;
@@ -954,17 +1003,17 @@ fn redirect_edge_retargets_a_cond_br_arm() -> Result<(), IrError> {
     let new_dyn = new.id();
 
     // entry: %ev = add %a, 3 ; cond_br (%a == 0) ? old : other
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let ev = b.int_add(a, 3_i32, "ev")?;
     let c = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "c")?;
     b.cond_br(c, old_lbl, other_lbl)?;
 
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(old);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(old)?;
     b.ret(i32_ty.const_int(0_u32))?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(other)?;
     b.ret(i32_ty.const_int(1_u32))?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(new);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(new)?;
     let np: IntValue<'_, i32, _> = new_params[0].try_into()?;
     b.ret(np)?;
 
@@ -973,7 +1022,7 @@ fn redirect_edge_retargets_a_cond_br_arm() -> Result<(), IrError> {
     let pass = RedirectCondBrThen {
         from_name: "entry",
         new_to: new_dyn,
-        phi_values: vec![verified.view(ev).as_erased().id()],
+        phi_values: vec![verified.resolve(ev)?.as_erased().id()],
     };
     let out = run_function_pass(pass, verified, f, &mut analyses)?;
     let reverified = out.verify().expect("redirect_then output must re-verify");
@@ -1020,11 +1069,11 @@ fn remove_edge_collapses_cond_br_to_br() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let keep = m.view(f).append_basic_block(m, "keep");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let keep = m.resolve(f)?.append_basic_block(&mut key, "keep")?;
     // drop(%dp: i32): reached from BOTH entry and keep.
     let (drop_bb, drop_params) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "drop",
     )?;
@@ -1032,20 +1081,20 @@ fn remove_edge_collapses_cond_br_to_br() -> Result<(), IrError> {
     let drop_lbl = drop_bb.id();
 
     // entry: %ev = add %a, 3 ; br (%a == 0) ? keep() : drop(%ev)
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let ev = b.int_add(a, 3_i32, "ev")?;
     let c = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "c")?;
-    b.cond_br_with_args(c, keep_lbl, &[], drop_lbl, &[m.view(ev).as_erased()])?;
+    b.cond_br_with_args(c, keep_lbl, &[], drop_lbl, &[m.resolve(ev)?.as_erased()])?;
 
     // keep: %kv = add %a, 7 ; br drop(%kv)
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(keep);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(keep)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let kv = b.int_add(a, 7_i32, "kv")?;
-    b.br_with_args(drop_lbl, &[m.view(kv).as_erased()])?;
+    b.br_with_args(drop_lbl, &[m.resolve(kv)?.as_erased()])?;
 
     // drop: ret %dp
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(drop_bb);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(drop_bb)?;
     let dp: IntValue<'_, i32, _> = drop_params[0].try_into()?;
     b.ret(dp)?;
 
@@ -1058,7 +1107,7 @@ fn remove_edge_collapses_cond_br_to_br() -> Result<(), IrError> {
     // branch — the collapse deregistered it. Nothing in `verify()` checks
     // use-list consistency, so assert it directly.
     assert!(
-        !out.view(c).as_erased().has_uses(),
+        !out.resolve(c)?.as_erased().has_uses(),
         "the collapse must deregister the dead condition operand"
     );
 
@@ -1093,10 +1142,10 @@ fn redirect_edge_retargets_an_unconditional_br() -> Result<(), IrError> {
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let old = m.view(f).append_basic_block(m, "old");
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let old = m.resolve(f)?.append_basic_block(&mut key, "old")?;
     let (new, new_params) = IrBuilder::new_for::<Dyn>(&mut key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "new",
     )?;
@@ -1104,13 +1153,13 @@ fn redirect_edge_retargets_an_unconditional_br() -> Result<(), IrError> {
     let new_dyn = new.id();
 
     // entry: %ev = add %a, 3 ; br old
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let ev = b.int_add(a, 3_i32, "ev")?;
     b.br(old_lbl)?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(old);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(old)?;
     b.ret(i32_ty.const_int(0_u32))?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(new);
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(new)?;
     let np: IntValue<'_, i32, _> = new_params[0].try_into()?;
     b.ret(np)?;
 
@@ -1119,7 +1168,7 @@ fn redirect_edge_retargets_an_unconditional_br() -> Result<(), IrError> {
     let pass = RedirectBr {
         from_name: "entry",
         new_to: new_dyn,
-        phi_values: vec![verified.view(ev).as_erased().id()],
+        phi_values: vec![verified.resolve(ev)?.as_erased().id()],
     };
     let out = run_function_pass(pass, verified, f, &mut analyses)?;
     let reverified = out.verify().expect("redirect output must re-verify");
@@ -1163,16 +1212,30 @@ fn build_cond_br_pair<'ctx, B: UniqueBrand + 'ctx>(
         .function_type(i32_ty, [i32_ty.as_type()])
         .expect("valid function type");
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let old = m.view(f).append_basic_block(m, "old");
-    let new = m.view(f).append_basic_block(m, "new");
+    let entry = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "entry")
+        .expect("append block");
+    let old = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "old")
+        .expect("append block");
+    let new = m
+        .resolve(f)
+        .expect("live ID")
+        .append_basic_block(key, "new")
+        .expect("append block");
     let old_lbl = old.id();
     let new_lbl = new.id();
     let old_dyn = old_lbl;
     let new_dyn = new_lbl;
 
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(entry)
+        .expect("open block");
+    let a: IntValue<'_, i32, _> = m.resolve(f).expect("live ID").param(0)?.try_into()?;
     let c = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "c")?;
     if then_is_new {
         // entry: br %c ? old : new  — the else-arm ALREADY reaches `new`.
@@ -1181,9 +1244,13 @@ fn build_cond_br_pair<'ctx, B: UniqueBrand + 'ctx>(
         // entry: br %c ? old : old  — BOTH arms reach `old`.
         b.cond_br(c, old_lbl, old_lbl)?;
     }
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(old);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(old)
+        .expect("open block");
     b.ret(i32_ty.const_int(0_u32))?;
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new);
+    let b = IrBuilder::new_for::<Dyn>(key)
+        .position_at_end(new)
+        .expect("open block");
     b.ret(i32_ty.const_int(1_u32))?;
 
     Ok((f, old_dyn, new_dyn))
@@ -1303,13 +1370,13 @@ fn build_cond_br_both_arms_phi<'ctx, B: UniqueBrand + 'ctx>(
     let i32_ty = m.i32_type();
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let f = m.add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let src = m.view(f).append_basic_block(m, "src");
-    let keep = m.view(f).append_basic_block(m, "keep");
-    let new = m.view(f).append_basic_block(m, "new");
+    let entry = m.resolve(f)?.append_basic_block(key, "entry")?;
+    let src = m.resolve(f)?.append_basic_block(key, "src")?;
+    let keep = m.resolve(f)?.append_basic_block(key, "keep")?;
+    let new = m.resolve(f)?.append_basic_block(key, "new")?;
     // shared(%sp: i32): reached from `src` via BOTH cond_br arms and from `keep`.
     let (shared, shared_params) = IrBuilder::new_for::<Dyn>(key).append_block_with_params(
-        m.view(f),
+        m.resolve(f)?,
         &[i32_ty.as_type()],
         "shared",
     )?;
@@ -1319,37 +1386,37 @@ fn build_cond_br_both_arms_phi<'ctx, B: UniqueBrand + 'ctx>(
     let new_dyn = new.id();
 
     // entry: cond_br (%a == 0) ? src : keep
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let c0 = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 0_i32, "c0")?;
     b.cond_br(c0, src_lbl, keep_lbl)?;
 
     // src: %sv = add %a, 3 ; cond_br (%a == 1) ? shared(%sv) : shared(%sv)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(src);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(src)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let sv = b.int_add(a, 3_i32, "sv")?;
     let c1 = b.int_cmp::<i32, _, _, _>(IntPredicate::Eq, a, 1_i32, "c1")?;
     b.cond_br_with_args(
         c1,
         shared_lbl,
-        &[m.view(sv).as_erased()],
+        &[m.resolve(sv)?.as_erased()],
         shared_lbl,
-        &[m.view(sv).as_erased()],
+        &[m.resolve(sv)?.as_erased()],
     )?;
 
     // keep: %kv = add %a, 7 ; br shared(%kv)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(keep);
-    let a: IntValue<'_, i32, _> = m.view(f).param(0)?.try_into()?;
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(keep)?;
+    let a: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let kv = b.int_add(a, 7_i32, "kv")?;
-    b.br_with_args(shared_lbl, &[m.view(kv).as_erased()])?;
+    b.br_with_args(shared_lbl, &[m.resolve(kv)?.as_erased()])?;
 
     // shared: ret %sp
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(shared);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(shared)?;
     let sp: IntValue<'_, i32, _> = shared_params[0].try_into()?;
     b.ret(sp)?;
 
     // new: ret 1  (no phi — a redirect onto it seeds an empty phi_values)
-    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new);
+    let b = IrBuilder::new_for::<Dyn>(key).position_at_end(new)?;
     b.ret(i32_ty.const_int(1_u32))?;
 
     Ok((f, new_dyn))

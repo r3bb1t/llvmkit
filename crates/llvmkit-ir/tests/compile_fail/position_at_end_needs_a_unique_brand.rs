@@ -15,8 +15,12 @@ fn main() -> Result<(), IrError> {
     let mut module = Module::dynamic("m");
     let mut key = module.layout_token();
     let m = key.module();
-    let f = m.add_function_dyn("f", m.function_type_no_parameters(m.void_type())?, Linkage::External)?;
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let _ = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry);
+    let f = m.add_function_dyn(
+        "f",
+        m.function_type_no_parameters(m.void_type())?,
+        Linkage::External,
+    )?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let _ = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     Ok(())
 }

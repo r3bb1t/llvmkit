@@ -38,7 +38,12 @@ fn clones_a_loop_and_remaps_backedge_and_exit_phis() -> IrResult<()> {
             let body = blocks.next().unwrap();
             let exit = blocks.next().unwrap();
             let old_next = body.instructions().next().unwrap().to_erased().id();
-            let condition = editor.module().view(function.id()).param(0)?.as_erased();
+            let condition = editor
+                .module()
+                .resolve(function.id())
+                .expect("live ID")
+                .param(0)?
+                .as_erased();
             let cloned = editor.clone_computation_region(
                 &[header.id(), body.id()],
                 dispatch.id(),
@@ -90,7 +95,12 @@ fn refuses_an_escaping_definition_without_changing_the_function() -> IrResult<()
             let mut blocks = function.basic_blocks();
             let dispatch = blocks.next().unwrap().id();
             let region: Vec<_> = blocks.take(2).map(|block| block.id()).collect();
-            let condition = editor.module().view(function.id()).param(0)?.as_erased();
+            let condition = editor
+                .module()
+                .resolve(function.id())
+                .expect("live ID")
+                .param(0)?
+                .as_erased();
             assert!(matches!(
                 editor.clone_computation_region(
                     &region,

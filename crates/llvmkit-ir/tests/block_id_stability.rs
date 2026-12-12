@@ -57,26 +57,26 @@ fn build<'ctx, B: UniqueBrand + 'ctx>(key: &mut LayoutToken<'ctx, B>) -> IrResul
     let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
     let function = m.add_function_dyn("f", fn_ty, Linkage::External)?;
 
-    let entry = m.view(function).append_basic_block(m, "entry");
-    let left = m.view(function).append_basic_block(m, "left");
-    let right = m.view(function).append_basic_block(m, "right");
-    let old = m.view(function).append_basic_block(m, "old");
-    let new = m.view(function).append_basic_block(m, "new");
+    let entry = m.resolve(function)?.append_basic_block(key, "entry")?;
+    let left = m.resolve(function)?.append_basic_block(key, "left")?;
+    let right = m.resolve(function)?.append_basic_block(key, "right")?;
+    let old = m.resolve(function)?.append_basic_block(key, "old")?;
+    let new = m.resolve(function)?.append_basic_block(key, "new")?;
 
     // Capture the ids up front — this is the client's side map.
     let (left_id, right_id, old_id, new_id) = (left.id(), right.id(), old.id(), new.id());
 
-    let bo = IrBuilder::new_for::<Dyn>(key).position_at_end(old);
+    let bo = IrBuilder::new_for::<Dyn>(key).position_at_end(old)?;
     bo.ret(i32_ty.const_int(3_i32))?;
-    let bn = IrBuilder::new_for::<Dyn>(key).position_at_end(new);
+    let bn = IrBuilder::new_for::<Dyn>(key).position_at_end(new)?;
     bn.ret(i32_ty.const_int(7_i32))?;
-    let bl = IrBuilder::new_for::<Dyn>(key).position_at_end(left);
+    let bl = IrBuilder::new_for::<Dyn>(key).position_at_end(left)?;
     bl.br(old_id)?;
-    let br = IrBuilder::new_for::<Dyn>(key).position_at_end(right);
+    let br = IrBuilder::new_for::<Dyn>(key).position_at_end(right)?;
     br.br(old_id)?;
 
-    let be = IrBuilder::new_for::<Dyn>(key).position_at_end(entry);
-    let n: IntValue<'_, i32, _> = m.view(function).param(0)?.try_into()?;
+    let be = IrBuilder::new_for::<Dyn>(key).position_at_end(entry)?;
+    let n: IntValue<'_, i32, _> = m.resolve(function)?.param(0)?.try_into()?;
     let c = be.int_cmp::<i32, _, _, _>(IntPredicate::Eq, n, 0_i32, "c")?;
     be.cond_br(c, left_id, right_id)?;
 
@@ -165,7 +165,7 @@ fn block_ids_survive_a_block_replace_all_uses() -> Result<(), IrError> {
             "{name}'s id must still resolve after the edit"
         );
         assert_eq!(
-            edited.view(id).to_erased().name().as_deref(),
+            edited.resolve(id)?.to_erased().name().as_deref(),
             Some(name),
             "{name}'s id must still name the same block"
         );

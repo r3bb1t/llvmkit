@@ -29,29 +29,57 @@ fn upstream_globals_address_space() {
     assert_eq!(parse("G2").default_globals_addr_space(), 2);
     // Check that creating a GlobalVariable without an explicit address space
     // in a module with a default globals address space respects that default:
-    let m = Module::dynamic("MyModule");
+    let mut module = Module::dynamic("MyModule");
+    let mut key = module.layout_token();
+    let m = key.module();
     // Default is globals in address space zero:
     let int32 = m.i32_type();
-    let default_global1 = m.global_builder("", int32).build().expect("unnamed");
-    assert_eq!(m.view(default_global1).address_space(), 0);
-    let explicit_global1 = m
+    let default_global1 = key
+        .globals()
+        .global_builder("", int32)
+        .build()
+        .expect("unnamed");
+    assert_eq!(
+        m.resolve(default_global1).expect("live ID").address_space(),
+        0
+    );
+    let explicit_global1 = key
+        .globals()
         .global_builder("", int32)
         .address_space(address_space::<123>())
         .build()
         .expect("unnamed");
-    assert_eq!(m.view(explicit_global1).address_space(), 123);
+    assert_eq!(
+        m.resolve(explicit_global1)
+            .expect("live ID")
+            .address_space(),
+        123
+    );
 
     // When using a datalayout with the global address space set to 200, global
     // variables should default to 200
     m.set_data_layout(parse("G200"));
-    let default_global2 = m.global_builder("", int32).build().expect("unnamed");
-    assert_eq!(m.view(default_global2).address_space(), 200);
-    let explicit_global2 = m
+    let default_global2 = key
+        .globals()
+        .global_builder("", int32)
+        .build()
+        .expect("unnamed");
+    assert_eq!(
+        m.resolve(default_global2).expect("live ID").address_space(),
+        200
+    );
+    let explicit_global2 = key
+        .globals()
         .global_builder("", int32)
         .address_space(address_space::<123>())
         .build()
         .expect("unnamed");
-    assert_eq!(m.view(explicit_global2).address_space(), 123);
+    assert_eq!(
+        m.resolve(explicit_global2)
+            .expect("live ID")
+            .address_space(),
+        123
+    );
 }
 
 fn parse_err(s: &str) -> String {

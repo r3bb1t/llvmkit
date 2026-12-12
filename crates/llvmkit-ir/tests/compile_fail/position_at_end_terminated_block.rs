@@ -19,12 +19,18 @@ fn main() -> Result<(), IrError> {
     let f = m
         .add_typed_function::<(), (), _>("f", Linkage::External)?
         .as_function();
-    let entry = m.view(f).append_basic_block(m, "entry");
-    let other = m.view(f).append_basic_block(m, "other");
-    let (terminated, _) = IrBuilder::new_for::<()>(&mut key).position_at_end(entry).ret_void().unwrap();
-    let (terminated_other, _) = IrBuilder::new_for::<()>(&mut key).position_at_end(other).ret_void().unwrap();
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let other = m.resolve(f)?.append_basic_block(&mut key, "other")?;
+    let (terminated, _) = IrBuilder::new_for::<()>(&mut key)
+        .position_at_end(entry)?
+        .ret_void()
+        .unwrap();
+    let (terminated_other, _) = IrBuilder::new_for::<()>(&mut key)
+        .position_at_end(other)?
+        .ret_void()
+        .unwrap();
     // Each block now carries `Terminated`, which neither entry accepts.
-    let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(terminated);
+    let _ = IrBuilder::new_for::<()>(&mut key).position_at_end(terminated)?;
     let _ = IrBuilder::new_for::<()>(&mut key).try_position_at_end(terminated_other);
     Ok(())
 }

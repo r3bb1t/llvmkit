@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `key` as mutable more than once at a time
+  --> tests/compile_fail/rename_during_position.rs:14:20
+   |
+13 |     let builder = IrBuilder::at_end(&mut key, entry)?;
+   |                                     -------- first mutable borrow occurs here
+14 |     param.set_name(&mut key, "renamed")?;
+   |                    ^^^^^^^^ second mutable borrow occurs here
+15 |     builder.ret(param)?;
+   |     ------- first borrow later used here

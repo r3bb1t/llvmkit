@@ -53,7 +53,7 @@ fn main() -> IrResult<()> {
     let mut layout = module.layout_token();
     let context = layout.module();
     let function = context.add_typed_function::<i32, (), _>("answer", Linkage::External)?;
-    let entry = context.view(function).append_basic_block(context, "entry");
+    let entry = context.resolve(function)?.append_basic_block(&mut layout, "entry")?;
     IrBuilder::at_end(&mut layout, entry)?.ret(42i32)?;
     print!("{}", module.verify()?);
     Ok(())
@@ -64,8 +64,8 @@ fn main() -> IrResult<()> {
 
 `Module<B, S>` owns its storage. The brand `B` distinguishes modules at compile
 time, and the state `S` distinguishes unverified modules from verified ones.
-Builders return storable IDs for values. Resolve an ID with `module.view(id)`
-or the fallible `module.try_view(id)` when you need a borrowing view.
+Builders return storable IDs for values. Resolve an ID with `module.resolve(id)?`
+or use `module.try_view(id)` for a presence check when you need a borrowing view.
 
 Use `module_new!` for a local brand, `Module::branded` for a brand you can name
 in a signature, or `Module::dynamic` and `parse_dynamic` when the set of modules

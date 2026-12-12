@@ -146,50 +146,50 @@ impl<'edit, B: ModuleBrand> Solver<'edit, B> {
     fn block(
         &self,
         id: BlockId<Dyn, B>,
-    ) -> crate::BasicBlockLabel<'edit, Dyn, B, crate::BlockParamsDyn, ReadOnly> {
-        self.function.module().view(id)
+    ) -> IrResult<crate::BasicBlockLabel<'edit, Dyn, B, crate::BlockParamsDyn, ReadOnly>> {
+        self.function.module().resolve(id)
     }
 
     /// SSAUpdaterTraits::FindPredecessorBlocks (SSAUpdater.cpp).
-    fn predecessors(&self, id: BlockId<Dyn, B>) -> Vec<BlockId<Dyn, B>> {
-        let block = self.block(id).to_block::<crate::Terminated>();
+    fn predecessors(&self, id: BlockId<Dyn, B>) -> IrResult<Vec<BlockId<Dyn, B>>> {
+        let block = self.block(id)?.to_block::<crate::Terminated>();
         if let Some(InstructionKind::Phi(phi)) = block
             .instructions()
             .next()
             .and_then(|instruction| instruction.kind())
         {
-            return phi.incomings().map(|(_, block)| block).collect();
+            return Ok(phi.incomings().map(|(_, block)| block).collect());
         }
-        self.cfg.predecessors(id).collect()
+        Ok(self.cfg.predecessors(id).collect())
     }
 
-    fn middle(&mut self, block: BlockId<Dyn, B>) -> ReachingValue<B> {
+    fn middle(&mut self, block: BlockId<Dyn, B>) -> IrResult<ReachingValue<B>> {
         // SSAUpdater::GetValueInMiddleOfBlock (SSAUpdater.cpp).
         if !self.available.contains_key(&block) {
             return self.end(block);
         }
         let incoming: Vec<_> = self
-            .predecessors(block)
+            .predecessors(block)?
             .into_iter()
-            .map(|predecessor| (predecessor, self.end(predecessor)))
-            .collect();
+            .map(|predecessor| Ok((predecessor, self.end(predecessor)?)))
+            .collect::<IrResult<_>>()?;
         let Some(&(_, first)) = incoming.first() else {
-            return self.poison;
+            return Ok(self.poison);
         };
         if incoming.iter().all(|&(_, value)| value == first) {
-            return first;
+            return Ok(first);
         }
 
         // IsEquivalentPHI uses a map, so parallel predecessors cannot match
         // an existing PHI via this particular fast path.
         let expected: HashMap<_, _> = incoming.iter().copied().collect();
-        for (result, phi) in self.phis(block) {
+        for (result, phi) in self.phis(block)? {
             if phi.incoming_count() as usize == expected.len()
                 && phi.incomings().all(|(value, predecessor)| {
                     expected.get(&predecessor) == Some(&ReachingValue::Existing(value.id()))
                 })
             {
-                return ReachingValue::Existing(result);
+                return Ok(ReachingValue::Existing(result));
             }
         }
 
@@ -206,41 +206,43 @@ impl<'edit, B: ModuleBrand> Solver<'edit, B> {
             )
             .with_debug_location_from_body(),
         );
-        ReachingValue::Planned(position)
+        Ok(ReachingValue::Planned(position))
     }
 
     fn phis(
         &self,
         block: BlockId<Dyn, B>,
-    ) -> impl Iterator<Item = (ValueId<B>, crate::PhiKind<'edit, B, ReadOnly>)> + use<'edit, B>
-    {
-        self.block(block)
+    ) -> IrResult<
+        impl Iterator<Item = (ValueId<B>, crate::PhiKind<'edit, B, ReadOnly>)> + use<'edit, B>,
+    > {
+        Ok(self
+            .block(block)?
             .to_block::<crate::Terminated>()
             .instructions()
             .map_while(|instruction| match instruction.kind() {
                 Some(InstructionKind::Phi(phi)) => Some((instruction.to_erased().id(), phi)),
                 _ => None,
-            })
+            }))
     }
 
-    fn end(&mut self, block: BlockId<Dyn, B>) -> ReachingValue<B> {
+    fn end(&mut self, block: BlockId<Dyn, B>) -> IrResult<ReachingValue<B>> {
         if let Some(&available) = self.available.get(&block) {
-            return available;
+            return Ok(available);
         }
 
         let mut graph = ReachingGraph {
             nodes: Vec::new(),
             by_block: HashMap::new(),
         };
-        let traversal = graph.build(self, block);
+        let traversal = graph.build(self, block)?;
         if traversal.postorder.is_empty() {
             self.available.insert(block, self.poison);
-            return self.poison;
+            return Ok(self.poison);
         }
         graph.find_dominators(self, traversal.entry, &traversal.postorder);
         graph.find_phi_placement(&traversal.postorder);
-        graph.find_available_values(self, &traversal.postorder);
-        graph.available_at(traversal.query)
+        graph.find_available_values(self, &traversal.postorder)?;
+        Ok(graph.available_at(traversal.query))
     }
 }
 
@@ -283,12 +285,16 @@ impl<B: ModuleBrand> ReachingGraph<B> {
     }
 
     /// SSAUpdaterImpl::BuildBlockList (SSAUpdaterImpl.h).
-    fn build(&mut self, solver: &Solver<'_, B>, block: BlockId<Dyn, B>) -> TraversalResult {
+    fn build(
+        &mut self,
+        solver: &Solver<'_, B>,
+        block: BlockId<Dyn, B>,
+    ) -> IrResult<TraversalResult> {
         let query = self.add(Some(block), None);
         let mut work = vec![query];
         let mut roots = Vec::new();
         while let Some(node) = work.pop() {
-            for block in solver.predecessors(self.block(node)) {
+            for block in solver.predecessors(self.block(node))? {
                 let predecessor = match self.by_block.get(&block) {
                     Some(&predecessor) => predecessor,
                     None => {
@@ -334,11 +340,11 @@ impl<B: ModuleBrand> ReachingGraph<B> {
             }
         }
         self[entry].traversal = Traversal::Numbered(next);
-        TraversalResult {
+        Ok(TraversalResult {
             query,
             entry,
             postorder,
-        }
+        })
     }
 
     /// SSAUpdaterImpl::IntersectDominators and FindDominators (SSAUpdaterImpl.h).
@@ -436,7 +442,11 @@ impl<B: ModuleBrand> ReachingGraph<B> {
 
     /// SSAUpdaterImpl::FindAvailableVals (SSAUpdaterImpl.h). Batch references
     /// stand for CreateEmptyPHI until every operand has been computed.
-    fn find_available_values(&mut self, solver: &mut Solver<'_, B>, postorder: &[Node]) {
+    fn find_available_values(
+        &mut self,
+        solver: &mut Solver<'_, B>,
+        postorder: &[Node],
+    ) -> IrResult<()> {
         let mut new_phis = HashSet::new();
         let mut next = solver.declarations.len();
         // LLVM allocates the empty phis in this order but reports them in the
@@ -458,7 +468,7 @@ impl<B: ModuleBrand> ReachingGraph<B> {
                 solver.available.insert(self.block(node), value);
                 continue;
             }
-            for (value, _) in solver.phis(self.block(node)) {
+            for (value, _) in solver.phis(self.block(node))? {
                 if let Some(matched) = self.matches_phi(solver, node, value) {
                     for (node, value) in matched {
                         let value = ReachingValue::Existing(value);
@@ -501,6 +511,7 @@ impl<B: ModuleBrand> ReachingGraph<B> {
             }
         }
         solver.declarations.extend(declarations.into_iter().rev());
+        Ok(())
     }
 
     /// SSAUpdaterImpl::CheckIfPHIMatches and RecordMatchingPHIs.
@@ -513,7 +524,7 @@ impl<B: ModuleBrand> ReachingGraph<B> {
         let mut tagged = HashMap::from([(node, value)]);
         let mut work = vec![value];
         while let Some(value) = work.pop() {
-            let view = InstructionView::try_from(solver.function.module().view(value)).ok()?;
+            let view = InstructionView::try_from(solver.function.module().try_view(value)?).ok()?;
             let InstructionKind::Phi(phi) = view.kind()? else {
                 return None;
             };
@@ -554,6 +565,7 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
     definitions: &[SsaDefinition<B>],
     insert: impl FnOnce(&[PhiInsertion<'edit, B>]) -> IrResult<Vec<ValueId<B>>>,
 ) -> IrResult<SsaRepairResult<B>> {
+    module.core_ref().require_coherent()?;
     let owner = function.as_function().slot_trusting_same_module();
     let module_ref = module.capability_ref();
     let ty = result_type.slot_in(module.id())?;
@@ -607,8 +619,8 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
         declarations: Vec::new(),
     };
     let result = match position {
-        SsaPosition::EndOfBlock(block) => solver.end(block),
-        SsaPosition::BeforeLocalDefinition(block) => solver.middle(block),
+        SsaPosition::EndOfBlock(block) => solver.end(block)?,
+        SsaPosition::BeforeLocalDefinition(block) => solver.middle(block)?,
     };
     let inserted_phis = insert(&solver.declarations)?;
     Ok(SsaRepairResult {

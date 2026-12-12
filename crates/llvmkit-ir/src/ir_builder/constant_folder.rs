@@ -14,8 +14,8 @@ use super::constant_fold::{
     constant_fold_insert_element_instruction_trusting_same_module,
     constant_fold_insert_value_instruction_trusting_same_module,
     constant_fold_select_instruction_trusting_same_module,
-    constant_fold_shuffle_vector_instruction_trusting_same_module, constant_fold_unary_instruction,
-    fold_get_element_ptr,
+    constant_fold_shuffle_vector_instruction_trusting_same_module, fold_get_element_ptr,
+    fold_resolved_unary, unresolved,
 };
 use super::folder::{IrBuilderFolder, TrustedFolder, trusted_folder_sealed};
 use super::{
@@ -100,11 +100,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
         value: Value<'ctx, B>,
         _fmf: FastMathFlags,
     ) -> IrResult<Option<Value<'ctx, B>>> {
-        let value = match Constant::try_from(value) {
-            Ok(value) => value,
-            Err(_) => return Ok(None),
+        let Some(value) = fold_operand(value) else {
+            return Ok(None);
         };
-        constant_fold_unary_instruction(opcode, value).map(|folded| folded.map(Constant::as_erased))
+        fold_resolved_unary(opcode, value).map(|folded| folded.map(Constant::as_erased))
     }
 
     fn fold_cmp_dyn(
@@ -137,17 +136,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
         if source_ty.is_scalable() {
             return Ok(None);
         }
-        let ptr = match Constant::try_from(ptr) {
-            Ok(ptr) => ptr,
-            Err(_) => return Ok(None),
+        let Some(ptr) = fold_operand(ptr) else {
+            return Ok(None);
         };
         let mut index_constants = Vec::with_capacity(indices.len());
         let mut operands = Vec::with_capacity(indices.len().saturating_add(1));
         operands.push(ptr.as_erased());
         for index in indices {
-            let index = match Constant::try_from(*index) {
-                Ok(index) => index,
-                Err(_) => return Ok(None),
+            let Some(index) = fold_operand(*index) else {
+                return Ok(None);
             };
             operands.push(index.as_erased());
             index_constants.push(index);
@@ -185,9 +182,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
         let owner = cond.module.id();
         true_value.slot_in(owner)?;
         false_value.slot_in(owner)?;
-        let cond = match Constant::try_from(cond) {
-            Ok(cond) => cond,
-            Err(_) => return Ok(None),
+        let Some(cond) = fold_operand(cond) else {
+            return Ok(None);
         };
         let (true_value, false_value) = match constants2(true_value, false_value) {
             Some(values) => values,
@@ -265,17 +261,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
         let owner = vector.module.id();
         new_element.slot_in(owner)?;
         index.slot_in(owner)?;
-        let vector = match Constant::try_from(vector) {
-            Ok(vector) => vector,
-            Err(_) => return Ok(None),
+        let Some(vector) = fold_operand(vector) else {
+            return Ok(None);
         };
-        let new_element = match Constant::try_from(new_element) {
-            Ok(new_element) => new_element,
-            Err(_) => return Ok(None),
+        let Some(new_element) = fold_operand(new_element) else {
+            return Ok(None);
         };
-        let index = match Constant::try_from(index) {
-            Ok(index) => index,
-            Err(_) => return Ok(None),
+        let Some(index) = fold_operand(index) else {
+            return Ok(None);
         };
         if let Some(folded) = constant_fold_insert_element_instruction_trusting_same_module(
             vector,
@@ -676,9 +669,8 @@ fn fold_cast<'ctx, B: ModuleBrand + 'ctx>(
     value: Value<'ctx, B>,
     dest_ty: Type<'ctx, B>,
 ) -> IrResult<Option<Value<'ctx, B>>> {
-    let value = match Constant::try_from(value) {
-        Ok(value) => value,
-        Err(_) => return Ok(None),
+    let Some(value) = fold_operand(value) else {
+        return Ok(None);
     };
     if let Some(expr_opcode) = ConstantExprOpcode::from_cast_opcode(opcode) {
         return value
@@ -757,11 +749,19 @@ fn fold_exact_binary<'ctx, B: ModuleBrand + 'ctx>(
     fold_binary_constants(opcode, lhs, rhs, ConstantExprFlags::none())
 }
 
+/// The public hooks can also be called without an IrBuilder. Refuse an
+/// incomplete operand before creating any ConstantExpr or reverse edge.
+fn fold_operand<'ctx, B: ModuleBrand>(value: Value<'ctx, B>) -> Option<Constant<'ctx, B>> {
+    Constant::try_from(value)
+        .ok()
+        .filter(|operand| !unresolved(*operand))
+}
+
 fn constants2<'ctx, B: ModuleBrand + 'ctx>(
     lhs: Value<'ctx, B>,
     rhs: Value<'ctx, B>,
 ) -> Option<(Constant<'ctx, B>, Constant<'ctx, B>)> {
-    Some((Constant::try_from(lhs).ok()?, Constant::try_from(rhs).ok()?))
+    Some((fold_operand(lhs)?, fold_operand(rhs)?))
 }
 
 fn pointer_cast_opcode<B: ModuleBrand>(

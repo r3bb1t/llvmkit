@@ -28,7 +28,7 @@ fn parse(source: &str) -> Module<DynBrand, Unverified> {
 
 /// The instruction or parameter named `%name` in the module's single function.
 ///
-/// Parameters go through `Module::view` because the pass-layer `FunctionView`
+/// Parameters go through `Module::resolve` because the pass-layer `FunctionView`
 /// exposes blocks but not parameters; only the `FunctionValue` handle has
 /// `params()`. A `ModuleView` walk hands out `ReadOnly` instructions, so the
 /// parameters are read at `ReadOnly` too.
@@ -48,7 +48,7 @@ fn named<'m>(
     }
     let ids: Vec<_> = view.functions().map(|f| f.id()).collect();
     ids.into_iter()
-        .flat_map(|id| module.view(id).params())
+        .flat_map(|id| module.resolve(id).expect("live ID").params())
         .map(|param| param.as_erased().read_only())
         .find(|value| value.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))

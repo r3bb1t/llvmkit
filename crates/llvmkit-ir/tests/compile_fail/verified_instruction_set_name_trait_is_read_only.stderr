@@ -1,13 +1,13 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:32:35
+  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:33:35
    |
-32 |                 SetName::set_name(instruction, &other, "renamed");
+33 |                 SetName::set_name(instruction, &mut other_key, "renamed");
    |                 ----------------- ^^^^^^^^^^^ this handle was minted read-only
    |                 |
    |                 required by a bound introduced by this call
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
@@ -16,15 +16,15 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `InstructionView<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:33:37
+  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:34:37
    |
-33 |                 SetName::clear_name(instruction, &other);
+34 |                 SetName::clear_name(instruction, &mut other_key);
    |                 ------------------- ^^^^^^^^^^^ this handle was minted read-only
    |                 |
    |                 required by a bound introduced by this call
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::view` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
   --> src/capability.rs
    |
