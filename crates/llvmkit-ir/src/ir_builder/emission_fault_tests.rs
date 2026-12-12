@@ -49,7 +49,11 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
             }));
             let hook_ran = INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none());
             assert!(interrupted.is_err() && hook_ran);
-            phases.read(|_: VerifiedRead<'_, DynBrand>| ())
+            let error = phases
+                .read(|_: VerifiedRead<'_, DynBrand>| ())
+                .expect_err("the read itself must refuse the interrupted module");
+            assert!(matches!(error, IrError::MutationInterrupted));
+            Err(error)
         },
     );
     let failure =
