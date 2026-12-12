@@ -1,5 +1,11 @@
 # Revision 3.3 feasibility review
 
+Historical review of the original feasibility slice. For the subsequent
+corrections, benchmark instructions and approval status, see the
+[current handoff](handoff.md). Reproduce this report's historical
+harness from commit `1f1e0235`, where the scoped method is still spelled
+`admit`.
+
 Implementation under review is `dcfd6dc0..645c2111` on
 `feature-71/memory-alias-architecture`. The changes remove pass-authoring
 attributes, introduce immediate position-scoped integer construction and

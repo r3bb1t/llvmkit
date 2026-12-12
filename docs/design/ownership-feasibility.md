@@ -31,7 +31,7 @@ output selected by `Positioning::Output<K>`.
 
 ```rust,ignore
 let (sum, zero) = builder.with_position(|position| {
-    let input = position.admit(input)?;
+    let input = position.available_value(input)?;
     let sum = position.int_add(input, 1i32, "sum")?;
     let zero = position.icmp_eq(sum, 0i32, "zero")?;
     Ok((sum.id(), zero.id()))
@@ -41,6 +41,12 @@ let (sum, zero) = builder.with_position(|position| {
 The callback runs with the existing builder at a fresh position identity.
 Its results are real IR as soon as the individual calls return. A callback
 error follows the same recovery rules as ordinary emission.
+
+`available_value` preserves the input ID type. The sealed set covers
+`IntValueId<W, B>`, `FloatValueId<K, B>`, and
+`PointerValueId<A, B>`. Checked protected emission in the slice is
+limited to integer addition and comparisons. Views taken through a
+protected builder are read-only.
 
 Keep `Result` for real failures, including custom folders, representational
 capacity and semantic validation. Keep LLVM operation-family hooks, static
@@ -114,44 +120,49 @@ redesign, follow review of the feasibility results.
 
 ## Implementation boundaries
 
-The feasibility review records measured behavior and remaining acceptance
-blockers in [M4 evidence](ownership-feasibility/review.md). These observations
-describe the implementation at `645c2111`. The construction and observation
-contracts above remain the target for the slice.
+See the [current handoff](ownership-feasibility/handoff.md) for status,
+validation and reproduction. The [original M4 review](ownership-feasibility/review.md)
+records evidence against `645c2111`.
 
 The slice exercises integer addition and comparisons in the existing
-builder, ordinary and scoped analysis injection, a receiver-based
-DSO-local write, and recovery through single-pass drivers. Position
-admission supports integer constants, parameters of the current function
-and earlier definitions in the insertion block. Cross-block proofs need
-an observation backed by current CFG evidence.
+builder, ordinary and scoped analysis injection, receiver-based writes,
+and recovery through single-pass drivers. Position proofs cover constants,
+global values, parameters of the current function, and preceding definitions
+in the insertion block. Cross-block proofs need current CFG evidence.
 
-The checked write path reserves a revision at the first covered edit
-since verification and stores interruption before the first structural
-write. Function linkage, visibility and DSO-local setters also advance a
-shared revision used at both manager boundaries. A covered body edit can
-currently leave independent analysis managers serving an older result. For
-acceptance, cache acquisition must reject stale evidence even after repeated
-edits between verifications. Precise reuse across independently edited
-bodies needs the full dependency stamps. Bundle registration expires both
-caches outside provider execution. Provider callback APIs still permit
-reentrant registration and therefore need a configuration boundary.
+The checked leaf reserves a revision before each covered write and stores
+interruption before the first structural change. Each successful write
+expires earlier acquisitions in independent managers, even between
+verifications. This stamp is conservative and module-wide. Precise
+preservation across unrelated body edits and legacy write accounting
+need the later mutation migration.
 
-The anchor loan rules out layout operations that require the same token.
-Legacy methods inherited by the protected positioning state can still
-skip admission and the checked write leaf. For acceptance, expose only
-operations whose position, operands and publication are covered. Protect
-mandatory instruction placement as well as dominance, including
-`llvm.callbr.landingpad` and the musttail suffix. A same-module check on
-an erased operand establishes identity only.
+The provider correction separates registration from dependency queries.
+The owner configures an `Analyses` bundle or a standalone manager. Explicit
+bundle registration expires the module and function caches together.
+`FunctionAnalysisQueries` and `ModuleAnalysisQueries` borrow the manager
+privately for the current subject. A nested request reuses the owner's
+instrumentation and checks for recursion on a cache miss. During typed
+prefetch a `FunctionAnalysisVacancy` can install only its own missing
+provider. The [pass guide](../pass-authoring.md#configure-and-query-analyses)
+describes the public API.
+
+The layout loan and the sealed ordinary position bound keep legacy
+emitters and mutable views out of the protected scope. Prefix checks
+include `llvm.callbr.landingpad` and the musttail suffix. Checks at the
+write boundary remain necessary for call properties that a previously
+held legacy handle can still change. Shared fold validation covers local
+availability for checked integer operations and erased fold results.
+Ordinary explicit operands retain the parser's forward-reference path.
 
 The slice retains legacy setters, the existing arena and the existing
 folder error type. The recovering drivers are
-`run_function_pass_recover` and `run_module_pass_recover`. A mutating pass
-that returns an error after entry is conservatively classified as possibly
-modified, including a failure during prefetch. The drivers can return a
-verified module after a proven admission refusal. Pipeline recovery and
-complete leaf encapsulation still require implementation.
+`run_function_pass_recover` and `run_module_pass_recover`. They preserve
+the original verification on a clean refusal before mutation authority
+escapes. Once a legacy editor is lent, recovery conservatively treats the
+owner as possibly modified. Covered writes advance the revision and
+interrupted writes have restricted recovery. Pipeline recovery and complete
+leaf encapsulation remain later work.
 
 Run the end-to-end case and structural regressions with the pinned toolchain.
 

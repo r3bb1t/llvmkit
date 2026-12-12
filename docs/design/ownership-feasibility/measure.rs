@@ -78,8 +78,8 @@ fn arithmetic(scoped: bool) -> IrResult<Owned> {
     #[cfg(scoped)]
     let result = if scoped {
         builder.with_position(|position| {
-            let mut current = position.admit(left.id())?;
-            let right = position.admit(right.id())?;
+            let mut current = position.available_value(left.id())?;
+            let right = position.available_value(right.id())?;
             for _ in 0..768 {
                 current = emit_available(position, current, right)?;
                 position.icmp_eq(current, right, SAME)?;
@@ -165,7 +165,7 @@ impl FunctionPass<DynBrand> for Instrument {
             #[cfg(scoped)]
             if self.scoped {
                 builder.with_position(|position| {
-                    let input = position.admit(self.input)?;
+                    let input = position.available_value(self.input)?;
                     let probe = position.int_add(input, 1i32, "probe")?;
                     position.icmp_eq(probe, 0i32, "seen")?;
                     Ok(())

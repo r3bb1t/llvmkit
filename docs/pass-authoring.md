@@ -44,6 +44,29 @@ Register module inputs such as `CallGraphAnalysis` and
 requesting their typed views. For a build-and-run example that also edits
 the IR, see [the authored pass example](../llvmkit/examples/authored_pass/README.md).
 
+## Configure and query analyses
+
+Register providers through `Analyses::register_function_analysis`,
+`register_cfg_analysis` or `register_module_analysis`. Replacing a provider
+expires cached results at both levels in that bundle. Other bundles keep
+their own configuration and cached results. Use `function_result` or
+`module_result` to request results outside a pass. The shared manager
+accessors support cache inspection.
+
+A provider receives `FunctionAnalysisQueries` or `ModuleAnalysisQueries`
+for the subject being analyzed. Use `queries.result::<Dependency>()?` to
+compute a dependency on demand, or `queries.cached_result::<Dependency>()`
+to inspect a result that is already available. These borrows use the
+driver's instrumentation. A provider cannot change the active configuration.
+A request for an unfinished result on its own dependency path returns
+`IrError::AnalysisDependencyCycle`.
+
+For a typed function input, implement `PrefetchableAnalysis`. Its default
+requires explicit registration. A provider that can supply its own default
+can implement `register_default` and call `vacancy.insert(Self::default())`.
+Use `vacancy.insert_cfg` for a result that implements `CfgIncremental`.
+The driver offers the vacancy only when that provider is missing.
+
 ## Choose an adapter
 
 | What the pass needs to do | Adapter |
