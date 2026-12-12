@@ -11167,7 +11167,7 @@ where
         // against this module before its type is compared or it is returned.
         folded.slot_in(self.module.id())?;
         Type::new(expected_ty, self.mutable_ref()).require_match(folded.ty())?;
-        self.require_available(folded)?;
+        self.admit_fold_availability(folded)?;
         Ok(folded)
     }
 }
@@ -11207,7 +11207,7 @@ where
         like.as_erased()
             .ty()
             .require_match(folded.as_erased().ty())?;
-        self.require_available(folded.as_erased())?;
+        self.admit_fold_availability(folded.as_erased())?;
         Ok(folded)
     }
 
@@ -11221,7 +11221,7 @@ where
         // Boundary: a custom folder's result is its own handle, admitted
         // against this module before it is returned.
         folded.slot_in(self.module.id())?;
-        self.require_available(folded.as_erased())?;
+        self.admit_fold_availability(folded.as_erased())?;
         Ok(folded)
     }
 }

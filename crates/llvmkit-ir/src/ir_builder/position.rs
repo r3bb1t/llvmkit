@@ -7,10 +7,20 @@ use super::{
     ValueKindData, ValueSlotAccess, ViewIn, state_sealed,
 };
 use crate::instr_types::Opcode;
-use crate::{AddrSpace, FloatKind, FloatValueId, IsValue, PointerValueId};
+use crate::{
+    AddrSpace, Capability, DominatorTree, FloatKind, FloatValueId, InstructionView, IsValue,
+    PointerValueId,
+};
 use core::marker::PhantomData;
+use std::collections::HashSet;
 
 type Invariant<'point> = PhantomData<fn(&'point ()) -> &'point ()>;
+
+enum Availability {
+    Available,
+    Unavailable,
+    Unknown,
+}
 
 /// A real typed ID whose definition is available at one protected position.
 #[derive(Clone, Copy, Debug)]
@@ -220,8 +230,33 @@ where
 
     pub(super) fn require_available(
         &self,
-        value: Value<'context, B, impl crate::Capability>,
+        value: Value<'context, B, impl Capability>,
     ) -> IrResult<()> {
+        match self.availability(value) {
+            Availability::Available => Ok(()),
+            Availability::Unavailable | Availability::Unknown => {
+                Err(BuilderError::OperandUnavailable.into())
+            }
+        }
+    }
+
+    pub(super) fn admit_fold_availability(
+        &self,
+        value: Value<'context, B, impl Capability>,
+    ) -> IrResult<()> {
+        match self.availability(value) {
+            Availability::Available => Ok(()),
+            // Ordinary construction admits forward operands and leaves
+            // unchecked cross-block uses to the verifier. Keep the folder's
+            // chosen value when we lack evidence either way.
+            Availability::Unknown if !S::CHECK_AVAILABILITY => Ok(()),
+            Availability::Unknown | Availability::Unavailable => {
+                Err(BuilderError::OperandUnavailable.into())
+            }
+        }
+    }
+
+    fn availability(&self, value: Value<'context, B, impl Capability>) -> Availability {
         let slot = value.slot_trusting_same_module();
         let block = self.positioned_block();
         match &self.module.context().value_data(slot).kind {
@@ -229,18 +264,80 @@ where
             | ValueKindData::Function(_)
             | ValueKindData::GlobalVariable(_)
             | ValueKindData::GlobalAlias(_)
-            | ValueKindData::GlobalIfunc(_) => Ok(()),
+            | ValueKindData::GlobalIfunc(_) => Availability::Available,
             ValueKindData::Argument { parent_fn, .. } if block.parent_id() == Some(*parent_fn) => {
-                Ok(())
+                Availability::Available
             }
-            ValueKindData::Instruction(instruction)
-                if instruction.parent.get() == Some(block.slot_trusting_same_module())
-                    && !instruction.kind.is_terminator()
-                    && block.contains_instruction_before(slot, self.insert_before) =>
-            {
-                Ok(())
+            ValueKindData::Instruction(instruction) => {
+                let Some(parent) = instruction.parent.get() else {
+                    return Availability::Unavailable;
+                };
+                if parent == block.slot_trusting_same_module() {
+                    if !instruction.kind.is_terminator()
+                        && block.contains_instruction_before(slot, self.insert_before)
+                    {
+                        Availability::Available
+                    } else {
+                        Availability::Unavailable
+                    }
+                } else {
+                    self.cross_block_availability(
+                        InstructionView::from_parts(slot, value.module),
+                        parent,
+                    )
+                }
             }
-            _ => Err(BuilderError::OperandUnavailable.into()),
+            _ => Availability::Unavailable,
+        }
+    }
+
+    #[cold]
+    fn cross_block_availability(
+        &self,
+        definition: InstructionView<'context, B, impl Capability>,
+        parent: super::ValueSlot,
+    ) -> Availability {
+        let target = self.positioned_block();
+        let Some(function) = target.parent_function() else {
+            return Availability::Unavailable;
+        };
+        let ValueKindData::BasicBlock(data) = &self.module.context().value_data(parent).kind else {
+            return Availability::Unavailable;
+        };
+        if *data.parent.borrow() != target.parent_id()
+            || !data
+                .instructions
+                .borrow()
+                .contains(definition.slot_trusting_same_module())
+        {
+            return Availability::Unavailable;
+        }
+        // The protected loan proves local availability only. Callbr results
+        // also need the verifier's dedicated edge checks.
+        if S::CHECK_AVAILABILITY || definition.opcode() == Opcode::CallBr {
+            return Availability::Unknown;
+        }
+        let blocks: HashSet<_> = function
+            .basic_blocks()
+            .map(|block| block.slot_trusting_same_module())
+            .collect();
+        if !blocks.contains(&parent) || !blocks.contains(&target.slot_trusting_same_module()) {
+            return Availability::Unavailable;
+        }
+        // An open block or a forward successor can still add a path. Avoid
+        // treating a temporary dominance answer as evidence.
+        if function.basic_blocks().any(|block| {
+            !block.terminator().is_some_and(|last| last.is_terminator())
+                || crate::cfg::successor_ids(&block)
+                    .iter()
+                    .any(|slot| !blocks.contains(slot))
+        }) {
+            return Availability::Unknown;
+        }
+        if DominatorTree::new(function).dominates_instruction_block(&definition, target) {
+            Availability::Available
+        } else {
+            Availability::Unavailable
         }
     }
 }
