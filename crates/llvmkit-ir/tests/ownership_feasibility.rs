@@ -679,10 +679,6 @@ fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
 /// The closest upstream driver coverage is `llvm/unittests/IR/PassManagerTest.cpp`.
 #[test]
 fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
-    fn select(_: ModuleView<'_, DynBrand>) -> Option<&'static str> {
-        Some("marker")
-    }
-
     fn edit(editor: &mut ModuleEditor<'_, DynBrand>, name: &str) -> IrResult<()> {
         editor.module_mut().add_global(name, 0i32)?;
         Err(BuilderError::OperandUnavailable.into())
@@ -691,7 +687,7 @@ fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
     let module = Module::dynamic("module-recovery").verify()?;
     let original_id = module.id();
     let failure = run_module_pass_recover(
-        inspect_then_rewrite(select, edit),
+        inspect_then_rewrite(|_: ModuleView<'_, DynBrand>| Some("marker"), edit),
         module,
         &mut Analyses::new(),
     )
