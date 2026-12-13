@@ -93,7 +93,7 @@ use crate::metadata::{
     DebugMetadataOperand, DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId,
     MetadataKind, MetadataSlot, MetadataStore, StoredBrand,
 };
-use crate::module::{Invariant, ModuleBrand, ModuleCore, ModuleView};
+use crate::module::{DynBrand, Invariant, ModuleBrand, ModuleCore, ModuleView};
 use crate::module_flags::{ModuleFlagBehavior, module_flag_tuple, resolve_metadata_ref};
 use crate::named_md_node::NamedMetadataName;
 use crate::phi_check::{PhiViolation, check_phi_incoming, valid_phi_result_type};
@@ -198,10 +198,17 @@ std::thread_local! {
     pub(crate) static MODULE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Share one traversal across branded callers. The verifier borrows the
+/// actual owner and returns a verdict. Its private views use that owner's
+/// runtime identity, and no view escapes with the verdict.
+pub(super) fn verify_module(module: &ModuleCore) -> IrResult<()> {
+    Verifier::<DynBrand>::new(ModuleView::new(module)).run()
+}
+
 /// Module verifier. Each traversal has its own constant graph and
 /// per-function CFG caches. Only the successful verdict can be retained
 /// by the module. All traversal caches are local to this run.
-pub(crate) struct Verifier<'ctx, B: ModuleBrand> {
+struct Verifier<'ctx, B: ModuleBrand> {
     visited_constants: RefCell<HashSet<ValueSlot>>,
     visited_metadata: RefCell<MetadataVisits>,
     module: &'ctx ModuleCore,
@@ -209,7 +216,7 @@ pub(crate) struct Verifier<'ctx, B: ModuleBrand> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
-    pub(crate) fn new(module: ModuleView<'ctx, B>) -> Self {
+    fn new(module: ModuleView<'ctx, B>) -> Self {
         Self {
             module: module.core_ref(),
             visited_constants: RefCell::default(),
@@ -226,7 +233,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
     /// a failure — each failed `Check` returns from its own visitor only, so it
     /// reports one failure per failing visitor — and verifies the functions
     /// first: `docs/divergences.md`, entry 142.
-    pub(crate) fn run(self) -> IrResult<()> {
+    fn run(self) -> IrResult<()> {
         #[cfg(test)]
         MODULE_WALKS.set(MODULE_WALKS.get() + 1);
         self.module.require_coherent()?;

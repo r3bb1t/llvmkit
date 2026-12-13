@@ -127,7 +127,7 @@ use super::value_id::{
 };
 use super::value_symbol_table::{PreparedLocalName, ValueSymbolTable};
 use super::vec_len::{Len, LenDyn};
-use super::verifier::Verifier;
+use super::verifier::verify_module;
 use crate::layout_token::LayoutToken;
 use crate::support::alignment::{Align, MaybeAlign};
 use crate::support::ap_int::ApInt;
@@ -3655,7 +3655,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         match self.core.verification_state.get() {
             PassVerification::Current(user) if user == self.context().last_constant_user() => {}
             PassVerification::Current(_) | PassVerification::Required => {
-                Verifier::new(self).run()?;
+                verify_module(self.core)?;
                 self.restore_verified_for_pass();
             }
             PassVerification::Interrupted => return Err(IrError::MutationInterrupted),
@@ -6766,11 +6766,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
 
     /// Verify the module's structural invariants without consuming it.
     pub fn verify_borrowed(&self) -> IrResult<()> {
-        // Deliberately not `self.as_view()`: that is a `&'ctx self` method (it
-        // mints a `'ctx`-anchored view), while this only needs a view for the
-        // duration of the call. Building it from a short borrow keeps
-        // `verify_borrowed` callable on a token the caller is about to move.
-        Verifier::new(ModuleView::<B>::new(self.core())).run()
+        verify_module(self.core())
     }
 
     /// Resolve a storable value id (from [`Value::id`](crate::Value::id)

@@ -139,6 +139,15 @@ impl AAConfiguration {
     ) -> IrResult<AAResults<'read, B>> {
         AAResults::new(read, function, self.provider)
     }
+
+    /// Use the function view already admitted by the pass driver.
+    pub(crate) fn for_function<'read, B: ModuleBrand>(
+        &self,
+        function: FunctionView<'read, B>,
+    ) -> IrResult<AAResults<'read, B>> {
+        function.module().verify_for_pass()?;
+        Ok(AAResults::from_function(function, self.provider))
+    }
 }
 
 impl<'read, B: ModuleBrand> AAResults<'read, B> {
@@ -180,11 +189,15 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         provider: Provider,
     ) -> IrResult<Self> {
         let function = read.module().resolve(function)?;
-        Ok(Self {
-            function: FunctionView::from(function),
+        Ok(Self::from_function(FunctionView::from(function), provider))
+    }
+
+    fn from_function(function: FunctionView<'read, B>, provider: Provider) -> Self {
+        Self {
+            function,
             provider,
             globals: None,
-        })
+        }
     }
 
     /// Add GlobalsModRef to a function query during a typed module read.

@@ -188,8 +188,7 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
                 .ok_or(IrError::AnalysisNotCached {
                     name: type_name::<AAManager>(),
                 })?;
-        let read = VerifiedRead::for_pass(function.module())?;
-        configuration.for_read(&read, function.id())
+        configuration.for_function(function)
     }
 }
 
@@ -856,7 +855,7 @@ where
         'ctx: 'm,
         Self: 'ctx,
     {
-        function.module().verify_for_pass()?;
+        // The driver verified this function after the before-pass callbacks.
         self.handler
             .invoke(CrateOnly(()), function, fam)?
             .into_result(CrateOnly(()))?;
