@@ -199,7 +199,7 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
         ModRefInfo::NoModRef
     }
 
-    fn analyze(read: VerifiedRead<'_, B>, graph: &CallGraph<B>) -> Self {
+    fn analyze(read: VerifiedRead<'_, B>, graph: &CallGraph<B>) -> IrResult<Self> {
         let module = ModuleRef::from(read.module());
         let mut tracked_globals = HashSet::new();
         let mut direct = HashMap::<_, FunctionInfo<B>>::new();
@@ -208,7 +208,7 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
         // same operand walk as globals, not CallGraph's address-taken policy.
         let local_function_addresses = if read
             .module()
-            .functions()
+            .functions()?
             .map(|view| view.as_function())
             .filter(|function| function.linkage().is_local())
             .any(|function| {
@@ -255,12 +255,12 @@ impl<B: ModuleBrand> GlobalsModRef<B> {
                 }
             }
         }
-        Self {
+        Ok(Self {
             module: module.id(),
             local_function_addresses,
             tracked_globals,
             functions,
-        }
+        })
     }
 }
 
@@ -656,17 +656,18 @@ fn is_non_escaping_global_no_alias<B: ModuleBrand>(
 }
 
 fn is_nonempty_global_definition<B: ModuleBrand>(global: GlobalVariable<'_, B, ReadOnly>) -> bool {
-    global.initializer().is_some_and(|initializer| {
-        !GlobalValue::Variable(global).is_interposable()
-            && SizedType::try_from(initializer.ty()).is_ok_and(|sized| {
-                global
-                    .module()
-                    .data_layout()
-                    .type_alloc_size(sized)
-                    .known_min_value()
-                    != 0
-            })
-    })
+    let Ok(Some(initializer)) = global.initializer() else {
+        return false;
+    };
+    !GlobalValue::Variable(global).is_interposable()
+        && SizedType::try_from(initializer.ty()).is_ok_and(|sized| {
+            global
+                .module()
+                .data_layout()
+                .type_alloc_size(sized)
+                .known_min_value()
+                != 0
+        })
 }
 
 fn is_escaping_root<B: ModuleBrand>(value: Value<'_, B, ReadOnly>) -> bool {
@@ -771,7 +772,7 @@ impl<'ctx, B: ModuleBrand> ModuleAnalysis<'ctx, B> for GlobalsModRefAnalysis {
     {
         let read = VerifiedRead::for_pass(module)?;
         let graph = queries.builtin_result::<CallGraphAnalysis>()?;
-        Ok(GlobalsModRef::analyze(read, graph))
+        GlobalsModRef::analyze(read, graph)
     }
 }
 

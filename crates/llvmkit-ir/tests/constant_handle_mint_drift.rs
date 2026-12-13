@@ -31,7 +31,7 @@ const REMINT: &str = "re-mints a constant handle it was given";
 
 /// `(file under crates/llvmkit-ir/src, enclosing function, call count, why)`.
 const AUDITED: &[(&str, &str, usize, &str)] = &[
-    ("constant.rs", "aggregate_element", 1, ELEMENT),
+    ("constant.rs", "project_element", 1, ELEMENT),
     ("constant.rs", "constant_expression_splat_value", 1, ELEMENT),
     ("constant.rs", "element_at", 1, ELEMENT),
     ("constant.rs", "into_constant", 1, REMINT),
@@ -61,17 +61,16 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
     ("constants.rs", "is_constant_vector_splat", 1, INTERNED),
     ("function.rs", "as_aggregate_ptr", 1, INTERNED),
     ("function.rs", "as_global_constant_ptr", 1, INTERNED),
-    ("function.rs", "personality_fn", 1, GLOBAL),
-    ("function.rs", "prefix_data", 1, GLOBAL),
-    ("function.rs", "prologue_data", 1, GLOBAL),
-    ("global_alias.rs", "aliasee", 1, GLOBAL),
+    ("function.rs", "attached_constant", 1, GLOBAL),
+    ("function.rs", "stored_constant", 1, GLOBAL),
+    ("global_alias.rs", "stored_aliasee", 1, GLOBAL),
     ("global_alias.rs", "as_constant", 1, GLOBAL),
     ("global_ifunc.rs", "as_constant", 1, GLOBAL),
-    ("global_ifunc.rs", "resolver", 1, GLOBAL),
+    ("global_ifunc.rs", "stored_resolver", 1, GLOBAL),
     ("global_variable.rs", "as_constant", 1, GLOBAL),
     ("global_variable.rs", "as_global_constant_ptr", 1, INTERNED),
     ("global_variable.rs", "global_ptr_offset", 1, INTERNED),
-    ("global_variable.rs", "initializer", 1, GLOBAL),
+    ("global_variable.rs", "stored_initializer", 1, GLOBAL),
     ("global_variable.rs", "try_delta_from", 1, INTERNED),
     ("global_variable.rs", "try_delta_from_plus", 1, INTERNED),
     (

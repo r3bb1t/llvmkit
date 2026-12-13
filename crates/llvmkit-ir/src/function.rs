@@ -886,25 +886,64 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         self.data().gc.borrow().clone()
     }
 
-    pub fn prefix_data(self) -> Option<Constant<'ctx, B, C>> {
-        self.data().prefix_data.get().map(|id| {
-            let data = self.module.module().context().value_data(id);
+    fn attached_constant(self, slot: Option<ValueSlot>) -> IrResult<Option<Constant<'ctx, B, C>>> {
+        self.module.module().require_coherent()?;
+        let Some(slot) = slot else {
+            return Ok(None);
+        };
+        let data = self.module.value_data(slot);
+        if data.is_retired(self.module.context(), slot) {
+            return Err(IrError::ErasedValueId);
+        }
+        Ok(Some(Constant::from_parts(Value::from_parts(
+            slot,
+            self.module,
+            data.ty,
+        ))))
+    }
+
+    /// The diagnostic printer and verifier walk stored operands directly.
+    fn stored_constant(self, slot: Option<ValueSlot>) -> Option<Constant<'ctx, B, C>> {
+        slot.map(|id| {
+            let data = self.module.value_data(id);
             Constant::from_parts(Value::from_parts(id, self.module, data.ty))
         })
     }
 
-    pub fn prologue_data(self) -> Option<Constant<'ctx, B, C>> {
-        self.data().prologue_data.get().map(|id| {
-            let data = self.module.module().context().value_data(id);
-            Constant::from_parts(Value::from_parts(id, self.module, data.ty))
-        })
+    /// The current prefix data, if present.
+    ///
+    /// # Errors
+    /// Refuses an interrupted publication or retired identity.
+    pub fn prefix_data(self) -> IrResult<Option<Constant<'ctx, B, C>>> {
+        self.attached_constant(self.data().prefix_data.get())
     }
 
-    pub fn personality_fn(self) -> Option<Constant<'ctx, B, C>> {
-        self.data().personality_fn.get().map(|id| {
-            let data = self.module.module().context().value_data(id);
-            Constant::from_parts(Value::from_parts(id, self.module, data.ty))
-        })
+    pub(super) fn stored_prefix_data(self) -> Option<Constant<'ctx, B, C>> {
+        self.stored_constant(self.data().prefix_data.get())
+    }
+
+    /// The current prologue data, if present.
+    ///
+    /// # Errors
+    /// Refuses an interrupted publication or retired identity.
+    pub fn prologue_data(self) -> IrResult<Option<Constant<'ctx, B, C>>> {
+        self.attached_constant(self.data().prologue_data.get())
+    }
+
+    pub(super) fn stored_prologue_data(self) -> Option<Constant<'ctx, B, C>> {
+        self.stored_constant(self.data().prologue_data.get())
+    }
+
+    /// The current personality function, if present.
+    ///
+    /// # Errors
+    /// Refuses an interrupted publication or retired identity.
+    pub fn personality_fn(self) -> IrResult<Option<Constant<'ctx, B, C>>> {
+        self.attached_constant(self.data().personality_fn.get())
+    }
+
+    pub(super) fn stored_personality_fn(self) -> Option<Constant<'ctx, B, C>> {
+        self.stored_constant(self.data().personality_fn.get())
     }
 
     /// Comdat reference, if attached, at this function's capability.

@@ -1,0 +1,11 @@
+error[E0599]: no method named `words` found for struct `SymbolDeltaValue<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/symbol_delta_is_not_a_literal.rs:14:19
+   |
+14 |     let _ = delta.words();
+   |                   ^^^^^ method not found in `SymbolDeltaValue<'_, DynBrand>`
+
+error[E0599]: no method named `ap_int` found for struct `SymbolDeltaValue<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/symbol_delta_is_not_a_literal.rs:15:22
+   |
+15 |     let _ = adjusted.ap_int();
+   |                      ^^^^^^ method not found in `SymbolDeltaValue<'_, DynBrand>`

@@ -12,7 +12,7 @@
 //! [`TypeSlot`]: crate::r#type::TypeSlot
 //! [`ModuleId`]: crate::module::ModuleId
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One multiply per word: Fibonacci hashing, whose odd multiplier mixes the
 /// high bits well.
@@ -34,6 +34,15 @@ impl core::hash::Hasher for SlotHasher {
         self.write_u64(u64::from(value));
     }
 
+    // Native-width arena indices are words too. The default implementation
+    // hashes every byte separately, multiplying once per byte on every hit.
+    fn write_usize(&mut self, value: usize) {
+        match u64::try_from(value) {
+            Ok(word) => self.write_u64(word),
+            Err(_) => self.write(&value.to_ne_bytes()),
+        }
+    }
+
     fn write_u64(&mut self, value: u64) {
         self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
@@ -41,3 +50,6 @@ impl core::hash::Hasher for SlotHasher {
 
 /// A map keyed by crate-assigned slots, hashed with [`SlotHasher`].
 pub(crate) type SlotMap<K, V> = HashMap<K, V, core::hash::BuildHasherDefault<SlotHasher>>;
+
+/// Set of private arena indices with the same hashing contract as [`SlotMap`].
+pub(crate) type SlotSet<K> = HashSet<K, core::hash::BuildHasherDefault<SlotHasher>>;

@@ -24,6 +24,7 @@ fn named<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|f| f.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))

@@ -55,8 +55,8 @@
 
 use crate::Branded;
 use crate::capability::Capability;
+use crate::slot_hash::{SlotMap, SlotSet};
 use core::marker::PhantomData;
-use std::collections::{HashMap, HashSet};
 
 use super::addr_space::AddrSpace;
 use super::basic_block::BasicBlock;
@@ -457,21 +457,21 @@ pub struct SsaState<B: ModuleBrand> {
     id: SsaBuilderId,
     vars: Vec<VarData>,
     /// Braun `currentDef`: `(block, var) -> definition value`.
-    current_def: HashMap<(ValueSlot, VarIndex), ValueSlot>,
+    current_def: SlotMap<(ValueSlot, VarIndex), ValueSlot>,
     /// Trivial-phi forwarding (path-compressed on read).
-    resolved: HashMap<ValueSlot, ValueSlot>,
+    resolved: SlotMap<ValueSlot, ValueSlot>,
     /// Recorded CFG edges, duplicates preserved (phi operand order).
-    preds: HashMap<ValueSlot, Vec<ValueSlot>>,
-    sealed: HashSet<ValueSlot>,
+    preds: SlotMap<ValueSlot, Vec<ValueSlot>>,
+    sealed: SlotSet<ValueSlot>,
     /// Braun `filledBlocks`: blocks that have received their terminator.
     /// Populated by the terminator-building methods (`br`/`cond_br`/
     /// `switch`/`ret`/`ret_void`/`unreachable`); consulted by
     /// `switch_to_block` (reject repositioning into a filled block --
     /// `IrError::SsaBlockAlreadyFilled`) and `finish` (every created
     /// block must be filled -- `IrError::SsaUnfilledBlock`).
-    filled: HashSet<ValueSlot>,
+    filled: SlotSet<ValueSlot>,
     /// Braun `incompletePhis`: `block -> [(var index, phi value)]`.
-    incomplete_phis: HashMap<ValueSlot, Vec<(VarIndex, ValueSlot)>>,
+    incomplete_phis: SlotMap<ValueSlot, Vec<(VarIndex, ValueSlot)>>,
     /// Slots of the phis this layer created and still tracks. Cycle D
     /// stores the raw slot rather than a linear
     /// [`Instruction`](crate::Instruction) handle: keeping a linear
@@ -480,14 +480,14 @@ pub struct SsaState<B: ModuleBrand> {
     /// moment they need it (`Instruction::from_parts`), which is the same
     /// crate-internal move `try_remove_trivial_phi`'s erase step already
     /// made.
-    created_phis: HashSet<ValueSlot>,
+    created_phis: SlotSet<ValueSlot>,
     /// `phi -> declaring variable index`, populated alongside
     /// `created_phis` in `emit_operandless_phi` (the one place that
     /// KNOWS which variable a phi was created for). Lets
     /// `try_remove_trivial_phi` key strict/poison off the originating declaration
     /// directly instead of re-deriving the variable from the phi's
     /// cached type -- see that method's doc comment (D10).
-    phi_var: HashMap<ValueSlot, VarIndex>,
+    phi_var: SlotMap<ValueSlot, VarIndex>,
     /// Deterministic iteration for a future `finish()`.
     block_order: Vec<ValueSlot>,
     _b: Invariant<B>,
@@ -523,14 +523,14 @@ impl<B: ModuleBrand> SsaState<B> {
                 ordinal: module.next_ssa_builder_id()?,
             },
             vars: Vec::new(),
-            current_def: HashMap::new(),
-            resolved: HashMap::new(),
-            preds: HashMap::new(),
-            sealed: HashSet::new(),
-            filled: HashSet::new(),
-            incomplete_phis: HashMap::new(),
-            created_phis: HashSet::new(),
-            phi_var: HashMap::new(),
+            current_def: SlotMap::default(),
+            resolved: SlotMap::default(),
+            preds: SlotMap::default(),
+            sealed: SlotSet::default(),
+            filled: SlotSet::default(),
+            incomplete_phis: SlotMap::default(),
+            created_phis: SlotSet::default(),
+            phi_var: SlotMap::default(),
             block_order: Vec::new(),
             _b: core::marker::PhantomData,
         })
@@ -565,7 +565,7 @@ impl<B: ModuleBrand> SsaState<B> {
 /// touches just a few blocks before it is parked again.
 enum CheckedPredecessors {
     Inline([Option<ValueSlot>; 4]),
-    Many(HashSet<ValueSlot>),
+    Many(SlotSet<ValueSlot>),
 }
 
 impl CheckedPredecessors {
@@ -583,7 +583,8 @@ impl CheckedPredecessors {
                     *empty = Some(slot);
                     return;
                 }
-                let mut all = HashSet::with_capacity(checked.len() + 1);
+                let mut all =
+                    SlotSet::with_capacity_and_hasher(checked.len() + 1, Default::default());
                 all.extend(checked.iter().flatten().copied());
                 all.insert(slot);
                 *self = Self::Many(all);

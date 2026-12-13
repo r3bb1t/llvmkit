@@ -200,7 +200,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalIfunc<'ctx, B, C> {
         self.as_erased().clear_name(key)
     }
 
-    pub fn resolver(self) -> Constant<'ctx, B, C> {
+    /// The ifunc's current resolver. Mirrors `GlobalIFunc::getResolver`.
+    /// An interrupted owner returns [`IrError::MutationInterrupted`]
+    /// even for a handle acquired before the edit.
+    pub fn resolver(self) -> IrResult<Constant<'ctx, B, C>> {
+        self.module.module().require_coherent()?;
+        Ok(self.stored_resolver())
+    }
+
+    /// The printer can describe the stored operand after a partial write.
+    pub(super) fn stored_resolver(self) -> Constant<'ctx, B, C> {
         let id = self.data().resolver();
         let value_data = self.module.value_data(id);
         Constant::from_parts(Value::from_parts(id, self.module, value_data.ty))

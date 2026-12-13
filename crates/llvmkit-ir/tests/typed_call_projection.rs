@@ -120,3 +120,53 @@ fn explicit_call_site_type_respects_retained_evidence() -> IrResult<()> {
     assert!(ir.to_string().contains("invoke i64 @callee("));
     Ok(())
 }
+
+/// llvmkit-specific. CallInst::init checks the exact parameter types
+/// before installing operands. A bad projection must also precede
+/// implicit schema registration, which LLVM leaves to its caller.
+#[test]
+fn indirect_call_checks_erased_arguments_before_registering_types() -> IrResult<()> {
+    #[derive(llvmkit_ir::IrStruct)]
+    struct ResultType {}
+
+    #[derive(llvmkit_ir::IrStruct)]
+    struct Parameter {}
+
+    impl<'ctx, B: ModuleBrand + 'ctx> IntoCallArg<'ctx, Parameter, B> for Lift<'ctx, B> {
+        type Operand = CheckedCallArg<'ctx, B>;
+
+        fn into_call_operand(self) -> Self::Operand {
+            CheckedCallArg(self.0)
+        }
+    }
+
+    let mut module = Module::dynamic("indirect");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (llvmkit_ir::Ptr,), _>("caller", Linkage::External)?;
+    let function = ir.resolve(id)?;
+    let (callee,) = function.params();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let wide = ir.i64_type().const_int(7_i64).as_erased();
+    assert!(matches!(
+        builder.indirect_call::<fn(i32) -> ResultType, _, _, _>(callee, (Lift(wide),), "bad"),
+        Err(IrError::CallArgumentTypeMismatch { index: 0, .. })
+    ));
+    assert!(ir.named_struct("ResultType").is_none());
+    assert!(matches!(
+        builder.indirect_call::<fn(i64, Parameter), _, _, _>(callee, (7_i64, Lift(wide)), ""),
+        Err(IrError::CallArgumentTypeMismatch { index: 1, .. })
+    ));
+    assert!(ir.named_struct("Parameter").is_none());
+    assert!(!wide.has_uses());
+    assert!(!callee.as_erased().has_uses());
+    let arg = ir.i32_type().const_int(7_i32).as_erased();
+    builder.indirect_call::<fn(i32) -> ResultType, _, _, _>(callee, (Lift(arg),), "ok")?;
+    assert!(arg.has_one_use());
+    builder.ret_void()?;
+    module.verify()?;
+    Ok(())
+}

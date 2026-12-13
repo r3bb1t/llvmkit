@@ -46,6 +46,7 @@ fn named<'m>(module: &'m Module<DynBrand, Unverified>, name: &str) -> Value<'m, 
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| {
             module
                 .resolve(function.id())

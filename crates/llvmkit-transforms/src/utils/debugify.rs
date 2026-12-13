@@ -87,7 +87,7 @@ fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<
         next_line: 1,
         next_variable: 1,
     };
-    for function in module.as_view().functions() {
+    for function in module.as_view().functions()? {
         let function = module.resolve(function.id())?;
         if function.has_exact_definition() {
             synthetic.function(editor, function)?;

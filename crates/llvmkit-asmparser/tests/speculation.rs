@@ -45,6 +45,7 @@ fn named_instruction<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -68,6 +69,7 @@ fn dominator_tree(module: &Module<DynBrand, Unverified>) -> DominatorTree {
     let ids: Vec<_> = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .filter(|function| function.basic_blocks().next().is_some())
         .map(|function| function.id())
         .collect();
@@ -135,6 +137,7 @@ define void @f(ptr %p) {
     let view = module.as_view();
     let entry = view
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("f"))
         .expect("fixture defines @f")
         .basic_blocks()
@@ -251,6 +254,7 @@ BB2:
     let view = module.as_view();
     let blocks: Vec<_> = view
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .collect();
     let (entry, rest) = blocks.split_first().expect("fixture has blocks");
@@ -358,6 +362,7 @@ exit:
     let view = module.as_view();
     let context = view
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .find(|block| block.name().as_deref() == Some("then"))
         .expect("fixture defines %then")
@@ -560,6 +565,7 @@ exit:
     let view = module.as_view();
     let context = view
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .find(|block| block.name().as_deref() == Some("then"))
         .expect("fixture defines %then")
@@ -795,6 +801,7 @@ fn xor_chain_over_a_symbol_difference<'m>(
     let context = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .find(|block| block.name().as_deref() == Some("body"))
         .expect("fixture defines %body")

@@ -1406,7 +1406,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Constant<'ctx, B, C> {
         let (element_ty, _, _) = self.ty().data().as_vector()?;
         let element_ty = Type::new(element_ty, self.module);
 
-        match &self.as_erased().data().kind {
+        let kind = &self.as_erased().live_data().ok()?.kind;
+        match kind {
             ValueKindData::Constant(ConstantData::Poison) => {
                 return Some(element_ty.poison().as_constant());
             }
@@ -1431,9 +1432,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Constant<'ctx, B, C> {
             _ => return None,
         }
 
-        let ValueKindData::Constant(ConstantData::Aggregate(elements)) =
-            &self.as_erased().data().kind
-        else {
+        let ValueKindData::Constant(ConstantData::Aggregate(elements)) = kind else {
             return None;
         };
         let module = self.module;

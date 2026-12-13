@@ -147,7 +147,7 @@ fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
     let save = inspect_then_rewrite(
         |_: ModuleView<'_, DynBrand>| Some(()),
         |editor: &mut ModuleEditor<'_, DynBrand>, ()| {
-            let mut cursor = editor.patch_functions();
+            let mut cursor = editor.patch_functions()?;
             let mut patch = cursor.step().expect("definition");
             let dead = patch.body_instructions().next().expect("unused add");
             patch.erase(&dead)?;
@@ -1710,7 +1710,7 @@ fn mid_reshape_verifies_dominance_before_invoking_repair() -> IrResult<()> {
     }
 
     let module = repair_fixture()?;
-    let f = module.as_view().functions().next().unwrap().id();
+    let f = module.as_view().functions()?.next().unwrap().id();
     let mut analyses = Analyses::new();
     analyses.register_cfg_analysis(Probe(Rc::new(Cell::new(0))));
     run_function_pass(BypassDefinition, module, f, &mut analyses)?.verify()?;
@@ -1728,7 +1728,7 @@ fn cfg_verification_is_independent_of_cached_analyses() -> IrResult<()> {
 
     for warm in [false, true] {
         let module = repair_fixture()?;
-        let function = module.as_view().functions().next().unwrap();
+        let function = module.as_view().functions()?.next().unwrap();
         let f = function.id();
         let (entry, def, out) = {
             let mut blocks = function.basic_blocks();

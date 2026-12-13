@@ -200,7 +200,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalAlias<'ctx, B, C> {
         self.as_erased().clear_name(key)
     }
 
-    pub fn aliasee(self) -> Constant<'ctx, B, C> {
+    /// The alias's current target. Mirrors `GlobalAlias::getAliasee`.
+    /// An interrupted owner returns [`IrError::MutationInterrupted`]
+    /// even for a handle acquired before the edit.
+    pub fn aliasee(self) -> IrResult<Constant<'ctx, B, C>> {
+        self.module.module().require_coherent()?;
+        Ok(self.stored_aliasee())
+    }
+
+    /// The printer can describe the stored operand after a partial write.
+    pub(super) fn stored_aliasee(self) -> Constant<'ctx, B, C> {
         let id = self.data().aliasee();
         let value_data = self.module.value_data(id);
         Constant::from_parts(Value::from_parts(id, self.module, value_data.ty))

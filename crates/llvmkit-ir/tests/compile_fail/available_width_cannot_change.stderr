@@ -10,11 +10,11 @@ error[E0277]: the trait bound `Available<'_, IntValueId<bool, DynBrand>>: IntoPo
              `ConstantIntValue<'ctx, W, B, C>` implements `IntoIntValue<'ctx, W, B>`
              `IntValue<'ctx, W, B, C>` implements `IntoIntValue<'ctx, W, B>`
              `IntValueId<W, B>` implements `IntoIntValue<'ctx, W, B>`
+             `SymbolDeltaValue<'ctx, B, C>` implements `IntoIntValue<'ctx, i64, B>`
              `bool` implements `IntoIntValue<'ctx, bool, B>`
              `i128` implements `IntoIntValue<'ctx, i128, B>`
              `i16` implements `IntoIntValue<'ctx, i16, B>`
              `i32` implements `IntoIntValue<'ctx, i32, B>`
-             `i64` implements `IntoIntValue<'ctx, i64, B>`
            and $N others
    = note: required for `Available<'_, IntValueId<bool, DynBrand>>` to implement `IntoPositionedIntValue<'_, i32, DynBrand, llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>>`
 note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::int_add`

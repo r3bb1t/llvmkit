@@ -1388,7 +1388,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
             return Ok(());
         }
 
-        for function in module.functions() {
+        for function in module.functions()? {
             self.invalidate(function, pa)?;
         }
         Ok(())

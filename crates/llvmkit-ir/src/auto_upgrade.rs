@@ -626,7 +626,7 @@ fn narrow(value: u64) -> u32 {
 /// Upstream walks `M.globals()` only — functions carry sections too, and are
 /// deliberately not visited.
 pub fn upgrade_section_attributes<B: ModuleBrand>(layout: &mut LayoutToken<'_, B>) -> IrResult<()> {
-    for global in layout.module().globals() {
+    for global in layout.module().globals()? {
         // `if (!GV.hasSection()) continue;`
         let Some(section) = global.section() else {
             continue;

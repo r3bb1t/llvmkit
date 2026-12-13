@@ -86,6 +86,167 @@ fn signature_preflight_counts_new_top_level_registrations_only() -> IrResult<()>
     core.require_coherent()
 }
 
+/// llvmkit-specific. The nested body already matches, so the parent
+/// registration is the first edit in StructType::setBodyOrError. Refusal
+/// must leave StructType::setName available on that child.
+#[test]
+fn exhausted_parent_registration_leaves_the_child_renameable() -> IrResult<()> {
+    let mut module = Module::dynamic("child");
+    let mut layout = module.layout_token();
+    let owner = layout.module();
+    let child = layout.types().get_or_insert_named_struct("Leaf")?;
+    layout
+        .types()
+        .set_struct_body_dyn(child, std::iter::empty::<Type<'_, DynBrand>>(), false)?;
+    owner.core_ref().edit_revision.set(u64::MAX);
+    assert!(matches!(
+        layout.types().get_or_insert_struct_of::<Container>(),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(owner.named_struct("Container").is_none());
+    // A rename still reaches publication admission. A held name would
+    // already have failed with SchemaStructNameNotSettable.
+    assert!(matches!(
+        layout.types().set_struct_name(child, "Available"),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    owner.core_ref().require_coherent()
+}
+
+/// llvmkit-specific. IRBuilderBase::CreateExtractValue can emit a field
+/// read from a raw argument. Refusing its result name leaves no schema
+/// witness that could prevent StructType::setName.
+#[test]
+fn refused_field_extraction_leaves_the_field_type_renameable() -> IrResult<()> {
+    let mut module = Module::dynamic("field-name");
+    let mut layout = module.layout_token();
+    let owner = layout.module();
+    let child = layout.types().get_or_insert_named_struct("Leaf")?;
+    layout
+        .types()
+        .set_struct_body_dyn(child, std::iter::empty::<Type<'_, DynBrand>>(), false)?;
+    let container = layout.types().get_or_insert_named_struct("Container")?;
+    layout
+        .types()
+        .set_struct_body_dyn(container, [child, child], false)?;
+    let signature = owner.function_type(owner.void_type(), [container.as_type()])?;
+    let id = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let function = owner.resolve(id)?;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let argument = function.param(0)?;
+    assert!(matches!(
+        builder.extract_field::<Container, Leaf, _, _>(argument, 0, "bad\0field"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(!argument.as_erased().has_uses());
+    builder.ret_void()?;
+    layout.types().set_struct_name(child, "Available")?;
+    assert_eq!(child.name(), Some("Available"));
+    owner.verify_borrowed()
+}
+
+struct NameCallback<F>(F);
+
+impl<F: Fn()> AsRef<str> for NameCallback<F> {
+    fn as_ref(&self) -> &str {
+        (self.0)();
+        "result"
+    }
+}
+
+/// llvmkit-specific. ConstantFolder::FoldGEP declines a nonconstant
+/// pointer or index. Only the emitted path needs a name and a separate
+/// revision after registering its source type.
+#[test]
+fn typed_gep_preflights_emission_and_leaves_folded_names_unused() -> IrResult<()> {
+    let mut module = Module::dynamic("gep");
+    let mut layout = module.layout_token();
+    let owner = layout.module();
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
+    let function = owner.resolve(id)?;
+    let (index,) = function.params();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let slot = owner
+        .resolve(builder.alloca(owner.i32_type(), "slot")?)?
+        .with_pointee::<Container>();
+    let null = crate::PointerValue::<crate::Space<0>, _>::try_from(
+        owner.ptr_type_in::<0>().const_null().as_erased(),
+    )?
+    .with_pointee::<Container>();
+    let core = owner.core_ref();
+    let before = core.edit_revision.get();
+    assert!(matches!(
+        builder.field_gep::<Container, _, 0, _>(slot, "bad\0field"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(matches!(
+        builder.element_gep(null, index, "bad\0index"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(owner.named_struct("Container").is_none());
+    assert!(owner.named_struct("Leaf").is_none());
+    assert_eq!(core.edit_revision.get(), before);
+    core.edit_revision.set(u64::MAX - 1);
+    assert!(matches!(
+        builder.inbounds_element_gep(slot, 1_i32, "index"),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(owner.named_struct("Container").is_none());
+    assert_eq!(core.edit_revision.get(), u64::MAX - 1);
+    let folded = builder.field_gep::<Container, _, 0, _>(
+        null,
+        NameCallback(|| panic!("a folded GEP has no result name")),
+    )?;
+    assert_eq!(folded.as_pointer_value(), null.as_pointer_value());
+    assert!(owner.named_struct("Container").is_some());
+    assert_eq!(core.edit_revision.get(), u64::MAX);
+    assert_eq!(builder.into_insert_block().instructions().count(), 1);
+    core.require_coherent()
+}
+
+/// llvmkit-specific. NoFolder::FoldGEP always requests insertion. The
+/// result name can itself emit an instruction through the same builder.
+#[test]
+fn typed_gep_accounts_for_a_reentrant_name_before_registering_types() -> IrResult<()> {
+    let mut module = Module::dynamic("reentrant-gep");
+    let mut layout = module.layout_token();
+    let owner = layout.module();
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = owner
+        .resolve(id)?
+        .append_basic_block(&mut layout, "entry")?;
+    let builder =
+        crate::IrBuilder::with_folder(&mut layout, crate::NoFolder).try_position_at_end(entry)?;
+    let null = crate::PointerValue::<crate::Space<0>, _>::try_from(
+        owner.ptr_type_in::<0>().const_null().as_erased(),
+    )?
+    .with_pointee::<Container>();
+    let core = owner.core_ref();
+    core.edit_revision.set(u64::MAX - 2);
+    let name = NameCallback(|| {
+        builder
+            .alloca(owner.i32_type(), "nested")
+            .expect("nested edit");
+    });
+    assert!(matches!(
+        builder.element_gep(null, 0_i32, name),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert!(owner.named_struct("Container").is_none());
+    assert!(owner.named_struct("Leaf").is_none());
+    assert_eq!(core.edit_revision.get(), u64::MAX - 1);
+    assert_eq!(builder.into_insert_block().instructions().count(), 1);
+    core.require_coherent()
+}
+
 /// llvmkit-specific. Like BasicBlock::Create with IRBuilderBase::CreatePHI,
 /// a typed block needs its name and a publication after its parameter types.
 #[test]
@@ -275,4 +436,85 @@ fn interrupted_type_definition_rejects_cached_writer_requests() -> IrResult<()> 
         Err(IrError::MutationInterrupted)
     ));
     Ok(())
+}
+
+/// llvmkit-specific preflight of IRBuilderBase::CreateCall. The failure
+/// corresponding to Value::setNameImpl's embedded NUL assertion must
+/// precede both creating an identified type and holding an existing name.
+#[test]
+fn rejected_indirect_call_name_preserves_the_return_schema() -> IrResult<()> {
+    let mut module = Module::dynamic("indirect");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let raw = layout.types().get_or_insert_named_struct("Leaf")?;
+    layout.types().set_struct_body_dyn(
+        raw,
+        std::iter::empty::<crate::Type<'_, crate::DynBrand>>(),
+        false,
+    )?;
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (crate::Ptr,), _>("f", Linkage::External)?;
+    let function = ir.resolve(id)?;
+    let (callee,) = function.params();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let before = ir.core_ref().edit_revision.get();
+    assert!(matches!(
+        builder.indirect_call::<fn() -> Leaf, _, _, _>(callee, (), "bad\0name"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(matches!(
+        builder.indirect_call::<fn() -> Other, _, _, _>(callee, (), "bad\0name"),
+        Err(IrError::InvalidValueName { .. })
+    ));
+    assert!(ir.named_struct("Other").is_none());
+    assert_eq!(ir.core_ref().edit_revision.get(), before);
+    assert!(!callee.as_erased().has_uses());
+    builder.indirect_call::<fn() -> Other, _, _, _>(callee, (), "result")?;
+    assert!(callee.as_erased().has_one_use());
+    builder.ret_void()?;
+    layout.types().set_struct_name(raw, "Renamed")?;
+    assert_eq!(raw.name(), Some("Renamed"));
+    module.verify().map(|_| ())
+}
+
+/// llvmkit-specific. The name conversion for IRBuilderBase::CreateCall
+/// can reenter the builder. Preserve that emission and check the space
+/// left for the function type and call before registering the schema.
+#[test]
+fn indirect_call_checks_capacity_after_name_conversion() -> IrResult<()> {
+    struct Name<F>(F);
+    impl<F: Fn()> AsRef<str> for Name<F> {
+        fn as_ref(&self) -> &str {
+            (self.0)();
+            "result"
+        }
+    }
+
+    let mut module = Module::dynamic("name");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (crate::Ptr,), _>("f", Linkage::External)?;
+    let function = ir.resolve(id)?;
+    let (callee,) = function.params();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let core = ir.core_ref();
+    core.edit_revision.set(u64::MAX - 2);
+    let name = Name(|| {
+        builder.typed_alloca::<i32, _>("slot").unwrap();
+    });
+    assert!(matches!(
+        builder.indirect_call::<fn() -> Leaf, _, _, _>(callee, (), name),
+        Err(IrError::EditRevisionExhausted)
+    ));
+    assert_eq!(ir.instruction_count(), 1);
+    assert!(ir.named_struct("Leaf").is_none());
+    assert!(!callee.as_erased().has_uses());
+    assert_eq!(core.edit_revision.get(), u64::MAX - 1);
+    builder.ret_void()?;
+    core.require_coherent()
 }

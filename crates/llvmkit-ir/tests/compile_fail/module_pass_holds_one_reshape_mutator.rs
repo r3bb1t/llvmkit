@@ -27,7 +27,7 @@ impl<B: ModuleBrand> ModulePass<B> for TwoReshapersAtOnce {
         Self: 'ctx,
     {
         let mut rewrite = cx.mutate();
-        let mut functions = rewrite.reshape_functions();
+        let mut functions = rewrite.reshape_functions().expect("coherent function list");
         let first = functions.step();
         let second = functions.step();
         let _ = (first, second);

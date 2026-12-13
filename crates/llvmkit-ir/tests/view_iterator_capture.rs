@@ -82,7 +82,7 @@ fn two_block_function<B: UniqueBrand>(
 fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), IrError> {
     let mut m = module_new!("view-iter-flatmap")?;
     let expected_named = two_block_function(&mut m.layout_token())?;
-    let f = m.as_view().functions().next().expect("@f exists");
+    let f = m.as_view().functions()?.next().expect("@f exists");
 
     // The composition under test. Binding it proves the iterator outlives the
     // `block` it came from — with the borrow captured this would not compile.
@@ -134,7 +134,7 @@ fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), I
 fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), IrError> {
     let mut m = module_new!("view-iter-placed-flatmap")?;
     let expected_named = two_block_function(&mut m.layout_token())?;
-    let f = m.as_view().functions().next().expect("@f exists");
+    let f = m.as_view().functions()?.next().expect("@f exists");
 
     // The composition the witness exists for. Binding it proves the iterator
     // outlives the `block` it came from, exactly as the view walk does.
@@ -186,7 +186,7 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
 fn instructions_iterator_outlives_its_block_view() -> Result<(), IrError> {
     let mut m = module_new!("view-iter-outlives")?;
     two_block_function(&mut m.layout_token())?;
-    let f = m.as_view().functions().next().expect("@f exists");
+    let f = m.as_view().functions()?.next().expect("@f exists");
 
     let iterator = {
         let block = f.basic_blocks().next().expect("entry block");
@@ -205,7 +205,7 @@ fn instructions_iterator_outlives_its_block_view() -> Result<(), IrError> {
 fn phi_incomings_iterator_outlives_its_phi_handle() -> Result<(), IrError> {
     let mut m = module_new!("view-iter-phi")?;
     two_block_function(&mut m.layout_token())?;
-    let f = m.as_view().functions().next().expect("@f exists");
+    let f = m.as_view().functions()?.next().expect("@f exists");
     let join = f.basic_blocks().nth(1).expect("join block");
 
     let pairs: Vec<(Value<'_, _, ReadOnly>, _)> = join

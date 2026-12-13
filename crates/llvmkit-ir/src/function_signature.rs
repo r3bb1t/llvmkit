@@ -56,9 +56,25 @@ where
     Params: FunctionParamList,
     B: ModuleBrand + 'ctx,
 {
+    plan_signature_with_arguments::<Ret, Params, B>(module, target, None)
+}
+
+/// When an indirect call supplies erased arguments, compare them to the
+/// built-in parameter schemas while registration is still a plan. The
+/// final signature check also covers custom parameter callbacks.
+pub(super) fn plan_signature_with_arguments<'ctx, Ret, Params, B>(
+    module: ModuleRef<'ctx, B>,
+    target: SignatureTarget,
+    arguments: Option<&LoweredCallArguments>,
+) -> IrResult<bool>
+where
+    Ret: FunctionReturn,
+    Params: FunctionParamList,
+    B: ModuleBrand + 'ctx,
+{
     let mut plan = MintPlan::new();
     Ret::plan_mint(module.read_only(), &mut plan, CrateOnly(()))?;
-    Params::plan_mints(module.read_only(), &mut plan, CrateOnly(()))?;
+    Params::plan_mints(module.read_only(), &mut plan, arguments, CrateOnly(()))?;
     if !plan.changes_schema() {
         return Ok(false);
     }
@@ -235,6 +251,7 @@ pub trait FunctionParam: Sized + 'static {
     fn plan_mint<'ctx, B>(
         _module: ModuleRef<'ctx, B, ReadOnly>,
         _plan: &mut MintPlan,
+        _argument: Option<(usize, Type<'ctx, B, ReadOnly>)>,
         _token: CrateOnly,
     ) -> IrResult<()>
     where
@@ -307,6 +324,7 @@ pub trait FunctionParamList: Sized + 'static {
     fn plan_mints<'ctx, B>(
         _module: ModuleRef<'ctx, B, ReadOnly>,
         _plan: &mut MintPlan,
+        _arguments: Option<&LoweredCallArguments>,
         _token: CrateOnly,
     ) -> IrResult<()>
     where
@@ -996,16 +1014,49 @@ impl<const AS: u32> FunctionReturn for Ptr<AS> {
     }
 }
 
+// The scalar type is already available from the reader. Use the
+// same constructor for materialization and for CallInst::init's check.
+macro_rules! scalar_parameter_type {
+    ($method:ident $(::<$number:ident>)?) => {
+        #[inline]
+        fn ir_type<'ctx, B>(
+            module: &mut SignatureTypes<'ctx, B>,
+        ) -> IrResult<Type<'ctx, B, ReadOnly>>
+        where
+            B: ModuleBrand + 'ctx,
+        {
+            Ok(module.as_view().$method$(::<$number>)?().as_type())
+        }
+
+        #[inline]
+        fn plan_mint<'ctx, B>(
+            module: ModuleRef<'ctx, B, ReadOnly>,
+            _plan: &mut MintPlan,
+            argument: Option<(usize, Type<'ctx, B, ReadOnly>)>,
+            _token: CrateOnly,
+        ) -> IrResult<()>
+        where
+            B: ModuleBrand + 'ctx,
+        {
+            if let Some((index, got)) = argument {
+                let expected = module.as_view().$method$(::<$number>)?().as_type();
+                if got != expected {
+                    return Err(IrError::CallArgumentTypeMismatch {
+                        index,
+                        expected: expected.to_string(),
+                        got: got.to_string(),
+                    });
+                }
+            }
+            Ok(())
+        }
+    };
+}
+
 impl<const AS: u32> FunctionParam for Ptr<AS> {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = PointerValue<'ctx, Space<AS>, B, C>;
 
-    #[inline]
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
-    where
-        B: ModuleBrand + 'ctx,
-    {
-        Ok(module.as_view().ptr_type_in::<AS>().as_type())
-    }
+    scalar_parameter_type!(ptr_type_in::<AS>);
 
     #[inline]
     fn validate_argument<'ctx, B>(arg: Argument<'ctx, B, ReadOnly>) -> IrResult<()>
@@ -1078,13 +1129,7 @@ macro_rules! impl_int_signature_marker {
         impl FunctionParam for $marker {
             type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = IntValue<'ctx, $marker, B, C>;
 
-            #[inline]
-            fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
-            where
-                B: ModuleBrand + 'ctx,
-            {
-                Ok(module.as_view().$method().as_type())
-            }
+            scalar_parameter_type!($method);
 
             #[inline]
             fn validate_argument<'ctx, B>(arg: Argument<'ctx, B, ReadOnly>) -> IrResult<()>
@@ -1164,13 +1209,7 @@ impl<const N: u32> FunctionReturn for Width<N> {
 impl<const N: u32> FunctionParam for Width<N> {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = IntValue<'ctx, Width<N>, B, C>;
 
-    #[inline]
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
-    where
-        B: ModuleBrand + 'ctx,
-    {
-        Ok(module.as_view().int_type_n::<N>().as_type())
-    }
+    scalar_parameter_type!(int_type_n::<N>);
 
     #[inline]
     fn validate_argument<'ctx, B>(arg: Argument<'ctx, B, ReadOnly>) -> IrResult<()>
@@ -1247,15 +1286,7 @@ macro_rules! impl_float_signature_marker {
             type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> =
                 FloatValue<'ctx, $marker, B, C>;
 
-            #[inline]
-            fn ir_type<'ctx, B>(
-                module: &mut SignatureTypes<'ctx, B>,
-            ) -> IrResult<Type<'ctx, B, ReadOnly>>
-            where
-                B: ModuleBrand + 'ctx,
-            {
-                Ok(module.as_view().$method().as_type())
-            }
+            scalar_parameter_type!($method);
 
             #[inline]
             fn validate_argument<'ctx, B>(arg: Argument<'ctx, B, ReadOnly>) -> IrResult<()>
@@ -1374,12 +1405,20 @@ macro_rules! impl_param_list_tuple {
             fn plan_mints<'ctx, B>(
                 module: ModuleRef<'ctx, B, ReadOnly>,
                 plan: &mut MintPlan,
+                arguments: Option<&LoweredCallArguments>,
                 token: CrateOnly,
             ) -> IrResult<()>
             where
                 B: ModuleBrand + 'ctx,
             {
-                $($param::plan_mint(module, plan, token)?;)+
+                $(
+                    let argument = arguments.map(|arguments| {
+                        // The sealed lowering has exactly one admitted slot per parameter.
+                        let slot = arguments.slots[$slot];
+                        ($slot, Type::new(module.context().value_data(slot).ty, module))
+                    });
+                    $param::plan_mint(module, plan, argument, token)?;
+                )+
                 Ok(())
             }
 

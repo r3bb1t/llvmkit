@@ -44,6 +44,12 @@ const MASK_STORAGE: &str = "reads one lane, but writes one mask entry per lane (
 const AUDITED: &[(&str, &str, usize, &str)] = &[
     ("constant_fold.rs", "aggregate_elements", 1, CAPPED),
     (
+        "module/identity_admission_tests.rs",
+        "interrupted_aggregate_cannot_be_folded_by_projection",
+        1,
+        ONE_LANE,
+    ),
+    (
         "constant_fold.rs",
         "constant_fold_extract_element_instruction_trusting_same_module",
         1,
@@ -51,7 +57,7 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "constant_fold.rs",
-        "constant_fold_extract_value_instruction",
+        "fold_resolved_extract_value",
         1,
         ONE_LANE,
     ),
@@ -180,8 +186,12 @@ const AUDITED: &[(&str, &str, usize, &str)] = &[
     ),
 ];
 
-/// The two lane readers' call spellings.
-const READS: [&str; 2] = [".aggregate_element(", "extract_lane("];
+/// Public projection, admitted projection and the lane extraction helper.
+const READS: [&str; 3] = [
+    ".aggregate_element(",
+    ".resolved_aggregate_element(",
+    "extract_lane(",
+];
 
 /// The files that build constants or read their lanes, where a repeat-fill
 /// (`vec![x; n]`, `(0..n).map(|_| x)`) can stand for a walk of lanes that
@@ -338,6 +348,7 @@ fn the_scanner_counts_reads_by_function() {
         reads_a_lane("(extract_lane(a, 0)?, extract_lane(b, 1)?)"),
         2
     );
+    assert_eq!(reads_a_lane("v.resolved_aggregate_element(i)"), 1);
     let lines = [
         "fn walker() {",
         "    // c.aggregate_element(0)",

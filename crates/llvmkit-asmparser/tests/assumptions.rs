@@ -49,6 +49,7 @@ fn instruction<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|candidate| candidate.name().as_deref() == Some(name))
@@ -63,6 +64,7 @@ fn assume<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .filter(|candidate| format!("{candidate}").contains("@llvm.assume"))
@@ -77,6 +79,7 @@ fn defined_function<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.basic_blocks().next().is_some())
         .expect("fixture defines a function")
 }
@@ -998,6 +1001,7 @@ define i32 @test(i32 %x) nosync {
     let declaration = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("llvm.assume"))
         .expect("the fixture declares @llvm.assume");
     let declaration = declaration.id();

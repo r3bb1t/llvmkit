@@ -240,7 +240,7 @@ impl<B: ModuleBrand> ModuleEditor<'_, B> {
         &mut self,
         name: impl Into<NamedMetadataName>,
     ) -> IrResult<NamedMetadataId<B>> {
-        LayoutToken::over(self.module_mut()).get_or_insert_named_metadata(name)
+        self.borrow_layout().get_or_insert_named_metadata(name)
     }
 
     /// Append a named metadata operand during a module rewrite.
@@ -249,7 +249,7 @@ impl<B: ModuleBrand> ModuleEditor<'_, B> {
         id: NamedMetadataId<B>,
         operand: MetadataId<B>,
     ) -> IrResult<()> {
-        LayoutToken::over(self.module_mut()).named_metadata_add_operand(id, operand)
+        self.borrow_layout().named_metadata_add_operand(id, operand)
     }
 
     /// Append a flag during a module rewrite.
@@ -259,6 +259,6 @@ impl<B: ModuleBrand> ModuleEditor<'_, B> {
         key: impl Into<ModuleFlagKey>,
         value: MetadataId<B>,
     ) -> IrResult<()> {
-        LayoutToken::over(self.module_mut()).add_module_flag(behavior, key, value)
+        self.borrow_layout().add_module_flag(behavior, key, value)
     }
 }

@@ -2,6 +2,39 @@
 
 use super::*;
 
+/// llvmkit-specific. The global list in llvm/unittests/IR/ModuleTest.cpp,
+/// TEST(ModuleTest, GlobalList), preserves declaration order. A Rust
+/// snapshot retains that membership across an interrupted publication.
+/// Acquiring a new range requires a coherent owner.
+#[test]
+fn interrupted_globals_refuse_new_snapshots_and_preserve_old_membership() -> IrResult<()> {
+    let mut module = Module::dynamic("global-snapshot");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let first = layout.globals().add_global("first", 1_i32)?;
+    let mut old = ir.globals()?;
+    let mut views = ir.as_view().globals()?;
+    layout.globals().add_global("later", 2_i32)?;
+    assert_eq!(ir.globals()?.len(), 2);
+    assert_eq!(ir.as_view().globals()?.len(), 2);
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert_eq!(old.len(), 1);
+    assert_eq!(old.next_back().expect("first global").id(), first);
+    assert_eq!(views.len(), 1);
+    assert_eq!(
+        views.next().expect("first view").name().as_deref(),
+        Some("first")
+    );
+    assert!(matches!(ir.globals(), Err(IrError::MutationInterrupted)));
+    assert!(matches!(
+        ir.as_view().globals(),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
 /// llvmkit-specific. Module::getNamedMetadata and Module::getModuleFlag in
 /// llvm/lib/IR/Module.cpp consult mutable tables. A snapshot of old flags
 /// survives interruption, but a new lookup must not issue an identity.
@@ -85,6 +118,21 @@ fn interrupted_owner_refuses_fresh_signature_evidence() -> IrResult<()> {
         .globals()
         .add_typed_varargs_function::<i32, (), _>("variadic", Linkage::External)?;
     let dynamic = ir.resolve(ir.function_dyn("fixed").expect("declared"))?;
+    let scalar = ir.i32_type().const_int(1_i32);
+    let pointer = ir.ptr_type_in::<0>().const_null();
+    let signature = ir.function_type_no_parameters(ir.i32_type())?;
+    let id = key
+        .globals()
+        .function_builder::<Dyn, _>("data", signature)
+        .prefix_data(scalar)
+        .prologue_data(scalar)
+        .personality_fn(pointer)
+        .build()?;
+    let data = ir.resolve(id)?;
+    assert_eq!(data.prefix_data()?, Some(scalar.as_constant()));
+    assert_eq!(data.prologue_data()?, Some(scalar.as_constant()));
+    assert_eq!(data.personality_fn()?, Some(pointer.as_constant()));
+    let snapshot = ir.as_view().functions()?;
     let f = ir.resolve(fixed.as_function())?;
     let v = ir.resolve(variadic.as_function())?;
     assert_eq!(dynamic.with_return_marker::<i32>()?.id(), f.id());
@@ -96,6 +144,18 @@ fn interrupted_owner_refuses_fresh_signature_evidence() -> IrResult<()> {
     );
     {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert_eq!(snapshot.len(), 3);
+    assert!(matches!(
+        ir.as_view().functions(),
+        Err(IrError::MutationInterrupted)
+    ));
+    for attachment in [
+        data.prefix_data(),
+        data.prologue_data(),
+        data.personality_fn(),
+    ] {
+        assert!(matches!(attachment, Err(IrError::MutationInterrupted)));
     }
     assert!(matches!(
         dynamic.with_return_marker::<i32>(),
@@ -292,6 +352,11 @@ fn interrupted_aggregate_cannot_be_folded_by_projection() -> IrResult<()> {
     let mut layout = module.layout_token();
     let ir = layout.module();
     let element = ir.i32_type().const_int(2_i32).as_constant();
+    let splat = ir
+        .vector_type_n::<i32, 2>()
+        .const_splat(layout.constants(), element)?
+        .as_constant();
+    assert_eq!(splat.splat_value(false), Some(element));
     let array = ir
         .array_type_n::<i32, 1>()
         .const_array(layout.constants(), [element])?
@@ -308,6 +373,7 @@ fn interrupted_aggregate_cannot_be_folded_by_projection() -> IrResult<()> {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
     }
     assert!(array.aggregate_element(0).is_none());
+    assert!(splat.splat_value(false).is_none());
     assert!(crate::constant_fold_extract_value_instruction(array, &[]).is_none());
     assert!(crate::constant_fold_extract_value_instruction(array, &[0]).is_none());
     Ok(())
@@ -419,5 +485,175 @@ fn verifier_witness_includes_constant_users() -> IrResult<()> {
         .const_array(key.constants(), [8i32])?;
     let _ = module.verify()?;
     assert_eq!(MODULE_WALKS.get(), start + 2);
+    Ok(())
+}
+
+/// llvmkit-specific interruption of GlobalAlias::setAliasee
+/// (llvm/lib/IR/Globals.cpp) during Use::set. A saved list retains
+/// membership, but even indirect pointer queries must stop at the alias.
+#[test]
+fn interrupted_alias_refuses_fresh_membership_and_target_reads() -> IrResult<()> {
+    use crate::{pointer_base_with_constant_offset, underlying_object};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut module = Module::dynamic("alias-interruption");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    assert!(ir.global_empty()?);
+    assert!(ir.alias_empty()?);
+    let old = ir.resolve(layout.globals().add_global("old", 1_i32)?)?;
+    let new = ir.resolve(layout.globals().add_global("new", 2_i32)?)?;
+    let id = layout
+        .globals()
+        .alias_builder("a", ir.i32_type(), old)
+        .linkage(Linkage::Internal)
+        .build()?;
+    let alias = ir.resolve(id)?;
+    let mut saved = ir.as_view().aliases()?;
+    layout
+        .globals()
+        .alias_builder("later", ir.i32_type(), new)
+        .build()?;
+    assert_eq!(ir.as_view().aliases()?.len(), 2);
+    assert!(!ir.global_empty()?);
+    assert!(!ir.alias_empty()?);
+    assert_eq!(alias.aliasee()?, old.as_constant());
+    assert_eq!(
+        ir.as_view()
+            .aliases()?
+            .next()
+            .unwrap()
+            .aliasee()?
+            .as_erased()
+            .id(),
+        old.as_erased().id()
+    );
+    let pointer = alias.as_erased();
+    let data_layout = ir.data_layout();
+    assert_eq!(underlying_object(pointer, 1), old.as_erased());
+    assert_eq!(
+        pointer_base_with_constant_offset(pointer, &data_layout, false),
+        (old.as_erased(), 0)
+    );
+    assert!(old.as_erased().has_one_use());
+    let mut edit = layout.globals().edit_alias(id)?;
+    let slot = new.as_erased().slot_trusting_same_module();
+    let held = ir.core_ref().context().use_list_of(slot).borrow();
+    let result = catch_unwind(AssertUnwindSafe(|| edit.set_aliasee(new)));
+    drop(held);
+    assert!(result.is_err());
+    assert!(!old.as_erased().has_uses());
+    let previous = saved.next_back().expect("saved alias");
+    assert_eq!(previous.name().as_deref(), Some("a"));
+    assert_eq!(saved.len(), 0);
+    assert!(format!("{alias}").contains("@old"));
+    assert_eq!(underlying_object(pointer, 1), pointer);
+    assert_eq!(
+        pointer_base_with_constant_offset(pointer, &data_layout, false),
+        (pointer, 0)
+    );
+    assert!(matches!(
+        ir.global_empty(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.alias_empty(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.as_view().aliases(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(alias.aliasee(), Err(IrError::MutationInterrupted)));
+    assert!(matches!(
+        previous.aliasee(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        edit.set_aliasee(old),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
+/// llvmkit-specific interruption of GlobalIFunc::setResolver
+/// (llvm/include/llvm/IR/GlobalIFunc.h) during Use::set. A retained
+/// resolver view cannot be renewed from a partially rewritten field.
+#[test]
+fn interrupted_ifunc_refuses_fresh_membership_and_resolver_reads() -> IrResult<()> {
+    use crate::IrBuilder;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut module = Module::dynamic("ifunc-interruption");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    assert!(ir.ifunc_empty()?);
+    let pointer = ir.ptr_type_in::<0>();
+    let signature = ir.function_type_no_parameters(pointer)?;
+    let old = layout
+        .globals()
+        .add_function_dyn("old", signature, Linkage::Internal)?;
+    let new = layout
+        .globals()
+        .add_function_dyn("new", signature, Linkage::Internal)?;
+    for function in [old, new] {
+        let entry = ir
+            .resolve(function)?
+            .append_basic_block(&mut layout, "entry")?;
+        IrBuilder::at_end(&mut layout, entry)?.ret(pointer.const_null())?;
+    }
+    let old = ir.resolve(old)?.as_global_constant_ptr();
+    let new = ir.resolve(new)?.as_global_constant_ptr();
+    let ty = ir.function_type_no_parameters(ir.void_type())?;
+    let id = layout.globals().ifunc_builder("i", ty, old).build()?;
+    let ifunc = ir.resolve(id)?;
+    let mut saved = ir.as_view().ifuncs()?;
+    layout.globals().ifunc_builder("later", ty, new).build()?;
+    assert_eq!(ir.as_view().ifuncs()?.len(), 2);
+    assert!(!ir.ifunc_empty()?);
+    assert_eq!(ifunc.resolver()?, old);
+    assert_eq!(
+        ir.as_view()
+            .ifuncs()?
+            .next()
+            .unwrap()
+            .resolver()?
+            .as_erased()
+            .id(),
+        old.as_erased().id()
+    );
+    assert!(old.as_erased().has_one_use());
+    ir.verify_borrowed()?;
+    let mut edit = layout.globals().edit_ifunc(id)?;
+    let slot = new.as_erased().slot_trusting_same_module();
+    let held = ir.core_ref().context().use_list_of(slot).borrow();
+    let result = catch_unwind(AssertUnwindSafe(|| edit.set_resolver(new)));
+    drop(held);
+    assert!(result.is_err());
+    assert!(!old.as_erased().has_uses());
+    let previous = saved.next_back().expect("saved ifunc");
+    assert_eq!(previous.name().as_deref(), Some("i"));
+    assert_eq!(saved.len(), 0);
+    assert!(format!("{ifunc}").contains("@old"));
+    assert!(matches!(
+        ir.ifunc_empty(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.as_view().ifuncs(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ifunc.resolver(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        previous.resolver(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        edit.set_resolver(old),
+        Err(IrError::MutationInterrupted)
+    ));
     Ok(())
 }

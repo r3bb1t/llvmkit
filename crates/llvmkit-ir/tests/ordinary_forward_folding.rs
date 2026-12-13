@@ -385,7 +385,7 @@ fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResul
     let global = key.globals().add_global("pair", pair)?;
     let view = ir.as_view();
     let address = view.resolve(global)?;
-    let stored = address.initializer().expect("initialized pair");
+    let stored = address.initializer()?.expect("initialized pair");
     let scalar = view.i32_type().const_int(3_i32).as_constant();
     let vector = view.vector_type_n::<i32, 2>().as_type();
     let ones = view.i32_type().const_all_ones();
@@ -635,9 +635,15 @@ fn folding_distinguishes_pending_and_retired_inputs_in_either_position() -> IrRe
     }
     assert!(constant_fold_extract_element_instruction(&mut layout, vector, zero)?.is_none());
     // Incomplete IR still exposes its actual, pending element for inspection.
+    let splat = ir
+        .vector_type_n::<i32, 2>()
+        .const_splat(layout.constants(), pending)?
+        .as_constant();
+    assert_eq!(splat.splat_value(false), Some(pending));
     assert_eq!(vector.aggregate_element(1), Some(pending));
     forward.replace_all_uses_with(&mut layout, zero.as_erased())?;
     assert!(vector.aggregate_element(1).is_none());
+    assert!(splat.splat_value(false).is_none());
     for (lhs, rhs) in [(pending, zero), (zero, pending)] {
         assert!(matches!(
             constant_fold_binary_instruction(&mut layout, BinaryOpcode::Add, lhs, rhs),

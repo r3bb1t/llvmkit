@@ -87,7 +87,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for CountModuleAnalysi
     {
         self.runs.set(self.runs.get() + 1);
         Ok(CountModuleResult {
-            functions: module.functions().len(),
+            functions: module.functions()?.len(),
         })
     }
 }

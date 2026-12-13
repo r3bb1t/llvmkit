@@ -37,6 +37,7 @@ fn named<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -51,6 +52,7 @@ fn only_param<'m>(module: &'m Module<DynBrand, Unverified>) -> Value<'m, DynBran
     let function = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.basic_blocks().next().is_some())
         .expect("fixture defines a function with a body");
     let id = function.id();

@@ -18,13 +18,13 @@ use super::addr_space::AddressSpace;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use super::comdat::ComdatRef;
 use super::constant::{Constant, IsConstant};
-use super::constants::ConstantIntValue;
-use super::derived_types::PointerType;
+use super::derived_types::{IntType, PointerType};
 use super::error::{IrError, IrResult, ValueCategoryLabel};
 use super::global_value::{
     DllStorageClass, GlobalEditor, GlobalProperties, Linkage, ThreadLocalMode, Visibility,
     is_implicit_dso_local,
 };
+use super::int_width::{IntoIntValue, into_int_value_sealed};
 use super::layout_token::LayoutToken;
 use super::metadata::{MetadataAttachmentSet, StoredBrand};
 use super::module::{ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
@@ -33,10 +33,10 @@ use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::r#type::{IrType, Type, TypeSlot, TypeSlotAccess};
 use super::unnamed_addr::UnnamedAddr;
 use super::value::{
-    GlobalFieldKind, HasDebugLoc, HasName, IsValue, SetName, Typed, Value, ValueKindData,
+    GlobalFieldKind, HasDebugLoc, HasName, IntValue, IsValue, SetName, Typed, Value, ValueKindData,
     ValueSlot, ValueSlotAccess, sealed,
 };
-use super::value_id::{GlobalId, ViewIn};
+use super::value_id::{GlobalId, IntValueId, ViewIn};
 use crate::Branded;
 use crate::layout_token::ConstantPublication;
 use crate::support::alignment::MaybeAlign;
@@ -155,6 +155,141 @@ impl GlobalVariableData {
     }
 }
 
+/// A symbolic `i64` difference between globals, optionally adjusted by an addend.
+///
+/// [`Globals::try_delta_from`] and [`Globals::try_delta_from_plus`] produce a
+/// constant usable as a global initializer or an `i64` operand. Its bits are
+/// resolved at link time. LLVM's `ConstantInt::classof` (Constants.h)
+/// reserves [`ConstantIntValue`](crate::ConstantIntValue) accessors for
+/// literals with stored bits.
+#[derive(Branded)]
+pub struct SymbolDeltaValue<'ctx, B: ModuleBrand, C: Capability = Mutable> {
+    constant: Constant<'ctx, B, C>,
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> SymbolDeltaValue<'ctx, B, C> {
+    /// The symbol difference as a constant expression.
+    pub fn as_constant(self) -> Constant<'ctx, B, C> {
+        self.constant
+    }
+
+    /// The same expression as an integer operand.
+    pub fn as_int_value(self) -> IntValue<'ctx, i64, B, C> {
+        // The private field is filled by the delta constructors at the
+        // owning module's i64 type.
+        IntValue::from_value_unchecked(self.as_erased())
+    }
+
+    /// Widen to the erased value at the same capability.
+    pub fn as_erased(self) -> Value<'ctx, B, C> {
+        self.constant.as_erased()
+    }
+
+    /// Storable integer identity of this expression.
+    pub fn id(self) -> IntValueId<i64, B> {
+        self.as_int_value().id()
+    }
+
+    /// Integer type of the symbol difference.
+    pub fn ty(self) -> IntType<'ctx, i64, B, C> {
+        self.as_int_value().ty()
+    }
+
+    /// Width of the integer result.
+    pub fn bit_width(self) -> u32 {
+        self.ty().bit_width()
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> CapabilityOf for SymbolDeltaValue<'_, B, C> {
+    type Capability = C;
+}
+
+impl<B: ModuleBrand, C: Capability> sealed::Sealed for SymbolDeltaValue<'_, B, C> {}
+impl<'ctx, B: ModuleBrand, C: Capability> IsValue<'ctx, B> for SymbolDeltaValue<'ctx, B, C> {
+    fn as_erased(self) -> Value<'ctx, B, C> {
+        Self::as_erased(self)
+    }
+}
+crate::value::impl_into_erased_value_for_handle!(SymbolDeltaValue);
+
+impl<'ctx, B: ModuleBrand, C: Capability> IsConstant<'ctx, B> for SymbolDeltaValue<'ctx, B, C> {
+    fn as_constant(self) -> Constant<'ctx, B, C> {
+        self.constant
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> into_int_value_sealed::Sealed for SymbolDeltaValue<'_, B, C> {}
+impl<'ctx, B: ModuleBrand, C: Capability> IntoIntValue<'ctx, i64, B>
+    for SymbolDeltaValue<'ctx, B, C>
+{
+    fn into_int_value<ModuleCapability: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, ModuleCapability>,
+    ) -> IrResult<IntValue<'ctx, i64, B, ModuleCapability>> {
+        self.as_int_value().into_int_value(module)
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> Typed<'ctx, B> for SymbolDeltaValue<'ctx, B, C> {
+    fn ty(self) -> Type<'ctx, B, C> {
+        self.constant.ty()
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> HasName<'ctx, B> for SymbolDeltaValue<'ctx, B, C> {
+    fn name(self) -> Option<String> {
+        self.constant.name()
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: CanMutate> SetName<'ctx, B> for SymbolDeltaValue<'ctx, B, C> {
+    fn set_name<Name: Into<String>>(
+        self,
+        key: &mut LayoutToken<'ctx, B>,
+        name: Name,
+    ) -> IrResult<()> {
+        self.constant.set_name(key, name)
+    }
+    fn clear_name(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
+        self.constant.clear_name(key)
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> HasDebugLoc for SymbolDeltaValue<'_, B, C> {
+    fn debug_loc(self) -> Option<DebugLoc> {
+        self.constant.debug_loc()
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> core::fmt::Display for SymbolDeltaValue<'_, B, C> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Display::fmt(&self.constant, f)
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> From<SymbolDeltaValue<'ctx, B, C>>
+    for Constant<'ctx, B, C>
+{
+    fn from(delta: SymbolDeltaValue<'ctx, B, C>) -> Self {
+        delta.as_constant()
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> From<SymbolDeltaValue<'ctx, B, C>> for Value<'ctx, B, C> {
+    fn from(delta: SymbolDeltaValue<'ctx, B, C>) -> Self {
+        delta.as_erased()
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> From<SymbolDeltaValue<'ctx, B, C>>
+    for IntValue<'ctx, i64, B, C>
+{
+    fn from(delta: SymbolDeltaValue<'ctx, B, C>) -> Self {
+        delta.as_int_value()
+    }
+}
+
 impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     /// A `ptr`-typed constant pointing `off` bytes into this global, printed as
     /// `getelementptr inbounds (i8, ptr @<global>, i64 off)`.
@@ -214,7 +349,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         &mut self,
         base: GlobalId<B>,
         other: GlobalId<B>,
-    ) -> IrResult<ConstantIntValue<'ctx, i64, B>> {
+    ) -> IrResult<SymbolDeltaValue<'ctx, B>> {
         let owner = self.module();
         let base = base.resolve_checked(owner)?;
         let other = other.resolve_checked(owner)?;
@@ -223,9 +358,9 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
         let id = ConstantPublication::from_globals(self)
             .intern_constant_symbol_delta(i64_ty, base.id, other.id);
-        Ok(ConstantIntValue::<i64, B>::from_parts_typed(
-            Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
-        ))
+        Ok(SymbolDeltaValue {
+            constant: Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
+        })
     }
 
     /// An `i64` constant equal to `(base_addr - other_addr) + addend`, printed
@@ -236,7 +371,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         base: GlobalId<B>,
         other: GlobalId<B>,
         addend: i64,
-    ) -> IrResult<ConstantIntValue<'ctx, i64, B>> {
+    ) -> IrResult<SymbolDeltaValue<'ctx, B>> {
         let owner = self.module();
         let base = base.resolve_checked(owner)?;
         let other = other.resolve_checked(owner)?;
@@ -245,9 +380,9 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         let i64_ty = module.i64_type::<B>().as_type().slot_trusting_same_module();
         let id = ConstantPublication::from_globals(self)
             .intern_constant_symbol_delta_plus(i64_ty, base.id, other.id, addend);
-        Ok(ConstantIntValue::<i64, B>::from_parts_typed(
-            Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
-        ))
+        Ok(SymbolDeltaValue {
+            constant: Constant::from_parts(Value::from_parts(id, owner, i64_ty)),
+        })
     }
 
     /// Resolve a live [`GlobalVariable`] in this module and lend exclusive editing authority.
@@ -540,8 +675,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     /// without an initializer are *declarations*; with one they are
     /// *definitions*. Mirrors `GlobalVariable::hasInitializer`.
     #[inline]
-    pub fn has_initializer(self) -> bool {
-        self.data().initializer().is_some()
+    pub fn has_initializer(self) -> IrResult<bool> {
+        self.module.module().require_coherent()?;
+        Ok(self.data().initializer().is_some())
     }
 
     /// Whether the global has an initializer that every other instance of it
@@ -549,15 +685,29 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GlobalVariable<'ctx, B, C> {
     /// the initializer of an interposable global may change to something
     /// arbitrary at link time, and that of an `externally_initialized` one at
     /// run time before C++ initializers are evaluated.
-    pub fn has_definitive_initializer(self) -> bool {
-        self.has_initializer()
-            && !crate::constant_fold::global_is_interposable(self.module(), self.id)
-            && !self.is_externally_initialized()
+    pub fn has_definitive_initializer(self) -> IrResult<bool> {
+        Ok(self.definitive_initializer()?.is_some())
     }
 
-    /// Initializer constant, if any. Mirrors
-    /// `GlobalVariable::getInitializer`.
-    pub fn initializer(self) -> Option<Constant<'ctx, B, C>> {
+    /// Check the owner once for analyses that also need the constant.
+    pub(super) fn definitive_initializer(self) -> IrResult<Option<Constant<'ctx, B, C>>> {
+        Ok(self.initializer()?.filter(|_| {
+            !crate::constant_fold::global_is_interposable(self.module(), self.id)
+                && !self.is_externally_initialized()
+        }))
+    }
+
+    /// Initializer constant, if any. Mirrors `GlobalVariable::getInitializer`.
+    /// A declaration returns `Ok(None)`. An interrupted owner returns
+    /// [`IrError::MutationInterrupted`] even for an earlier handle.
+    pub fn initializer(self) -> IrResult<Option<Constant<'ctx, B, C>>> {
+        self.module.module().require_coherent()?;
+        Ok(self.stored_initializer())
+    }
+
+    /// The assembler can describe stored data for diagnostics even when
+    /// publication stopped between changing the operand and its reverse use.
+    pub(super) fn stored_initializer(self) -> Option<Constant<'ctx, B, C>> {
         let id = self.data().initializer()?;
         let value_data = self.module.value_data(id);
         Some(Constant::from_parts(Value::from_parts(

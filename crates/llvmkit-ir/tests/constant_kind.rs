@@ -535,6 +535,52 @@ fn a_whole_value_fold_sees_an_all_poison_list_as_poison() -> IrResult<()> {
     Ok(())
 }
 
+/// llvmkit-specific. The compact forms of `ConstantExpr::getSub` and
+/// `ConstantExpr::getAdd` (llvm/lib/IR/Constants.cpp) have integer type.
+/// `ConstantInt::classof` (llvm/include/llvm/IR/Constants.h) requires a
+/// literal payload. Check the Rust handle keeps those facts separate.
+#[test]
+fn symbol_deltas_keep_integer_identity_without_literal_storage() -> IrResult<()> {
+    use llvmkit_ir::{
+        ConstantError, ConstantIntValue, IntDyn, IntValue, IntoIntValue, IrError, ModuleRef,
+        ReadOnly,
+    };
+
+    let mut module = Module::dynamic("delta");
+    let mut layout = module.layout_token();
+    let owner = layout.module();
+    let foreign = Module::dynamic("foreign");
+    let base = layout.globals().add_global("base", 0_i8)?;
+    let other = layout.globals().add_global("other", 0_i8)?;
+    for delta in [
+        layout.globals().try_delta_from(base, other)?,
+        layout.globals().try_delta_from_plus(base, other, 0)?,
+        layout.globals().try_delta_from_plus(base, other, 7)?,
+    ] {
+        let expression = delta.as_constant();
+        let integer: IntValue<'_, i64, _, ReadOnly> =
+            delta.into_int_value(ModuleRef::from(owner.as_view()))?;
+        assert_eq!(integer.as_erased(), expression.as_erased().read_only());
+        assert_eq!(integer.id(), delta.id());
+        let narrowed = IntValue::<i64, _>::try_from(expression)?;
+        assert_eq!(delta.as_int_value(), narrowed);
+        assert_eq!(owner.resolve(delta.id())?, narrowed);
+        assert!(matches!(
+            delta.into_int_value(ModuleRef::from(&foreign)),
+            Err(IrError::ForeignValueId)
+        ));
+        assert!(matches!(
+            ConstantIntValue::<i64, _>::try_from(expression),
+            Err(IrError::Constant(ConstantError::NotAnIntegerConstant))
+        ));
+        assert!(matches!(
+            ConstantIntValue::<IntDyn, _>::try_from(expression),
+            Err(IrError::Constant(ConstantError::NotAnIntegerConstant))
+        ));
+    }
+    Ok(())
+}
+
 /// llvmkit's compact constant forms are classified as upstream's constructor
 /// leaves them: a zero-offset `GepOffset` is its base global
 /// (`ConstantFoldGetElementPtr`'s `IsNoOp` returns the pointer), a non-zero one

@@ -233,7 +233,7 @@ fn rauw_reaches_a_global_initializer() -> Result<(), IrError> {
     placeholder.replace_all_uses_with(&mut key, target_ptr.as_erased())?;
 
     assert_eq!(
-        m.resolve(holder)?.initializer().map(|c| c.as_erased()),
+        m.resolve(holder)?.initializer()?.map(|c| c.as_erased()),
         Some(target_ptr.as_erased()),
         "the initializer cell must follow the resolution"
     );
@@ -270,7 +270,7 @@ fn rauw_reaches_an_alias_target() -> Result<(), IrError> {
     placeholder.replace_all_uses_with(&mut key, target_ptr.as_erased())?;
 
     assert_eq!(
-        m.resolve(alias)?.aliasee().as_erased(),
+        m.resolve(alias)?.aliasee()?.as_erased(),
         target_ptr.as_erased(),
         "the aliasee cell must follow the resolution"
     );

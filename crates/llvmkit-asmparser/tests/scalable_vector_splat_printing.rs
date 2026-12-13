@@ -199,6 +199,7 @@ fn a_scalable_splat_uses_its_element_through_its_insertelement() {
     let returned: Vec<String> = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .map(|instruction| instruction.to_string())

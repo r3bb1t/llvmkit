@@ -93,7 +93,7 @@ pub(super) fn local_global<B: ModuleBrand>(
 ) -> Option<GlobalVariable<'_, B, ReadOnly>> {
     GlobalVariable::try_from(value).ok().filter(|global| {
         global.linkage().is_local()
-            && global.has_initializer()
+            && matches!(global.has_initializer(), Ok(true))
             && global.address_space() == AddressSpace::DEFAULT
             && global.thread_local_mode() == ThreadLocalMode::NotThreadLocal
             && !global.is_externally_initialized()

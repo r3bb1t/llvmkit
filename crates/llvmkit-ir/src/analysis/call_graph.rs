@@ -68,7 +68,7 @@ impl<B: ModuleBrand> CallGraph<B> {
     pub fn new(read: VerifiedRead<'_, B>) -> IrResult<Self> {
         let mut callees = HashMap::new();
         let mut external_entries = Vec::new();
-        for view in read.module().functions() {
+        for view in read.module().functions()? {
             let function = view.as_function();
             let id = view.id();
             // CallGraph::addToCallGraph.

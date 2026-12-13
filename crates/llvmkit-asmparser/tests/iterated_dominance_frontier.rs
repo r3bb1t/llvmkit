@@ -41,7 +41,7 @@ E:
     }
 
     let module = parse_dynamic(source).unwrap().verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
     run_function_pass(
         inspect_function(check),
         module,
@@ -191,7 +191,7 @@ fn liveness_prunes_dead_phi_placement() -> IrResult<()> {
     ))
     .unwrap()
     .verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
     run_function_pass(
         inspect_function(check),
         module,
@@ -230,7 +230,7 @@ fn liveness_keeps_a_phi_for_a_read_that_can_be_undef() -> IrResult<()> {
     ))
     .unwrap()
     .verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
     run_function_pass(
         inspect_function(check),
         module,
@@ -248,7 +248,7 @@ fn idf_refuses_blocks_outside_its_function() -> IrResult<()> {
     let module = parse_dynamic(source).unwrap().verify()?;
     let other_module = parse_dynamic(source).unwrap().verify()?;
     let (function, other_block) = {
-        let mut functions = module.as_view().functions();
+        let mut functions = module.as_view().functions()?;
         (
             functions.next().unwrap().id(),
             functions.next().unwrap().entry_block().unwrap().id(),
@@ -256,7 +256,7 @@ fn idf_refuses_blocks_outside_its_function() -> IrResult<()> {
     };
     let foreign_block = other_module
         .as_view()
-        .functions()
+        .functions()?
         .next()
         .unwrap()
         .entry_block()

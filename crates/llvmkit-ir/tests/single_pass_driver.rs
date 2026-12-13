@@ -46,7 +46,7 @@ impl<B: ModuleBrand> ModulePass<B> for CountFunctionsPass {
         Self: 'ctx,
     {
         assert_eq!(
-            cx.functions().count(),
+            cx.functions()?.count(),
             1,
             "the Inspect ModulePass must see the one defined function"
         );
@@ -85,7 +85,7 @@ fn inspect_module_pass_stays_verified_and_runs() -> Result<(), IrError> {
     let out: Module<_, Verified> = run_module_pass(pass, verified, &mut analyses)?;
 
     assert!(ran.get(), "Inspect ModulePass::run must actually execute");
-    assert_eq!(out.as_view().functions().count(), 1);
+    assert_eq!(out.as_view().functions()?.count(), 1);
     Ok(())
 }
 
@@ -153,7 +153,7 @@ fn rewrite_module_pass_downgrades_and_mutates() -> Result<(), IrError> {
     );
     // The real mutation landed on the returned module, not just inside
     // the pass's own scope.
-    assert_eq!(out.globals().len(), 1);
+    assert_eq!(out.globals()?.len(), 1);
     // The mutation is a real, well-formed IR edit.
     out.verify()?;
     Ok(())

@@ -145,6 +145,22 @@ use super::vec_len::{LenDyn, StaticVecLen, VecLen};
 use crate::support::alignment::{Align, MaybeAlign};
 use crate::support::atomic_ordering::AtomicOrdering;
 
+/// A known insertion converts its name before planning the source schema.
+/// A potential fold defers the caller's conversion until actual insertion.
+enum GepResultName<'name, Name> {
+    Converted(&'name str),
+    Deferred(&'name Name),
+}
+
+impl<Name: AsRef<str>> AsRef<str> for GepResultName<'_, Name> {
+    fn as_ref(&self) -> &str {
+        match self {
+            Self::Converted(name) => name,
+            Self::Deferred(name) => name.as_ref(),
+        }
+    }
+}
+
 /// What a `ptrtoaddr` source type says about the result: the address space
 /// whose index width the result takes, and the lane count when the source is
 /// a vector of pointers.
@@ -1886,33 +1902,50 @@ where
         self.mutable_ref().mint_layout::<T::Layout>()
     }
 
+    /// Check a result name before publishing a schema. Select the actual
+    /// binding against the live table when the instruction is inserted.
+    fn preflight_schema_result_name(&self, name: &str) -> IrResult<()> {
+        if !name.is_empty()
+            && let Some(parent) = self.positioned_block().parent_id()
+        {
+            let function =
+                FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
+            function.data().symbol_table.prepare_local_name(name)?;
+        }
+        Ok(())
+    }
+
     /// Alloca and load always insert. Check their name and the separate
     /// instruction revision before registering or holding a schema. GEP
     /// may fold without claiming either resource.
     fn memory_instruction_type<T: IrField>(&self, name: &str) -> IrResult<Type<'ctx, B>> {
         self.mutable_ref()
             .mint_layout_after::<T::Layout>(|registrations| {
-                if !name.is_empty()
-                    && let Some(parent) = self.positioned_block().parent_id()
-                {
-                    let function =
-                        FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
-                    function.data().symbol_table.prepare_local_name(name)?;
-                }
+                self.preflight_schema_result_name(name)?;
                 self.module
                     .check_signature_capacity(registrations, SignatureTarget::PublishValue)
             })
     }
 
-    /// Schema `Sch`'s struct type, minted in this builder's module.
-    #[inline]
-    fn schema_struct_type<Sch>(&self) -> IrResult<StructType<'ctx, StructBodyDyn, B>>
-    where
-        Sch: StructSchema,
-    {
-        let module = self.mutable_ref();
-        let ty = module.mint_layout::<Sch>()?;
-        Ok(StructType::new(ty.slot_trusting_same_module(), module))
+    /// IRBuilderBase::CreateGEP asks its folder before inserting. When
+    /// emission is certain, even a reentrant name conversion must finish
+    /// before the source type and instruction share a preflight. Otherwise
+    /// source registration is a separate completed edit. A custom folder
+    /// can decline or fail after observing that type.
+    fn gep_source_type<'name, T: IrField, Name: AsRef<str>>(
+        &self,
+        operands: &[Value<'ctx, B>],
+        name: &'name Name,
+    ) -> IrResult<(Type<'ctx, B>, GepResultName<'name, Name>)> {
+        if F::requires_gep_instruction(operands, CrateOnly(()))
+            || !self.fold_operands_resolved(operands.iter().copied())
+        {
+            let name = name.as_ref();
+            let ty = self.memory_instruction_type::<T>(name)?;
+            Ok((ty, GepResultName::Converted(name)))
+        } else {
+            Ok((self.schema_ir_type::<T>()?, GepResultName::Deferred(name)))
+        }
     }
 
     /// The current insertion block of an ordinary builder.
@@ -4566,9 +4599,10 @@ where
                 got: leaf.rendered(),
             });
         }
-        // The value this answers with proves the leaf is the layout's type.
-        <Field::Layout as FieldLayout>::hold_type(leaf, CrateOnly(()));
         let raw = self.extract_admitted_value(aggregate, leaf_ty, &[index], name)?;
+        // Only a successful extraction can issue a witness that depends
+        // on the field's name. A rejected fold or insertion leaves it free.
+        <Field::Layout as FieldLayout>::hold_type(leaf, CrateOnly(()));
         // The read has the leaf's type — `extract_value` refuses a fold of
         // any other — and the leaf is the layout's type.
         Ok(Field::wrap(<Field::Layout as FieldLayout>::value_of(
@@ -7157,9 +7191,25 @@ where
     {
         let callee = callee.into_pointer_value(self.mutable_ref())?;
         let module = self.mutable_ref();
-        plan_signature_mint::<Sig::Ret, Sig::Params, B>(module, SignatureTarget::PublishValue)?;
+        let plan = |arguments| {
+            crate::function_signature::plan_signature_with_arguments::<Sig::Ret, Sig::Params, B>(
+                module,
+                SignatureTarget::PublishValue,
+                arguments,
+            )
+        };
+        let changes_schema = plan(None)?;
         // Lowered before the mint: a refused argument mints no part of `Sig`.
         let args = args.lower(module, CrateOnly(()))?;
+        let name = name.as_ref();
+        // Both argument lowering and name conversion can reenter this
+        // builder. Check remaining capacity and the name before a mint.
+        if changes_schema
+            && plan(args.check_types.then_some(&args))?
+            && !<Sig::Ret as FunctionReturn>::Marker::is_void()
+        {
+            self.preflight_schema_result_name(name)?;
+        }
         let mut types = crate::SignatureTypes { owner: module };
         let ret = <Sig::Ret as FunctionReturn>::ir_type(&mut types)?;
         let params = <Sig::Params as FunctionParamList>::ir_types(&mut types)?;
@@ -7359,7 +7409,8 @@ where
     {
         // Lifted first: a refused pointer mints no part of `Schema`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let struct_ty = self.schema_struct_type::<Schema>()?;
+        let (source, name) = self.gep_source_type::<Schema, _>(&[ptr.as_erased()], &name)?;
+        let struct_ty = StructType::new(source.slot_trusting_same_module(), self.mutable_ref());
         let raw = self.resolve(self.struct_gep(struct_ty, ptr, I, name)?)?;
         Ok(raw.with_pointee::<FieldOf<Schema, I>>())
     }
@@ -7384,7 +7435,8 @@ where
         // Lifted first: a refused operand mints no part of `T`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let idx_value = index.into_int_value(self.mutable_ref())?;
-        let elem_ty = self.schema_ir_type::<T>()?;
+        let (elem_ty, name) =
+            self.gep_source_type::<T, _>(&[ptr.as_erased(), idx_value.as_erased()], &name)?;
         let raw =
             self.resolve(self.gep(elem_ty, ptr, core::iter::once(idx_value.as_dyn()), name)?)?;
         Ok(raw.with_pointee::<T>())
@@ -7409,7 +7461,8 @@ where
         // Lifted first: a refused operand mints no part of `T`.
         let ptr = ptr.into_pointer_value(self.mutable_ref())?;
         let idx_value = index.into_int_value(self.mutable_ref())?;
-        let elem_ty = self.schema_ir_type::<T>()?;
+        let (elem_ty, name) =
+            self.gep_source_type::<T, _>(&[ptr.as_erased(), idx_value.as_erased()], &name)?;
         let raw = self.resolve(self.inbounds_gep(
             elem_ty,
             ptr,

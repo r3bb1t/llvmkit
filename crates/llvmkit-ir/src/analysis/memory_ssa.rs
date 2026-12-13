@@ -20,6 +20,7 @@ use crate::pass_manager::analysis_manager::{
     FunctionAnalysis, FunctionAnalysisInvalidator, FunctionAnalysisQueries, FunctionAnalysisResult,
     FunctionAnalysisVacancy, PrefetchableAnalysis, PreservedAnalyses,
 };
+use crate::slot_hash::SlotMap;
 use crate::support::atomic_ordering::AtomicOrdering::{NotAtomic, Unordered};
 use crate::r#type::TypeSlotAccess;
 use crate::value::{ValueSlot, ValueSlotAccess};
@@ -77,8 +78,10 @@ struct MemoryBlock<B: ModuleBrand> {
 
 /// Cached graph storage. Request [`MemorySsaRead`] to query a current graph.
 pub struct MemorySsa<B: ModuleBrand> {
-    blocks: HashMap<BlockId<Dyn, B>, MemoryBlock<B>>,
-    positions: HashMap<ValueId<B>, AccessPosition<B>>,
+    // Both keys consist of crate-assigned tags and slots. Keep the full
+    // IDs for equality when different modules reuse a slot.
+    blocks: SlotMap<BlockId<Dyn, B>, MemoryBlock<B>>,
+    positions: SlotMap<ValueId<B>, AccessPosition<B>>,
     // MemorySSA::buildMemorySSA gives definitions IDs in instruction order,
     // followed by the phis in placement order.
     versions: Vec<MemoryVersion<B>>,
@@ -524,8 +527,8 @@ impl<B: ModuleBrand> MemorySsa<B> {
         let function = alias.function();
         let frontier = ForwardIdfCalculator::new(function, dominators);
         let order = &frontier.order;
-        let mut blocks = HashMap::new();
-        let mut positions = HashMap::new();
+        let mut blocks = SlotMap::default();
+        let mut positions = SlotMap::default();
         let mut definitions = HashSet::new();
         let mut versions = Vec::new();
         for block in function.basic_blocks() {

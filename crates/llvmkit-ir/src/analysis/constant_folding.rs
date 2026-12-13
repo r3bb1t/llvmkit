@@ -399,10 +399,10 @@ pub(crate) fn constant_fold_load_from_const_ptr_trusting_same_module<
     let Ok(global) = GlobalVariable::try_from(object) else {
         return Ok(None);
     };
-    if !global.is_constant() || !global.has_definitive_initializer() {
+    if !global.is_constant() {
         return Ok(None);
     }
-    let Some(initializer) = global.initializer() else {
+    let Some(initializer) = global.definitive_initializer()? else {
         return Ok(None);
     };
     if unresolved(initializer) {

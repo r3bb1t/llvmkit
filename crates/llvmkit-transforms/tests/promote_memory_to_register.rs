@@ -8,6 +8,7 @@ fn check_eligibility(source: &str, cases: &[(&str, &str, bool)]) {
         let function = module
             .as_view()
             .functions()
+            .expect("coherent function list")
             .find(|function| function.name().as_deref() == Some(function_name))
             .unwrap();
         let allocation = function

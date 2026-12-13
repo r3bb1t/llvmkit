@@ -211,11 +211,11 @@ fn separate_users_name_one_constant() -> Result<(), IrError> {
 
     let first_init = m
         .resolve(first)?
-        .initializer()
+        .initializer()?
         .expect("initialised at birth");
     let second_init = m
         .resolve(second)?
-        .initializer()
+        .initializer()?
         .expect("initialised at birth");
     assert_eq!(
         first_init, second_init,

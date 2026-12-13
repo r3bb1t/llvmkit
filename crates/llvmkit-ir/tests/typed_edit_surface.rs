@@ -529,7 +529,7 @@ impl<B: ModuleBrand> FunctionPass<B> for ReachOutsideFunction<B> {
             OutsideReach::BuildBeforeOther => {
                 let other = reshape
                     .module()
-                    .functions()
+                    .functions()?
                     .find(|function| function.name().as_deref() == Some("other"))
                     .expect("@other is in the module");
                 let anchor = other

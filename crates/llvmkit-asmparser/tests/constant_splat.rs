@@ -23,9 +23,11 @@ fn initializer<'m>(
     module
         .as_view()
         .globals()
+        .expect("coherent globals")
         .find(|global| global.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines @{name}"))
         .initializer()
+        .expect("coherent global")
         .unwrap_or_else(|| panic!("@{name} has an initializer"))
 }
 
@@ -400,6 +402,7 @@ fn a_splat_expression_is_an_immediate_constant() {
     let select = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some("s"))

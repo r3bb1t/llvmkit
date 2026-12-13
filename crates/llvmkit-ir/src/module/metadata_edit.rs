@@ -238,12 +238,12 @@ impl PendingSemanticEdit<'_> {
 impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
     /// Reserve a forward metadata reference during a module rewrite.
     pub fn metadata_reserve(&mut self) -> IrResult<MetadataId<B>> {
-        LayoutToken::over(self.module_mut()).metadata_reserve()
+        self.borrow_layout().metadata_reserve()
     }
 
     /// Define or replace a metadata node during a module rewrite.
     pub fn metadata_set(&mut self, id: MetadataId<B>, kind: MetadataKind<B>) -> IrResult<()> {
-        LayoutToken::over(self.module_mut()).metadata_set(id, kind)
+        self.borrow_layout().metadata_set(id, kind)
     }
 
     /// Create a specialized node during a module rewrite.
@@ -251,7 +251,7 @@ impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
         &mut self,
         node: SpecializedMetadataNode<B>,
     ) -> IrResult<MetadataId<B>> {
-        LayoutToken::over(self.module_mut()).metadata_specialized(node)
+        self.borrow_layout().metadata_specialized(node)
     }
 
     /// Create a tuple during a module rewrite.
@@ -259,7 +259,7 @@ impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
         &mut self,
         operands: impl AsRef<[MetadataId<B>]>,
     ) -> IrResult<MetadataId<B>> {
-        LayoutToken::over(self.module_mut()).metadata_tuple(operands)
+        self.borrow_layout().metadata_tuple(operands)
     }
 
     /// Register a constant metadata operand during a module rewrite.
@@ -267,7 +267,9 @@ impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
         &mut self,
         constant: impl IsConstant<'ctx, B>,
     ) -> IrResult<MetadataId<B>> {
-        LayoutToken::over(self.module_mut()).metadata_constant(constant)
+        let id = constant.as_constant().as_erased().id();
+        self.borrow_layout()
+            .metadata_node(MetadataKind::Constant(id))
     }
 }
 
@@ -358,7 +360,7 @@ mod tests {
 
             let live = ir
                 .resolve(table)?
-                .initializer()
+                .initializer()?
                 .expect("rewritten initializer")
                 .as_erased();
             assert_ne!(live.id(), old);

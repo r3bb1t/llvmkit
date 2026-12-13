@@ -132,8 +132,9 @@ If the decision also depends on a computation, retain its owned match
 with `plan.depending_on(target)`. For decisions made from verified
 analysis results, use `plan.with_analysis(read)?` before leaving the read
 phase. Each call adds a premise. Application checks all of them before the
-first write, including module identity for a dynamic brand. A stale premise
-returns `CfgPlanError::StalePremise`. A changed terminator or a change to
+first write, including module identity for a dynamic brand. A changed premise
+can return `CfgPlanError::StalePremise`. An erased dependency can fail
+identity admission first with `ErasedValueId`. A changed terminator or a change to
 its transferred debug records expires the replacement itself. Recompute
 the decision after either refusal. A fresh ID alone cannot restore it.
 

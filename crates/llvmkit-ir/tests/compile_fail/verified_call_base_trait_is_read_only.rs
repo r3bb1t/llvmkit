@@ -33,7 +33,7 @@ fn main() {
     let mut other = Module::dynamic("other");
     let mut layout = other.layout_token();
     let m = Module::dynamic("m").verify().expect("verifies");
-    for function in m.as_view().functions() {
+    for function in m.functions() {
         for block in function.basic_blocks() {
             for instruction in block.instructions() {
                 if let Some(InstructionKind::Call(call)) = instruction.kind() {

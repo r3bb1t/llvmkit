@@ -112,7 +112,7 @@ fn a_missing_global_is_declared_in_the_default_globals_address_space() {
     let view = m.resolve(declared).expect("live ID");
     assert_eq!(view.ty().address_space(), 5);
     assert_eq!(view.value_type(), int32_ty.as_type());
-    assert!(view.initializer().is_none());
+    assert!(matches!(view.initializer(), Ok(None)));
     assert_eq!(view.linkage(), Linkage::External);
     assert!(!view.is_constant());
 

@@ -261,7 +261,9 @@ pub use global_ifunc::{GlobalIfunc, GlobalIfuncBuilder};
 pub use global_value::{
     DllStorageClass, GlobalEditor, GlobalValue, Linkage, ThreadLocalMode, Visibility,
 };
-pub use global_variable::{CodeModel, GlobalBuilder, GlobalVariable, SanitizerMetadata};
+pub use global_variable::{
+    CodeModel, GlobalBuilder, GlobalVariable, SanitizerMetadata, SymbolDeltaValue,
+};
 pub use inline_asm::{
     AsmDialect, ConstraintInfo, ConstraintKind, ConstraintParseError, InlineAsm, InlineAsmOptions,
     InlineAsmVerifyError, SubConstraint, parse_constraints, verify_inline_asm,

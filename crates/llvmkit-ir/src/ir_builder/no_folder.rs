@@ -13,7 +13,11 @@ use crate::CrateOnly;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoFolder;
 
-impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for NoFolder {}
+impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for NoFolder {
+    fn requires_gep_instruction(_operands: &[Value<'ctx, B>], _token: CrateOnly) -> bool {
+        true
+    }
+}
 
 impl trusted_folder_sealed::Sealed for NoFolder {}
 

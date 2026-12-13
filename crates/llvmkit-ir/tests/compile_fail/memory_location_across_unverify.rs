@@ -4,9 +4,21 @@
 use llvmkit_ir::{DynBrand, Module, Verified};
 
 fn query_then_edit(owner: Module<DynBrand, Verified>) {
-    let inst = owner.as_view().functions().next().unwrap()
-        .basic_blocks().next().unwrap().instructions().next().unwrap();
-    let access = owner.memory_instruction(inst).unwrap().single_access_location().unwrap();
+    let inst = owner
+        .functions()
+        .next()
+        .unwrap()
+        .basic_blocks()
+        .next()
+        .unwrap()
+        .instructions()
+        .next()
+        .unwrap();
+    let access = owner
+        .memory_instruction(inst)
+        .unwrap()
+        .single_access_location()
+        .unwrap();
     let _mutable = owner.unverify();
     let _ = access.pointer();
 }

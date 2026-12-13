@@ -135,7 +135,7 @@ impl<B: ModuleBrand> ModulePass<B> for CountFunctionsPass {
         Self: 'ctx,
     {
         assert!(
-            cx.functions().count() >= 1,
+            cx.functions()?.count() >= 1,
             "module pass must see a function"
         );
         self.ran.set(true);
@@ -310,7 +310,7 @@ fn transform_dyn_module_pipeline_downgrades_and_mutates() -> Result<(), IrError>
 
     assert!(ran.get(), "RewriteModule pass must run");
     // The real mutation landed on the returned module.
-    assert_eq!(unverified.globals().len(), 1);
+    assert_eq!(unverified.globals()?.len(), 1);
     unverified.verify()?;
     Ok(())
 }
@@ -329,7 +329,7 @@ fn read_only_dyn_module_pipeline_stays_verified_and_runs() -> Result<(), IrError
     let still_verified: Module<_, Verified> = pipe.run(verified, &mut analyses)?;
 
     assert!(ran.get(), "Inspect module pass must run");
-    assert_eq!(still_verified.as_view().functions().count(), 1);
+    assert_eq!(still_verified.as_view().functions()?.count(), 1);
     Ok(())
 }
 
@@ -362,7 +362,7 @@ fn runtime_assembly_variable_length_pipeline() -> Result<(), IrError> {
 
     // Every pushed pass ran, in push order.
     assert_eq!(*log.borrow(), tags);
-    assert_eq!(still_verified.as_view().functions().count(), 1);
+    assert_eq!(still_verified.as_view().functions()?.count(), 1);
     Ok(())
 }
 
@@ -396,6 +396,6 @@ fn runtime_assembly_module_transform_variable_length() -> Result<(), IrError> {
 
     assert!(flags.iter().all(|f| f.get()), "every pushed pass must run");
     // Each `AddGlobalPass` inserts a global named "g"; three members ⇒ three.
-    assert_eq!(unverified.globals().len(), count);
+    assert_eq!(unverified.globals()?.len(), count);
     Ok(())
 }

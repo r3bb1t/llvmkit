@@ -132,6 +132,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
         fold_compare(publication, predicate, lhs, rhs)
     }
 
+    fn requires_gep_instruction(operands: &[Value<'ctx, B>], _token: CrateOnly) -> bool {
+        // ConstantFolder::FoldGEP declines a nonconstant base or index
+        // regardless of the source type.
+        operands.iter().any(|value| fold_operand(*value).is_none())
+    }
+
     fn fold_gep_dyn(
         &self,
         writer: FoldWriter<'_, B>,

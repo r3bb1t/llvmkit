@@ -95,6 +95,13 @@ pub fn underlying_object<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     current
 }
 
+/// An interrupted replacement can leave the old target in the alias
+/// after removing its reverse use. Neither walk may follow that edge.
+fn can_follow_alias<B: ModuleBrand, C: Capability>(value: Value<'_, B, C>) -> bool {
+    value.module().core_ref().require_coherent().is_ok()
+        && !global_is_interposable(value.module(), value.slot_trusting_same_module())
+}
+
 /// One step of [`underlying_object`]'s loop, or `None` when nothing peels.
 fn peel_one_layer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     value: Value<'ctx, B, C>,
@@ -115,7 +122,7 @@ fn peel_one_layer<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
 
     if let ValueKindData::GlobalAlias(alias) = &value.data().kind {
-        if global_is_interposable(value.module(), value.slot_trusting_same_module()) {
+        if !can_follow_alias(value) {
             return None;
         }
         return Some(value_from_slot(value, alias.aliasee()));
@@ -385,10 +392,10 @@ pub(crate) fn strip_and_accumulate_constant_offsets<'ctx, B: ModuleBrand + 'ctx,
                 None => return (current, offset),
             }
         } else if let ValueKindData::GlobalAlias(alias) = &current.data().kind {
-            if global_is_interposable(current.module(), current.slot_trusting_same_module()) {
-                current
-            } else {
+            if can_follow_alias(current) {
                 value_from_slot(current, alias.aliasee())
+            } else {
+                current
             }
         } else if is_call_base(current) {
             returned_arg_operand(current).unwrap_or(current)
@@ -803,10 +810,10 @@ pub fn constant_data_array_info<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Ok(global_variable) = GlobalVariable::try_from(global) else {
         return None;
     };
-    if !global_variable.is_constant() || !global_variable.has_definitive_initializer() {
+    if !global_variable.is_constant() {
         return None;
     }
-    let initializer = global_variable.initializer()?.as_erased();
+    let initializer = global_variable.definitive_initializer().ok()??.as_erased();
 
     // The offset from the global has to be a constant, and the walk has to land
     // on the global itself.

@@ -587,7 +587,7 @@ fn order_module(m: &ModuleCore) -> OrderMap {
     let mut om = OrderMap::default();
 
     for global in m.iter_globals::<DynBrand>() {
-        if let Some(initializer) = global.initializer()
+        if let Some(initializer) = global.stored_initializer()
             && !is_global_value(
                 &m.context()
                     .value_data(initializer.as_erased().slot_trusting_same_module())
@@ -603,14 +603,20 @@ fn order_module(m: &ModuleCore) -> OrderMap {
         order_value(m, global.as_erased().slot_trusting_same_module(), &mut om);
     }
     for alias in m.iter_aliases::<DynBrand>() {
-        let aliasee = alias.aliasee().as_erased().slot_trusting_same_module();
+        let aliasee = alias
+            .stored_aliasee()
+            .as_erased()
+            .slot_trusting_same_module();
         if !is_global_value(&m.context().value_data(aliasee).kind) {
             order_value(m, aliasee, &mut om);
         }
         order_value(m, alias.as_erased().slot_trusting_same_module(), &mut om);
     }
     for ifunc in m.iter_ifuncs::<DynBrand>() {
-        let resolver = ifunc.resolver().as_erased().slot_trusting_same_module();
+        let resolver = ifunc
+            .stored_resolver()
+            .as_erased()
+            .slot_trusting_same_module();
         if !is_global_value(&m.context().value_data(resolver).kind) {
             order_value(m, resolver, &mut om);
         }
@@ -623,13 +629,13 @@ fn order_module(m: &ModuleCore) -> OrderMap {
         // (`Function::setHungOffOperand<0..2>`).
         let operands = [
             function
-                .personality_fn()
+                .stored_personality_fn()
                 .map(|v| v.as_erased().slot_trusting_same_module()),
             function
-                .prefix_data()
+                .stored_prefix_data()
                 .map(|v| v.as_erased().slot_trusting_same_module()),
             function
-                .prologue_data()
+                .stored_prologue_data()
                 .map(|v| v.as_erased().slot_trusting_same_module()),
         ];
         for operand in operands.into_iter().flatten() {
@@ -3795,15 +3801,15 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
         print_escaped_string(f, gc.as_bytes())?;
         f.write_str("\"")?;
     }
-    if let Some(prefix) = func.prefix_data() {
+    if let Some(prefix) = func.stored_prefix_data() {
         f.write_str(" prefix ")?;
         write_operand(f, prefix.as_erased(), None)?;
     }
-    if let Some(prologue) = func.prologue_data() {
+    if let Some(prologue) = func.stored_prologue_data() {
         f.write_str(" prologue ")?;
         write_operand(f, prologue.as_erased(), None)?;
     }
-    if let Some(personality) = func.personality_fn() {
+    if let Some(personality) = func.stored_personality_fn() {
         f.write_str(" personality ")?;
         write_operand(f, personality.as_erased(), None)?;
     }
@@ -4511,7 +4517,8 @@ fn write_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
     // `external` keyword in front of decl-only globals with
     // External linkage. Mirrors the special case in `printGlobal`.
-    if !g.has_initializer() && g.linkage() == Linkage::External {
+    let initializer = g.stored_initializer();
+    if initializer.is_none() && g.linkage() == Linkage::External {
         f.write_str("external ")?;
     }
 
@@ -4560,7 +4567,7 @@ fn write_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     write!(f, "{}", g.value_type())?;
 
     // Initializer.
-    if let Some(init) = g.initializer() {
+    if let Some(init) = initializer {
         f.write_str(" ")?;
         let v = init.as_erased();
         fmt_operand_ref(f, v, None)?;
@@ -4704,7 +4711,7 @@ fn write_alias<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
     f.write_str("alias ")?;
     write!(f, "{}, ", a.value_type())?;
-    fmt_aliasee(f, a.aliasee().as_erased())?;
+    fmt_aliasee(f, a.stored_aliasee().as_erased())?;
     if let Some(partition) = a.partition() {
         f.write_str(", partition \"")?;
         print_escaped_string(f, partition.as_bytes())?;
@@ -4753,7 +4760,7 @@ fn write_ifunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     }
     f.write_str("ifunc ")?;
     write!(f, "{}, ", i.value_type())?;
-    fmt_aliasee(f, i.resolver().as_erased())?;
+    fmt_aliasee(f, i.stored_resolver().as_erased())?;
     if let Some(partition) = i.partition() {
         f.write_str(", partition \"")?;
         print_escaped_string(f, partition.as_bytes())?;

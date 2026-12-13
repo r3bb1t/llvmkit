@@ -2638,7 +2638,7 @@ where
     'ctx: 'm,
 {
     let mut preserved = PreservedAnalyses::all();
-    for function in module.functions() {
+    for function in module.functions()? {
         // `F.isDeclaration()`: only a definition has a body to run over.
         if function.entry_block().is_none() {
             continue;

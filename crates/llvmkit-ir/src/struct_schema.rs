@@ -1752,12 +1752,13 @@ where
     fn plan_mints<'ctx, B>(
         module: ModuleRef<'ctx, B, ReadOnly>,
         plan: &mut MintPlan,
+        arguments: Option<&LoweredCallArguments>,
         token: CrateOnly,
     ) -> IrResult<()>
     where
         B: ModuleBrand + 'ctx,
     {
-        <S::Fields as FunctionParamList>::plan_mints(module, plan, token)
+        <S::Fields as FunctionParamList>::plan_mints(module, plan, arguments, token)
     }
 
     #[inline]
@@ -1906,12 +1907,25 @@ where
     fn plan_mint<'ctx, B>(
         module: ModuleRef<'ctx, B, ReadOnly>,
         plan: &mut MintPlan,
+        argument: Option<(usize, Type<'ctx, B, ReadOnly>)>,
         token: CrateOnly,
     ) -> IrResult<()>
     where
         B: ModuleBrand + 'ctx,
     {
-        <S as FieldLayout>::plan_mint(module, plan, token)
+        <S as FieldLayout>::plan_mint(module, plan, token)?;
+        // Completing a forward declaration preserves its identity. No
+        // existing value can have a type that has yet to be declared.
+        if let Some((index, got)) = argument
+            && module.context().named_struct(S::NAME) != Some(got.slot_trusting_same_module())
+        {
+            return Err(IrError::CallArgumentTypeMismatch {
+                index,
+                expected: RenderedType::of_named_struct(S::NAME).to_string(),
+                got: got.to_string(),
+            });
+        }
+        Ok(())
     }
 
     #[inline]

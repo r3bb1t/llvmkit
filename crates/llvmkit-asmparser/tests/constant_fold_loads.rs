@@ -68,6 +68,7 @@ fn instsimplify(source: &str, data_layout: Option<&str>) -> String {
     let functions: Vec<_> = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .filter_map(|function| function.name())
         .map(|name| {
             module

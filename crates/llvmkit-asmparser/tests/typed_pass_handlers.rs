@@ -42,7 +42,7 @@ landingpad:
     let block = key
         .module()
         .as_view()
-        .functions()
+        .functions()?
         .last()
         .unwrap()
         .basic_blocks()
@@ -71,7 +71,13 @@ landingpad:
 
 fn fixture() -> (Module<DynBrand, Verified>, FunctionId<Dyn, DynBrand>) {
     let module = parse_dynamic(SOURCE).unwrap().verify().unwrap();
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap()
+        .id();
     (module, function)
 }
 
@@ -229,7 +235,7 @@ fn check_split(function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, 
 fn body_edits_refuse_instructions_from_another_function() -> IrResult<()> {
     let input = format!("{SOURCE}\n{}", SOURCE.replacen("@f", "@g", 1));
     let module = parse_dynamic(&input).unwrap().verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
     let mut analyses = Analyses::new();
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
@@ -237,6 +243,7 @@ fn body_edits_refuse_instructions_from_another_function() -> IrResult<()> {
                 let other = editor
                     .module()
                     .functions()
+                    .expect("coherent function list")
                     .find(|candidate| candidate.id() != editor.function().id())
                     .unwrap();
                 let target = other.entry_block().unwrap().instructions().next().unwrap();
@@ -328,7 +335,13 @@ fn typed_alias_analysis_refreshes_after_a_pointer_operand_edit() -> IrResult<()>
     )
     .unwrap()
     .verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap()
+        .id();
     let mut analyses = Analyses::new();
     let count = count_analyses(&mut analyses);
     let pass = iterative_patch(
@@ -455,7 +468,7 @@ impl<'ctx> ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
     {
         Ok(Count(
             module
-                .functions()
+                .functions()?
                 .flat_map(|f| f.basic_blocks())
                 .map(|block| block.instructions().count())
                 .sum(),
@@ -479,7 +492,12 @@ fn read_only_module_handler_can_request_selected_function_analyses() -> IrResult
             let selected =
                 phases.read(|module: ModuleView<'_, DynBrand>, count: ModuleCount<'_>| {
                     assert_eq!(count.result().0, 2);
-                    module.functions().next().unwrap().id()
+                    module
+                        .functions()
+                        .expect("coherent function list")
+                        .next()
+                        .unwrap()
+                        .id()
                 })?;
             assert_eq!(selected, function);
             assert!(phases.read_function(selected, find_dead)?.is_some());
@@ -501,13 +519,16 @@ fn inspect_count(
     count: ModuleCount<'_>,
     duplicate: ModuleCount<'_>,
 ) {
-    assert_eq!(module.functions().count(), 1);
+    assert_eq!(
+        module.functions().expect("coherent function list").count(),
+        1
+    );
     assert_eq!(count.result().0, 2);
     assert_eq!(duplicate.result().0, 2);
 }
 
 fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> IrResult<()> {
-    let mut functions = editor.patch_functions();
+    let mut functions = editor.patch_functions()?;
     let mut body = functions.step().ok_or(IrError::ForeignValueId)?;
     let dead = body
         .function()
@@ -527,6 +548,7 @@ fn module_handlers_infer_requirements_and_apply_owned_plans() -> IrResult<()> {
         assert_eq!(count.result().0, 2);
         module
             .functions()
+            .expect("coherent function list")
             .flat_map(|function| function.basic_blocks())
             .flat_map(|block| block.instructions())
             .find(|inst| inst.name().as_deref() == Some("dead"))
@@ -767,7 +789,13 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
     analyses.set_function_instrumentation(callbacks.clone());
     analyses.set_module_instrumentation(callbacks);
     let input = module();
-    let function = input.as_view().functions().next().unwrap().id();
+    let function = input
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap()
+        .id();
     let patch =
         |prior: usize| inspect_then_patch(move |_: FunctionView<'_, DynBrand>| Some(prior), fold);
     function_pipeline((patch(1), patch(2)))
@@ -779,7 +807,7 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
     let rewrite = inspect_then_rewrite(
         |_: ModuleView<'_, DynBrand>| Some(()),
         |editor, ()| {
-            let mut cursor = editor.patch_functions();
+            let mut cursor = editor.patch_functions()?;
             let mut patch = cursor.step().expect("definition");
             fold(&mut patch, 1)?;
             assert!(patch.is_dirty());

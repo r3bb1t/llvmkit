@@ -1114,6 +1114,7 @@ fn operand_bundle_reads_back_and_refuses_a_duplicated_tag() {
     let view = module.as_view();
     let call = view
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("f3"))
         .expect("the fixture defines @f3")
         .basic_blocks()
@@ -1201,6 +1202,7 @@ fn invoke_operand_bundles_read_back() {
     let view = module.as_view();
     let invokes = |name: &str| {
         view.functions()
+            .expect("coherent function list")
             .find(|function| function.name().as_deref() == Some(name))
             .expect("the fixture defines the function")
             .basic_blocks()
@@ -1314,6 +1316,7 @@ fn callbr_operand_bundles_read_back() {
     let view = module.as_view();
     let callbr = view
         .functions()
+        .expect("coherent function list")
         .find(|function| {
             function.name().as_deref() == Some("test_callbr_intrinsic_no_operand_bundles")
         })
@@ -3532,6 +3535,7 @@ attributes #0 = { nounwind }
     let view = module.as_view();
     let instructions: Vec<_> = view
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("f"))
         .expect("the source defines @f")
         .basic_blocks()
@@ -3617,6 +3621,7 @@ attributes #0 = { speculatable }
     let view = module.as_view();
     let call = |name: &str| {
         view.functions()
+            .expect("coherent function list")
             .find(|function| function.name().as_deref() == Some("f"))
             .expect("the source defines @f")
             .basic_blocks()

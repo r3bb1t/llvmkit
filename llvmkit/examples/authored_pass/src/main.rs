@@ -74,12 +74,12 @@ fn report_memory<'read, B: ModuleBrand>(
     Ok(())
 }
 
-fn missing_marker<B: ModuleBrand>(module: ModuleView<'_, B>) -> Option<&'static str> {
+fn missing_marker<B: ModuleBrand>(module: ModuleView<'_, B>) -> IrResult<Option<&'static str>> {
     let marker = "marker";
-    (!module
-        .globals()
-        .any(|global| global.name().as_deref() == Some(marker)))
-    .then_some(marker)
+    let present = module
+        .globals()?
+        .any(|global| global.name().as_deref() == Some(marker));
+    Ok((!present).then_some(marker))
 }
 
 fn add_marker<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>, marker: &str) -> IrResult<()> {

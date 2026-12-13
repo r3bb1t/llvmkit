@@ -128,7 +128,8 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
         inspect_module(move |view: ModuleView<'_, B>| {
             lines
                 .borrow_mut()
-                .push(format!("module_pass functions={}", view.functions().len()));
+                .push(format!("module_pass functions={}", view.functions()?.len()));
+            Ok::<(), IrError>(())
         })
     };
     let function_report = {

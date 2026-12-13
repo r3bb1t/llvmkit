@@ -383,9 +383,8 @@ fn a_refused_mint_leaves_nothing_at_any_depth() -> Result<(), IrError> {
     Ok(())
 }
 
-/// llvmkit-specific regression (D8): the builder's routes into a mint, which
-/// enter below `get_or_insert_struct_of`, refuse as cleanly. `typed_alloca` is
-/// `IrBuilder::schema_ir_type`'s route and `field_gep` `schema_struct_type`'s.
+/// llvmkit-specific regression (D8). A schema refusal in typed allocation
+/// or field GEP leaves the module unchanged, as in `get_or_insert_struct_of`.
 #[test]
 fn a_refused_mint_through_the_builder_leaves_nothing() -> Result<(), IrError> {
     let mut module = module_new!("schema")?;

@@ -29,7 +29,7 @@ fn optnone_uses_memory_attributes() -> IrResult<()> {
     .expect("upstream assembly parses")
     .verify()?;
     let [first, second, third] = {
-        let mut functions = module.as_view().functions();
+        let mut functions = module.as_view().functions()?;
         let first = functions.next().expect("f1").id();
         let second = functions.next().expect("f2").id();
         let third = functions.next().expect("f3").id();
@@ -159,7 +159,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
         };
         assert_eq!(phases.read(query)??, ModRefInfo::ModRef);
         phases.edit(|editor| {
-            let mut functions = editor.patch_functions();
+            let mut functions = editor.patch_functions()?;
             let mut body = functions.step().expect("increment is first");
             assert_eq!(body.function().id(), increment);
             let store = body

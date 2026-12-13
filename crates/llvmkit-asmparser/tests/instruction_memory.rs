@@ -21,6 +21,7 @@ fn instructions(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
 }
@@ -368,6 +369,7 @@ fn empty_aa_chain_dispatches_instruction_mod_ref() {
     let mut definitions = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .filter(|function| function.entry_block().is_some());
 
     for expected in [
@@ -428,9 +430,19 @@ define void @second() {
     let module = verified(source);
     let other = verified(source);
     let read = module.verified_read();
-    let function = module.as_view().functions().next().unwrap();
+    let function = module
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let query = AAResults::without_providers(&read, function.id()).unwrap();
-    let foreign = other.as_view().functions().next().unwrap();
+    let foreign = other
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     assert!(matches!(
         AAResults::without_providers(&read, foreign.id()),
         Err(IrError::ForeignValueId)
@@ -440,7 +452,12 @@ define void @second() {
         .memory_instruction(instructions(&module).next().unwrap())
         .unwrap();
     let local = own.single_access_location().unwrap();
-    let sibling = module.as_view().functions().nth(1).unwrap();
+    let sibling = module
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .nth(1)
+        .unwrap();
     let sibling_store = sibling
         .entry_block()
         .unwrap()
@@ -484,7 +501,12 @@ fn basic_aa_strips_zero_index_geps() {
         "fixtures/upstream/Analysis/BasicAA/vscale-zero-indices.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations: Vec<_> = instructions(&module)
         .filter_map(|instruction| {
@@ -519,7 +541,12 @@ fn basic_aa_strips_single_incoming_phis() {
         "fixtures/upstream/Analysis/BasicAA/single-arg-phi.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations: Vec<_> = instructions(&module)
         .filter_map(|instruction| {
@@ -570,7 +597,12 @@ fn basic_aa_partial_alias_offset_reverses() {
         "fixtures/upstream/Analysis/BasicAA/partial-alias-offset-sign.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let location = |name| {
         let load = function
@@ -603,7 +635,12 @@ fn basic_aa_uses_pointer_index_size() {
         "fixtures/upstream/Analysis/BasicAA/index-size.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations = single_accesses(&read, function);
     let [base, wrapped, zero] = locations.as_slice() else {
@@ -647,7 +684,12 @@ fn basic_aa_distinguishes_constant_and_unknown_offsets() {
         "fixtures/upstream/Analysis/BasicAA/constant-and-variable-offset.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations = single_accesses(&read, function);
     let [base, variable, constant] = locations.as_slice() else {
@@ -699,7 +741,12 @@ fn basic_aa_declines_a_saturated_gep_stride() {
         }",
     );
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations = single_accesses(&read, function);
     let [base, offset] = locations.as_slice() else {
@@ -715,10 +762,23 @@ fn basic_aa_keeps_modular_overlap_without_containment() {
     let module = verified(include_str!(
         "fixtures/upstream/Analysis/BasicAA/smaller-index-size-overflow.ll"
     ));
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap()
+        .id();
     let read = module.verified_read();
     let alias = AAResults::with_basic_aa(&read, function).unwrap();
-    let locations = single_accesses(&read, read.module().functions().next().unwrap());
+    let locations = single_accesses(
+        &read,
+        read.module()
+            .functions()
+            .expect("coherent function list")
+            .next()
+            .unwrap(),
+    );
     let [first, second] = locations.as_slice() else {
         panic!("the fixture accesses two overlapping ranges");
     };
@@ -761,6 +821,7 @@ fn basic_aa_identifies_noalias_and_byval_parameters() {
         let function = read
             .module()
             .functions()
+            .expect("coherent function list")
             .find(|function| function.name().as_deref() == Some(name))
             .unwrap();
         let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
@@ -780,7 +841,12 @@ fn basic_aa_finds_distinct_objects_under_variable_geps() {
         "fixtures/upstream/Analysis/BasicAA/noalias-parameter-geps.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations = single_accesses(&read, function);
     let [_, first_index, second_index, ..] = locations.as_slice() else {
@@ -842,7 +908,7 @@ fn evaluator_reports_upstream_pointer_pair_counts() -> IrResult<()> {
     let module = verified(include_str!(
         "fixtures/upstream/Analysis/BasicAA/noalias-parameter-geps.ll"
     ));
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
     let before = module.to_string();
     let mut analyses = Analyses::new();
     let module = run_function_pass(inspect_function(check), module, function, &mut analyses)?;
@@ -880,7 +946,7 @@ fn evaluator_keeps_access_type_and_ordered_call_pairs() -> IrResult<()> {
     );
     let function = module
         .as_view()
-        .functions()
+        .functions()?
         .find(|function| function.name().as_deref() == Some("f"))
         .unwrap()
         .id();
@@ -905,6 +971,7 @@ fn basic_aa_identifies_distinct_noalias_call_returns() {
     let function = read
         .module()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("foo"))
         .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
@@ -941,7 +1008,12 @@ fn basic_aa_treats_an_extracted_parameter_as_argument_like() {
         "fixtures/upstream/Analysis/BasicAA/argument-extractvalue.ll"
     ));
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations: Vec<_> = instructions(&module)
         .filter_map(|instruction| {
@@ -988,6 +1060,7 @@ fn basic_aa_respects_null_validity() {
         let function = read
             .module()
             .functions()
+            .expect("coherent function list")
             .find(|function| function.name().as_deref() == Some(name))
             .unwrap();
         let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
@@ -1029,6 +1102,7 @@ fn basic_aa_strips_returned_operands_and_invariant_groups() {
     let function = read
         .module()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.entry_block().is_some())
         .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
@@ -1065,7 +1139,12 @@ fn basic_aa_checks_empty_extents_and_undefined_pointers_before_identity() {
         }",
     );
     let read = module.verified_read();
-    let function = read.module().functions().next().unwrap();
+    let function = read
+        .module()
+        .functions()
+        .expect("coherent function list")
+        .next()
+        .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let accesses: Vec<_> = instructions(&module)
         .map(|instruction| read.memory_instruction(instruction).unwrap())

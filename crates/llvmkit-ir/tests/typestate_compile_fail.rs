@@ -55,6 +55,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/type_edit_during_position.rs");
     t.compile_fail("tests/compile_fail/read_cannot_declare_signature_types.rs");
     t.compile_fail("tests/compile_fail/constant_writer_exclusion.rs");
+    t.compile_fail("tests/compile_fail/symbol_delta_is_not_a_literal.rs");
     t.compile_fail("tests/compile_fail/constant_lift_is_sealed.rs");
     // A module pass's function cursor lends one mutator at a time, so it
     // cannot hold two (each could hand out a builder). Primary error is

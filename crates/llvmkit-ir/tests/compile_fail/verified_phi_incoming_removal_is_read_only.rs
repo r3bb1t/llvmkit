@@ -25,7 +25,7 @@ fn main() {
     // A second unverified module of the same brand: its token type-checks.
     let mut other = Module::dynamic("other");
     let m = Module::dynamic("m").verify().expect("verifies");
-    for function in m.as_view().functions() {
+    for function in m.functions() {
         for block in function.basic_blocks() {
             for instruction in block.instructions() {
                 let Some(InstructionKind::Phi(phi)) = instruction.kind() else {

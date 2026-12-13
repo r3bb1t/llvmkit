@@ -34,6 +34,7 @@ fn instruction_a<'m>(module: &'m Module<DynBrand, Unverified>) -> Value<'m, DynB
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("test"))
         .expect("@test must have a function named @test")
         .basic_blocks()

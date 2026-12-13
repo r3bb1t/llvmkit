@@ -126,7 +126,7 @@ fn assume_like_calls_and_unused_pointer_casts_do_not_take_addresses() -> IrResul
     // Keep the eager graph's ordering rule relative to the module it sees.
     let module_order = module
         .as_view()
-        .functions()
+        .functions()?
         .map(|view| view.id())
         .filter(|id| entries.contains(id))
         .collect::<Vec<_>>();
@@ -221,7 +221,7 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
         };
         assert_eq!(phases.read(query)??, 2);
         phases.edit(|editor| {
-            let mut functions = editor.patch_functions();
+            let mut functions = editor.patch_functions()?;
             let mut body = functions.step().expect("caller is the first definition");
             assert_eq!(body.function().id(), caller);
             let call = body

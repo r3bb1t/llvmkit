@@ -654,7 +654,7 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for CountInstructions {
         'context: 'read,
     {
         Ok(InstructionCount(
-            module.functions().map(instruction_count).sum(),
+            module.functions()?.map(instruction_count).sum(),
         ))
     }
 }
@@ -822,7 +822,13 @@ fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<
     // Verifier::visitBasicBlock must reject this before the missing analysis.
     let malformed = || {
         inspect_then_rewrite(
-            |module: ModuleView<'_, DynBrand>| module.functions().next().map(FunctionView::id),
+            |module: ModuleView<'_, DynBrand>| {
+                module
+                    .functions()
+                    .expect("coherent function list")
+                    .next()
+                    .map(FunctionView::id)
+            },
             |editor, id| {
                 editor.append_basic_block(id, "missing_terminator")?;
                 Ok(())
@@ -1124,7 +1130,7 @@ fn empty_module_edits_report_no_invalidation() -> IrResult<()> {
     use std::rc::Rc;
 
     let empty = |editor: &mut ModuleEditor<'_, DynBrand>, (): ()| {
-        let _functions = editor.patch_functions();
+        let _functions = editor.patch_functions()?;
         Ok(())
     };
     let module = Module::dynamic("unused-pass").verify()?;

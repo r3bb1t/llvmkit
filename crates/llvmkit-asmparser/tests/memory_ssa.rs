@@ -61,7 +61,7 @@ fn memory_phi_includes_a_forward_unreachable_predecessor() -> IrResult<()> {
     ))
     .unwrap()
     .verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
     let mut analyses = Analyses::new();
     let module = run_function_pass(inspect_function(check), module, function, &mut analyses)?;
     parse_module_pass_pipeline("verify<memoryssa>")?
@@ -133,7 +133,47 @@ fn memory_phis_keep_loop_backedges_and_duplicate_edges() -> IrResult<()> {
     ))
     .unwrap()
     .verify()?;
-    let function = module.as_view().functions().next().unwrap().id();
+    let function = module.as_view().functions()?.next().unwrap().id();
+    run_function_pass(
+        inspect_function(check),
+        module,
+        function,
+        &mut Analyses::new(),
+    )?;
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM's `MemorySSA::getMemoryAccess` uses pointer identity.
+/// The tagged lookup must distinguish independent parses of
+/// `llvm/test/Analysis/MemorySSA/multi-edges.ll` even at matching slots.
+#[test]
+fn memory_access_lookup_respects_module_and_block_boundaries() -> IrResult<()> {
+    let source = include_str!("fixtures/upstream/Analysis/MemorySSA/multi-edges.ll");
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let foreign = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("foo").unwrap();
+    let other = foreign.as_view().functions()?.next().unwrap();
+    let check = |memory: MemorySsaRead<'_, DynBrand>| -> IrResult<()> {
+        memory.verify()?;
+        for name in ["entry", "Loop.Body", "Loop.End", "Ret"] {
+            let local = block(memory.function(), name);
+            let remote = block(other, name);
+            let accesses = memory.accesses(local.id()).unwrap();
+            assert!(memory.accesses(remote.id()).is_none());
+            if name == "Ret" {
+                assert!(accesses.is_empty());
+            } else {
+                let [access] = accesses else {
+                    panic!("expected a single memory access in {name}");
+                };
+                assert_eq!(memory.access(access.instruction), Some(access));
+            }
+            for instruction in remote.instructions() {
+                assert!(memory.access(instruction.to_erased().id()).is_none());
+            }
+        }
+        Ok(())
+    };
     run_function_pass(
         inspect_function(check),
         module,
@@ -305,7 +345,7 @@ fn eliminates_only_across_the_disjoint_array_slot() -> IrResult<()> {
     let output = module.to_string();
     assert!(output.contains("%sum = add i32 %first, %needed"));
     assert!(!output.contains("%redundant"));
-    let function = module.as_view().functions().next().unwrap();
+    let function = module.as_view().functions()?.next().unwrap();
     assert_eq!(
         function
             .entry_block()

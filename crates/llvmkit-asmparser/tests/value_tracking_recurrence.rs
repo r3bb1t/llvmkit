@@ -99,6 +99,7 @@ fn folded_result(module: &Module<DynBrand, Unverified>, function: &str) -> Optio
     let f = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|f| f.name().as_deref() == Some(function))
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     let result = f
@@ -159,7 +160,11 @@ fn recurrence_fixture_gaps_stay_unfolded() {
 fn every_fixture_function_is_covered() {
     let module = parsed();
     let mut uncovered: Vec<String> = Vec::new();
-    for f in module.as_view().functions() {
+    for f in module
+        .as_view()
+        .functions()
+        .expect("coherent function list")
+    {
         let name = f.name().unwrap_or_default();
         let checked = UPSTREAM_CHECKS.iter().any(|(known, _)| *known == name);
         let gap = UPSTREAM_GAPS.iter().any(|(known, _, _)| *known == name);
@@ -174,7 +179,11 @@ fn every_fixture_function_is_covered() {
     );
     assert_eq!(
         UPSTREAM_CHECKS.len() + UPSTREAM_GAPS.len(),
-        module.as_view().functions().count(),
+        module
+            .as_view()
+            .functions()
+            .expect("coherent function list")
+            .count(),
         "table size drifted from the fixture"
     );
 }

@@ -1210,7 +1210,11 @@ fn module_iter_globals_preserves_order() {
     key.globals().add_global("a", zero).expect("a");
     key.globals().add_global("b", zero).expect("b");
     key.globals().add_global("c", zero).expect("c");
-    let names: Vec<String> = m.globals().map(|g| g.name().unwrap_or_default()).collect();
+    let names: Vec<String> = m
+        .globals()
+        .expect("coherent globals")
+        .map(|g| g.name().unwrap_or_default())
+        .collect();
     assert_eq!(names, vec!["a", "b", "c"]);
 }
 
@@ -1568,6 +1572,7 @@ fn set_aliasee_rejects_a_constant_from_another_module() {
         b.resolve(alias)
             .expect("live ID")
             .aliasee()
+            .expect("coherent alias")
             .as_erased()
             .id(),
         b.resolve(own).expect("live ID").as_erased().id(),
@@ -1616,6 +1621,7 @@ fn set_resolver_rejects_a_constant_from_another_module() {
         b.resolve(ifunc)
             .expect("live ID")
             .resolver()
+            .expect("coherent ifunc")
             .as_erased()
             .id(),
         b.resolve(own).expect("live ID").as_erased().id(),

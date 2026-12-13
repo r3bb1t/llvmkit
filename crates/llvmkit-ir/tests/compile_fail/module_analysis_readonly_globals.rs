@@ -26,7 +26,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleAnalysis<'ctx, B> for MutatingGlobalAnal
     where
         'ctx: 'v,
     {
-        if let Some(global) = module.globals().next() {
+        if let Some(global) = module.globals()?.next() {
             global.set_linkage(Linkage::Internal);
         }
         Ok(MutatingGlobalResult)

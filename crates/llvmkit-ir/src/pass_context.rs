@@ -53,7 +53,7 @@
 //!     let mut analyses = Analyses::new();
 //!     let rewritten: Module<_, Unverified> =
 //!         run_module_pass(AddMarkerGlobal, verified, &mut analyses)?;
-//!     assert_eq!(rewritten.globals().len(), 1);
+//!     assert_eq!(rewritten.globals()?.len(), 1);
 //!     let _ = rewritten.verify()?;
 //!     Ok(())
 //! }
@@ -311,7 +311,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for BlockInstructionViews<'ctx, 
 
 /// Iterating a block view yields its instruction views in program order —
 /// the innermost level of the idiomatic optimizer walk
-/// `for f in module { for bb in f { for inst in bb } }`. Sugar beside the
+/// `for f in module.functions()? { for bb in f { for inst in bb } }`. Sugar beside the
 /// named [`BasicBlockView::instructions`], not a replacement.
 impl<'ctx, B: ModuleBrand, Scope> IntoIterator for BasicBlockView<'ctx, B, Scope> {
     type Item = InstructionView<'ctx, B, ReadOnly>;
@@ -428,7 +428,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for FunctionBasicBlockViews<'ctx
 
 /// Iterating a function view yields its basic-block views in insertion order
 /// — the middle level of the idiomatic optimizer walk
-/// `for f in module { for bb in f { for inst in bb } }`. Sugar beside the
+/// `for f in module.functions()? { for bb in f { for inst in bb } }`. Sugar beside the
 /// named [`FunctionView::basic_blocks`], not a replacement.
 impl<'ctx, B: ModuleBrand + 'ctx> IntoIterator for FunctionView<'ctx, B> {
     type Item = BasicBlockView<'ctx, B>;
@@ -561,10 +561,10 @@ pub struct ModuleFunctionViews<'ctx, B: ModuleBrand> {
 
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleFunctionViews<'ctx, B> {
     #[inline]
-    pub(super) fn new(module: ModuleView<'ctx, B>) -> Self {
-        Self {
-            inner: Box::new(module.functions()),
-        }
+    pub(super) fn new(module: ModuleView<'ctx, B>) -> IrResult<Self> {
+        Ok(Self {
+            inner: Box::new(module.functions()?),
+        })
     }
 }
 
@@ -4238,7 +4238,7 @@ where
 
     /// Function views in declaration order.
     #[inline]
-    pub fn functions(&self) -> ModuleFunctionViews<'m, B> {
+    pub fn functions(&self) -> IrResult<ModuleFunctionViews<'m, B>> {
         ModuleFunctionViews::new(self.module)
     }
 
@@ -4373,9 +4373,7 @@ impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
         function: FunctionId<R, B>,
         name: Name,
     ) -> IrResult<BasicBlock<'ctx, R, Unterminated, B>> {
-        LayoutToken::over(self.token)
-            .block_declarations_by_id(function)?
-            .append(name)
+        self.block_declarations_by_id(function)?.append(name)
     }
 
     /// Borrow global editing authority for this module rewrite.
@@ -4447,7 +4445,7 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     ///
     /// ```ignore
     /// let m = rewrite.module_mut();          // fetched first: `&'m Module`
-    /// let mut functions = rewrite.patch_functions();
+    /// let mut functions = rewrite.patch_functions()?;
     /// while let Some(patch) = functions.step() {
     ///     // The shared module can still supply types for the current function.
     /// }
@@ -4469,12 +4467,12 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     ///
     /// Use a module read phase to query per-function analyses before editing.
     #[inline]
-    pub fn patch_functions(&mut self) -> PatchFunctions<'_, 'm, B> {
-        PatchFunctions {
+    pub fn patch_functions(&mut self) -> IrResult<PatchFunctions<'_, 'm, B>> {
+        Ok(PatchFunctions {
             token: self.token,
-            functions: ModuleFunctionViews::new(self.module()),
+            functions: ModuleFunctionViews::new(self.module())?,
             _rewrite: PhantomData,
-        }
+        })
     }
 
     /// Walk every function *definition* in module order as a [`ReshapeCfg`]
@@ -4485,12 +4483,12 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     /// publication this module pass discards the module's analysis results,
     /// including the cached function analyses.
     #[inline]
-    pub fn reshape_functions(&mut self) -> ReshapeFunctions<'_, 'm, B> {
-        ReshapeFunctions {
+    pub fn reshape_functions(&mut self) -> IrResult<ReshapeFunctions<'_, 'm, B>> {
+        Ok(ReshapeFunctions {
             token: self.token,
-            functions: ModuleFunctionViews::new(self.module()),
+            functions: ModuleFunctionViews::new(self.module())?,
             _rewrite: PhantomData,
-        }
+        })
     }
 
     /// A loan without a publication preserves the input analyses.
@@ -4745,7 +4743,7 @@ mod tests {
         // Nothing structural happened: no global appeared, and the
         // observed key never changed — so the honest report is
         // still "everything preserved", not the rung floor.
-        assert_eq!(m.globals().len(), 0);
+        assert_eq!(m.globals()?.len(), 0);
         assert!(!patch.is_dirty());
         assert!(patch.done().into_parts().0.are_all_preserved());
         Ok(())
@@ -5288,7 +5286,7 @@ mod tests {
         let mut fam = FunctionAnalysisManager::new();
 
         // No globals yet.
-        assert_eq!(module.globals().len(), 0);
+        assert_eq!(module.globals()?.len(), 0);
         let before = module.analysis_revision();
 
         let cx: ModCx<'_, '_, '_, '_, _, RewriteModule, ()> =
@@ -5297,7 +5295,7 @@ mod tests {
         r.globals().add_global("g", i32_ty.const_zero())?;
 
         // The mutation is visible on the module.
-        assert_eq!(module.globals().len(), 1);
+        assert_eq!(module.globals()?.len(), 1);
 
         let rep = r.done();
         let pa = rep.into_pa(module, before);
@@ -5370,7 +5368,7 @@ mod tests {
         // the step; the walk records storable ids instead.
         let id_of = |view: FunctionView<'_, _>| view.as_function().id();
         let mut visited = Vec::new();
-        let mut functions = r.patch_functions();
+        let mut functions = r.patch_functions()?;
         let mut i = 0_usize;
         while let Some(mut p) = functions.step() {
             let fv = p.function();
@@ -5389,7 +5387,7 @@ mod tests {
         // Both definitions were visited; the declaration was skipped.
         assert_eq!(visited.len(), 2);
         // One global per visited definition, declared from inside the loop.
-        assert_eq!(module.globals().count(), 2);
+        assert_eq!(module.globals()?.count(), 2);
         assert!(visited.contains(&id_of(fv1)));
         assert!(visited.contains(&id_of(fv2)));
         assert!(!visited.contains(&id_of(decl_view)));
@@ -5512,9 +5510,8 @@ mod tests {
         Ok(())
     }
 
-    /// Iterating a [`ModuleView`] (`for f in module`) yields exactly what the
-    /// named [`ModuleView::functions`] yields, in declaration order. Locks the
-    /// `IntoIterator` sugar added for idiomatic optimizer loops.
+    /// A function snapshot yields the declarations in module order through
+    /// both iterator adapters and a for loop.
     #[test]
     fn module_view_into_iter_yields_functions_in_order() -> Result<(), IrError> {
         let mut m_owner = crate::module_new!("mv-into-iter")?;
@@ -5534,11 +5531,11 @@ mod tests {
 
         let module = ModuleView::from(m);
         let named: Vec<String> = module
-            .functions()
+            .functions()?
             .map(|f| f.name().unwrap_or_default())
             .collect();
         let mut walked = Vec::new();
-        for f in module {
+        for f in module.functions()? {
             walked.push(f.name().unwrap_or_default());
         }
         assert_eq!(walked, named);

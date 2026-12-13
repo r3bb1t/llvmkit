@@ -27,7 +27,7 @@ fn main() {
     let mut other = Module::dynamic("other");
     let mut other_key = other.layout_token();
     let m = Module::dynamic("m").verify().expect("verifies");
-    for function in m.as_view().functions() {
+    for function in m.functions() {
         for block in function.basic_blocks() {
             for instruction in block.instructions() {
                 SetName::set_name(instruction, &mut other_key, "renamed");

@@ -246,26 +246,47 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
         ),
         mutable
     );
-    assert_eq!(capability(m.globals().next().expect("g")), mutable);
+    assert_eq!(
+        capability(m.globals().expect("coherent globals").next().expect("g")),
+        mutable
+    );
     assert_eq!(capability(m.comdat("c").expect("c")), mutable);
 
     let m = module.verify().expect("verifies");
     let read_only = TypeId::of::<ReadOnly>();
     let global = m.resolve(g).expect("live ID");
     assert_eq!(capability(global), read_only);
-    assert_eq!(capability(global.initializer().expect("init")), read_only);
+    assert_eq!(
+        capability(
+            global
+                .initializer()
+                .expect("coherent global")
+                .expect("init")
+        ),
+        read_only
+    );
     assert_eq!(capability(global.value_type()), read_only);
     assert_eq!(capability(global.comdat().expect("comdat")), read_only);
     assert_eq!(capability(m.globals().next().expect("g")), read_only);
     assert_eq!(capability(m.comdat("c").expect("c")), read_only);
     assert_eq!(capability(m.resolve(alias).expect("live ID")), read_only);
     assert_eq!(
-        capability(m.resolve(alias).expect("live ID").aliasee()),
+        capability(
+            m.resolve(alias)
+                .expect("live ID")
+                .aliasee()
+                .expect("coherent alias")
+        ),
         read_only
     );
     assert_eq!(capability(m.resolve(ifunc).expect("live ID")), read_only);
     assert_eq!(
-        capability(m.resolve(ifunc).expect("live ID").resolver()),
+        capability(
+            m.resolve(ifunc)
+                .expect("live ID")
+                .resolver()
+                .expect("coherent ifunc")
+        ),
         read_only
     );
     assert_eq!(
@@ -614,6 +635,7 @@ fn block_view_routes<S: ModuleState>(m: &Module<DynBrand, S>) -> [(&'static str,
     let block = m
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("f"))
         .and_then(|function| function.entry_block())
         .expect("@f has an entry block");

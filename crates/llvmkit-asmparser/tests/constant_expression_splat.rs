@@ -47,9 +47,11 @@ fn initializer<'m>(
     module
         .as_view()
         .globals()
+        .expect("coherent globals")
         .find(|global| global.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines @{name}"))
         .initializer()
+        .expect("coherent global")
         .unwrap_or_else(|| panic!("@{name} has an initializer"))
 }
 

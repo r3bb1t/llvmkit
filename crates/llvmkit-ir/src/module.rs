@@ -103,7 +103,7 @@ use super::module_flags::{
 use super::named_md_node::{
     NamedMetadataId, NamedMetadataName, NamedMetadataNode, NamedMetadataSlot,
 };
-use super::pass_context::{FunctionView, Globals, ModuleFunctionViews};
+use super::pass_context::{FunctionView, Globals};
 use super::publication_cell::PublicationStorage;
 use super::struct_body_state::StructBodyDyn;
 use super::struct_body_state::{BodySet, Opaque, StructBodyState};
@@ -229,6 +229,58 @@ mod emission_tests {
     }
 
     use super::*;
+
+    /// llvmkit-specific interruption of LLParser::validateEndOfModule
+    /// while moving a numbered group's alignment into a function. A
+    /// previously copied definition survives, but a partial merge cannot
+    /// supply a fresh group for use in another declaration.
+    #[test]
+    fn interrupted_group_resolution_refuses_new_attribute_snapshots() -> IrResult<()> {
+        use crate::Attribute;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut module = Module::dynamic("groups");
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let mut group = AttributeStorage::new();
+        group.add(
+            AttrIndex::Function,
+            Attribute::<DynBrand>::Int(AttrKind::Alignment, 8),
+        );
+        layout.set_attribute_group(7, group.clone())?;
+        let signature = ir.function_type_no_parameters(ir.i32_type())?;
+        let id = layout
+            .globals()
+            .function_builder::<Dyn, _>("f", signature)
+            .function_attr_group(7)
+            .build()?;
+        let function = ir.resolve(id)?;
+        let saved = ir.attribute_groups()?;
+        assert_eq!(ir.attribute_group(7)?, Some(group.clone()));
+        let held = function.data().attributes();
+        let result = catch_unwind(AssertUnwindSafe(|| layout.resolve_attribute_groups()));
+        drop(held);
+        assert!(result.is_err());
+        assert_eq!(function.align().align().map(Align::value), Some(8));
+        assert_eq!(saved.collect::<Vec<_>>(), [(7, group.clone())]);
+        assert!(matches!(
+            ir.attribute_group(7),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            ir.attribute_groups(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            layout.set_attribute_group(7, group),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            layout.resolve_attribute_groups(),
+            Err(IrError::MutationInterrupted)
+        ));
+        Ok(())
+    }
 
     /// llvmkit-specific. Module::setSourceFileName and setDataLayout replace
     /// directives while existing observations retain their previous contents.
@@ -875,7 +927,7 @@ mod emission_tests {
         ));
         assert!(!global.has_section());
         assert_eq!(global.linkage(), Linkage::Internal);
-        assert!(global.has_initializer());
+        assert!(global.has_initializer()?);
         assert!(!old.as_erased().has_uses());
         assert_eq!(new.as_erased().num_uses(), 1);
         assert!(matches!(
@@ -902,6 +954,9 @@ mod emission_tests {
     /// llvmkit-specific. Unwind in Use::set after removing the old use
     /// but before installing the new one. The second write on this editor
     /// shares a revision and still needs its own interruption guard.
+    /// An interrupted GlobalVariable::setInitializer
+    /// (llvm/lib/IR/Globals.cpp) cannot supply a fresh initializer through
+    /// the retained global or a previously acquired Module::globals range.
     #[test]
     fn interrupted_global_initializer_blocks_further_publication() -> IrResult<()> {
         use crate::value::ValueSlotAccess;
@@ -914,6 +969,9 @@ mod emission_tests {
         let old = ty.const_int(1i32);
         let new = ty.const_int(2i32);
         let id = key.globals().add_global("g", old)?;
+        let retained = ir.resolve(id)?;
+        let mut snapshot = ir.as_view().globals()?;
+        assert_eq!(retained.initializer()?, Some(old.as_constant()));
         let mut edit = key.globals().edit_global(id)?;
         edit.set_section("first")?;
         let slot = new.as_erased().slot_trusting_same_module();
@@ -922,6 +980,28 @@ mod emission_tests {
         drop(held);
         assert!(result.is_err());
         assert!(!old.as_erased().has_uses());
+        let previous = snapshot.next().expect("global present before interruption");
+        drop(snapshot);
+        assert!(matches!(
+            retained.initializer(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            previous.initializer(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            retained.has_initializer(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            previous.has_initializer(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            retained.has_definitive_initializer(),
+            Err(IrError::MutationInterrupted)
+        ));
         assert!(matches!(
             edit.clear_section(),
             Err(IrError::MutationInterrupted)
@@ -1552,7 +1632,7 @@ mod emission_tests {
         let result = builder.int_add(sum, 1i32, "result")?;
         builder.ret(result)?;
 
-        let function = ir.as_view().functions().next().unwrap();
+        let function = ir.as_view().functions()?.next().unwrap();
         ir.core_ref().edit_revision.set(u64::MAX - 2);
         let mut editor = FnPatch::<_, ()>::new(ir, function, ());
         let mut instructions = function.entry_block().unwrap().instructions();
@@ -2581,9 +2661,21 @@ impl<'ctx, B: ModuleBrand, C: Capability> ModuleRef<'ctx, B, C> {
         Ok(id.map(|id| ComdatRef { module: self, id }))
     }
 
-    /// Crate-internal: the module's global variables in declaration order,
-    /// at this reference's capability. The one body behind `Module::globals`
-    /// and `ModuleCore::iter_globals`.
+    /// Capture membership only after admitting the owner. The iterator can
+    /// outlive this observation, so reading an initializer checks again.
+    fn checked_globals(
+        self,
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = GlobalVariable<'ctx, B, C>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + 'ctx,
+    > {
+        self.core.require_coherent()?;
+        Ok(self.globals())
+    }
+
+    /// Storage walk for admitted readers and diagnostic formatting.
     pub(crate) fn globals(
         self,
     ) -> impl ExactSizeIterator<Item = GlobalVariable<'ctx, B, C>>
@@ -3038,7 +3130,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// creates nothing gives the mint's answer first, so a refusal at any depth
     /// leaves the module as it was.
     pub(crate) fn mint_layout<L: FieldLayout>(self) -> IrResult<Type<'ctx, B>> {
-        self.mint_layout_after::<L>(|_| Ok(()))
+        // A matching child can be held before its parent opens the edit.
+        // Admit the parent's revision before permanently holding that child.
+        self.mint_layout_after::<L>(|registrations| {
+            self.core
+                .check_signature_capacity(registrations, SignatureTarget::TypeOnly)
+        })
     }
 
     /// Apply the enclosing operation's read-only preflight before this
@@ -3242,13 +3339,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalVariableView<'ctx, B> {
         self.global.is_externally_initialized()
     }
 
+    /// Check the current initializer on the owning module.
     #[inline]
-    pub fn has_initializer(self) -> bool {
+    pub fn has_initializer(self) -> IrResult<bool> {
         self.global.has_initializer()
     }
 
+    /// Recheck the owner before reading the current initializer, including
+    /// for a view obtained from an earlier snapshot.
     #[inline]
-    pub fn initializer(self) -> Option<Constant<'ctx, B, ReadOnly>> {
+    pub fn initializer(self) -> IrResult<Option<Constant<'ctx, B, ReadOnly>>> {
         self.global.initializer()
     }
 
@@ -3345,8 +3445,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasView<'ctx, B> {
         self.alias.name()
     }
 
+    /// Check the owner again before reading the alias's current target.
     #[inline]
-    pub fn aliasee(self) -> Constant<'ctx, B, ReadOnly> {
+    pub fn aliasee(self) -> IrResult<Constant<'ctx, B, ReadOnly>> {
         self.alias.aliasee()
     }
 
@@ -3423,8 +3524,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalIfuncView<'ctx, B> {
         self.ifunc.name()
     }
 
+    /// Check the owner again before reading the ifunc's current resolver.
     #[inline]
-    pub fn resolver(self) -> Constant<'ctx, B, ReadOnly> {
+    pub fn resolver(self) -> IrResult<Constant<'ctx, B, ReadOnly>> {
         self.ifunc.resolver()
     }
 
@@ -4204,46 +4306,72 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
             .target_ext_type(name, type_params, int_params)
     }
 
-    /// Iterate functions in declaration order.
+    /// Snapshot functions in declaration order. Earlier snapshots retain
+    /// their membership across later edits.
+    ///
+    /// # Errors
+    /// Returns [`IrError::MutationInterrupted`] after a partial write.
     #[inline]
     pub fn functions(
         self,
-    ) -> impl ExactSizeIterator<Item = FunctionView<'ctx, B>> + DoubleEndedIterator + FusedIterator + 'ctx
-    {
-        self.core.iter_functions::<B>().map(FunctionView::new)
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = FunctionView<'ctx, B>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + 'ctx,
+    > {
+        self.core.require_coherent()?;
+        Ok(self.core.iter_functions::<B>().map(FunctionView::new))
     }
 
-    /// Iterate globals in declaration order.
+    /// Snapshot global membership in declaration order. An interrupted
+    /// owner returns [`IrError::MutationInterrupted`]. Earlier snapshots
+    /// retain their membership. Initializers are read from the live module.
     #[inline]
     pub fn globals(
         self,
-    ) -> impl ExactSizeIterator<Item = GlobalVariableView<'ctx, B>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx {
-        self.core.iter_globals::<B>().map(GlobalVariableView::new)
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = GlobalVariableView<'ctx, B>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + 'ctx,
+    > {
+        Ok(self
+            .read_only_ref()
+            .checked_globals()?
+            .map(GlobalVariableView::new))
     }
 
-    /// Iterate aliases in declaration order.
+    /// Snapshot aliases in declaration order. An interrupted owner returns
+    /// [`IrError::MutationInterrupted`]. Earlier snapshots retain their
+    /// membership, but each aliasee is read from the live module.
     #[inline]
     pub fn aliases(
         self,
-    ) -> impl ExactSizeIterator<Item = GlobalAliasView<'ctx, B>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx {
-        self.core.iter_aliases::<B>().map(GlobalAliasView::new)
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = GlobalAliasView<'ctx, B>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + 'ctx,
+    > {
+        self.core.require_coherent()?;
+        Ok(self.core.iter_aliases::<B>().map(GlobalAliasView::new))
     }
 
-    /// Iterate ifuncs in declaration order.
+    /// Snapshot ifuncs in declaration order. An interrupted owner returns
+    /// [`IrError::MutationInterrupted`]. Earlier snapshots retain their
+    /// membership, but each resolver is read from the live module.
     #[inline]
     pub fn ifuncs(
         self,
-    ) -> impl ExactSizeIterator<Item = GlobalIfuncView<'ctx, B>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx {
-        self.core.iter_ifuncs::<B>().map(GlobalIfuncView::new)
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = GlobalIfuncView<'ctx, B>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + 'ctx,
+    > {
+        self.core.require_coherent()?;
+        Ok(self.core.iter_ifuncs::<B>().map(GlobalIfuncView::new))
     }
 
     /// Snapshot COMDATs in insertion order. An interrupted table yields
@@ -4254,26 +4382,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ) -> impl ExactSizeIterator<Item = ComdatView<'ctx, B>> + DoubleEndedIterator + FusedIterator + 'ctx
     {
         self.core.iter_comdats::<B>().map(ComdatView::new)
-    }
-}
-
-/// Iterating a module view yields its **functions** in declaration order —
-/// matching LLVM's `for (Function &F : M)` — not its globals: functions are
-/// the walk an optimizer loop wants, and globals/aliases/ifuncs/COMDATs keep
-/// their named iterators ([`ModuleView::globals`], [`ModuleView::aliases`],
-/// [`ModuleView::ifuncs`], [`ModuleView::comdats`]). Sugar beside the named
-/// [`ModuleView::functions`], not a replacement.
-///
-/// One capability differs: this iterator is not [`DoubleEndedIterator`],
-/// because it boxes its inner iterator to name a single concrete type. For
-/// reverse iteration go through the named method — `functions().rev()`.
-impl<'ctx, B: ModuleBrand + 'ctx> IntoIterator for ModuleView<'ctx, B> {
-    type Item = FunctionView<'ctx, B>;
-    type IntoIter = ModuleFunctionViews<'ctx, B>;
-
-    #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        ModuleFunctionViews::new(self)
     }
 }
 
@@ -6584,44 +6692,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
         self.core().module_asm()
     }
 
-    /// Every numbered attribute group in the module, in registration order.
-    ///
-    /// Most callers want a single group; [`attribute_group`](Self::attribute_group)
-    /// is the point lookup and copies only that one entry.
-    ///
-    /// The table lives behind a `RefCell`, so the iterator walks a snapshot
-    /// taken at call time rather than borrowing the module.
-    pub fn attribute_groups(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (u32, AttributeStorage)>
-    + DoubleEndedIterator
-    + core::iter::FusedIterator
-    + use<B, S> {
-        self.core().attribute_groups().into_iter()
-    }
-
-    /// The attribute group printed as `#id`, or `None` if the module has no
-    /// group with that number. Mirrors the `attributes #N = { … }` table a
-    /// function's `#N` references resolve against.
-    pub fn attribute_group(&self, id: u32) -> Option<AttributeStorage> {
-        self.core().attribute_group(id)
-    }
-
-    /// Iterate globals in declaration order with this module token's brand,
-    /// at the capability the module's state grants (D8): [`Mutable`] while
-    /// unverified, [`ReadOnly`] once verified.
-    pub fn globals(
-        &'ctx self,
-    ) -> impl ExactSizeIterator<Item = GlobalVariable<'ctx, B, S::Capability>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx
-    where
-        S: ModuleState,
-    {
-        self.capability_ref().globals()
-    }
-
     /// Total number of instructions across every block of every function
     /// in this module. Mirrors the C++ idiom
     /// `for (F : M) for (BB : F) count += BB.size()` — LLVM has no
@@ -6953,6 +7023,20 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
+    /// Snapshot global membership in declaration order. An interrupted
+    /// owner returns [`IrError::MutationInterrupted`]. Earlier snapshots
+    /// retain their membership. Initializers are read from the live module.
+    pub fn globals(
+        &'ctx self,
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = GlobalVariable<'ctx, B>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + 'ctx,
+    > {
+        self.capability_ref().checked_globals()
+    }
+
     /// Allocate the next per-module [`crate::ssa_builder::SsaBuilderId`].
     #[inline]
     pub(crate) fn next_ssa_builder_id(&'ctx self) -> IrResult<u64> {
@@ -7493,16 +7577,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
             .intrinsic_descriptor_from_signature(name, fn_ty)
     }
 
-    pub fn alias_empty(&'ctx self) -> bool {
-        self.core().alias_empty()
+    /// Check whether the module has no aliases. Refuses an interrupted owner.
+    pub fn alias_empty(&'ctx self) -> IrResult<bool> {
+        self.core().require_coherent()?;
+        Ok(self.core().alias_empty())
     }
 
-    pub fn ifunc_empty(&'ctx self) -> bool {
-        self.core().ifunc_empty()
+    /// Check whether the module has no ifuncs. Refuses an interrupted owner.
+    pub fn ifunc_empty(&'ctx self) -> IrResult<bool> {
+        self.core().require_coherent()?;
+        Ok(self.core().ifunc_empty())
     }
 
-    pub fn global_empty(&'ctx self) -> bool {
-        self.core().global_empty()
+    /// Check whether the module has no globals. Refuses an interrupted owner.
+    pub fn global_empty(&'ctx self) -> IrResult<bool> {
+        self.core().require_coherent()?;
+        Ok(self.core().global_empty())
     }
 
     // ---- Metadata ----
@@ -7655,6 +7745,42 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
 }
 
 impl<B: ModuleBrand> Module<B, Verified> {
+    /// Snapshot the verified module's numbered attribute groups in numerical order.
+    pub fn attribute_groups(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (u32, AttributeStorage)>
+    + DoubleEndedIterator
+    + core::iter::FusedIterator
+    + use<B> {
+        self.core().attribute_groups().into_iter()
+    }
+
+    /// The numbered attribute group, if present in this verified module.
+    pub fn attribute_group(&self, id: u32) -> Option<AttributeStorage> {
+        self.core().attribute_group(id)
+    }
+
+    /// Iterate functions directly under this verified borrow. A shared
+    /// [`ModuleView`] without this witness checks admission when capturing
+    /// a new snapshot.
+    pub fn functions(
+        &self,
+    ) -> impl ExactSizeIterator<Item = FunctionView<'_, B>> + DoubleEndedIterator + FusedIterator + '_
+    {
+        self.core().iter_functions::<B>().map(FunctionView::new)
+    }
+
+    /// Iterate globals in declaration order at [`ReadOnly`]. The verified
+    /// owner provides admission for the lifetime of this borrow.
+    pub fn globals(
+        &self,
+    ) -> impl ExactSizeIterator<Item = GlobalVariable<'_, B, ReadOnly>>
+    + DoubleEndedIterator
+    + FusedIterator
+    + '_ {
+        self.module_ref().globals()
+    }
+
     /// Strip the verified state after mutation is required. Moves the owned
     /// core into the `Unverified` token.
     pub fn unverify(self) -> Module<B, Unverified> {
@@ -7674,6 +7800,34 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<B: ModuleBrand> Module<B, Unverified> {
+    /// Snapshot the numbered groups in numerical order. Earlier snapshots
+    /// retain their contents if a subsequent publication is interrupted.
+    ///
+    /// # Errors
+    /// Returns [`IrError::MutationInterrupted`] after a partial write.
+    pub fn attribute_groups(
+        &self,
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = (u32, AttributeStorage)>
+        + DoubleEndedIterator
+        + core::iter::FusedIterator
+        + use<B>,
+    > {
+        let core = self.core();
+        core.require_coherent()?;
+        Ok(core.attribute_groups().into_iter())
+    }
+
+    /// The group printed as `#id`, or `None` if it is absent.
+    ///
+    /// # Errors
+    /// Returns [`IrError::MutationInterrupted`] after a partial write.
+    pub fn attribute_group(&self, id: u32) -> IrResult<Option<AttributeStorage>> {
+        let core = self.core();
+        core.require_coherent()?;
+        Ok(core.attribute_group(id))
+    }
+
     /// Recover the proof carried into a managed edit only when it still
     /// describes the original state. The driver's entry observation fences
     /// the first publication. A loan alone leaves verification intact.

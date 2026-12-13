@@ -1,7 +1,7 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, DynBrand, FunctionPhases, InstructionKind, IrResult, PatchBody, SsaDefinition,
-    SsaPosition, User, iterative_patch, run_function_pass,
+    Analyses, DynBrand, FunctionPhases, InstructionKind, IrError, IrResult, OperandEditError,
+    PatchBody, SsaDefinition, SsaPosition, User, iterative_patch, run_function_pass,
 };
 
 /// No upstream counterpart for the checked batch interface. The reaching
@@ -47,14 +47,21 @@ join:
                     SsaDefinition::new(left.id(), left_value.id()),
                     SsaDefinition::new(right.id(), right_value.id()),
                 ];
+                // The PHI changes the predecessor instruction of the sum.
+                // Only the plan which relied on that placement should expire.
+                let occurrence = user.as_non_terminator().unwrap().operand_target(1)?;
+                let placed = occurrence
+                    .clone()
+                    .depending_on(user.as_computation().unwrap().edit_target()?);
                 let position = SsaPosition::EndOfBlock(join.id());
                 let repaired =
                     editor.repair_ssa_erased(position, user.ty(), "merged", &definitions)?;
                 assert_eq!(repaired.inserted_phis(), &[repaired.value()]);
-                editor.replace_operand_erased(
-                    &user.as_non_terminator().unwrap().operand_target(1)?,
-                    repaired.value(),
-                )?;
+                assert!(matches!(
+                    editor.replace_operand_erased(&placed, repaired.value()),
+                    Err(IrError::OperandEdit(OperandEditError::StaleUse))
+                ));
+                editor.replace_operand_erased(&occurrence, repaired.value())?;
                 let repeated =
                     editor.repair_ssa_erased(position, user.ty(), "again", &definitions)?;
                 assert_eq!(repeated.value(), repaired.value());

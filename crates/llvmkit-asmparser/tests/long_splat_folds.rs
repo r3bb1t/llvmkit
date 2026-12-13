@@ -53,9 +53,11 @@ fn initializer<'m>(
     module
         .as_view()
         .globals()
+        .expect("coherent globals")
         .find(|global| global.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines @{name}"))
         .initializer()
+        .expect("coherent global")
         .unwrap_or_else(|| panic!("@{name} has an initializer"))
 }
 
@@ -66,6 +68,7 @@ fn named_instruction<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -419,9 +422,12 @@ fn an_insertvalue_into_a_long_zero_array_declines() {
         let one = module
             .as_view()
             .globals()
+            .expect("coherent globals")
             .find(|global| global.name().as_deref() == Some("one"))
-            .and_then(|global| global.initializer())
-            .expect("@one");
+            .expect("@one")
+            .initializer()
+            .expect("coherent global")
+            .expect("initial value");
         assert_eq!(
             constant_fold_insert_value_instruction(
                 &mut key,

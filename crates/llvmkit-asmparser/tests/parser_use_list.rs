@@ -623,6 +623,7 @@ fn a_forward_referenced_constant_keeps_its_users_order() {
         .resolve(reference)
         .expect("live ID")
         .initializer()
+        .expect("coherent global")
         .expect("@alias.ref1 has an initializer")
         .as_erased()
         .sort_use_list(&mut key, &[3, 2, 1, 0])

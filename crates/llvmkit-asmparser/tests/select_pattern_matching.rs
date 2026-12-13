@@ -30,6 +30,7 @@ fn named<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -576,6 +577,7 @@ define i32 @test(i32 %x, i32 %y) {
     let params: Vec<_> = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .map(|function| function.id())
         .flat_map(|id| {
             module

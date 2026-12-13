@@ -26,6 +26,7 @@ use super::function::{BlockPlacement, FunctionValue};
 use super::ir_builder::{IrBuilder, PositionedAtEnd, no_folder::NoFolder};
 use super::marker::{Dyn, ReturnMarker};
 use super::metadata::{DebugRecord, MetadataAttachmentKind, MetadataId};
+use super::pass_context::ModuleEditor;
 use super::value_id::{FunctionId, ValueId};
 use crate::module::{Module, ModuleBrand, ModuleId, Unverified};
 use crate::{IrError, IrResult};
@@ -46,9 +47,16 @@ pub struct LayoutToken<'m, B: ModuleBrand> {
 }
 
 impl<'m, B: ModuleBrand> LayoutToken<'m, B> {
-    /// Mint only under an exclusive module loan, including a reborrow of
-    /// a module editor that cannot outlive the operation it authorizes.
-    pub(crate) fn over(module: &'m Module<B, Unverified>) -> Self {
+    /// The layout may expose a shared module reference. That reference
+    /// cannot issue another token while this loan is live.
+    pub(super) fn over(module: &'m mut Module<B, Unverified>) -> Self {
+        Self { module }
+    }
+
+    /// Verifier fixtures intentionally construct malformed IR while
+    /// retaining raw slots and borrowing types from the same module.
+    #[cfg(test)]
+    pub(super) fn for_verifier_fixture(module: &'m Module<B, Unverified>) -> Self {
         Self { module }
     }
 
@@ -330,18 +338,6 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
         })
     }
 
-    /// The module editor has an identity, not a handle. Resolve it once
-    /// against this loan and keep that admission through publication.
-    pub(super) fn block_declarations_by_id<R: ReturnMarker>(
-        &mut self,
-        function: FunctionId<R, B>,
-    ) -> IrResult<ForwardBlocks<'_, 'ctx, B, R>> {
-        Ok(ForwardBlocks {
-            function: self.module.resolve(function)?,
-            _loan: PhantomData,
-        })
-    }
-
     /// Lend the disjoint operations needed by a producer that encounters
     /// forward label references in the middle of a block. Neither part can
     /// obtain an unrestricted layout token or outlive this borrow.
@@ -364,6 +360,27 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
             },
             emission: BlockEmission { layout: self },
         }
+    }
+}
+
+impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
+    /// Keep layout authority within a reborrow of the editor.
+    pub(super) fn borrow_layout(&mut self) -> LayoutToken<'_, B> {
+        LayoutToken {
+            module: self.module_mut(),
+        }
+    }
+
+    /// The new block borrows the module, while the declaration permission
+    /// lasts only for this reborrow of the editor.
+    pub(super) fn block_declarations_by_id<R: ReturnMarker>(
+        &mut self,
+        function: FunctionId<R, B>,
+    ) -> IrResult<ForwardBlocks<'_, 'ctx, B, R>> {
+        Ok(ForwardBlocks {
+            function: self.module_mut().resolve(function)?,
+            _loan: PhantomData,
+        })
     }
 }
 
@@ -445,4 +462,26 @@ impl<'ctx, B: ModuleBrand> BlockEmission<'_, 'ctx, B> {
         self.layout
             .push_instruction_debug_record(instruction, record)
     }
+}
+
+/// llvmkit-specific. LLVM IRBuilder has no layout loan. Check the signature
+/// of the internal constructor itself, since calling it with a mutable
+/// reference would also compile if it accepted a shared reference.
+#[cfg(test)]
+#[test]
+fn layout_issuance_requires_an_exclusive_loan() -> IrResult<()> {
+    use crate::DynBrand;
+
+    fn issue<'loan>(
+        owner: &'loan mut Module<DynBrand>,
+        constructor: impl FnOnce(&'loan mut Module<DynBrand>) -> LayoutToken<'loan, DynBrand>,
+    ) -> LayoutToken<'loan, DynBrand> {
+        constructor(owner)
+    }
+
+    let mut owner = Module::dynamic("layout");
+    let mut layout = issue(&mut owner, LayoutToken::over);
+    let node = layout.metadata_reserve()?;
+    assert!(owner.metadata_get(node).is_some());
+    Ok(())
 }

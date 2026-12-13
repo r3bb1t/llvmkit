@@ -214,7 +214,7 @@ impl<B: ModuleBrand> ModulePass<B> for CountFunctionsPass {
         Self: 'ctx,
     {
         assert!(
-            cx.functions().count() >= 1,
+            cx.functions()?.count() >= 1,
             "module pass must see a function"
         );
         self.ran.set(true);
@@ -333,7 +333,7 @@ fn module_pipeline_with_rewrite_downgrades() -> Result<(), IrError> {
     // `RewriteModule` folds to `Downgrades`.
     let unverified: Module<_, Unverified> = pipe.run(verified, &mut analyses)?;
     assert!(ran.get(), "RewriteModule pass must run");
-    assert_eq!(unverified.globals().len(), 1);
+    assert_eq!(unverified.globals()?.len(), 1);
     unverified.verify()?;
     Ok(())
 }

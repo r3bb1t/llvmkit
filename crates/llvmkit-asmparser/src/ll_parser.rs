@@ -1705,11 +1705,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             .layout
             .take()
             .ok_or(ParseError::LayoutUnavailable { loc: self.loc() })?;
+        let groups = self
+            .module
+            .attribute_groups()
+            .map_err(|error| self.builder_err("slot attribute groups", error))?;
         Ok(ParsedModule {
             layout,
             summary_index: self.summary_index.take(),
             parser_context: self.parser_context.take(),
-            slot_mapping: self.into_slot_mapping(),
+            slot_mapping: self.into_slot_mapping(groups),
         })
     }
 
@@ -2459,7 +2463,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
     }
 
-    fn into_slot_mapping(self) -> SlotMapping<'ctx, B> {
+    fn into_slot_mapping(
+        self,
+        groups: impl Iterator<Item = (u32, AttributeStorage)>,
+    ) -> SlotMapping<'ctx, B> {
         let mut named_types = HashMap::with_capacity(self.named_types.len());
         for (name, entry) in self.named_types {
             named_types.insert(name, entry.ty);
@@ -2479,9 +2486,8 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let _ = metadata_nodes.add(slot, entry.id);
         }
         let mut attribute_groups = NumberedValues::new();
-        let mut attr_entries: Vec<_> = self.module.attribute_groups().collect();
-        attr_entries.sort_by_key(|(slot, _)| *slot);
-        for (slot, storage) in attr_entries {
+        // Module snapshots already have numerical group order.
+        for (slot, storage) in groups {
             let _ = attribute_groups.add(slot, storage);
         }
         SlotMapping {

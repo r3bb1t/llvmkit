@@ -29,6 +29,7 @@ fn defined_function<'m>(
     let definition = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.basic_blocks().next().is_some())
         .expect("fixture defines a function")
         .id();
@@ -46,6 +47,7 @@ fn compare_operands<'m>(
     let compare = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|candidate| candidate.name().as_deref() == Some(name))
@@ -64,6 +66,7 @@ fn only_argument<'m>(
     let definition = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.basic_blocks().next().is_some())
         .expect("fixture defines a function")
         .id();
@@ -279,6 +282,7 @@ define float @test(float %x) {
     let absolute = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|f| f.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|candidate| candidate.name().as_deref() == Some("A"))

@@ -39,6 +39,7 @@ fn named<'m>(
     let view = module.as_view();
     let instruction = view
         .functions()
+        .expect("coherent function list")
         .flat_map(|f| f.basic_blocks())
         .flat_map(|block| block.instructions())
         .map(|instruction| instruction.to_erased())
@@ -46,7 +47,11 @@ fn named<'m>(
     if let Some(instruction) = instruction {
         return instruction;
     }
-    let ids: Vec<_> = view.functions().map(|f| f.id()).collect();
+    let ids: Vec<_> = view
+        .functions()
+        .expect("coherent function list")
+        .map(|f| f.id())
+        .collect();
     ids.into_iter()
         .flat_map(|id| module.resolve(id).expect("live ID").params())
         .map(|param| param.as_erased().read_only())

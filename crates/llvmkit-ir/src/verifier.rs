@@ -234,13 +234,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             self.verify_attachment_values(&g.metadata_stored())?;
         }
         for alias in self.module.iter_aliases::<B>() {
-            self.verify_constant_tree(alias.aliasee().slot_trusting_same_module())?;
+            self.verify_constant_tree(alias.aliasee()?.slot_trusting_same_module())?;
             self.verify_attachment_values(&alias.metadata_stored())?;
         }
         for i in self.module.iter_ifuncs::<B>() {
             self.visit_global_ifunc(i)?;
             self.verify_attachment_values(&i.metadata_stored())?;
-            self.verify_constant_tree(i.resolver().slot_trusting_same_module())?;
+            self.verify_constant_tree(i.resolver()?.slot_trusting_same_module())?;
         }
         // Mirrors `Verifier::verify`'s `visitModuleFlags()`, which follows its
         // global-value walk. Upstream's function walk is not after it but
@@ -328,7 +328,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
 
         // `const Function *Resolver = GI.getResolverFunction();` —
         // `dyn_cast<Function>(getResolver()->stripPointerCastsAndAliases())`.
-        let resolver = i.resolver().as_erased();
+        let resolver = i.resolver()?.as_erased();
         let stripped = strip_pointer_casts_and_aliases(resolver);
         let ValueKindData::Function(resolver_function) = &stripped.data().kind else {
             return Err(fail(
@@ -430,7 +430,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             ));
         }
 
-        if let Some(init) = g.initializer() {
+        if let Some(init) = g.initializer()? {
             if init.ty() != value_ty {
                 return Err(self.fail_global(
                     g,
@@ -1292,9 +1292,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         self.verify_attachment_values(&f.metadata_stored())?;
         self.verify_intrinsic_address_not_taken(f)?;
         self.verify_intrinsic_function(f)?;
-        for constant in [f.prefix_data(), f.prologue_data(), f.personality_fn()]
-            .into_iter()
-            .flatten()
+        for constant in [
+            f.stored_prefix_data(),
+            f.stored_prologue_data(),
+            f.stored_personality_fn(),
+        ]
+        .into_iter()
+        .flatten()
         {
             self.verify_constant_tree(constant.slot_trusting_same_module())?;
         }
@@ -5091,7 +5095,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `Function *F = Call.getParent()->getParent();
         //  if (F->hasPersonalityFn() &&
         //      isScopedEHPersonality(classifyEHPersonality(F->getPersonalityFn())))`
-        let Some(personality) = f.personality_fn() else {
+        let Some(personality) = f.stored_personality_fn() else {
             return Ok(());
         };
         if !is_scoped_eh_personality(classify_eh_personality(personality.as_erased())) {
@@ -6210,7 +6214,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         self.verifier_check(
             f,
             bb,
-            f.personality_fn().is_some(),
+            f.stored_personality_fn().is_some(),
             VerifierRule::EhPadMissingPersonality,
             "LandingPadInst needs to be in a function with a personality.",
         )?;
@@ -6299,7 +6303,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         self.verifier_check(
             f,
             bb,
-            f.personality_fn().is_some(),
+            f.stored_personality_fn().is_some(),
             VerifierRule::EhPadMissingPersonality,
             "ResumeInst needs to be in a function with a personality.",
         )?;
@@ -6335,7 +6339,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         self.verifier_check(
             f,
             bb,
-            f.personality_fn().is_some(),
+            f.stored_personality_fn().is_some(),
             VerifierRule::EhPadMissingPersonality,
             "CatchPadInst needs to be in a function with a personality.",
         )?;
@@ -6408,7 +6412,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         self.verifier_check(
             f,
             bb,
-            f.personality_fn().is_some(),
+            f.stored_personality_fn().is_some(),
             VerifierRule::EhPadMissingPersonality,
             "CleanupPadInst needs to be in a function with a personality.",
         )?;
@@ -6461,7 +6465,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         self.verifier_check(
             f,
             bb,
-            f.personality_fn().is_some(),
+            f.stored_personality_fn().is_some(),
             VerifierRule::EhPadMissingPersonality,
             "CatchSwitchInst needs to be in a function with a personality.",
         )?;
@@ -7573,7 +7577,7 @@ mod tests {
         let fn_ty = m
             .function_type(ret_ty, params.iter().copied())
             .expect("valid function type");
-        let mut layout = crate::LayoutToken::over(m);
+        let mut layout = crate::LayoutToken::for_verifier_fixture(m);
         let f = layout
             .globals()
             .add_function_dyn(name, fn_ty, Linkage::External)

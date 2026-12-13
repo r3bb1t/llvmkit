@@ -39,6 +39,7 @@ fn named<'m>(module: &'m Module<DynBrand, Unverified>, name: &str) -> Value<'m, 
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| {
             module
                 .resolve(function.id())
@@ -58,9 +59,11 @@ fn global_initializer<'m>(
 ) -> Value<'m, DynBrand> {
     module
         .globals()
+        .expect("coherent globals")
         .find(|global| global.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines @{name}"))
         .initializer()
+        .expect("coherent global")
         .unwrap_or_else(|| panic!("@{name} has an initializer"))
         .as_erased()
 }
@@ -70,6 +73,7 @@ fn global_initializer<'m>(
 fn global_pointer<'m>(module: &'m Module<DynBrand, Unverified>, name: &str) -> Value<'m, DynBrand> {
     module
         .globals()
+        .expect("coherent globals")
         .find(|global| global.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines @{name}"))
         .as_erased()
@@ -656,6 +660,7 @@ define void @test(i32 %x, i32 %y) {
     let x = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .next()
         .expect("fixture defines a function")
         .id();
@@ -700,6 +705,7 @@ define void @test(ptr %p) {
     let view = module.as_view();
     let call = |name: &str| {
         view.functions()
+            .expect("coherent function list")
             .flat_map(|function| {
                 module
                     .resolve(function.id())
@@ -713,6 +719,7 @@ define void @test(ptr %p) {
     let p = module
         .resolve(
             view.functions()
+                .expect("coherent function list")
                 .find(|function| function.name().as_deref() == Some("test"))
                 .expect("fixture defines @test")
                 .id(),
@@ -826,6 +833,7 @@ define void @compact() {
     ] {
         let personality = function(name)
             .personality_fn()
+            .expect("coherent parsed module")
             .unwrap_or_else(|| panic!("@{name} has a personality"));
         assert_eq!(
             classify_eh_personality(personality.as_erased()),
@@ -946,6 +954,7 @@ define void @f(ptr %ptr) {
     let function = module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .next()
         .expect("the fixture defines @f");
     let ptr: Value<'_, DynBrand> = module
@@ -1087,6 +1096,7 @@ define ptr @r() {
             .resolve(global)
             .expect("live ID")
             .initializer()
+            .expect("coherent global")
             .expect("it is defined");
         constant_offset_from_global(initializer, &data_layout)
     };

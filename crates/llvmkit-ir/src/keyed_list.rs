@@ -136,7 +136,9 @@ impl<K: Copy + Eq + Hash> KeyedList<K> {
 
     /// The members in order, collected.
     pub(crate) fn to_vec(&self) -> Vec<K> {
-        self.iter().collect()
+        let mut snapshot = Vec::with_capacity(self.len());
+        snapshot.extend(self.iter());
+        snapshot
     }
 
     /// Remove `key`, joining its neighbours. Returns whether it was a member.

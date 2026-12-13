@@ -29,6 +29,7 @@ fn named<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|instruction| instruction.name().as_deref() == Some(name))
@@ -105,6 +106,7 @@ define ptr @pointers(ptr %x, ptr %y) {
         let view = module.as_view();
         let instruction = view
             .functions()
+            .expect("coherent function list")
             .flat_map(|function| function.basic_blocks())
             .flat_map(|block| block.instructions())
             .find(|instruction| instruction.name().as_deref() == Some(name))

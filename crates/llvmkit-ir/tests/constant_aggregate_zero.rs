@@ -47,7 +47,7 @@ fn initializer_after_replacing<'m>(
     let init = build(key.constants(), placeholder.as_constant())?;
     let global = key.globals().add_global(name, init)?;
     placeholder.replace_all_uses_with(key, replacement.as_erased())?;
-    Ok(m.resolve(global)?.initializer().expect("an initializer"))
+    Ok(m.resolve(global)?.initializer()?.expect("an initializer"))
 }
 
 /// llvmkit-specific, no upstream counterpart: the element count of a zero

@@ -33,6 +33,7 @@ fn named<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|candidate| candidate.name().as_deref() == Some(name))
@@ -48,6 +49,7 @@ fn instruction<'m>(
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
         .flat_map(|block| block.instructions())
         .find(|candidate| candidate.name().as_deref() == Some(name))
@@ -59,6 +61,7 @@ fn defined_function<'m>(module: &'m Module<DynBrand, Unverified>) -> FunctionVie
     module
         .as_view()
         .functions()
+        .expect("coherent function list")
         .find(|function| function.basic_blocks().next().is_some())
         .expect("fixture defines a function")
 }
@@ -1032,6 +1035,7 @@ define float @ret_plain(float %x) {
         let view = module.as_view();
         let function = view
             .functions()
+            .expect("coherent function list")
             .find(|f| f.name().as_deref() == Some(function_name))
             .unwrap_or_else(|| panic!("fixture defines @{function_name}"));
         let terminator = function

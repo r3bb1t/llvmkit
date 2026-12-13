@@ -228,7 +228,7 @@ fn replacing_function_or_group_attributes_requires_the_destination_owner() -> Ir
         layout.set_attribute_group(7, byval(foreign)),
         Err(IrError::ForeignType)
     ));
-    assert_eq!(ir.attribute_group(7), Some(group));
+    assert_eq!(ir.attribute_group(7)?, Some(group));
     assert_eq!(ir.to_string(), before);
 
     layout
@@ -236,7 +236,7 @@ fn replacing_function_or_group_attributes_requires_the_destination_owner() -> Ir
         .edit_function(function)?
         .set_attributes(AttributeStorage::new())?;
     layout.set_attribute_group(7, AttributeStorage::new())?;
-    assert!(ir.attribute_group(7).unwrap().is_empty());
+    assert!(ir.attribute_group(7)?.unwrap().is_empty());
     assert!(!ir.to_string().contains("range("));
     Ok(())
 }

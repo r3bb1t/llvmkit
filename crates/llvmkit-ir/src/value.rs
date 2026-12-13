@@ -2948,6 +2948,8 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> IntValue<'ctx, W, 
     ///   every write against it.
     /// - `ir_builder/folder.rs` — fold results, but only *after*
     ///   `Type::require_match` has compared the two runtime types.
+    /// - `global_variable.rs` — `SymbolDeltaValue::as_int_value` projects the
+    ///   expression interned at the module's `i64` type by the delta constructors.
     /// - `int_width.rs` — the `IntoIntValue` lifts, on constants they just
     ///   built at `W`'s own type.
     ///

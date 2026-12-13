@@ -26,7 +26,7 @@ impl<B: ModuleBrand> ModulePass<B> for TwoAtOnce {
         Self: 'ctx,
     {
         let mut rewrite = cx.mutate();
-        let mut functions = rewrite.patch_functions();
+        let mut functions = rewrite.patch_functions().expect("coherent function list");
         let first = functions.step();
         let second = functions.step();
         let _ = (first, second);

@@ -614,6 +614,7 @@ decl_wider_than!(i128: bool, i8, i16, i32, i64);
 /// Implemented by:
 /// - [`IntValue<'ctx, W>`] (identity).
 /// - [`crate::ConstantIntValue<'ctx, W>`] (lift).
+/// - [`crate::SymbolDeltaValue`] for `i64`.
 /// - Every kept Rust scalar (`bool`, `i8`..`i128`, `u8`..`u128`), each
 ///   mapping to exactly its own `iN` marker.
 ///

@@ -185,6 +185,20 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
         Ok(None)
     }
 
+    /// A proven refusal to fold before a typed GEP registers its source
+    /// type. The caller supplies the pointer and any dynamic index. The
+    /// field form's implicit indices are integer constants. The private
+    /// token keeps this decision with the built-in folders. A custom
+    /// folder needs the registered type to decide.
+    #[doc(hidden)]
+    fn requires_gep_instruction(_operands: &[Value<'ctx, B>], _token: CrateOnly) -> bool {
+        false
+    }
+
+    /// Ask this folder for a GEP result before requesting an instruction
+    /// name. A typed GEP can register its source schema to supply `source_ty`.
+    /// That registration survives a custom folder's refusal or a later
+    /// failed insertion.
     fn fold_gep_dyn(
         &self,
         _: FoldWriter<'_, B>,
