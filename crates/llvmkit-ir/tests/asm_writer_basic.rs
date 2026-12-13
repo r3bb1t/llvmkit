@@ -473,8 +473,8 @@ fn print_with_callback(
 fn assembly_observation_refuses_reentrant_writes_to_its_owner() -> Result<(), IrError> {
     use llvmkit_ir::{DataLayout, Module, PublicationError};
 
-    let mut module = Module::dynamic("sink");
-    let mut other = Module::dynamic("other");
+    let mut module = Module::dynamic("sink")?;
+    let mut other = Module::dynamic("other")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     layout.set_data_layout(DataLayout::parse("e-p:32:32").unwrap())?;
@@ -526,7 +526,7 @@ fn assembly_observation_ends_after_sink_error_or_unwind() -> Result<(), IrError>
     use llvmkit_ir::{Module, PublicationError};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    let mut module = Module::dynamic("sink");
+    let mut module = Module::dynamic("sink")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout
@@ -559,7 +559,7 @@ fn assembly_observation_ends_after_sink_error_or_unwind() -> Result<(), IrError>
 fn assembly_observation_protects_identified_bodies_and_metadata_operands() -> Result<(), IrError> {
     use llvmkit_ir::{MetadataKind, Module};
 
-    let mut module = Module::dynamic("sink");
+    let mut module = Module::dynamic("sink")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let structure = layout.types().get_or_insert_named_struct("Record")?;
@@ -614,7 +614,7 @@ fn assembly_observation_protects_constant_users_and_use_order() -> Result<(), Ir
         UseListOrderError,
     };
 
-    let mut module = Module::dynamic("sink");
+    let mut module = Module::dynamic("sink")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let array = ir.array_type_n::<i32, 2>();
@@ -676,7 +676,7 @@ fn assembly_observation_guards_instruction_folders() -> Result<(), IrError> {
         constant_fold_insert_value_instruction, constant_fold_instruction,
     };
 
-    let mut module = Module::dynamic("sink");
+    let mut module = Module::dynamic("sink")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout.globals().add_function_dyn(
@@ -744,7 +744,7 @@ fn assembly_observation_guards_instruction_folders() -> Result<(), IrError> {
 fn assembly_observation_guards_global_constant_users() -> Result<(), IrError> {
     use llvmkit_ir::{AddressSpace, Module};
 
-    let mut module = Module::dynamic("sink");
+    let mut module = Module::dynamic("sink")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let first = layout.globals().add_global("first", 1_i32)?;
@@ -791,7 +791,7 @@ fn assembly_observation_guards_global_constant_users() -> Result<(), IrError> {
 /// must see the same name for repeated references to one identified type.
 #[test]
 fn standalone_type_print_holds_names_until_the_sink_finishes() -> Result<(), IrError> {
-    let mut module = llvmkit_ir::Module::dynamic("type-sink");
+    let mut module = llvmkit_ir::Module::dynamic("type-sink")?;
     let mut layout = module.layout_token();
     let named = layout.types().get_or_insert_named_struct("Before")?;
     let fields = layout.module().struct_type([named.as_type(); 2])?.as_type();

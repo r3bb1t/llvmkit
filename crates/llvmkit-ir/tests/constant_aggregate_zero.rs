@@ -54,7 +54,7 @@ fn initializer_after_replacing<'m>(
 /// aggregate costs nothing, as upstream's `ConstantAggregateZero` costs nothing.
 #[test]
 fn a_zero_aggregate_is_one_constant() {
-    let m = Module::dynamic("zero");
+    let m = Module::dynamic("zero").expect("create test module");
     let ty = ArrayType::of(m.i8_type(), 1 << 40).as_type();
     let zero = ty.null_value().expect("an array has a null value");
     assert!(matches!(
@@ -80,7 +80,7 @@ fn a_zero_aggregate_is_one_constant() {
 /// test isolates the narrowing.
 #[test]
 fn an_element_count_keeps_its_low_32_bits() {
-    let m = Module::dynamic("narrowing");
+    let m = Module::dynamic("narrowing").expect("create test module");
     let i8_ty = m.i8_type();
     let past = ArrayType::of(i8_ty, (1 << 32) + 8).as_type();
     let none_left = ArrayType::of(i8_ty, 1 << 40).as_type();
@@ -121,7 +121,7 @@ fn an_element_count_keeps_its_low_32_bits() {
 /// extracts from an array this long.
 #[test]
 fn extractvalue_reads_one_element_of_a_long_array() -> IrResult<()> {
-    let m = Module::dynamic("extractvalue");
+    let m = Module::dynamic("extractvalue")?;
     let i8_ty = m.i8_type();
     let i32_ty = m.i32_type();
     let past = ArrayType::of(i8_ty, (1 << 32) + 8).as_type();
@@ -159,7 +159,7 @@ fn extractvalue_reads_one_element_of_a_long_array() -> IrResult<()> {
 /// upstream test isolates these arms.
 #[test]
 fn two_spellings_of_zero_are_one_constant() -> IrResult<()> {
-    let mut module = Module::dynamic("zero");
+    let mut module = Module::dynamic("zero")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -219,7 +219,7 @@ fn two_spellings_of_zero_are_one_constant() -> IrResult<()> {
 /// `isa<PoisonValue>` / `isa<UndefValue>` arms of `ConstantArray::getImpl`.
 #[test]
 fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
-    let mut module = Module::dynamic("undef-poison");
+    let mut module = Module::dynamic("undef-poison")?;
     let mut key = module.layout_token();
     let m = key.module();
     let int32_ty = m.i32_type();
@@ -278,7 +278,7 @@ fn an_all_poison_list_is_the_poison_marker() -> IrResult<()> {
 /// upstream test isolates these arms.
 #[test]
 fn a_null_value_is_the_null_of_its_type() -> IrResult<()> {
-    let mut m_owner = Module::dynamic("null-value");
+    let mut m_owner = Module::dynamic("null-value")?;
     let mut m_key = m_owner.layout_token();
     let m = m_key.module();
 
@@ -358,7 +358,7 @@ fn a_null_value_is_the_null_of_its_type() -> IrResult<()> {
 /// elements. llvmkit-specific (D11): no upstream test isolates the arm.
 #[test]
 fn a_zero_aggregate_answers_each_element_from_its_type() -> IrResult<()> {
-    let mut module = Module::dynamic("zero-elements");
+    let mut module = Module::dynamic("zero-elements")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i8_ty = m.i8_type();
@@ -427,7 +427,7 @@ fn a_zero_aggregate_answers_each_element_from_its_type() -> IrResult<()> {
 /// isolates these arms.
 #[test]
 fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<()> {
-    let mut module = Module::dynamic("operand-change");
+    let mut module = Module::dynamic("operand-change")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -537,7 +537,7 @@ fn an_operand_change_to_one_null_or_undef_replaces_the_aggregate() -> IrResult<(
 /// `VectorUtilsTest.cpp` has no case for it.
 #[test]
 fn a_zero_mask_demands_every_lane_as_upstream_answers() -> IrResult<()> {
-    let mut module = Module::dynamic("mask");
+    let mut module = Module::dynamic("mask")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i1_ty = m.bool_type();

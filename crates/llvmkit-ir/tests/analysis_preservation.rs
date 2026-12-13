@@ -131,7 +131,7 @@ fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
         }
     }
 
-    let mut module = Module::dynamic("stale-report");
+    let mut module = Module::dynamic("stale-report")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.function_type_no_parameters(ir.i32_type())?;
@@ -1597,7 +1597,7 @@ fn redirect_then_keeps_surviving_parallel_edge_phi_incoming() -> Result<(), IrEr
 /// llvmkit-specific repair boundary for llvm/lib/IR/Verifier.cpp,
 /// Verifier::verifyDominatesUse. The return still uses the bypassed definition.
 fn repair_fixture() -> IrResult<llvmkit_ir::Module<llvmkit_ir::DynBrand, llvmkit_ir::Verified>> {
-    let mut module = llvmkit_ir::Module::dynamic("verify-before-repair");
+    let mut module = llvmkit_ir::Module::dynamic("verify-before-repair")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();

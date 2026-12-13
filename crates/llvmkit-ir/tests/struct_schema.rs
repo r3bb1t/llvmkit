@@ -558,7 +558,7 @@ fn a_refused_name_mints_no_part_of_a_signature() -> Result<(), IrError> {
 /// positive control: the same call with this module's operand mints it.
 #[test]
 fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
-    let mut other_module = Module::dynamic("other");
+    let mut other_module = Module::dynamic("other")?;
     let mut other_key = other_module.layout_token();
     let other = other_key.module();
     let g = other_key
@@ -572,7 +572,7 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
     let foreign = other_builder.typed_alloca::<i32, _>("p")?;
     let foreign_int = other.i32_type().const_int(1_i32);
 
-    let mut module = Module::dynamic("schema");
+    let mut module = Module::dynamic("schema")?;
     let mut key = module.layout_token();
     let m = key.module();
     let f = key

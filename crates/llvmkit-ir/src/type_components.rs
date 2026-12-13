@@ -38,7 +38,7 @@ mod sealed {
 ///
 /// ```
 /// # use llvmkit_ir::{Module, VectorType, lanes};
-/// let m = Module::dynamic("doc");
+/// let m = Module::dynamic("doc").expect("available module identity");
 /// let v = VectorType::of(m.i32_type(), lanes::<4>());
 /// assert_eq!(v.to_string(), "<4 x i32>");
 /// ```
@@ -201,7 +201,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> VectorType<'ctx, ElemDyn, LenDyn, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{Module, VectorType, lanes};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(VectorType::of(m.f32_type(), lanes::<8>()).to_string(), "<8 x float>");
     /// ```
     pub fn of<T: VectorElement<'ctx, B>>(
@@ -222,7 +222,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> VectorType<'ctx, ElemDyn, LenDyn, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{Module, VectorType, lanes};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(
     ///     VectorType::scalable_of(m.f32_type(), lanes::<8>()).to_string(),
     ///     "<vscale x 8 x float>"
@@ -252,7 +252,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ArrayType<'ctx, ElemDyn, ArrLenDyn, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{ArrayType, Module};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(ArrayType::of(m.i8_type(), 16).to_string(), "[16 x i8]");
     /// ```
     pub fn of<T: ArrayElement<'ctx, B>>(

@@ -9,7 +9,7 @@ use llvmkit_asmparser::parse_error::ParseError;
 use llvmkit_ir::Module;
 
 fn parse_and_render(src: &str) -> String {
-    let mut module = Module::dynamic("phi_real_incomings");
+    let mut module = Module::dynamic("phi_real_incomings").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -20,7 +20,7 @@ fn parse_and_render(src: &str) -> String {
 /// Parse, then verify the produced IR, then render — proving the parsed phi
 /// is not merely printable but structurally coherent.
 fn parse_verify_render(src: &str) -> String {
-    let mut module = Module::dynamic("phi_real_incomings");
+    let mut module = Module::dynamic("phi_real_incomings").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -30,7 +30,7 @@ fn parse_verify_render(src: &str) -> String {
 }
 
 fn parse_err(src: &str) -> ParseError {
-    let mut module = Module::dynamic("phi_real_incomings");
+    let mut module = Module::dynamic("phi_real_incomings").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()

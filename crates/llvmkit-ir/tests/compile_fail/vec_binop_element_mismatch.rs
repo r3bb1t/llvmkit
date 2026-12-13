@@ -9,7 +9,7 @@
 use llvmkit_ir::{Dyn, IrBuilder, Len, Linkage, Module, VectorType, VectorValue, lanes};
 
 fn main() {
-    let mut module = Module::dynamic("vec-elem-mismatch");
+    let mut module = Module::dynamic("vec-elem-mismatch").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

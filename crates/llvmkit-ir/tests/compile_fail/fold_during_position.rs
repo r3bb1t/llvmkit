@@ -6,7 +6,7 @@ use llvmkit_ir::{
 };
 
 fn main() -> IrResult<()> {
-    let mut owner = Module::dynamic("folder");
+    let mut owner = Module::dynamic("folder").expect("create test module");
     let mut key = owner.layout_token();
     let ir = key.module();
     let array = ir

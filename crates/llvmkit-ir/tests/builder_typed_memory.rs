@@ -143,7 +143,7 @@ fn pass_builder_uses_registered_layouts_without_defining_types() -> IrResult<()>
     }
 
     for layout in [Layout::Defined, Layout::Opaque, Layout::Absent] {
-        let mut module = Module::dynamic("function-schema");
+        let mut module = Module::dynamic("function-schema")?;
         let mut key = module.layout_token();
         match layout {
             Layout::Defined => {

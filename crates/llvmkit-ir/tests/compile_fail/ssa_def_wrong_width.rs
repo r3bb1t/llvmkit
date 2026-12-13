@@ -17,7 +17,7 @@
 use llvmkit_ir::{Linkage, Module, SsaState};
 
 fn main() {
-    let mut module = Module::dynamic("ssa-def-wrong-width");
+    let mut module = Module::dynamic("ssa-def-wrong-width").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let void_ty = m.void_type();

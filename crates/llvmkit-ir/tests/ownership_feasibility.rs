@@ -41,10 +41,10 @@ struct ConfiguredValueResult(u32);
 /// llvmkit-specific receiver admission lock for `GlobalValue::setDSOLocal`.
 #[test]
 fn function_dso_local_is_edited_through_its_owner() -> IrResult<()> {
-    let mut module_owner = Module::dynamic("function-owner");
+    let mut module_owner = Module::dynamic("function-owner")?;
     let mut module_layout = module_owner.layout_token();
     let module = module_layout.module();
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other")?;
     let id = module_layout.globals().add_function_dyn(
         "declaration",
         module.function_type_no_parameters(module.i32_type())?,
@@ -65,8 +65,8 @@ fn function_dso_local_is_edited_through_its_owner() -> IrResult<()> {
 /// both refused before publication, even when their arena slots coincide.
 #[test]
 fn function_properties_publish_only_after_admission() -> IrResult<()> {
-    let mut module = Module::dynamic("function-properties");
-    let mut other = Module::dynamic("other");
+    let mut module = Module::dynamic("function-properties")?;
+    let mut other = Module::dynamic("other")?;
     let mut key = module.layout_token();
     let mut foreign = other.layout_token();
     let ir = key.module();
@@ -132,7 +132,7 @@ fn function_properties_publish_only_after_admission() -> IrResult<()> {
 /// Each function field contributes its own edge, even to a shared constant.
 #[test]
 fn function_operand_edits_keep_each_reverse_use() -> IrResult<()> {
-    let mut module = Module::dynamic("function-operands");
+    let mut module = Module::dynamic("function-operands")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let id = key.globals().add_function_dyn(
@@ -161,7 +161,7 @@ fn function_operand_edits_keep_each_reverse_use() -> IrResult<()> {
 /// earlier function attributes and pending group references intact.
 #[test]
 fn resolving_attribute_groups_preflights_every_alignment() -> IrResult<()> {
-    let mut module = Module::dynamic("groups");
+    let mut module = Module::dynamic("groups")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.function_type_no_parameters(ir.i32_type())?;
@@ -235,7 +235,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for ConfiguredValue {
 /// analysis lookup reference is `llvm/unittests/IR/PassManagerTest.cpp`.
 #[test]
 fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
-    let mut module_owner = Module::dynamic("providers");
+    let mut module_owner = Module::dynamic("providers")?;
     let mut module_layout = module_owner.layout_token();
     let module = module_layout.module();
     let function = module_layout.globals().add_function_dyn(
@@ -305,7 +305,7 @@ fn provider_replacement_expires_only_its_bundle() -> IrResult<()> {
 /// reference is `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::CreateAdd`.
 #[test]
 fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> {
-    let mut module = Module::dynamic("immediate");
+    let mut module = Module::dynamic("immediate")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -410,7 +410,7 @@ impl<'context> IrBuilderFolder<'context, DynBrand> for Substitute<'context> {
 /// `llvm/lib/IR/Verifier.cpp::Verifier::verifyDominatesUse`.
 #[test]
 fn scoped_admission_checks_where_a_custom_fold_result_is_defined() -> IrResult<()> {
-    let mut module = Module::dynamic("custom");
+    let mut module = Module::dynamic("custom")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout
@@ -458,7 +458,7 @@ fn scoped_admission_checks_where_a_custom_fold_result_is_defined() -> IrResult<(
 /// `llvm/lib/IR/Verifier.cpp::Verifier::verifyMustTailCall`.
 #[test]
 fn scoped_emission_preserves_a_musttail_suffix() -> IrResult<()> {
-    let mut module = Module::dynamic("musttail");
+    let mut module = Module::dynamic("musttail")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let callee = layout
@@ -531,7 +531,7 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
         }
     }
 
-    let mut module = Module::dynamic("recover");
+    let mut module = Module::dynamic("recover").expect("create test module");
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout
@@ -551,7 +551,7 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
     builder.ret(input)?;
     let id = input.id();
 
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let wrong = foreign_layout.globals().add_function_dyn(
@@ -663,7 +663,7 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for CountInstructions {
 /// `llvm/unittests/IR/PassManagerTest.cpp`.
 #[test]
 fn each_checked_write_expires_independent_results() -> IrResult<()> {
-    let mut module = Module::dynamic("revisions");
+    let mut module = Module::dynamic("revisions")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout
@@ -785,7 +785,7 @@ fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<
         }
     }
 
-    let mut module = Module::dynamic("prefetch");
+    let mut module = Module::dynamic("prefetch")?;
     let function = module
         .layout_token()
         .globals()
@@ -841,7 +841,7 @@ fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<
         Err(IrError::VerifierFailure { .. })
     ));
 
-    let mut module = Module::dynamic("function-member");
+    let mut module = Module::dynamic("function-member").expect("create test module");
     module
         .layout_token()
         .globals()
@@ -859,8 +859,8 @@ fn mutating_drivers_return_verified_owners_after_prefetch_refusal() -> IrResult<
 /// upstream placement rule is `llvm/lib/IR/Verifier.cpp::verifyDominatesUse`.
 #[test]
 fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
-    let mut module = Module::dynamic("typed-availability");
-    let other = Module::dynamic("foreign");
+    let mut module = Module::dynamic("typed-availability")?;
+    let other = Module::dynamic("foreign")?;
     let pointer = |module: &Module<DynBrand>| -> IrResult<PointerValueId<Space<5>, DynBrand>> {
         Ok(PointerValue::<Space<5>, _>::try_from(
             module.ptr_type_in::<5>().const_null().as_erased(),
@@ -901,8 +901,8 @@ fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
 /// and `Instruction::setMetadata` in the matching IR classes.
 #[test]
 fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
-    let mut module = Module::dynamic("owner");
-    let mut foreign = Module::dynamic("foreign");
+    let mut module = Module::dynamic("owner")?;
+    let mut foreign = Module::dynamic("foreign")?;
     let global = module.layout_token().globals().add_global("target", 0i32)?;
     assert!(matches!(
         foreign.layout_token().globals().edit_global(global),
@@ -978,7 +978,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for CountAttachments {
 /// `llvm/lib/IR/Metadata.cpp`.
 #[test]
 fn metadata_edit_expires_live_acquisitions_after_an_owned_snapshot() -> IrResult<()> {
-    let mut module = Module::dynamic("attachment-revision");
+    let mut module = Module::dynamic("attachment-revision")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout
@@ -1026,7 +1026,7 @@ fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
         Err(BuilderError::OperandUnavailable.into())
     }
 
-    let module = Module::dynamic("module-recovery").verify()?;
+    let module = Module::dynamic("module-recovery")?.verify()?;
     let original_id = module.id();
     let failure = run_module_pass_recover(
         inspect_then_rewrite(|_: ModuleView<'_, DynBrand>| Some("marker"), edit),
@@ -1063,7 +1063,7 @@ fn unused_builder_recovers_the_verified_function_owner() -> IrResult<()> {
         Err(BuilderError::OperandUnavailable.into())
     }
 
-    let mut module = Module::dynamic("unused-builder");
+    let mut module = Module::dynamic("unused-builder")?;
     let mut layout = module.layout_token();
     let function = layout
         .globals()
@@ -1101,7 +1101,7 @@ fn unused_module_editor_recovers_the_verified_owner() -> IrResult<()> {
         let _declarations = editor.globals();
         Err(BuilderError::OperandUnavailable.into())
     }
-    let module = Module::dynamic("unused-globals").verify()?;
+    let module = Module::dynamic("unused-globals")?.verify()?;
     let original = module.id();
     let failure = run_module_pass_recover(
         inspect_then_rewrite(|_: ModuleView<'_, DynBrand>| Some(()), refuse),
@@ -1133,7 +1133,9 @@ fn empty_module_edits_report_no_invalidation() -> IrResult<()> {
         let _functions = editor.patch_functions()?;
         Ok(())
     };
-    let module = Module::dynamic("unused-pass").verify()?;
+    let module = Module::dynamic("unused-pass")
+        .expect("create test module")
+        .verify()?;
     let mut analyses = Analyses::new();
     let events = Rc::new(Cell::new(0));
     let observed = Rc::clone(&events);

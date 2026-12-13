@@ -8,7 +8,7 @@
 use llvmkit_ir::Module;
 
 fn main() {
-    let m = Module::dynamic("m");
+    let m = Module::dynamic("m").expect("create test module");
     let verified = m.verify().expect("verifies");
     let _ = verified.as_view().get_or_insert_named_struct("S");
     let _ = verified.as_view().anonymous_identified_struct();

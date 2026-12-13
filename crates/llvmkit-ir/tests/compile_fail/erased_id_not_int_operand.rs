@@ -35,7 +35,7 @@ where
 }
 
 fn main() {
-    let mut m_owner = Module::dynamic("c");
+    let mut m_owner = Module::dynamic("c").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let i32_ty = m.i32_type();

@@ -4,7 +4,7 @@ use llvmkit_asmparser::{ll_parser::Parser, parse_error::ParseError};
 use llvmkit_ir::Module;
 
 fn parse_and_render(src: &str) -> String {
-    let mut module = Module::dynamic("parser_intrinsics");
+    let mut module = Module::dynamic("parser_intrinsics").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -13,7 +13,7 @@ fn parse_and_render(src: &str) -> String {
 }
 
 fn parse_err(src: &str) -> ParseError {
-    let mut module = Module::dynamic("parser_intrinsics_err");
+    let mut module = Module::dynamic("parser_intrinsics_err").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -191,7 +191,7 @@ fn upstream_intrinsic_addr_taken_fixture_messages_match() {
         .filter(|line| !line.contains("my.custom.intrinsic") && !line.trim().starts_with(';'))
         .collect::<Vec<_>>()
         .join("\n");
-    let mut module = Module::dynamic("intrinsic_addr_taken");
+    let mut module = Module::dynamic("intrinsic_addr_taken").expect("create test module");
     Parser::new(g1.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()

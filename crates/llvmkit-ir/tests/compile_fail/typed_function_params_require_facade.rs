@@ -5,7 +5,7 @@
 use llvmkit_ir::{FunctionParam, FunctionParamList, Linkage, Module};
 
 fn main() {
-    let mut m = Module::dynamic("typed-params-require-facade");
+    let mut m = Module::dynamic("typed-params-require-facade").expect("create test module");
     let raw = m
         .resolve(
             m.layout_token()

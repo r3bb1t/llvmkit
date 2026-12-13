@@ -3783,7 +3783,7 @@ mod tests {
     /// occurrence alone, even when both operands originally name the same value.
     #[test]
     fn atomic_exchange_publishes_only_the_selected_use_and_expires_the_match() -> IrResult<()> {
-        let mut module = Module::dynamic("exchange");
+        let mut module = Module::dynamic("exchange")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let pointer = ir.ptr_type_in::<0>().as_type();

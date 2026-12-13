@@ -15,7 +15,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module, NoFolder};
 
 fn main() {
-    let mut a_module = Module::dynamic("a");
+    let mut a_module = Module::dynamic("a").expect("create test module");
     let mut a_key = a_module.layout_token();
     let a = a_key.module();
     let i32_ty = a.i32_type();
@@ -41,7 +41,7 @@ fn main() {
         .expect("add");
     b0.ret(a.resolve(sum).expect("live ID")).expect("ret");
     let a = a_module.verify().expect("verifies");
-    let mut b = Module::dynamic("b");
+    let mut b = Module::dynamic("b").expect("create test module");
     a.resolve(sum)
         .expect("live ID")
         .set_name(&mut b.layout_token(), "renamed");

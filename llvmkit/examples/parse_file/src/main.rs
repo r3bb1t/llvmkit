@@ -13,15 +13,14 @@
 //! no `ModuleSummaryIndex`). On a lex/parse error, prints a
 //! `path:line:col: message` diagnostic, the offending source line and a caret
 //! underline, against a [`SourceMap`] over the original bytes, and exits with
-//! status 1.
+//! status 1. Identity exhaustion occurs before lexing and has no source
+//! line to highlight.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser as _;
-use llvmkit::asmparser::ll_parser::Parser;
-use llvmkit::asmparser::parse_error::ParseError;
-use llvmkit::ir::module_new;
+use llvmkit::asmparser::{ParseError, ParserConfig, parse_assembly_with_name};
 use llvmkit::support::SourceMap;
 
 #[derive(clap::Parser)]
@@ -47,28 +46,15 @@ fn main() -> ExitCode {
     // The module owns every arena the parse fills, so parser state dies with
     // it (mirrors upstream `LLVMContext` ownership).
     let module_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("input");
-    let mut module = module_new!(module_name).expect("fresh module");
-    // The parser owns the module's layout token while it runs; `m` is the
-    // module reference that outlives the parser.
-    let key = module.layout_token();
-    let m = key.module();
-    let parser = match Parser::new(&bytes, key) {
-        Ok(p) => p,
-        Err(err) => {
-            report_error(&path, &bytes, &err);
-            return ExitCode::from(1);
-        }
-    };
-
-    match parser.parse_module() {
-        Ok(_parsed) => {
-            // `_parsed.slot_mapping` carries the numbered and named slot
-            // tables for follow-on `parse_type_with_slots` /
-            // `parse_constant_value_with_slots` calls; this example just
-            // round-trips the module.
-            print!("{m}");
-            ExitCode::SUCCESS
-        }
+    match parse_assembly_with_name(
+        module_name,
+        &bytes,
+        &ParserConfig::DEFAULT,
+        |module, _parsed| {
+            print!("{module}");
+        },
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             report_error(&path, &bytes, &err);
             ExitCode::from(1)
@@ -77,6 +63,10 @@ fn main() -> ExitCode {
 }
 
 fn report_error(path: &Path, src: &[u8], err: &ParseError) {
+    if matches!(err, ParseError::ModuleIdentityExhausted(_)) {
+        eprintln!("error: {err}");
+        return;
+    }
     let sm = SourceMap::new(src);
     let span = err.loc();
     let at = sm.line_col(span.start);

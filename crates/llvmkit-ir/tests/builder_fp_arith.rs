@@ -17,7 +17,7 @@ use llvmkit_ir::{
 };
 
 fn build_f32_fn(op: &str) -> Result<String, IrError> {
-    let mut module = Module::dynamic("fp");
+    let mut module = Module::dynamic("fp")?;
     let mut key = module.layout_token();
     let m = key.module();
     let f32_ty = m.f32_type();

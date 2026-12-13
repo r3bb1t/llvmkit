@@ -8,7 +8,7 @@
 use llvmkit_ir::{AddressSpace, Module, TypedPointerType};
 
 fn main() {
-    let m = Module::dynamic("c");
+    let m = Module::dynamic("c").expect("create test module");
     let tp = TypedPointerType::of(m.i32_type(), AddressSpace::DEFAULT);
     let _ = m.function_type(m.void_type(), [tp]);
     let _ = m.array_type(tp, 2);

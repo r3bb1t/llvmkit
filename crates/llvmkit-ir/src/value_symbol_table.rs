@@ -334,7 +334,7 @@ mod tests {
     /// counter steps by one.
     #[test]
     fn the_unique_name_counter_wraps_like_upstreams_uint32_t() {
-        let mut owner = crate::Module::dynamic("instruction-name");
+        let mut owner = crate::Module::dynamic("instruction-name").expect("create test module");
         let layout = owner.layout_token();
         let core = layout.module().core_ref();
         let table = ValueSymbolTable::new();
@@ -369,7 +369,7 @@ mod tests {
     /// `llvm/lib/IR/ValueSymbolTable.cpp::ValueSymbolTable::makeUniqueName`.
     #[test]
     fn checked_name_publication_preserves_the_next_suffix_on_refusal() {
-        let mut owner = crate::Module::dynamic("instruction-name");
+        let mut owner = crate::Module::dynamic("instruction-name").expect("create test module");
         let layout = owner.layout_token();
         let core = layout.module().core_ref();
         let table = ValueSymbolTable::new();

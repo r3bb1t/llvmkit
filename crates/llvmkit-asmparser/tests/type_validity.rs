@@ -103,7 +103,7 @@ fn upstream_label_parameter_is_rejected() {
 #[test]
 fn upstream_target_type_with_the_vector_property_verifies() {
     const SOURCE: &str = include_str!("fixtures/upstream/Verifier/target-ext-vector.ll");
-    let mut m = Module::dynamic("type_validity");
+    let mut m = Module::dynamic("type_validity").expect("create test module");
     Parser::new(SOURCE.as_bytes(), m.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -151,7 +151,7 @@ fn an_array_constant_of_a_non_array_element_is_refused_at_its_first_element() {
             "{source}"
         );
     }
-    let mut m = Module::dynamic("type_validity");
+    let mut m = Module::dynamic("type_validity").expect("create test module");
     Parser::new(
         b"@g = global [2 x i32] [i32 1, i32 2]\n".as_slice(),
         m.layout_token(),
@@ -175,7 +175,7 @@ fn an_array_constant_of_a_non_array_element_is_refused_at_its_first_element() {
 #[test]
 fn a_bare_void_is_refused_by_the_standalone_type_parser() {
     const SOURCE: &[u8] = b"void";
-    let mut owner = Module::dynamic("type_validity");
+    let mut owner = Module::dynamic("type_validity").expect("create test module");
     let mut key = owner.layout_token();
     for error in [
         parse_type(SOURCE, &mut key).expect_err("`parse_type` refuses a bare `void`"),
@@ -259,7 +259,7 @@ fn an_array_or_vector_type_reports_upstream_syntax_errors() {
             "{source}"
         );
     }
-    let mut owner = Module::dynamic("type_validity");
+    let mut owner = Module::dynamic("type_validity").expect("create test module");
     let mut key = owner.layout_token();
     let widest = parse_type(b"[18446744073709551615 x i8]", &mut key).expect("the count fits");
     assert_eq!(widest.to_string(), "[18446744073709551615 x i8]");
@@ -496,7 +496,7 @@ impl Container {
 /// prints nothing against the vendored `llvmorg-22.1.4` tree.
 #[test]
 fn the_builder_and_the_parser_agree_on_every_derived_type() {
-    let mut module = Module::dynamic("agreement");
+    let mut module = Module::dynamic("agreement").expect("create test module");
     let key = module.layout_token();
     let m = key.module();
     let mut grid = grid_slots(key);
@@ -563,7 +563,7 @@ fn the_builder_and_the_parser_agree_on_every_derived_type() {
 /// upstream counterpart, for the reason the law above gives.
 #[test]
 fn the_builder_and_the_parser_agree_at_the_numeric_limits() {
-    let mut owner = Module::dynamic("agreement");
+    let mut owner = Module::dynamic("agreement").expect("create test module");
     let mut key = owner.layout_token();
     let m = key.module();
 
@@ -633,7 +633,7 @@ fn the_builder_and_the_parser_agree_at_the_numeric_limits() {
 /// ([`a_bare_void_is_refused_by_the_standalone_type_parser`]).
 #[test]
 fn each_element_spells_the_type_the_builder_builds() {
-    let mut module = Module::dynamic("agreement");
+    let mut module = Module::dynamic("agreement").expect("create test module");
     let key = module.layout_token();
     let m = key.module();
     let mut grid = grid_slots(key);
@@ -673,7 +673,7 @@ fn each_container_spells_its_upstream_syntax() {
             "void (i32)",
         ]
     );
-    let mut owner = Module::dynamic("agreement");
+    let mut owner = Module::dynamic("agreement").expect("create test module");
     let mut key = owner.layout_token();
     for text in &spelled {
         parse_type(text.as_bytes(), &mut key).unwrap_or_else(|e| panic!("`{text}`: {e}"));

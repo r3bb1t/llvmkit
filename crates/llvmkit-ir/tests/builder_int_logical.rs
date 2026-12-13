@@ -12,7 +12,7 @@
 use llvmkit_ir::{Dyn, IntValue, IrBuilder, IrError, Linkage, Module};
 
 fn module_with(op: &str) -> Result<String, IrError> {
-    let mut module = Module::dynamic("logical");
+    let mut module = Module::dynamic("logical")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

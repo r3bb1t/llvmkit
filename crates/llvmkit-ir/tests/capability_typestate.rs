@@ -41,7 +41,7 @@ fn a_modules_state_decides_the_capability_of_its_handles() {
 /// (D1, D8).
 #[test]
 fn a_type_minted_through_a_module_view_is_read_only() {
-    let m = Module::dynamic("m");
+    let m = Module::dynamic("m").expect("create test module");
     assert_eq!(capability(m.i32_type()), TypeId::of::<Mutable>());
     assert_eq!(capability(m.as_view().i32_type()), TypeId::of::<ReadOnly>());
     let array = m
@@ -57,7 +57,7 @@ fn a_type_minted_through_a_module_view_is_read_only() {
 /// through the unverified module is `Mutable`. llvmkit-specific (D1, D8).
 #[test]
 fn a_verified_modules_values_are_read_only() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -99,7 +99,7 @@ fn a_verified_modules_values_are_read_only() {
 /// before anything is built. llvmkit-specific (D1, D7).
 #[test]
 fn a_builder_admits_a_read_only_operand_and_refuses_a_foreign_one() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -122,7 +122,7 @@ fn a_builder_admits_a_read_only_operand_and_refuses_a_foreign_one() {
         .expect("the block is the builder's module's");
     let read_only = m.as_view().i32_type().const_int(1_i32);
     assert_eq!(capability(read_only), TypeId::of::<ReadOnly>());
-    let other = Module::dynamic("other");
+    let other = Module::dynamic("other").expect("create test module");
     let foreign = other.as_view().i32_type().const_int(1_i32);
 
     let before = format!("{m}");
@@ -150,7 +150,7 @@ fn a_builder_admits_a_read_only_operand_and_refuses_a_foreign_one() {
 /// module are `Mutable`. llvmkit-specific (D1, D8).
 #[test]
 fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -331,7 +331,7 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
 /// is `Mutable`. llvmkit-specific (D1, D8).
 #[test]
 fn an_intrinsic_signature_takes_the_modules_capability() {
-    let m = Module::dynamic("m");
+    let m = Module::dynamic("m").expect("create test module");
     let i32_ty = m.i32_type().as_type();
     let descriptor = IntrinsicDescriptor::new(IntrinsicId::ABS, [i32_ty]).expect("descriptor");
     let mutable = TypeId::of::<Mutable>();
@@ -374,10 +374,10 @@ fn an_intrinsic_signature_takes_the_modules_capability() {
 /// `IrError::ForeignType`, installing nothing. llvmkit-specific (D1, D7).
 #[test]
 fn the_global_builders_admit_a_read_only_value_type_and_refuse_a_foreign_one() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
-    let other = Module::dynamic("other");
+    let other = Module::dynamic("other").expect("create test module");
     let own = m.as_view().i32_type();
     let foreign = other.as_view().i32_type();
     assert_eq!(capability(own), TypeId::of::<ReadOnly>());
@@ -427,7 +427,7 @@ fn the_global_builders_admit_a_read_only_value_type_and_refuse_a_foreign_one() {
 /// before anything is built. llvmkit-specific (D1, D7).
 #[test]
 fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -459,7 +459,7 @@ fn a_builder_admits_a_read_only_callee_and_refuses_a_foreign_one() {
         .expect("the block is the builder's module's");
     let read_only = m.resolve(callee).expect("live ID").read_only();
     assert_eq!(capability(read_only), TypeId::of::<ReadOnly>());
-    let mut other_owner = Module::dynamic("other");
+    let mut other_owner = Module::dynamic("other").expect("create test module");
     let mut other_layout = other_owner.layout_token();
     let other = other_layout.module();
     let other_callee = other_layout
@@ -675,7 +675,7 @@ fn block_view_routes<S: ModuleState>(m: &Module<DynBrand, S>) -> [(&'static str,
 /// llvmkit-specific (D1, D8).
 #[test]
 fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i1_ty = m.bool_type();
@@ -828,7 +828,7 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
 /// capability.
 #[test]
 fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -918,7 +918,7 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
 fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), IrError> {
     use llvmkit_ir::{DominatorTree, FunctionCfg, IntPredicate};
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -1058,7 +1058,7 @@ fn an_inspect_pass_sees_only_read_only_instruction_views() {
         }
     }
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -1149,7 +1149,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
         }
     }
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -1226,7 +1226,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
 fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Result<(), IrError> {
     use llvmkit_ir::SsaState;
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let callee = key
@@ -1290,7 +1290,7 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
     // ones, and a `ReshapeCfg` pass holds no module token to re-mint them. In
     // a module of its own, which is never verified — the blocks stay
     // unterminated.
-    let mut scratch_module = Module::dynamic("scratch");
+    let mut scratch_module = Module::dynamic("scratch")?;
     let mut scratch_key = scratch_module.layout_token();
     let scratch = scratch_key.module();
     let p = scratch_key
@@ -1315,7 +1315,7 @@ fn typed_values_keep_the_capability_and_authoring_entries_take_either() -> Resul
 
     // Admitting is still checking: a function of another module is refused,
     // whatever its capability.
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other")?;
     let foreign = other
         .layout_token()
         .globals()
@@ -1389,7 +1389,7 @@ fn a_patch_body_pass_builds_with_a_type_read_through_its_view() -> Result<(), Ir
         }
     }
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -1406,7 +1406,7 @@ fn a_patch_body_pass_builds_with_a_type_read_through_its_view() -> Result<(), Ir
     let builder = IrBuilder::new_for::<Dyn>(&mut key)
         .position_before(ret.placed().expect("attached anchor"))?;
     // A type of another module is refused before anything is built.
-    let other = Module::dynamic("other");
+    let other = Module::dynamic("other")?;
     let refused = builder.trunc::<i32, i8, _, _>(parameter, other.as_view().i8_type(), "u");
     assert!(matches!(refused, Err(IrError::ForeignType)), "{refused:?}");
     let at = builder.save_insert_point();

@@ -9,7 +9,7 @@
 use llvmkit_ir::Module;
 
 fn main() {
-    let mut m_owner = Module::dynamic("t");
+    let mut m_owner = Module::dynamic("t").expect("create test module");
     let mut m_key = m_owner.layout_token();
     let m = m_key.module();
     let i32_ty = m.i32_type();

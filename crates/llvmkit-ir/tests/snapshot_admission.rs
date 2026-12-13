@@ -103,8 +103,8 @@ fn check_membership(local: &Body<'_>, other: &Body<'_>) {
 /// Dynamic modules can instead assign the same slot to unrelated objects.
 #[test]
 fn matching_slots_do_not_prove_snapshot_membership() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let mut right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let mut right = Module::dynamic("right")?;
     let local = body(&mut left.layout_token(), "f")?;
     let other = body(&mut right.layout_token(), "f")?;
     check_membership(&local, &other);
@@ -115,7 +115,7 @@ fn matching_slots_do_not_prove_snapshot_membership() -> IrResult<()> {
 /// concerns blocks in the function, distinct from a missing snapshot member.
 #[test]
 fn absent_blocks_and_uses_are_not_unreachable_members() -> IrResult<()> {
-    let mut module = Module::dynamic("local");
+    let mut module = Module::dynamic("local")?;
     let mut layout = module.layout_token();
     let local = body(&mut layout, "f")?;
     let other = body(&mut layout, "g")?;
@@ -139,8 +139,8 @@ fn absent_blocks_and_uses_are_not_unreachable_members() -> IrResult<()> {
 /// Analysis/DomConditionCache.h distinguish objects from different modules.
 #[test]
 fn caches_never_rebind_an_assumption_or_branch_in_another_module() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let mut right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let mut right = Module::dynamic("right")?;
     let local = body(&mut left.layout_token(), "f")?;
     let other = body(&mut right.layout_token(), "f")?;
     let assumptions = AssumptionCache::new(local.function.into());
@@ -182,8 +182,8 @@ fn caches_never_rebind_an_assumption_or_branch_in_another_module() -> IrResult<(
 /// reason about positions in the same function.
 #[test]
 fn assumption_ranges_require_a_common_function() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let mut right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let mut right = Module::dynamic("right")?;
     let mut layout = left.layout_token();
     let local = body(&mut layout, "f")?;
     let sibling = body(&mut layout, "g")?;
@@ -219,7 +219,7 @@ fn assumption_ranges_require_a_common_function() -> IrResult<()> {
 /// cannot issue a live view of a removed instruction.
 #[test]
 fn erased_assumptions_and_branches_are_not_reissued() -> IrResult<()> {
-    let mut module = Module::dynamic("cache");
+    let mut module = Module::dynamic("cache")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -275,7 +275,7 @@ fn erased_assumptions_and_branches_are_not_reissued() -> IrResult<()> {
 /// position in a tree captured before that edge existed.
 #[test]
 fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
-    let mut module = Module::dynamic("phi");
+    let mut module = Module::dynamic("phi")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -318,8 +318,8 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
 fn branch_facts_require_the_tree_and_context_to_share_the_branch_owner() -> IrResult<()> {
     use llvmkit_ir::{KnownBits, ValueTrackingQuery, compute_known_bits_from_context};
 
-    let mut left = Module::dynamic("left");
-    let mut right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let mut right = Module::dynamic("right")?;
     let local = body(&mut left.layout_token(), "f")?;
     let other = body(&mut right.layout_token(), "f")?;
     let layout = local.argument.module().data_layout();

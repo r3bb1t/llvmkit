@@ -12,7 +12,7 @@ struct CpuState {
 }
 
 fn main() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f = key

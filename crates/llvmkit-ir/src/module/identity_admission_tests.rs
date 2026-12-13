@@ -8,7 +8,7 @@ use super::*;
 /// Acquiring a new range requires a coherent owner.
 #[test]
 fn interrupted_globals_refuse_new_snapshots_and_preserve_old_membership() -> IrResult<()> {
-    let mut module = Module::dynamic("global-snapshot");
+    let mut module = Module::dynamic("global-snapshot")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let first = layout.globals().add_global("first", 1_i32)?;
@@ -40,7 +40,7 @@ fn interrupted_globals_refuse_new_snapshots_and_preserve_old_membership() -> IrR
 /// survives interruption, but a new lookup must not issue an identity.
 #[test]
 fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
-    let mut module = Module::dynamic("metadata");
+    let mut module = Module::dynamic("metadata")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let value = layout.metadata_constant(ir.i32_type().const_int(5_i32))?;
@@ -74,7 +74,7 @@ fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
 /// COMDAT reached through its attached global.
 #[test]
 fn interrupted_type_and_comdat_indexes_refuse_new_lookups() -> IrResult<()> {
-    let mut module = Module::dynamic("declarations");
+    let mut module = Module::dynamic("declarations")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = layout.types().get_or_insert_named_struct("T")?;
@@ -108,7 +108,7 @@ fn interrupted_type_and_comdat_indexes_refuse_new_lookups() -> IrResult<()> {
 /// a coherent owner, even for an empty parameter list.
 #[test]
 fn interrupted_owner_refuses_fresh_signature_evidence() -> IrResult<()> {
-    let mut module = Module::dynamic("signature");
+    let mut module = Module::dynamic("signature")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let fixed = key
@@ -189,7 +189,7 @@ fn interrupted_owner_refuses_fresh_signature_evidence() -> IrResult<()> {
 /// or distinguish a missing function from a failed lookup.
 #[test]
 fn interrupted_symbol_table_cannot_issue_named_ids() -> IrResult<()> {
-    let mut module = Module::dynamic("names");
+    let mut module = Module::dynamic("names")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type();
@@ -238,7 +238,7 @@ fn interrupted_symbol_table_cannot_issue_named_ids() -> IrResult<()> {
 /// erasure or cloning handle.
 #[test]
 fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
-    let mut module = Module::dynamic("instruction");
+    let mut module = Module::dynamic("instruction")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -329,7 +329,7 @@ fn interrupted_signature_callback_cannot_finish_narrowing() -> IrResult<()> {
         }
     }
 
-    let mut module = Module::dynamic("callback");
+    let mut module = Module::dynamic("callback").expect("create test module");
     let mut key = module.layout_token();
     let ir = key.module();
     let id = key
@@ -348,7 +348,7 @@ fn interrupted_signature_callback_cannot_finish_narrowing() -> IrResult<()> {
 /// through this shortcut or through a field of an interrupted aggregate.
 #[test]
 fn interrupted_aggregate_cannot_be_folded_by_projection() -> IrResult<()> {
-    let mut module = Module::dynamic("projection");
+    let mut module = Module::dynamic("projection")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let element = ir.i32_type().const_int(2_i32).as_constant();
@@ -397,8 +397,8 @@ fn worklist_skips_a_foreign_instruction_at_the_same_slot() -> IrResult<()> {
         Ok(ir.resolve(sum)?.as_erased().id())
     }
 
-    let mut local = Module::dynamic("local");
-    let mut foreign = Module::dynamic("foreign");
+    let mut local = Module::dynamic("local")?;
+    let mut foreign = Module::dynamic("foreign")?;
     let wanted = seed(&mut local)?;
     let other = seed(&mut foreign)?;
     assert_eq!(
@@ -421,7 +421,7 @@ fn worklist_skips_a_foreign_instruction_at_the_same_slot() -> IrResult<()> {
 fn verified_pass_exit_reuses_only_current_walks() -> IrResult<()> {
     use crate::verifier::MODULE_WALKS;
     let start = MODULE_WALKS.get();
-    let module = Module::dynamic("walks").verify()?;
+    let module = Module::dynamic("walks")?.verify()?;
     let module = module.into_pass_token();
     module.core_ref().begin_semantic_edit()?.complete();
     module.as_view().verify_for_pass()?;
@@ -461,7 +461,7 @@ fn verified_pass_exit_reuses_only_current_walks() -> IrResult<()> {
 #[test]
 fn verifier_witness_includes_constant_users() -> IrResult<()> {
     use crate::verifier::MODULE_WALKS;
-    let mut module = Module::dynamic("constant-users")
+    let mut module = Module::dynamic("constant-users")?
         .verify()?
         .into_pass_token();
     let start = MODULE_WALKS.get();
@@ -496,7 +496,7 @@ fn interrupted_alias_refuses_fresh_membership_and_target_reads() -> IrResult<()>
     use crate::{pointer_base_with_constant_offset, underlying_object};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    let mut module = Module::dynamic("alias-interruption");
+    let mut module = Module::dynamic("alias-interruption")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     assert!(ir.global_empty()?);
@@ -584,7 +584,7 @@ fn interrupted_ifunc_refuses_fresh_membership_and_resolver_reads() -> IrResult<(
     use crate::IrBuilder;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    let mut module = Module::dynamic("ifunc-interruption");
+    let mut module = Module::dynamic("ifunc-interruption")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     assert!(ir.ifunc_empty()?);

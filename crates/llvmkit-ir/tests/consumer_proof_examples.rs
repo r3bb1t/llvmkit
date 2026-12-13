@@ -56,7 +56,7 @@ fn lifter_session_example_emits_locked_ir() -> Result<(), IrError> {
     // Function-pointer coercion: marks `main` as used without running it.
     let _: fn() = lifter_session_example::main;
 
-    let mut session = LifterSession::new(Module::dynamic("lifted"), PROGRAM)?;
+    let mut session = LifterSession::new(Module::dynamic("lifted")?, PROGRAM)?;
     let lifted = lifter_session_example::drive(&mut session, false)?;
     assert_eq!(lifted, PROGRAM.len());
 
@@ -73,7 +73,7 @@ fn lifter_session_example_emits_locked_ir() -> Result<(), IrError> {
 /// byte-identical IR.
 #[test]
 fn a_lifter_session_survives_being_moved_between_steps() -> Result<(), IrError> {
-    let session = LifterSession::new(Module::dynamic("lifted"), PROGRAM)?;
+    let session = LifterSession::new(Module::dynamic("lifted")?, PROGRAM)?;
 
     let mut addrs = Vec::new();
     let mut sizes = Vec::new();

@@ -33,7 +33,7 @@ fn call_at_any_capability<'a, C: Capability>(
 }
 
 fn main() {
-    let mut other_module = Module::dynamic("other");
+    let mut other_module = Module::dynamic("other").expect("create test module");
     let mut other_key = other_module.layout_token();
     let other = other_key.module();
     let g = other_key
@@ -52,7 +52,7 @@ fn main() {
         .append_basic_block(&mut other_key, "dest")
         .expect("append block");
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

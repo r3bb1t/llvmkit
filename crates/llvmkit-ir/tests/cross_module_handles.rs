@@ -223,10 +223,10 @@ fn not_refused(outcomes: Vec<(&'static str, Result<(), IrError>)>) -> Vec<String
 /// takes `Value *` operands.
 #[test]
 fn a_builder_rejects_a_value_view_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_constant = foreign.i32_type().const_int(7i32);
     let b = builder(&mut home_key, "f");
 
@@ -250,10 +250,10 @@ fn a_builder_rejects_a_value_view_from_another_module() {
 /// takes a `Value *`.
 #[test]
 fn a_builder_rejects_an_erased_value_view_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_constant = foreign.i32_type().const_int(7i32);
     let b = builder(&mut home_key, "f");
 
@@ -277,10 +277,10 @@ fn a_builder_rejects_an_erased_value_view_from_another_module() {
 /// operands.
 #[test]
 fn an_int_operand_rejects_an_int_value_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_value: IntValue<'_, i32, DynBrand> = foreign
         .i32_type()
         .const_int(7i32)
@@ -306,10 +306,10 @@ fn an_int_operand_rejects_an_int_value_from_another_module() {
 /// takes `Value *` operands.
 #[test]
 fn a_float_operand_rejects_a_value_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_constant = foreign.f32_type().const_float(1.0);
     let foreign_value: FloatValue<'_, f32, DynBrand> = foreign_constant
         .as_erased()
@@ -342,10 +342,10 @@ fn a_float_operand_rejects_a_value_from_another_module() {
 /// takes a `Value *`.
 #[test]
 fn a_pointer_operand_rejects_a_value_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_null = foreign.ptr_type_in::<0>().const_null();
     let foreign_pointer: PointerValue<'_, llvmkit_ir::SpaceDyn, DynBrand> = foreign_null
         .as_erased()
@@ -378,10 +378,10 @@ fn a_pointer_operand_rejects_a_value_from_another_module() {
 /// takes `Value *` arms.
 #[test]
 fn a_select_arm_rejects_a_value_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let int_arm: IntValue<'_, i32, DynBrand> = foreign
         .i32_type()
         .const_int(1i32)
@@ -430,10 +430,10 @@ fn a_select_arm_rejects_a_value_from_another_module() {
 /// is the nearest check, after the fact.
 #[test]
 fn a_callee_rejects_a_function_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let foreign_ty = foreign
@@ -465,10 +465,10 @@ fn a_callee_rejects_a_function_from_another_module() {
 /// `FunctionCallee`.
 #[test]
 fn a_typed_callee_rejects_a_function_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let g = foreign
         .layout_token()
         .globals()
@@ -494,10 +494,10 @@ fn a_typed_callee_rejects_a_function_from_another_module() {
 /// after the fact.
 #[test]
 fn a_branch_target_rejects_a_block_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_owner.layout_token();
     let foreign = foreign_key.module();
     let foreign_block = open_block(&mut foreign_key, "g");
@@ -547,10 +547,10 @@ fn a_branch_target_rejects_a_block_from_another_module() {
 /// takes `ArrayRef<Constant *>`.
 #[test]
 fn a_constant_operand_rejects_a_constant_from_another_module() {
-    let mut owner = Module::dynamic("home");
+    let mut owner = Module::dynamic("home").expect("create test module");
     let mut key = owner.layout_token();
     let home = key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let array = ArrayType::of(home.i32_type(), 1);
 
     let before = format!("{home}");
@@ -587,10 +587,10 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
         },
     };
     let _ = rust_nest.pair.first + rust_nest.pair.second;
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let g = foreign
         .layout_token()
         .globals()
@@ -682,10 +682,10 @@ fn a_struct_schema_operand_rejects_a_value_from_another_module() {
 /// (`lib/IR/Globals.cpp`) takes the initializer as a `Constant *`.
 #[test]
 fn a_global_builder_rejects_an_initializer_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_zero = foreign.i32_type().const_int(0i32);
     let result = home_key
         .globals()
@@ -706,10 +706,10 @@ fn a_global_builder_rejects_an_initializer_from_another_module() {
 /// (`lib/IR/Globals.cpp`) stores a `Constant *`.
 #[test]
 fn set_initializer_rejects_a_constant_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let global = home_key
         .globals()
         .add_global("g", home.i32_type().const_int(3i32))
@@ -735,8 +735,8 @@ fn set_initializer_rejects_a_constant_from_another_module() {
 /// takes a `Value *`.
 #[test]
 fn metadata_constant_still_rejects_a_constant_from_another_module() {
-    let mut home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let mut home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let result = home
         .layout_token()
         .metadata_constant(foreign.i32_type().const_int(1i32));
@@ -751,10 +751,10 @@ fn metadata_constant_still_rejects_a_constant_from_another_module() {
 /// (`lib/IR/Globals.cpp`) takes a `Type *`, uniqued per `LLVMContext`.
 #[test]
 fn a_global_builder_rejects_a_value_type_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let result = home_key
         .globals()
         .global_builder("g", foreign.i32_type().as_type())
@@ -776,8 +776,8 @@ fn a_global_builder_rejects_a_value_type_from_another_module() {
 /// per `LLVMContext`.
 #[test]
 fn the_vector_constructors_reject_an_element_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let view = home.as_view();
     let element = foreign.i32_type().as_type();
     let problems = not_refused(vec![
@@ -834,10 +834,10 @@ fn the_vector_constructors_reject_an_element_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn the_struct_constructors_reject_an_element_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let view = home.as_view();
     let element = foreign.i32_type().as_type();
     let problems = not_refused(vec![
@@ -901,8 +901,8 @@ fn the_struct_constructors_reject_an_element_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn the_function_type_constructors_reject_a_type_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let view = home.as_view();
     let home_i32 = home.i32_type().as_type();
     let foreign_i32 = foreign.i32_type().as_type();
@@ -998,8 +998,8 @@ fn the_function_type_constructors_reject_a_type_from_another_module() {
 /// per `LLVMContext`.
 #[test]
 fn the_typed_pointer_constructor_rejects_a_pointee_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let view = home.as_view();
     let foreign_i32 = foreign.i32_type().as_type();
     let foreign_void = foreign.void_type().as_type();
@@ -1038,8 +1038,8 @@ fn the_typed_pointer_constructor_rejects_a_pointee_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn the_target_type_constructor_rejects_a_parameter_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let view = home.as_view();
     let foreign_i32 = foreign.i32_type().as_type();
     let problems = not_refused(vec![
@@ -1077,8 +1077,8 @@ fn the_target_type_constructor_rejects_a_parameter_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn the_array_constructors_reject_an_element_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let view = home.as_view();
     let element = foreign.i32_type().as_type();
     let problems = not_refused(vec![
@@ -1119,10 +1119,10 @@ fn the_array_constructors_reject_an_element_from_another_module() {
 /// takes a `Comdat *`, whose identity is its address.
 #[test]
 fn a_comdat_from_another_module_is_refused() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign.layout_token();
     let foreign_comdat = foreign_key
         .globals()
@@ -1255,10 +1255,10 @@ fn a_comdat_from_another_module_is_refused() {
 /// takes a `Type *`, uniqued per `LLVMContext`.
 #[test]
 fn alias_builder_rejects_a_value_type_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let target = home_key
         .globals()
         .add_global("target", home.i32_type().const_int(0i32))
@@ -1285,10 +1285,10 @@ fn alias_builder_rejects_a_value_type_from_another_module() {
 /// takes a `Type *`, uniqued per `LLVMContext`.
 #[test]
 fn ifunc_builder_rejects_a_value_type_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let resolver = home_key
         .globals()
         .add_global("resolver", home.i32_type().const_int(0i32))
@@ -1315,10 +1315,10 @@ fn ifunc_builder_rejects_a_value_type_from_another_module() {
 /// takes `Constant *` operands and a `Type *` uniqued per `LLVMContext`.
 #[test]
 fn constant_expr_rejects_a_type_or_operand_from_another_module() {
-    let mut owner = Module::dynamic("home");
+    let mut owner = Module::dynamic("home").expect("create test module");
     let mut key = owner.layout_token();
     let home = key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let own = home.i32_type().const_int(1i32).as_erased();
     let before = format!("{home}");
 
@@ -1359,10 +1359,10 @@ fn constant_expr_rejects_a_type_or_operand_from_another_module() {
 /// a `BasicBlock *`, whose parent is its own function.
 #[test]
 fn block_address_rejects_a_block_from_another_module() {
-    let mut owner = Module::dynamic("home");
+    let mut owner = Module::dynamic("home").expect("create test module");
     let mut key = owner.layout_token();
     let home = key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let foreign_ty = foreign
@@ -1398,10 +1398,10 @@ fn block_address_rejects_a_block_from_another_module() {
 /// (`lib/IR/Value.cpp`), which takes a `Value *`.
 #[test]
 fn forward_ref_placeholder_rejects_a_type_or_replacement_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut reference_layout = home_owner.layout_token();
     let home = reference_layout.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
 
     let foreign_type = reference_layout
         .constants()
@@ -1429,10 +1429,10 @@ fn forward_ref_placeholder_rejects_a_type_or_replacement_from_another_module() {
 /// (`lib/IR/Constants.cpp`) take a `GlobalValue *`.
 #[test]
 fn global_wrapping_constants_reject_a_global_from_another_module() {
-    let mut owner = Module::dynamic("home");
+    let mut owner = Module::dynamic("home").expect("create test module");
     let mut key = owner.layout_token();
     let home = key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let foreign_ty = foreign
@@ -1466,10 +1466,10 @@ fn global_wrapping_constants_reject_a_global_from_another_module() {
 /// takes `Constant *` operands.
 #[test]
 fn ptr_auth_rejects_a_pointer_from_another_module() {
-    let mut owner = Module::dynamic("home");
+    let mut owner = Module::dynamic("home").expect("create test module");
     let mut key = owner.layout_token();
     let home = key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let own_null = home.ptr_type_in::<0>().const_null();
 
     let before = format!("{home}");
@@ -1494,8 +1494,8 @@ fn ptr_auth_rejects_a_pointer_from_another_module() {
 /// takes a `TargetExtType *` uniqued per `LLVMContext`.
 #[test]
 fn target_ext_none_rejects_a_type_from_another_module() {
-    let home = Module::dynamic("home");
-    let foreign = Module::dynamic("foreign");
+    let home = Module::dynamic("home").expect("create test module");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_ty = foreign
         .target_ext_type(
             "spirv.Event",
@@ -1526,10 +1526,10 @@ fn target_ext_none_rejects_a_type_from_another_module() {
 /// `Type *` uniqued per `LLVMContext`.
 #[test]
 fn an_integer_cast_rejects_a_destination_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let (b, [narrow, wide, ..]) = builder_with_parameters(&mut home_key, "f");
     let narrow_typed: IntValue<'_, i32, DynBrand> = narrow.try_into().expect("an i32");
     let wide_typed: IntValue<'_, i64, DynBrand> = wide.try_into().expect("an i64");
@@ -1641,10 +1641,10 @@ fn an_integer_cast_rejects_a_destination_type_from_another_module() {
 /// a destination `Type *` uniqued per `LLVMContext`.
 #[test]
 fn a_float_cast_rejects_a_destination_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let (b, [narrow, _, single, double, _]) = builder_with_parameters(&mut home_key, "f");
     let narrow_typed: IntValue<'_, i32, DynBrand> = narrow.try_into().expect("an i32");
     let narrow_dyn: IntValue<'_, IntDyn, DynBrand> = narrow.try_into().expect("an integer");
@@ -1746,10 +1746,10 @@ fn a_float_cast_rejects_a_destination_type_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn a_pointer_cast_rejects_a_destination_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let (b, [_, wide, _, _, pointer]) = builder_with_parameters(&mut home_key, "f");
     let wide_typed: IntValue<'_, i64, DynBrand> = wide.try_into().expect("an i64");
     let pointer_typed: PointerValue<'_, llvmkit_ir::SpaceDyn, DynBrand> =
@@ -1804,10 +1804,10 @@ fn a_pointer_cast_rejects_a_destination_type_from_another_module() {
 /// `CreateGEP` (`IR/IRBuilder.h`) take a `Type *` uniqued per `LLVMContext`.
 #[test]
 fn a_memory_entry_rejects_a_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let (b, [_, wide, _, _, pointer]) = builder_with_parameters(&mut home_key, "f");
     let wide_dyn: IntValue<'_, IntDyn, DynBrand> = wide.try_into().expect("an integer");
     let pointer_typed: PointerValue<'_, llvmkit_ir::SpaceDyn, DynBrand> =
@@ -1900,10 +1900,10 @@ fn a_memory_entry_rejects_a_type_from_another_module() {
 /// `LLVMContext`.
 #[test]
 fn a_phi_pad_or_va_arg_rejects_a_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let (b, [.., pointer]) = builder_with_parameters(&mut home_key, "f");
     let pointer_typed: PointerValue<'_, llvmkit_ir::SpaceDyn, DynBrand> =
         pointer.try_into().expect("a pointer");
@@ -1958,10 +1958,10 @@ fn a_phi_pad_or_va_arg_rejects_a_type_from_another_module() {
 /// takes a `FunctionType *` uniqued per `LLVMContext` and a `Value *` callee.
 #[test]
 fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let home_fn_ty = home
@@ -2078,10 +2078,10 @@ fn a_call_site_rejects_a_callee_or_function_type_from_another_module() {
 /// `Value *` callee.
 #[test]
 fn invoke_and_callbr_reject_a_callee_or_function_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let home_fn_ty = home
@@ -2306,10 +2306,10 @@ fn deopt_inputs<'ctx>(
 /// holds `Value *`s, which carry no module to compare.
 #[test]
 fn an_operand_bundle_input_from_another_module_is_refused() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let home_fn_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
@@ -2752,10 +2752,10 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
 /// constructors take carry no module to compare.
 #[test]
 fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_owner.layout_token();
     let foreign = foreign_key.module();
     let home_fn_ty = home
@@ -3006,10 +3006,10 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
 /// (`IR/IRBuilder.h`) takes a `Value *`, whose identity is its address.
 #[test]
 fn position_before_rejects_an_anchor_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_module = Module::dynamic("foreign");
+    let mut foreign_module = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_module.layout_token();
     let foreign = foreign_key.module();
     // Parameters, so no folder turns either anchor into a constant.
@@ -3079,10 +3079,10 @@ fn position_before_rejects_an_anchor_from_another_module() {
 /// address.
 #[test]
 fn restore_insert_point_rejects_an_insert_point_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_module = Module::dynamic("foreign");
+    let mut foreign_module = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_module.layout_token();
     // A block of `home` too, so a slot the foreign snapshot names can resolve
     // to something here if the tag goes unchecked.
@@ -3115,10 +3115,10 @@ fn restore_insert_point_rejects_an_insert_point_from_another_module() {
 /// `BasicBlock *`.
 #[test]
 fn a_block_argument_edge_rejects_a_value_or_predecessor_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_owner.layout_token();
     let foreign = foreign_key.module();
     let fn_ty = home
@@ -3188,10 +3188,10 @@ fn a_block_argument_edge_rejects_a_value_or_predecessor_from_another_module() {
 /// `PHINode::Create` a `Type *` uniqued per `LLVMContext`.
 #[test]
 fn append_block_with_params_rejects_a_function_or_type_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_layout = foreign_owner.layout_token();
     let foreign = foreign_layout.module();
     let home_fn_ty = home
@@ -3280,10 +3280,10 @@ fn append_block_with_params_rejects_a_function_or_type_from_another_module() {
 /// `SSAUpdater` (`Transforms/Utils/SSAUpdater.cpp`), works on `Value *`s.
 #[test]
 fn ssa_construction_rejects_a_function_or_state_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_module = Module::dynamic("foreign");
+    let mut foreign_module = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_module.layout_token();
     let foreign = foreign_key.module();
     // Declared in the same order in both modules, so `f` and `g` share a slot:
@@ -3362,10 +3362,10 @@ fn ssa_construction_rejects_a_function_or_state_from_another_module() {
 /// `SSAUpdater` (`Transforms/Utils/SSAUpdater.cpp`), works on `Value *`s.
 #[test]
 fn an_ssa_session_rejects_a_block_or_variable_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_module = Module::dynamic("foreign");
+    let mut foreign_module = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_module.layout_token();
     let foreign = foreign_key.module();
     let declare = |layout: &mut llvmkit_ir::LayoutToken<'_, DynBrand>| {
@@ -3537,10 +3537,10 @@ fn function_with_an_add(
 /// (`lib/IR/BasicBlock.cpp`) takes an iterator into its own instruction list.
 #[test]
 fn split_at_rejects_an_instruction_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let (f, _) = function_with_an_add(&mut home_key, "f");
     let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
     let foreign_add = foreign
@@ -3639,7 +3639,7 @@ impl<'s> FunctionPass<DynBrand> for InsertPhiOfForeignType<'s> {
 /// `Type *` uniqued per `LLVMContext`.
 #[test]
 fn a_pass_rejects_an_instruction_or_type_from_another_module() {
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
     let foreign_add = foreign
         .resolve(g)
@@ -3651,9 +3651,9 @@ fn a_pass_rejects_an_instruction_or_type_from_another_module() {
         .expect("add");
     let foreign_i32 = foreign.i32_type().as_type();
 
-    let mut patched = Module::dynamic("patched");
+    let mut patched = Module::dynamic("patched").expect("create test module");
     let (patched_f, replacement) = function_with_an_add(&mut patched.layout_token(), "f");
-    let mut reshaped = Module::dynamic("reshaped");
+    let mut reshaped = Module::dynamic("reshaped").expect("create test module");
     let (reshaped_f, _) = function_with_an_add(&mut reshaped.layout_token(), "f");
     let mut analyses = Analyses::new();
 
@@ -3700,10 +3700,10 @@ fn a_pass_rejects_an_instruction_or_type_from_another_module() {
 /// an `Instruction *` or `BasicBlock *`.
 #[test]
 fn an_instruction_move_rejects_a_handle_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_owner.layout_token();
     let foreign = foreign_key.module();
     let (g, _) = function_with_an_add(&mut foreign_key, "g");
@@ -3804,10 +3804,10 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
 /// `Constant *`.
 #[test]
 fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_value = foreign.i32_type().const_int(5i32);
     let foreign_null = foreign.ptr_type_in::<0>().const_null();
     let (b, [narrow, _, _, _, pointer]) = builder_with_parameters(&mut home_key, "f");
@@ -3932,10 +3932,10 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         lossless_unsigned_trunc,
     };
 
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let one = home.i32_type().const_int(1i32).as_constant();
     let two = foreign.i32_type().const_int(2i32).as_constant();
     let null = home.ptr_type_in::<0>().const_null().as_constant();
@@ -4255,10 +4255,10 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
         FloatPredicate, IntPredicate, IrBuilderFolder, OverflowFlags,
     };
 
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign_module = Module::dynamic("foreign");
+    let mut foreign_module = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_module.layout_token();
     let foreign = foreign_key.module();
     let (_, [h_i32, h_i64, h_f32, _, h_ptr]) = builder_with_parameters(&mut home_key, "f");
@@ -4531,10 +4531,10 @@ fn the_constant_folder_rejects_an_operand_or_type_from_another_module() {
 /// (`lib/IR/Function.cpp`, `lib/IR/BasicBlock.cpp`) take `BasicBlock *`s.
 #[test]
 fn a_block_move_or_splice_rejects_a_block_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let (f, _) = function_with_an_add(&mut home_key, "f");
     let (g, _) = function_with_an_add(&mut foreign.layout_token(), "g");
     let foreign_entry = || {
@@ -4592,10 +4592,10 @@ fn a_block_move_or_splice_rejects_a_block_from_another_module() {
 /// operands are `Constant *`s.
 #[test]
 fn a_symbol_delta_rejects_a_global_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_key = home_owner.layout_token();
     let home = home_key.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_owner.layout_token();
     let foreign = foreign_key.module();
     let real = home_key
@@ -4639,10 +4639,10 @@ fn a_symbol_delta_rejects_a_global_from_another_module() {
 /// `Constant *`.
 #[test]
 fn a_function_builder_rejects_a_signature_or_constant_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_layout = home_owner.layout_token();
     let home = home_layout.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let home_ty = home
         .function_type_no_parameters(home.i32_type())
         .expect("valid function type");
@@ -4729,9 +4729,9 @@ fn must_trigger_ub_matches_a_known_poison_value_in_its_own_module_only() {
         b.int_udiv(divisor_int, divisor_int, "q").expect("udiv");
         divisor
     }
-    let mut home = Module::dynamic("home");
+    let mut home = Module::dynamic("home").expect("create test module");
     let mut home_key = home.layout_token();
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign.layout_token();
     let home_divisor = udiv_by_parameter(&mut home_key, "f");
     let foreign_divisor = udiv_by_parameter(&mut foreign_key, "f");
@@ -4922,10 +4922,10 @@ fn folding_builder<'k, 'm, F: IrBuilderFolder<'m, DynBrand>>(
 /// carries its own identity.
 #[test]
 fn a_builder_rejects_a_fold_result_from_another_module() {
-    let mut home_module = Module::dynamic("home");
+    let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let int32 = foreign.i32_type().const_int(9i32).as_erased();
     let erased = ErasedAnswerFolder { answer: int32 };
     let typed = TypedAnswerFolder {
@@ -5024,10 +5024,10 @@ fn a_builder_rejects_a_fold_result_from_another_module() {
 /// `Type *`s uniqued per `LLVMContext`.
 #[test]
 fn a_type_entry_rejects_a_type_from_another_module() {
-    let mut home_owner = Module::dynamic("home");
+    let mut home_owner = Module::dynamic("home").expect("create test module");
     let mut home_layout = home_owner.layout_token();
     let home = home_layout.module();
-    let mut foreign_owner = Module::dynamic("foreign");
+    let mut foreign_owner = Module::dynamic("foreign").expect("create test module");
     let mut foreign_key = foreign_owner.layout_token();
     let foreign = foreign_key.module();
     let home_i32 = home.i32_type().as_type();

@@ -11,7 +11,7 @@ use llvmkit_ir::{ArrayType, ConstantError, Module, PtrAuthRequirement};
 pub mod support;
 
 fn parse_and_render(module_name: &str, src: &[u8]) -> String {
-    let mut module = Module::dynamic(module_name);
+    let mut module = Module::dynamic(module_name).expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -48,7 +48,7 @@ fn assert_parse_print_parse_stable(text: &str) {
 /// messages that upstream prints bare.
 fn assert_parse_error(src: &[u8], expected_message: &str) {
     let err = {
-        let mut module = Module::dynamic("parser_constants_error");
+        let mut module = Module::dynamic("parser_constants_error").expect("create test module");
         Parser::new(src, module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -950,7 +950,7 @@ fn constant_splat_diagnostics_match_upstream_text() {
     ];
 
     for (name, fixture, expected) in SPLITS {
-        let mut module = Module::dynamic(*name);
+        let mut module = Module::dynamic(*name).expect("create test module");
         let err = Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -1329,7 +1329,8 @@ fn ptrauth_invalid_operands_carry_the_typed_rule() {
             PtrAuthRequirement::DeactivationSymbolType,
         ),
     ] {
-        let mut module = Module::dynamic("parser_constants_ptrauth_rule");
+        let mut module =
+            Module::dynamic("parser_constants_ptrauth_rule").expect("create test module");
         let err = Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()

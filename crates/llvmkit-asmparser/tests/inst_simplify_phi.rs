@@ -22,7 +22,7 @@ use llvmkit_transforms::InstSimplifyPass;
 
 /// Parse `src`, run `InstSimplifyPass` over `@<name>`, and print the module.
 fn instsimplify(src: &str, name: &str) -> String {
-    let mut module = Module::dynamic("instsimplify-phi");
+    let mut module = Module::dynamic("instsimplify-phi").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()

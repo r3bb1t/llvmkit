@@ -27,7 +27,7 @@ use llvmkit_ir::{
 /// `Value::MaximumAlignment` is written out; llvmkit has no constant for it.
 #[test]
 fn upstream_global_create_address_space() {
-    let mut module = Module::dynamic("TestModule");
+    let mut module = Module::dynamic("TestModule").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let int8_ty = m.i8_type();
@@ -98,7 +98,7 @@ fn upstream_global_create_address_space() {
 /// the found arm.
 #[test]
 fn a_missing_global_is_declared_in_the_default_globals_address_space() {
-    let mut module = Module::dynamic("spaces");
+    let mut module = Module::dynamic("spaces").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     key.set_data_layout(DataLayout::parse("G5").expect("a valid layout"))
@@ -116,7 +116,7 @@ fn a_missing_global_is_declared_in_the_default_globals_address_space() {
     assert_eq!(view.linkage(), Linkage::External);
     assert!(!view.is_constant());
 
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign").expect("create test module");
     let foreign_ty = foreign.i32_type();
     assert!(matches!(
         key.globals().get_or_insert_global("declared", foreign_ty),
@@ -140,7 +140,7 @@ fn a_missing_global_is_declared_in_the_default_globals_address_space() {
 /// argument supplies for `String1a`.
 #[test]
 fn upstream_ir_builder_create_global_string() {
-    let mut module = Module::dynamic("MyModule");
+    let mut module = Module::dynamic("MyModule").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let signature = m
@@ -190,7 +190,7 @@ fn upstream_ir_builder_create_global_string() {
 /// only the address space.
 #[test]
 fn a_global_string_is_a_private_constant_byte_array() {
-    let mut module = Module::dynamic("spaces");
+    let mut module = Module::dynamic("spaces").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let signature = m
@@ -233,7 +233,7 @@ fn a_global_string_is_a_private_constant_byte_array() {
 /// the default.
 #[test]
 fn a_function_defaults_to_the_program_address_space() {
-    let mut m_owner = Module::dynamic("spaces");
+    let mut m_owner = Module::dynamic("spaces").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     m_layout
@@ -276,7 +276,7 @@ fn a_function_defaults_to_the_program_address_space() {
 /// run-time address space. llvmkit-specific (D3).
 #[test]
 fn a_typed_pointer_type_carries_its_address_space() {
-    let m = Module::dynamic("spaces");
+    let m = Module::dynamic("spaces").expect("create test module");
     let p: PointerType<'_, Space<3>, _> = m.ptr_type_in::<3>();
     assert_eq!(p.address_space(), 3);
     assert_eq!(p.to_string(), "ptr addrspace(3)");
@@ -302,7 +302,7 @@ fn an_address_space_holds_24_bits() {
     assert_eq!(address_space::<7>().to_string(), "7");
     assert_eq!(u32::from(address_space::<7>()), 7);
 
-    let m = Module::dynamic("spaces");
+    let m = Module::dynamic("spaces").expect("create test module");
     assert_eq!(
         m.ptr_type(AddressSpace::MAX).to_string(),
         "ptr addrspace(16777215)"
@@ -315,7 +315,7 @@ fn an_address_space_holds_24_bits() {
 /// its id. llvmkit-specific (D3): the two doors between the tiers.
 #[test]
 fn narrowing_a_dyn_pointer_checks_its_address_space() -> Result<(), IrError> {
-    let mut m_owner = Module::dynamic("spaces");
+    let mut m_owner = Module::dynamic("spaces")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let fn_ty = m.function_type(m.void_type(), [m.ptr_type_in::<1>().as_type()])?;
@@ -609,7 +609,7 @@ fn a_ptr_call_result_is_in_the_callees_address_space() -> Result<(), IrError> {
 /// llvmkit-specific (D3).
 #[test]
 fn a_null_constant_is_in_its_types_address_space() {
-    let m = Module::dynamic("spaces");
+    let m = Module::dynamic("spaces").expect("create test module");
     let typed: ConstantPointerNull<'_, Space<4>, _> = m.ptr_type_in::<4>().const_null();
     let dynamic: ConstantPointerNull<'_, SpaceDyn, _> =
         m.ptr_type(address_space::<4>()).const_null();

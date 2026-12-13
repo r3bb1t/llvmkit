@@ -32,7 +32,7 @@ use llvmkit_ir::{
 };
 
 fn main() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f32_ty = m.f32_type();
@@ -81,7 +81,7 @@ fn main() {
         .return_value()
         .expect("g returns a value");
     b.ret(result).expect("ret");
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other").expect("create test module");
     let m = module.verify().expect("verifies");
     if let Callee::Direct(callee) = m.resolve(call).expect("live ID").classify_callee() {
         for instruction in callee.entry_block().expect("a definition").instructions() {

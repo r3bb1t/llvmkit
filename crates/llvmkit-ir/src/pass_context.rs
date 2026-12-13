@@ -4327,7 +4327,7 @@ where
 /// ```
 /// use llvmkit_ir::{IrResult, Module};
 /// # fn example() -> IrResult<()> {
-/// let mut module = Module::dynamic("example");
+/// let mut module = Module::dynamic("example")?;
 /// let mut layout = module.layout_token();
 /// let ir = layout.module();
 /// let id = layout.globals().add_global("answer", 0i32)?;

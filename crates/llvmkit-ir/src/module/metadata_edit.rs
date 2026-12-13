@@ -288,7 +288,7 @@ mod tests {
         use crate::IrBuilder;
         use crate::iter::BlockCursor;
 
-        let mut module = Module::dynamic("erasure");
+        let mut module = Module::dynamic("erasure")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let f = layout
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn metadata_and_globals_follow_rebuilt_constants() -> IrResult<()> {
         for replacement in [0_i32, 7] {
-            let mut module = Module::dynamic("retired");
+            let mut module = Module::dynamic("retired")?;
             let mut layout = module.layout_token();
             let ir = layout.module();
             let ty = ir.i32_type();
@@ -397,7 +397,7 @@ mod tests {
     /// leave every old reverse use, cache entry and arena length intact.
     #[test]
     fn metadata_exhaustion_preserves_slots_and_reverse_uses() -> IrResult<()> {
-        let mut owner = Module::dynamic("exhausted");
+        let mut owner = Module::dynamic("exhausted")?;
         let mut layout = owner.layout_token();
         let ir = layout.module();
         let core = ir.core_ref();
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn tbaa_upgrade_publishes_the_complete_attachment() -> IrResult<()> {
         use crate::{IrBuilder, MetadataAttachmentKind, auto_upgrade};
-        let mut module = Module::dynamic("tbaa");
+        let mut module = Module::dynamic("tbaa")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let ty = ir.function_type(ir.i8_type(), [ir.ptr_type_in::<0>().as_type()])?;
@@ -465,7 +465,7 @@ mod tests {
         let parent = layout.metadata_tuple([])?;
         let flag = layout.metadata_constant(ir.i64_type().const_int(1u64))?;
         let tag = layout.metadata_tuple([name, parent, flag])?;
-        let mut foreign = Module::dynamic("foreign");
+        let mut foreign = Module::dynamic("foreign")?;
         let foreign_tag = foreign.layout_token().metadata_tuple([])?;
         assert!(matches!(
             auto_upgrade::upgrade_tbaa_node(&mut layout, foreign_tag),
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn interrupted_metadata_replacement_stops_cached_and_fresh_writes() -> IrResult<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
-        let mut owner = Module::dynamic("interrupted");
+        let mut owner = Module::dynamic("interrupted")?;
         let mut layout = owner.layout_token();
         let ir = layout.module();
         let old = ir.i32_type().const_int(1u32).as_erased();
@@ -534,7 +534,7 @@ mod tests {
     /// Defining a forward slot keeps the wrapper's identity.
     #[test]
     fn metadata_replacement_rechecks_cyclic_field_lists() -> IrResult<()> {
-        let mut owner = Module::dynamic("nested");
+        let mut owner = Module::dynamic("nested")?;
         let mut layout = owner.layout_token();
         let ir = layout.module();
         let function = layout

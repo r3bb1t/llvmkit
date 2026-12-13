@@ -3,7 +3,7 @@
 use llvmkit_ir::{IrBuilder, IrResult, Linkage, Module};
 
 fn positioned() -> IrResult<()> {
-    let mut owner = Module::dynamic("positioned");
+    let mut owner = Module::dynamic("positioned").expect("create test module");
     let mut key = owner.layout_token();
     let ir = key.module();
     let ty = ir.array_type_n::<i32, 1>();
@@ -20,7 +20,7 @@ fn positioned() -> IrResult<()> {
 }
 
 fn callback() -> IrResult<()> {
-    let mut owner = Module::dynamic("callback");
+    let mut owner = Module::dynamic("callback").expect("create test module");
     let mut key = owner.layout_token();
     let ty = key.module().array_type_n::<i32, 1>();
     let mut writer = key.constants();
@@ -35,7 +35,7 @@ fn callback() -> IrResult<()> {
 }
 
 fn finish_with_live_constant_writer() -> IrResult<()> {
-    let mut owner = Module::dynamic("body");
+    let mut owner = Module::dynamic("body").expect("create test module");
     let mut key = owner.layout_token();
     let ir = key.module();
     let id = key
@@ -50,7 +50,7 @@ fn finish_with_live_constant_writer() -> IrResult<()> {
 }
 
 fn finish_with_live_builder() -> IrResult<()> {
-    let mut owner = Module::dynamic("body");
+    let mut owner = Module::dynamic("body").expect("create test module");
     let mut key = owner.layout_token();
     let ir = key.module();
     let id = key

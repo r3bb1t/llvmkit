@@ -8,7 +8,7 @@
 use llvmkit_ir::{Dyn, IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("lock");
+    let mut module = Module::dynamic("lock").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

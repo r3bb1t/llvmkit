@@ -10,7 +10,7 @@
 use llvmkit_ir::Module;
 
 fn main() {
-    let m = Module::dynamic("lock");
+    let m = Module::dynamic("lock").expect("create test module");
     let i32_ty = m.i32_type().as_type();
     let _ = i32_ty.id();
     let value = m.i32_type().const_int(1i32).as_erased();

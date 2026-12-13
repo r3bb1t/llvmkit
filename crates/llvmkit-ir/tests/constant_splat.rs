@@ -39,7 +39,7 @@ fn null<'m>(ty: Type<'m, DynBrand>) -> Constant<'m, DynBrand, ReadOnly> {
 /// (`Constant::getNullValue`, `Constant::getAllOnesValue`).
 #[test]
 fn get_splat_value_round_trip() {
-    let mut module = Module::dynamic("splat_round_trip");
+    let mut module = Module::dynamic("splat_round_trip").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     for min in [1, 2, 8] {
@@ -82,7 +82,7 @@ fn get_splat_value_round_trip() {
 /// `ConstantDataVector` class, and the printed `splat (…)`.
 #[test]
 fn a_splat_costs_one_constant() {
-    let mut module = Module::dynamic("long_splat");
+    let mut module = Module::dynamic("long_splat").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let one = m.i32_type().const_int(1_i32).as_constant();
@@ -112,7 +112,7 @@ fn a_splat_costs_one_constant() {
 /// of `getSplat`) is the same `shufflevector` splat as `getSplat`.
 #[test]
 fn two_spellings_of_a_splat_are_one_constant() {
-    let mut module = Module::dynamic("one_splat");
+    let mut module = Module::dynamic("one_splat").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let one = m.i32_type().const_int(1_i32).as_constant();
@@ -144,7 +144,7 @@ fn two_spellings_of_a_splat_are_one_constant() {
 /// `isa<UndefValue>` first.
 #[test]
 fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
-    let mut module = Module::dynamic("canonical_splats");
+    let mut module = Module::dynamic("canonical_splats").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -195,7 +195,7 @@ fn a_splat_of_null_undef_or_poison_is_the_canonical_constant() {
 /// and `AsmWriter.cpp`'s `writeConstantInternal`.
 #[test]
 fn a_splat_is_classified_as_its_lanes_are() {
-    let mut module = Module::dynamic("splat_classes");
+    let mut module = Module::dynamic("splat_classes").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let one = m.i32_type().const_int(1_i32).as_constant();
@@ -248,7 +248,7 @@ fn a_splat_is_classified_as_its_lanes_are() {
 /// answer, so a change to the splat's use registration is a deliberate one.
 #[test]
 fn a_constant_vector_splat_is_one_use_of_its_element() {
-    let mut module = Module::dynamic("splat_uses");
+    let mut module = Module::dynamic("splat_uses").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let global = key.globals().add_global("g", 0_i32).expect("a fresh name");
@@ -281,7 +281,7 @@ fn a_constant_vector_splat_is_one_use_of_its_element() {
 #[test]
 fn a_splat_of_a_compact_expression_is_no_select_arm_to_fold_to() {
     use llvmkit_ir::{AddressSpace, constant_fold_select_instruction};
-    let mut module = Module::dynamic("select_arm");
+    let mut module = Module::dynamic("select_arm").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let global = key.globals().add_global("g", 0_i64).expect("a fresh name");

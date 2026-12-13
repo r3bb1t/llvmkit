@@ -463,7 +463,7 @@ fn recursive_constant_replacement_refuses_before_mutation() -> Result<(), IrErro
 #[test]
 fn nested_rewrites_follow_the_current_constant_user() -> Result<(), IrError> {
     use llvmkit_ir::{ConstantExprFlags, ConstantExprOpcode, Module};
-    let mut owner = Module::dynamic("rebuild");
+    let mut owner = Module::dynamic("rebuild")?;
     let mut layout = owner.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();

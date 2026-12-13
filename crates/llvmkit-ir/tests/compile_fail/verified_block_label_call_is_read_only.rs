@@ -22,8 +22,8 @@ use llvmkit_ir::{Dyn, IrBuilder, Linkage, Module, Type};
 fn main() {
     // A second unverified module of the same brand: its constant is `Mutable`
     // and type-checks as the call's argument.
-    let other = Module::dynamic("other");
-    let mut module = Module::dynamic("m");
+    let other = Module::dynamic("other").expect("create test module");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

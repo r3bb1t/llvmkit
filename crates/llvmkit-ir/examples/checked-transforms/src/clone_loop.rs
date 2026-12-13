@@ -32,7 +32,7 @@ impl FunctionPass<DynBrand> for CloneLoop {
 }
 
 pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
-    let mut module = Module::dynamic("clone-loop");
+    let mut module = Module::dynamic("clone-loop")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     layout.set_source_filename(debug_info::SOURCE_FILE)?;

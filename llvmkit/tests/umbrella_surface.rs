@@ -16,7 +16,7 @@ use llvmkit::ir::{Dyn, IrBuilder, Linkage, Module};
 /// function.
 #[test]
 fn umbrella_reexports_build_print_and_reparse() -> Result<(), Box<dyn std::error::Error>> {
-    let mut module = Module::dynamic("umbrella_surface");
+    let mut module = Module::dynamic("umbrella_surface").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let void_type = m.void_type();

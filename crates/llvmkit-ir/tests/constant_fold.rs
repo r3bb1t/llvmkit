@@ -3391,7 +3391,7 @@ fn function_ptr_and_mask_folds_to_zero(
     function_align: MaybeAlign,
     mask: i32,
 ) -> Result<bool, IrError> {
-    let mut module = Module::dynamic("fold-function-ptr-mask");
+    let mut module = Module::dynamic("fold-function-ptr-mask")?;
     let mut key = module.layout_token();
     let m = key.module();
     if let Some(layout) = layout {

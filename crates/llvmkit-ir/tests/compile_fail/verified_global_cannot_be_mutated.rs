@@ -7,7 +7,7 @@
 use llvmkit_ir::{Linkage, Module};
 
 fn main() {
-    let mut a = Module::dynamic("a");
+    let mut a = Module::dynamic("a").expect("create test module");
     let global = a
         .layout_token()
         .globals()

@@ -10,7 +10,7 @@
 use llvmkit_ir::{ArrLen, ArrayValue, FloatValue, IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("arr-insert-wrong-elem");
+    let mut module = Module::dynamic("arr-insert-wrong-elem").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

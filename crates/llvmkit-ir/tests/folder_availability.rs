@@ -25,7 +25,7 @@ enum Cfg {
 }
 
 fn check_substitute(cfg: Cfg) -> IrResult<()> {
-    let mut module = Module::dynamic("custom-fold");
+    let mut module = Module::dynamic("custom-fold")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.resolve(
@@ -111,7 +111,7 @@ fn ordinary_folds_preserve_the_substitute_when_dominance_is_unknown() -> IrResul
 #[test]
 fn ordinary_folds_use_closed_cfg_evidence_for_callbr_results() -> IrResult<()> {
     for bypass in [false, true] {
-        let mut module = Module::dynamic("custom-callbr-fold");
+        let mut module = Module::dynamic("custom-callbr-fold")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let function = ir.resolve(

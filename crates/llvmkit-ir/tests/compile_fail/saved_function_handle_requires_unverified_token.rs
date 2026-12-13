@@ -1,7 +1,7 @@
 use llvmkit_ir::{Dyn, IrBuilder, IrResult, Linkage, Module, Type};
 
 fn main() -> IrResult<()> {
-    let mut owned = Module::dynamic("saved-function");
+    let mut owned = Module::dynamic("saved-function").expect("create test module");
     let mut key = owned.layout_token();
     let module = key.module();
     let void_ty = module.void_type();

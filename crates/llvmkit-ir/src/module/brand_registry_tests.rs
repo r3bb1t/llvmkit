@@ -79,11 +79,56 @@ fn retirement_leaves_the_key_behind() {
 #[test]
 fn dyn_brand_never_reaches_the_registry() {
     let key = core::any::TypeId::of::<super::DynBrand>();
-    let modules: Vec<_> = (0..16).map(|i| Module::dynamic(format!("d{i}"))).collect();
+    let modules: Vec<_> = (0..16)
+        .map(|i| Module::dynamic(format!("d{i}")).expect("create test module"))
+        .collect();
 
     assert_eq!(modules.len(), 16);
     assert!(
         lock_brands().get(&key).is_none(),
         "DynBrand must never be registered",
     );
+}
+
+/// llvmkit-specific, no upstream counterpart. The closest constructor is
+/// `llvm/include/llvm/IR/Module.h`'s `Module`. Rust handles retain an owner
+/// tag across module drops. Exercise the last tags on a local counter so
+/// the process-wide allocator remains available to concurrent tests.
+#[test]
+fn exhausted_module_identity_never_reissues_a_tag() {
+    use super::{BrandError, BrandGuard, ModuleId, ModuleIdExhausted};
+    use core::sync::atomic::AtomicU64;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    struct Claimed;
+    impl ModuleBrand for Claimed {}
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    struct Unclaimed;
+    impl ModuleBrand for Unclaimed {}
+
+    let next = AtomicU64::new(u64::MAX - 1);
+    let (mut guard, id) = BrandGuard::<Claimed>::claim(&next).expect("available brand");
+    assert_eq!(id.as_u64(), u64::MAX - 1);
+    assert!(matches!(
+        BrandGuard::<Claimed>::claim(&next),
+        Err(BrandError::InUse { .. })
+    ));
+    guard.retire_on_drop = true;
+    drop(guard);
+    assert!(matches!(
+        BrandGuard::<Claimed>::claim(&next),
+        Err(BrandError::Retired { .. })
+    ));
+
+    assert_eq!(
+        ModuleId::fresh(&next).expect("last identity").as_u64(),
+        u64::MAX
+    );
+    assert_eq!(ModuleId::fresh(&next), Err(ModuleIdExhausted));
+    assert_eq!(ModuleId::fresh(&next), Err(ModuleIdExhausted));
+    assert!(matches!(
+        BrandGuard::<Unclaimed>::claim(&next),
+        Err(BrandError::IdentityExhausted(ModuleIdExhausted))
+    ));
+    assert!(!lock_brands().contains_key(&core::any::TypeId::of::<Unclaimed>()));
 }

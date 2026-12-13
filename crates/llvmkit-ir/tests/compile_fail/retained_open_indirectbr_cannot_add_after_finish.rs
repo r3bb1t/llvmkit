@@ -6,7 +6,7 @@
 use llvmkit_ir::{Dyn, IrBuilder, Linkage, Module, PointerValue};
 
 fn main() {
-    let mut module = Module::dynamic("retained-indirectbr");
+    let mut module = Module::dynamic("retained-indirectbr").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();

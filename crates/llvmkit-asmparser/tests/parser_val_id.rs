@@ -10,7 +10,7 @@ pub mod support;
 use support::reported_line_and_column;
 
 fn parse_err(src: &str) -> ParseError {
-    let mut module = Module::dynamic("parser_val_id");
+    let mut module = Module::dynamic("parser_val_id").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -64,7 +64,7 @@ fn assert_diagnostic(src: &str, expected: &str, expected_loc: (u32, u32)) {
 }
 
 fn parse_ok_and_render(src: &str) -> String {
-    let mut module = Module::dynamic("parser_val_id");
+    let mut module = Module::dynamic("parser_val_id").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()

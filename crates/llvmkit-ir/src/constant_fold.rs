@@ -3825,7 +3825,7 @@ mod tests {
     /// even when the retained mask has no pending lanes.
     #[test]
     fn public_mask_decode_rejects_an_interrupted_owner() -> IrResult<()> {
-        let mut module = crate::Module::dynamic("mask-admission");
+        let mut module = crate::Module::dynamic("mask-admission")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();

@@ -29,7 +29,7 @@ fn upstream_globals_address_space() {
     assert_eq!(parse("G2").default_globals_addr_space(), 2);
     // Check that creating a GlobalVariable without an explicit address space
     // in a module with a default globals address space respects that default:
-    let mut module = Module::dynamic("MyModule");
+    let mut module = Module::dynamic("MyModule").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     // Default is globals in address space zero:

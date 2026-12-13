@@ -178,7 +178,7 @@ define i32 @f(i32 %x) {
         "declare i32 @llvm.bswap.i32(i32) #0\n{body}\nattributes #0 = {{ memory(readwrite) }}"
     ));
 
-    let mut generated_owner = Module::dynamic("generated");
+    let mut generated_owner = Module::dynamic("generated").expect("create test module");
     let mut generated_layout = generated_owner.layout_token();
     let generated = generated_layout.module();
     let declaration = generated_layout

@@ -7,7 +7,7 @@ use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_ir::Module;
 
 fn parse_and_render(module_name: &str, src: &[u8]) -> String {
-    let mut module = Module::dynamic(module_name);
+    let mut module = Module::dynamic(module_name).expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -16,7 +16,7 @@ fn parse_and_render(module_name: &str, src: &[u8]) -> String {
 }
 
 fn parse_err(src: &[u8]) -> String {
-    let mut module = Module::dynamic("parser_ap_literals_error");
+    let mut module = Module::dynamic("parser_ap_literals_error").expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()

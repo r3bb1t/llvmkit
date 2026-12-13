@@ -141,8 +141,11 @@ fn the_caller_reads_the_file_and_names_the_module() {
     );
     let source = std::fs::read(path).expect("fixture reads");
 
-    let module =
-        parse_into(Module::dynamic("facade_minimal.ll"), &source).expect("owned parse succeeds");
+    let module = parse_into(
+        Module::dynamic("facade_minimal.ll").expect("create test module"),
+        &source,
+    )
+    .expect("owned parse succeeds");
     assert_eq!(module.name(), "facade_minimal.ll");
 
     let module = module.verify().expect("parsed module verifies");
@@ -558,7 +561,9 @@ fn the_summary_index_scaffold_module_keeps_its_own_name() {
     const PARSER_RS: &str = include_str!("../src/parser.rs");
 
     assert!(
-        PARSER_RS.contains(r#"let mut module = Module::dynamic("summary");"#),
+        PARSER_RS.contains(
+            r#"let mut module = Module::dynamic("summary").expect("create test module");"#
+        ),
         "parse_summary_index_assembly's scaffold module must keep its own name: \
          upstream's parseSummaryIndexAssembly builds no Module at all, so there \
          is no identifier to match and routing this site through the \
@@ -593,10 +598,10 @@ fn follow_on_constants_keep_the_parser_slots_and_owner() {
 /// LLParser::parseGlobalValueVector in llvm/lib/AsmParser/LLParser.cpp.
 #[test]
 fn standalone_constants_refuse_foreign_types_and_slots() {
-    let mut home = Module::dynamic("home");
+    let mut home = Module::dynamic("home").expect("create test module");
     let mut key = home.layout_token();
     let ir = key.module();
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other").expect("create test module");
     let mut second = other.layout_token();
     let foreign = second.module();
     let ty = ir.i32_type().as_type();

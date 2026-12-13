@@ -84,7 +84,7 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for Dependent {
 /// `getCachedResult` in `llvm/include/llvm/IR/PassManager.h`.
 #[test]
 fn replacement_expires_dependents_in_the_configured_bundle() -> IrResult<()> {
-    let mut module_owner = Module::dynamic("dependencies");
+    let mut module_owner = Module::dynamic("dependencies")?;
     let mut module_layout = module_owner.layout_token();
     let module = module_layout.module();
     let function = module_layout.globals().add_function_dyn(
@@ -210,7 +210,7 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for RequestSelfOnce {
 /// API is `AnalysisManager::getResult` in `llvm/include/llvm/IR/PassManager.h`.
 #[test]
 fn recursive_dependency_does_not_publish_a_result() -> IrResult<()> {
-    let mut module_owner = Module::dynamic("recursive");
+    let mut module_owner = Module::dynamic("recursive")?;
     let mut module_layout = module_owner.layout_token();
     let module = module_layout.module();
     let function = module_layout.globals().add_function_dyn(

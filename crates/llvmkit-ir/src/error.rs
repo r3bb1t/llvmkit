@@ -1170,35 +1170,35 @@ impl fmt::Display for VerifierSubject {
     }
 }
 
-/// Why a brand claim was refused.
+/// The process has already assigned every nonzero [`ModuleId`](crate::ModuleId).
 ///
-/// The brand registry reports exactly these two outcomes, so this is the whole
-/// error, and it is what [`Module::branded`](crate::Module::branded) returns.
+/// Issuing an old tag could let handles from a dropped module name new storage.
+/// Dropping modules therefore never replenishes the identity space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("module identities exhausted")]
+pub struct ModuleIdExhausted;
+
+impl From<ModuleIdExhausted> for IrError {
+    fn from(error: ModuleIdExhausted) -> Self {
+        Self::Brand(error.into())
+    }
+}
+
+/// Why [`Module::branded`](crate::Module::branded) or
+/// [`Module::branded_once`](crate::Module::branded_once) failed.
 ///
-/// These used to be two flat variants of [`IrError`], which meant a claim that
-/// can fail two ways declared 56 outcomes. Every consumer then owed an arm for
-/// the unreachable rest, and that is not hypothetical: `llvmkit-asmparser`'s
-/// brand mapper filled its arm by stringifying the error into an I/O failure
-/// with `ErrorKind::Other`, its own comment conceding that was "the honest
-/// label for 'not an I/O failure at all'". Code that *handles* a refused claim
-/// now matches two arms and is finished.
+/// The registry checks the brand before reserving a runtime identity.
+/// A caller returning [`IrResult`] can propagate any outcome with `?`
+/// through [`IrError::Brand`].
 ///
-/// [`IrError`] keeps a single wrapping [`IrError::Brand`] variant so a caller
-/// whose function already returns [`IrResult`] can widen with `?` when it does
-/// not want to distinguish. The narrowing that matters is at the declaration,
-/// not the absence of a conversion.
-///
-/// Exhaustive, as every public enum in this crate now is: the point is that a
-/// caller can match both arms and be finished. Adding a third outcome would be
-/// a breaking change, which is the correct signal.
-///
-/// `Copy`, which [`IrError`] cannot be — both payloads are `&'static str` from
-/// [`core::any::type_name`].
-///
-/// llvmkit-specific: LLVM's `Module` has no compile-time identity, so there is
-/// no upstream counterpart to port. See Doctrine D7.
+/// llvmkit-specific. LLVM's `Module` has no compile-time brand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum BrandError {
+    /// The brand was free but no module identities remain. The claim leaves
+    /// the brand unregistered, even for `branded_once`.
+    #[error(transparent)]
+    IdentityExhausted(#[from] ModuleIdExhausted),
+
     /// A **live** module already holds the requested brand.
     ///
     /// At most one module may carry a given brand at a time, which is what lets
@@ -1231,11 +1231,12 @@ pub enum BrandError {
 impl BrandError {
     /// Whether this failure indicates a bug in llvmkit — see [`Blame`].
     ///
-    /// Neither outcome does: both are a caller claiming a brand the registry
-    /// has already promised to someone else, live or retired.
+    /// Brand conflicts and running out of identities are usage limits.
     pub fn blame(&self) -> Blame {
         match self {
-            Self::InUse { .. } | Self::Retired { .. } => Blame::UsageError,
+            Self::InUse { .. } | Self::Retired { .. } | Self::IdentityExhausted(_) => {
+                Blame::UsageError
+            }
         }
     }
 }
@@ -2349,23 +2350,9 @@ pub enum IrError {
     #[error(transparent)]
     PhiCoherence(#[from] PhiCoherenceViolation),
 
-    /// A brand claim was refused — see [`BrandError`] for the two outcomes.
-    ///
-    /// This is a *wrapper*, and the distinction is the whole point of the
-    /// split. [`Module::branded`](crate::Module::branded) returns the narrow
-    /// [`BrandError`], so the code that actually handles a refused claim
-    /// matches two arms and is done; nothing is obliged to write a catch-all
-    /// for variants the registry cannot produce. This variant exists only so a
-    /// caller whose function already returns [`IrResult`] can widen with `?`
-    /// when it does not want to distinguish — the crate-level-error idiom in
-    /// `AGENTS.md`, "wrap third-party errors with `#[from]` so `?` works".
-    ///
-    /// Renders transparently, so the text is [`BrandError`]'s and the two
-    /// spellings cannot drift.
-    ///
-    /// It replaces the former flat `BrandInUse` / `BrandRetired` variants,
-    /// whose presence here is what let `Module::branded` declare 56 outcomes
-    /// for an operation with two.
+    /// Module construction failed. Named constructors return [`BrandError`].
+    /// [`Module::dynamic`](crate::Module::dynamic) can only run out of identities
+    /// and returns [`ModuleIdExhausted`]. Both errors widen here with `?`.
     #[error(transparent)]
     Brand(#[from] BrandError),
 

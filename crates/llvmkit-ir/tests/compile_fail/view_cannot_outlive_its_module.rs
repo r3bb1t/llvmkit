@@ -22,7 +22,7 @@ use llvmkit_ir::{Linkage, Module};
 
 fn main() {
     let escaped = {
-        let mut m_owner = Module::dynamic("m");
+        let mut m_owner = Module::dynamic("m").expect("create test module");
         let mut m_layout = m_owner.layout_token();
         let m = m_layout.module();
         let f = m_layout

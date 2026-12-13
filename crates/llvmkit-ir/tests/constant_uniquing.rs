@@ -179,8 +179,8 @@ fn forward_ref_placeholders_take_any_first_class_type() -> Result<(), IrError> {
 /// rather than silently matching.
 #[test]
 fn uniquing_does_not_cross_modules() {
-    let first: Module<DynBrand> = Module::dynamic("first");
-    let second: Module<DynBrand> = Module::dynamic("second");
+    let first: Module<DynBrand> = Module::dynamic("first").expect("create test module");
+    let second: Module<DynBrand> = Module::dynamic("second").expect("create test module");
     let a = first.i32_type().const_int(7_i32);
     let b = second.i32_type().const_int(7_i32);
     assert_ne!(

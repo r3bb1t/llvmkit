@@ -12,7 +12,7 @@ struct Point {
 }
 
 fn main() {
-    let mut m_owner = Module::dynamic("m");
+    let mut m_owner = Module::dynamic("m").expect("create test module");
     let mut m_key = m_owner.layout_token();
     m_key.types().opaque_struct("Point").expect("a fresh name");
     let verified = m_owner.verify().expect("verifies");

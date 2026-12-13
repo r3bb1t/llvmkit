@@ -2139,8 +2139,8 @@ mod tests {
     /// layout, including when invoked by a pass.
     #[test]
     fn split_requires_its_own_layout_before_publication() -> IrResult<()> {
-        let mut owned = crate::Module::dynamic("split");
-        let mut other = crate::Module::dynamic("other");
+        let mut owned = crate::Module::dynamic("split")?;
+        let mut other = crate::Module::dynamic("other")?;
         let mut key = owned.layout_token();
         let module = key.module();
         let id = key

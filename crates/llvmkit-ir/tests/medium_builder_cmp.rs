@@ -14,7 +14,7 @@ use llvmkit_ir::{
 };
 
 fn build_eq_module() -> Result<String, IrError> {
-    let mut module = Module::dynamic("c");
+    let mut module = Module::dynamic("c")?;
     let mut key = module.layout_token();
     let m = key.module();
     let bool_ty = m.bool_type();

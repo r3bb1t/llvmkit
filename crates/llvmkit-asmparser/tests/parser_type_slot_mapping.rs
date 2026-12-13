@@ -69,7 +69,7 @@ fn assert_all_elements_are_i32(st: StructType<'_, StructBodyDyn, DynBrand>) {
 /// Port of `TEST(AsmParserTest, TypeWithSlotMappingParsing)`.
 #[test]
 fn upstream_type_with_slot_mapping_parsing() {
-    let mut module = Module::dynamic("AsmParserTest");
+    let mut module = Module::dynamic("AsmParserTest").expect("create test module");
     let key = module.layout_token();
     let mut parsed = parse_source(key);
 
@@ -141,7 +141,7 @@ fn upstream_type_with_slot_mapping_parsing() {
 /// Port of `TEST(AsmParserTest, TypeAtBeginningWithSlotMappingParsing)`.
 #[test]
 fn upstream_type_at_beginning_with_slot_mapping_parsing() {
-    let mut module = Module::dynamic("AsmParserTest");
+    let mut module = Module::dynamic("AsmParserTest").expect("create test module");
     let key = module.layout_token();
     let mut parsed = parse_source(key);
 

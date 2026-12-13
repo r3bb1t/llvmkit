@@ -70,7 +70,9 @@ use super::derived_types::{
     TargetExtType, TokenType, VectorType, VoidType,
 };
 use super::element::{ElemDyn, StaticVecElem};
-use super::error::{BrandError, IrError, IrResult, TargetExtParameterRule, TypePosition};
+use super::error::{
+    BrandError, IrError, IrResult, ModuleIdExhausted, TargetExtParameterRule, TypePosition,
+};
 use super::float_kind::{Bfloat, Fp128, Half, PpcFp128, X86Fp80};
 use super::function::FunctionData;
 use super::function::{FunctionBuilder, FunctionValue};
@@ -149,10 +151,10 @@ mod emission_tests {
     /// even when both contexts assigned the same slot to a function type.
     #[test]
     fn inline_asm_checks_owner_and_revision_before_allocating() -> IrResult<()> {
-        let mut module = Module::dynamic("asm");
+        let mut module = Module::dynamic("asm")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
-        let foreign = Module::dynamic("other");
+        let foreign = Module::dynamic("other")?;
         let local = ir.function_type_no_parameters(ir.i32_type())?;
         let other = foreign.function_type_no_parameters(foreign.i64_type())?;
         assert_eq!(
@@ -190,7 +192,7 @@ mod emission_tests {
     /// StructType::setName publish completed declarations, one change each.
     #[test]
     fn named_types_refuse_before_definition_or_rename() -> IrResult<()> {
-        let mut module = Module::dynamic("identified");
+        let mut module = Module::dynamic("identified")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let named = layout.types().get_or_insert_named_struct("Named")?;
@@ -239,7 +241,7 @@ mod emission_tests {
         use crate::Attribute;
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut module = Module::dynamic("groups");
+        let mut module = Module::dynamic("groups")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let mut group = AttributeStorage::new();
@@ -286,7 +288,7 @@ mod emission_tests {
     /// directives while existing observations retain their previous contents.
     #[test]
     fn directive_snapshots_survive_replacement_and_refusal() -> IrResult<()> {
-        let mut module = Module::dynamic("directives");
+        let mut module = Module::dynamic("directives")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let view = ir.as_view();
@@ -321,13 +323,13 @@ mod emission_tests {
     /// and the named list must share one available revision.
     #[test]
     fn flag_tuple_and_named_operand_publish_together() -> IrResult<()> {
-        let mut module = Module::dynamic("flags");
+        let mut module = Module::dynamic("flags")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let value = layout.metadata_string("value")?;
         let core = ir.core_ref();
         let behavior = ir.i32_type().const_int(ModuleFlagBehavior::Error.raw());
-        let mut other = Module::dynamic("other");
+        let mut other = Module::dynamic("other")?;
         let foreign = other.layout_token().metadata_string("foreign")?;
         let count = ir.metadata_count();
         let revision = core.edit_revision.get();
@@ -359,7 +361,7 @@ mod emission_tests {
     /// NamedMDNode::addOperand and clearOperands.
     #[test]
     fn named_operands_reserve_before_publication() -> IrResult<()> {
-        let mut module = Module::dynamic("named");
+        let mut module = Module::dynamic("named")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let operand = layout.metadata_tuple([])?;
@@ -392,7 +394,7 @@ mod emission_tests {
     fn interrupted_flag_replacement_blocks_publication() -> IrResult<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut module = Module::dynamic("flags");
+        let mut module = Module::dynamic("flags")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let value = layout.metadata_string("value")?;
@@ -422,7 +424,7 @@ mod emission_tests {
     /// second pass over the upgraded flags needs no further publication.
     #[test]
     fn module_flag_upgrade_publishes_all_positions_together() -> IrResult<()> {
-        let mut module = Module::dynamic("upgrade");
+        let mut module = Module::dynamic("upgrade")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let value = layout.metadata_constant(ir.i32_type().const_int(2u32))?;
@@ -443,8 +445,8 @@ mod emission_tests {
     /// PHINode::removeIncomingValue and Instruction::setFastMathFlags.
     #[test]
     fn phi_edits_require_live_authority_before_mutation() -> IrResult<()> {
-        let mut other = Module::dynamic("other");
-        let mut module = Module::dynamic("phi");
+        let mut other = Module::dynamic("other")?;
+        let mut module = Module::dynamic("phi")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -498,7 +500,7 @@ mod emission_tests {
     /// owning function must leave no orphan identity in the arena.
     #[test]
     fn orphan_publication_rejects_bad_names_and_exhaustion() -> IrResult<()> {
-        let mut module = Module::dynamic("orphan");
+        let mut module = Module::dynamic("orphan")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let core = ir.core_ref();
@@ -526,7 +528,7 @@ mod emission_tests {
     /// before writing the case, its value use and its successor use.
     #[test]
     fn switch_case_refusal_preserves_both_reverse_uses() -> IrResult<()> {
-        let mut module = Module::dynamic("cases");
+        let mut module = Module::dynamic("cases")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -558,7 +560,7 @@ mod emission_tests {
     /// reverse-use insertions. Earlier publications remain independent.
     #[test]
     fn interrupted_switch_case_restricts_only_its_owner() -> IrResult<()> {
-        let mut module = Module::dynamic("case-fault");
+        let mut module = Module::dynamic("case-fault")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -579,14 +581,16 @@ mod emission_tests {
             ir.verify_borrowed(),
             Err(IrError::MutationInterrupted)
         ));
-        Module::dynamic("other").verify_borrowed()
+        Module::dynamic("other")
+            .expect("create test module")
+            .verify_borrowed()
     }
 
     /// llvmkit-specific switch preflight. A mismatched final case must
     /// leave earlier block arguments and the switch itself unpublished.
     #[test]
     fn invalid_switch_case_does_not_seed_the_default_phi() -> IrResult<()> {
-        let mut module = Module::dynamic("case-type");
+        let mut module = Module::dynamic("case-type")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -619,7 +623,7 @@ mod emission_tests {
     /// result name must not seed the normal destination's block arguments.
     #[test]
     fn invoke_admission_precedes_edge_publication() -> IrResult<()> {
-        let mut module = Module::dynamic("invoke");
+        let mut module = Module::dynamic("invoke")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let callee = key
@@ -696,7 +700,7 @@ mod emission_tests {
     /// are immediately published under one analysis revision.
     #[test]
     fn seeded_edges_share_the_last_revision_after_shape_admission() -> IrResult<()> {
-        let mut module = Module::dynamic("case-type");
+        let mut module = Module::dynamic("case-type")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -746,8 +750,8 @@ mod emission_tests {
     /// even before adding its result to a block.
     #[test]
     fn detached_call_requires_publication_and_the_source_owner() -> IrResult<()> {
-        let mut other = Module::dynamic("other");
-        let mut module = Module::dynamic("calls");
+        let mut other = Module::dynamic("other")?;
+        let mut module = Module::dynamic("calls")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -815,7 +819,7 @@ mod emission_tests {
     /// publish that array or its byte uses while this owner is observed.
     #[test]
     fn assembly_observation_precedes_global_string_materialization() -> IrResult<()> {
-        let mut module = Module::dynamic("observed-global");
+        let mut module = Module::dynamic("observed-global")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -851,7 +855,7 @@ mod emission_tests {
     /// constant array with reverse uses before it inserts the global.
     #[test]
     fn global_string_preflight_precedes_constant_uses() -> IrResult<()> {
-        let mut module = Module::dynamic("global-strings");
+        let mut module = Module::dynamic("global-strings")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -882,7 +886,7 @@ mod emission_tests {
     /// preflight must precede name binding, installation and reverse uses.
     #[test]
     fn global_publication_reserves_before_mutation() -> IrResult<()> {
-        let mut module = Module::dynamic("globals");
+        let mut module = Module::dynamic("globals")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -962,7 +966,7 @@ mod emission_tests {
         use crate::value::ValueSlotAccess;
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut module = Module::dynamic("global-unwind");
+        let mut module = Module::dynamic("global-unwind")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -1019,7 +1023,7 @@ mod emission_tests {
     /// and the cursor so that the caller can retry.
     #[test]
     fn ssa_seal_and_terminator_reserve_before_writing() -> IrResult<()> {
-        let mut module = Module::dynamic("seal");
+        let mut module = Module::dynamic("seal")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key
@@ -1066,7 +1070,7 @@ mod emission_tests {
     /// declaration scope to exhaust.
     #[test]
     fn exhausted_ssa_identity_rejects_reuse() -> IrResult<()> {
-        let mut module = Module::dynamic("scope");
+        let mut module = Module::dynamic("scope")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key
@@ -1094,7 +1098,7 @@ mod emission_tests {
     /// prevents the next clone from reusing its last revision.
     #[test]
     fn region_clone_shares_the_reshape_revision_until_observation() -> IrResult<()> {
-        let mut module = Module::dynamic("clone");
+        let mut module = Module::dynamic("clone")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key
@@ -1141,7 +1145,7 @@ mod emission_tests {
         use crate::{CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgTerminator, IrBuilder};
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut module = Module::dynamic("interrupted-exit");
+        let mut module = Module::dynamic("interrupted-exit")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key
@@ -1241,7 +1245,7 @@ mod emission_tests {
     fn interrupted_ssa_seal_refuses_resume_and_finish() -> IrResult<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut module = Module::dynamic("interrupted-seal");
+        let mut module = Module::dynamic("interrupted-seal")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key
@@ -1294,7 +1298,7 @@ mod emission_tests {
     /// BranchInst::setSuccessor. The log describes only committed edges.
     #[test]
     fn cfg_refusal_preserves_edge_log_and_typed_handle() -> IrResult<()> {
-        let mut module = Module::dynamic("reshape");
+        let mut module = Module::dynamic("reshape")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key
@@ -1359,7 +1363,7 @@ mod emission_tests {
     /// and BasicBlock::splitBasicBlock. A split must reserve before splicing.
     #[test]
     fn branch_and_split_reserve_before_linking() -> IrResult<()> {
-        let mut module = Module::dynamic("edges");
+        let mut module = Module::dynamic("edges")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1427,7 +1431,7 @@ mod emission_tests {
     /// No counter is available for a second invalidation in this scope.
     #[test]
     fn protected_publications_share_only_unobserved_invalidation() -> IrResult<()> {
-        let mut module = Module::dynamic("last-revision");
+        let mut module = Module::dynamic("last-revision")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1473,10 +1477,10 @@ mod emission_tests {
     /// publishes the selection kind and both table entries together.
     #[test]
     fn comdat_definition_and_selection_share_one_publication() -> IrResult<()> {
-        let mut module = Module::dynamic("comdat");
+        let mut module = Module::dynamic("comdat")?;
         let mut key = module.layout_token();
         let ir = key.module();
-        let mut other = Module::dynamic("other");
+        let mut other = Module::dynamic("other")?;
         let mut foreign = other.layout_token();
         let own = key.globals().get_or_insert_comdat("same")?;
         let outside = foreign.globals().get_or_insert_comdat("same")?;
@@ -1516,7 +1520,7 @@ mod emission_tests {
     /// The last available revision is shared until a read observes it.
     #[test]
     fn function_writes_preflight_their_revision_and_operands() -> IrResult<()> {
-        let mut module = Module::dynamic("function-publication");
+        let mut module = Module::dynamic("function-publication")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let id = key.globals().add_function_dyn(
@@ -1525,7 +1529,7 @@ mod emission_tests {
             Linkage::External,
         )?;
         let local = ir.i32_type().const_int(4i32);
-        let other = Module::dynamic("other");
+        let other = Module::dynamic("other")?;
         let foreign = other.i32_type().const_int(9i32);
         let mut edit = key.globals().edit_function(id)?;
         let core = ir.core_ref();
@@ -1561,7 +1565,7 @@ mod emission_tests {
     #[test]
     fn flag_changes_expire_matches_on_a_shared_revision() -> IrResult<()> {
         use crate::{InstructionCloneError, IrBuilder};
-        let mut module = Module::dynamic("cast-revision");
+        let mut module = Module::dynamic("cast-revision")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1618,7 +1622,7 @@ mod emission_tests {
     #[test]
     fn target_analysis_fences_a_live_patch_once() -> IrResult<()> {
         use crate::{FnPatch, InstructionCloneError, IrBuilder, VerifiedRead};
-        let mut module = Module::dynamic("patch-revision");
+        let mut module = Module::dynamic("patch-revision")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1669,7 +1673,7 @@ mod emission_tests {
     /// unsuccessful admission must not register uses, link or reserve a name.
     #[test]
     fn memory_publication_checks_revision_before_writing() -> IrResult<()> {
-        let mut module = Module::dynamic("memory");
+        let mut module = Module::dynamic("memory")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1714,7 +1718,7 @@ mod emission_tests {
     /// parameter binding of a compound declaration.
     #[test]
     fn exhausted_revision_preserves_declarations_and_names() -> IrResult<()> {
-        let mut module = Module::dynamic("name-revision");
+        let mut module = Module::dynamic("name-revision")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type().as_type();
@@ -1766,7 +1770,7 @@ mod emission_tests {
     /// edit revision. PHI and return insertion use distinct placements.
     #[test]
     fn head_and_tail_refuse_exhaustion_before_linking() -> IrResult<()> {
-        let mut module = Module::dynamic("head-tail");
+        let mut module = Module::dynamic("head-tail")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -1794,7 +1798,7 @@ mod emission_tests {
     #[test]
     fn void_producers_report_only_publication_failures() -> IrResult<()> {
         use crate::{AtomicOrdering, PublicationError, SyncScope};
-        let mut module = Module::dynamic("void");
+        let mut module = Module::dynamic("void")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1833,8 +1837,8 @@ mod emission_tests {
         use crate::{PublicationError, UseListEditError, UseListOrderError};
         use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-        let mut module = Module::dynamic("use-order");
-        let mut other = Module::dynamic("foreign");
+        let mut module = Module::dynamic("use-order")?;
+        let mut other = Module::dynamic("foreign")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -1903,7 +1907,7 @@ mod emission_tests {
     #[test]
     fn interrupted_constant_use_publication_restricts_the_owner() -> IrResult<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
-        let mut module = Module::dynamic("constant-interruption");
+        let mut module = Module::dynamic("constant-interruption")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -1944,7 +1948,7 @@ mod emission_tests {
     /// can create an interned expression and uses without inserting a GEP.
     #[test]
     fn folded_gep_publishes_constant_uses_once_without_a_body_write() -> IrResult<()> {
-        let mut module = Module::dynamic("constant-uses");
+        let mut module = Module::dynamic("constant-uses")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i32_type();
@@ -2007,7 +2011,7 @@ mod emission_tests {
             assert!(fault.is_err());
         }
 
-        let mut owned = Module::dynamic("function-edit");
+        let mut owned = Module::dynamic("function-edit").expect("create test module");
         let mut layout = owned.layout_token();
         let ir = layout.module();
         let f = layout
@@ -2041,7 +2045,9 @@ mod emission_tests {
             assert!(matches!(again, Err(IrError::MutationInterrupted)));
             Ok(())
         });
-        let module = Module::dynamic("module-edit").verify()?;
+        let module = Module::dynamic("module-edit")
+            .expect("create test module")
+            .verify()?;
         let error = run_module_pass_recover(pass, module, &mut analyses)
             .expect_err("the owner remains interrupted");
         assert!(matches!(error.module, RecoveredModule::Interrupted(_)));
@@ -2054,7 +2060,7 @@ mod emission_tests {
     fn interrupted_emission_cannot_publish_verification() -> IrResult<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut owned = Module::dynamic("interruption");
+        let mut owned = Module::dynamic("interruption")?;
         let mut key = owned.layout_token();
         let module = key.module();
         let core = module.core_ref();
@@ -2141,10 +2147,9 @@ where
 /// Globally-unique module identifier. Assigned at construction by an
 /// atomic counter; never reused within a process.
 ///
-/// The counter is 64-bit: id handles pack this tag alongside an arena
-/// index, and a 64-bit tag can never be re-issued within a process (a
-/// `u32` counter could in principle wrap after `u32::MAX` module
-/// creations and hand a live successor the tag of a dropped module).
+/// Handles pack this tag alongside an arena index. After assigning
+/// `u64::MAX` the allocator permanently returns [`ModuleIdExhausted`],
+/// so a stale handle can never refer to a successor module.
 ///
 /// Ordered by allocation: the counter is monotone, so `a < b` means `a`'s
 /// module was constructed first. That is what makes the id family's
@@ -2152,16 +2157,22 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModuleId(NonZeroU64);
 
+static NEXT_MODULE_ID: AtomicU64 = AtomicU64::new(1);
+
 impl ModuleId {
-    /// Allocate the next unused id. The counter starts at 1 so the
-    /// underlying `NonZeroU64` always has its niche populated.
-    fn fresh() -> Self {
-        // `Relaxed` is fine: the counter only needs uniqueness, not
-        // happens-before ordering with any other memory operation.
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let raw = NEXT.fetch_add(1, Ordering::Relaxed);
-        let nz = NonZeroU64::new(raw).expect("ModuleId counter overflow (>u64::MAX modules)");
-        Self(nz)
+    /// Zero is the exhausted state. Only the thread that advances the
+    /// counter owns the previous tag. Relaxed ordering suffices because
+    /// allocation publishes no other data.
+    fn fresh(next: &AtomicU64) -> Result<Self, ModuleIdExhausted> {
+        let mut raw = next.load(Ordering::Relaxed);
+        loop {
+            let id = NonZeroU64::new(raw).ok_or(ModuleIdExhausted)?;
+            let successor = raw.checked_add(1).unwrap_or(0);
+            match next.compare_exchange_weak(raw, successor, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return Ok(Self(id)),
+                Err(current) => raw = current,
+            }
+        }
     }
 
     /// Raw integer value. Useful for diagnostics.
@@ -2228,7 +2239,7 @@ pub trait ModuleBrand: 'static {}
 
 /// Brand for modules that opt out of compile-time identity separation.
 ///
-/// `DynBrand` is **exempt from the uniqueness registry**: arbitrarily many
+/// `DynBrand` is **exempt from the uniqueness registry**. Multiple
 /// `Module<DynBrand>` values may be live at once, they may be collected in
 /// a `Vec`, and they are separated from one another only by the runtime
 /// [`ModuleId`] tag. Reach for it when the module count is dynamic — a loop
@@ -2352,9 +2363,10 @@ struct BrandGuard<B> {
 }
 
 impl<B> BrandGuard<B> {
-    /// Claim `B`, or fail if it is already live or permanently retired.
+    /// Claim `B` and reserve its runtime identity. A rejected brand consumes
+    /// no identity, and exhaustion leaves a free brand unregistered.
     ///
-    /// The critical section is exactly **one** map operation. The `entry`
+    /// The critical section uses one map operation. The `entry`
     /// lookup *is* the check-and-set — there is no `contains_key` followed by a
     /// second `insert`, and therefore no window in which two threads could both
     /// observe the brand as free.
@@ -2362,7 +2374,7 @@ impl<B> BrandGuard<B> {
     /// No user code runs inside the section: `B` is only ever fed to
     /// [`TypeId::of`] and [`core::any::type_name`], both of which are compiler
     /// intrinsics, and both are evaluated *before* the lock is taken.
-    fn claim(retire_on_drop: bool) -> Result<Self, BrandError>
+    fn claim(next: &AtomicU64) -> Result<(Self, ModuleId), BrandError>
     where
         B: ModuleBrand,
     {
@@ -2374,12 +2386,14 @@ impl<B> BrandGuard<B> {
                 BrandState::Retired => Err(BrandError::Retired { brand: name }),
             },
             Entry::Vacant(slot) => {
+                let id = ModuleId::fresh(next)?;
                 slot.insert(BrandState::InUse);
-                Ok(Self {
+                let guard = Self {
                     brand,
-                    retire_on_drop,
+                    retire_on_drop: false,
                     _brand: PhantomData,
-                })
+                };
+                Ok((guard, id))
             }
         }
     }
@@ -2447,8 +2461,10 @@ impl<B> Drop for BrandGuard<B> {
 /// assert_eq!(held.len(), 1);
 ///
 /// // For a dynamic number of modules, use the registry-exempt brand instead.
-/// let all: Vec<_> = (0..2).map(|i| Module::dynamic(format!("m{i}"))).collect();
+/// let all: Vec<_> = (0..2).map(|i| Module::dynamic(format!("m{i}")))
+///     .collect::<Result<_, _>>()?;
 /// assert_eq!(all.len(), 2);
+/// # Ok::<(), llvmkit_ir::ModuleIdExhausted>(())
 /// ```
 ///
 /// (Dropping each module before the next iteration also works, since a
@@ -3913,7 +3929,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(m.as_view().ptr_type_in::<3>().to_string(), "ptr addrspace(3)");
     /// ```
     #[inline]
@@ -3934,7 +3950,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{AddressSpace, Module};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// let space = AddressSpace::DEFAULT;
     /// assert_eq!(view.typed_pointer_type(view.i32_type(), space)?.to_string(), "typedptr(i32, 0)");
@@ -3964,7 +3980,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// assert!(view.array_type(view.label_type(), 2).is_err()); // [2 x label]
     /// assert!(view.array_type(view.i32_type(), 2).is_ok());
@@ -4005,7 +4021,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{Module, lanes};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// let array = view.array_type_n::<i32, 2>();
     /// assert!(view.vector_type(array, lanes::<4>()).is_err()); // <4 x [2 x i32]>
@@ -4031,7 +4047,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{Module, lanes};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// assert!(view.scalable_vector_type(view.void_type(), lanes::<4>()).is_err());
     /// assert!(view.scalable_vector_type(view.f32_type(), lanes::<4>()).is_ok());
@@ -4078,7 +4094,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// assert!(view.struct_type([view.label_type()]).is_err());
     /// assert!(view.struct_type([view.i32_type()]).is_ok());
@@ -4114,7 +4130,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// assert!(view.packed_struct_type([view.label_type()]).is_err());
     /// assert!(view.packed_struct_type([view.i32_type()]).is_ok());
@@ -4143,7 +4159,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// let ty = view.function_type(view.i32_type(), [view.i64_type()])?;
     /// assert_eq!(ty.to_string(), "i32 (i64)");
@@ -4173,7 +4189,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// let ty = view.variadic_function_type(view.i32_type(), [view.ptr_type_in::<0>()])?;
     /// assert_eq!(ty.to_string(), "i32 (ptr, ...)");
@@ -4210,7 +4226,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// assert_eq!(view.function_type_no_parameters(view.void_type())?.to_string(), "void ()");
     /// assert!(view.function_type_no_parameters(view.metadata_type()).is_err());
@@ -4241,7 +4257,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// let ty = view.variadic_function_type_no_parameters(view.i32_type())?;
     /// assert_eq!(ty.to_string(), "i32 (...)");
@@ -4282,7 +4298,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let view = m.as_view();
     /// let ty = view.target_ext_type("spirv.Image", [view.i32_type()], [0])?;
     /// assert_eq!(ty.to_string(), "target(\"spirv.Image\", i32, 0)");
@@ -4924,14 +4940,10 @@ impl<'ctx> ModuleCore {
         std::sync::Arc::downgrade(&self.liveness)
     }
 
-    /// Construct a fresh, empty module with a freshly-allocated
-    /// [`ModuleId`].
-    pub(super) fn new<N>(name: N) -> Self
-    where
-        N: Into<String>,
-    {
+    /// Construct empty storage with the identity reserved by the constructor.
+    fn new(name: String, id: ModuleId) -> Self {
         Self {
-            id: ModuleId::fresh(),
+            id,
             verification_generation: VerificationGeneration(0),
             verification_state: Cell::new(PassVerification::Required),
             edit_revision: Cell::new(0),
@@ -4940,7 +4952,7 @@ impl<'ctx> ModuleCore {
             unplaced_phis: crate::publication_cell::PublicationStorage::new(
                 std::collections::HashSet::new(),
             ),
-            name: name.into(),
+            name,
             source_filename: crate::publication_cell::PublicationStorage::new(None),
             ctx: Context::new(),
             functions: PublicationStorage::new(Vec::new()),
@@ -6464,6 +6476,8 @@ impl Module<DynBrand, Unverified> {
     /// [`BrandError::InUse`] if a live module already holds `B`;
     /// [`BrandError::Retired`] if `B` was retired by
     /// [`branded_once`](Self::branded_once).
+    /// [`BrandError::IdentityExhausted`] if the brand is free but no
+    /// runtime module identities remain.
     pub fn branded<B, N>(name: N) -> Result<Module<B, Unverified>, BrandError>
     where
         B: ModuleBrand,
@@ -6501,6 +6515,8 @@ impl Module<DynBrand, Unverified> {
     ///
     /// [`BrandError::InUse`] if a live module already holds `B`;
     /// [`BrandError::Retired`] if `B` has already been retired.
+    /// [`BrandError::IdentityExhausted`] if the brand is free but no
+    /// runtime module identities remain.
     pub fn branded_once<B, N>(name: N) -> Result<Module<B, Unverified>, BrandError>
     where
         B: ModuleBrand,
@@ -6518,20 +6534,18 @@ impl Module<DynBrand, Unverified> {
     ///    it ran while the registry lock was held and re-entered `branded`, the
     ///    non-reentrant `Mutex` would deadlock. Running it here means the lock
     ///    is not yet taken.
-    /// 2. **build the storage.** Also outside the lock, so a long or
-    ///    allocation-heavy construction never blocks another thread's claim.
-    /// 3. **register last.** Nothing after the claim can fail or panic, so a
-    ///    partially-constructed module can never strand a brand as `InUse`. (If
-    ///    it could, the guard's `Drop` would still release it on unwind — but
-    ///    the ordering means that never has to happen.)
+    /// 2. Check the brand and reserve an identity only for a free brand.
+    /// 3. Build storage outside the lock. If construction unwinds, the guard
+    ///    releases the claim. Arm retirement only for a completed module.
     fn registered<B, N>(name: N, retire_on_drop: bool) -> Result<Module<B, Unverified>, BrandError>
     where
         B: ModuleBrand,
         N: Into<String>,
     {
         let name: String = name.into();
-        let core = Box::new(ModuleCore::new(name));
-        let registration = BrandGuard::<B>::claim(retire_on_drop)?;
+        let (mut registration, id) = BrandGuard::<B>::claim(&NEXT_MODULE_ID)?;
+        let core = Box::new(ModuleCore::new(name, id));
+        registration.retire_on_drop = retire_on_drop;
         Ok(Module {
             core,
             registration: Some(registration),
@@ -6542,28 +6556,35 @@ impl Module<DynBrand, Unverified> {
 
     /// Construct a fresh module under [`DynBrand`], the registry-exempt brand.
     ///
-    /// Infallible, and arbitrarily many may be live at once — which is the
-    /// point: use it when the number of modules is decided at run time.
+    /// Multiple modules may be live at once. Use this constructor when
+    /// the number of modules is decided at run time.
     /// Distinct `DynBrand` modules share one static type, so handles are
     /// separated only by the runtime [`ModuleId`] tag.
     ///
     /// ```
     /// use llvmkit_ir::Module;
     ///
-    /// let modules: Vec<_> = (0..4).map(|i| Module::dynamic(format!("m{i}"))).collect();
+    /// let modules: Vec<_> = (0..4).map(|i| Module::dynamic(format!("m{i}")))
+    ///     .collect::<Result<_, _>>()?;
     /// assert_eq!(modules.len(), 4);
+    /// # Ok::<(), llvmkit_ir::ModuleIdExhausted>(())
     /// ```
-    pub fn dynamic<N>(name: N) -> Module<DynBrand, Unverified>
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModuleIdExhausted`] if no runtime module identities remain.
+    pub fn dynamic<N>(name: N) -> Result<Module<DynBrand, Unverified>, ModuleIdExhausted>
     where
         N: Into<String>,
     {
         let name: String = name.into();
-        Module {
-            core: Box::new(ModuleCore::new(name)),
+        let id = ModuleId::fresh(&NEXT_MODULE_ID)?;
+        Ok(Module {
+            core: Box::new(ModuleCore::new(name, id)),
             registration: None,
             _brand: PhantomData,
             _state: PhantomData,
-        }
+        })
     }
 }
 
@@ -6672,7 +6693,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// use llvmkit_ir::{Dyn, IrBuilder, IntValue, Linkage, Module};
     ///
     /// # fn main() -> Result<(), llvmkit_ir::IrError> {
-    /// let mut module = Module::dynamic("count");
+    /// let mut module = Module::dynamic("count")?;
     /// let mut key = module.layout_token();
     /// let m = key.module();
     /// assert_eq!(m.instruction_count(), 0);
@@ -7171,7 +7192,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(m.ptr_type_in::<0>().to_string(), "ptr");
     /// ```
     pub fn ptr_type_in<const N: u32>(&'ctx self) -> PointerType<'ctx, crate::Space<N>, B> {
@@ -7189,7 +7210,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::{AddressSpace, Module};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let space = AddressSpace::DEFAULT;
     /// assert_eq!(m.typed_pointer_type(m.i32_type(), space)?.to_string(), "typedptr(i32, 0)");
     /// assert!(m.typed_pointer_type(m.void_type(), space).is_err());
@@ -7218,7 +7239,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert!(m.array_type(m.label_type(), 2).is_err()); // [2 x label]
     /// assert!(m.array_type(m.i32_type(), 2).is_ok());
     /// ```
@@ -7258,7 +7279,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::{Module, lanes};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let array = m.array_type_n::<i32, 2>();
     /// assert!(m.vector_type(array, lanes::<4>()).is_err()); // <4 x [2 x i32]>
     /// assert!(m.vector_type(m.i32_type(), lanes::<4>()).is_ok());
@@ -7282,7 +7303,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::{Module, lanes};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert!(m.scalable_vector_type(m.void_type(), lanes::<4>()).is_err());
     /// assert!(m.scalable_vector_type(m.f32_type(), lanes::<4>()).is_ok());
     /// ```
@@ -7328,7 +7349,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert!(m.struct_type([m.label_type()]).is_err());
     /// assert!(m.struct_type([m.i32_type()]).is_ok());
     /// ```
@@ -7362,7 +7383,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert!(m.packed_struct_type([m.label_type()]).is_err());
     /// assert!(m.packed_struct_type([m.i32_type()]).is_ok());
     /// ```
@@ -7393,7 +7414,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let ty = m.function_type(m.void_type(), [m.i32_type(), m.i32_type()])?;
     /// assert_eq!(ty.to_string(), "void (i32, i32)");
     /// assert!(m.function_type(m.i32_type(), [m.void_type()]).is_err());
@@ -7421,7 +7442,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let ty = m.variadic_function_type(m.i32_type(), [m.ptr_type_in::<0>()])?;
     /// assert_eq!(ty.to_string(), "i32 (ptr, ...)");
     /// assert!(m.variadic_function_type(m.i32_type(), [m.label_type()]).is_err());
@@ -7452,7 +7473,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(m.function_type_no_parameters(m.i64_type())?.to_string(), "i64 ()");
     /// assert!(m.function_type_no_parameters(m.label_type()).is_err());
     /// # Ok::<(), llvmkit_ir::IrError>(())
@@ -7480,7 +7501,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(m.variadic_function_type_no_parameters(m.void_type())?.to_string(), "void (...)");
     /// assert!(m.variadic_function_type_no_parameters(m.metadata_type()).is_err());
     /// # Ok::<(), llvmkit_ir::IrError>(())
@@ -7509,7 +7530,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     ///
     /// ```
     /// # use llvmkit_ir::{IrError, Module, TargetExtParameterRule};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// assert_eq!(
     ///     m.target_ext_type("amdgcn.named.barrier", [m.i32_type()], [0]).map(|_| ()),
     ///     Err(IrError::TargetExtTypeParameters { rule: TargetExtParameterRule::AmdgcnNamedBarrier })

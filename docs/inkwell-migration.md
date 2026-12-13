@@ -216,7 +216,7 @@ takes the typed route, which is why its call reads
 |Inkwell|llvmkit|Notes|
 |---|---|---|
 |`Context::create()`|`module_new!(name)?`|owned, branded module token; no separate context|
-|`context.create_module(n)`|`module_new!(n)?` / `Module::branded::<B, _>(n)?` / `Module::dynamic(n)`|same, three brand policies. Only `dynamic` is infallible — the other two claim a brand in the process-global registry (`BrandError::InUse` / `Retired`)|
+|`context.create_module(n)`|`module_new!(n)?` / `Module::branded::<B, _>(n)?` / `Module::dynamic(n)?`|Each constructor reserves a unique runtime identity. `dynamic` reports `ModuleIdExhausted`. Named construction also admits a brand through the process-wide registry.|
 |storing an `IntValue<'ctx>` in a struct or `HashMap`|store the id (`IntValueId<W, B>`, `FunctionId<R, B>`, `BlockId<R, B, Params>`, …); read through `m.resolve(id)?` / `m.try_view(id)`|ids are `Copy + Send + 'static` and borrow nothing. `handle.id()` mints one from a handle. An erased or foreign ID yields `IrError::ErasedValueId` or `IrError::ForeignValueId` via `resolve`, or `None` via `try_view` — never a dangling read (`#![forbid(unsafe_code)]` workspace-wide)|
 |`context.i32_type()`|`m.i32_type()`|on the module (or its `ModuleView`), not on a context|
 |`context.ptr_type(AddressSpace::from(n))`|`m.ptr_type(space)` / `m.ptr_type_in::<N>()`|the address space is part of the pointer's Rust type: `ptr_type(space)` takes an `AddressSpace` (`AddressSpace::new(n)` checks a run-time number against LLVM's 24 bits, `address_space::<N>()` a known one at compile time) and is a `PointerType<'ctx, SpaceDyn, B>`, `ptr_type_in::<N>()` a `PointerType<'ctx, Space<N>, B>`, and pointers built from it keep `Space<N>` through GEPs, `select` and phis. `TryFrom` narrows `SpaceDyn` to `Space<N>`, refusing another space with `IrError::AddressSpaceMismatch`; `as_dyn()` erases. A typed signature's `Ptr` is address space 0 and `Ptr<N>` is address space `N`|
@@ -309,7 +309,8 @@ permanently on drop, and `DynBrand` (via `Module::dynamic`) opts out in favour o
 the runtime module tag alone. A process-global registry admits at most one live
 module per named brand (`BrandError::InUse` / `Retired`); `DynBrand` is
 exempt from it, which is precisely why it buys no compile-time separation.
-Handles from two distinct brands cannot be mixed in normal code.
+Handles from two distinct brands cannot be mixed in normal code. Both
+brand policies reserve a unique runtime tag and report exhaustion.
 
 The trait is empty and unsealed, so you can name your own brand — a bare unit
 struct is a complete declaration:

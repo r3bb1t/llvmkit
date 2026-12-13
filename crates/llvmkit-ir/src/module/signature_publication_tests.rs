@@ -24,7 +24,7 @@ struct Other {}
 #[test]
 fn typed_declarations_check_capacity_before_registering_the_return_type() -> IrResult<()> {
     for varargs in [false, true] {
-        let mut module = Module::dynamic("return-type");
+        let mut module = Module::dynamic("return-type")?;
         let mut layout = module.layout_token();
         let ir = layout.module();
         let core = ir.core_ref();
@@ -59,7 +59,7 @@ fn typed_declarations_check_capacity_before_registering_the_return_type() -> IrR
 /// publication. A repeated parameter type is a lookup.
 #[test]
 fn signature_preflight_counts_new_top_level_registrations_only() -> IrResult<()> {
-    let mut module = Module::dynamic("nested-layouts");
+    let mut module = Module::dynamic("nested-layouts")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let core = ir.core_ref();
@@ -91,7 +91,7 @@ fn signature_preflight_counts_new_top_level_registrations_only() -> IrResult<()>
 /// must leave StructType::setName available on that child.
 #[test]
 fn exhausted_parent_registration_leaves_the_child_renameable() -> IrResult<()> {
-    let mut module = Module::dynamic("child");
+    let mut module = Module::dynamic("child")?;
     let mut layout = module.layout_token();
     let owner = layout.module();
     let child = layout.types().get_or_insert_named_struct("Leaf")?;
@@ -118,7 +118,7 @@ fn exhausted_parent_registration_leaves_the_child_renameable() -> IrResult<()> {
 /// witness that could prevent StructType::setName.
 #[test]
 fn refused_field_extraction_leaves_the_field_type_renameable() -> IrResult<()> {
-    let mut module = Module::dynamic("field-name");
+    let mut module = Module::dynamic("field-name")?;
     let mut layout = module.layout_token();
     let owner = layout.module();
     let child = layout.types().get_or_insert_named_struct("Leaf")?;
@@ -162,7 +162,7 @@ impl<F: Fn()> AsRef<str> for NameCallback<F> {
 /// revision after registering its source type.
 #[test]
 fn typed_gep_preflights_emission_and_leaves_folded_names_unused() -> IrResult<()> {
-    let mut module = Module::dynamic("gep");
+    let mut module = Module::dynamic("gep")?;
     let mut layout = module.layout_token();
     let owner = layout.module();
     let id = layout
@@ -214,7 +214,7 @@ fn typed_gep_preflights_emission_and_leaves_folded_names_unused() -> IrResult<()
 /// result name can itself emit an instruction through the same builder.
 #[test]
 fn typed_gep_accounts_for_a_reentrant_name_before_registering_types() -> IrResult<()> {
-    let mut module = Module::dynamic("reentrant-gep");
+    let mut module = Module::dynamic("reentrant-gep")?;
     let mut layout = module.layout_token();
     let owner = layout.module();
     let id = layout
@@ -251,7 +251,7 @@ fn typed_gep_accounts_for_a_reentrant_name_before_registering_types() -> IrResul
 /// a typed block needs its name and a publication after its parameter types.
 #[test]
 fn typed_block_refuses_before_registering_a_parameter_type() -> IrResult<()> {
-    let mut module = Module::dynamic("block-types");
+    let mut module = Module::dynamic("block-types")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let id = layout
@@ -281,7 +281,7 @@ fn typed_block_refuses_before_registering_a_parameter_type() -> IrResult<()> {
 /// on an implicit layout.
 #[test]
 fn typed_memory_checks_publication_before_registering_the_layout() -> IrResult<()> {
-    let mut module = Module::dynamic("typed-memory");
+    let mut module = Module::dynamic("typed-memory")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     layout.types().get_or_insert_struct_of::<Other>()?;
@@ -327,7 +327,7 @@ fn typed_memory_checks_publication_before_registering_the_layout() -> IrResult<(
 /// A refused instruction must leave StructType::setName available.
 #[test]
 fn refused_typed_alloca_does_not_hold_an_existing_body() -> IrResult<()> {
-    let mut module = Module::dynamic("schema-hold");
+    let mut module = Module::dynamic("schema-hold")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let raw = layout.types().get_or_insert_named_struct("Leaf")?;
@@ -362,7 +362,7 @@ fn refused_typed_alloca_does_not_hold_an_existing_body() -> IrResult<()> {
 /// bind a matching StructType to the parameter schema.
 #[test]
 fn rejected_typed_block_keeps_the_parameter_type_renameable() -> IrResult<()> {
-    let mut module = Module::dynamic("parameter-hold");
+    let mut module = Module::dynamic("parameter-hold")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let raw = layout.types().get_or_insert_named_struct("Leaf")?;
@@ -393,7 +393,7 @@ fn rejected_typed_block_keeps_the_parameter_type_renameable() -> IrResult<()> {
 fn interrupted_type_definition_rejects_cached_writer_requests() -> IrResult<()> {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    let mut module = Module::dynamic("interrupted-types");
+    let mut module = Module::dynamic("interrupted-types")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let owner = ir.core_ref();
@@ -443,7 +443,7 @@ fn interrupted_type_definition_rejects_cached_writer_requests() -> IrResult<()> 
 /// precede both creating an identified type and holding an existing name.
 #[test]
 fn rejected_indirect_call_name_preserves_the_return_schema() -> IrResult<()> {
-    let mut module = Module::dynamic("indirect");
+    let mut module = Module::dynamic("indirect")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let raw = layout.types().get_or_insert_named_struct("Leaf")?;
@@ -492,7 +492,7 @@ fn indirect_call_checks_capacity_after_name_conversion() -> IrResult<()> {
         }
     }
 
-    let mut module = Module::dynamic("name");
+    let mut module = Module::dynamic("name").expect("create test module");
     let mut layout = module.layout_token();
     let ir = layout.module();
     let id = layout
@@ -524,9 +524,9 @@ fn indirect_call_checks_capacity_after_name_conversion() -> IrResult<()> {
 /// when both modules share the dynamic brand.
 #[test]
 fn schema_registration_requires_its_own_writer() -> IrResult<()> {
-    let mut source = Module::dynamic("issuer");
+    let mut source = Module::dynamic("issuer")?;
     let writer = source.layout_token();
-    let target = Module::dynamic("target");
+    let target = Module::dynamic("target")?;
     let owner = writer.module().core_ref();
     let other = target.core_ref();
     let before = (owner.edit_revision.get(), other.edit_revision.get());

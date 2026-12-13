@@ -3729,7 +3729,7 @@ mod tests {
     /// asserts on a mismatched width or bad field instead of returning an error.
     #[test]
     fn rejected_vector_gep_leaves_no_index_users() -> IrResult<()> {
-        let mut module = crate::Module::dynamic("vector-gep");
+        let mut module = crate::Module::dynamic("vector-gep")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ptr = ir.ptr_type_in::<0>();
@@ -3789,7 +3789,7 @@ mod tests {
     /// LLVM Verifier::visitConstantExprsRecursively walks the same graph.
     #[test]
     fn unresolved_expression_is_not_an_available_constant() -> IrResult<()> {
-        let mut module = crate::Module::dynamic("expression");
+        let mut module = crate::Module::dynamic("expression")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let ty = ir.i64_type();

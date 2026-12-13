@@ -1,7 +1,7 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:30:29
+  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:33:29
    |
-30 |                 instruction.set_name(&mut other_key, "renamed");
+33 |                 instruction.set_name(&mut other_key, "renamed");
    |                             ^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -21,9 +21,9 @@ note: required by a bound in `InstructionView::<'ctx, B, C>::set_name`
    |            ^^^^^^^^^ required by this bound in `InstructionView::<'ctx, B, C>::set_name`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:31:29
+  --> tests/compile_fail/verified_instruction_name_is_read_only.rs:34:29
    |
-31 |                 instruction.clear_name(&mut other_key);
+34 |                 instruction.clear_name(&mut other_key);
    |                             ^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`

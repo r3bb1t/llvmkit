@@ -56,7 +56,7 @@ impl<B: ModuleBrand> FunctionPass<B> for CloseThroughHelper {
 /// The other state that fails the bound: an unpositioned builder, whose
 /// error names its state and says to position it first.
 fn unpositioned() {
-    let mut module = Module::dynamic("unpositioned");
+    let mut module = Module::dynamic("unpositioned").expect("create test module");
     let mut key = module.layout_token();
     close(IrBuilder::new_for::<()>(&mut key));
 }

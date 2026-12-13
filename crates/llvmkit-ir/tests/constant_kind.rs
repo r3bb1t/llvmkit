@@ -117,7 +117,7 @@ fn float_zero_and_one(m: &Module<DynBrand>) -> IrResult<[[Constant<'_, DynBrand>
 /// `docs/future-work.md` records the gap.
 #[test]
 fn build_constant_data_arrays() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     for elements in integer_zero_and_one(m) {
@@ -152,7 +152,7 @@ fn build_constant_data_arrays() -> IrResult<()> {
 /// the reason [`build_constant_data_arrays`] gives.
 #[test]
 fn build_constant_data_vectors() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     for elements in integer_zero_and_one(m) {
@@ -186,7 +186,7 @@ fn build_constant_data_vectors() -> IrResult<()> {
 /// upstream test isolates these branches.
 #[test]
 fn an_all_null_element_list_is_a_constant_aggregate_zero() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let zero = m.i32_type().const_int(0_i32).as_constant();
@@ -218,7 +218,7 @@ fn an_all_null_element_list_is_a_constant_aggregate_zero() -> IrResult<()> {
 /// rule anchor (D11).
 #[test]
 fn an_all_poison_or_all_undef_element_list_is_that_undef_value() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type().as_type();
@@ -278,7 +278,7 @@ fn an_all_poison_or_all_undef_element_list_is_that_undef_value() -> IrResult<()>
 /// anchor (D11).
 #[test]
 fn a_list_that_is_not_all_simple_is_a_constant_aggregate() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let wide = [
@@ -330,7 +330,7 @@ fn a_list_that_is_not_all_simple_is_a_constant_aggregate() -> IrResult<()> {
 /// llvmkit-specific rule anchor (D11).
 #[test]
 fn a_scalable_vector_is_classified_as_get_splat_builds_it() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let scalable = VectorType::scalable_of(m.i32_type(), lanes::<2>());
@@ -366,7 +366,7 @@ fn a_scalable_vector_is_classified_as_get_splat_builds_it() -> IrResult<()> {
 /// `ConstantData` members.
 #[test]
 fn each_scalar_form_names_its_class() {
-    let m = Module::dynamic("constants");
+    let m = Module::dynamic("constants").expect("create test module");
     let ConstantKind::Data(ConstantDataKind::Int(int)) =
         m.i32_type().const_int(42_i32).as_constant().kind()
     else {
@@ -405,7 +405,7 @@ fn each_scalar_form_names_its_class() {
 /// `unreachable!` on a global's. llvmkit-specific (D11).
 #[test]
 fn a_global_widened_to_a_constant_is_a_global_value() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let g = key
@@ -430,7 +430,7 @@ fn a_global_widened_to_a_constant_is_a_global_value() -> IrResult<()> {
 /// llvmkit-specific (D11).
 #[test]
 fn a_forward_reference_placeholder_is_its_own_kind() -> IrResult<()> {
-    let mut m_owner = Module::dynamic("constants");
+    let mut m_owner = Module::dynamic("constants")?;
     let mut reference_layout = m_owner.layout_token();
     let m = reference_layout.module();
     let placeholder = reference_layout
@@ -453,7 +453,7 @@ fn a_forward_reference_placeholder_is_its_own_kind() -> IrResult<()> {
 /// llvmkit-specific (D11).
 #[test]
 fn constant_data_membership_follows_the_class() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let zero = m.i32_type().const_int(0_i32).as_constant();
@@ -490,7 +490,7 @@ fn constant_data_membership_follows_the_class() -> IrResult<()> {
 /// remains. llvmkit-specific rule anchor (D11).
 #[test]
 fn token_none_and_target_none_are_null_values() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     assert!(m.token_none().is_null_value());
@@ -522,7 +522,7 @@ fn token_none_and_target_none_are_null_values() -> IrResult<()> {
 /// was folded lane by lane and printed as one. llvmkit-specific (D11).
 #[test]
 fn a_whole_value_fold_sees_an_all_poison_list_as_poison() -> IrResult<()> {
-    let mut module = Module::dynamic("fold");
+    let mut module = Module::dynamic("fold")?;
     let mut key = module.layout_token();
     let m = key.module();
     let poison = m.f32_type().as_type().poison().as_constant();
@@ -546,10 +546,10 @@ fn symbol_deltas_keep_integer_identity_without_literal_storage() -> IrResult<()>
         ReadOnly,
     };
 
-    let mut module = Module::dynamic("delta");
+    let mut module = Module::dynamic("delta")?;
     let mut layout = module.layout_token();
     let owner = layout.module();
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign")?;
     let base = layout.globals().add_global("base", 0_i8)?;
     let other = layout.globals().add_global("other", 0_i8)?;
     for delta in [
@@ -589,7 +589,7 @@ fn symbol_deltas_keep_integer_identity_without_literal_storage() -> IrResult<()>
 /// an `add`. llvmkit-specific rule anchor (D11).
 #[test]
 fn a_compact_form_is_classified_as_upstream_folds_it() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let f = key.globals().add_function_dyn(
@@ -646,7 +646,7 @@ fn a_compact_form_is_classified_as_upstream_folds_it() -> IrResult<()> {
 /// empty list never clears it. llvmkit-specific rule anchor (D11).
 #[test]
 fn nested_and_empty_lists_are_classified_through_their_class() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -713,7 +713,7 @@ fn nested_and_empty_lists_are_classified_through_their_class() -> IrResult<()> {
 /// llvmkit-specific rule anchor (D11).
 #[test]
 fn an_aggregate_zero_list_prints_as_zeroinitializer() -> IrResult<()> {
-    let mut module = Module::dynamic("constants");
+    let mut module = Module::dynamic("constants")?;
     let mut key = module.layout_token();
     let m = key.module();
     let target = m

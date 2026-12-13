@@ -233,9 +233,10 @@ where
 /// [`Module::dynamic`](llvmkit_ir::Module::dynamic) to choose a different
 /// name.
 ///
-/// Infallible in the brand: `DynBrand` is registry-exempt, so this can be
-/// called any number of times concurrently and every result is a separate
-/// module, separated by the runtime [`ModuleId`](llvmkit_ir::ModuleId) tag.
+/// The registry-exempt [`DynBrand`] permits concurrent parses. Each result
+/// has its own [`ModuleId`](llvmkit_ir::ModuleId). If all identities have
+/// been assigned, parsing fails before lexing with
+/// [`ModuleIdentityExhausted`](crate::ParseError::ModuleIdentityExhausted).
 ///
 /// ```
 /// use llvmkit_asmparser::parse_dynamic;
@@ -273,7 +274,8 @@ where
 ///
 /// # Errors
 ///
-/// Any [`crate::parse_error::ParseError`] the source provokes.
+/// Reports [`ModuleIdentityExhausted`](crate::ParseError::ModuleIdentityExhausted)
+/// on module creation failure, or a diagnostic for an error in the source.
 pub fn parse_dynamic_with_config<S>(
     src: S,
     config: &ParserConfig<'_>,
@@ -281,7 +283,7 @@ pub fn parse_dynamic_with_config<S>(
 where
     S: AsRef<[u8]>,
 {
-    parse_into_with_config(Module::dynamic(DEFAULT_MODULE_NAME), src, config)
+    parse_into_with_config(Module::dynamic(DEFAULT_MODULE_NAME)?, src, config)
 }
 
 // --------------------------------------------------------------------------
@@ -301,11 +303,10 @@ where
 /// parsed against, so the two cannot both be returned from one call — the
 /// closure is what provides a region for the by-product to borrow for.
 ///
-/// The module carries [`DynBrand`], the registry-exempt brand: a parse can be
-/// re-entered and run concurrently any number of times, so a registry brand
-/// would be claimed once and refused ever after. Distinct parses are therefore
-/// separated by the runtime [`ModuleId`](llvmkit_ir::ModuleId) tag, not by
-/// type. The bound stays higher-ranked over `'ctx` because that borrow is of a
+/// The registry-exempt [`DynBrand`] permits recursive and concurrent parses.
+/// Distinct parses have distinct [`ModuleId`](llvmkit_ir::ModuleId) tags.
+/// As in [`parse_dynamic`], identity exhaustion is reported before lexing.
+/// The bound stays higher-ranked over `'ctx` because that borrow is of a
 /// local the caller cannot name.
 pub fn parse_assembly<R, S, F>(src: S, f: F) -> ParseResult<R>
 where
@@ -342,7 +343,8 @@ where
 ///
 /// # Errors
 ///
-/// Any [`crate::parse_error::ParseError`] the source provokes.
+/// Reports [`ModuleIdentityExhausted`](crate::ParseError::ModuleIdentityExhausted)
+/// on module creation failure, or a diagnostic for an error in the source.
 pub fn parse_assembly_with_name<R, S, F>(
     name: &str,
     src: S,
@@ -353,7 +355,7 @@ where
     S: AsRef<[u8]>,
     F: for<'ctx> FnOnce(&'ctx Module<DynBrand, Unverified>, ParsedModule<'ctx, DynBrand>) -> R,
 {
-    let mut module = Module::dynamic(name);
+    let mut module = Module::dynamic(name)?;
     let key = module.layout_token();
     let module = key.module();
     let parsed = Parser::new(src.as_ref(), key)?.parse_module_with_config(config)?;
@@ -399,7 +401,7 @@ where
     S: AsRef<[u8]>,
     F: for<'ctx> FnOnce(&'ctx Module<DynBrand, Unverified>, ParsedModule<'ctx, DynBrand>) -> R,
 {
-    let mut module = Module::dynamic(DEFAULT_MODULE_NAME);
+    let mut module = Module::dynamic(DEFAULT_MODULE_NAME)?;
     let key = module.layout_token();
     let module = key.module();
     let parsed = Parser::with_summary_index(src.as_ref(), key)?.parse_module_with_config(config)?;
@@ -415,7 +417,7 @@ pub fn parse_summary_index_assembly<S: AsRef<[u8]>>(src: S) -> ParseResult<Modul
     // The module exists only so the parser has somewhere to record the source
     // file name, which is what a local symbol's GUID is computed from. Nothing
     // is built into it, and the index does not borrow it.
-    let mut module = Module::dynamic("summary");
+    let mut module = Module::dynamic("summary")?;
     let parsed = Parser::summary_index_only(src.as_ref(), module.layout_token())?.parse_module()?;
     Ok(parsed.summary_index.unwrap_or_default())
 }
@@ -455,7 +457,7 @@ where
         AsmParserContext<'ctx, DynBrand>,
     ) -> R,
 {
-    let mut module = Module::dynamic(DEFAULT_MODULE_NAME);
+    let mut module = Module::dynamic(DEFAULT_MODULE_NAME)?;
     let key = module.layout_token();
     let module = key.module();
     let mut parsed = Parser::with_context(src.as_ref(), key)?.parse_module_with_config(config)?;

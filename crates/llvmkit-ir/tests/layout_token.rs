@@ -66,9 +66,9 @@ fn returning<'ctx>(key: &mut LayoutToken<'ctx, DynBrand>, name: &str) -> Returni
 /// afterwards.
 #[test]
 fn every_keyed_edit_refuses_another_modules_token() {
-    let mut owner_module = Module::dynamic("token-owner");
+    let mut owner_module = Module::dynamic("token-owner").expect("create test module");
     let mut owner_key = owner_module.layout_token();
-    let mut edited_module = Module::dynamic("edited");
+    let mut edited_module = Module::dynamic("edited").expect("create test module");
     let mut edited_key = edited_module.layout_token();
     let edited = edited_key.module();
 
@@ -183,10 +183,10 @@ fn every_keyed_edit_refuses_another_modules_token() {
 /// module changes.
 #[test]
 fn a_foreign_token_is_named_before_a_foreign_second_handle() {
-    let mut owner_module = Module::dynamic("token-owner");
+    let mut owner_module = Module::dynamic("token-owner").expect("create test module");
     let mut owner_key = owner_module.layout_token();
     let owner = owner_key.module();
-    let mut edited_module = Module::dynamic("edited");
+    let mut edited_module = Module::dynamic("edited").expect("create test module");
     let mut edited_key = edited_module.layout_token();
     let edited = edited_key.module();
 
@@ -303,9 +303,9 @@ fn a_foreign_token_is_named_before_a_foreign_second_handle() {
 /// edits' (the first test).
 #[test]
 fn builder_bindings_refuse_a_handle_of_another_module() {
-    let mut owner_module = Module::dynamic("token-owner");
+    let mut owner_module = Module::dynamic("token-owner").expect("create test module");
     let mut owner_key = owner_module.layout_token();
-    let mut edited_module = Module::dynamic("edited");
+    let mut edited_module = Module::dynamic("edited").expect("create test module");
     let mut edited_key = edited_module.layout_token();
     let edited = edited_key.module();
     let f = edited_key

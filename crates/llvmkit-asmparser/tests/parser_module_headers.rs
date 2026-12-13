@@ -11,7 +11,7 @@ use llvmkit_ir::{Linkage, Module, Visibility};
 use support::{check_directives, read_check_directives};
 
 fn parse_module(src: &str) -> String {
-    let mut module = Module::dynamic("parser_module_headers");
+    let mut module = Module::dynamic("parser_module_headers").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("parser constructs")
         .parse_module()
@@ -71,7 +71,7 @@ fn dso_local_precedes_visibility_and_dll_storage() {
 /// orig_cpp/llvm-project-llvmorg-22.1.4/llvm/unittests` prints nothing.
 #[test]
 fn the_dso_local_bit_outlives_what_set_it() {
-    let mut module = Module::dynamic("dso_local_bit");
+    let mut module = Module::dynamic("dso_local_bit").expect("create test module");
     Parser::new(b"@g = global i32 0\n", module.layout_token())
         .expect("parser constructs")
         .parse_module()
@@ -277,7 +277,7 @@ entry:\n\
 #[test]
 fn forward_intrinsic_uses_the_callee_address_space() {
     let source = b"define void @caller() { call addrspace(7) void @llvm.donothing() ret void }\n";
-    let mut module = Module::dynamic("forward");
+    let mut module = Module::dynamic("forward").expect("create test module");
     Parser::new(source, module.layout_token())
         .expect("parser constructs")
         .parse_module()

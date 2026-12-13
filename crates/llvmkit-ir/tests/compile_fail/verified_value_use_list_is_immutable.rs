@@ -9,7 +9,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module, NoFolder};
 
 fn main() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -34,7 +34,7 @@ fn main() {
     let sum = b.int_add::<i32, _, _, _>(one, one, "s").expect("add");
     b.ret(m.resolve(sum).expect("live ID")).expect("ret");
     let m = module.verify().expect("verifies");
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other").expect("create test module");
     let _ = m
         .resolve(sum)
         .expect("live ID")

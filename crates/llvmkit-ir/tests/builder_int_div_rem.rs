@@ -14,7 +14,7 @@ use llvmkit_ir::{
 };
 
 fn module_for(op: &str) -> Result<String, IrError> {
-    let mut module = Module::dynamic("dr");
+    let mut module = Module::dynamic("dr")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i64_ty = m.i64_type();

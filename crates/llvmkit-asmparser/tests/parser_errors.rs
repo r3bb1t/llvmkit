@@ -8,7 +8,7 @@ use llvmkit_asmparser::parse_error::ParseError;
 use llvmkit_ir::Module;
 
 fn parse_err(src: &str) -> ParseError {
-    let mut module = Module::dynamic("parser_errors");
+    let mut module = Module::dynamic("parser_errors").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -79,7 +79,7 @@ entry:\n\
 
 /// Parse `src` and return `Ok(())` on success, propagating any parse error.
 fn parse_ok(src: &str) -> Result<(), ParseError> {
-    let mut module = Module::dynamic("parser_ok");
+    let mut module = Module::dynamic("parser_ok").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()

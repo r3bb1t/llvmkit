@@ -8,15 +8,9 @@
 use llvmkit_ir::{IntrinsicId, Module, constant_fold_binary_intrinsic};
 
 fn main() {
-    let m = Module::dynamic("bad");
+    let m = Module::dynamic("bad").expect("create test module");
     let i32_ty = m.i32_type();
     let one = i32_ty.const_int(1_i32).as_constant();
     let dl = m.data_layout();
-    constant_fold_binary_intrinsic(
-        IntrinsicId::EXPECT,
-        one,
-        one,
-        i32_ty.as_type(),
-        &dl,
-    )
+    constant_fold_binary_intrinsic(IntrinsicId::EXPECT, one, one, i32_ty.as_type(), &dl)
 }

@@ -5,6 +5,6 @@
 use llvmkit_ir::{AddressSpace, Module, PointerType, Space};
 
 fn main() {
-    let m = Module::dynamic("c");
+    let m = Module::dynamic("c").expect("create test module");
     let _: PointerType<'_, Space<0>, _> = m.ptr_type(AddressSpace::DEFAULT);
 }

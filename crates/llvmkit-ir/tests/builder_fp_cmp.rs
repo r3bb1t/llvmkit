@@ -16,7 +16,7 @@ use llvmkit_ir::{
 };
 
 fn module_with_pred(pred: FloatPredicate, name: &str) -> Result<String, IrError> {
-    let mut module = Module::dynamic("fcmp");
+    let mut module = Module::dynamic("fcmp")?;
     let mut key = module.layout_token();
     let m = key.module();
     let f64_ty = m.f64_type();

@@ -421,7 +421,7 @@ struct VarData {
 /// use llvmkit_ir::{Linkage, Module, SsaBuilder, SsaState};
 ///
 /// # fn main() -> Result<(), llvmkit_ir::IrError> {
-/// let mut module = Module::dynamic("session");
+/// let mut module = Module::dynamic("session")?;
 /// let mut key = module.layout_token();
 /// let m = key.module();
 /// let f = key.globals()
@@ -2185,7 +2185,7 @@ mod tests {
             }
         }
 
-        let mut module = Module::dynamic("ssa-folder-drop");
+        let mut module = Module::dynamic("ssa-folder-drop").expect("create test module");
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -2232,7 +2232,7 @@ mod tests {
     /// rewriting the consumer and moving its use-list entry.
     #[test]
     fn interrupted_trivial_phi_rewrite_restricts_the_owner() -> IrResult<()> {
-        let mut module = Module::dynamic("interruption");
+        let mut module = Module::dynamic("interruption")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key

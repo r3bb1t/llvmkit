@@ -67,7 +67,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveEdge {
 fn build_and_empty_phi() -> IrResult<String> {
     // A helper, not a test body: `DynBrand` is registry-exempt, so
     // repeated or concurrent calls cannot collide on one brand.
-    let mut module = Module::dynamic("empty-phi-build");
+    let mut module = Module::dynamic("empty-phi-build")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

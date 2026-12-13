@@ -177,7 +177,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::Module;
-    /// let mut module = Module::dynamic("doc");
+    /// let mut module = Module::dynamic("doc")?;
     /// let mut key = module.layout_token();
     /// let mut m = key.types();
     /// let foo = m.get_or_insert_named_struct("Foo")?;

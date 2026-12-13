@@ -23,7 +23,7 @@ fn parse_and_render(src: &str) -> String {
 }
 
 fn parse_and_render_bytes(module_name: &str, src: &[u8]) -> String {
-    let mut module = Module::dynamic(module_name);
+    let mut module = Module::dynamic(module_name).expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -37,7 +37,7 @@ fn parse_and_render_bytes(module_name: &str, src: &[u8]) -> String {
 /// `RUN` line piping through `llvm-as` asserts verification as well as
 /// parse-and-print; [`parse_and_render_bytes`] drops that half.
 fn parse_verify_and_render_bytes(module_name: &str, src: &[u8]) -> String {
-    let mut module = Module::dynamic(module_name);
+    let mut module = Module::dynamic(module_name).expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -49,7 +49,7 @@ fn parse_verify_and_render_bytes(module_name: &str, src: &[u8]) -> String {
 }
 
 fn parse_fixture_err(module_name: &str, src: &[u8]) -> ParseError {
-    let mut module = Module::dynamic(module_name);
+    let mut module = Module::dynamic(module_name).expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -242,7 +242,7 @@ fn inline_asm_label_constraint_rules_are_verifier_rules() {
             "Number of label constraints does not match number of callbr dests",
         ),
     ] {
-        let mut module = Module::dynamic(name);
+        let mut module = Module::dynamic(name).expect("create test module");
         Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -481,7 +481,7 @@ define void @passes_unmarked() {
 }
 ";
     let source = format!("{PRELUDE}{passes}");
-    let mut module = Module::dynamic("swifterror_unmarked");
+    let mut module = Module::dynamic("swifterror_unmarked").expect("create test module");
     Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -524,7 +524,7 @@ define void @passes_unmarked() {
 }
 declare float @foo(ptr swifterror)
 ";
-    let mut module = Module::dynamic("swifterror_declared_after");
+    let mut module = Module::dynamic("swifterror_declared_after").expect("create test module");
     Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -544,7 +544,7 @@ fn assert_fixture_case_verifies(
     expected: Option<&str>,
 ) {
     let source = format!("{prelude}{}", fixture_define(fixture, marker));
-    let mut module = Module::dynamic("fixture_case");
+    let mut module = Module::dynamic("fixture_case").expect("create test module");
     Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -1106,7 +1106,7 @@ fn operand_bundle_reads_back_and_refuses_a_duplicated_tag() {
 
     const FIXTURE: &[u8] =
         include_bytes!("fixtures/upstream/Bitcode/operand-bundles/operand-bundles.ll");
-    let mut module = Module::dynamic("operand-bundles");
+    let mut module = Module::dynamic("operand-bundles").expect("create test module");
     Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -1194,7 +1194,7 @@ fn invoke_operand_bundles_read_back() {
 
     const FIXTURE: &[u8] =
         include_bytes!("fixtures/upstream/Bitcode/operand-bundles/operand-bundles.ll");
-    let mut module = Module::dynamic("operand-bundles");
+    let mut module = Module::dynamic("operand-bundles").expect("create test module");
     Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -1308,7 +1308,7 @@ fn callbr_operand_bundles_read_back() {
     use llvmkit_ir::{OperandBundleTag, TerminatorKind};
 
     const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Verifier/callbr-intrinsic.ll");
-    let mut module = Module::dynamic("callbr-intrinsic");
+    let mut module = Module::dynamic("callbr-intrinsic").expect("create test module");
     Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -2075,7 +2075,7 @@ fn operand_bundle_module(fixture: &OperandBundleFixture<'_>, body: &[&str]) -> S
 
 /// The verifier's answer for one rebuilt module, `Ok` or the failure message.
 fn verify_operand_bundle_module(name: &str, source: &str) -> Result<(), String> {
-    let mut module = Module::dynamic(name);
+    let mut module = Module::dynamic(name).expect("create test module");
     Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -2103,7 +2103,7 @@ fn verify_operand_bundle_module(name: &str, source: &str) -> Result<(), String> 
 fn run_operand_bundle_fixture(name: &str, fixture: &str) {
     let parsed = operand_bundle_fixture(fixture);
 
-    let mut module = Module::dynamic(name);
+    let mut module = Module::dynamic(name).expect("create test module");
     Parser::new(fixture.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -2359,7 +2359,8 @@ fn callbr_indirect_callee_is_rejected_by_the_verifier() {
     const FIXTURE: &[u8] =
         include_bytes!("fixtures/ll_parser/parse_call/callbr_indirect_callee_rejected.ll");
 
-    let mut module = Module::dynamic("callbr_indirect_callee_rejected");
+    let mut module =
+        Module::dynamic("callbr_indirect_callee_rejected").expect("create test module");
     Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -2937,7 +2938,8 @@ fn upstream_musttail_invalid_fixture_messages_match() {
     ];
     for (marker, expected) in cases {
         let source = musttail_fixture_case(FIXTURE, marker);
-        let mut module = Module::dynamic("upstream_musttail_invalid_fixture_messages_match");
+        let mut module = Module::dynamic("upstream_musttail_invalid_fixture_messages_match")
+            .expect("create test module");
         Parser::new(source.as_bytes(), module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -3005,7 +3007,8 @@ fn short_syntax_musttail_forwarding_call_is_not_vararg() {
                          ret void\n\
                          }\n";
 
-    let mut module = Module::dynamic("short_syntax_musttail_forwarding_call_is_not_vararg");
+    let mut module = Module::dynamic("short_syntax_musttail_forwarding_call_is_not_vararg")
+        .expect("create test module");
     Parser::new(SRC, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3059,7 +3062,7 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
         "ret ptr poison\n}\n",
     ] {
         let source = format!("{PROLOGUE}{accepted}");
-        let mut module = Module::dynamic("musttail_result_returned");
+        let mut module = Module::dynamic("musttail_result_returned").expect("create test module");
         Parser::new(source.as_bytes(), module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -3072,7 +3075,7 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
     // `!Ret->getReturnValue()` — a void caller, so the `ret` carries nothing.
     let void_source = "declare void @vcallee()\ndefine void @vcaller() {\n  \
                        musttail call void @vcallee()\n  ret void\n}\n";
-    let mut module = Module::dynamic("musttail_result_returned_void");
+    let mut module = Module::dynamic("musttail_result_returned_void").expect("create test module");
     Parser::new(void_source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3082,7 +3085,7 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
         .expect("upstream accepts `ret void`");
 
     let rejected = format!("{PROLOGUE}ret ptr null\n}}\n");
-    let mut module = Module::dynamic("musttail_result_not_returned");
+    let mut module = Module::dynamic("musttail_result_not_returned").expect("create test module");
     Parser::new(rejected.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3111,7 +3114,8 @@ fn a_musttail_call_result_may_be_returned_as_itself_undef_or_poison() {
 fn upstream_musttail_valid_fixture_verifies() {
     const FIXTURE: &[u8] = include_bytes!("fixtures/upstream/Verifier/musttail-valid.ll");
 
-    let mut module = Module::dynamic("upstream_musttail_valid_fixture_verifies");
+    let mut module =
+        Module::dynamic("upstream_musttail_valid_fixture_verifies").expect("create test module");
     Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3134,7 +3138,8 @@ fn upstream_swifttailcc_musttail_valid_fixture_verifies() {
     const FIXTURE: &[u8] =
         include_bytes!("fixtures/upstream/Verifier/swifttailcc-musttail-valid.ll");
 
-    let mut module = Module::dynamic("upstream_swifttailcc_musttail_valid_fixture_verifies");
+    let mut module = Module::dynamic("upstream_swifttailcc_musttail_valid_fixture_verifies")
+        .expect("create test module");
     Parser::new(FIXTURE, module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3264,7 +3269,8 @@ fn upstream_tailcc_musttail_fixture_messages_match() {
                 .collect();
             let source = format!("{prelude}\n{define}\n");
 
-            let mut module = Module::dynamic("upstream_tailcc_musttail_fixture_messages_match");
+            let mut module = Module::dynamic("upstream_tailcc_musttail_fixture_messages_match")
+                .expect("create test module");
             Parser::new(source.as_bytes(), module.layout_token())
                 .expect("lexer primes")
                 .parse_module()
@@ -3319,7 +3325,7 @@ fn function_text<'a>(fixture: &'a str, header_marker: &str) -> &'a str {
 
 /// Parse `source` and report the verifier's answer, or the parse diagnostic.
 fn parse_and_verify(name: &str, source: &str) -> Result<Result<(), String>, String> {
-    let mut module = Module::dynamic(name);
+    let mut module = Module::dynamic(name).expect("create test module");
     match Parser::new(source.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3527,7 +3533,7 @@ pad:
 
 attributes #0 = { nounwind }
 ";
-    let mut module = Module::dynamic("has_fn_attr");
+    let mut module = Module::dynamic("has_fn_attr").expect("create test module");
     Parser::new(SOURCE.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -3613,7 +3619,7 @@ define i32 @f(i32 %x) {
 
 attributes #0 = { speculatable }
 ";
-    let mut module = Module::dynamic("speculatable_group");
+    let mut module = Module::dynamic("speculatable_group").expect("create test module");
     Parser::new(SOURCE.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()

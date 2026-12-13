@@ -1,7 +1,7 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:33:35
+  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:36:35
    |
-33 |                 SetName::set_name(instruction, &mut other_key, "renamed");
+36 |                 SetName::set_name(instruction, &mut other_key, "renamed");
    |                 ----------------- ^^^^^^^^^^^ this handle was minted read-only
    |                 |
    |                 required by a bound introduced by this call
@@ -16,9 +16,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `InstructionView<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:34:37
+  --> tests/compile_fail/verified_instruction_set_name_trait_is_read_only.rs:37:37
    |
-34 |                 SetName::clear_name(instruction, &mut other_key);
+37 |                 SetName::clear_name(instruction, &mut other_key);
    |                 ------------------- ^^^^^^^^^^^ this handle was minted read-only
    |                 |
    |                 required by a bound introduced by this call

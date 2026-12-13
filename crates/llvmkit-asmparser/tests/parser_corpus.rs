@@ -239,7 +239,7 @@ fn parser_corpus_round_trips_checked_in_fixtures() {
                     .and_then(|name| name.to_str())
                     .unwrap_or("<string>");
                 let reparsed = parser::parse_into_with_config(
-                    Module::dynamic(name),
+                    Module::dynamic(name).expect("create test module"),
                     printed.as_bytes(),
                     &config,
                 )

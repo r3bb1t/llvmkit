@@ -291,7 +291,7 @@ fn an_unwind_releases_the_brand() {
 #[test]
 fn dyn_brand_modules_coexist_and_collect() {
     let modules: Vec<Module<DynBrand, Unverified>> = (0..16)
-        .map(|i| Module::dynamic(format!("dyn{i}")))
+        .map(|i| Module::dynamic(format!("dyn{i}")).expect("create test module"))
         .collect();
 
     assert_eq!(modules.len(), 16);
@@ -303,7 +303,7 @@ fn dyn_brand_modules_coexist_and_collect() {
 #[test]
 fn dynamic_never_fails() {
     for i in 0..64 {
-        let module = Module::dynamic(format!("d{i}"));
+        let module = Module::dynamic(format!("d{i}")).expect("create test module");
         assert_eq!(module.name(), format!("d{i}"));
     }
 }
@@ -397,18 +397,10 @@ fn a_named_brand_emits_byte_identical_ir() -> Result<(), IrError> {
 
 /// llvmkit-specific (**no upstream counterpart**): LLVM has no compile-time
 /// module identity, so there is no brand registry to port. Locks the *width* of
-/// the claim's error rather than its behaviour: a brand claim reports exactly
-/// two outcomes, so the error it returns must have exactly two variants and no
-/// catch-all for a consumer to fill with something untrue.
-///
-/// The `match` below is exhaustive with no `_` arm. That is the assertion — a
-/// third variant, or a `#[non_exhaustive]` on [`BrandError`], stops this
-/// compiling. It exists because the previous 56-variant return type obliged
-/// `llvmkit-asmparser`'s brand mapper to write an arm for 54 unreachable
-/// variants, and it filled that arm by stuffing a stringified `IrError` into an
-/// I/O error with `ErrorKind::Other`.
+/// the claim's error. It reports an in-use brand, a retired brand, or
+/// exhaustion of runtime module IDs. This downstream match is exhaustive.
 #[test]
-fn brand_claim_error_has_exactly_two_outcomes() {
+fn brand_claim_error_has_exactly_three_outcomes() {
     brand!(NarrowClaim);
 
     let first = Module::branded::<NarrowClaim, _>("first").expect("brand is free");
@@ -421,6 +413,7 @@ fn brand_claim_error_has_exactly_two_outcomes() {
             "the brand type should name itself, got {brand:?}"
         ),
         Err(BrandError::Retired { .. }) => panic!("this brand was never retired"),
+        Err(BrandError::IdentityExhausted(error)) => panic!("{error}"),
         Ok(_) => panic!("a live module still holds the brand"),
     }
 

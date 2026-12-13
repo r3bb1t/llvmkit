@@ -23,7 +23,7 @@ impl ModuleStats {
 }
 
 fn parse_snippet(src: &str) -> (ModuleStats, String) {
-    let mut module = Module::dynamic("test");
+    let mut module = Module::dynamic("test").expect("create test module");
     let _ = Parser::new(src.as_bytes(), module.layout_token())
         .expect("parse constructor")
         .parse_module()
@@ -37,7 +37,7 @@ fn parse_snippet(src: &str) -> (ModuleStats, String) {
 }
 
 fn parse_fails(src: &str) -> String {
-    let mut module = Module::dynamic("test");
+    let mut module = Module::dynamic("test").expect("create test module");
     let err = Parser::new(src.as_bytes(), module.layout_token())
         .expect("parse constructor")
         .parse_module()
@@ -46,7 +46,7 @@ fn parse_fails(src: &str) -> String {
 }
 
 fn parse_and_verify(src: &str) -> Result<(), IrError> {
-    let mut module = Module::dynamic("test");
+    let mut module = Module::dynamic("test")?;
     let _ = Parser::new(src.as_bytes(), module.layout_token())
         .expect("parse constructor")
         .parse_module()

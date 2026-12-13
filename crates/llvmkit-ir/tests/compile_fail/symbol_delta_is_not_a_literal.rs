@@ -5,7 +5,7 @@
 use llvmkit_ir::{IrResult, Module};
 
 fn main() -> IrResult<()> {
-    let mut module = Module::dynamic("delta");
+    let mut module = Module::dynamic("delta").expect("create test module");
     let mut layout = module.layout_token();
     let base = layout.globals().add_global("base", 0_i8)?;
     let other = layout.globals().add_global("other", 0_i8)?;

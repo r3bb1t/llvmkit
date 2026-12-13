@@ -1,7 +1,7 @@
 error[E0505]: cannot move out of `module` because it is borrowed
   --> tests/compile_fail/saved_global_handle_requires_unverified_token.rs:9:21
    |
- 5 |     let mut module = Module::dynamic("saved-global");
+ 5 |     let mut module = Module::dynamic("saved-global").expect("create test module");
    |         ---------- binding `module` declared here
  6 |     let mut layout = module.layout_token();
    |                      ------ borrow of `module` occurs here

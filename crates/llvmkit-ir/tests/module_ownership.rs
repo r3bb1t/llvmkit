@@ -216,12 +216,12 @@ fn splitting_authoring_across_threads_emits_identical_ir() -> Result<(), IrError
         Ok(())
     }
 
-    let mut single = Module::dynamic("split");
+    let mut single = Module::dynamic("split")?;
     let (f, entry) = author_first_half(&mut single.layout_token())?;
     author_second_half(&mut single.layout_token(), f, entry)?;
     let on_one_thread = format!("{}", single.verify()?);
 
-    let mut crossing = Module::dynamic("split");
+    let mut crossing = Module::dynamic("split")?;
     let (f, entry) = author_first_half(&mut crossing.layout_token())?;
     let on_two_threads = thread::spawn(move || -> Result<String, IrError> {
         author_second_half(&mut crossing.layout_token(), f, entry)?;
@@ -250,7 +250,7 @@ fn a_module_lives_in_a_struct_field() -> Result<(), IrError> {
     }
 
     fn compile(source_name: &str) -> Result<TranslationUnit, IrError> {
-        let mut module = Module::dynamic(source_name);
+        let mut module = Module::dynamic(source_name)?;
         module
             .layout_token()
             .globals()
@@ -278,7 +278,7 @@ fn a_module_lives_in_a_struct_field() -> Result<(), IrError> {
 fn modules_collect_into_a_vec_and_are_drained_later() -> Result<(), IrError> {
     let mut units: Vec<Module<DynBrand, Unverified>> = Vec::new();
     for i in 0i32..8 {
-        let mut module = Module::dynamic(format!("tu{i}"));
+        let mut module = Module::dynamic(format!("tu{i}"))?;
         module.layout_token().globals().add_global("g", i)?;
         units.push(module);
     }
@@ -464,10 +464,10 @@ fn branded_once_retires_the_brand_so_no_successor_can_exist() -> Result<(), IrEr
 /// instead — `tests/compile_fail/cross_module_metadata_attachment.rs`.)
 #[test]
 fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrError> {
-    let mut a_module = Module::dynamic("a");
+    let mut a_module = Module::dynamic("a")?;
     let mut a_key = a_module.layout_token();
     let a = a_key.module();
-    let mut b_module = Module::dynamic("b");
+    let mut b_module = Module::dynamic("b")?;
     let mut b_key = b_module.layout_token();
     let b = b_key.module();
 
@@ -615,8 +615,8 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
 /// `tests/compile_fail/cross_module_named_metadata_id.rs`.)
 #[test]
 fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
-    let mut a = Module::dynamic("a");
-    let mut b = Module::dynamic("b");
+    let mut a = Module::dynamic("a")?;
+    let mut b = Module::dynamic("b")?;
 
     // Same shape in both, so the foreign slot is in range in the target.
     let a_named = a
@@ -668,7 +668,7 @@ fn a_named_metadata_id_from_another_module_is_refused() -> Result<(), IrError> {
 /// own ids succeed and print.
 #[test]
 fn a_native_metadata_id_still_resolves_and_prints() -> Result<(), IrError> {
-    let mut m = Module::dynamic("native");
+    let mut m = Module::dynamic("native")?;
     let text = m.layout_token().metadata_string("x")?;
     let node = m.layout_token().metadata_tuple([text])?;
     let named = m.layout_token().get_or_insert_named_metadata("my.named")?;

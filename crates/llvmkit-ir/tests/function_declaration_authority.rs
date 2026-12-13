@@ -52,7 +52,7 @@ impl<const N: u32> FunctionParamList for Refusing<N> {
 #[test]
 fn typed_declaration_checks_arity_before_publication() -> IrResult<()> {
     for varargs in [false, true] {
-        let mut module = Module::dynamic("arity");
+        let mut module = Module::dynamic("arity")?;
         let err = if varargs {
             module
                 .layout_token()
@@ -86,7 +86,7 @@ fn typed_declaration_checks_arity_before_publication() -> IrResult<()> {
 /// llvmkit-specific admission at `llvm/lib/IR/Function.cpp::Function::Function`.
 #[test]
 fn custom_validation_can_refuse_the_typed_facade_after_publication() -> IrResult<()> {
-    let mut module = Module::dynamic("custom");
+    let mut module = Module::dynamic("custom")?;
     let result = module
         .layout_token()
         .globals()
@@ -135,7 +135,7 @@ impl llvmkit_ir::FunctionReturn for InconsistentReturn {
 /// llvmkit-specific admission at `llvm/lib/IR/Function.cpp::Function::Function`.
 #[test]
 fn return_schema_cannot_bypass_the_static_marker() {
-    let mut module = Module::dynamic("return-type");
+    let mut module = Module::dynamic("return-type").expect("create test module");
     let result = module
         .layout_token()
         .globals()
@@ -147,7 +147,7 @@ fn return_schema_cannot_bypass_the_static_marker() {
 /// llvmkit-specific admission at `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::CreateCall`.
 #[test]
 fn indirect_call_checks_the_marker_before_emission() -> IrResult<()> {
-    let mut module = Module::dynamic("indirect");
+    let mut module = Module::dynamic("indirect")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key

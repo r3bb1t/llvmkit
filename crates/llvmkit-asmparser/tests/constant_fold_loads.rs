@@ -54,7 +54,7 @@ fn run_lines(source: &str) -> Vec<RunLine<'_>> {
 /// before the parser reads a function body, which is what gives a `load` with
 /// no `align` its alignment, so the layout goes on the module first.
 fn instsimplify(source: &str, data_layout: Option<&str>) -> String {
-    let mut module = Module::dynamic("instsimplify");
+    let mut module = Module::dynamic("instsimplify").expect("create test module");
     if let Some(layout) = data_layout {
         module
             .layout_token()

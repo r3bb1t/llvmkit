@@ -183,10 +183,9 @@ locks.
   the owning module's brand — a `'static` *type* parameter `B`. Two modules with
   **distinct** brand types cannot exchange operands: that is a type error, caught
   at compile time, with no runtime check involved. A process-global registry
-  admits at most one live `Module` per brand — `Module::branded` returns
-  `Result<_, BrandError>`, whose only two outcomes are `BrandError::InUse` and
-  `BrandError::Retired` — which is what makes a brand name *one* module
-  unambiguously.
+  admits at most one live `Module` per brand. Named construction can refuse an
+  in-use or retired brand. Every constructor reserves a unique runtime tag
+  and reports exhaustion if the last tag has already been issued.
   Where two modules deliberately **share** a brand type — every
   `Module::dynamic` module is `DynBrand`, and a named brand is re-issued after
   the previous module drops — the compile-time half cannot apply, and a mix-up

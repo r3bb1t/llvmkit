@@ -1429,7 +1429,7 @@ fn function_parameter_limit_leaves_room_for_return_type() {
 fn call_attributes_are_interned_only_during_publication() -> crate::IrResult<()> {
     use crate::{CallInst, CallSiteConfig, Dyn, IrBuilder, IrError, Linkage, Module};
 
-    let mut module = Module::dynamic("call-lists");
+    let mut module = Module::dynamic("call-lists")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let callee = layout

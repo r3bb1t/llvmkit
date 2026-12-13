@@ -247,11 +247,19 @@ define void @f() #0 {
 
 attributes #0 = { "a"="first" }
 "#;
-    let module = parse_into(Module::dynamic("<stdin>"), source).expect("parse the input");
+    let module = parse_into(
+        Module::dynamic("<stdin>").expect("create test module"),
+        source,
+    )
+    .expect("parse the input");
     module.verify_borrowed().expect("verify the input");
     let printed = module.to_string();
     assert_eq!(printed, expected);
-    let reparsed = parse_into(Module::dynamic("<stdin>"), printed).expect("reparse the output");
+    let reparsed = parse_into(
+        Module::dynamic("<stdin>").expect("create test module"),
+        printed,
+    )
+    .expect("reparse the output");
     reparsed.verify_borrowed().expect("verify the output");
     assert_eq!(reparsed.to_string(), expected);
 }

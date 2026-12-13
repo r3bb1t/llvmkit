@@ -6,7 +6,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() {
-    let mut module = Module::dynamic("terminator-view");
+    let mut module = Module::dynamic("terminator-view").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let void_ty = m.void_type();

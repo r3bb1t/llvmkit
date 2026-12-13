@@ -8,7 +8,7 @@ use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_ir::Module;
 
 fn parse_to_text(src: &str) -> String {
-    let mut module = Module::dynamic("test");
+    let mut module = Module::dynamic("test").expect("create test module");
     let _ = Parser::new(src.as_bytes(), module.layout_token())
         .expect("parse constructor")
         .parse_module()
@@ -253,7 +253,7 @@ define void @f() {
 /// upstream's.
 #[test]
 fn a_module_without_flags_is_untouched() {
-    let mut module = Module::dynamic("empty");
+    let mut module = Module::dynamic("empty").expect("create test module");
     assert!(!llvmkit_ir::auto_upgrade::upgrade_module_flags(&mut module.layout_token()).unwrap());
 }
 

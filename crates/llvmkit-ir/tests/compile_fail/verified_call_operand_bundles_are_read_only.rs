@@ -21,8 +21,11 @@ use llvmkit_ir::{DynBrand, InstructionKind, Module, OperandBundleDef, Terminator
 
 fn main() {
     // A second unverified module of the same brand: its token type-checks.
-    let mut other = Module::dynamic("other");
-    let m = Module::dynamic("m").verify().expect("verifies");
+    let mut other = Module::dynamic("other").expect("create test module");
+    let m = Module::dynamic("m")
+        .expect("create test module")
+        .verify()
+        .expect("verifies");
     for function in m.functions() {
         for block in function.basic_blocks() {
             for instruction in block.instructions() {

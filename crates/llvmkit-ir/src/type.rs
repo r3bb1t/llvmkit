@@ -1432,8 +1432,8 @@ mod tests {
     /// is the object's.
     #[test]
     fn require_match_refuses_a_type_of_another_module_at_the_same_slot() {
-        let home = Module::dynamic("home");
-        let foreign = Module::dynamic("foreign");
+        let home = Module::dynamic("home").expect("create test module");
+        let foreign = Module::dynamic("foreign").expect("create test module");
         let home_i32 = home.i32_type().as_type();
         let foreign_i32 = foreign.i32_type().as_type();
         assert_eq!(

@@ -2,7 +2,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() -> Result<(), llvmkit_ir::IrError> {
-    let mut module = Module::dynamic("switch");
+    let mut module = Module::dynamic("switch").expect("create test module");
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key

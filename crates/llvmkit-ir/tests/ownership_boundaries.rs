@@ -7,7 +7,7 @@ use llvmkit_ir::{
 /// LLVM unittests/IR/VerifierTest.cpp, VerifierTest.CrossFunctionRef.
 #[test]
 fn cross_function_instruction() -> IrResult<()> {
-    let mut module = Module::dynamic("M");
+    let mut module = Module::dynamic("M")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let signature = ir.function_type(
@@ -45,7 +45,7 @@ fn cross_function_instruction() -> IrResult<()> {
 /// from dominance. CrossFunctionRef only exercises the instruction case.
 #[test]
 fn cross_function_argument() -> IrResult<()> {
-    let mut module = Module::dynamic("M");
+    let mut module = Module::dynamic("M")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -96,7 +96,7 @@ fn cross_function_argument() -> IrResult<()> {
 /// A parser sentinel is legal during construction but has no definition.
 #[test]
 fn placeholder_has_no_protected_availability() -> IrResult<()> {
-    let mut module = Module::dynamic("incomplete");
+    let mut module = Module::dynamic("incomplete")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -129,7 +129,7 @@ fn placeholder_has_no_protected_availability() -> IrResult<()> {
 /// unreferenced constant after Value::replaceAllUsesWith.
 #[test]
 fn unresolved_nested_instruction_constant() -> IrResult<()> {
-    let mut module = Module::dynamic("nested");
+    let mut module = Module::dynamic("nested")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -169,7 +169,7 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
     use llvmkit_ir::metadata::{
         DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind, MetadataId,
     };
-    let mut module = Module::dynamic("debug");
+    let mut module = Module::dynamic("debug")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -213,7 +213,7 @@ fn unresolved_debug_operand_requires_resolution() -> IrResult<()> {
 /// A storable ID and its previously issued views are llvmkit-specific.
 #[test]
 fn erased_and_detached_identities() -> IrResult<()> {
-    let mut module = Module::dynamic("identity");
+    let mut module = Module::dynamic("identity")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -288,7 +288,7 @@ fn erased_and_detached_identities() -> IrResult<()> {
 /// A PHI use is on a predecessor edge in the receiving function.
 #[test]
 fn foreign_argument_on_phi_edge() -> IrResult<()> {
-    let mut module = Module::dynamic("phi");
+    let mut module = Module::dynamic("phi")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type();
@@ -327,7 +327,7 @@ fn foreign_argument_on_phi_edge() -> IrResult<()> {
 /// must leave the attached definition and its user intact.
 #[test]
 fn erase_requires_retargeting_uses() -> IrResult<()> {
-    let mut module = Module::dynamic("live");
+    let mut module = Module::dynamic("live")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -355,7 +355,7 @@ fn erase_requires_retargeting_uses() -> IrResult<()> {
 /// Every argument tracks the replaced value, including duplicate uses.
 #[test]
 fn metadata_tracks_all_occurrences() -> IrResult<()> {
-    let mut owner = Module::dynamic("metadata");
+    let mut owner = Module::dynamic("metadata")?;
     let mut key = owner.layout_token();
     let module = key.module();
     let placeholder = key
@@ -384,7 +384,7 @@ fn debug_argument_membership_is_per_function() -> IrResult<()> {
     use llvmkit_ir::metadata::{
         DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind, MetadataId,
     };
-    let mut module = Module::dynamic("debug-membership");
+    let mut module = Module::dynamic("debug-membership")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -435,7 +435,7 @@ fn cyclic_metadata_reaches_nested_constant() -> IrResult<()> {
 }
 
 fn check_metadata_cycle(padding: usize) -> IrResult<()> {
-    let mut module = Module::dynamic("debug-cycle");
+    let mut module = Module::dynamic("debug-cycle")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let function = key
@@ -481,7 +481,7 @@ fn check_metadata_cycle(padding: usize) -> IrResult<()> {
 /// have more values than the module receiving the edge.
 #[test]
 fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other")?;
     let mut foreign = other.layout_token();
     let source = foreign.module();
     let f = foreign
@@ -495,7 +495,7 @@ fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
     let first = remote.call((42i32,));
     let second = remote.call((43i32,));
 
-    let mut module = Module::dynamic("local");
+    let mut module = Module::dynamic("local")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let g = key
@@ -524,7 +524,7 @@ fn typed_edges_admit_the_target_before_using_its_slots() -> IrResult<()> {
 /// live operand. Erasing an argument after lowering invalidates the edge.
 #[test]
 fn erased_edge_argument_is_rejected_before_seeding_either_arm() -> IrResult<()> {
-    let mut module = Module::dynamic("retained");
+    let mut module = Module::dynamic("retained")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -591,7 +591,7 @@ fn retained_open_blocks_cannot_reopen_after_termination_by_id() -> IrResult<()> 
 fn erased_return_categories_preserve_exact_signature() -> IrResult<()> {
     use llvmkit_ir::{FloatDyn, FloatValue, IntDyn};
 
-    let mut module = Module::dynamic("returns");
+    let mut module = Module::dynamic("returns")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let integer = ir.function_type(ir.i32_type(), [ir.i64_type().as_type()])?;

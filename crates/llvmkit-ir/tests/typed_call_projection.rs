@@ -17,8 +17,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> IntoCallArg<'ctx, i32, B> for Lift<'ctx, B> {
 /// llvmkit-specific admission at `llvm/lib/IR/Instructions.cpp::CallInst::init`.
 #[test]
 fn typed_call_checks_open_lifts_against_the_callee() -> IrResult<()> {
-    let foreign = Module::dynamic("foreign");
-    let mut module = Module::dynamic("open");
+    let foreign = Module::dynamic("foreign")?;
+    let mut module = Module::dynamic("open")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let caller = key
@@ -64,9 +64,9 @@ fn typed_call_checks_open_lifts_against_the_callee() -> IrResult<()> {
 #[test]
 fn explicit_call_site_type_respects_retained_evidence() -> IrResult<()> {
     use llvmkit_ir::CallSiteConfig;
-    let other = Module::dynamic("other");
+    let other = Module::dynamic("other")?;
     let foreign = other.function_type_no_parameters(other.i32_type())?;
-    let mut module = Module::dynamic("override");
+    let mut module = Module::dynamic("override")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let caller = key
@@ -140,7 +140,7 @@ fn indirect_call_checks_erased_arguments_before_registering_types() -> IrResult<
         }
     }
 
-    let mut module = Module::dynamic("indirect");
+    let mut module = Module::dynamic("indirect").expect("create test module");
     let mut layout = module.layout_token();
     let ir = layout.module();
     let id = layout

@@ -11,7 +11,7 @@ use llvmkit_ir::{
 };
 
 fn main() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f32_ty = m.f32_type();
@@ -52,7 +52,7 @@ fn main() {
         panic!("the parameter is a float phi");
     };
     let phi = phi.id();
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other").expect("create test module");
     let m = module.verify().expect("verifies");
     m.resolve(phi)
         .expect("live ID")

@@ -37,7 +37,7 @@ use llvmkit_ir::{
 /// verbatim.
 #[test]
 fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -114,7 +114,7 @@ fn a_taken_name_is_uniqued_with_a_dot_and_the_module_counter() {
 /// module uses the dot before its triple is set (the positive control).
 #[test]
 fn an_nvptx_module_uniques_a_clash_without_the_dot() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -153,7 +153,7 @@ fn an_nvptx_module_uniques_a_clash_without_the_dot() {
 /// before `createValueName` could see a clash with the value itself.
 #[test]
 fn renaming_a_global_to_its_own_name_is_a_no_op() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -186,7 +186,7 @@ fn renaming_a_global_to_its_own_name_is_a_no_op() {
 /// then unnamed — the printer numbers it — and its old name is free.
 #[test]
 fn clearing_a_global_name_frees_the_name_and_prints_a_slot() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -213,7 +213,7 @@ fn clearing_a_global_name_frees_the_name_and_prints_a_slot() {
 /// printer writes the new name at the definition and at each use.
 #[test]
 fn every_global_kind_renames_and_prints_under_its_new_name() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -294,7 +294,7 @@ fn every_global_kind_renames_and_prints_under_its_new_name() {
 /// the global's name, as `getName` on `@g` does.
 #[test]
 fn a_global_renames_through_its_erased_handle_and_its_constant() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -334,7 +334,7 @@ fn a_global_renames_through_its_erased_handle_and_its_constant() {
 /// empty.
 #[test]
 fn renaming_a_function_recomputes_its_intrinsic_identity() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let trap = key
@@ -389,13 +389,13 @@ fn renaming_a_function_recomputes_its_intrinsic_identity() {
 /// same name. Positive control: without the variable the declaration succeeds.
 #[test]
 fn a_global_variable_holding_an_intrinsic_name_blocks_its_declaration() {
-    let mut free = Module::dynamic("free");
+    let mut free = Module::dynamic("free").expect("create test module");
     free.layout_token()
         .globals()
         .get_or_insert_intrinsic_declaration_by_id(IntrinsicId::TRAP, Vec::<Type<'_, _>>::new())
         .expect("a free name declares the intrinsic");
 
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     key.globals()
@@ -430,7 +430,7 @@ fn a_global_variable_holding_an_intrinsic_name_blocks_its_declaration() {
 /// that routine.
 #[test]
 fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let stale = key
@@ -484,7 +484,7 @@ fn a_mismatched_function_holding_an_intrinsic_name_is_renamed_invalid() {
 /// Derived from those routines; no upstream unit test drives the arm.
 #[test]
 fn a_same_typed_definition_holding_an_intrinsic_name_is_returned() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let body = key
@@ -537,7 +537,7 @@ fn a_same_typed_definition_holding_an_intrinsic_name_is_returned() {
 /// function already carried, not merely fail to add one.
 #[test]
 fn a_rename_onto_an_intrinsic_name_with_another_signature_stores_no_identity() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f = key
@@ -578,7 +578,7 @@ fn a_rename_onto_an_intrinsic_name_with_another_signature_stores_no_identity() {
 /// `isIntrinsic` on a renamed function.
 #[test]
 fn is_intrinsic_answers_the_llvm_prefix_alone() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f = key
@@ -619,7 +619,7 @@ fn is_intrinsic_answers_the_llvm_prefix_alone() {
 /// renames.
 #[test]
 fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -683,7 +683,7 @@ fn a_name_with_a_nul_byte_is_refused_and_changes_nothing() {
 /// non-void instruction in the same block takes a name.
 #[test]
 fn a_void_value_refuses_a_name() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -728,7 +728,7 @@ fn a_void_value_refuses_a_name() -> Result<(), IrError> {
 /// when `getSymTab` answers `true`. Derived from those routines.
 #[test]
 fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let asm = key.inline_asm(
@@ -783,7 +783,7 @@ fn inline_asm_and_metadata_values_refuse_a_name() -> Result<(), IrError> {
 #[test]
 fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alone()
 -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();
@@ -834,10 +834,10 @@ fn declaring_an_intrinsic_over_a_same_typed_definition_leaves_its_arguments_alon
 /// no upstream counterpart, since upstream's routine cannot fail.
 #[test]
 fn a_refused_intrinsic_declaration_leaves_a_mismatched_holder_alone() -> Result<(), IrError> {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m")?;
     let mut key = module.layout_token();
     let m = key.module();
-    let other = Module::dynamic("other");
+    let other = Module::dynamic("other")?;
     let holder = key.globals().add_function_dyn(
         "holder",
         m.function_type_no_parameters(m.void_type())?,

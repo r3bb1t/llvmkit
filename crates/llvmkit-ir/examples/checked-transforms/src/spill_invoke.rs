@@ -60,7 +60,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
 }
 
 pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
-    let mut module = Module::dynamic("spill-invoke");
+    let mut module = Module::dynamic("spill-invoke")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     layout.set_source_filename("spill-invoke")?;

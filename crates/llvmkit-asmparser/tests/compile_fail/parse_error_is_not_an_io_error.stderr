@@ -9,10 +9,11 @@ error[E0277]: `?` couldn't convert the error to `ParseError`
    |                 this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
    |
    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
-help: the trait `From<std::io::Error>` is not implemented for `ParseError`
-      but trait `From<LexError>` is implemented for it
+help: `ParseError` implements trait `std::convert::From<T>`
   --> src/parse_error.rs
    |
    |     Lex(#[from] LexError),
-   |           ^^^^
-   = help: for that trait implementation, expected `LexError`, found `std::io::Error`
+   |           ^^^^ `std::convert::From<LexError>`
+...
+   |     ModuleIdentityExhausted(#[from] ModuleIdExhausted),
+   |                               ^^^^ `std::convert::From<llvmkit_ir::error::ModuleIdExhausted>`

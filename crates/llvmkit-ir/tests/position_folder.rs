@@ -40,7 +40,7 @@ impl<'context> IrBuilderFolder<'context, DynBrand> for TypedFolder<'_> {
 /// and `IRBuilderBase::CreateICmp`.
 #[test]
 fn ordinary_and_protected_emission_use_the_original_typed_hooks() -> IrResult<()> {
-    let mut module = Module::dynamic("typed-folder");
+    let mut module = Module::dynamic("typed-folder")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = ir.resolve(

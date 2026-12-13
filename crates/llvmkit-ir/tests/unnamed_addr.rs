@@ -8,7 +8,7 @@
 use llvmkit_ir::{Linkage, Module, UnnamedAddr};
 
 fn declare(name: &str, value: UnnamedAddr) -> String {
-    let mut m_owner = Module::dynamic("u");
+    let mut m_owner = Module::dynamic("u").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let void = m.void_type();

@@ -218,7 +218,7 @@ rejects the escape with the stable `E0597`:
 
 ```rust
 let escaped = {
-    let mut owner = Module::dynamic("m");
+    let mut owner = Module::dynamic("m")?;
     let mut key = owner.layout_token();
     let m = key.module();
     let f = key.globals()

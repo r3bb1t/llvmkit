@@ -76,7 +76,7 @@ fn scalable<'m>(
 /// Port of `TEST(VectorTypesTest, FixedLength)`.
 #[test]
 fn upstream_fixed_length() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
 
     let int8_ty = m.i8_type();
     let int16_ty = m.i16_type();
@@ -171,7 +171,7 @@ fn upstream_fixed_length() {
 /// Port of `TEST(VectorTypesTest, Scalable)`.
 #[test]
 fn upstream_scalable() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
 
     let int8_ty = m.i8_type();
     let int16_ty = m.i16_type();
@@ -272,7 +272,7 @@ fn upstream_scalable() {
 /// `Type::ScalableVectorTyID` do.
 #[test]
 fn upstream_base_vector_type() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
 
     let int16_ty = m.i16_type();
     let int32_ty = m.i32_type();
@@ -321,7 +321,7 @@ fn upstream_base_vector_type() {
 /// Port of `TEST(VectorTypesTest, FixedLenComparisons)`.
 #[test]
 fn upstream_fixed_len_comparisons() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
     let dl = DataLayout::default();
 
     let int32_ty = m.i32_type();
@@ -389,7 +389,7 @@ fn upstream_fixed_len_comparisons() {
 /// Port of `TEST(VectorTypesTest, ScalableComparisons)`.
 #[test]
 fn upstream_scalable_comparisons() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
     let dl = DataLayout::default();
 
     let int32_ty = m.i32_type();
@@ -442,7 +442,7 @@ fn upstream_scalable_comparisons() {
 /// Port of `TEST(VectorTypesTest, CrossComparisons)`.
 #[test]
 fn upstream_cross_comparisons() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
 
     let int32_ty = m.i32_type();
 
@@ -480,7 +480,7 @@ fn upstream_cross_comparisons() {
 /// reaches them.
 #[test]
 fn a_derived_vector_refuses_what_its_routine_asserts_on() {
-    let m = Module::dynamic("VectorTypesTest");
+    let m = Module::dynamic("VectorTypesTest").expect("create test module");
 
     let pointers: Vector<'_> = fixed(&m, m.ptr_type_in::<0>(), lanes::<2>());
     assert_eq!(pointers.integer(), None, "pointers have no primitive size");

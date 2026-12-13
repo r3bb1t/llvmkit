@@ -75,14 +75,15 @@ fn global_sanitizer_and_code_model_round_trip() {
             "@g14 = global i32 2, code_model \"large\"",
         ),
     ] {
-        let mut m = llvmkit_ir::Module::dynamic("global_properties");
+        let mut m = llvmkit_ir::Module::dynamic("global_properties").expect("create test module");
         parse_into(source, &mut m);
         let printed = format!("{m}");
         assert!(printed.contains(expected), "{source}printed:\n{printed}");
 
         // Same module name, so the `ModuleID` header matches and the
         // comparison is about the global itself.
-        let mut round_tripped = llvmkit_ir::Module::dynamic("global_properties");
+        let mut round_tripped =
+            llvmkit_ir::Module::dynamic("global_properties").expect("create test module");
         parse_into(printed.as_str(), &mut round_tripped);
         assert_eq!(format!("{round_tripped}"), printed);
     }
@@ -97,7 +98,7 @@ fn a_bad_code_model_reports_upstream_text() {
         "@g = global i32 2, code_model \"huge\"\n",
         "@g = global i32 2, code_model 4\n",
     ] {
-        let mut m = llvmkit_ir::Module::dynamic("bad_code_model");
+        let mut m = llvmkit_ir::Module::dynamic("bad_code_model").expect("create test module");
         let err = Parser::new(source.as_bytes(), m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -121,7 +122,7 @@ fn a_bad_code_model_reports_upstream_text() {
 #[test]
 fn local_linkage_constrains_visibility_everywhere() {
     fn parse_err(src: &str) -> String {
-        let mut m = llvmkit_ir::Module::dynamic("local_linkage");
+        let mut m = llvmkit_ir::Module::dynamic("local_linkage").expect("create test module");
         Parser::new(src.as_bytes(), m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -163,7 +164,7 @@ fn local_linkage_constrains_visibility_everywhere() {
 #[test]
 fn local_linkage_constrains_dll_storage_class_everywhere() {
     fn parse_err(src: &str) -> String {
-        let mut m = llvmkit_ir::Module::dynamic("local_linkage_dll");
+        let mut m = llvmkit_ir::Module::dynamic("local_linkage_dll").expect("create test module");
         Parser::new(src.as_bytes(), m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -197,7 +198,7 @@ fn local_linkage_constrains_dll_storage_class_everywhere() {
 #[test]
 fn a_global_of_invalid_type_is_rejected() {
     fn parse_err(src: &str) -> String {
-        let mut m = llvmkit_ir::Module::dynamic("invalid_global_type");
+        let mut m = llvmkit_ir::Module::dynamic("invalid_global_type").expect("create test module");
         Parser::new(src.as_bytes(), m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -235,7 +236,7 @@ fn a_global_of_invalid_type_is_rejected() {
 /// the same rejection reached by guessing rather than by the rule.
 #[test]
 fn a_declaration_linkage_global_takes_no_initializer() {
-    let mut m = llvmkit_ir::Module::dynamic("declaration_linkage");
+    let mut m = llvmkit_ir::Module::dynamic("declaration_linkage").expect("create test module");
     let err = Parser::new(b"@g = external global i32 0\n".as_slice(), m.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -244,7 +245,7 @@ fn a_declaration_linkage_global_takes_no_initializer() {
     assert_eq!(err, "expected top-level entity");
 
     // Without the initializer it is an ordinary declaration.
-    let mut m = llvmkit_ir::Module::dynamic("declaration_linkage_ok");
+    let mut m = llvmkit_ir::Module::dynamic("declaration_linkage_ok").expect("create test module");
     parse_into("@g = external global i32\n", &mut m);
     assert!(format!("{m}").contains("@g = external global i32"), "{m}");
 }
@@ -254,7 +255,7 @@ fn a_declaration_linkage_global_takes_no_initializer() {
 /// which this definition satisfies instead.
 #[test]
 fn a_redefined_global_is_rejected_but_a_forward_reference_is_not() {
-    let mut m = llvmkit_ir::Module::dynamic("global_redefinition");
+    let mut m = llvmkit_ir::Module::dynamic("global_redefinition").expect("create test module");
     let err = Parser::new(
         b"@g = global i32 0\n@g = global i32 1\n".as_slice(),
         m.layout_token(),
@@ -267,7 +268,7 @@ fn a_redefined_global_is_rejected_but_a_forward_reference_is_not() {
 
     // The forward-reference half: `@p` names `@g` before `@g` exists, and the
     // later definition satisfies the reference rather than colliding with it.
-    let mut m = llvmkit_ir::Module::dynamic("global_forward");
+    let mut m = llvmkit_ir::Module::dynamic("global_forward").expect("create test module");
     parse_into("@p = global ptr @g\n@g = global i32 0\n", &mut m);
     assert!(format!("{m}").contains("@p = global ptr @g"), "{m}");
 }
@@ -304,7 +305,7 @@ fn quoted_global_name_hex_escapes_print_uppercase() {
     const QUOTE_IN_NAME: &str =
         include_str!("fixtures/upstream/Assembler/2008-10-14-QuoteInName.ll");
 
-    let mut m = llvmkit_ir::Module::dynamic("quoted_names");
+    let mut m = llvmkit_ir::Module::dynamic("quoted_names").expect("create test module");
     let src = format!("{QUOTE_IN_NAME}\n@\"t\\7Fag\" = global i32 0\n");
     parse_into(&src, &mut m);
     let text = format!("{m}");
@@ -322,13 +323,13 @@ fn quoted_global_name_hex_escapes_print_uppercase() {
 /// neither.
 #[test]
 fn an_ifunc_takes_metadata_attachments_but_an_alias_does_not() {
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_metadata");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_metadata").expect("create test module");
     parse_into(
         "declare ptr @r()\n@i = ifunc i32 (i32), ptr @r, !dbg !0\n!0 = !{}\n",
         &mut m,
     );
 
-    let mut m = llvmkit_ir::Module::dynamic("alias_metadata");
+    let mut m = llvmkit_ir::Module::dynamic("alias_metadata").expect("create test module");
     let err = Parser::new(
         b"@g = global i32 0\n@a = alias i32, ptr @g, !dbg !0\n!0 = !{}\n".as_slice(),
         m.layout_token(),
@@ -348,7 +349,7 @@ fn an_ifunc_takes_metadata_attachments_but_an_alias_does_not() {
 /// them rather than asserting they reappear.
 #[test]
 fn an_ifunc_stores_but_does_not_print_the_shared_prefix_clauses() {
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_prefix");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_prefix").expect("create test module");
     parse_into(
         "declare ptr @r()\n@i = dllexport thread_local unnamed_addr ifunc i32 (i32), ptr @r\n",
         &mut m,
@@ -365,7 +366,8 @@ fn an_ifunc_stores_but_does_not_print_the_shared_prefix_clauses() {
     assert!(!printed.contains("thread_local"), "{printed}");
     assert!(!printed.contains("unnamed_addr"), "{printed}");
 
-    let mut round_tripped = llvmkit_ir::Module::dynamic("ifunc_prefix");
+    let mut round_tripped =
+        llvmkit_ir::Module::dynamic("ifunc_prefix").expect("create test module");
     parse_into(printed.as_str(), &mut round_tripped);
     assert_eq!(format!("{round_tripped}"), printed);
 }
@@ -381,7 +383,7 @@ fn an_ifunc_stores_but_does_not_print_the_shared_prefix_clauses() {
 /// unreachable. The alias half stays a parse error, as upstream has it.
 #[test]
 fn an_ifunc_linkage_is_a_verifier_rule_not_a_parse_rule() {
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_linkage");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_linkage").expect("create test module");
     Parser::new(
         b"declare ptr @r()\n@i = appending ifunc i32 (i32), ptr @r\n".as_slice(),
         m.layout_token(),
@@ -400,7 +402,7 @@ fn an_ifunc_linkage_is_a_verifier_rule_not_a_parse_rule() {
     );
 
     // The alias twin is a *parse* error, because upstream checks that one.
-    let mut m = llvmkit_ir::Module::dynamic("alias_linkage");
+    let mut m = llvmkit_ir::Module::dynamic("alias_linkage").expect("create test module");
     let err = Parser::new(
         b"@g = global i32 0\n@a = appending alias i32, ptr @g\n".as_slice(),
         m.layout_token(),
@@ -491,7 +493,8 @@ fn assert_ifunc_verifier_fixture(fixture: &str) {
         "one CHECK per ifunc in the fixture"
     );
 
-    let mut whole = llvmkit_ir::Module::dynamic("ifunc_verifier_fixture_as_written");
+    let mut whole = llvmkit_ir::Module::dynamic("ifunc_verifier_fixture_as_written")
+        .expect("create test module");
     parse_into(fixture, &mut whole);
     let Err(llvmkit_ir::IrError::VerifierFailure {
         message, subject, ..
@@ -519,7 +522,8 @@ fn assert_ifunc_verifier_fixture(fixture: &str) {
             .filter(|line| !is_ifunc(line) || *line == ifunc)
             .map(|line| format!("{line}\n"))
             .collect();
-        let mut module = llvmkit_ir::Module::dynamic("ifunc_verifier_fixture");
+        let mut module =
+            llvmkit_ir::Module::dynamic("ifunc_verifier_fixture").expect("create test module");
         parse_into(&source, &mut module);
         let Err(err) = module.verify_borrowed() else {
             panic!("{ifunc}: `llvm-as` rejects every ifunc in this fixture, but it verified");
@@ -592,7 +596,7 @@ fn an_ifunc_resolver_is_stripped_through_a_zero_index_getelementptr() {
              @i = ifunc void (), ptr getelementptr inrange(0, 1) (i8, ptr @resolver, i64 {index})\n"
         )
     };
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_zero_index_gep");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_zero_index_gep").expect("create test module");
     parse_into(&source(0), &mut m);
     let text = format!("{m}");
     assert!(
@@ -602,7 +606,8 @@ fn an_ifunc_resolver_is_stripped_through_a_zero_index_getelementptr() {
     m.verify_borrowed()
         .expect("a zero-index GEP is stripped to the resolver function");
 
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_non_zero_index_gep");
+    let mut m =
+        llvmkit_ir::Module::dynamic("ifunc_non_zero_index_gep").expect("create test module");
     parse_into(&source(1), &mut m);
     let err = m
         .verify_borrowed()
@@ -634,7 +639,7 @@ fn an_ifunc_resolver_behind_a_vector_bitcast_is_no_function() {
             "define ptr @resolver() {{\n  ret ptr null\n}}\n@i = ifunc void (), ptr {resolver}\n"
         )
     };
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_vector_bitcast");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_vector_bitcast").expect("create test module");
     parse_into(
         &source("bitcast (<1 x ptr> <ptr @resolver> to ptr)"),
         &mut m,
@@ -652,7 +657,7 @@ fn an_ifunc_resolver_behind_a_vector_bitcast_is_no_function() {
     };
     assert_eq!(message, "IFunc must have a Function resolver");
 
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_pointer_bitcast");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_pointer_bitcast").expect("create test module");
     parse_into(&source("bitcast (ptr @resolver to ptr)"), &mut m);
     let text = format!("{m}");
     assert!(
@@ -688,7 +693,7 @@ fn an_ifunc_may_carry_neither_a_dbg_nor_a_prof_attachment() {
             "an ifunc may not have a !dbg attachment",
         ),
     ] {
-        let mut m = llvmkit_ir::Module::dynamic("ifunc_attachment");
+        let mut m = llvmkit_ir::Module::dynamic("ifunc_attachment").expect("create test module");
         parse_into(&source(attachments), &mut m);
         let err = m.verify_borrowed().expect_err("the verifier rejects it");
         let llvmkit_ir::IrError::VerifierFailure { message, .. } = err else {
@@ -697,7 +702,7 @@ fn an_ifunc_may_carry_neither_a_dbg_nor_a_prof_attachment() {
         assert_eq!(message, expected, "{attachments}");
     }
 
-    let mut m = llvmkit_ir::Module::dynamic("ifunc_custom_attachment");
+    let mut m = llvmkit_ir::Module::dynamic("ifunc_custom_attachment").expect("create test module");
     parse_into(&source("!custom !0"), &mut m);
     m.verify_borrowed()
         .expect("a custom attachment on an ifunc verifies");
@@ -718,7 +723,7 @@ fn an_ifunc_may_carry_neither_a_dbg_nor_a_prof_attachment() {
 #[test]
 fn extern_weak_is_no_valid_alias_linkage() {
     let source = "@g = global i32 0\n@a = extern_weak alias i32, ptr @g\n";
-    let mut m = llvmkit_ir::Module::dynamic("extern_weak_alias");
+    let mut m = llvmkit_ir::Module::dynamic("extern_weak_alias").expect("create test module");
     let err = Parser::new(source.as_bytes(), m.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -726,7 +731,7 @@ fn extern_weak_is_no_valid_alias_linkage() {
     assert_eq!(err.to_string(), "invalid linkage type for alias");
     assert_eq!(reported_line_and_column(source.as_bytes(), &err), (2, 1));
 
-    let mut m = llvmkit_ir::Module::dynamic("weak_odr_alias");
+    let mut m = llvmkit_ir::Module::dynamic("weak_odr_alias").expect("create test module");
     parse_into(
         "@g = global i32 0\n@a = weak_odr alias i32, ptr @g\n",
         &mut m,
@@ -752,7 +757,8 @@ fn extern_weak_is_no_valid_alias_linkage() {
 #[test]
 fn module_entity_property_diagnostics_match_upstream_text() {
     fn parse_err(src: &str) -> String {
-        let mut m = llvmkit_ir::Module::dynamic("module_entity_diagnostics");
+        let mut m =
+            llvmkit_ir::Module::dynamic("module_entity_diagnostics").expect("create test module");
         Parser::new(src.as_bytes(), m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -1150,7 +1156,7 @@ fn a_void_argument_is_refused_by_parse_type_not_by_the_dead_guard() {
             "void %x",
         ),
     ] {
-        let mut module = llvmkit_ir::Module::dynamic("void_argument");
+        let mut module = llvmkit_ir::Module::dynamic("void_argument").expect("create test module");
         let error = Parser::new(source.as_bytes(), module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -1259,7 +1265,7 @@ fn the_header_checks_its_argument_types() {
         include_bytes!("fixtures/upstream/Assembler/invalid-label/invalid-label.ll").as_slice(),
         include_bytes!("fixtures/upstream/Assembler/2007-01-02-Undefined-Arg-Type/2007-01-02-Undefined-Arg-Type.ll").as_slice(),
     ] {
-        let mut m = llvmkit_ir::Module::dynamic("invalid_argument_type");
+        let mut m = llvmkit_ir::Module::dynamic("invalid_argument_type").expect("create test module");
         let err = Parser::new(fixture, m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -1297,7 +1303,8 @@ fn a_declaration_checks_its_argument_numbering() {
 
     // A name in between does not advance the counter, so `%1` is still the
     // next legal number after `%0`.
-    let mut m = llvmkit_ir::Module::dynamic("named_argument_numbering");
+    let mut m =
+        llvmkit_ir::Module::dynamic("named_argument_numbering").expect("create test module");
     parse_into("declare void @f(i32 %0, i32 %named, i32 %1)\n", &mut m);
 }
 
@@ -1309,7 +1316,8 @@ fn a_declaration_checks_its_argument_numbering() {
 /// llvmkit rejected both spellings, which was stricter than upstream.
 #[test]
 fn a_function_type_accepts_a_numbered_argument_but_not_a_named_one() {
-    let mut m = llvmkit_ir::Module::dynamic("function_type_argument_names");
+    let mut m =
+        llvmkit_ir::Module::dynamic("function_type_argument_names").expect("create test module");
     parse_into("%s = type i32 (i32 %0)\n", &mut m);
 
     assert_eq!(
@@ -1386,7 +1394,8 @@ fn a_function_redefinition_is_rejected() {
 /// call site.
 #[test]
 fn a_forward_referenced_function_is_not_a_redefinition() {
-    let mut m = llvmkit_ir::Module::dynamic("forward_referenced_function");
+    let mut m =
+        llvmkit_ir::Module::dynamic("forward_referenced_function").expect("create test module");
     parse_into(
         "define void @g() {\nentry:\n  call void @f()\n  ret void\n}\n\
          define void @f() {\nentry:\n  ret void\n}\n",
@@ -1411,14 +1420,14 @@ fn a_forward_referenced_function_is_not_a_redefinition() {
 #[test]
 fn the_header_clause_chain_is_a_fixed_sequence() {
     // In order: accepted.
-    let mut m = llvmkit_ir::Module::dynamic("clause_order_ok");
+    let mut m = llvmkit_ir::Module::dynamic("clause_order_ok").expect("create test module");
     parse_into(
         "define void @f() section \"s\" align 8 gc \"g\" {\nentry:\n  ret void\n}\n",
         &mut m,
     );
     // `align` as an attribute, before `section`: also accepted, and it lands
     // in the alignment field rather than the attribute list.
-    let mut m = llvmkit_ir::Module::dynamic("clause_order_align_attr");
+    let mut m = llvmkit_ir::Module::dynamic("clause_order_align_attr").expect("create test module");
     parse_into(
         "define void @f() align 8 section \"s\" {\nentry:\n  ret void\n}\n",
         &mut m,
@@ -1460,7 +1469,7 @@ fn builtin_is_not_a_function_attribute() {
     }
 
     // The call-site spelling stays legal.
-    let mut m = llvmkit_ir::Module::dynamic("builtin_call_site");
+    let mut m = llvmkit_ir::Module::dynamic("builtin_call_site").expect("create test module");
     parse_into(
         "declare void @g()\ndefine void @f() {\nentry:\n  call void @g() builtin\n  ret void\n}\n",
         &mut m,
@@ -1477,9 +1486,9 @@ fn an_sret_first_argument_forces_a_void_return() {
     );
 
     // Void return: fine. `sret` on a later parameter: not this rule.
-    let mut m = llvmkit_ir::Module::dynamic("sret_ok");
+    let mut m = llvmkit_ir::Module::dynamic("sret_ok").expect("create test module");
     parse_into("declare void @f(ptr sret(i32) %p)\n", &mut m);
-    let mut m = llvmkit_ir::Module::dynamic("sret_second_param");
+    let mut m = llvmkit_ir::Module::dynamic("sret_second_param").expect("create test module");
     parse_into("declare i32 @f(ptr %a, ptr sret(i32) %p)\n", &mut m);
 }
 
@@ -1514,7 +1523,7 @@ fn the_function_body_frame_matches_upstream_text() {
         )
         .as_slice(),
     ] {
-        let mut m = llvmkit_ir::Module::dynamic("function_body_brace");
+        let mut m = llvmkit_ir::Module::dynamic("function_body_brace").expect("create test module");
         let err = Parser::new(fixture, m.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -1526,7 +1535,7 @@ fn the_function_body_frame_matches_upstream_text() {
     // `test/Assembler/2004-03-30-UnclosedFunctionCrash.ll`
     let unclosed =
         include_bytes!("fixtures/upstream/Assembler/2004-03-30-UnclosedFunctionCrash/2004-03-30-UnclosedFunctionCrash.ll").as_slice();
-    let mut m = llvmkit_ir::Module::dynamic("unclosed_function");
+    let mut m = llvmkit_ir::Module::dynamic("unclosed_function").expect("create test module");
     let err = Parser::new(unclosed, m.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -1543,7 +1552,7 @@ fn the_function_body_frame_matches_upstream_text() {
         "fixtures/upstream/Assembler/2003-11-24-SymbolTableCrash/2003-11-24-SymbolTableCrash.ll"
     )
     .as_slice();
-    let mut m = llvmkit_ir::Module::dynamic("symbol_table_crash");
+    let mut m = llvmkit_ir::Module::dynamic("symbol_table_crash").expect("create test module");
     let err = Parser::new(symbol_table_crash, m.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -1577,7 +1586,7 @@ fn the_function_body_frame_matches_upstream_text() {
 /// at any point, so a block after a directive parsed.
 #[test]
 fn uselistorder_directives_come_after_every_block() {
-    let mut m = llvmkit_ir::Module::dynamic("uselistorder_placement");
+    let mut m = llvmkit_ir::Module::dynamic("uselistorder_placement").expect("create test module");
     parse_into(
         "define i32 @f(i32 %a) {\nentry:\n  %b = add i32 %a, %a\n  ret i32 %b\n\
          uselistorder i32 %a, { 1, 0 }\n}\n",

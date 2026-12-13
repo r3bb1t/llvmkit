@@ -6,7 +6,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module, TerminatorKind};
 
 fn main() {
-    let mut module = Module::dynamic("switch-kind");
+    let mut module = Module::dynamic("switch-kind").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

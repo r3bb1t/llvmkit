@@ -449,7 +449,7 @@ fn with_sample_module<R, F>(run: F) -> Result<R, IrError>
 where
     F: FnOnce(Module<DynBrand, Unverified>) -> Result<R, IrError>,
 {
-    let mut module = Module::dynamic("analysis");
+    let mut module = Module::dynamic("analysis")?;
     let mut key = module.layout_token();
     let m = key.module();
     let f = key

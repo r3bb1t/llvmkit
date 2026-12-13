@@ -71,10 +71,10 @@ fn set_module_flag_int() -> Result<(), IrError> {
 /// value in place.
 #[test]
 fn set_module_flag_two_mod() -> Result<(), IrError> {
-    let mut ma_owner = Module::dynamic("MA");
+    let mut ma_owner = Module::dynamic("MA")?;
     let mut ma_layout = ma_owner.layout_token();
     let ma = ma_layout.module();
-    let mut mb_owner = Module::dynamic("MB");
+    let mut mb_owner = Module::dynamic("MB")?;
     let mut mb_layout = mb_owner.layout_token();
     let mb = mb_layout.module();
     let key = ModuleFlagKey::from("Key");

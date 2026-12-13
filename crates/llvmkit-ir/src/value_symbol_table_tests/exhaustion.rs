@@ -7,7 +7,7 @@ use crate::{BuilderError, IrError, IrResult};
 /// The checked writer must refuse a full cycle before publishing an edit.
 #[test]
 fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
-    let mut owner = crate::Module::dynamic("last-suffix");
+    let mut owner = crate::Module::dynamic("last-suffix").expect("create test module");
     let layout = owner.layout_token();
     let core = layout.module().core_ref();
     let table = ValueSymbolTable {
@@ -59,7 +59,7 @@ fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
 /// A rejected head PHI must leave the preceding block and counter intact.
 #[test]
 fn rejected_head_phi_name_preserves_prior_block_and_suffix() -> IrResult<()> {
-    let mut module = crate::Module::dynamic("phi-names");
+    let mut module = crate::Module::dynamic("phi-names")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
@@ -105,7 +105,7 @@ fn rejected_head_phi_name_preserves_prior_block_and_suffix() -> IrResult<()> {
 /// both erased and typed block-argument paths.
 #[test]
 fn parameter_block_names_are_checked_before_insertion() -> IrResult<()> {
-    let mut module = crate::Module::dynamic("block-name");
+    let mut module = crate::Module::dynamic("block-name")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
@@ -150,7 +150,7 @@ fn parameter_block_names_are_checked_before_insertion() -> IrResult<()> {
 /// `ValueSymbolTable::makeUniqueName` cycle.
 #[test]
 fn suffix_exhaustion_inside_a_parameter_batch_is_atomic() -> IrResult<()> {
-    let mut module = crate::Module::dynamic("phi-exhaustion");
+    let mut module = crate::Module::dynamic("phi-exhaustion")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
@@ -203,7 +203,7 @@ fn suffix_exhaustion_inside_a_parameter_batch_is_atomic() -> IrResult<()> {
 fn interrupted_parameter_binding_restricts_the_owner() -> IrResult<()> {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    let mut module = crate::Module::dynamic("phi-interruption");
+    let mut module = crate::Module::dynamic("phi-interruption")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.i32_type().as_type();
@@ -246,7 +246,7 @@ fn interrupted_parameter_binding_restricts_the_owner() -> IrResult<()> {
 /// new symbol table from the old one.
 #[test]
 fn rename_publishes_a_revision() -> IrResult<()> {
-    let mut module = crate::Module::dynamic("rename");
+    let mut module = crate::Module::dynamic("rename")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key.globals().add_function_dyn(
@@ -256,7 +256,7 @@ fn rename_publishes_a_revision() -> IrResult<()> {
     )?;
     let function = ir.resolve(f)?;
     let before = ir.as_view().analysis_revision();
-    let mut foreign = crate::Module::dynamic("other");
+    let mut foreign = crate::Module::dynamic("other")?;
     assert!(matches!(
         function.set_name(&mut foreign.layout_token(), "g"),
         Err(IrError::ForeignLayoutToken)
@@ -279,7 +279,7 @@ fn rename_publishes_a_revision() -> IrResult<()> {
 /// `Function::Function` would install the function.
 #[test]
 fn argument_name_errors_leave_no_function_declaration() -> IrResult<()> {
-    let mut ir_owner = crate::Module::dynamic("function-names");
+    let mut ir_owner = crate::Module::dynamic("function-names")?;
     let mut ir_layout = ir_owner.layout_token();
     let ir = ir_layout.module();
     let ty = ir.i32_type().as_type();
@@ -328,7 +328,7 @@ fn argument_name_errors_leave_no_function_declaration() -> IrResult<()> {
 /// the block is installed. A void result cannot accept a name.
 #[test]
 fn invalid_head_phi_type_refuses_block_publication() -> IrResult<()> {
-    let mut module = crate::Module::dynamic("phi-type");
+    let mut module = crate::Module::dynamic("phi-type")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let ty = ir.void_type().as_type();
@@ -363,7 +363,7 @@ fn invalid_head_phi_type_refuses_block_publication() -> IrResult<()> {
 /// fresh slot to that spelling, a nested edit cannot claim the same name.
 #[test]
 fn inserting_a_name_excludes_a_second_publication() -> IrResult<()> {
-    let mut owner = crate::Module::dynamic("nested-name");
+    let mut owner = crate::Module::dynamic("nested-name")?;
     let layout = owner.layout_token();
     let core = layout.module().core_ref();
     let table = ValueSymbolTable::new();
@@ -400,7 +400,7 @@ fn inserting_a_name_excludes_a_second_publication() -> IrResult<()> {
 /// namespace that exists when it requests the spelling.
 #[test]
 fn named_parameter_iteration_precedes_suffix_selection() -> IrResult<()> {
-    let mut module = crate::Module::dynamic("callback-name");
+    let mut module = crate::Module::dynamic("callback-name")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let id = layout.globals().add_function_dyn(

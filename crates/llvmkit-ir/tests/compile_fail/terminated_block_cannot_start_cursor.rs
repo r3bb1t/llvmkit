@@ -6,7 +6,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module, iter::BlockCursor};
 
 fn main() {
-    let mut module = Module::dynamic("terminated-cursor");
+    let mut module = Module::dynamic("terminated-cursor").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f = key

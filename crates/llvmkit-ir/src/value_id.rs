@@ -1392,10 +1392,10 @@ mod tests {
     /// tag to compare.
     #[test]
     fn block_id_slot_in_refuses_an_id_of_another_module() -> Result<(), IrError> {
-        let mut home_owner = Module::dynamic("home");
+        let mut home_owner = Module::dynamic("home")?;
         let mut home_layout = home_owner.layout_token();
         let home = home_layout.module();
-        let foreign = Module::dynamic("foreign");
+        let foreign = Module::dynamic("foreign")?;
         let fn_ty = home.function_type_no_parameters(home.void_type())?;
         let f = home_layout
             .globals()

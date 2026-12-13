@@ -10,8 +10,8 @@ use llvmkit_ir::{
 /// SSAUpdater::Initialize. DynBrand admits independent runtime owners.
 #[test]
 fn foreign_variable_types_and_bad_block_names_preserve_the_session() -> IrResult<()> {
-    let other = Module::dynamic("other");
-    let mut module = Module::dynamic("local");
+    let other = Module::dynamic("other")?;
+    let mut module = Module::dynamic("local")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -67,7 +67,7 @@ fn foreign_variable_types_and_bad_block_names_preserve_the_session() -> IrResult
 /// a builder can restore a snapshot taken before a declaration or block.
 #[test]
 fn restored_state_rejects_abandoned_declarations_and_blocks() -> IrResult<()> {
-    let mut module = Module::dynamic("snapshot");
+    let mut module = Module::dynamic("snapshot")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -103,7 +103,7 @@ fn restored_state_rejects_abandoned_declarations_and_blocks() -> IrResult<()> {
 /// simplify and erase a PHI. A prior snapshot must not reissue its ID.
 #[test]
 fn restored_state_rejects_a_retired_incomplete_phi() -> IrResult<()> {
-    let mut module = Module::dynamic("retired");
+    let mut module = Module::dynamic("retired")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -136,7 +136,7 @@ fn restored_state_rejects_a_retired_incomplete_phi() -> IrResult<()> {
 /// Mirrors the cross-function restriction in VerifierTest.CrossFunctionRef.
 #[test]
 fn ssa_definitions_require_a_local_or_global_definition() -> IrResult<()> {
-    let mut module = Module::dynamic("definitions");
+    let mut module = Module::dynamic("definitions")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -167,7 +167,7 @@ fn ssa_definitions_require_a_local_or_global_definition() -> IrResult<()> {
 /// The rejected name follows a colliding name in each batch.
 #[test]
 fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
-    let mut module = Module::dynamic("plan");
+    let mut module = Module::dynamic("plan")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -255,7 +255,7 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
 /// predecessor list or retire an ID that the current state still needs.
 #[test]
 fn older_predecessors_cannot_simplify_a_pending_phi() -> IrResult<()> {
-    let mut module = Module::dynamic("ssa-predecessors");
+    let mut module = Module::dynamic("ssa-predecessors")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -308,7 +308,7 @@ fn older_predecessors_cannot_simplify_a_pending_phi() -> IrResult<()> {
 /// the actual predecessor use list is in reverse publication order.
 #[test]
 fn resumed_predecessors_keep_duplicate_branch_edges() -> IrResult<()> {
-    let mut module = Module::dynamic("ssa-duplicates");
+    let mut module = Module::dynamic("ssa-duplicates")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key
@@ -360,7 +360,7 @@ fn resumed_predecessors_keep_duplicate_branch_edges() -> IrResult<()> {
 /// builder must check BasicBlock::getTerminator before trusting filled state.
 #[test]
 fn resumed_finish_rechecks_a_spliced_return() -> IrResult<()> {
-    let mut module = Module::dynamic("ssa-splice");
+    let mut module = Module::dynamic("ssa-splice")?;
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key

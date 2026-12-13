@@ -17,7 +17,7 @@
 use llvmkit_ir::{Linkage, Module, SsaState};
 
 fn main() {
-    let mut module = Module::dynamic("ssa-ret-value-in-void-fn");
+    let mut module = Module::dynamic("ssa-ret-value-in-void-fn").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f = key

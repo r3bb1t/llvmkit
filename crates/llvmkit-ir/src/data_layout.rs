@@ -2316,18 +2316,18 @@ mod tests {
     fn a_dropped_modules_layouts_leave_the_map() {
         let layout = DataLayout::default();
         for name in ["first", "second", "third"] {
-            let module = Module::dynamic(name);
+            let module = Module::dynamic(name).expect("create test module");
             let ty = module
                 .struct_type([module.i32_type().as_type()])
                 .expect("valid struct elements");
             assert!(layout.struct_layout(ty).is_some());
         }
-        let untouched = Module::dynamic("untouched");
+        let untouched = Module::dynamic("untouched").expect("create test module");
         let untouched_ty = untouched
             .struct_type([untouched.i64_type().as_type()])
             .expect("valid struct elements");
         assert!(layout.struct_layout(untouched_ty).is_some());
-        let asked = Module::dynamic("asked");
+        let asked = Module::dynamic("asked").expect("create test module");
         let ty = asked
             .struct_type([asked.i32_type().as_type()])
             .expect("valid struct elements");
@@ -2352,7 +2352,7 @@ mod tests {
     /// `Module::data_layout`, is the module's, cache and all.
     #[test]
     fn a_clone_starts_empty_and_the_module_layout_is_shared() {
-        let module = Module::dynamic("shared");
+        let module = Module::dynamic("shared").expect("create test module");
         let ty = module
             .struct_type([module.i32_type().as_type()])
             .expect("valid struct elements");

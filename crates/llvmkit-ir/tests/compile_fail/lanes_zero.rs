@@ -7,6 +7,6 @@
 use llvmkit_ir::{Module, VectorType, lanes};
 
 fn main() {
-    let m = Module::dynamic("c");
+    let m = Module::dynamic("c").expect("create test module");
     let _ = VectorType::of(m.i32_type(), lanes::<0>());
 }

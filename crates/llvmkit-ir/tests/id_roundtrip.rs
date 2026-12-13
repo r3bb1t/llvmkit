@@ -194,10 +194,10 @@ fn id_debug_prints_tag_and_slot() -> Result<(), IrError> {
 /// where that line gets tested.
 #[test]
 fn try_view_returns_none_for_a_foreign_tag() -> Result<(), IrError> {
-    let mut a_owner = Module::dynamic("tag-a");
+    let mut a_owner = Module::dynamic("tag-a")?;
     let mut a_layout = a_owner.layout_token();
     let a = a_layout.module();
-    let b = Module::dynamic("tag-b");
+    let b = Module::dynamic("tag-b")?;
     assert_ne!(a.id(), b.id());
 
     let i32_ty = a.i32_type();
@@ -222,10 +222,10 @@ fn try_view_returns_none_for_a_foreign_tag() -> Result<(), IrError> {
 /// module, a pass-style read view and an unpositioned builder.
 #[test]
 fn foreign_id_refusal_keeps_its_reason() -> Result<(), IrError> {
-    let mut source_owner = Module::dynamic("source");
+    let mut source_owner = Module::dynamic("source")?;
     let mut source_layout = source_owner.layout_token();
     let source = source_layout.module();
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other")?;
     let integer = source.i32_type();
     let signature = source.function_type(integer, [integer.as_type()])?;
     let function = source_layout
@@ -407,10 +407,10 @@ fn typed_ids_are_call_args() -> Result<(), IrError> {
 /// compile error and the runtime check is unreachable.
 #[test]
 fn operand_lifts_reject_a_foreign_tag() -> Result<(), IrError> {
-    let mut a_owner = Module::dynamic("operand-a");
+    let mut a_owner = Module::dynamic("operand-a")?;
     let mut a_layout = a_owner.layout_token();
     let a = a_layout.module();
-    let mut b_module = Module::dynamic("operand-b");
+    let mut b_module = Module::dynamic("operand-b")?;
     let mut b_key = b_module.layout_token();
     let b = b_key.module();
 

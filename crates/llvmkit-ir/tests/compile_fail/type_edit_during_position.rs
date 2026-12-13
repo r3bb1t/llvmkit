@@ -3,7 +3,7 @@
 use llvmkit_ir::{IrBuilder, IrResult, Linkage, Module};
 
 fn example() -> IrResult<()> {
-    let mut owner = Module::dynamic("positioned");
+    let mut owner = Module::dynamic("positioned").expect("create test module");
     let mut layout = owner.layout_token();
     let ir = layout.module();
     let integer = ir.i32_type();
@@ -29,7 +29,7 @@ fn example() -> IrResult<()> {
 fn main() {}
 
 fn nested_resolution() -> IrResult<()> {
-    let mut owner = Module::dynamic("body");
+    let mut owner = Module::dynamic("body").expect("create test module");
     let mut layout = owner.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();

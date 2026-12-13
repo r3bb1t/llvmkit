@@ -8,6 +8,6 @@ use llvmkit_ir::{Module, UniqueBrand};
 fn unique<B: UniqueBrand>(_: &Module<B>) {}
 
 fn main() {
-    let m = Module::dynamic("m");
+    let m = Module::dynamic("m").expect("create test module");
     unique(&m);
 }

@@ -17,7 +17,7 @@ use llvmkit_ir::{
 /// llvmkit's `u32` size saturated, both read `u32::MAX`, and the cast passed.
 #[test]
 fn a_bitcast_compares_sizes_past_32_bits() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let i64_ty = m.i64_type();
     let narrower = m
         .vector_type(i64_ty, lanes::<536_870_912>())
@@ -44,7 +44,7 @@ fn a_bitcast_compares_sizes_past_32_bits() {
 /// asserts cannot reach.
 #[test]
 fn a_typed_vector_keeps_its_element_marker() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let v: VectorType<'_, i32, LenDyn, _, _> = VectorType::of(m.i32_type(), lanes::<4>());
     assert_eq!(v.to_string(), "<4 x i32>");
     assert_eq!(v.min_len().get(), 4);
@@ -61,7 +61,7 @@ fn a_typed_vector_keeps_its_element_marker() {
 /// `ScalableVectorType::get` (`lib/IR/Type.cpp`); llvmkit-specific (D10).
 #[test]
 fn an_erased_vector_refuses_an_invalid_element() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let array = m.array_type_n::<i32, 2>().as_type();
     let refused = m.vector_type(array, lanes::<4>());
     assert!(
@@ -124,7 +124,7 @@ fn an_erased_vector_refuses_an_invalid_element() {
 /// was a zero-lane vector.
 #[test]
 fn a_zero_count_riscv_tuple_has_no_layout() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let part = VectorType::scalable_of(m.i8_type(), lanes::<8>()).as_type();
     let zero = m
         .target_ext_type("riscv.vector.tuple", [part], [0])
@@ -150,7 +150,7 @@ fn a_zero_count_riscv_tuple_has_no_layout() {
 /// the difference. The well-formed spelling of each is the positive control.
 #[test]
 fn a_target_type_upstream_asserts_on_has_no_layout() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let no_types = Vec::<Type<'_, _>>::new();
     let part = VectorType::scalable_of(m.i8_type(), lanes::<8>()).as_type();
     for (name, types, ints) in [
@@ -204,7 +204,7 @@ fn a_target_type_upstream_asserts_on_has_no_layout() {
 /// is the positive control.
 #[test]
 fn a_spirv_type_layout_multiplies_as_upstream_does() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let dl = DataLayout::default();
     let size_of = |size: u32| {
         let ty = m
@@ -227,7 +227,7 @@ fn a_spirv_type_layout_multiplies_as_upstream_does() {
 /// controls of that; `v4i32` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_vector() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     for name in [
         "llvm.vector.reduce.add.v0i32",
@@ -253,7 +253,7 @@ fn an_intrinsic_name_cannot_spell_an_invalid_vector() {
 /// llvmkit-specific (D3).
 #[test]
 fn a_typed_array_takes_any_valid_element() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let a: ArrayType<'_, f64, ArrLenDyn, _, _> = ArrayType::of(m.f64_type(), 3);
     assert_eq!(a.to_string(), "[3 x double]");
     let nested = ArrayType::of(a, 2);
@@ -271,7 +271,7 @@ fn a_typed_array_takes_any_valid_element() {
 /// vector ones.
 #[test]
 fn an_erased_array_refuses_an_invalid_element() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     for (element, kind) in [
         (m.label_type().as_type(), TypeKindLabel::Label),
         (m.x86_amx_type(), TypeKindLabel::X86Amx),
@@ -324,7 +324,7 @@ fn an_erased_array_refuses_an_invalid_element() {
 /// `llvm_any_ty`) over it. `a2i32` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_array() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     for name in [
         "llvm.ssa.copy.a2x86amx",
@@ -354,7 +354,7 @@ fn an_intrinsic_name_cannot_spell_an_invalid_array() {
 /// with no count check. `tamdgcn.named.barrier_0t` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_target_type() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     for name in [
         "llvm.ssa.copy.taarch64.svcount_i32t",
@@ -385,7 +385,7 @@ fn an_intrinsic_name_cannot_spell_an_invalid_target_type() {
 /// are `every_mangled_type_demangles_to_itself`'s.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_function_type() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     for name in ["llvm.ssa.copy.f_i32isVoidf", "llvm.ssa.copy.f_Metadataf"] {
         let refused = m_layout
@@ -410,7 +410,7 @@ fn an_intrinsic_name_cannot_spell_an_invalid_function_type() {
 /// printed a `declare` no parser reads back. `i32` is the positive control.
 #[test]
 fn an_overload_cannot_make_an_intrinsic_signature_invalid() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let ssa_copy = IntrinsicId::lookup("llvm.ssa.copy").expect("`llvm.ssa.copy` is an intrinsic");
@@ -455,7 +455,7 @@ fn an_overload_cannot_make_an_intrinsic_signature_invalid() {
 /// back. `MAX_INT_BITS` itself is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_integer_llvm_has_no_width_for() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let refused = m_layout
         .globals()
@@ -481,7 +481,7 @@ fn an_intrinsic_name_cannot_spell_an_integer_llvm_has_no_width_for() {
 /// the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_address_space_past_24_bits() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let refused = m_layout
         .globals()
@@ -504,7 +504,7 @@ fn an_intrinsic_name_cannot_spell_an_address_space_past_24_bits() {
 /// positive control.
 #[test]
 fn an_extended_integer_overload_stays_inside_the_width_limit() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     let refused = m_layout
         .globals()
@@ -533,7 +533,7 @@ fn an_extended_integer_overload_stays_inside_the_width_limit() {
 /// nonzero control.
 #[test]
 fn an_intrinsic_name_can_spell_a_zero_length_array() -> Result<(), IrError> {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let ssa_copy = IntrinsicId::lookup("llvm.ssa.copy").expect("`llvm.ssa.copy` is an intrinsic");
@@ -561,7 +561,7 @@ fn an_intrinsic_name_can_spell_a_zero_length_array() -> Result<(), IrError> {
 /// declared `llvm.ssa.copy` over it. `sl_i32s` is the positive control.
 #[test]
 fn an_intrinsic_name_cannot_spell_an_invalid_struct() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_layout = m_owner.layout_token();
     for name in ["llvm.ssa.copy.sl_isVoids", "llvm.ssa.copy.sl_Metadatas"] {
         let refused = m_layout
@@ -587,7 +587,7 @@ fn an_intrinsic_name_cannot_spell_an_invalid_struct() {
 /// `%Present` created first, `s_Presents` is the positive control.
 #[test]
 fn demangling_a_struct_name_creates_no_struct() -> Result<(), IrError> {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let refused = m_layout
@@ -624,7 +624,7 @@ fn demangling_a_struct_name_creates_no_struct() -> Result<(), IrError> {
 /// does for arrays.
 #[test]
 fn a_struct_refuses_an_invalid_element() {
-    let mut m_owner = Module::dynamic("components");
+    let mut m_owner = Module::dynamic("components").expect("create test module");
     let mut m_key = m_owner.layout_token();
     let m = m_key.module();
     let i32_ty = m.i32_type().as_type();
@@ -694,7 +694,7 @@ fn a_struct_refuses_an_invalid_element() {
 /// (D10): upstream's `TargetExtType::get` wraps the check in `cantFail`.
 #[test]
 fn a_target_type_checks_its_parameters_when_built() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let i32_ty = m.i32_type().as_type();
     let no_types = Vec::<Type<'_, _>>::new();
     for (name, types, ints, rule, message) in [
@@ -738,7 +738,7 @@ fn a_target_type_checks_its_parameters_when_built() {
 /// false `hasName`.
 #[test]
 fn upstream_struct_type() {
-    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest").expect("create test module");
     let mut m_key = m_owner.layout_token();
 
     // PR13522
@@ -764,7 +764,7 @@ fn upstream_struct_type() {
 /// Port of `unittests/IR/TypesTest.cpp::TEST(TypesTest, LayoutIdenticalEmptyStructs)`.
 #[test]
 fn upstream_layout_identical_empty_structs() {
-    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest").expect("create test module");
     let mut m_key = m_owner.layout_token();
 
     let foo = m_key
@@ -784,7 +784,7 @@ fn upstream_layout_identical_empty_structs() {
 /// `print` is the type's `Display`.
 #[test]
 fn upstream_target_ext_type() {
-    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest").expect("create test module");
     let mut m_key = m_owner.layout_token();
     let m = m_key.module();
     let no_types = Vec::<Type<'_, _>>::new;
@@ -855,7 +855,7 @@ fn upstream_target_ext_type() {
 /// one struct, with no collision.
 #[test]
 fn renaming_a_struct_follows_set_name() {
-    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest").expect("create test module");
     let mut m_key = m_owner.layout_token();
     let m = m_key.module();
     let foo = m_key
@@ -922,7 +922,7 @@ fn renaming_a_struct_follows_set_name() {
 /// reaches only the last, with two empty ones.
 #[test]
 fn layout_identity_follows_is_layout_identical() {
-    let mut m_owner = Module::dynamic("TypesTest");
+    let mut m_owner = Module::dynamic("TypesTest").expect("create test module");
     let mut m_key = m_owner.layout_token();
     let m = m_key.module();
     let i32_ty = m.i32_type().as_type();
@@ -951,7 +951,7 @@ fn layout_identity_follows_is_layout_identical() {
 /// Port of `unittests/IR/TypesTest.cpp::TEST(TypedPointerType, PrintTest)`.
 #[test]
 fn upstream_typed_pointer_prints() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let i8_ptr = TypedPointerType::of(m.i8_type(), AddressSpace::DEFAULT);
     assert_eq!(i8_ptr.to_string(), "typedptr(i8, 0)");
 }
@@ -961,7 +961,7 @@ fn upstream_typed_pointer_prints() {
 /// `TEST(TypedPointerType, PrintTest)` prints one level in address space 0.
 #[test]
 fn a_typed_pointer_nests_and_keeps_its_address_space() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let inner = TypedPointerType::of(m.i32_type(), AddressSpace::DEFAULT);
     assert_eq!(inner.to_string(), "typedptr(i32, 0)");
     let outer = TypedPointerType::of(inner, address_space::<3>());
@@ -976,7 +976,7 @@ fn a_typed_pointer_nests_and_keeps_its_address_space() {
 /// llvmkit-specific (D10).
 #[test]
 fn an_erased_typed_pointer_refuses_an_invalid_pointee() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     assert!(matches!(
         m.typed_pointer_type(m.void_type(), AddressSpace::DEFAULT),
         Err(IrError::InvalidTypeComponent {
@@ -1027,7 +1027,7 @@ fn an_erased_typed_pointer_refuses_an_invalid_pointee() {
 /// `a_struct_refuses_an_invalid_element` does for structs.
 #[test]
 fn a_function_type_refuses_an_invalid_result_or_parameter() {
-    let m = Module::dynamic("components");
+    let m = Module::dynamic("components").expect("create test module");
     let i32_ty = m.i32_type().as_type();
     assert!(matches!(
         m.function_type_no_parameters(m.label_type()),
@@ -1122,7 +1122,7 @@ fn a_function_type_refuses_an_invalid_result_or_parameter() {
 /// result type. A one-lane mask is the positive control.
 #[test]
 fn the_builder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
-    let mut module = Module::dynamic("components");
+    let mut module = Module::dynamic("components")?;
     let mut key = module.layout_token();
     let m = key.module();
     let vec_ty = VectorType::of(m.i32_type(), lanes::<2>());
@@ -1155,7 +1155,7 @@ fn the_builder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
 /// is the positive control.
 #[test]
 fn the_constant_folder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrError> {
-    let mut module = Module::dynamic("components");
+    let mut module = Module::dynamic("components")?;
     let mut key = module.layout_token();
     let m = key.module();
     let poison = VectorType::of(m.i32_type(), lanes::<2>())
@@ -1187,7 +1187,7 @@ fn the_constant_folder_refuses_a_shuffle_with_an_empty_mask() -> Result<(), IrEr
 /// `<0 x i32> poison`. A one-lane mask is the positive control.
 #[test]
 fn constant_folding_a_shuffle_with_an_empty_mask_does_not_fold() -> Result<(), IrError> {
-    let mut module = Module::dynamic("components");
+    let mut module = Module::dynamic("components")?;
     let mut key = module.layout_token();
     let m = key.module();
     let poison = VectorType::of(m.i32_type(), lanes::<2>())
@@ -1214,7 +1214,7 @@ fn constant_folding_a_shuffle_with_an_empty_mask_does_not_fold() -> Result<(), I
 /// control.
 #[test]
 fn a_splat_of_a_non_vector_element_is_refused() -> Result<(), IrError> {
-    let mut module = Module::dynamic("components");
+    let mut module = Module::dynamic("components")?;
     let mut key = module.layout_token();
     let m = key.module();
     let fn_ty = m.function_type_no_parameters(m.void_type())?;

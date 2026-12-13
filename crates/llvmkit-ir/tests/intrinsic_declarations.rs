@@ -66,7 +66,7 @@ impl Fixture {
     /// `M = std::make_unique<Module>("Test", Context)` and the `void @test()`
     /// its `BB` lives in.
     fn set_up() -> Self {
-        let mut m_owner = Module::dynamic("Test");
+        let mut m_owner = Module::dynamic("Test").expect("create test module");
         let mut m_layout = m_owner.layout_token();
         let m = m_layout.module();
         let signature = m

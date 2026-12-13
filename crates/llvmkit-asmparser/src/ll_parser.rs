@@ -17574,7 +17574,7 @@ mod tests {
     use llvmkit_ir::{Module, module_new};
 
     fn parse(src: &str) -> ParseResult<()> {
-        let mut m = Module::dynamic("parse_test");
+        let mut m = Module::dynamic("parse_test")?;
         let p = Parser::new(src.as_bytes(), m.layout_token())?;
         let _ = p.parse_module()?;
         Ok(())

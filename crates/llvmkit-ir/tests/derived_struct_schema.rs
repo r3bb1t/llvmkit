@@ -725,7 +725,7 @@ fn a_constant_struct_build_folds() -> Result<(), IrError> {
 /// compile-fail half.
 #[test]
 fn a_dynamic_module_reads_with_try() -> Result<(), IrError> {
-    let mut module = Module::dynamic("dynamic_read");
+    let mut module = Module::dynamic("dynamic_read")?;
     let mut key = module.layout_token();
     let m = key.module();
     let f = key
@@ -749,7 +749,7 @@ fn a_dynamic_module_reads_with_try() -> Result<(), IrError> {
 /// `llvm/include/llvm/IR/IRBuilder.h` have no Rust position bounds.
 #[test]
 fn derived_fields_keep_their_types_before_a_terminator() -> Result<(), IrError> {
-    let mut module = Module::dynamic("before");
+    let mut module = Module::dynamic("before")?;
     let mut layout = module.layout_token();
     let m = layout.module();
     let function = layout
@@ -1145,7 +1145,7 @@ fn rejected_pass_registration_leaves_nested_names_available() -> IrResult<()> {
         Ok(())
     }
 
-    let mut module = Module::dynamic("nested-pass-schema");
+    let mut module = Module::dynamic("nested-pass-schema")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let point = layout.types().get_or_insert_named_struct("Point")?;

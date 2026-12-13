@@ -1530,11 +1530,14 @@ impl BinaryIntrinsic {
         Self::from_semantic(id.semantic_kind()?)
     }
 
+    /// Returns `None` if the name cannot be resolved. This probe treats
+    /// exhaustion of identities for its temporary module the same way as
+    /// a failure to validate the descriptor.
     pub fn from_intrinsic_name(name: &str) -> Option<Self> {
         let id = IntrinsicId::lookup(name)?;
         let binary = Self::from_intrinsic_id(id)?;
         let descriptor_matches_name = {
-            let module = Module::dynamic("intrinsic-name-resolution");
+            let module = Module::dynamic("intrinsic-name-resolution").ok()?;
             descriptor_for_name(module.module_ref(), id, name).is_ok()
         };
         descriptor_matches_name.then_some(binary)

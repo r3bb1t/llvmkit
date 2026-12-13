@@ -13368,7 +13368,7 @@ mod tests {
     /// when admission of a new block fails.
     #[test]
     fn ssa_cursor_holds_layout_across_failed_reposition() -> IrResult<()> {
-        let mut owned = Module::dynamic("cursor");
+        let mut owned = Module::dynamic("cursor")?;
         let mut key = owned.layout_token();
         let module = key.module();
         let id = key

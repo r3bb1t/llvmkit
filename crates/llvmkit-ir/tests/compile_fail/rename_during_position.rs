@@ -3,7 +3,7 @@
 use llvmkit_ir::{IrBuilder, Linkage, Module};
 
 fn main() -> llvmkit_ir::IrResult<()> {
-    let mut module = Module::dynamic("rename");
+    let mut module = Module::dynamic("rename").expect("create test module");
     let mut key = module.layout_token();
     let ir = key.module();
     let f = key

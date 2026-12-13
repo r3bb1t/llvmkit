@@ -1,7 +1,7 @@
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:45:35
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:48:35
    |
-45 |                 SetName::set_name(value, &mut other_key, "renamed");
+48 |                 SetName::set_name(value, &mut other_key, "renamed");
    |                 ----------------- ^^^^^ this handle was minted read-only
    |                 |
    |                 required by a bound introduced by this call
@@ -16,9 +16,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::Value<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:46:37
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:49:37
    |
-46 |                 SetName::clear_name(value, &mut other_key);
+49 |                 SetName::clear_name(value, &mut other_key);
    |                 ------------------- ^^^^^ this handle was minted read-only
    |                 |
    |                 required by a bound introduced by this call
@@ -33,9 +33,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::Value<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:48:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:51:39
    |
-48 |                     SetName::set_name(argument, &mut other_key, "renamed");
+51 |                     SetName::set_name(argument, &mut other_key, "renamed");
    |                     ----------------- ^^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -50,9 +50,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::Argument<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:49:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:52:41
    |
-49 |                     SetName::clear_name(argument, &mut other_key);
+52 |                     SetName::clear_name(argument, &mut other_key);
    |                     ------------------- ^^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -67,9 +67,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::Argument<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:52:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:55:39
    |
-52 |                     SetName::set_name(structure, &mut other_key, "renamed");
+55 |                     SetName::set_name(structure, &mut other_key, "renamed");
    |                     ----------------- ^^^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -84,9 +84,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `StructValue<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:53:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:56:41
    |
-53 |                     SetName::clear_name(structure, &mut other_key);
+56 |                     SetName::clear_name(structure, &mut other_key);
    |                     ------------------- ^^^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -101,9 +101,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `StructValue<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:58:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:61:39
    |
-58 |                     SetName::set_name(array, &mut other_key, "renamed");
+61 |                     SetName::set_name(array, &mut other_key, "renamed");
    |                     ----------------- ^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -118,9 +118,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `ArrayValue<'_, ElemDyn, ArrLenDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:59:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:62:41
    |
-59 |                     SetName::clear_name(array, &mut other_key);
+62 |                     SetName::clear_name(array, &mut other_key);
    |                     ------------------- ^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -135,9 +135,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `ArrayValue<'_, ElemDyn, ArrLenDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:64:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:67:39
    |
-64 |                     SetName::set_name(vector, &mut other_key, "renamed");
+67 |                     SetName::set_name(vector, &mut other_key, "renamed");
    |                     ----------------- ^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -152,9 +152,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `VectorValue<'_, ElemDyn, LenDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:65:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:68:41
    |
-65 |                     SetName::clear_name(vector, &mut other_key);
+68 |                     SetName::clear_name(vector, &mut other_key);
    |                     ------------------- ^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -169,9 +169,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `VectorValue<'_, ElemDyn, LenDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:68:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:71:39
    |
-68 |                     SetName::set_name(int, &mut other_key, "renamed");
+71 |                     SetName::set_name(int, &mut other_key, "renamed");
    |                     ----------------- ^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -186,9 +186,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `IntValue<'_, IntDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:69:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:72:41
    |
-69 |                     SetName::clear_name(int, &mut other_key);
+72 |                     SetName::clear_name(int, &mut other_key);
    |                     ------------------- ^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -203,9 +203,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `IntValue<'_, IntDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:72:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:75:39
    |
-72 |                     SetName::set_name(float, &mut other_key, "renamed");
+75 |                     SetName::set_name(float, &mut other_key, "renamed");
    |                     ----------------- ^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -220,9 +220,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `FloatValue<'_, FloatDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:73:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:76:41
    |
-73 |                     SetName::clear_name(float, &mut other_key);
+76 |                     SetName::clear_name(float, &mut other_key);
    |                     ------------------- ^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -237,9 +237,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `FloatValue<'_, FloatDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:76:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:79:39
    |
-76 |                     SetName::set_name(pointer, &mut other_key, "renamed");
+79 |                     SetName::set_name(pointer, &mut other_key, "renamed");
    |                     ----------------- ^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -254,9 +254,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `PointerValue<'_, SpaceDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:77:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:80:41
    |
-77 |                     SetName::clear_name(pointer, &mut other_key);
+80 |                     SetName::clear_name(pointer, &mut other_key);
    |                     ------------------- ^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -271,9 +271,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `PointerValue<'_, SpaceDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:80:39
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:83:39
    |
-80 |                     SetName::set_name(constant, &mut other_key, "renamed");
+83 |                     SetName::set_name(constant, &mut other_key, "renamed");
    |                     ----------------- ^^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -288,9 +288,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::Constant<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:81:41
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:84:41
    |
-81 |                     SetName::clear_name(constant, &mut other_key);
+84 |                     SetName::clear_name(constant, &mut other_key);
    |                     ------------------- ^^^^^^^^ this handle was minted read-only
    |                     |
    |                     required by a bound introduced by this call
@@ -305,9 +305,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::Constant<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:83:43
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:86:43
    |
-83 |                         SetName::set_name(undef, &mut other_key, "renamed");
+86 |                         SetName::set_name(undef, &mut other_key, "renamed");
    |                         ----------------- ^^^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call
@@ -322,9 +322,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `UndefValue<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:84:45
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:87:45
    |
-84 |                         SetName::clear_name(undef, &mut other_key);
+87 |                         SetName::clear_name(undef, &mut other_key);
    |                         ------------------- ^^^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call
@@ -339,9 +339,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `UndefValue<'_, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:89:43
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:92:43
    |
-89 |                         SetName::set_name(int, &mut other_key, "renamed");
+92 |                         SetName::set_name(int, &mut other_key, "renamed");
    |                         ----------------- ^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call
@@ -356,9 +356,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `ConstantIntValue<'_, IntDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:90:45
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:93:45
    |
-90 |                         SetName::clear_name(int, &mut other_key);
+93 |                         SetName::clear_name(int, &mut other_key);
    |                         ------------------- ^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call
@@ -373,9 +373,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `ConstantIntValue<'_, IntDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:95:43
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:98:43
    |
-95 |                         SetName::set_name(float, &mut other_key, "renamed");
+98 |                         SetName::set_name(float, &mut other_key, "renamed");
    |                         ----------------- ^^^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call
@@ -390,9 +390,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `ConstantFloatValue<'_, FloatDyn, DynBrand, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:96:45
+  --> tests/compile_fail/verified_value_set_name_trait_is_read_only.rs:99:45
    |
-96 |                         SetName::clear_name(float, &mut other_key);
+99 |                         SetName::clear_name(float, &mut other_key);
    |                         ------------------- ^^^^^ this handle was minted read-only
    |                         |
    |                         required by a bound introduced by this call

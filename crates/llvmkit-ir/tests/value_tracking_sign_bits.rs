@@ -39,7 +39,7 @@ where
         IntValue<'m, i32, llvmkit_ir::DynBrand>,
     ) -> Result<R, IrError>,
 {
-    let mut module = Module::dynamic(name);
+    let mut module = Module::dynamic(name)?;
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -261,7 +261,7 @@ fn ported_arms_never_over_report_sign_bits() -> Result<(), IrError> {
 /// the two cast arms, checked against the concrete widened/narrowed value.
 #[test]
 fn sext_and_trunc_arms_never_over_report() -> Result<(), IrError> {
-    let mut module = Module::dynamic("nsb-casts");
+    let mut module = Module::dynamic("nsb-casts")?;
     let mut key = module.layout_token();
     let m = key.module();
     let i8_ty = m.i8_type();

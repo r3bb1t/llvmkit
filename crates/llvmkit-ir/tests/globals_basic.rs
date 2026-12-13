@@ -83,7 +83,7 @@ fn external_declaration_global() {
 // ---------------------------------------------------------------------------
 
 fn linkage_text(linkage: Linkage) -> String {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -183,7 +183,7 @@ fn linkage_common_zero_init() {
 // ---------------------------------------------------------------------------
 
 fn visibility_text(vis: Visibility) -> String {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -263,7 +263,7 @@ fn dll_import_declaration() {
 // ---------------------------------------------------------------------------
 
 fn tls_text(mode: ThreadLocalMode) -> String {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();
@@ -1476,10 +1476,10 @@ fn an_ifunc_resolver_is_stripped_through_a_compact_zero_offset_getelementptr() -
 /// constants so the foreign slot is in range and names one of them.
 #[test]
 fn alias_builder_rejects_an_aliasee_from_another_module() {
-    let mut a_owner = Module::dynamic("alias-a");
+    let mut a_owner = Module::dynamic("alias-a").expect("create test module");
     let mut a_key = a_owner.layout_token();
     let a = a_key.module();
-    let mut b_owner = Module::dynamic("alias-b");
+    let mut b_owner = Module::dynamic("alias-b").expect("create test module");
     let mut b_key = b_owner.layout_token();
     let b = b_key.module();
     let target = a_key
@@ -1510,10 +1510,10 @@ fn alias_builder_rejects_an_aliasee_from_another_module() {
 /// one whose slot names nothing in `b`'s empty arena.
 #[test]
 fn ifunc_builder_rejects_a_resolver_from_another_module() {
-    let mut a_owner = Module::dynamic("ifunc-a");
+    let mut a_owner = Module::dynamic("ifunc-a").expect("create test module");
     let mut a_key = a_owner.layout_token();
     let a = a_key.module();
-    let mut b_owner = Module::dynamic("ifunc-b");
+    let mut b_owner = Module::dynamic("ifunc-b").expect("create test module");
     let mut b_key = b_owner.layout_token();
     let b = b_key.module();
     let resolver = a_key
@@ -1540,10 +1540,10 @@ fn ifunc_builder_rejects_a_resolver_from_another_module() {
 /// its slot as this alias's aliasee.
 #[test]
 fn set_aliasee_rejects_a_constant_from_another_module() {
-    let mut a_owner = Module::dynamic("set-aliasee-a");
+    let mut a_owner = Module::dynamic("set-aliasee-a").expect("create test module");
     let mut a_key = a_owner.layout_token();
     let a = a_key.module();
-    let mut b_owner = Module::dynamic("set-aliasee-b");
+    let mut b_owner = Module::dynamic("set-aliasee-b").expect("create test module");
     let mut b_key = b_owner.layout_token();
     let b = b_key.module();
     let foreign = a_key
@@ -1589,10 +1589,10 @@ fn set_aliasee_rejects_a_constant_from_another_module() {
 /// its slot as this ifunc's resolver.
 #[test]
 fn set_resolver_rejects_a_constant_from_another_module() {
-    let mut a_owner = Module::dynamic("set-resolver-a");
+    let mut a_owner = Module::dynamic("set-resolver-a").expect("create test module");
     let mut a_key = a_owner.layout_token();
     let a = a_key.module();
-    let mut b_owner = Module::dynamic("set-resolver-b");
+    let mut b_owner = Module::dynamic("set-resolver-b").expect("create test module");
     let mut b_key = b_owner.layout_token();
     let b = b_key.module();
     let foreign = a_key
@@ -1640,10 +1640,10 @@ fn set_resolver_rejects_a_constant_from_another_module() {
 fn metadata_cannot_authorize_a_foreign_global() -> Result<(), IrError> {
     use llvmkit_ir::MetadataAttachmentKind;
 
-    let mut module = Module::dynamic("owner");
+    let mut module = Module::dynamic("owner")?;
     let mut owner_key = module.layout_token();
     let owner = owner_key.module();
-    let mut other = Module::dynamic("other");
+    let mut other = Module::dynamic("other")?;
     let global = owner_key.globals().add_global("target", 0i32)?;
     let alias = owner_key
         .globals()

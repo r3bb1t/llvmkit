@@ -6,6 +6,6 @@
 use llvmkit_ir::{ArrayType, Module};
 
 fn main() {
-    let m = Module::dynamic("c");
+    let m = Module::dynamic("c").expect("create test module");
     let _ = ArrayType::of(m.label_type(), 2);
 }

@@ -12,6 +12,6 @@ use llvmkit_ir::{CallArgs, Module};
 
 fn main() {
     let _: Option<llvmkit_ir::ValueSlot> = None;
-    let m = Module::dynamic("lock");
+    let m = Module::dynamic("lock").expect("create test module");
     let _lowered = <(i32,) as CallArgs<'_, (i32,), _>>::lower((1_i32,), (&m).into());
 }

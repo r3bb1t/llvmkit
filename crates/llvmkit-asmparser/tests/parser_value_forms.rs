@@ -9,7 +9,7 @@ use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_ir::Module;
 
 fn parse_snippet(src: &str) -> String {
-    let mut module = Module::dynamic("test");
+    let mut module = Module::dynamic("test").expect("create test module");
     let _ = Parser::new(src.as_bytes(), module.layout_token())
         .expect("parse constructor")
         .parse_module()

@@ -7,6 +7,6 @@
 use llvmkit_ir::Module;
 
 fn main() {
-    let m = Module::dynamic("m");
+    let m = Module::dynamic("m").expect("create test module");
     let _ = m.ptr_type_in::<16777216>();
 }

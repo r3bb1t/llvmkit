@@ -5,7 +5,7 @@
 use llvmkit_ir::{FloatValue, Linkage, Module};
 
 fn main() {
-    let mut m = Module::dynamic("typed-params-wrong-binding");
+    let mut m = Module::dynamic("typed-params-wrong-binding").expect("create test module");
     let f = m
         .layout_token()
         .globals()

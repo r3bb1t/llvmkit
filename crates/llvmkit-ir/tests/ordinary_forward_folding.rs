@@ -15,7 +15,7 @@ use llvmkit_ir::{
 /// even a fold which would retain the placeholder inside an expression is wrong.
 #[test]
 fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
-    let mut module = Module::dynamic("arithmetic");
+    let mut module = Module::dynamic("arithmetic")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -51,7 +51,7 @@ fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
 /// The unchosen arm and even a sibling field remain real uses until resolution.
 #[test]
 fn unused_arms_and_fields_cannot_hide_a_forward_reference() -> IrResult<()> {
-    let mut module = Module::dynamic("aggregate");
+    let mut module = Module::dynamic("aggregate")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -99,7 +99,7 @@ fn unused_arms_and_fields_cannot_hide_a_forward_reference() -> IrResult<()> {
 /// operand must be resolved first, even when the caller requests a ConstantExpr.
 #[test]
 fn eager_constant_folds_preserve_pending_operands() -> IrResult<()> {
-    let mut module = Module::dynamic("expression");
+    let mut module = Module::dynamic("expression")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -135,7 +135,7 @@ fn eager_constant_folds_preserve_pending_operands() -> IrResult<()> {
 /// ConstantFoldExtractValueInstruction and ConstantFoldBinaryInstruction.
 #[test]
 fn direct_folders_decline_incomplete_constants() -> IrResult<()> {
-    let mut module = Module::dynamic("direct");
+    let mut module = Module::dynamic("direct")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -210,7 +210,7 @@ impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for Substitute<'ctx> {
 /// IRBuilderBase::CreateAdd. A custom answer cannot bypass forward resolution.
 #[test]
 fn custom_folder_cannot_consume_a_forward_operand() -> IrResult<()> {
-    let mut module = Module::dynamic("custom-input");
+    let mut module = Module::dynamic("custom-input")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -244,7 +244,7 @@ fn custom_folder_cannot_consume_a_forward_operand() -> IrResult<()> {
 /// irrelevant to a constant with an unresolved descendant.
 #[test]
 fn ordinary_integer_and_cast_folds_reject_nested_substitutions() -> IrResult<()> {
-    let mut module = Module::dynamic("custom-integer");
+    let mut module = Module::dynamic("custom-integer")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -284,7 +284,7 @@ fn ordinary_integer_and_cast_folds_reject_nested_substitutions() -> IrResult<()>
 /// IRBuilderBase::CreateFAdd and IRBuilderBase::CreateCast.
 #[test]
 fn ordinary_floating_point_folds_reject_pending_substitutions() -> IrResult<()> {
-    let mut module = Module::dynamic("custom-float");
+    let mut module = Module::dynamic("custom-float")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.f32_type();
@@ -321,7 +321,7 @@ fn analysis_operands_wait_for_resolution() -> IrResult<()> {
         ApInt, DataLayout, constant_fold_binary_op_operands, constant_fold_load_from_const,
     };
 
-    let mut module = Module::dynamic("analysis");
+    let mut module = Module::dynamic("analysis")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -374,9 +374,9 @@ fn analysis_operands_wait_for_resolution() -> IrResult<()> {
 fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResult<()> {
     use llvmkit_ir::constant_fold_insert_value_instruction;
 
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign")?;
     let mut wrong = foreign.layout_token();
-    let mut owner = Module::dynamic("owner");
+    let mut owner = Module::dynamic("owner")?;
     let mut key = owner.layout_token();
     let ir = key.module();
     let pair = ir
@@ -423,9 +423,9 @@ fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResul
 /// cannot establish that their module owns the writer.
 #[test]
 fn a_direct_hook_rejects_another_modules_writer_before_adding_uses() -> IrResult<()> {
-    let mut foreign = Module::dynamic("foreign");
+    let mut foreign = Module::dynamic("foreign")?;
     let mut wrong = foreign.layout_token();
-    let mut owner = Module::dynamic("owner");
+    let mut owner = Module::dynamic("owner")?;
     let mut key = owner.layout_token();
     let ir = key.module();
     let array = ir
@@ -463,9 +463,9 @@ impl<'ctx> IrBuilderFolder<'ctx, DynBrand> for CompareSubstitute<'ctx> {
 /// the builder asks whether the result has type i1.
 #[test]
 fn comparison_substitutions_check_the_owner_before_the_width() -> IrResult<()> {
-    let foreign = Module::dynamic("foreign");
+    let foreign = Module::dynamic("foreign")?;
     let answer = foreign.i32_type().const_int(1_i32).as_erased();
-    let mut owner = Module::dynamic("owner");
+    let mut owner = Module::dynamic("owner")?;
     let mut key = owner.layout_token();
     let ir = key.module();
     let function = ir.resolve(
@@ -494,8 +494,8 @@ fn comparison_substitutions_check_the_owner_before_the_width() -> IrResult<()> {
 /// Dynamic modules may assign the same slots to different functions.
 #[test]
 fn constant_constructors_admit_the_owner_before_publishing_uses() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let mut right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let mut right = Module::dynamic("right")?;
     let mut local = left.layout_token();
     let mut other = right.layout_token();
     let left_ir = local.module();
@@ -551,8 +551,8 @@ fn constant_constructors_admit_the_owner_before_publishing_uses() -> IrResult<()
 /// in llvm/lib/AsmParser/LLParser.cpp LLParser::parseFunctionBody.
 #[test]
 fn function_body_requires_its_own_operand_writer_to_finish() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let mut right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let mut right = Module::dynamic("right")?;
     let mut key = left.layout_token();
     let mut other = right.layout_token();
     let ir = key.module();
@@ -610,7 +610,7 @@ fn folding_distinguishes_pending_and_retired_inputs_in_either_position() -> IrRe
         DataLayout, constant_fold_binary_op_operands, constant_fold_extract_element_instruction,
     };
 
-    let mut module = Module::dynamic("operands");
+    let mut module = Module::dynamic("operands")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();
@@ -668,7 +668,7 @@ fn folding_distinguishes_pending_and_retired_inputs_in_either_position() -> IrRe
 fn analysis_preserves_pending_constants_and_refuses_retired_ones() -> IrResult<()> {
     use llvmkit_ir::{DataLayout, constant_fold_constant, shufflevector_mask_from_constant};
 
-    let mut module = Module::dynamic("fold-retired");
+    let mut module = Module::dynamic("fold-retired")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let ty = ir.i32_type();

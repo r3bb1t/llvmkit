@@ -35,7 +35,7 @@ fn a_struct_holding_a_module_can_derive_debug() {
     }
 
     let unit = Compilation {
-        module: Module::dynamic("holder"),
+        module: Module::dynamic("holder").expect("create test module"),
         stage: "frontend",
     };
     let rendered = format!("{unit:?}");
@@ -204,8 +204,8 @@ fn ids_from_different_modules_order_by_module_first() {
             .collect()
     }
 
-    let first = Module::dynamic("first");
-    let second = Module::dynamic("second");
+    let first = Module::dynamic("first").expect("create test module");
+    let second = Module::dynamic("second").expect("create test module");
     let (early, late) = (ids_of(&first), ids_of(&second));
     assert!(first.id() < second.id(), "ids are allocated in order");
 

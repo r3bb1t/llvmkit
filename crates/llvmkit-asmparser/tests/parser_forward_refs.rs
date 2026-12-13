@@ -9,7 +9,7 @@ use llvmkit_ir::Module;
 use llvmkit_ir::module_new;
 
 fn parse_and_render(src: &str) -> String {
-    let mut module = Module::dynamic("forward_refs");
+    let mut module = Module::dynamic("forward_refs").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -18,7 +18,7 @@ fn parse_and_render(src: &str) -> String {
 }
 
 fn parse_err(src: &str) -> ParseError {
-    let mut module = Module::dynamic("forward_refs");
+    let mut module = Module::dynamic("forward_refs").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -26,7 +26,7 @@ fn parse_err(src: &str) -> ParseError {
 }
 
 fn parse_ok(src: &str) {
-    let mut module = Module::dynamic("forward_refs");
+    let mut module = Module::dynamic("forward_refs").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
         .expect("lexer primes")
         .parse_module()
@@ -87,7 +87,7 @@ fn numbered_slots_may_not_go_backwards() {
             "function expected to be numbered '@11' or greater",
         ),
     ] {
-        let mut module = Module::dynamic("skip_value_numbers_invalid");
+        let mut module = Module::dynamic("skip_value_numbers_invalid").expect("create test module");
         let err = Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -112,7 +112,7 @@ fn numbered_slots_may_skip_ahead() {
         include_bytes!("fixtures/upstream/Assembler/skip-value-numbers/blocks_skip_ahead.ll")
             .as_slice(),
     ] {
-        let mut module = Module::dynamic("skip_value_numbers");
+        let mut module = Module::dynamic("skip_value_numbers").expect("create test module");
         Parser::new(fixture, module.layout_token())
             .expect("lexer primes")
             .parse_module()
@@ -132,7 +132,7 @@ fn numbered_slots_may_skip_ahead() {
 /// `setInstName`'s numbering path.
 #[test]
 fn invalid_numbered_var_reports_the_defining_type() {
-    let mut module = Module::dynamic("invalid_numbered_var");
+    let mut module = Module::dynamic("invalid_numbered_var").expect("create test module");
     let err = Parser::new(
         include_bytes!("fixtures/upstream/Assembler/invalid-numbered-var/invalid_numbered_var.ll"),
         module.layout_token(),
@@ -246,7 +246,7 @@ fn unresolved_global_reference_is_rejected() {
 /// it — the module-level twin of the function-local machinery above.
 #[test]
 fn unnamed_global_forward_reference_resolves() {
-    let mut module = Module::dynamic("unnamed_forward_ref");
+    let mut module = Module::dynamic("unnamed_forward_ref").expect("create test module");
     Parser::new(
         include_bytes!("fixtures/upstream/Assembler/unnamed-forward-ref/unnamed_forward_ref.ll"),
         module.layout_token(),

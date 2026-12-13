@@ -3,7 +3,7 @@ error[E0597]: `m_owner` does not live long enough
    |
 24 |     let escaped = {
    |         ------- borrow later stored here
-25 |         let mut m_owner = Module::dynamic("m");
+25 |         let mut m_owner = Module::dynamic("m").expect("create test module");
    |             ----------- binding `m_owner` declared here
 26 |         let mut m_layout = m_owner.layout_token();
    |                            ^^^^^^^ borrowed value does not live long enough

@@ -28,8 +28,8 @@ fn range(ty: Type<'_, DynBrand>, index: AttrIndex) -> AttributeStorage {
 /// can assign equal slot numbers to types that have distinct identities.
 #[test]
 fn typed_lists_keep_the_owner_of_each_remaining_entry() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let right = Module::dynamic("right")?;
     let mut layout = left.layout_token();
     let ir = layout.module();
     let local = ir.i8_type().as_type();
@@ -92,8 +92,8 @@ fn typed_lists_keep_the_owner_of_each_remaining_entry() -> IrResult<()> {
 /// No call or callee use may be published on attribute admission failure.
 #[test]
 fn call_builders_check_inline_lists_before_publication() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let right = Module::dynamic("right")?;
     let mut layout = left.layout_token();
     let ir = layout.module();
     let local = ir.i8_type().as_type();
@@ -195,8 +195,8 @@ fn call_builders_check_inline_lists_before_publication() -> IrResult<()> {
 /// replacement here must also preserve the previous function and group lists.
 #[test]
 fn replacing_function_or_group_attributes_requires_the_destination_owner() -> IrResult<()> {
-    let mut left = Module::dynamic("left");
-    let right = Module::dynamic("right");
+    let mut left = Module::dynamic("left")?;
+    let right = Module::dynamic("right")?;
     let mut layout = left.layout_token();
     let ir = layout.module();
     let local = ir.i8_type().as_type();

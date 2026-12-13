@@ -486,7 +486,7 @@ fn layout_issuance_requires_an_exclusive_loan() -> IrResult<()> {
         constructor(owner)
     }
 
-    let mut owner = Module::dynamic("layout");
+    let mut owner = Module::dynamic("layout").expect("create test module");
     let mut layout = issue(&mut owner, LayoutToken::over);
     let node = layout.metadata_reserve()?;
     assert!(owner.metadata_get(node).is_some());

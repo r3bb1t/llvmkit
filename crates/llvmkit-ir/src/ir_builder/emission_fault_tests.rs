@@ -24,7 +24,7 @@ pub(super) fn interrupt_publication(id: ModuleId) {
 /// `llvm/include/llvm/IR/IRBuilder.h::IRBuilderBase::Insert`.
 #[test]
 fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
-    let mut module = Module::dynamic("interrupted-pass");
+    let mut module = Module::dynamic("interrupted-pass")?;
     let mut layout = module.layout_token();
     let ir = layout.module();
     let function = layout
@@ -73,7 +73,7 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
 /// builder can see an unwind caught *inside* its position callback.
 #[test]
 fn caught_unwind_cannot_resume_position() -> IrResult<()> {
-    let mut module = Module::dynamic("caught-in-position");
+    let mut module = Module::dynamic("caught-in-position")?;
     let id = module.id();
     let mut layout = module.layout_token();
     let ir = layout.module();
@@ -195,7 +195,7 @@ fn caught_unwind_during_constant_input_refuses_reverse_edges() -> IrResult<()> {
         Input::Vector,
         Input::Expression,
     ] {
-        let mut module = Module::dynamic("constant-reentry");
+        let mut module = Module::dynamic("constant-reentry")?;
         let id = module.id();
         let mut layout = module.layout_token();
         let ir = layout.module();

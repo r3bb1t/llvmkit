@@ -431,9 +431,9 @@ fn position_past_allocas_refuses_a_declaration() -> Result<(), IrError> {
 /// refusal is its own.
 #[test]
 fn position_past_allocas_refuses_another_modules_function() -> Result<(), IrError> {
-    let mut builder_module = llvmkit_ir::Module::dynamic("builder-module");
+    let mut builder_module = llvmkit_ir::Module::dynamic("builder-module")?;
     let mut builder_key = builder_module.layout_token();
-    let mut other_module = llvmkit_ir::Module::dynamic("other-module");
+    let mut other_module = llvmkit_ir::Module::dynamic("other-module")?;
     let mut other_key = other_module.layout_token();
     let other = other_key.module();
     let fn_ty = other.function_type(other.void_type(), Vec::<llvmkit_ir::Type<'_, _>>::new())?;

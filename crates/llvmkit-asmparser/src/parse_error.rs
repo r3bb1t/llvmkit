@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use llvmkit_support::Span;
 
 use llvmkit_ir::metadata::{SpecializedMetadataField, SpecializedMetadataKind};
-use llvmkit_ir::{ConstantError, IrError};
+use llvmkit_ir::{ConstantError, IrError, ModuleIdExhausted};
 
 use crate::ll_lexer::LexError;
 use crate::numbered_values::AddError as SlotAddError;
@@ -212,6 +212,11 @@ pub enum ParseError {
     /// The lexer rejected the next token.
     #[error(transparent)]
     Lex(#[from] LexError),
+
+    /// A parser entry point could not allocate a fresh module identity.
+    /// No input token was consumed.
+    #[error(transparent)]
+    ModuleIdentityExhausted(#[from] ModuleIdExhausted),
 
     /// `LLParser::error` site for "expected X" / "expected Y" diagnostics.
     /// `expected` carries the human-readable description LLParser would
@@ -445,16 +450,15 @@ pub enum ParseError {
 }
 
 impl ParseError {
-    /// The diagnostic location to highlight.
+    /// The diagnostic location in the input.
     ///
-    /// Every `ParseError` is a diagnostic about a token, so this is total —
-    /// the `Option` it used to return existed only for the variants (`Io`,
-    /// `BrandInUse`, `BrandRetired`) that were not diagnostics at all, and
-    /// all three are gone. Doctrine D1: a two-state value does not carry its
-    /// state in a predicate.
+    /// [`Self::ModuleIdentityExhausted`] occurs before lexing. Its span is
+    /// empty at the start of the input. Renderers should omit the source
+    /// underline for this variant.
     pub fn loc(&self) -> Span {
         match self {
             ParseError::Lex(e) => e.span(),
+            ParseError::ModuleIdentityExhausted(_) => Span::new(0, 0),
             ParseError::Expected { loc, .. }
             | ParseError::Message { loc, .. }
             | ParseError::Constant { loc, .. }

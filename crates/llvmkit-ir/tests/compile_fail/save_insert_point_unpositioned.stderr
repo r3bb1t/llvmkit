@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `Unpositioned: InsertionPlace` is not satisfied
-  --> tests/compile_fail/save_insert_point_unpositioned.rs:15:54
+  --> tests/compile_fail/save_insert_point_unpositioned.rs:16:54
    |
-15 |     let _empty = IrBuilder::new_for::<Dyn>(&mut key).save_insert_point();
+16 |     let _empty = IrBuilder::new_for::<Dyn>(&mut key).save_insert_point();
    |                                                      ^^^^^^^^^^^^^^^^^ the trait `InsertionPlace` is not implemented for `Unpositioned`
    |
 help: the following other types implement trait `InsertionPlace`

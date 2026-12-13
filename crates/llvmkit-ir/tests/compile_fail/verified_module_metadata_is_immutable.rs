@@ -35,7 +35,7 @@
 use llvmkit_ir::{Linkage, MetadataAttachmentKind, Module};
 
 fn main() {
-    let mut module = Module::dynamic("m");
+    let mut module = Module::dynamic("m").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let f = key
@@ -57,7 +57,7 @@ fn main() {
 
     // A `Mutable` view, from an unverified module of the same brand, so only
     // the token can refuse the call below.
-    let mut n_module = Module::dynamic("n");
+    let mut n_module = Module::dynamic("n").expect("create test module");
     let mut n_key = n_module.layout_token();
     let n = n_key.module();
     let g = n_key

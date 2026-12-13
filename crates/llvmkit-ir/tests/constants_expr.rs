@@ -58,7 +58,7 @@ fn cast<'m>(
 /// Port of `unittests/IR/ConstantsTest.cpp::TEST(ConstantsTest, PointerCast)`.
 #[test]
 fn upstream_pointer_cast() {
-    let mut module = Module::dynamic("C");
+    let mut module = Module::dynamic("C").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let ptr_ty = m.ptr_type_in::<0>();

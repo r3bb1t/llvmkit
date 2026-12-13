@@ -48,7 +48,7 @@ use core::fmt;
 ///
 /// ```
 /// # use llvmkit_ir::{AddressSpace, Module, address_space};
-/// let m = Module::dynamic("doc");
+/// let m = Module::dynamic("doc").expect("available module identity");
 /// assert_eq!(m.ptr_type(address_space::<3>()).to_string(), "ptr addrspace(3)");
 /// assert_eq!(AddressSpace::new(1 << 24), None);
 /// ```

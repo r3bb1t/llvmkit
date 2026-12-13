@@ -11,6 +11,7 @@
 use llvmkit_ir::{Dyn, IrBuilder, Module};
 
 fn main() {
-    let mut module = Module::dynamic("c"); let mut key = module.layout_token();
+    let mut module = Module::dynamic("c").expect("create test module");
+    let mut key = module.layout_token();
     let _empty = IrBuilder::new_for::<Dyn>(&mut key).save_insert_point();
 }

@@ -12,7 +12,7 @@ use llvmkit_ir::{
 };
 
 fn main() -> IrResult<()> {
-    let mut module = Module::dynamic("armw-token");
+    let mut module = Module::dynamic("armw-token").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let i32_ty = m.i32_type();

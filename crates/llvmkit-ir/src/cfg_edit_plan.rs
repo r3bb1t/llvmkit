@@ -1186,7 +1186,7 @@ mod tests {
             MetadataId,
         };
 
-        let mut module = Module::dynamic("retained-branch");
+        let mut module = Module::dynamic("retained-branch")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1239,7 +1239,7 @@ mod tests {
     /// The orphan branch is absent from the function's projected CFG.
     #[test]
     fn orphan_users_prevent_block_retirement() -> IrResult<()> {
-        let mut module = Module::dynamic("orphan-branch");
+        let mut module = Module::dynamic("orphan-branch")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1283,7 +1283,7 @@ mod tests {
     /// still needs its predecessor until erasure or explicit edge removal.
     #[test]
     fn orphan_and_detached_phi_labels_survive_until_erasure() -> IrResult<()> {
-        let mut module = Module::dynamic("phi-label");
+        let mut module = Module::dynamic("phi-label")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key
@@ -1337,7 +1337,7 @@ mod tests {
     /// nor a retained erased value can acquire a fresh view after removal.
     #[test]
     fn removed_block_and_terminator_reject_narrowing_and_restore() -> IrResult<()> {
-        let mut module = Module::dynamic("removed-anchor");
+        let mut module = Module::dynamic("removed-anchor")?;
         let mut key = module.layout_token();
         let ir = key.module();
         let f = key

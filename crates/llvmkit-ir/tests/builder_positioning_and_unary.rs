@@ -223,10 +223,10 @@ fn position_at_end_dyn_rejects_a_terminated_block() -> Result<(), IrError> {
 /// type, which is precisely why the tag has to hold the line here.
 #[test]
 fn position_at_end_dyn_rejects_a_block_from_another_module() -> Result<(), IrError> {
-    let mut a_owner = Module::dynamic("block-a");
+    let mut a_owner = Module::dynamic("block-a")?;
     let mut a_layout = a_owner.layout_token();
     let a = a_layout.module();
-    let mut b_module = Module::dynamic("block-b");
+    let mut b_module = Module::dynamic("block-b")?;
     let mut b_key = b_module.layout_token();
     let b = b_key.module();
 

@@ -672,10 +672,10 @@ fn shuffle_vector_scalable_constant_operand_survives_folding() -> Result<(), IrE
 /// its mask lands past the end of B's arena, i.e. on the panicking half.
 #[test]
 fn shuffle_vector_operands_reject_a_mask_from_another_module() -> Result<(), IrError> {
-    let mut a_owner = Module::dynamic("shuffle-mask-a");
+    let mut a_owner = Module::dynamic("shuffle-mask-a")?;
     let mut a_key = a_owner.layout_token();
     let a = a_key.module();
-    let mut b_owner = Module::dynamic("shuffle-mask-b");
+    let mut b_owner = Module::dynamic("shuffle-mask-b")?;
     let mut b_key = b_owner.layout_token();
     let b = b_key.module();
 

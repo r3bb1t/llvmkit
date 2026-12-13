@@ -12,7 +12,7 @@ pub mod support;
 use support::reported_line_and_column;
 
 fn parse_fixture(module_name: &str, src: &[u8]) -> String {
-    let mut module = Module::dynamic(module_name);
+    let mut module = Module::dynamic(module_name).expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("parse constructor")
         .parse_module()
@@ -21,7 +21,7 @@ fn parse_fixture(module_name: &str, src: &[u8]) -> String {
 }
 
 fn parse_err(src: &[u8]) -> ParseError {
-    let mut module = Module::dynamic("parser_modifiers_err");
+    let mut module = Module::dynamic("parser_modifiers_err").expect("create test module");
     Parser::new(src, module.layout_token())
         .expect("parse constructor")
         .parse_module()

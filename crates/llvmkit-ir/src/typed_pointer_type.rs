@@ -91,7 +91,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypedPointerType<'ctx, B> {
     ///
     /// ```
     /// # use llvmkit_ir::{AddressSpace, Module, TypedPointerType, address_space};
-    /// let m = Module::dynamic("doc");
+    /// let m = Module::dynamic("doc").expect("available module identity");
     /// let inner = TypedPointerType::of(m.f32_type(), AddressSpace::DEFAULT);
     /// assert_eq!(
     ///     TypedPointerType::of(inner, address_space::<1>()).to_string(),
