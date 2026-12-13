@@ -828,6 +828,73 @@ assertions. Strict Clippy, formatting, binary checks, strict rustdoc and
 use-list order matched M4. The optimizer fixtures matched the baseline's
 11 passes and 11 failures. LLVM 22.1.4 passed all 22 fixtures.
 
+### M5 checked block arguments and acquisition measurements
+
+At `93d94c241c01191f4ec5c6de10078e0161fcfe0c`, body snapshots capture
+the original instruction IDs from all blocks. A worklist refuses an
+interrupted owner before consuming queued IDs. The one-live-worklist
+compile-fail fixture still checks the exclusive borrow.
+
+At `da5df19c8b3ead930522bc01e5210108ffd8b8a0`, an incompatible edit
+to the declared PHI prefix retires typed block resolution and saved
+block calls. The underlying block remains live. `BlockId::erase_params`
+retains the return marker. Closed switches admit unique integer constant
+cases before seeding PHIs. Distinct cases can share the same destination.
+Seeded edges check known function membership before writing either arm.
+Ordinary pending values can still be resolved before verification.
+LLVM 22.1.4 independently rejected the duplicate and nonconstant
+switch cases and verified the shared-destination control.
+
+At `389b229442fbc49007a4bd0ca095c6b865deca1a`, a stored typed block
+call carries its argument guarantees with the admitted destination.
+An open argument projection retains the exact type check. The full
+test run found a new constant-handle audit failure. Commit
+`e648dd17f7a3cd0bf4fe7a7103af969c9637da7d` uses the existing checked
+constant admission in place of the extra reconstruction. The original
+audit remains in force.
+
+On tree `d9acc637d62e97577de1d3a049c83bd33e2eed17`, 799 focused
+tests and strict Clippy passed. The full workspace retry passed 3,730
+tests and ignored one. Its 11 failures matched the baseline assertions.
+Strict rustdoc and 61 active doctests passed. The Record text and its
+LLVM verification and use-list order matched M4. The strict optimizer
+drivers both reported 11 passes and 11 failures. LLVM passed all 22.
+The seven package license comparisons passed. Cargo Audit 0.23.0 found
+no advisories for the unchanged lockfile against RustSec snapshot
+`9af89d8dc6de67777f9d58b78106c8add835ea2b`. The disk-limited retry
+used two build jobs and staged 71 generated test executables in tmpfs
+after checking their bytes. Incremental compilation remained enabled.
+
+The [runtime comparison](ownership-implementation/m5-e648dd17/summary.csv)
+contains 640 paired samples on CPU 4. Every output digest and use-list
+round trip matched. The warm MemorySSA repeat measured a median ratio
+of 0.4035 with an upper bound of 0.4050. Lift drive measured 0.9576
+with an upper bound of 0.9648. Original MemorySSA acquisition measured
+1.1212 with an upper bound of 1.1338. The isolated acquisition control
+reached 1.0270 and stays separate. Handle sizes were unchanged in the
+shared probe. `Value` and `InstructionView` occupy 24 bytes, IDs and
+`Available` occupy 16, and the positioned builder occupies 48. A new
+`ComputationTarget` occupies 80 bytes. The generated scoped emission
+helper retains six integer comparisons. Ordinary checked emission has
+13, compared with 11 in M4.
+
+The [compiler comparison](ownership-implementation/m5-e648dd17/compiler-summary.csv)
+contains 20 pairs each for metadata and linking. The metadata median
+ratio was 1.0920 with an upper bound of 1.1037. Linking measured 1.1077
+with an upper bound of 1.1731. An instrumented Rust 1.96.0 comparison
+spent 4.680 and 5.163 seconds in LLVM passes and 3.626 and 3.852 seconds
+in the code generation phase. The system linker took 0.084 and 0.102
+seconds. These phase timings are diagnostic. The original paired runs
+are the performance evidence.
+
+Callgrind 3.24.0 counted 185,937,340 and 190,915,496 instructions for
+the original acquisition process with 50,000 iterations. The candidate
+has 200,006 calls to `verify_for_pass`, including untimed setup. Its
+simulated indirect branch misses were 256,433 in the original binary
+and 156,402 in the isolated-control binary. This supports investigating
+code generation and redundant admission in the real acquire path. M5
+remains open on acquisition and downstream compilation costs.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
