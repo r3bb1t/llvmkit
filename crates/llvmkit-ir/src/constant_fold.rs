@@ -222,10 +222,7 @@ where
             let Some(aggregate) = constant_from_id(module, extract.aggregate.get()) else {
                 return Ok(None);
             };
-            Ok(constant_fold_extract_value_instruction(
-                aggregate,
-                &extract.indices,
-            ))
+            Ok(fold_resolved_extract_value(aggregate, &extract.indices))
         }
         InstructionKindData::InsertValue(insert) => {
             let Some(aggregate) = constant_from_id(module, insert.aggregate.get()) else {
@@ -363,6 +360,19 @@ fn binary_instruction_parts(
     Some((opcode, data.lhs.get(), data.rhs.get()))
 }
 
+/// The writer admitted the first operand's module. Unlike later inputs,
+/// this constant has not passed through `slot_in`, so distinguish a
+/// retired ID from one still waiting for the parser.
+#[inline]
+pub(super) fn pending_operand<'ctx, B: ModuleBrand, C: Capability>(
+    operand: Constant<'ctx, B, C>,
+) -> IrResult<bool> {
+    operand
+        .module
+        .context()
+        .pending_constant(operand.slot_trusting_same_module())
+}
+
 /// A placeholder and its constant users can still be rewritten by the
 /// parser. Even an identity or an absorber must leave those uses intact.
 #[inline]
@@ -435,7 +445,7 @@ pub fn constant_fold_unary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabilit
     operand: Constant<'ctx, B, C>,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     let publication = key.admit_fold(operand.module.id())?;
-    if unresolved(operand) {
+    if pending_operand(operand)? {
         return Ok(None);
     }
     fold_resolved_unary(publication, opcode, operand)
@@ -505,7 +515,7 @@ pub fn constant_fold_binary_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
-    if unresolved(lhs) || unresolved(rhs) {
+    if pending_operand(lhs)? || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_binary_instruction_trusting_same_module(publication, opcode, lhs, rhs)
@@ -748,7 +758,7 @@ pub fn constant_fold_cast_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability
     // Boundary: the caller's destination type, admitted against `operand`'s
     // module.
     dest_ty.slot_in(operand.module.id())?;
-    if unresolved(operand) {
+    if pending_operand(operand)? {
         return Ok(None);
     }
     constant_fold_cast_instruction_trusting_same_module(publication, opcode, operand, dest_ty)
@@ -980,7 +990,7 @@ pub fn constant_fold_compare_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
-    if unresolved(lhs) || unresolved(rhs) {
+    if pending_operand(lhs)? || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_compare_instruction_trusting_same_module(publication, predicate, lhs, rhs)
@@ -1558,7 +1568,7 @@ pub fn constant_fold_select_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     let owner = condition.module.id();
     true_value.slot_in(owner)?;
     false_value.slot_in(owner)?;
-    if unresolved(condition) || unresolved(true_value) || unresolved(false_value) {
+    if pending_operand(condition)? || unresolved(true_value) || unresolved(false_value) {
         return Ok(None);
     }
     constant_fold_select_instruction_trusting_same_module(
@@ -1700,7 +1710,7 @@ pub fn constant_fold_extract_element_instruction<'ctx, B: ModuleBrand + 'ctx, C:
     let publication = key.admit_fold(vector.module.id())?;
     // Boundary: the caller's index, admitted against `vector`'s module.
     index.slot_in(vector.module.id())?;
-    if unresolved(vector) || unresolved(index) {
+    if pending_operand(vector)? || unresolved(index) {
         return Ok(None);
     }
     constant_fold_extract_element_instruction_trusting_same_module(publication, vector, index)
@@ -1861,7 +1871,7 @@ pub fn constant_fold_insert_element_instruction<'ctx, B: ModuleBrand + 'ctx, C: 
     let owner = vector.module.id();
     value.slot_in(owner)?;
     index.slot_in(owner)?;
-    if unresolved(vector) || unresolved(value) || unresolved(index) {
+    if pending_operand(vector)? || unresolved(value) || unresolved(index) {
         return Ok(None);
     }
     constant_fold_insert_element_instruction_trusting_same_module(publication, vector, value, index)
@@ -1933,7 +1943,7 @@ pub fn constant_fold_shuffle_vector_instruction<'ctx, B: ModuleBrand + 'ctx, C: 
     let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
-    if unresolved(lhs) || unresolved(rhs) {
+    if pending_operand(lhs)? || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_shuffle_vector_instruction_trusting_same_module(publication, lhs, rhs, mask)
@@ -2176,14 +2186,25 @@ fn decode_resolved_mask<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 ///
 /// It reads one element per index, through `getAggregateElement`
 /// ([`Constant::aggregate_element`]), and walks nothing, so an element of a
-/// long zero or `undef` is answered without building the others.
+/// long zero or `undef` is answered without building the others. An
+/// interrupted owner, pending operand or retired identity yields [`None`].
 pub fn constant_fold_extract_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     aggregate: Constant<'ctx, B, C>,
     indices: &[u32],
 ) -> Option<Constant<'ctx, B, C>> {
+    aggregate.module.module().require_coherent().ok()?;
     if unresolved(aggregate) {
         return None;
     }
+    fold_resolved_extract_value(aggregate, indices)
+}
+
+/// Instruction folds have already admitted the owner and every constant
+/// operand, including nested aggregate elements.
+pub(super) fn fold_resolved_extract_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    aggregate: Constant<'ctx, B, C>,
+    indices: &[u32],
+) -> Option<Constant<'ctx, B, C>> {
     indices
         .iter()
         .try_fold(aggregate, |value, &index| value.aggregate_element(index))
@@ -2203,7 +2224,7 @@ pub fn constant_fold_insert_value_instruction<'ctx, B: ModuleBrand + 'ctx, C: Ca
     // Boundary: the caller's inserted value, admitted against `aggregate`'s
     // module.
     value.slot_in(aggregate.module.id())?;
-    if unresolved(aggregate) || unresolved(value) {
+    if pending_operand(aggregate)? || unresolved(value) {
         return Ok(None);
     }
     constant_fold_insert_value_instruction_trusting_same_module(
@@ -2271,7 +2292,7 @@ pub fn constant_fold_get_element_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     for index in indices {
         index.slot_in(owner)?;
     }
-    if unresolved(pointer) || indices.iter().copied().any(unresolved) {
+    if pending_operand(pointer)? || indices.iter().copied().any(unresolved) {
         return Ok(None);
     }
     // `source_ty` is upstream's `PointeeTy`: `ConstantFoldGetElementPtr` takes

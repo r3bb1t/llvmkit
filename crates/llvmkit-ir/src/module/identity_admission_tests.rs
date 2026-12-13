@@ -2,6 +2,74 @@
 
 use super::*;
 
+/// llvmkit-specific. Module::getNamedMetadata and Module::getModuleFlag in
+/// llvm/lib/IR/Module.cpp consult mutable tables. A snapshot of old flags
+/// survives interruption, but a new lookup must not issue an identity.
+#[test]
+fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
+    let mut module = Module::dynamic("metadata");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let value = layout.metadata_constant(ir.i32_type().const_int(5_i32))?;
+    layout.add_module_flag(
+        ModuleFlagBehavior::Warning,
+        ModuleFlagKey::DwarfVersion,
+        value,
+    )?;
+    let name = NamedMetadataName::ModuleFlags;
+    let flags = ir.named_metadata(&name).expect("flags");
+    let old = ir.module_flags();
+    assert_eq!(ir.as_view().named_metadata(&name), Some(flags));
+    assert!(ir.named_metadata_get(flags).is_some());
+    assert!(ir.metadata_get(value).is_some());
+    assert_eq!(ir.module_flag(&ModuleFlagKey::DwarfVersion), Some(value));
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert_eq!(old.map(|entry| entry.value).collect::<Vec<_>>(), [value]);
+    assert!(ir.metadata_get(value).is_none());
+    assert!(ir.named_metadata(&name).is_none());
+    assert!(ir.as_view().named_metadata(&name).is_none());
+    assert!(ir.named_metadata_get(flags).is_none());
+    assert!(ir.module_flag(&ModuleFlagKey::DwarfVersion).is_none());
+    assert_eq!(ir.module_flags().len(), 0);
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM StructType::getTypeByName and Module::getOrInsertComdat
+/// use separate name indexes. Both require a coherent module, including a
+/// COMDAT reached through its attached global.
+#[test]
+fn interrupted_type_and_comdat_indexes_refuse_new_lookups() -> IrResult<()> {
+    let mut module = Module::dynamic("declarations");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = layout.types().get_or_insert_named_struct("T")?;
+    let group = layout.globals().get_or_insert_comdat("group")?;
+    let id = layout.globals().add_global("item", 1_i32)?;
+    layout.globals().edit_global(id)?.set_comdat(group)?;
+    let item = ir.resolve(id)?;
+    let old = ir.as_view().comdats();
+    assert_eq!(ir.named_struct("T"), Some(ty));
+    assert!(ir.as_view().named_struct("T").is_some());
+    assert_eq!(ir.comdat("group"), Some(group));
+    assert_eq!(item.comdat(), Some(group));
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert_eq!(old.len(), 1);
+    assert!(ir.named_struct("T").is_none());
+    assert!(ir.as_view().named_struct("T").is_none());
+    assert!(ir.comdat("group").is_none());
+    assert!(item.comdat().is_none());
+    assert_eq!(ir.as_view().comdats().len(), 0);
+    assert!(matches!(
+        layout.globals().get_or_insert_comdat("group"),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
 /// llvmkit-specific. LLVM Function::getReturnType and Function::isVarArg
 /// inspect an immutable signature. Recovery of a new typed view also needs
 /// a coherent owner, even for an empty parameter list.
@@ -207,6 +275,35 @@ fn interrupted_signature_callback_cannot_finish_narrowing() -> IrResult<()> {
         f.with_typed_params::<Interrupt>(),
         Err(IrError::MutationInterrupted)
     ));
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM ConstantFoldExtractValueInstruction returns its
+/// input for an empty index list. A retained input cannot bypass admission
+/// through this shortcut or through a field of an interrupted aggregate.
+#[test]
+fn interrupted_aggregate_cannot_be_folded_by_projection() -> IrResult<()> {
+    let mut module = Module::dynamic("projection");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let element = ir.i32_type().const_int(2_i32).as_constant();
+    let array = ir
+        .array_type_n::<i32, 1>()
+        .const_array(layout.constants(), [element])?
+        .as_constant();
+    assert_eq!(
+        crate::constant_fold_extract_value_instruction(array, &[]),
+        Some(array)
+    );
+    assert_eq!(
+        crate::constant_fold_extract_value_instruction(array, &[0]),
+        Some(element)
+    );
+    {
+        let _unfinished = ir.core_ref().begin_semantic_edit()?;
+    }
+    assert!(crate::constant_fold_extract_value_instruction(array, &[]).is_none());
+    assert!(crate::constant_fold_extract_value_instruction(array, &[0]).is_none());
     Ok(())
 }
 

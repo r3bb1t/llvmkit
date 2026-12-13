@@ -1052,6 +1052,164 @@ mod emission_tests {
         module.verify().map(|_| ())
     }
 
+    enum InterruptedCfg {
+        Clone,
+        Plan,
+    }
+
+    fn interrupt_exit_phi(operation: InterruptedCfg) -> IrResult<()> {
+        use crate::{CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgTerminator, IrBuilder};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut module = Module::dynamic("interrupted-exit");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let id = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let f = ir.resolve(id)?;
+        let entry = f.append_basic_block(&mut key, "entry")?;
+        let body = f.append_basic_block(&mut key, "body")?;
+        let start = entry.id().as_dyn();
+        let source = body.id().as_dyn();
+        let (_, branch) = IrBuilder::at_end(&mut key, entry)?.br(body.id())?;
+        let builder = IrBuilder::new_for::<()>(&mut key);
+        let (exit, _) = builder.append_block_with_params(f, &[ir.i32_type().as_type()], "exit")?;
+        let target = exit.id().as_dyn();
+        let value = ir.i32_type().const_int(7_i32).as_erased();
+        let (_, term) = builder.try_position_at_end(body)?.cond_br_with_args(
+            true,
+            exit.id(),
+            &[value],
+            exit.id(),
+            &[value],
+        )?;
+        IrBuilder::at_end(&mut key, exit)?.ret_void()?;
+        ir.verify_borrowed()?;
+
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let dispatch = editor.split_block(start, &branch.as_view(), "dispatch")?;
+        let committed: Vec<_> = editor.pending_cfg_updates().collect();
+        assert_eq!(committed.len(), 3);
+        assert_eq!(value.num_uses(), 2);
+
+        // Fault after installing a terminator, at addition or removal of a
+        // reverse PHI use. The previous split shares this analysis revision.
+        let held = value.data().use_list.borrow();
+        let fault = catch_unwind(AssertUnwindSafe(|| -> IrResult<()> {
+            match operation {
+                InterruptedCfg::Clone => {
+                    let condition = crate::IntValue::<bool, _, _>::try_from(
+                        ir.bool_type().const_int(true).as_erased(),
+                    )?;
+                    editor.clone_computation_region(&[source], dispatch, condition.id(), ".new")?;
+                }
+                InterruptedCfg::Plan => {
+                    let mut plan = CfgEditPlan::new()?;
+                    let forward = plan.reserve_block(CfgBlockPlacement::End, "forward");
+                    plan.replace_terminator(
+                        term.as_view().replaceable_terminator().unwrap(),
+                        CfgTerminator::Branch(CfgEdgeTarget::Planned(forward.id())),
+                    );
+                    plan.terminate_block(
+                        forward,
+                        CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                            block: target,
+                            incoming: vec![value.id()],
+                        }),
+                    )?;
+                    editor.apply_cfg_edit(plan)?;
+                }
+            }
+            Ok(())
+        }));
+        drop(held);
+        assert!(fault.is_err());
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        assert!(matches!(
+            editor.edit_br(dispatch),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            ir.verify_borrowed(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(editor.pending_cfg_updates().eq(committed));
+        Ok(())
+    }
+
+    /// llvmkit-specific interruption of CloneBasicBlock's exit PHI repair.
+    /// The driver must see only completed edits in its cfg::Update list.
+    #[test]
+    fn interrupted_region_clone_keeps_the_committed_cfg_log() -> IrResult<()> {
+        interrupt_exit_phi(InterruptedCfg::Clone)
+    }
+
+    /// llvmkit-specific interruption while applying a plan that coalesces
+    /// parallel predecessors. See PHINode::removeIncomingValue.
+    #[test]
+    fn interrupted_cfg_plan_keeps_the_committed_cfg_log() -> IrResult<()> {
+        interrupt_exit_phi(InterruptedCfg::Plan)
+    }
+
+    /// llvmkit-specific interruption in Value::replaceAllUsesWith during
+    /// trivial PHI removal. Reusing the revision must arm a fresh guard.
+    #[test]
+    fn interrupted_ssa_seal_refuses_resume_and_finish() -> IrResult<()> {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut module = Module::dynamic("interrupted-seal");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let id = key
+            .globals()
+            .add_typed_function::<i32, (), _>("f", Linkage::External)?
+            .as_function();
+        let f = ir.resolve(id)?;
+        let mut state = crate::SsaState::for_function(ir, f)?;
+        let mut builder = crate::SsaBuilder::for_function(&mut key, f, &mut state)?;
+        let core = ir.core_ref();
+        core.edit_revision.set(u64::MAX - 1);
+        let x = builder.declare_int_var::<i32, _>("x");
+        let entry = builder.create_block("entry")?;
+        let next = builder.create_block("next")?;
+        builder.switch_to_block(entry)?;
+        let value = ir.i32_type().const_int(7_i32);
+        builder.def_int_var(x, value)?;
+        builder.br(next)?;
+        builder.switch_to_block(next)?;
+        let phi = builder.use_int_var(x)?;
+        builder.ret(phi)?;
+        assert_eq!(phi.as_erased().num_uses(), 1);
+        let held = value.as_erased().data().use_list.borrow();
+        let fault = catch_unwind(AssertUnwindSafe(|| builder.seal_block(next)));
+        drop(held);
+        assert!(fault.is_err());
+        // RAUW already drained the old list before registering the new use.
+        assert!(!phi.as_erased().has_uses());
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        assert!(matches!(
+            builder.seal_block(next),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            builder.finish(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            crate::SsaBuilder::for_function(&mut key, f, &mut state),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            ir.verify_borrowed(),
+            Err(IrError::MutationInterrupted)
+        ));
+        Ok(())
+    }
+
     /// llvmkit-specific reservation before SplitCriticalEdge and
     /// BranchInst::setSuccessor. The log describes only committed edges.
     #[test]
@@ -2413,8 +2571,14 @@ impl<'ctx, B: ModuleBrand, C: Capability> ModuleRef<'ctx, B, C> {
     /// body behind `Module::comdat` and the global handles' `comdat()`, so a
     /// comdat keeps the capability of the route it was reached by.
     pub(crate) fn comdat(self, name: &str) -> Option<ComdatRef<'ctx, B, C>> {
-        let id = *self.core.comdat_by_name.borrow().get(name)?;
-        Some(ComdatRef { module: self, id })
+        self.checked_comdat(name).ok().flatten()
+    }
+
+    /// The declaration path distinguishes interruption from absence.
+    fn checked_comdat(self, name: &str) -> IrResult<Option<ComdatRef<'ctx, B, C>>> {
+        self.core.require_coherent()?;
+        let id = self.core.comdat_by_name.borrow().get(name).copied();
+        Ok(id.map(|id| ComdatRef { module: self, id }))
     }
 
     /// Crate-internal: the module's global variables in declaration order,
@@ -2841,6 +3005,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
 
     /// An existing identified struct type by name, or `None`.
     pub(super) fn named_struct(self, name: &str) -> Option<StructType<'ctx, StructBodyDyn, B, C>> {
+        self.core.require_coherent().ok()?;
         self.core
             .ctx
             .named_struct(name)
@@ -3313,8 +3478,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> ComdatView<'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
-    /// Look up a module-level named metadata node.
+    /// Look up a module-level named metadata node. The raw table also
+    /// serves internal publication, but a new public ID requires coherence.
     pub fn named_metadata(self, name: &NamedMetadataName) -> Option<NamedMetadataId<B>> {
+        self.core.require_coherent().ok()?;
         self.core
             .named_metadata(name)
             .map(NamedMetadataId::from_stored)
@@ -3994,7 +4161,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         )
     }
 
-    /// Look up an existing identified struct type by name, or `None`.
+    /// Look up an existing identified struct by name. A missing entry or
+    /// interrupted index yields [`None`].
     #[inline]
     pub fn named_struct(self, name: &str) -> Option<StructType<'ctx, StructBodyDyn, B, ReadOnly>> {
         self.read_only_ref().named_struct(name)
@@ -4078,7 +4246,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         self.core.iter_ifuncs::<B>().map(GlobalIfuncView::new)
     }
 
-    /// Iterate COMDATs in insertion order.
+    /// Snapshot COMDATs in insertion order. An interrupted table yields
+    /// an empty snapshot.
     #[inline]
     pub fn comdats(
         self,
@@ -5488,8 +5657,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     fn comdat_entry(self, name: &str, kind: Option<SelectionKind>) -> IrResult<ComdatRef<'ctx, B>> {
         let module = self.module();
         let core = module.module();
-        core.require_coherent()?;
-        if let Some(existing) = module.comdat(name) {
+        if let Some(existing) = module.checked_comdat(name)? {
             if let Some(kind) = kind {
                 self.set_comdat_selection_kind(existing, kind)?;
             }
@@ -6173,7 +6341,11 @@ impl<'ctx> ModuleCore {
     + DoubleEndedIterator
     + FusedIterator
     + 'ctx {
-        let count = self.comdats.count();
+        let count = if self.require_coherent().is_ok() {
+            self.comdats.count()
+        } else {
+            0
+        };
         (0..count).map(move |i| ComdatRef {
             module: ModuleRef::new(self),
             id: ComdatId(i),
@@ -6628,7 +6800,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
         Some(GlobalIfuncId::from_raw(core.id, slot))
     }
 
-    /// Look up a comdat by name.
+    /// Look up a comdat by name. An interrupted table yields [`None`].
     ///
     /// Deliberately **not** part of the `get_* -> Option<Id>` symmetry the rest
     /// of the lookups follow. A comdat is not a `Value`: it lives in its own
@@ -7330,9 +7502,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
 
     // ---- Metadata ----
     //
-    /// Look up a metadata node by id. `None` when `id` belongs to another
-    /// module or names nothing here — never another module's node.
+    /// Look up a metadata node by ID. A foreign or absent ID, or an
+    /// interrupted table, yields [`None`].
     pub fn metadata_get(&'ctx self, id: MetadataId<B>) -> Option<MetadataKind<B>> {
+        self.core().require_coherent().ok()?;
         self.core().metadata_get(id)
     }
 
@@ -7340,19 +7513,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.core().metadata_count()
     }
 
-    /// Look up an existing named metadata node by name. `None` when this
-    /// module holds no node with that name. Mirrors
-    /// `Module::getNamedMetadata`.
+    /// Look up a named node, as in `Module::getNamedMetadata`. An absent
+    /// name or an interrupted table yields [`None`].
     pub fn named_metadata(&'ctx self, name: &NamedMetadataName) -> Option<NamedMetadataId<B>> {
-        self.core()
-            .named_metadata(name)
-            .map(NamedMetadataId::from_stored)
+        self.as_view().named_metadata(name)
     }
 
-    /// Look up a named metadata node by id, cloning it out. `None` when `id`
-    /// belongs to another module — never another module's node. A native id
-    /// always resolves: the named-metadata list is append-only.
+    /// Clone a named node in this owner. An interrupted table or a
+    /// foreign ID yields [`None`].
     pub fn named_metadata_get(&'ctx self, id: NamedMetadataId<B>) -> Option<NamedMetadataNode<B>> {
+        self.core().require_coherent().ok()?;
         self.core().named_metadata_get(id)
     }
 
@@ -7368,11 +7538,12 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     // contract are untouched. The typed vocabulary lives in
     // [`crate::module_flags`].
 
-    /// The value operand of the flag named `key`, or `None` when no flag
-    /// carries that key. Mirrors `Module::getModuleFlag`
+    /// The value operand of the flag named `key`, or [`None`] on an
+    /// interrupted table or absent key. Mirrors `Module::getModuleFlag`
     /// (`lib/IR/Module.cpp`). Resolve the returned id with
     /// [`metadata_get`](Self::metadata_get).
     pub fn module_flag(&'ctx self, key: &ModuleFlagKey) -> Option<MetadataId<B>> {
+        self.core().require_coherent().ok()?;
         self.core()
             .module_flag_value(key.key())
             .map(MetadataId::from_stored)
@@ -7384,17 +7555,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     /// rejecting them is [`verify`](Self::verify)'s job.
     ///
     /// The flags live behind a `RefCell`, so the iterator walks a snapshot
-    /// taken at call time rather than borrowing the module.
+    /// taken at call time. An interrupted table yields an empty snapshot.
     pub fn module_flags(
         &'ctx self,
     ) -> impl ExactSizeIterator<Item = ModuleFlagEntry<B>>
     + DoubleEndedIterator
     + core::iter::FusedIterator
     + use<B> {
-        self.core()
-            .module_flags_stored()
-            .into_iter()
-            .map(ModuleFlagEntry::from_stored)
+        let flags = if self.core().require_coherent().is_ok() {
+            self.core().module_flags_stored()
+        } else {
+            Vec::new()
+        };
+        flags.into_iter().map(ModuleFlagEntry::from_stored)
     }
 
     /// Crate-internal: the operand ids of a metadata tuple, with

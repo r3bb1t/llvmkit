@@ -1818,6 +1818,24 @@ where
     repaired: Vec<Box<dyn core::any::Any>>,
 }
 
+impl crate::module::PendingSemanticEdit<'_> {
+    /// A clone or plan can discover adjacency changes before it finishes
+    /// repairing PHIs and retiring instructions. Keep them private until
+    /// then so a caught unwind exposes only earlier completed updates.
+    pub(super) fn complete_cfg_changes<B: ModuleBrand>(
+        self,
+        committed: &mut Vec<CfgUpdate<B>>,
+        staged: Vec<CfgUpdate<B>>,
+    ) {
+        if committed.is_empty() {
+            *committed = staged;
+        } else {
+            committed.extend(staged);
+        }
+        self.complete();
+    }
+}
+
 impl<'m, 'r, 'ctx, B, R> FnReshape<'m, 'r, 'ctx, B, R>
 where
     B: ModuleBrand + 'ctx,
@@ -1844,6 +1862,9 @@ where
     /// driver drains this to decide which cached CFG analyses it can mark
     /// preserved (via the [`CfgIncremental`](crate::pass_manager::analysis_manager) hook); exposed
     /// here so tests and the driver can inspect it.
+    ///
+    /// If a compound edit is interrupted, its partial updates stay out of
+    /// this snapshot. The owner remains unavailable for repair or further edits.
     ///
     /// Each update describes the first edge added or last edge removed for
     /// an ordered pair of blocks. The iterator owns a snapshot that can

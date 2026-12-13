@@ -32,13 +32,13 @@ use crate::constant_fold::{
     constant_fold_cast_instruction_trusting_same_module,
     constant_fold_compare_instruction_trusting_same_module,
     constant_fold_extract_element_instruction_trusting_same_module,
-    constant_fold_extract_value_instruction, constant_fold_get_element_ptr_trusting_same_module,
+    constant_fold_get_element_ptr_trusting_same_module,
     constant_fold_insert_element_instruction_trusting_same_module,
     constant_fold_insert_value_instruction_trusting_same_module,
     constant_fold_select_instruction_trusting_same_module,
     constant_fold_shuffle_vector_instruction_trusting_same_module, constant_fold_unary_instruction,
-    constant_from_id, fold_resolved_unary, may_walk_lanes, unresolved,
-    vector_type_with_scalability,
+    constant_from_id, fold_resolved_extract_value, fold_resolved_unary, may_walk_lanes,
+    pending_operand, unresolved, vector_type_with_scalability,
 };
 use crate::constants::{
     ConstantExprOptions, ConstantFloatValue, ConstantIntValue, GepTypeCursor, global_value_type,
@@ -188,7 +188,7 @@ pub fn flush_fp_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     side: DenormalModeSide,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     let publication = key.admit_fold(operand.module.id())?;
-    if unresolved(operand) {
+    if pending_operand(operand)? {
         return Ok(None);
     }
     flush_fp_constant_resolved(publication, operand, mode, side)
@@ -374,7 +374,7 @@ pub fn constant_fold_load_from_const_ptr<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     let publication = key.admit_fold(pointer.module.id())?;
     // Boundary: the caller's load type, admitted against `pointer`'s module.
     ty.slot_in(pointer.module.id())?;
-    if unresolved(pointer) {
+    if pending_operand(pointer)? {
         return Ok(None);
     }
     constant_fold_load_from_const_ptr_trusting_same_module(publication, pointer, ty, offset, dl)
@@ -460,7 +460,7 @@ pub fn constant_fold_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>
     let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's load type, admitted against `constant`'s module.
     ty.slot_in(constant.module.id())?;
-    if unresolved(constant) {
+    if pending_operand(constant)? {
         return Ok(None);
     }
     constant_fold_load_from_const_trusting_same_module(publication, constant, ty, offset, dl)
@@ -994,7 +994,7 @@ pub fn constant_fold_load_from_uniform_value<'ctx, B: ModuleBrand + 'ctx, C: Cap
     let publication = key.admit_fold(constant.module.id())?;
     // Boundary: the caller's load type, admitted against `constant`'s module.
     ty.slot_in(constant.module.id())?;
-    if unresolved(constant) {
+    if pending_operand(constant)? {
         return Ok(None);
     }
     Ok(constant_fold_load_from_uniform_value_trusting_same_module(
@@ -1057,7 +1057,7 @@ pub fn constant_fold_cast_operand<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // Boundary: the caller's destination type, admitted against `operand`'s
     // module.
     dest_ty.slot_in(operand.module.id())?;
-    if unresolved(operand) {
+    if pending_operand(operand)? {
         return Ok(None);
     }
     constant_fold_cast_operand_trusting_same_module(publication, opcode, operand, dest_ty, dl)
@@ -1274,7 +1274,7 @@ pub fn constant_fold_integer_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // Boundary: the caller's destination type, admitted against `constant`'s
     // module.
     dest_ty.slot_in(constant.module.id())?;
-    if unresolved(constant) {
+    if pending_operand(constant)? {
         return Ok(None);
     }
     constant_fold_integer_cast_trusting_same_module(publication, constant, dest_ty, signedness, dl)
@@ -1411,16 +1411,7 @@ pub fn constant_fold_constant<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     tli: Option<&TargetLibraryInfo>,
 ) -> IrResult<Constant<'ctx, B, C>> {
     let publication = key.admit_fold(constant.module.id())?;
-    if unresolved(constant) {
-        // Only this fold returns the input itself on an unresolved operand.
-        // The unresolved set also retains the identities retired by RAUW.
-        if constant
-            .module
-            .context()
-            .retired_constant(constant.slot_trusting_same_module())
-        {
-            return Err(IrError::ErasedValueId);
-        }
+    if pending_operand(constant)? {
         return Ok(constant);
     }
     constant_fold_constant_resolved(publication, constant, dl, tli)
@@ -1727,10 +1718,7 @@ where
             let [aggregate] = operands else {
                 return Ok(None);
             };
-            Ok(constant_fold_extract_value_instruction(
-                *aggregate,
-                &extract.indices,
-            ))
+            Ok(fold_resolved_extract_value(*aggregate, &extract.indices))
         }
         InstructionKindData::InsertValue(insert) => {
             let [aggregate, value] = operands else {
@@ -1901,7 +1889,7 @@ pub fn constant_fold_compare_inst_operands<'ctx, B: ModuleBrand + 'ctx, C: Capab
     let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
-    if unresolved(lhs) || unresolved(rhs) {
+    if pending_operand(lhs)? || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_compare_inst_operands_trusting_same_module(
@@ -2284,7 +2272,7 @@ pub fn constant_fold_binary_op_operands<'ctx, B: ModuleBrand + 'ctx, C: Capabili
     let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
-    if unresolved(lhs) || unresolved(rhs) {
+    if pending_operand(lhs)? || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_binary_op_operands_trusting_same_module(publication, opcode, lhs, rhs, dl)
@@ -2344,7 +2332,7 @@ pub fn constant_fold_fp_inst_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability
     let publication = key.admit_fold(lhs.module.id())?;
     // Boundary: the caller's operands, admitted against `lhs`'s module.
     rhs.slot_in(lhs.module.id())?;
-    if unresolved(lhs) || unresolved(rhs) {
+    if pending_operand(lhs)? || unresolved(rhs) {
         return Ok(None);
     }
     constant_fold_fp_inst_operands_trusting_same_module(
@@ -2471,7 +2459,7 @@ pub fn constant_fold_load_through_bitcast<'ctx, B: ModuleBrand + 'ctx, C: Capabi
     // Boundary: the caller's destination type, admitted against `constant`'s
     // module.
     dest_ty.slot_in(constant.module.id())?;
-    if unresolved(constant) {
+    if pending_operand(constant)? {
         return Ok(None);
     }
     constant_fold_load_through_bitcast_trusting_same_module(publication, constant, dest_ty, dl)
@@ -2552,7 +2540,7 @@ pub fn lossless_inv_cast<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // either is read. `lossless_unsigned_trunc` and `lossless_signed_trunc`
     // forward their caller's pair here unread, so this is their check too.
     inv_cast_to.slot_in(constant.module.id())?;
-    if unresolved(constant) {
+    if pending_operand(constant)? {
         return Ok(None);
     }
     match cast_op {

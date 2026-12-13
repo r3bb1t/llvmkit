@@ -152,3 +152,118 @@ join:
     run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
     Ok(())
 }
+
+/// llvmkit-specific. A rule using PHINode::setIncomingValue
+/// (llvm/include/llvm/IR/Instructions.h) or User::setOperand
+/// (llvm/include/llvm/IR/User.h) can depend on both a comparison's
+/// placement and an earlier dominance result.
+#[test]
+fn occurrences_recheck_indirect_premises_after_cfg_and_placement_edits() -> IrResult<()> {
+    use llvmkit_ir::{
+        Dominators, FunctionView, InstructionView, OperandEditError, VerifiedRead,
+        iterative_function,
+    };
+    let source = r"
+define i32 @f(i32 %a, i32 %b) {
+entry:
+  %sum = add i32 %a, %b
+  %cmp = icmp eq i32 %sum, %b
+  br i1 %cmp, label %left, label %right
+left:
+  br label %join
+right:
+  br label %old
+join:
+  %result = phi i32 [ %a, %left ]
+  %out = add i32 %result, %a
+  ret i32 %out
+old:
+  ret i32 %a
+exit:
+  ret i32 %b
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        let analyzed = phases.read(
+            |function: FunctionView<'_, DynBrand>,
+             read: VerifiedRead<'_, DynBrand>,
+             dominance: Dominators<'_, DynBrand>| {
+                let entry = function.entry_block().unwrap();
+                assert!(dominance.result().is_reachable_from_entry(entry));
+                entry
+                    .instructions()
+                    .next()
+                    .unwrap()
+                    .as_computation()
+                    .unwrap()
+                    .edit_target()?
+                    .with_analysis(read)
+            },
+        )??;
+        phases.edit(|editor| {
+            let function = editor.function();
+            let mut blocks = function.basic_blocks();
+            let mut entry = blocks.next().unwrap().instructions();
+            let sum = entry.next().unwrap();
+            let cmp = entry.next().unwrap().as_computation().unwrap();
+            let left = blocks.next().unwrap().id();
+            let right = blocks.next().unwrap().id();
+            let mut join = blocks.next().unwrap().instructions();
+            let exit = blocks.last().unwrap().id();
+            let Some(InstructionKind::Phi(phi)) = join.next().unwrap().kind() else {
+                panic!("expected phi");
+            };
+            let Some(InstructionKind::Add(add)) = sum.kind() else {
+                panic!("expected add")
+            };
+            let a = add.lhs().id();
+            let b = add.rhs().id();
+            let incoming = phi.incoming_target(left, a)?;
+            let operand = join
+                .next()
+                .unwrap()
+                .as_non_terminator()
+                .unwrap()
+                .operand_target(1)?;
+            let stale = cmp.edit_target()?.depending_on(analyzed);
+            editor.edit_br(right)?.redirect(exit, &[])?;
+            assert!(matches!(
+                editor
+                    .replace_phi_incoming_erased(&incoming.clone().depending_on(stale.clone()), b),
+                Err(IrError::PhiEdit(PhiEditError::StaleIncomingValue))
+            ));
+            assert!(matches!(
+                editor.replace_operand_erased(&operand.clone().depending_on(stale), b),
+                Err(IrError::OperandEdit(OperandEditError::StaleUse))
+            ));
+
+            // Capture after publication. Only the sum's previous neighbour
+            // changes, and erasing the temporary restores even that link.
+            let source = sum.as_computation().unwrap();
+            let rule = cmp.edit_target()?.depending_on(source.edit_target()?);
+            let held_phi = incoming.clone().depending_on(rule.clone());
+            let held_operand = operand.clone().depending_on(rule);
+            editor.replace_phi_incoming_erased(&held_phi, a)?;
+            editor.replace_operand_erased(&held_operand, a)?;
+            let temporary =
+                editor.clone_computation_before(source, sum.placed().unwrap(), "temporary")?;
+            let inserted = InstructionView::try_from(editor.module().resolve(temporary)?)?;
+            editor.erase(&inserted.as_non_terminator().unwrap())?;
+            assert!(matches!(
+                editor.replace_phi_incoming_erased(&held_phi, b),
+                Err(IrError::PhiEdit(PhiEditError::StaleIncomingValue))
+            ));
+            assert!(matches!(
+                editor.replace_operand_erased(&held_operand, b),
+                Err(IrError::OperandEdit(OperandEditError::StaleUse))
+            ));
+            editor.replace_phi_incoming_erased(&incoming, b)?;
+            editor.replace_operand_erased(&operand, b)
+        })
+    });
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert!(output.to_string().contains("%out = add i32 %result, %b"));
+    Ok(())
+}

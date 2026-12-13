@@ -62,7 +62,8 @@ use super::metadata::{
     DebugRecord, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, StoredBrand,
 };
 use super::module::{
-    AnalysisRevision, Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified,
+    AnalysisRevision, Module, ModuleBrand, ModuleId, ModuleRef, ModuleView, PendingSemanticEdit,
+    Unverified,
 };
 use super::pass_context::ModuleEditor;
 use super::publication_cell::{PublicationCell, PublicationStorage};
@@ -1057,7 +1058,7 @@ pub struct ComputationTarget<B: ModuleBrand> {
 
 #[derive(Branded)]
 #[branded(Clone, Debug)]
-struct TargetDependencies<B: ModuleBrand> {
+pub(super) struct TargetDependencies<B: ModuleBrand> {
     entries: Vec<TargetDependency<B>>,
 }
 
@@ -1074,7 +1075,7 @@ struct ComputationMatch<B: ModuleBrand> {
 enum TargetDependency<B: ModuleBrand> {
     Computation(ComputationMatch<B>),
     Attachments(Vec<Weak<()>>),
-    Analysis(AnalysisRevision),
+    Analysis(ModuleId, AnalysisRevision),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1085,21 +1086,40 @@ struct ComputationPlacement {
     next: Option<ValueSlot>,
 }
 
-impl<B: ModuleBrand> TargetDependencies<B> {
-    fn capture<C: Capability>(user: InstructionView<'_, B, C>) -> IrResult<Self> {
-        let data = user.data();
-        let mut entries = Vec::new();
+impl<B: ModuleBrand, C: Capability> InstructionView<'_, B, C> {
+    /// A metadata node can change through its own uses while the
+    /// instruction's attachment and debug record slots stay the same.
+    fn observe_attachments(self) -> IrResult<Vec<Weak<()>>> {
+        let data = self.data();
         let attachments = data.metadata();
         let records = data.debug_records.borrow();
-        if !attachments.is_empty() || !records.is_empty() {
-            let store = user.module.module().metadata_store();
-            let markers = store.observe_instruction_metadata(&attachments, &records)?;
-            entries.push(TargetDependency::Attachments(markers));
+        if attachments.is_empty() && records.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(Self { entries })
+        let store = self.module.module().metadata_store();
+        store.observe_instruction_metadata(&attachments, &records)
+    }
+}
+
+impl<B: ModuleBrand> TargetDependencies<B> {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
     }
 
-    fn include(&mut self, other: ComputationTarget<B>) {
+    fn capture<C: Capability>(user: InstructionView<'_, B, C>) -> IrResult<Self> {
+        let mut dependencies = Self::new();
+        let markers = user.observe_attachments()?;
+        if !markers.is_empty() {
+            dependencies
+                .entries
+                .push(TargetDependency::Attachments(markers));
+        }
+        Ok(dependencies)
+    }
+
+    pub(super) fn include(&mut self, other: ComputationTarget<B>) {
         // Flatten chains so validation and drop do not recurse on IR depth.
         self.entries
             .push(TargetDependency::Computation(other.matched));
@@ -1112,17 +1132,25 @@ impl<B: ModuleBrand> TargetDependencies<B> {
         read: VerifiedRead<'_, B>,
         stale: impl Into<IrError>,
     ) -> IrResult<()> {
+        read.module().resolve(subject)?;
+        self.include_analysis(read, stale)
+    }
+
+    pub(super) fn include_analysis(
+        &mut self,
+        read: VerifiedRead<'_, B>,
+        stale: impl Into<IrError>,
+    ) -> IrResult<()> {
         let module = read.module();
-        module.resolve(subject)?;
         if !module.matches_analysis_revision(read.revision()) {
             return Err(stale.into());
         }
         self.entries
-            .push(TargetDependency::Analysis(read.revision()));
+            .push(TargetDependency::Analysis(module.id(), read.revision()));
         Ok(())
     }
 
-    fn admit<C: Capability>(
+    pub(super) fn admit<C: Capability>(
         &self,
         module: ModuleRef<'_, B, C>,
         stale: impl Into<IrError> + Copy,
@@ -1136,8 +1164,10 @@ impl<B: ModuleBrand> TargetDependencies<B> {
                 TargetDependency::Attachments(markers) => {
                     markers.iter().all(|marker| marker.strong_count() != 0)
                 }
-                TargetDependency::Analysis(revision) => {
-                    module.as_view().matches_analysis_revision(*revision)
+                TargetDependency::Analysis(owner, revision) => {
+                    // Plans can acquire premises before naming any values.
+                    // Distinct dynamic modules can share the same revision.
+                    module.id() == *owner && module.as_view().matches_analysis_revision(*revision)
                 }
             };
             if !current {
@@ -1329,15 +1359,31 @@ pub struct ReplaceableTerminator<'ctx, B: ModuleBrand, C: Capability = Mutable> 
     placed: PlacedInstruction<'ctx, B, C>,
 }
 
+pub(super) struct TerminatorMatch {
+    payload: Weak<()>,
+    attachments: Vec<Weak<()>>,
+}
+
+impl TerminatorMatch {
+    pub(super) fn is_current(&self) -> bool {
+        self.payload.strong_count() != 0
+            && self
+                .attachments
+                .iter()
+                .all(|marker| marker.strong_count() != 0)
+    }
+}
+
 impl<'ctx, B: ModuleBrand, C: Capability> ReplaceableTerminator<'ctx, B, C> {
-    /// Retain the identity of this payload at plan construction. Ordinary
-    /// terminator queries allocate nothing.
-    pub(super) fn observe_match(self) -> Weak<()> {
-        let data = self.placed.instruction().data();
-        if data.is_erased() {
-            return Weak::new();
-        }
-        data.observe_match()
+    /// Retain the payload and the metadata transferred to the replacement.
+    /// A stale view or an unresolved node cannot supply a valid match.
+    pub(super) fn observe_match(self) -> Option<TerminatorMatch> {
+        let instruction = self.placed.instruction();
+        let data = instruction.live_data()?;
+        Some(TerminatorMatch {
+            payload: data.observe_match(),
+            attachments: instruction.observe_attachments().ok()?,
+        })
     }
 
     /// The observed terminator and its placement.

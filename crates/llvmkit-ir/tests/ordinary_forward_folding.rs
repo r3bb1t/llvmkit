@@ -600,6 +600,58 @@ fn function_body_requires_its_own_operand_writer_to_finish() -> IrResult<()> {
     Ok(())
 }
 
+/// llvmkit-specific. LLVM ConstantFoldBinaryInstruction and
+/// ConstantFoldBinaryOpOperands require live inputs. A pending parser use
+/// still suppresses folding. A consumed placeholder or rebuilt vector has
+/// lost its identity, independent of the operand position.
+#[test]
+fn folding_distinguishes_pending_and_retired_inputs_in_either_position() -> IrResult<()> {
+    use llvmkit_ir::{
+        DataLayout, constant_fold_binary_op_operands, constant_fold_extract_element_instruction,
+    };
+
+    let mut module = Module::dynamic("operands");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let forward = layout
+        .constants()
+        .forward_ref_value_placeholder(ty.as_type())?;
+    let pending = forward.as_constant();
+    let zero = ty.const_zero().as_constant();
+    let vector = ir
+        .vector_type_n::<i32, 2>()
+        .const_vector(layout.constants(), [zero, pending])?
+        .as_constant();
+    let dl = DataLayout::default();
+    for (lhs, rhs) in [(pending, zero), (zero, pending)] {
+        assert!(
+            constant_fold_binary_instruction(&mut layout, BinaryOpcode::Add, lhs, rhs)?.is_none()
+        );
+        assert!(
+            constant_fold_binary_op_operands(&mut layout, BinaryOpcode::Add, lhs, rhs, &dl)?
+                .is_none()
+        );
+    }
+    assert!(constant_fold_extract_element_instruction(&mut layout, vector, zero)?.is_none());
+    forward.replace_all_uses_with(&mut layout, zero.as_erased())?;
+    for (lhs, rhs) in [(pending, zero), (zero, pending)] {
+        assert!(matches!(
+            constant_fold_binary_instruction(&mut layout, BinaryOpcode::Add, lhs, rhs),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            constant_fold_binary_op_operands(&mut layout, BinaryOpcode::Add, lhs, rhs, &dl),
+            Err(IrError::ErasedValueId)
+        ));
+    }
+    assert!(matches!(
+        constant_fold_extract_element_instruction(&mut layout, vector, zero),
+        Err(IrError::ErasedValueId)
+    ));
+    Ok(())
+}
+
 /// llvmkit-specific lifetime check for llvm/lib/Analysis/ConstantFolding.cpp
 /// ConstantFoldConstant. LLVM deletes a sentinel after Value::doRAUW. The
 /// retained handles of both the sentinel and its old vector must stop folding.

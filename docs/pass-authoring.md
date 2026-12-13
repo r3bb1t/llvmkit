@@ -128,6 +128,15 @@ replacement. Supply values for each existing destination's PHIs
 in instruction order. Use the same value on parallel edges.
 `CfgEditResult::block` resolves a planned block ID after a successful edit.
 
+If the decision also depends on a computation, retain its owned match
+with `plan.depending_on(target)`. For decisions made from verified
+analysis results, use `plan.with_analysis(read)?` before leaving the read
+phase. Each call adds a premise. Application checks all of them before the
+first write, including module identity for a dynamic brand. A stale premise
+returns `CfgPlanError::StalePremise`. A changed terminator or a change to
+its transferred debug records expires the replacement itself. Recompute
+the decision after either refusal. A fresh ID alone cannot restore it.
+
 The editor validates the projected graph and its ordinary SSA operands
 before publishing changes. It records edge changes for analysis repair.
 `remove_dead_block` accepts a block whose remaining references are confined

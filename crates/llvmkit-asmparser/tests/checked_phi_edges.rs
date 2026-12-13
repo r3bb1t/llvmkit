@@ -39,6 +39,8 @@ join:
         .collect::<Vec<_>>()
         .try_into()
         .unwrap();
+    assert_eq!(module.resolve(only)?.to_erased().num_uses(), 2);
+    assert_eq!(module.resolve(join)?.to_erased().num_uses(), 3);
     let edges = |policy| {
         cfg.critical_edges(policy)
             .map(|edge| (edge.start(), edge.end()))
@@ -175,6 +177,21 @@ indirect:
                 ));
                 assert!(!editor.is_dirty());
                 assert_eq!(editor.pending_cfg_updates().len(), 0);
+                if matches!(edge, Edge::Fallthrough) {
+                    let indirect = editor
+                        .function()
+                        .basic_blocks()
+                        .find(|block| block.name().as_deref() == Some("indirect"))
+                        .unwrap();
+                    assert_eq!(
+                        editor
+                            .module()
+                            .resolve(indirect.id())?
+                            .to_erased()
+                            .num_uses(),
+                        2
+                    );
+                }
                 Ok(())
             })
         });
@@ -391,12 +408,29 @@ join:
                     .unwrap()
                     .id()
             };
-            let replacement = editor.module().i32_type().const_int(7).as_erased().id();
+            let module = editor.module();
+            let replacement = module.i32_type().const_int(7).as_erased();
+            let old = module.resolve(block("old"))?.to_erased();
+            let join = module.resolve(block("join"))?.to_erased();
+            assert_eq!(old.num_uses(), 2);
+            assert_eq!(join.num_uses(), 1);
             editor.edit_switch(block("entry"))?.redirect_successor(
                 block("old"),
                 block("join"),
-                &[replacement],
-            )
+                &[replacement.id()],
+            )?;
+            assert_eq!(old.num_uses(), 0);
+            assert_eq!(join.num_uses(), 3);
+            // The same constant also appears in the return in %old.
+            assert_eq!(replacement.num_uses(), 3);
+            assert_eq!(
+                replacement
+                    .users()
+                    .filter(|user| user.opcode() == Opcode::Phi)
+                    .count(),
+                2
+            );
+            Ok(())
         })
     });
     let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
@@ -445,6 +479,10 @@ exit:
                 ConstantIntValue::<IntDyn, _, _>::try_from(Constant::try_from(case)?)?;
             let case = IntValue::<IntDyn, _, _>::try_from(case)?.id();
             let default = switch.default_destination();
+            let body = editor.module().resolve(default)?.to_erased();
+            let counter = header.instructions().next().unwrap().to_erased();
+            assert_eq!(body.num_uses(), 2);
+            assert_eq!(counter.num_uses(), 2);
             let replaceable = terminator.replaceable_terminator().unwrap();
             let rejected =
                 editor.replace_with_branch(replaceable, BranchReplacement::Direct(default));
@@ -475,6 +513,20 @@ exit:
                     else_target: default,
                 },
             )?;
+            let forwarding = editor.module().resolve(forward)?.to_erased();
+            assert_eq!(forwarding.num_uses(), 1);
+            assert_eq!(body.num_uses(), 2);
+            assert_eq!(
+                body.users().filter(|u| u.parent() == Some(forward)).count(),
+                1
+            );
+            assert_eq!(
+                body.users()
+                    .filter(|u| u.parent() == Some(header.id()))
+                    .count(),
+                1
+            );
+            assert_eq!(counter.num_uses(), 2);
             Ok(forward)
         })?;
         phases.read(
@@ -659,6 +711,11 @@ other:
                 let join = blocks.next().unwrap().id();
                 let other = blocks.next().unwrap().id();
                 let observed = editor.pending_cfg_updates();
+                let module = editor.module();
+                let destination = module.resolve(join)?.to_erased();
+                let value = module.resolve(function.id())?.param(1)?.as_erased();
+                assert_eq!(destination.num_uses(), 2);
+                assert_eq!(value.num_uses(), 2);
                 match operation {
                     Edit::SplitEdge => {
                         let forward = editor.edit_cond_br(start)?.split_then("edge")?;
@@ -666,10 +723,20 @@ other:
                         assert_eq!(changes.len(), 2);
                         assert!(changes.all(|update| update.is_insert()));
                         assert!(function.basic_blocks().any(|block| block.id() == forward));
+                        assert_eq!(module.resolve(forward)?.to_erased().num_uses(), 1);
+                        assert_eq!(
+                            destination
+                                .users()
+                                .filter(|u| u.parent() == Some(forward))
+                                .count(),
+                            1
+                        );
                     }
                     Edit::SplitBlock => {
                         let term = entry.instructions().next().unwrap();
                         let forward = editor.split_block(start, &term, "body")?;
+                        assert_eq!(module.resolve(forward)?.to_erased().num_uses(), 1);
+                        assert!(destination.users().all(|u| u.parent() == Some(forward)));
                         let changes: Vec<_> = editor
                             .pending_cfg_updates()
                             .map(|u| (u.is_insert(), u.edge().from(), u.edge().to()))
@@ -696,6 +763,28 @@ other:
                         assert_eq!(update.edge().to(), other);
                     }
                 }
+                let remaining = match operation {
+                    Edit::SplitEdge | Edit::SplitBlock => 2,
+                    Edit::Remove | Edit::Redirect => 1,
+                };
+                assert_eq!(destination.num_uses(), remaining);
+                assert_eq!(value.num_uses(), remaining);
+                assert_eq!(
+                    destination
+                        .users()
+                        .filter(|u| u.parent() == Some(start))
+                        .count(),
+                    usize::from(!matches!(operation, Edit::SplitBlock))
+                );
+                assert!(
+                    value
+                        .users()
+                        .all(|u| u.opcode() == Opcode::Phi && u.parent() == Some(join))
+                );
+                assert_eq!(
+                    module.resolve(other)?.to_erased().num_uses(),
+                    usize::from(matches!(operation, Edit::Redirect))
+                );
                 assert!(editor.is_dirty());
                 assert_eq!(observed.len(), 0);
                 Ok(())

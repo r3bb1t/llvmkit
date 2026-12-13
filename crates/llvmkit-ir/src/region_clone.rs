@@ -336,6 +336,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         planned.push((source.slot_trusting_same_module(), block, body));
     }
 
+    let mut staged = Vec::with_capacity(region.blocks.len());
     let edit = core.begin_publication(Some(writer_revision))?;
     // CloneBasicBlock (CloneFunction.cpp): clone the payloads and assign
     // fresh identities first. Register uses after the remap pass, so a
@@ -414,7 +415,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         let cloned = block_map[&origin];
         for target in crate::cfg::distinct_successors(successor_ids(source)) {
             let new_target = block_map.get(&target).copied().unwrap_or(target);
-            updates.push(CfgUpdate::insert(raw_block(cloned), raw_block(new_target)));
+            staged.push(CfgUpdate::insert(raw_block(cloned), raw_block(new_target)));
             if new_target != target {
                 continue;
             }
@@ -465,11 +466,11 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     region.dispatch.append_instruction(&edit, branch);
     Instruction::<state::Attached, B>::from_parts(region.branch, module_ref)
         .erase_from_parent_in(&edit);
-    updates.push(CfgUpdate::insert(
+    staged.push(CfgUpdate::insert(
         raw_block(dispatch),
         raw_block(cloned_entry),
     ));
-    edit.complete();
+    edit.complete_cfg_changes(updates, staged);
     let raw_value = |slot| ValueId::from_raw(module.id(), slot);
     Ok(ClonedRegion {
         blocks: block_map

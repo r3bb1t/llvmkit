@@ -10,15 +10,19 @@ use crate::cfg::{FunctionCfg, instruction_successor_ids};
 use crate::dominators::{BlockDominance, compute_block_dominance, edge_dominates};
 use crate::function::BlockPlacement;
 use crate::instr_types::{BranchInstData, BranchKind, SwitchInstData};
-use crate::instruction::{InstructionKindData, copy_debug_location, push_instruction, state};
+use crate::instruction::{
+    InstructionKindData, TargetDependencies, TerminatorMatch, copy_debug_location,
+    push_instruction, state,
+};
 use crate::phi_check::check_phi_operand_kind;
 use crate::support::cfg_update::CfgUpdate;
 use crate::r#type::TypeSlotAccess;
 use crate::value::{ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use crate::{
-    BasicBlock, BlockError, BlockId, Branded, Capability, ConstantIntValue, Dyn, FunctionView,
-    Instruction, InstructionView, IntDyn, IntValueId, IrError, IrResult, MetadataAttachmentKind,
-    Module, ModuleBrand, ReplaceableTerminator, TerminatorKind, Unverified, ValueId, ViewIn,
+    BasicBlock, BlockError, BlockId, Branded, Capability, ComputationTarget, ConstantIntValue, Dyn,
+    FunctionView, Instruction, InstructionView, IntDyn, IntValueId, IrError, IrResult,
+    MetadataAttachmentKind, Module, ModuleBrand, ReplaceableTerminator, TerminatorKind, Unverified,
+    ValueId, VerifiedRead, ViewIn,
 };
 
 /// A copyable edge target reserved by a particular CFG plan.
@@ -150,7 +154,7 @@ struct BlockDeclaration<B: ModuleBrand> {
 struct TerminatorReplacement<B: ModuleBrand> {
     expected: ValueId<B>,
     parent: BlockId<Dyn, B>,
-    observed: std::sync::Weak<()>,
+    observed: Option<TerminatorMatch>,
     terminator: CfgTerminator<B>,
 }
 
@@ -161,6 +165,7 @@ pub struct CfgEditPlan<B: ModuleBrand> {
     blocks: Vec<BlockDeclaration<B>>,
     replacements: Vec<TerminatorReplacement<B>>,
     removals: Vec<BlockId<Dyn, B>>,
+    dependencies: TargetDependencies<B>,
 }
 
 /// Every process-wide CFG plan identifier has already been issued.
@@ -194,7 +199,27 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             blocks: Vec::new(),
             replacements: Vec::new(),
             removals: Vec::new(),
+            dependencies: TargetDependencies::new(),
         })
+    }
+
+    /// Require a matched computation and its transitive premises when the
+    /// editor applies this plan. A changed operand, placement or attachment
+    /// expires the match even if the terminator itself is unchanged.
+    #[must_use]
+    pub fn depending_on(mut self, target: ComputationTarget<B>) -> Self {
+        self.dependencies.include(target);
+        self
+    }
+
+    /// Retain the IR revision that supplied a verified analysis. The
+    /// editor checks the owner and revision before applying any changes.
+    /// Each call adds a prerequisite, so a newer read cannot refresh an
+    /// older premise. External analysis settings remain the caller's concern.
+    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
+        self.dependencies
+            .include_analysis(read, CfgPlanError::StalePremise)?;
+        Ok(self)
     }
 
     /// Reserve a block's identity before describing edges, including cycles.
@@ -231,8 +256,8 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
     }
 
     /// Replace the observed branch or switch. Application rejects a terminator
-    /// that has moved or changed since this request, even if a later edit
-    /// restored the original operands.
+    /// that has moved or changed since this request, including changes to
+    /// reachable debug metadata, even if a later edit restored the old value.
     pub fn replace_terminator<C: Capability>(
         &mut self,
         expected: ReplaceableTerminator<'_, B, C>,
@@ -296,6 +321,9 @@ pub enum CfgPlanError {
     /// The observed terminator moved or its payload changed.
     #[error("expected terminator or its successor occurrences changed")]
     StaleTerminator,
+    /// A computation or analysis required by the plan no longer matches.
+    #[error("a CFG plan prerequisite no longer holds")]
+    StalePremise,
     /// Only ordinary branch and switch terminators can be replaced.
     #[error("CFG plan can replace only an ordinary branch or switch")]
     UnsupportedTerminator,
@@ -605,7 +633,12 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             let instruction =
                 InstructionView::try_from(value).map_err(|_| CfgPlanError::StaleTerminator)?;
             let parent = instruction.parent().ok_or(CfgPlanError::StaleTerminator)?;
-            if replacement.parent != parent || replacement.observed.strong_count() == 0 {
+            if replacement.parent != parent
+                || !replacement
+                    .observed
+                    .as_ref()
+                    .is_some_and(TerminatorMatch::is_current)
+            {
                 return Err(CfgPlanError::StaleTerminator.into());
             }
             let block = validation.block(parent)?;
@@ -961,6 +994,8 @@ pub(super) fn apply<B: ModuleBrand>(
     writer_revision: &Cell<u64>,
 ) -> IrResult<CfgEditResult<B>> {
     module.core_ref().require_coherent()?;
+    plan.dependencies
+        .admit(module.capability_ref(), CfgPlanError::StalePremise)?;
     if plan.is_empty() {
         return Ok(CfgEditResult {
             identity: plan.identity,
@@ -1002,6 +1037,7 @@ pub(super) fn apply<B: ModuleBrand>(
 
     // Nothing below can reject caller input. Allocate all block identities
     // before installing the terminators so that cycles need no placeholders.
+    let mut staged = Vec::new();
     let edit = module.core_ref().begin_publication(Some(writer_revision))?;
     let mut created = Vec::with_capacity(plan.blocks.len());
     let mut after = HashMap::new();
@@ -1051,11 +1087,11 @@ pub(super) fn apply<B: ModuleBrand>(
             if let Some(index) = unmatched.iter().position(|&candidate| candidate == target) {
                 unmatched.remove(index);
             } else {
-                updates.push(CfgUpdate::delete(id(source), id(target)));
+                staged.push(CfgUpdate::delete(id(source), id(target)));
             }
         }
         for target in unmatched {
-            updates.push(CfgUpdate::insert(id(source), id(target)));
+            staged.push(CfgUpdate::insert(id(source), id(target)));
         }
     }
     for phi in plan.phis {
@@ -1095,7 +1131,7 @@ pub(super) fn apply<B: ModuleBrand>(
         let block = BasicBlock::<Dyn, crate::Unterminated, B>::from_parts(slot, module_ref, label);
         for successor in crate::cfg::distinct_successors(crate::cfg::successor_ids(&block)) {
             let id = |slot| BlockId::from_raw(module.id(), slot);
-            updates.push(CfgUpdate::delete(id(slot), id(successor)));
+            staged.push(CfgUpdate::delete(id(slot), id(successor)));
         }
         for instruction in block.instruction_ids() {
             Instruction::<state::Attached, B>::from_parts(instruction, module_ref)
@@ -1108,7 +1144,7 @@ pub(super) fn apply<B: ModuleBrand>(
         };
         data.retire(&edit);
     }
-    edit.complete();
+    edit.complete_cfg_changes(updates, staged);
     Ok(CfgEditResult {
         identity: plan.identity,
         blocks: created.iter().map(BasicBlock::id).collect(),

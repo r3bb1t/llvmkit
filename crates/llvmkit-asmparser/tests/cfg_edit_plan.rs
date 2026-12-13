@@ -511,3 +511,214 @@ right:
     assert!(output.to_string().contains("br i1 %alt,"));
     Ok(())
 }
+
+/// llvmkit-specific. DIArgList::handleChangedOperand in
+/// llvm/lib/IR/DebugInfoMetadata.cpp can change a branch's debug records
+/// without changing any of the branch's own operands.
+#[test]
+fn restored_debug_arguments_expire_terminator_replacements() -> IrResult<()> {
+    let source = r#"
+define void @f(i32 %a) !dbg !3 {
+entry:
+  %left = add i32 %a, 1
+  %right = add i32 %a, 2
+    #dbg_value(!DIArgList(i32 %left, i32 %left), !5, !DIExpression(DW_OP_LLVM_arg, 0, DW_OP_LLVM_arg, 1, DW_OP_plus, DW_OP_stack_value), !4)
+  br label %original
+original:
+  ret void
+replacement:
+  ret void
+}
+!0 = !DIFile(filename: "a.c", directory: "/tmp")
+!1 = distinct !DICompileUnit(file: !0, language: DW_LANG_C, producer: "llvmkit")
+!2 = !DISubroutineType(types: !{null})
+!3 = distinct !DISubprogram(name: "f", file: !0, type: !2, unit: !1)
+!4 = !DILocation(line: 1, column: 1, scope: !3)
+!5 = !DILocalVariable(name: "x", file: !0, type: !6, scope: !3)
+!6 = !DIBasicType(name: "int", size: 32, encoding: DW_ATE_signed)
+"#;
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let mut instructions = function.entry_block().unwrap().instructions();
+            let left = instructions.next().unwrap();
+            let right = instructions.next().unwrap();
+            let branch = instructions.next().unwrap();
+            let replacement = function.basic_blocks().last().unwrap().id();
+            let capture = || {
+                let mut plan = CfgEditPlan::new()?;
+                plan.replace_terminator(
+                    branch.replaceable_terminator().unwrap(),
+                    CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                        block: replacement,
+                        incoming: Vec::new(),
+                    }),
+                );
+                IrResult::Ok(plan)
+            };
+
+            editor.replace_operand_erased(
+                &left.as_non_terminator().unwrap().operand_target(0)?,
+                left.kind()
+                    .and_then(|kind| kind.as_binary_op())
+                    .unwrap()
+                    .rhs()
+                    .id(),
+            )?;
+            let before = capture()?;
+            editor.replace_all_uses(&left, right.to_erased())?;
+            assert_eq!(right.to_erased().num_uses(), 2);
+            let changed = capture()?;
+            editor.replace_all_uses(&right, left.to_erased())?;
+            assert_eq!(left.to_erased().num_uses(), 2);
+            for stale in [before, changed] {
+                assert!(matches!(
+                    editor.apply_cfg_edit(stale),
+                    Err(IrError::CfgPlan(CfgPlanError::StaleTerminator))
+                ));
+                assert_eq!(editor.pending_cfg_updates().len(), 0);
+            }
+
+            let current = capture()?;
+            editor.replace_operand_erased(
+                &right.as_non_terminator().unwrap().operand_target(0)?,
+                right
+                    .kind()
+                    .and_then(|kind| kind.as_binary_op())
+                    .unwrap()
+                    .rhs()
+                    .id(),
+            )?;
+            editor.apply_cfg_edit(current)?;
+            assert_eq!(left.to_erased().num_uses(), 2);
+            Ok(())
+        })
+    });
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert!(output.to_string().contains("br label %replacement"));
+    Ok(())
+}
+
+/// llvmkit-specific. A plan derived from dominance can depend on more than
+/// the branch observed for replacement. See DominatorTree::dominates in
+/// llvm/lib/IR/Dominators.cpp and BranchInst::setSuccessor in
+/// llvm/include/llvm/IR/Instructions.h.
+#[test]
+fn cfg_plans_recheck_explicit_analysis_and_computation_premises() -> IrResult<()> {
+    use llvmkit_ir::VerifiedRead;
+
+    let source = r"
+define void @f(i32 %a, i32 %b) {
+entry:
+  %sum = add i32 %a, %b
+  %other = add i32 %a, %b
+  br label %original
+original:
+  ret void
+replacement:
+  ret void
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let foreign = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        let (plain, wrong_owner, analyzed, indirect, computed) = phases.read(
+            |function: FunctionView<'_, DynBrand>,
+             read: VerifiedRead<'_, DynBrand>,
+             dominance: Dominators<'_, DynBrand>| {
+                let entry = function.entry_block().unwrap();
+                assert!(dominance.result().is_reachable_from_entry(entry));
+                let mut instructions = entry.instructions();
+                let sum = instructions
+                    .next()
+                    .unwrap()
+                    .as_computation()
+                    .unwrap()
+                    .edit_target()?;
+                let branch = instructions.last().unwrap();
+                let block = function.basic_blocks().last().unwrap().id();
+                let capture = || {
+                    let mut plan = CfgEditPlan::new()?;
+                    plan.replace_terminator(
+                        branch.replaceable_terminator().unwrap(),
+                        CfgTerminator::Branch(CfgEdgeTarget::Existing {
+                            block,
+                            incoming: Vec::new(),
+                        }),
+                    );
+                    IrResult::Ok(plan)
+                };
+                IrResult::Ok((
+                    capture()?,
+                    capture()?.with_analysis(foreign.verified_read())?,
+                    capture()?.with_analysis(read)?,
+                    capture()?.depending_on(sum.clone().with_analysis(read)?),
+                    capture()?.depending_on(sum),
+                ))
+            },
+        )??;
+        phases.edit(|editor| {
+            assert!(matches!(
+                editor.apply_cfg_edit(wrong_owner),
+                Err(IrError::CfgPlan(CfgPlanError::StalePremise))
+            ));
+            assert!(!editor.is_dirty());
+            let mut instructions = editor.function().entry_block().unwrap().instructions();
+            let sum = instructions.next().unwrap();
+            let other = instructions.next().unwrap();
+            let Some(llvmkit_ir::InstructionKind::Add(add)) = sum.kind() else {
+                panic!("expected add")
+            };
+            let a = add.lhs().id();
+            let b = add.rhs().id();
+            editor.replace_operand_erased(
+                &other.as_non_terminator().unwrap().operand_target(0)?,
+                b,
+            )?;
+            for stale in [analyzed, indirect] {
+                assert!(matches!(
+                    editor.apply_cfg_edit(stale),
+                    Err(IrError::CfgPlan(CfgPlanError::StalePremise))
+                ));
+            }
+            for replacement in [b, a] {
+                editor.replace_operand_erased(
+                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    replacement,
+                )?;
+            }
+            assert!(matches!(
+                editor.apply_cfg_edit(computed),
+                Err(IrError::CfgPlan(CfgPlanError::StalePremise))
+            ));
+            assert_eq!(editor.pending_cfg_updates().len(), 0);
+            Ok(())
+        })?;
+        // The original branch still matches. A new read can supply a
+        // current computation and analysis prerequisite for the plain plan.
+        let current = phases.read(
+            |function: FunctionView<'_, DynBrand>, read: VerifiedRead<'_, DynBrand>| {
+                function
+                    .entry_block()
+                    .unwrap()
+                    .instructions()
+                    .next()
+                    .unwrap()
+                    .as_computation()
+                    .unwrap()
+                    .edit_target()?
+                    .with_analysis(read)
+            },
+        )??;
+        phases.edit(|editor| {
+            editor.apply_cfg_edit(plain.depending_on(current))?;
+            Ok(())
+        })
+    });
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert!(output.to_string().contains("br label %replacement"));
+    Ok(())
+}

@@ -1233,20 +1233,37 @@ impl Context {
         })
     }
 
-    /// True for a parser sentinel or an interned constant that transitively
-    /// uses one. As in ConstantData::walk, stop at global symbols.
+    /// The table is absent until the parser creates its first sentinel.
+    /// A rewritten immutable user keeps its old slot marked as retired.
+    #[inline]
+    fn forward_state(&self, slot: ValueSlot) -> Option<ForwardState> {
+        self.unresolved_constants
+            .get()?
+            .borrow()
+            .get(&slot)
+            .copied()
+    }
+
+    /// Both pending and retired operands must stay out of an internal fold.
     #[inline]
     pub(super) fn is_unresolved_constant(&self, slot: ValueSlot) -> bool {
-        self.unresolved_constants
-            .get()
-            .is_some_and(|slots| slots.borrow().contains_key(&slot))
+        self.forward_state(slot).is_some()
     }
 
     #[inline]
     pub(super) fn retired_constant(&self, slot: ValueSlot) -> bool {
-        self.unresolved_constants
-            .get()
-            .is_some_and(|slots| slots.borrow().get(&slot) == Some(&ForwardState::Retired))
+        self.forward_state(slot) == Some(ForwardState::Retired)
+    }
+
+    /// A public fold declines an incomplete operand but reports a retired
+    /// identity. Check both cases with a single lookup.
+    #[inline]
+    pub(super) fn pending_constant(&self, slot: ValueSlot) -> crate::IrResult<bool> {
+        match self.forward_state(slot) {
+            Some(ForwardState::Retired) => Err(crate::IrError::ErasedValueId),
+            Some(ForwardState::Pending) => Ok(true),
+            None => Ok(false),
+        }
     }
 
     /// `ConstantAggregateZero::get(Ty)`: the one zero of an array, struct or
