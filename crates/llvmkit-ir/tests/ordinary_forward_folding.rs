@@ -705,3 +705,157 @@ fn analysis_preserves_pending_constants_and_refuses_retired_ones() -> IrResult<(
     assert!(shufflevector_mask_from_constant(live).is_some());
     Ok(())
 }
+
+/// llvmkit-specific. ConstantFoldInstruction in llvm/lib/Analysis/ConstantFolding.cpp
+/// checks all operands before recursively folding any of them. A local
+/// forward reference in the second arm of a select must prevent even the
+/// first arm's GEP canonicalization from registering new reverse uses.
+#[test]
+fn incomplete_analysis_fold_keeps_prior_constant_uses() -> IrResult<()> {
+    use llvmkit_ir::analysis::constant_folding::constant_fold_instruction as analysis_fold;
+    use llvmkit_ir::{ConstantExprOptions, DataLayout, GepNoWrapFlags, NoFolder, module_new};
+
+    let mut module = module_new!("fold-before-admission")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let i32_ty = ir.i32_type();
+    let ptr_ty = ir.ptr_type_in::<0>();
+    let global_id = layout
+        .globals()
+        .add_global_constant("g", i32_ty.const_zero())?;
+    let global = ir.resolve(global_id)?.as_global_constant_ptr();
+    let gep = layout.constants().constant_expr_with_options(
+        ptr_ty.as_type(),
+        ConstantExprOpcode::GetElementPtr,
+        [
+            global.as_erased(),
+            ir.i64_type().const_int(1_i64).as_erased(),
+        ],
+        [],
+        [],
+        ConstantExprOptions::new()
+            .source_ty(i32_ty.as_type())
+            .flags(ConstantExprFlags::gep(GepNoWrapFlags::IN_BOUNDS)),
+    )?;
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(ptr_ty.as_type())?;
+    let function = layout.globals().add_function_dyn(
+        "f",
+        ir.function_type_no_parameters(ptr_ty)?,
+        Linkage::External,
+    )?;
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::with_folder(&mut layout, NoFolder).position_at_end(entry)?;
+    let select_id = builder.select_erased(
+        ir.bool_type().const_int(true),
+        gep,
+        pending.as_value(),
+        "selected",
+    )?;
+    builder.ret(select_id)?;
+    let select = InstructionView::try_from(ir.resolve(select_id)?)?;
+    let dl = DataLayout::parse("e-p:64:64:64")?;
+    let prior_uses = global.as_erased().num_uses();
+    assert!(analysis_fold(&mut layout, &select, &dl, None)?.is_none());
+    assert_eq!(global.as_erased().num_uses(), prior_uses);
+
+    pending.replace_all_uses_with(&mut layout, ptr_ty.const_null().as_erased())?;
+    let folded = analysis_fold(&mut layout, &select, &dl, None)?.expect("resolved select folds");
+    assert_eq!(global.as_erased().num_uses(), prior_uses + 1);
+    assert_eq!(
+        folded.to_string(),
+        "ptr getelementptr inbounds (i8, ptr @g, i64 4)"
+    );
+    module.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific. ConstantFoldInstruction in llvm/lib/Analysis/ConstantFolding.cpp
+/// checks every actual operand. A call's bundle still owns uses even though
+/// only the call arguments are passed to the target-library fold.
+#[test]
+fn analysis_libcall_fold_waits_for_nested_bundle_operands() -> IrResult<()> {
+    use llvmkit_ir::analysis::constant_folding::{
+        constant_fold_inst_operands as fold_with_operands,
+        constant_fold_instruction as analysis_fold,
+    };
+    use llvmkit_ir::{
+        CallSiteConfig, DataLayout, FoldNonDeterminism, NoFolder, OperandBundleDef,
+        OperandBundleTag, TargetLibraryInfo, module_new,
+    };
+
+    let mut module = module_new!("fold-bundle-admission")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let callee = layout
+        .globals()
+        .add_typed_function::<f64, (f64,), _>("sqrt", Linkage::External)?;
+    let caller = layout
+        .globals()
+        .add_typed_function::<f64, (), _>("f", Linkage::External)?;
+    let entry = ir
+        .resolve(caller)?
+        .append_basic_block(&mut layout, "entry")?;
+    let i32_ty = ir.i32_type();
+    let pending = layout
+        .constants()
+        .forward_ref_value_placeholder(i32_ty.as_type())?;
+    let nested = layout.constants().constant_expr(
+        i32_ty.as_type(),
+        ConstantExprOpcode::Add,
+        [pending.as_value(), i32_ty.const_int(1_i32).as_erased()],
+        [],
+        [],
+        ConstantExprFlags::none(),
+    )?;
+    let bundle = OperandBundleDef::new(OperandBundleTag::Custom("annotation".to_owned()), [nested]);
+    let builder = IrBuilder::with_folder(&mut layout, NoFolder).position_at_end(entry)?;
+    let call_id = builder.call_with_config(
+        callee,
+        (4.0_f64,),
+        CallSiteConfig::new("root").operand_bundles([bundle]),
+    )?;
+    let call = builder.resolve(call_id)?;
+    builder.ret(call.result())?;
+    let call = call.as_call_inst().as_view();
+    let dl = DataLayout::default();
+    let tli = TargetLibraryInfo::default();
+    let arg = ir.f64_type().const_double(4.0).as_constant();
+
+    assert!(analysis_fold(&mut layout, &call, &dl, Some(&tli))?.is_none());
+    assert!(
+        fold_with_operands(
+            &mut layout,
+            &call,
+            &[arg],
+            &dl,
+            Some(&tli),
+            FoldNonDeterminism::Allow,
+        )?
+        .is_none()
+    );
+
+    pending.replace_all_uses_with(&mut layout, i32_ty.const_int(6_i32).as_erased())?;
+    let expected = Some(ir.f64_type().const_double(2.0).as_constant());
+    assert_eq!(
+        analysis_fold(&mut layout, &call, &dl, Some(&tli))?,
+        expected
+    );
+    assert_eq!(
+        fold_with_operands(
+            &mut layout,
+            &call,
+            &[arg],
+            &dl,
+            Some(&tli),
+            FoldNonDeterminism::Allow,
+        )?,
+        expected
+    );
+    let output = module.verify()?.to_string();
+    assert!(output.contains("\"annotation\"(i32 7)"), "{output}");
+    Ok(())
+}

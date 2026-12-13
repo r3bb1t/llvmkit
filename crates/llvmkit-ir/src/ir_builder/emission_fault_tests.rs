@@ -83,16 +83,42 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let view = ir.resolve(function)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut layout, "entry")?;
+    let block_view = view
+        .as_function()
+        .as_view()
+        .entry_block()
+        .expect("entry before emission");
+    assert_eq!(entry.instruction_count()?, 0);
+    assert!(entry.is_empty()?);
+    assert!(block_view.is_empty()?);
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;
         let first = position.int_add(input, 1i32, "first")?;
+        assert_eq!(position.positioned_block().instruction_count()?, 1);
+        assert_eq!(block_view.instruction_count()?, 1);
         INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
         let interrupted = catch_unwind(AssertUnwindSafe(|| {
             position.int_add(first, 1i32, "partial")
         }));
         assert!(interrupted.is_err());
         assert!(INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none()));
+        assert!(matches!(
+            position.positioned_block().instruction_count(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            position.positioned_block().is_empty(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            block_view.instruction_count(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            block_view.is_empty(),
+            Err(IrError::MutationInterrupted)
+        ));
         assert!(matches!(
             position.int_add(input, 1i32, "retry"),
             Err(IrError::MutationInterrupted)

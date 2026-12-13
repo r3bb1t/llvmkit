@@ -258,7 +258,11 @@ BB2:
         .flat_map(|function| function.basic_blocks())
         .collect();
     let (entry, rest) = blocks.split_first().expect("fixture has blocks");
-    assert_eq!(entry.instruction_count(), 3, "entry is the branching block");
+    assert_eq!(
+        entry.instruction_count().expect("live entry block"),
+        3,
+        "entry is the branching block"
+    );
 
     for block in rest {
         let terminator = block

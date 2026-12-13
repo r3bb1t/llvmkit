@@ -1108,13 +1108,23 @@ impl<
     }
 
     /// Number of instructions currently linked in this block.
-    pub fn instruction_count(&self) -> usize {
-        self.data().instructions.borrow().len()
+    ///
+    /// Returns [`IrError::ErasedValueId`] for a retired block and
+    /// [`IrError::MutationInterrupted`] after an incomplete publication.
+    /// Counting is constant time and does not capture an instruction snapshot.
+    pub fn instruction_count(&self) -> IrResult<usize> {
+        self.module.module().require_coherent()?;
+        let block = self.data();
+        if block.is_erased() {
+            return Err(IrError::ErasedValueId);
+        }
+        Ok(block.instructions.borrow().len())
     }
 
-    /// `true` if the block currently has no instructions.
-    pub fn is_empty(&self) -> bool {
-        self.data().instructions.borrow().is_empty()
+    /// Whether this live block currently has no instructions.
+    /// Returns the same admission errors as [`Self::instruction_count`].
+    pub fn is_empty(&self) -> IrResult<bool> {
+        Ok(self.instruction_count()? == 0)
     }
 
     /// Last instruction view (the terminator if the block is well-formed),

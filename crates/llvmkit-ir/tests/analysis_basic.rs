@@ -44,7 +44,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CountFunctionAna
         let instructions = function
             .basic_blocks()
             .map(|bb| bb.instruction_count())
-            .sum();
+            .sum::<IrResult<usize>>()?;
         Ok(CountFunctionResult { instructions })
     }
 }

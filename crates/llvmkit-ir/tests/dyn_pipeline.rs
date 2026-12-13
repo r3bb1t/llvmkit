@@ -112,7 +112,7 @@ impl<B: ModuleBrand> FunctionPass<B> for ObserveEntryCount {
         let count = cx
             .function()
             .entry_block()
-            .map_or(0, |bb| bb.instruction_count());
+            .map_or(Ok(0), |bb| bb.instruction_count())?;
         self.seen.set(count);
         Ok(cx.done())
     }
@@ -213,7 +213,7 @@ fn transform_dyn_function_pipeline_downgrades_mutates_and_orders() -> Result<(),
         FunctionView::from(m.resolve(f)?)
             .entry_block()
             .expect("def")
-            .instruction_count(),
+            .instruction_count()?,
         2
     );
     let verified = m.verify()?;

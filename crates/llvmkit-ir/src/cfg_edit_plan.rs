@@ -1349,7 +1349,18 @@ mod tests {
         let target = dead.id().as_dyn();
         let block_value = dead.to_erased();
         IrBuilder::at_end(&mut key, entry)?.ret_void()?;
-        let (_, ret) = IrBuilder::at_end(&mut key, dead)?.ret_void()?;
+        let (dead, ret) = IrBuilder::at_end(&mut key, dead)?.ret_void()?;
+        let view = function
+            .as_function()
+            .as_view()
+            .basic_blocks()
+            .last()
+            .expect("dead block is present");
+        assert_eq!(view.id(), target);
+        assert_eq!(dead.instruction_count()?, 1);
+        assert_eq!(view.instruction_count()?, 1);
+        assert!(!dead.is_empty()?);
+        assert!(!view.is_empty()?);
         let instruction_value = ret.to_erased();
         let saved = IrBuilder::new_for::<()>(&mut key)
             .position_before(ret.placed().expect("attached return"))?
@@ -1375,6 +1386,16 @@ mod tests {
             IrBuilder::new_for::<()>(&mut key).restore_insert_point(saved),
             Err(IrError::ErasedValueId)
         ));
+        assert!(matches!(
+            dead.instruction_count(),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(dead.is_empty(), Err(IrError::ErasedValueId)));
+        assert!(matches!(
+            view.instruction_count(),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(view.is_empty(), Err(IrError::ErasedValueId)));
         module.verify().map(|_| ())
     }
 }

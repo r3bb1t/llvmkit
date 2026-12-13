@@ -51,7 +51,7 @@ use crate::fmf::FastMathFlags;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::global_value::GlobalValue;
 use crate::global_variable::GlobalVariable;
-use crate::instr_types::{BinaryOpcode, CastOpcode, PhiData, UnaryOpcode};
+use crate::instr_types::{BinaryOpcode, CallInstData, CastOpcode, PhiData, UnaryOpcode};
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::instructions::{cast_is_valid, is_eliminable_cast_pair};
 use crate::int_width::IntDyn;
@@ -1354,18 +1354,18 @@ where
         let Some(lib_func) = tli.lib_func_for_name(&function.name().unwrap_or_default()) else {
             return Ok(None);
         };
-        let mut args = Vec::with_capacity(call.args.len());
-        for arg in call.args.iter().map(|arg| arg.get()) {
-            let Some(constant) = constant_from_id(value.module, arg) else {
-                return Ok(None);
-            };
-            args.push(constant_fold_constant_resolved(
-                publication,
-                constant,
-                dl,
-                Some(tli),
-            )?);
+        if has_incomplete_bundle_operand(call, value.module) {
+            return Ok(None);
         }
+        let Some(mut args) = call
+            .args
+            .iter()
+            .map(|arg| constant_from_id(value.module, arg.get()))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        fold_complete_operands(publication, &mut args, dl, Some(tli))?;
         return constant_fold_call_trusting_same_module(
             lib_func,
             &args,
@@ -1375,18 +1375,20 @@ where
         );
     }
 
-    let mut operands = Vec::new();
-    for id in data.kind.operand_ids() {
-        let Some(constant) = constant_from_id(value.module, id) else {
-            return Ok(None);
-        };
-        operands.push(constant_fold_constant_resolved(
-            publication,
-            constant,
-            dl,
-            tli,
-        )?);
-    }
+    // ConstantFoldInstruction checks the entire operand list before any
+    // recursive folding. Here an unresolved operand can have constant
+    // storage. constant_from_id declines those slots as well as local
+    // definitions. No fold can register reverse uses until this succeeds.
+    let Some(mut operands) = data
+        .kind
+        .operand_ids()
+        .into_iter()
+        .map(|id| constant_from_id(value.module, id))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    fold_complete_operands(publication, &mut operands, dl, tli)?;
 
     constant_fold_inst_operands_trusting_same_module(
         publication,
@@ -1396,6 +1398,32 @@ where
         tli,
         FoldNonDeterminism::Allow,
     )
+}
+
+/// Call-specific folds take formal arguments. Other operand uses are still
+/// part of the call and must stay intact while they contain forward references.
+fn has_incomplete_bundle_operand<B: ModuleBrand, C: Capability>(
+    call: &CallInstData,
+    owner: ModuleRef<'_, B, C>,
+) -> bool {
+    call.operand_bundles
+        .iter()
+        .flat_map(|bundle| bundle.inputs())
+        .any(|slot| owner.context().is_unresolved_constant(slot))
+}
+
+/// All supplied constants must have passed admission before this walk,
+/// including the cached completeness of any nested constant operands.
+fn fold_complete_operands<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    publication: ConstantPublication<'_>,
+    operands: &mut [Constant<'ctx, B, C>],
+    dl: &DataLayout,
+    tli: Option<&TargetLibraryInfo>,
+) -> IrResult<()> {
+    for operand in operands {
+        *operand = constant_fold_constant_resolved(publication, *operand, dl, tli)?;
+    }
+    Ok(())
 }
 
 /// Fold a constant using DataLayout-aware analysis rules.
@@ -1790,6 +1818,9 @@ where
             let Some(tli) = tli else {
                 return Ok(None);
             };
+            if has_incomplete_bundle_operand(call, value.module) {
+                return Ok(None);
+            }
             let callee_data = value.module.context().value_data(call.callee.get());
             let ValueKindData::Function(_) = &callee_data.kind else {
                 return Ok(None);

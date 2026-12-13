@@ -198,9 +198,10 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
         ))
     }
 
-    /// Number of instructions in program order.
+    /// Number of instructions in this live block. See
+    /// [`BasicBlock::instruction_count`] for admission errors.
     #[inline]
-    pub fn instruction_count(&self) -> usize {
+    pub fn instruction_count(&self) -> IrResult<usize> {
         self.as_basic_block().instruction_count()
     }
 
@@ -258,9 +259,10 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
         self.as_basic_block().first_insertion_anchor()
     }
 
-    /// `true` if the block currently has no instructions.
+    /// Whether this live block currently has no instructions.
+    /// Returns the same admission errors as [`Self::instruction_count`].
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> IrResult<bool> {
         self.as_basic_block().is_empty()
     }
 }
@@ -4676,7 +4678,7 @@ mod tests {
             function
                 .entry_block()
                 .expect("definition has an entry block")
-                .instruction_count(),
+                .instruction_count()?,
             2
         );
 
@@ -4693,7 +4695,7 @@ mod tests {
             function
                 .entry_block()
                 .expect("definition has an entry block")
-                .instruction_count(),
+                .instruction_count()?,
             1
         );
 
@@ -4955,7 +4957,7 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(names.len(), 2);
         // Both dead adds gone; only ret remains.
-        assert_eq!(function.entry_block().expect("def").instruction_count(), 1);
+        assert_eq!(function.entry_block().expect("def").instruction_count()?, 1);
         let _ = patch.done();
         Ok(())
     }
@@ -5411,8 +5413,8 @@ mod tests {
         let dead2_view = InstructionView::try_from(m.resolve(dead2)?.as_erased())?;
 
         // Each def starts with `dead` + `ret`.
-        assert_eq!(fv1.entry_block().expect("def").instruction_count(), 2);
-        assert_eq!(fv2.entry_block().expect("def").instruction_count(), 2);
+        assert_eq!(fv1.entry_block().expect("def").instruction_count()?, 2);
+        assert_eq!(fv2.entry_block().expect("def").instruction_count()?, 2);
 
         let module = m.as_view();
         let mam = ModuleAnalysisManager::new();
@@ -5453,8 +5455,8 @@ mod tests {
         assert!(!visited.contains(&id_of(decl_view)));
 
         // Each visited def now holds only `ret` — the dead `add` is gone.
-        assert_eq!(fv1.entry_block().expect("def").instruction_count(), 1);
-        assert_eq!(fv2.entry_block().expect("def").instruction_count(), 1);
+        assert_eq!(fv1.entry_block().expect("def").instruction_count()?, 1);
+        assert_eq!(fv2.entry_block().expect("def").instruction_count()?, 1);
         Ok(())
     }
 
@@ -5499,7 +5501,7 @@ mod tests {
         }
         drop(scope);
         // Only the ret survives.
-        assert_eq!(function.entry_block().expect("def").instruction_count(), 1);
+        assert_eq!(function.entry_block().expect("def").instruction_count()?, 1);
         let _ = patch.done();
         Ok(())
     }
@@ -5671,7 +5673,7 @@ mod tests {
             walked.push(inst.slot_trusting_same_module());
         }
         assert_eq!(walked, ids);
-        assert_eq!(block.instruction_count(), 2, "add + ret");
+        assert_eq!(block.instruction_count()?, 2, "add + ret");
         Ok(())
     }
 }

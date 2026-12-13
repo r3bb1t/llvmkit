@@ -232,7 +232,10 @@ fn erasing_every_user_of_one_value_is_linear() {
             .expect("live ID")
             .entry_block()
             .expect("the block remains");
-        assert!(entry.is_empty(), "every user is gone");
+        assert!(
+            entry.is_empty().expect("live entry block"),
+            "every user is gone"
+        );
     });
 }
 
