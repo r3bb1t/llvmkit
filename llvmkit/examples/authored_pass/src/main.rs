@@ -52,7 +52,7 @@ fn report_memory<'read, B: ModuleBrand>(
         if !dominators.result().is_reachable_from_entry(block) {
             continue;
         }
-        for instruction in block.instructions() {
+        for instruction in block.instructions()? {
             let memory = alias.memory_instruction(instruction)?;
             if let Some(location) = memory.single_access_location() {
                 let effects = alias.mod_ref(&memory)?;

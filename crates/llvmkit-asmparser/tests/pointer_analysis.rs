@@ -46,7 +46,7 @@ fn named<'m>(module: &'m Module<DynBrand, Unverified>, name: &str) -> Value<'m, 
                 .expect("live ID")
                 .basic_blocks()
         })
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
         .to_erased()
@@ -712,7 +712,7 @@ define void @test(ptr %p) {
                     .expect("live ID")
                     .basic_blocks()
             })
-            .flat_map(|block| block.instructions())
+            .flat_map(|block| block.instructions().expect("live fixture block"))
             .find(|instruction| instruction.name().as_deref() == Some(name))
             .unwrap_or_else(|| panic!("fixture defines %{name}"))
     };

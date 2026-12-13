@@ -136,7 +136,7 @@ fn extract_value_dyn_rejects_empty_indices() -> Result<(), IrError> {
             instruction: AggregateInstruction::ExtractValue,
         })
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret_void()?;
     Ok(())
 }
@@ -169,7 +169,7 @@ fn extract_value_rejects_out_of_range_array_index() -> Result<(), IrError> {
         err,
         IrError::AggregateIndexOutOfRange { index: 0, count: 0 }
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret_void()?;
     Ok(())
 }
@@ -203,7 +203,7 @@ fn extract_value_rejects_out_of_range_struct_index() -> Result<(), IrError> {
         err,
         IrError::AggregateIndexOutOfRange { index: 2, count: 2 }
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret_void()?;
     Ok(())
 }
@@ -303,7 +303,7 @@ fn insert_value_dyn_rejects_empty_indices() -> Result<(), IrError> {
             instruction: AggregateInstruction::InsertValue,
         })
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret_void()?;
     Ok(())
 }

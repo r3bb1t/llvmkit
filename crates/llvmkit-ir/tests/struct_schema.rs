@@ -1159,7 +1159,7 @@ fn struct_schema_extract_field_mismatch_does_not_append_instruction() -> Result<
         }
     );
     assert_eq!(err.to_string(), "type mismatch: expected 'i64', got 'i32'");
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret_void()?;
     Ok(())
 }

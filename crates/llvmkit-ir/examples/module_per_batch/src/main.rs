@@ -100,7 +100,7 @@ pub fn stale_id_is_refused_by_the_next_batch() -> Result<bool, IrError> {
         .basic_blocks()
         .next()
         .expect("entry")
-        .instructions()
+        .instructions()?
         .next()
         .expect("the add")
         .to_erased()

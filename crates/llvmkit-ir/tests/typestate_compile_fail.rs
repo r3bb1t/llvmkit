@@ -48,6 +48,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/fold_during_position.rs");
     t.compile_fail("tests/compile_fail/pass_builder_cannot_declare_global_string.rs");
     t.compile_fail("tests/compile_fail/pass_builder_cannot_append_phi_input.rs");
+    t.compile_fail("tests/compile_fail/block_snapshot_requires_admission.rs");
     t.compile_fail("tests/compile_fail/pass_builder_cannot_declare_intrinsic.rs");
     t.compile_fail("tests/compile_fail/function_declaration_during_position.rs");
     t.compile_fail("tests/compile_fail/pass_global_edit_during_patch.rs");

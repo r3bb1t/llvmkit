@@ -31,7 +31,7 @@ fn callback_edges_follow_the_broker_call() -> IrResult<()> {
         .resolve(caller)?
         .entry_block()
         .unwrap()
-        .instructions()
+        .instructions()?
         .next()
         .unwrap();
     let graph = CallGraph::new(module.verified_read())?;
@@ -228,7 +228,7 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
                 .function()
                 .entry_block()
                 .unwrap()
-                .instructions()
+                .instructions()?
                 .next()
                 .unwrap()
                 .as_non_terminator()
@@ -264,7 +264,7 @@ fn discovered_call_targets_preserve_identity_signature_and_capability() -> IrRes
     let calls: Vec<_> = caller
         .entry_block()
         .unwrap()
-        .instructions()
+        .instructions()?
         .filter_map(|instruction| match instruction.kind() {
             Some(InstructionKind::Call(call)) => Some(call.classify_callee()),
             _ => None,

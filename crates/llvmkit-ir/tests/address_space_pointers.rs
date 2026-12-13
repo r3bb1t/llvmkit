@@ -485,7 +485,7 @@ fn a_pointer_compare_refuses_two_address_spaces() -> Result<(), IrError> {
     };
     assert_eq!(expected.spelling(), "ptr");
     assert_eq!(got.spelling(), "ptr addrspace(1)");
-    assert_eq!(b.insert_block().instructions().len(), 2);
+    assert_eq!(b.insert_block().instruction_count()?, 2);
 
     b.pointer_cmp(IntPredicate::Eq, near, near, "same")?;
     b.ret_void()?;

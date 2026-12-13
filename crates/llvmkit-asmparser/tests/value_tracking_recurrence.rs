@@ -104,7 +104,7 @@ fn folded_result(module: &Module<DynBrand, Unverified>, function: &str) -> Optio
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     let result = f
         .basic_blocks()
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some("res"))
         .unwrap_or_else(|| panic!("@{function} defines %res"))
         .to_erased();

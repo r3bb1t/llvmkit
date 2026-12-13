@@ -27,7 +27,7 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseTerminator {
             .function()
             .entry_block()
             .expect("definition")
-            .instructions()
+            .instructions()?
             .last()
             .expect("terminator");
         // `terminator` is an `InstructionView`, not a `NonTerminator`.

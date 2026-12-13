@@ -3549,6 +3549,7 @@ fn split_at_rejects_an_instruction_from_another_module() {
         .entry_block()
         .expect("entry")
         .instructions()
+        .expect("live block")
         .next()
         .expect("add");
 
@@ -3647,6 +3648,7 @@ fn a_pass_rejects_an_instruction_or_type_from_another_module() {
         .entry_block()
         .expect("entry")
         .instructions()
+        .expect("live block")
         .next()
         .expect("add");
     let foreign_i32 = foreign.i32_type().as_type();
@@ -3713,6 +3715,7 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
         .entry_block()
         .expect("entry")
         .instructions()
+        .expect("live block")
         .next()
         .expect("add");
     // The foreign anchor is in a block of its own module, so it mints a
@@ -3952,6 +3955,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         .entry_block()
         .expect("entry")
         .instructions()
+        .expect("live block")
         .next()
         .expect("add");
     let dl = DataLayout::default();

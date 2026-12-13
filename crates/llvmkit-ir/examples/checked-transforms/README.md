@@ -28,7 +28,7 @@ to LLVM's `run(Function &, FunctionAnalysisManager &)`. The pass declares
 `ReshapeCfg` to obtain a checked CFG editor. `editor.done()` returns the
 framework's report for the edits it observed.
 
-Use the ordinary `basic_blocks()` and `instructions()` iterators for
-traversal. `iterative_function` is a separate llvmkit adapter for passes
+Use `basic_blocks()` to traverse the blocks and `instructions()?` to
+admit each block and walk its instructions. `iterative_function` is a separate llvmkit adapter for passes
 that need to alternate analysis reads and edits. The two examples each
 make one edit phase through `FunctionPass::run`.

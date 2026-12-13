@@ -41,7 +41,7 @@ fn named<'m>(
         .functions()
         .expect("coherent function list")
         .flat_map(|f| f.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .map(|instruction| instruction.to_erased())
         .find(|value| value.name().as_deref() == Some(name));
     if let Some(instruction) = instruction {

@@ -32,7 +32,7 @@ fn main() {
         .expect("verifies");
     for function in m.functions() {
         for block in function.basic_blocks() {
-            for instruction in block.instructions() {
+            for instruction in block.instructions().expect("live block") {
                 SetName::set_name(instruction, &mut other_key, "renamed");
                 SetName::clear_name(instruction, &mut other_key);
             }

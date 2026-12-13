@@ -56,6 +56,7 @@ fn a_value_with_a_million_uses_is_built_in_linear_time() {
             .entry_block()
             .expect("@f has a body")
             .instructions()
+            .expect("live fixture block")
             .nth(STORES - 1)
             .expect("the last store");
         assert_eq!(newest, last_store, "the newest use heads the list");

@@ -17,7 +17,7 @@ fn report_memory<'read>(
     alias: AAResults<'read, DynBrand>,
 ) -> IrResult<()> {
     for block in function.basic_blocks() {
-        for instruction in block.instructions() {
+        for instruction in block.instructions()? {
             let access = alias.memory_instruction(instruction)?;
             println!("{:?}: {:?}", instruction.opcode(), alias.mod_ref(&access)?);
         }
@@ -168,8 +168,8 @@ Use `edit_invoke(block)?.split_normal(name)` to insert a forwarding block
 on the normal edge. The invoke result is available there. The edit retargets
 the normal destination's PHIs and keeps the unwind edge and its PHIs intact.
 To start building after a block's PHIs and EH pad, pass
-`block.first_insertion_anchor()` to `builder_before` when it returns an
-anchor. A block ending in `catchswitch` has no such anchor.
+the anchor from `block.first_insertion_anchor()?` to `builder_before` when
+present. A block ending in `catchswitch` has no such anchor.
 The [invoke spill example](../crates/llvmkit-ir/examples/checked-transforms/src/spill_invoke.rs) uses
 these APIs to allocate a stack slot, spill and reload on the normal edge,
 and supply the reload to a successor PHI.

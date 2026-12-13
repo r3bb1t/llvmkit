@@ -85,7 +85,7 @@ impl<B: ModuleBrand> CallGraph<B> {
                 edges.push(CallGraphEdge::ExternalDeclaration);
             }
             for block in view.basic_blocks() {
-                for instruction in block.instructions() {
+                for instruction in block.stored_instructions() {
                     let Some(call) = instruction.call_parts() else {
                         continue;
                     };

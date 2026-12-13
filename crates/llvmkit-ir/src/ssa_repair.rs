@@ -154,7 +154,7 @@ impl<'edit, B: ModuleBrand> Solver<'edit, B> {
     fn predecessors(&self, id: BlockId<Dyn, B>) -> IrResult<Vec<BlockId<Dyn, B>>> {
         let block = self.block(id)?.to_block::<crate::Terminated>();
         if let Some(InstructionKind::Phi(phi)) = block
-            .instructions()
+            .stored_instructions()
             .next()
             .and_then(|instruction| instruction.kind())
         {
@@ -218,7 +218,7 @@ impl<'edit, B: ModuleBrand> Solver<'edit, B> {
         Ok(self
             .block(block)?
             .to_block::<crate::Terminated>()
-            .instructions()
+            .stored_instructions()
             .map_while(|instruction| match instruction.kind() {
                 Some(InstructionKind::Phi(phi)) => Some((instruction.to_erased().id(), phi)),
                 _ => None,

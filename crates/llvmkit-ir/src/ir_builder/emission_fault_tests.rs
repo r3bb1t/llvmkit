@@ -91,6 +91,7 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     assert_eq!(entry.instruction_count()?, 0);
     assert!(entry.is_empty()?);
     assert!(block_view.is_empty()?);
+    assert!(block_view.first_insertion_anchor()?.is_none());
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;
@@ -120,6 +121,18 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
             Err(IrError::MutationInterrupted)
         ));
         assert!(matches!(
+            position.positioned_block().instructions(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            block_view.instructions(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            block_view.first_insertion_anchor(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
             position.int_add(input, 1i32, "retry"),
             Err(IrError::MutationInterrupted)
         ));
@@ -130,6 +143,10 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         ));
         assert!(matches!(
             position.available_value(first.id()),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            crate::check_function_phi_coherence(view.as_function().as_dyn()),
             Err(IrError::MutationInterrupted)
         ));
         assert!(position.try_view(first.id()).is_none());

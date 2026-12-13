@@ -18,12 +18,16 @@ fn optimized(source: &str) -> IrResult<Module<DynBrand, Verified>> {
         .verify()
 }
 
-fn opcodes(function: FunctionView<'_, DynBrand>) -> Vec<Opcode> {
-    function
-        .basic_blocks()
-        .flat_map(|block| block.instructions())
-        .map(|instruction| instruction.opcode())
-        .collect()
+fn opcodes(function: FunctionView<'_, DynBrand>) -> IrResult<Vec<Opcode>> {
+    let mut opcodes = Vec::new();
+    for block in function.basic_blocks() {
+        opcodes.extend(
+            block
+                .instructions()?
+                .map(|instruction| instruction.opcode()),
+        );
+    }
+    Ok(opcodes)
 }
 
 /// The debugify + DCE pipeline in llvm/test/Transforms/DCE/basic.ll.
@@ -43,7 +47,7 @@ fn salvages_debug_uses_before_retiring_definitions() -> IrResult<()> {
         let function = result
             .resolve(result.function_dyn(name).expect("fixture function"))?
             .into();
-        assert_eq!(opcodes(function), [Opcode::Ret]);
+        assert_eq!(opcodes(function)?, [Opcode::Ret]);
     }
     Ok(())
 }
@@ -64,7 +68,7 @@ define i32 @bundle2(ptr %P) {
     let module = parse_dynamic(source).unwrap().verify()?;
     let function = module.resolve(module.function_dyn("bundle2").unwrap())?;
     let entry = function.entry_block().unwrap();
-    let call = entry.instructions().next().unwrap();
+    let call = entry.instructions()?.next().unwrap();
     let Classified::Inst(InstructionKind::Call(call)) = call.classify() else {
         panic!("expected llvm.assume as the first instruction");
     };
@@ -77,7 +81,7 @@ define i32 @bundle2(ptr %P) {
     let function = module
         .resolve(module.function_dyn("bundle2").unwrap())?
         .into();
-    assert_eq!(opcodes(function), [Opcode::Load, Opcode::Ret]);
+    assert_eq!(opcodes(function)?, [Opcode::Load, Opcode::Ret]);
     Ok(())
 }
 
@@ -132,7 +136,7 @@ fn respects_explicit_allocation_contracts() -> IrResult<()> {
     ))?;
     let function = module.function_dyn("allocation_contracts").unwrap();
     assert_eq!(
-        opcodes(module.resolve(function)?.into()),
+        opcodes(module.resolve(function)?.into())?,
         [Opcode::Call, Opcode::Ret]
     );
     assert!(module.to_string().contains("call void @release(ptr %keep)"));
@@ -147,7 +151,7 @@ fn respects_constrained_fp_exception_behavior() -> IrResult<()> {
     let module = optimized(include_str!("fixtures/Transforms/DCE/constrained-calls.ll"))?;
     let function = module.function_dyn("constrained_calls").unwrap();
     assert_eq!(
-        opcodes(module.resolve(function)?.into()),
+        opcodes(module.resolve(function)?.into())?,
         [Opcode::Call, Opcode::Ret]
     );
     assert!(module.to_string().contains("metadata !\"fpexcept.strict\""));
@@ -176,12 +180,12 @@ fn optimizer_pipeline_skips_optional_passes_on_optnone() -> IrResult<()> {
         .run(module, &mut analyses)?
         .verify()?;
     assert_eq!(
-        opcodes(module.resolve(function)?.into()),
+        opcodes(module.resolve(function)?.into())?,
         [Opcode::Add, Opcode::Ret]
     );
     assert_eq!(*ran.borrow(), ["require<domtree>"]);
 
     let module = run_function_pass(dce(), module, function, &mut analyses)?.verify()?;
-    assert_eq!(opcodes(module.resolve(function)?.into()), [Opcode::Ret]);
+    assert_eq!(opcodes(module.resolve(function)?.into())?, [Opcode::Ret]);
     Ok(())
 }

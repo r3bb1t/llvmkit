@@ -53,6 +53,7 @@ fn main() {
         .entry_block()
         .expect("a definition")
         .instructions()
+        .expect("live block")
     {
         let Some(operand) = instruction.operand(0) else {
             continue;
@@ -61,7 +62,12 @@ fn main() {
             continue;
         };
         let parent = argument.parent_function();
-        for inner in parent.entry_block().expect("a definition").instructions() {
+        for inner in parent
+            .entry_block()
+            .expect("a definition")
+            .instructions()
+            .expect("live block")
+        {
             if let Some(InstructionKind::Phi(PhiKind::Fp(phi))) = inner.kind() {
                 phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
                     .expect("set");

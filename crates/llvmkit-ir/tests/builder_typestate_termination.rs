@@ -37,7 +37,7 @@ fn cond_br_terminator_terminates_block() -> Result<(), IrError> {
     // Mirrors `EXPECT_EQ(BI, TI)` -- the returned terminator handle
     // matches the block's terminator.
     let term_in_block = terminated_entry
-        .terminator()
+        .terminator()?
         .expect("terminated block has a terminator");
     assert_eq!(term.to_erased(), term_in_block.to_erased());
 

@@ -134,7 +134,7 @@ impl SlotTracker {
                 blocks.insert(bb.to_erased().slot_trusting_same_module(), next);
                 next += 1;
             }
-            for inst in bb.instructions() {
+            for inst in bb.stored_instructions() {
                 if produces_named_result(&inst) && inst.name().is_none() {
                     local.insert(inst.to_erased().slot_trusting_same_module(), next);
                     next += 1;
@@ -199,7 +199,7 @@ impl AttributeGroupSlots {
                 continue;
             }
             for block in function.basic_blocks() {
-                for instruction in block.instructions() {
+                for instruction in block.stored_instructions() {
                     let attributes = match inst_kind_data(&instruction) {
                         InstructionKindData::Call(call) => call.attrs.get(),
                         InstructionKindData::Invoke(invoke) => invoke.attrs.get(),
@@ -654,7 +654,7 @@ fn order_module(m: &ModuleCore) -> OrderMap {
         }
         for block in function.basic_blocks() {
             order_value(m, block.to_erased().slot_trusting_same_module(), &mut om);
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 // Debug records sit outside the `Value` hierarchy, so any
                 // constant they name is reachable only through them —
                 // upstream's `OrderConstantFromMetadata` over the record's
@@ -3598,7 +3598,7 @@ fn fmt_basic_block_annotated<S: BlockTerminationState, B: ModuleBrand>(
     annotations.block(f, bb.id(), slots)?;
     let module_view = bb.module();
     let metadata_slots = std::cell::OnceCell::new();
-    for inst in bb.instructions() {
+    for inst in bb.stored_instructions() {
         let records = inst.debug_records_stored();
         if !records.is_empty() {
             let store = module_view.metadata_store();

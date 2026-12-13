@@ -8,13 +8,16 @@
 //! Every view-layer iterator in this crate that snapshots its contents up
 //! front carries a `use<..>` bound that keeps the `&self` lifetime out of the
 //! returned opaque type. Without it, edition 2024's capture rules put that
-//! lifetime in anyway, and the natural composition
+//! lifetime in anyway, and composing the admitted walks
 //!
 //! ```text
-//! function.basic_blocks().flat_map(|block| block.instructions())
+//! function.basic_blocks()
+//!     .map(|block| block.instructions())
+//!     .collect::<Result<Vec<_>, _>>()?
+//!     .into_iter().flatten()
 //! ```
 //!
-//! fails to borrow-check (E0515) even though the iterator holds nothing
+//! would fail to borrow-check (E0515) even though the iterator holds nothing
 //! belonging to `block` — forcing callers into nested loops with labeled
 //! breaks. Iterators that genuinely borrow (`AttributeSet::iter`, which yields
 //! `&Attribute`; `Cfg::edges`; `PassPipeline::pass_names`) keep the borrow and
@@ -73,7 +76,7 @@ fn two_block_function<B: UniqueBrand>(
     Ok(vec!["sum".to_string(), "doubled".to_string()])
 }
 
-/// `flat_map`ping `instructions()` across a function's blocks compiles, and
+/// Collecting and flattening admitted instruction walks across blocks compiles, and
 /// yields every instruction of every block in program order.
 ///
 /// This is the exact composition that E0515 used to reject. No upstream
@@ -88,14 +91,20 @@ fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), I
     // `block` it came from — with the borrow captured this would not compile.
     let walk: Vec<InstructionView<'_, _, ReadOnly>> = f
         .basic_blocks()
-        .flat_map(|block| block.instructions())
+        .map(|block| block.instructions())
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
         .collect();
 
-    let per_block: Vec<usize> = f.basic_blocks().map(|b| b.instructions().len()).collect();
+    let per_block = f
+        .basic_blocks()
+        .map(|b| b.instruction_count())
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(
         walk.len(),
         per_block.iter().sum::<usize>(),
-        "flat_map must yield every instruction of every block"
+        "the flattened walk must yield every instruction of every block"
     );
     assert_eq!(per_block.len(), 2, "entry and join");
 
@@ -106,7 +115,7 @@ fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), I
     let nested: Vec<InstructionView<'_, _, ReadOnly>> = {
         let mut collected = Vec::new();
         for block in f.basic_blocks() {
-            for instruction in block.instructions() {
+            for instruction in block.instructions()? {
                 collected.push(instruction);
             }
         }
@@ -154,7 +163,10 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
             .map(|placed| placed.instruction().to_erased().id())
             .collect::<Vec<_>>(),
         f.basic_blocks()
-            .flat_map(|block| block.instructions())
+            .map(|block| block.instructions())
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
             .map(|instruction| instruction.to_erased().id())
             .collect::<Vec<_>>(),
         "the witness walk and the view walk agree element for element"
@@ -164,7 +176,7 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
     // walk could have needed a check.
     let mut walked = walk.iter();
     for block in f.basic_blocks() {
-        for _ in 0..block.instructions().len() {
+        for _ in 0..block.instructions()?.len() {
             let placed = walked.next().expect("one witness per instruction");
             assert_eq!(
                 placed.block(),
@@ -190,7 +202,7 @@ fn instructions_iterator_outlives_its_block_view() -> Result<(), IrError> {
 
     let iterator = {
         let block = f.basic_blocks().next().expect("entry block");
-        block.instructions()
+        block.instructions()?
         // `block` is dropped here, before a single item is pulled.
     };
     assert_eq!(iterator.count(), 2, "entry holds `sum` and its `br`");
@@ -209,7 +221,7 @@ fn phi_incomings_iterator_outlives_its_phi_handle() -> Result<(), IrError> {
     let join = f.basic_blocks().nth(1).expect("join block");
 
     let pairs: Vec<(Value<'_, _, ReadOnly>, _)> = join
-        .instructions()
+        .instructions()?
         .filter_map(|instruction| match instruction.kind()? {
             InstructionKind::Phi(phi) => Some(phi),
             _ => None,

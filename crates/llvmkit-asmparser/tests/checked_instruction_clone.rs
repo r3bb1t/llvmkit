@@ -23,7 +23,7 @@ entry:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let mut instructions = entry.instructions();
+                let mut instructions = entry.instructions()?;
                 let base = instructions.next().unwrap();
                 let original = instructions.next().unwrap();
                 let ret = instructions.next().unwrap();
@@ -85,12 +85,12 @@ entry:
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
                 let source = entry
-                    .instructions()
+                    .instructions()?
                     .next()
                     .unwrap()
                     .as_computation()
                     .unwrap();
-                let anchor = entry.instructions().last().unwrap().placed().unwrap();
+                let anchor = entry.instructions()?.last().unwrap().placed().unwrap();
                 assert!(matches!(
                     editor.clone_computation_before(source, anchor, "invalid"),
                     Err(IrError::InstructionClone(
@@ -123,7 +123,7 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions();
+                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
                 let sum = instructions.next().unwrap();
                 let other = instructions.next().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
@@ -200,7 +200,7 @@ fn retained_target_expires_on_metadata_replacement() -> IrResult<()> {
         .resolve(function)?
         .entry_block()
         .unwrap()
-        .instructions()
+        .instructions()?
         .next()
         .unwrap()
         .to_erased()
@@ -226,7 +226,7 @@ fn retained_target_expires_on_metadata_replacement() -> IrResult<()> {
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let ret = entry.instructions().last().unwrap().placed().unwrap();
+                let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 assert!(matches!(
                     editor.clone_target_before(&target, ret, "stale"),
                     Err(IrError::InstructionClone(
@@ -296,11 +296,11 @@ fn check_demanded_bits_edit(
     let function = module.function_dyn("f").unwrap();
     let mut analyses = Analyses::new();
     let entry = module.resolve(function)?.entry_block().unwrap();
-    let changed = entry.instructions().nth(changed_index).unwrap();
+    let changed = entry.instructions()?.nth(changed_index).unwrap();
     let id = changed.to_erased().id();
     let target = changed.as_computation().unwrap().edit_target()?;
     let unchanged = entry
-        .instructions()
+        .instructions()?
         .nth(1 - changed_index)
         .unwrap()
         .as_computation()
@@ -317,7 +317,7 @@ fn check_demanded_bits_edit(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let ret = entry.instructions().last().unwrap().placed().unwrap();
+                let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 for stale in [&target, &unchanged] {
                     assert!(matches!(
                         editor.clone_target_before(stale, ret, "stale"),
@@ -354,7 +354,7 @@ fn check_demanded_bits_edit(
             .resolve(function)?
             .entry_block()
             .unwrap()
-            .instructions()
+            .instructions()?
             .nth(changed_index)
             .unwrap()
             .to_erased()
@@ -377,7 +377,7 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
         .resolve(function)?
         .entry_block()
         .unwrap()
-        .instructions()
+        .instructions()?
         .next()
         .unwrap()
         .to_erased()
@@ -417,7 +417,7 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let ret = entry.instructions().last().unwrap().placed().unwrap();
+                let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 for stale in [&before, &changed] {
                     assert!(matches!(
                         editor.clone_target_before(stale, ret, "stale"),
@@ -469,7 +469,7 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions();
+                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
                 let alternate = instructions.next().unwrap();
                 let comparison = instructions.next().unwrap();
                 let select = instructions.next().unwrap();
@@ -576,7 +576,7 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions();
+                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
                 let other = instructions.nth(1).unwrap();
                 editor.replace_operand_erased(
                     &other.as_non_terminator().unwrap().operand_target(0)?,
@@ -590,7 +590,7 @@ entry:
                     let entry = function.entry_block().unwrap();
                     assert!(dominance.result().is_reachable_from_entry(entry));
                     let target = entry
-                        .instructions()
+                        .instructions()?
                         .next()
                         .unwrap()
                         .as_computation()
@@ -602,7 +602,7 @@ entry:
                     ));
                     let dependent = target.clone().with_analysis(read)?;
                     let occurrence = entry
-                        .instructions()
+                        .instructions()?
                         .nth(1)
                         .unwrap()
                         .as_non_terminator()
@@ -617,10 +617,10 @@ entry:
             )??;
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let ret = entry.instructions().last().unwrap().placed().unwrap();
+                let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 editor.clone_target_before(&dependent, ret, "verified")?;
                 let replacement = entry
-                    .instructions()
+                    .instructions()?
                     .nth(1)
                     .unwrap()
                     .operand(0)
@@ -675,7 +675,7 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions();
+                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
                 let left = instructions.next().unwrap();
                 let right = instructions.next().unwrap();
                 let sum = instructions.next().unwrap().as_computation().unwrap();

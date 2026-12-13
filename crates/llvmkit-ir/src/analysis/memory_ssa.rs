@@ -221,7 +221,7 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
         for instruction in self
             .function()
             .basic_blocks()
-            .flat_map(|block| block.instructions())
+            .flat_map(|block| block.stored_instructions())
         {
             let id = instruction.to_erased().id();
             if self
@@ -248,7 +248,7 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
         let mut replacements = Vec::new();
         for block in function.basic_blocks() {
             let mut available = HashMap::new();
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 let Inst(Load(load)) = instruction.classify() else {
                     continue;
                 };
@@ -535,7 +535,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
             let id = block.id();
             let mut accesses = Vec::new();
             let mut defines = false;
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 if let Some(kind) = classify_access(alias, instruction)? {
                     defines |= kind == MemoryAccessKind::Def;
                     let instruction = instruction.to_erased().id();
@@ -637,7 +637,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
                 .ok_or(MemorySsaViolation::InstructionOrder)?;
             let mut accesses = data.accesses.iter();
             let mut defines = false;
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 let Some(kind) = classify_access(alias, instruction)? else {
                     continue;
                 };

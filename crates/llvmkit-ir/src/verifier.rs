@@ -1501,7 +1501,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         bb: &BasicBlock<'ctx, Dyn, Unterminated, B, BlockParamsDyn, ReadOnly>,
         cx: &FunctionContext<'_, B>,
     ) -> IrResult<()> {
-        let instructions: Vec<InstructionView<'ctx, B, ReadOnly>> = bb.instructions().collect();
+        let instructions: Vec<InstructionView<'ctx, B, ReadOnly>> =
+            bb.stored_instructions().collect();
 
         // Empty block is malformed (LLVM accepts `unreachable` as the
         // sole instruction; an empty list has no terminator at all).

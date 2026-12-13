@@ -239,13 +239,13 @@ impl FunctionPass<DynBrand> for InsertTerminatorResult {
         let mut editor = context.mutate();
         let function = editor.function();
         let entry = function.entry_block().unwrap();
-        let value = entry.instructions().last().unwrap().to_erased();
+        let value = entry.instructions()?.last().unwrap().to_erased();
         if let Some(unwind) = function
             .basic_blocks()
             .find(|block| block.name().as_deref() == Some("unwind"))
         {
             let instructions: Vec<_> = unwind
-                .instructions()
+                .instructions()?
                 .map(|inst| inst.to_erased().id())
                 .collect();
             let users: Vec<_> = value.users().map(|user| user.to_erased().id()).collect();
@@ -256,7 +256,7 @@ impl FunctionPass<DynBrand> for InsertTerminatorResult {
             assert!(!editor.is_dirty());
             assert!(
                 unwind
-                    .instructions()
+                    .instructions()?
                     .map(|inst| inst.to_erased().id())
                     .eq(instructions)
             );
@@ -356,7 +356,7 @@ shared:
                     .unwrap()
             };
             let first = block("first");
-            let value = first.instructions().last().unwrap().to_erased();
+            let value = first.instructions()?.last().unwrap().to_erased();
             assert!(matches!(
                 editor
                     .edit_invoke(first.id())?
@@ -469,7 +469,7 @@ exit:
                 .basic_blocks()
                 .find(|block| block.name().as_deref() == Some("header"))
                 .unwrap();
-            let terminator = header.instructions().last().unwrap();
+            let terminator = header.instructions()?.last().unwrap();
             let Some(TerminatorKind::Switch(switch)) = terminator.terminator_kind() else {
                 panic!("expected switch");
             };
@@ -480,7 +480,7 @@ exit:
             let case = IntValue::<IntDyn, _, _>::try_from(case)?.id();
             let default = switch.default_destination();
             let body = editor.module().resolve(default)?.to_erased();
-            let counter = header.instructions().next().unwrap().to_erased();
+            let counter = header.instructions()?.next().unwrap().to_erased();
             assert_eq!(body.num_uses(), 2);
             assert_eq!(counter.num_uses(), 2);
             let replaceable = terminator.replaceable_terminator().unwrap();
@@ -587,7 +587,7 @@ unwind:
             for block in blocks {
                 assert_eq!(
                     block
-                        .first_insertion_anchor()
+                        .first_insertion_anchor()?
                         .unwrap()
                         .instruction()
                         .opcode(),
@@ -609,13 +609,14 @@ unwind:
             move |function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, DynBrand>| {
                 let mut blocks = function.basic_blocks();
                 let _entry = blocks.next().unwrap();
-                let invoke = blocks.next().unwrap().instructions().last().unwrap();
+                let invoke = blocks.next().unwrap().instructions()?.last().unwrap();
                 let forwarding_block = blocks.next().unwrap();
                 assert_eq!(forwarding_block.id(), forward);
-                let branch = forwarding_block.instructions().last().unwrap();
+                let branch = forwarding_block.instructions()?.last().unwrap();
                 assert!(dominators.result().dominates_instruction(&invoke, &branch));
+                Ok(())
             },
-        )
+        )?
     });
     let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
     let text = output.to_string();
@@ -653,11 +654,11 @@ exit:
     let observed: Vec<_> = function
         .basic_blocks()
         .map(|block| {
-            block
-                .first_insertion_anchor()
-                .map(|anchor| anchor.instruction().opcode())
+            Ok(block
+                .first_insertion_anchor()?
+                .map(|anchor| anchor.instruction().opcode()))
         })
-        .collect();
+        .collect::<IrResult<_>>()?;
     assert_eq!(
         observed,
         [
@@ -733,7 +734,7 @@ other:
                         );
                     }
                     Edit::SplitBlock => {
-                        let term = entry.instructions().next().unwrap();
+                        let term = entry.instructions()?.next().unwrap();
                         let forward = editor.split_block(start, &term, "body")?;
                         assert_eq!(module.resolve(forward)?.to_erased().num_uses(), 1);
                         assert!(destination.users().all(|u| u.parent() == Some(forward)));

@@ -180,12 +180,14 @@ impl<B: ModuleBrand> FunctionPass<B> for MutatingReshape {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let dead: Vec<_> = reshape
-            .function()
-            .basic_blocks()
-            .flat_map(|block| block.instructions().collect::<Vec<_>>())
-            .filter(|view| !view.is_terminator() && !view.to_erased().has_uses())
-            .collect();
+        let mut dead = Vec::new();
+        for block in reshape.function().basic_blocks() {
+            dead.extend(
+                block
+                    .instructions()?
+                    .filter(|view| !view.is_terminator() && !view.to_erased().has_uses()),
+            );
+        }
         for view in &dead {
             reshape.erase(
                 &view

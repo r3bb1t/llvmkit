@@ -29,7 +29,7 @@ use:
             let function = editor.function();
             let entry = function.entry_block().unwrap();
             let terminator = entry
-                .instructions()
+                .instructions()?
                 .last()
                 .unwrap()
                 .replaceable_terminator()
@@ -86,7 +86,7 @@ result:
             let function = editor.function();
             let entry = function.entry_block().unwrap();
             let old = entry
-                .instructions()
+                .instructions()?
                 .last()
                 .unwrap()
                 .replaceable_terminator()
@@ -216,7 +216,7 @@ exported:
                 .basic_blocks()
                 .find(|bb| bb.id() == dead)
                 .unwrap()
-                .instructions()
+                .instructions()?
                 .next()
                 .unwrap()
                 .to_erased()
@@ -266,7 +266,7 @@ replacement:
             let entry = function.entry_block().unwrap();
             let replacement = function.basic_blocks().last().unwrap().id();
             let observed = entry
-                .instructions()
+                .instructions()?
                 .last()
                 .unwrap()
                 .replaceable_terminator()
@@ -355,7 +355,7 @@ entry:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let entry = editor.function().entry_block().unwrap();
-            let before = entry.instructions().next().unwrap();
+            let before = entry.instructions()?.next().unwrap();
             let unused = before.as_non_terminator().unwrap();
             editor.erase(&unused)?;
             let converted = std::cell::Cell::new(false);
@@ -370,7 +370,7 @@ entry:
             assert!(converted.get());
             assert_eq!(editor.pending_cfg_updates().len(), 0);
             assert_eq!(editor.function().basic_blocks().count(), 1);
-            assert_eq!(entry.instructions().count(), 1);
+            assert_eq!(entry.instruction_count()?, 1);
             Ok(())
         })
     });
@@ -402,7 +402,7 @@ replacement:
             let original = function.basic_blocks().nth(1).unwrap().id();
             let replacement = function.basic_blocks().last().unwrap().id();
             let observed = entry
-                .instructions()
+                .instructions()?
                 .last()
                 .unwrap()
                 .replaceable_terminator()
@@ -447,7 +447,7 @@ entry:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let entry = editor.function().entry_block().unwrap();
-            let mut instructions = entry.instructions();
+            let mut instructions = entry.instructions()?;
             let unused = instructions.next().unwrap();
             let live = instructions.next().unwrap();
             editor.replace_all_uses(&live, live)?;
@@ -482,7 +482,7 @@ right:
         phases.edit(|editor| {
             let function = editor.function();
             let entry = function.entry_block().unwrap();
-            let mut instructions = entry.instructions();
+            let mut instructions = entry.instructions()?;
             let alternate = instructions.next().unwrap();
             let condition = instructions.next().unwrap();
             let observed = instructions
@@ -542,7 +542,7 @@ replacement:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let mut instructions = function.entry_block().unwrap().instructions();
+            let mut instructions = function.entry_block().unwrap().instructions()?;
             let left = instructions.next().unwrap();
             let right = instructions.next().unwrap();
             let branch = instructions.next().unwrap();
@@ -631,7 +631,7 @@ replacement:
              dominance: Dominators<'_, DynBrand>| {
                 let entry = function.entry_block().unwrap();
                 assert!(dominance.result().is_reachable_from_entry(entry));
-                let mut instructions = entry.instructions();
+                let mut instructions = entry.instructions()?;
                 let sum = instructions
                     .next()
                     .unwrap()
@@ -666,7 +666,7 @@ replacement:
                 Err(IrError::CfgPlan(CfgPlanError::StalePremise))
             ));
             assert!(!editor.is_dirty());
-            let mut instructions = editor.function().entry_block().unwrap().instructions();
+            let mut instructions = editor.function().entry_block().unwrap().instructions()?;
             let sum = instructions.next().unwrap();
             let other = instructions.next().unwrap();
             let Some(llvmkit_ir::InstructionKind::Add(add)) = sum.kind() else {
@@ -704,7 +704,7 @@ replacement:
                 function
                     .entry_block()
                     .unwrap()
-                    .instructions()
+                    .instructions()?
                     .next()
                     .unwrap()
                     .as_computation()

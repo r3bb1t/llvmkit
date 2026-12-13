@@ -43,7 +43,7 @@ fn main() {
         .expect("verifies");
     for function in m.functions() {
         for block in function.basic_blocks() {
-            for instruction in block.instructions() {
+            for instruction in block.instructions().expect("live block") {
                 let value = instruction.to_erased();
                 SetName::set_name(value, &mut other_key, "renamed");
                 SetName::clear_name(value, &mut other_key);

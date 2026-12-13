@@ -1026,23 +1026,57 @@ impl<
         }
     }
 
-    /// Iterate read-only instruction views in program order.
+    /// Snapshot this live block's instruction views in program order.
     ///
-    /// The `use<..>` bound keeps `&self` *out* of the returned opaque type.
-    /// The iterator owns its ids and a copied [`ModuleRef`], so it borrows
-    /// nothing from the receiver — without the bound, edition 2024 would
-    /// capture the `&self` lifetime anyway and reject
-    /// `blocks.flat_map(|block| block.instructions())`.
+    /// An interrupted owner or retired block refuses a fresh capture. The
+    /// iterator owns its slots and can outlive this block handle. An older
+    /// snapshot retains its order across an edit. Resolve a saved ID again
+    /// to admit an instruction's current liveness or placement.
     pub fn instructions(
+        &self,
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = InstructionView<'ctx, B, C>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + use<'ctx, R, Term, B, Params, C>,
+    > {
+        Ok(self.instruction_views(self.admitted_instruction_ids()?))
+    }
+
+    /// The diagnostic printer and admitted traversals already have a block
+    /// payload and use its stored instruction list.
+    pub(crate) fn stored_instructions(
         &self,
     ) -> impl ExactSizeIterator<Item = InstructionView<'ctx, B, C>>
     + DoubleEndedIterator
     + FusedIterator
     + use<'ctx, R, Term, B, Params, C> {
+        self.instruction_views(self.instruction_ids())
+    }
+
+    fn instruction_views(
+        &self,
+        ids: Vec<ValueSlot>,
+    ) -> impl ExactSizeIterator<Item = InstructionView<'ctx, B, C>>
+    + DoubleEndedIterator
+    + FusedIterator
+    + use<'ctx, R, Term, B, Params, C> {
         let module = self.module;
-        let ids = self.instruction_ids();
         ids.into_iter()
             .map(move |id| InstructionView::from_parts(id, module))
+    }
+
+    pub(crate) fn admitted_instruction_ids(&self) -> IrResult<Vec<ValueSlot>> {
+        Ok(self.live_data()?.instructions.borrow().to_vec())
+    }
+
+    fn live_data(&self) -> IrResult<&'ctx BasicBlockData> {
+        self.module.module().require_coherent()?;
+        let block = self.data();
+        if block.is_erased() {
+            return Err(IrError::ErasedValueId);
+        }
+        Ok(block)
     }
 
     /// Iterate this block's instructions in program order, each already paired
@@ -1075,36 +1109,34 @@ impl<
         + FusedIterator
         + use<'ctx, R, Term, B, Params, C>,
     > {
-        let module = self.module;
-        module.require_live(self.id)?;
-        let block = BlockId::<Dyn, B>::from_raw(module.id(), self.id);
-        let ids = self.instruction_ids();
-        Ok(ids.into_iter().map(move |id| {
-            PlacedInstruction::in_block(InstructionView::from_parts(id, module), block)
-        }))
+        let block = BlockId::<Dyn, B>::from_raw(self.module.id(), self.id);
+        Ok(self
+            .instructions()?
+            .map(move |instruction| PlacedInstruction::in_block(instruction, block)))
     }
 
     /// The instruction anchor after this block's leading PHIs and EH pad.
     ///
     /// Selects the instruction at LLVM's `BasicBlock::getFirstInsertionPt`.
-    /// Returns `None` if that position is at the end of the block, including
-    /// when a `catchswitch` is both the pad and terminator. An interrupted
-    /// owner or retired block also has no available anchor. The anchor uses
-    /// llvmkit's usual builder placement for any attached debug records.
-    pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
-        self.module.require_live(self.id).ok()?;
-        let list = self.data().instructions.borrow();
+    /// Returns `Ok(None)` if that position is at the end of the block,
+    /// including when a `catchswitch` is both the pad and terminator.
+    /// Returns the same admission errors as [`Self::instructions`].
+    /// The anchor uses llvmkit's usual builder placement for attached records.
+    pub fn first_insertion_anchor(&self) -> IrResult<Option<PlacedInstruction<'ctx, B, C>>> {
+        let list = self.live_data()?.instructions.borrow();
         let mut instructions = list
             .iter()
             .map(|id| InstructionView::from_parts(id, self.module));
-        let first = instructions.find(|view| view.opcode() != Opcode::Phi)?;
+        let Some(first) = instructions.find(|view| view.opcode() != Opcode::Phi) else {
+            return Ok(None);
+        };
         let anchor = if first.opcode().is_eh_pad() {
-            instructions.next()?
+            instructions.next()
         } else {
-            first
+            Some(first)
         };
         let block = BlockId::<Dyn, B>::from_raw(self.module.id(), self.id);
-        Some(PlacedInstruction::in_block(anchor, block))
+        Ok(anchor.map(|instruction| PlacedInstruction::in_block(instruction, block)))
     }
 
     /// Number of instructions currently linked in this block.
@@ -1113,12 +1145,7 @@ impl<
     /// [`IrError::MutationInterrupted`] after an incomplete publication.
     /// Counting is constant time and does not capture an instruction snapshot.
     pub fn instruction_count(&self) -> IrResult<usize> {
-        self.module.module().require_coherent()?;
-        let block = self.data();
-        if block.is_erased() {
-            return Err(IrError::ErasedValueId);
-        }
-        Ok(block.instructions.borrow().len())
+        Ok(self.live_data()?.instructions.borrow().len())
     }
 
     /// Whether this live block currently has no instructions.
@@ -1127,31 +1154,48 @@ impl<
         Ok(self.instruction_count()? == 0)
     }
 
-    /// Last instruction view (the terminator if the block is well-formed),
-    /// or `None` for an empty block.
-    pub fn terminator(&self) -> Option<InstructionView<'ctx, B, C>> {
-        let last = self.data().instructions.borrow().last()?;
+    /// The last instruction of this live block. In a well-formed block
+    /// that is the terminator. An empty block returns `Ok(None)`.
+    /// Returns the same admission errors as [`Self::instructions`].
+    pub fn terminator(&self) -> IrResult<Option<InstructionView<'ctx, B, C>>> {
+        Ok(self.last_instruction_view(self.live_data()?))
+    }
+
+    /// The last instruction while observing already admitted internal state.
+    /// A closed publication may need to inspect a staged block.
+    pub(super) fn stored_last_instruction(&self) -> Option<InstructionView<'ctx, B, C>> {
+        self.last_instruction_view(self.data())
+    }
+
+    fn last_instruction_view(&self, block: &BasicBlockData) -> Option<InstructionView<'ctx, B, C>> {
+        let last = block.instructions.borrow().last()?;
         Some(InstructionView::from_parts(last, self.module))
     }
 
-    /// Successor block ids of this block's terminator, preserving duplicate CFG edges.
-    /// Yields nothing for unterminated blocks and terminators without successors.
+    /// Snapshot the terminator's successor IDs, preserving duplicate CFG
+    /// edges. A live unterminated block or a terminator without successors
+    /// yields an empty snapshot. An interrupted or retired block returns the
+    /// same admission errors as [`Self::instructions`].
     ///
-    /// A snapshot, not a borrow: the terminator's destination list lives behind
-    /// a [`RefCell`](core::cell::RefCell), so the ids are read out once and the iterator owns them —
-    /// holding the iterator can never conflict with an edit. The `use<..>`
-    /// bound keeps `&self` out of the returned opaque type for the same reason
-    /// it does on [`instructions`](Self::instructions).
+    /// The iterator owns the IDs. Resolve a saved ID again to obtain its
+    /// current block view.
     pub fn successors(
         &self,
-    ) -> impl ExactSizeIterator<Item = BlockId<Dyn, B>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + use<'ctx, R, Term, B, Params, C> {
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = BlockId<Dyn, B>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + use<'ctx, R, Term, B, Params, C>,
+    > {
+        let successors = self
+            .terminator()?
+            .as_ref()
+            .map(crate::cfg::instruction_successor_ids)
+            .unwrap_or_default();
         let tag = self.module.id();
-        crate::cfg::successor_ids(&self.as_dyn())
+        Ok(successors
             .into_iter()
-            .map(move |slot| BlockId::<Dyn, B>::from_raw(tag, slot))
+            .map(move |slot| BlockId::<Dyn, B>::from_raw(tag, slot)))
     }
 
     /// Retire only matches that observed a changed link. Comparing the
@@ -1502,7 +1546,7 @@ impl<
         let names = if rehome_names && let Some(dest_fn_id) = dest_fn_id {
             let dest_fn = FunctionValue::<Dyn, B>::from_parts_unchecked(dest_fn_id, own);
             let requested: Vec<_> = self
-                .instructions()
+                .stored_instructions()
                 .map(|instruction| instruction.name().unwrap_or_default())
                 .collect();
             dest_fn

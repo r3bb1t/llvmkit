@@ -36,7 +36,7 @@ fn known_leading_zeros(source: &str, function: &str, name: &str) -> u32 {
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
     let value = f
         .basic_blocks()
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("@{function} defines %{name}"))
         .to_erased();

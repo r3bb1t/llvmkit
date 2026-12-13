@@ -650,7 +650,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                 .resolve_checked(module)?
                 .to_block::<crate::Terminated>();
             if block_handle
-                .terminator()
+                .stored_last_instruction()
                 .is_none_or(|current| current.to_erased().id() != replacement.expected)
             {
                 return Err(CfgPlanError::StaleTerminator.into());
@@ -705,7 +705,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                 {
                     return Err(CfgPlanError::LiveBlockReference.into());
                 }
-                for instruction in block.instructions() {
+                for instruction in block.stored_instructions() {
                     let slot = instruction.slot_trusting_same_module();
                     let data = context.value_data(slot);
                     let ValueKindData::Instruction(instruction) = &data.kind else {
@@ -749,7 +749,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                 }
             }
             let mut entry = BlockEntry::Ordinary(Vec::new());
-            for (order, instruction) in block.instructions().enumerate() {
+            for (order, instruction) in block.stored_instructions().enumerate() {
                 let slot = instruction.slot_trusting_same_module();
                 let ValueKindData::Instruction(data) = &module.value_data(slot).kind else {
                     unreachable!("instructions in a function block");
@@ -870,7 +870,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                 continue;
             }
             let from = Block::Existing(raw);
-            for (order, instruction) in block.instructions().enumerate() {
+            for (order, instruction) in block.stored_instructions().enumerate() {
                 let slot = instruction.slot_trusting_same_module();
                 let ValueKindData::Instruction(data) = &module.value_data(slot).kind else {
                     unreachable!("instructions in a function block");
@@ -1070,7 +1070,7 @@ pub(super) fn apply<B: ModuleBrand>(
         let source = resolve(source);
         let block =
             BasicBlock::<Dyn, crate::Unterminated, B>::from_parts(source, module_ref, label);
-        let previous = block.terminator();
+        let previous = block.stored_last_instruction();
         let kind = terminator.lower(resolve);
         let old_successors = previous
             .as_ref()
@@ -1361,6 +1361,7 @@ mod tests {
         assert_eq!(view.instruction_count()?, 1);
         assert!(!dead.is_empty()?);
         assert!(!view.is_empty()?);
+        let mut snapshot = view.instructions()?;
         let instruction_value = ret.to_erased();
         let saved = IrBuilder::new_for::<()>(&mut key)
             .position_before(ret.placed().expect("attached return"))?
@@ -1396,6 +1397,24 @@ mod tests {
             Err(IrError::ErasedValueId)
         ));
         assert!(matches!(view.is_empty(), Err(IrError::ErasedValueId)));
+        assert!(matches!(dead.instructions(), Err(IrError::ErasedValueId)));
+        assert!(matches!(view.instructions(), Err(IrError::ErasedValueId)));
+        assert!(matches!(dead.terminator(), Err(IrError::ErasedValueId)));
+        assert!(matches!(dead.successors(), Err(IrError::ErasedValueId)));
+        assert!(matches!(
+            dead.first_insertion_anchor(),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            view.first_insertion_anchor(),
+            Err(IrError::ErasedValueId)
+        ));
+        let historical = snapshot.next().expect("prior snapshot contains return");
+        assert_eq!(historical.opcode(), crate::instr_types::Opcode::Ret);
+        assert!(matches!(
+            ir.resolve(historical.to_erased().id()),
+            Err(IrError::ErasedValueId)
+        ));
         module.verify().map(|_| ())
     }
 }

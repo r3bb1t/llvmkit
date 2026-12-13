@@ -101,7 +101,7 @@ fn classify_is_total() -> Result<(), IrError> {
         .basic_blocks()
         .next()
         .unwrap()
-        .terminator()
+        .terminator()?
         .expect("entry has a terminator");
     assert!(matches!(
         term.classify(),

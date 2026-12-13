@@ -31,7 +31,7 @@ fn named<'m>(
         .functions()
         .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
         .to_erased()
@@ -108,7 +108,7 @@ define ptr @pointers(ptr %x, ptr %y) {
             .functions()
             .expect("coherent function list")
             .flat_map(|function| function.basic_blocks())
-            .flat_map(|block| block.instructions())
+            .flat_map(|block| block.instructions().expect("live fixture block"))
             .find(|instruction| instruction.name().as_deref() == Some(name))
             .unwrap_or_else(|| panic!("fixture defines %{name}"));
         argument_aliasing_to_returned_pointer(&instruction, false)

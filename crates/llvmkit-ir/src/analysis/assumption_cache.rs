@@ -652,7 +652,7 @@ impl AssumptionCache {
         let owner = function.module().id();
         let function_slot = function.as_function().slot_trusting_same_module();
         for block in function.basic_blocks() {
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 let value = instruction.to_erased();
                 if !is_assume_call(value) {
                     continue;

@@ -683,7 +683,7 @@ fn a_constant_struct_field_read_folds() -> Result<(), IrError> {
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
     let x = p.x(&b)?;
     assert_eq!(x.as_erased(), i32_ty.const_int(1_i32).as_erased());
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret(x)?;
     Ok(())
 }
@@ -713,7 +713,7 @@ fn a_constant_struct_build_folds() -> Result<(), IrError> {
     let b = IrBuilder::with_folder(&mut key, ConstantFolder).position_at_end(entry)?;
     let p = point.build(&b, 1_i32, 2_i32, "p")?;
     assert_eq!(p.as_erased(), expected.as_erased());
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     b.ret(p)?;
     Ok(())
 }

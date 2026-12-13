@@ -47,7 +47,7 @@ fn named_instruction<'m>(
         .functions()
         .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
 }
@@ -146,6 +146,7 @@ define void @f(ptr %p) {
 
     let answers: Vec<bool> = entry
         .instructions()
+        .expect("live fixture block")
         .map(|instruction| is_guaranteed_to_transfer_execution_to_successor(&instruction))
         .collect();
     assert_eq!(answers, expected);
@@ -267,6 +268,7 @@ BB2:
     for block in rest {
         let terminator = block
             .instructions()
+            .expect("live fixture block")
             .next_back()
             .expect("every block is terminated");
         let query = ValueTrackingQuery::<DynBrand>::new(&data_layout)
@@ -371,6 +373,7 @@ exit:
         .find(|block| block.name().as_deref() == Some("then"))
         .expect("fixture defines %then")
         .instructions()
+        .expect("live fixture block")
         .next()
         .expect("%then is not empty");
 
@@ -574,6 +577,7 @@ exit:
         .find(|block| block.name().as_deref() == Some("then"))
         .expect("fixture defines %then")
         .instructions()
+        .expect("live fixture block")
         .next()
         .expect("%then is not empty");
 
@@ -810,6 +814,7 @@ fn xor_chain_over_a_symbol_difference<'m>(
         .find(|block| block.name().as_deref() == Some("body"))
         .expect("fixture defines %body")
         .instructions()
+        .expect("live fixture block")
         .next()
         .expect("%body is not empty");
     let unpositioned: IrBuilder<'_, '_, DynBrand, NoFolder, Unpositioned, Dyn> =
@@ -1102,7 +1107,7 @@ fn can_create_poison_or_undef() {
 
     let mut mismatches = Vec::new();
     let mut index = 0;
-    for instruction in block.instructions() {
+    for instruction in block.instructions().expect("live fixture block") {
         if matches!(instruction.terminator_kind(), Some(TerminatorKind::Ret(_))) {
             break;
         }
@@ -1724,7 +1729,7 @@ fn instruction_in<'m>(
         .resolve(function)
         .expect("live ID")
         .basic_blocks()
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
 }

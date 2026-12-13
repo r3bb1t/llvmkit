@@ -26,7 +26,7 @@ use crate::error::{IrError, IrResult, PhiCoherenceViolation};
 use crate::function::FunctionValue;
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::marker::Dyn;
-use crate::module::{Module, ModuleBrand, ModuleRef, Unverified};
+use crate::module::{ModuleBrand, ModuleRef};
 use crate::r#type::{Type, TypeSlot, TypeSlotAccess};
 use crate::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::value_id::ValueId;
@@ -193,12 +193,11 @@ pub struct PhiCoherenceError<B: ModuleBrand> {
 
 /// Describe an internal violation using labels and types from its module.
 /// The parser and pass editors use the same error text.
-pub(crate) fn describe_phi_violation<B: ModuleBrand>(
+pub(crate) fn describe_phi_violation<B: ModuleBrand, C: Capability>(
     violation: PhiViolation,
     result_ty: TypeSlot,
-    module: &Module<B, Unverified>,
+    module_ref: ModuleRef<'_, B, C>,
 ) -> PhiCoherenceViolation {
-    let module_ref = module.module_ref();
     match violation {
         PhiViolation::CountMismatch { entries, preds } => PhiCoherenceViolation::CountMismatch {
             entries,
@@ -231,12 +230,15 @@ pub(crate) fn describe_phi_violation<B: ModuleBrand>(
 /// without notice. The parser calls this at end-of-function-parse so it
 /// applies the exact same coherence algorithm as the verifier. Returns
 /// the first violation encountered (block order, then phi order).
+/// Admission reads from the function's own module and refuses an
+/// interrupted publication before traversing any blocks.
 #[doc(hidden)]
-pub fn check_function_phi_coherence<'ctx, B: ModuleBrand, C: Capability>(
-    module: &'ctx Module<B, Unverified>,
-    function: FunctionValue<'ctx, Dyn, B, C>,
-) -> Result<(), PhiCoherenceError<B>> {
-    let ctx = module.core_ref().context();
+pub fn check_function_phi_coherence<B: ModuleBrand, C: Capability>(
+    function: FunctionValue<'_, Dyn, B, C>,
+) -> IrResult<Option<PhiCoherenceError<B>>> {
+    let module = function.as_erased().module;
+    module.require_live(function.slot_trusting_same_module())?;
+    let ctx = module.context();
 
     // Predecessor multiset per block: walk every block's terminator
     // successors and invert the edges (duplicate CFG edges preserved so
@@ -257,7 +259,7 @@ pub fn check_function_phi_coherence<'ctx, B: ModuleBrand, C: Capability>(
             .get(&block_id)
             .map(|v| v.as_slice())
             .unwrap_or(&[]);
-        for inst in block.instructions() {
+        for inst in block.stored_instructions() {
             // Phi nodes are grouped at the top of the block; stop at the
             // first non-phi.
             let phi = match &inst.as_erased().data().kind {
@@ -267,9 +269,6 @@ pub fn check_function_phi_coherence<'ctx, B: ModuleBrand, C: Capability>(
                 },
                 _ => break,
             };
-            // boundary (F2): Task 27
-            // `function`'s type slot is read against `module`'s arena below
-            // (`value_ty_of`, the renderer); nothing proves the two agree.
             let result_ty = inst.ty().slot_trusting_same_module();
             let incoming: Vec<(ValueSlot, ValueSlot)> = phi
                 .incoming
@@ -278,14 +277,14 @@ pub fn check_function_phi_coherence<'ctx, B: ModuleBrand, C: Capability>(
                 .map(|(v, b)| (v.get(), *b))
                 .collect();
             if let Err(violation) = check_phi_incoming(result_ty, &incoming, preds, &value_ty_of) {
-                return Err(PhiCoherenceError {
+                return Ok(Some(PhiCoherenceError {
                     phi: inst.to_erased().id(),
                     violation: describe_phi_violation(violation, result_ty, module),
-                });
+                }));
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

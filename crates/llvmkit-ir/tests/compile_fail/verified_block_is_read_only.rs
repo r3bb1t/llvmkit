@@ -82,7 +82,11 @@ fn main() {
             .entry_block()
             .expect("a definition")
     };
-    let first = block().instructions().next().expect("the ret");
+    let first = block()
+        .instructions()
+        .expect("live block")
+        .next()
+        .expect("the ret");
 
     block().set_name(&mut other_key, "renamed").expect("set");
     block().clear_name(&mut other_key);

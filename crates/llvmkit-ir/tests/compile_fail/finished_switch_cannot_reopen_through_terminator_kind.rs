@@ -36,7 +36,9 @@ fn main() {
     let (sealed, switch) = b.switch_dyn(cond, dest_label, "").unwrap();
     let _closed = switch.finish();
 
-    if let Some(TerminatorKind::Switch(reopened)) = sealed.terminator().unwrap().terminator_kind() {
+    if let Some(TerminatorKind::Switch(reopened)) =
+        sealed.terminator().unwrap().unwrap().terminator_kind()
+    {
         let _ = reopened.add_case(i32_ty.const_int(1_i32), dest_label);
     }
 }

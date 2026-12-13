@@ -320,7 +320,11 @@ fn parser_object_locations() {
             FileLocRange::new(FileLoc::new(2, 4), FileLoc::new(2, 21)),
             FileLocRange::new(FileLoc::new(3, 4), FileLoc::new(3, 14)),
         ];
-        for (instruction, expected) in entry_bb.instructions().zip(instruction_locations) {
+        for (instruction, expected) in entry_bb
+            .instructions()
+            .expect("live fixture block")
+            .zip(instruction_locations)
+        {
             let loc = context
                 .instruction_location(&instruction)
                 .expect("the instruction has a recorded range");
@@ -561,9 +565,7 @@ fn the_summary_index_scaffold_module_keeps_its_own_name() {
     const PARSER_RS: &str = include_str!("../src/parser.rs");
 
     assert!(
-        PARSER_RS.contains(
-            r#"let mut module = Module::dynamic("summary").expect("create test module");"#
-        ),
+        PARSER_RS.contains(r#"let mut module = Module::dynamic("summary")?;"#),
         "parse_summary_index_assembly's scaffold module must keep its own name: \
          upstream's parseSummaryIndexAssembly builds no Module at all, so there \
          is no identifier to match and routing this site through the \

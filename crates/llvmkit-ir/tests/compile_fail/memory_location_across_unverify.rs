@@ -12,6 +12,7 @@ fn query_then_edit(owner: Module<DynBrand, Verified>) {
         .next()
         .unwrap()
         .instructions()
+        .expect("live block")
         .next()
         .unwrap();
     let access = owner

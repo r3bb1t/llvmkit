@@ -141,23 +141,24 @@ struct LocatedInstruction<'read, B: ModuleBrand> {
 fn instructions<B: ModuleBrand>(
     read: VerifiedRead<'_, B>,
     function: Function<B>,
-) -> Result<impl Iterator<Item = LocatedInstruction<'_, B>>, BodyGap> {
-    let body = read.module().resolve(function).expect("live ID");
-    let block = body
+) -> IrResult<Option<impl Iterator<Item = LocatedInstruction<'_, B>>>> {
+    let body = read.module().resolve(function)?;
+    let Some(block) = body
         .entry_block()
         .filter(|_| body.basic_blocks().len() == 1)
-        .ok_or(BodyGap::ControlFlow)?;
-    Ok(block
-        .instructions()
-        .enumerate()
-        .map(move |(index, instruction)| LocatedInstruction {
+    else {
+        return Ok(None);
+    };
+    Ok(Some(block.instructions()?.enumerate().map(
+        move |(index, instruction)| LocatedInstruction {
             site: Site {
                 function,
                 index,
                 instruction: instruction.to_erased().id(),
             },
             instruction,
-        }))
+        },
+    )))
 }
 
 struct Frame<B: ModuleBrand, I> {
@@ -166,31 +167,29 @@ struct Frame<B: ModuleBrand, I> {
     body: I,
 }
 
+type WorkerFrame<B, I> = Result<Frame<B, I>, Gap<B>>;
+
 fn worker_frame<B: ModuleBrand>(
     read: VerifiedRead<'_, B>,
     function: Function<B>,
     caller: Option<Site<B>>,
-) -> Result<Frame<B, impl Iterator<Item = LocatedInstruction<'_, B>>>, Gap<B>> {
-    let body = if read
-        .module()
-        .resolve(function)
-        .expect("live ID")
-        .has_exact_definition()
-    {
-        instructions(read, function)
+) -> IrResult<WorkerFrame<B, impl Iterator<Item = LocatedInstruction<'_, B>>>> {
+    let body = if read.module().resolve(function)?.has_exact_definition() {
+        instructions(read, function)?.ok_or(BodyGap::ControlFlow)
     } else {
         Err(BodyGap::Inexact)
     };
-    body.map(|body| Frame {
-        function,
-        caller,
-        body,
-    })
-    .map_err(|reason| Gap::Body {
-        function,
-        reason,
-        caller,
-    })
+    Ok(body
+        .map(|body| Frame {
+            function,
+            caller,
+            body,
+        })
+        .map_err(|reason| Gap::Body {
+            function,
+            reason,
+            caller,
+        }))
 }
 
 impl<B: ModuleBrand> Worker<B> {
@@ -202,7 +201,7 @@ impl<B: ModuleBrand> Worker<B> {
             gaps: Vec::new(),
         };
         let mut locks = Lockset::default();
-        let root = match worker_frame(read, entry.as_function().as_dyn(), None) {
+        let root = match worker_frame(read, entry.as_function().as_dyn(), None)? {
             Ok(root) => root,
             Err(gap) => {
                 worker.gaps.push(gap);
@@ -239,7 +238,7 @@ impl<B: ModuleBrand> Worker<B> {
                             // an active call before it can return to its caller.
                             break;
                         }
-                        match worker_frame(read, target, Some(site)) {
+                        match worker_frame(read, target, Some(site))? {
                             Ok(frame) => frames.push(frame),
                             Err(gap) => {
                                 worker.gaps.push(gap);
@@ -295,13 +294,13 @@ pub(super) fn analyze<B: ModuleBrand>(
         workers: Vec::new(),
         gaps: Vec::new(),
     };
-    let body = match instructions(read, coordinator) {
-        Ok(body) => body,
-        Err(reason) => {
+    let body = match instructions(read, coordinator)? {
+        Some(body) => body,
+        None => {
             scan.gaps.push(Gap::Body {
                 function: coordinator,
                 caller: None,
-                reason,
+                reason: BodyGap::ControlFlow,
             });
             return Ok(scan);
         }

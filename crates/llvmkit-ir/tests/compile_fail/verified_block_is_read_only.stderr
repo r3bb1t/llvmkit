@@ -19,9 +19,9 @@ help: consider further restricting type parameter `C` with trait `CanMutate`
    |                                             +++++++++++++++++++++++
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:87:13
+  --> tests/compile_fail/verified_block_is_read_only.rs:91:13
    |
-87 |     block().set_name(&mut other_key, "renamed").expect("set");
+91 |     block().set_name(&mut other_key, "renamed").expect("set");
    |             ^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -41,9 +41,9 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params,
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Term, B, Params, C>::set_name`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:88:13
+  --> tests/compile_fail/verified_block_is_read_only.rs:92:13
    |
-88 |     block().clear_name(&mut other_key);
+92 |     block().clear_name(&mut other_key);
    |             ^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -63,9 +63,9 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params,
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Term, B, Params, C>::clear_name`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:89:23
+  --> tests/compile_fail/verified_block_is_read_only.rs:93:23
    |
-89 |     SetName::set_name(block(), &mut other_key, "renamed").expect("set");
+93 |     SetName::set_name(block(), &mut other_key, "renamed").expect("set");
    |     ----------------- ^^^^^^^ this handle was minted read-only
    |     |
    |     required by a bound introduced by this call
@@ -80,9 +80,9 @@ help: the trait `CanMutate` is implemented for `Mutable`
    = note: required for `llvmkit_ir::BasicBlock<'_, Dyn, Terminated, DynBrand, BlockParamsDyn, llvmkit_ir::ReadOnly>` to implement `SetName<'_, DynBrand>`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:90:13
+  --> tests/compile_fail/verified_block_is_read_only.rs:94:13
    |
-90 |     block().splice_into(&mut other_key, dest).expect("splice");
+94 |     block().splice_into(&mut other_key, dest).expect("splice");
    |             ^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -102,9 +102,9 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Term, B, Params,
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Term, B, Params, C>::splice_into`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:91:21
+  --> tests/compile_fail/verified_block_is_read_only.rs:95:21
    |
-91 |     let _ = block().split_at(&mut other_key, &first, "tail");
+95 |     let _ = block().split_at(&mut other_key, &first, "tail");
    |                     ^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -124,9 +124,9 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Terminated, B, P
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Terminated, B, Params, C>::split_at`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:92:21
+  --> tests/compile_fail/verified_block_is_read_only.rs:96:21
    |
-92 |     let _ = block().split_before(&mut other_key, &first, "tail");
+96 |     let _ = block().split_before(&mut other_key, &first, "tail");
    |                     ^^^^^^^^^^^^ this handle was minted read-only
    |
    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
@@ -146,23 +146,23 @@ note: required by a bound in `llvmkit_ir::BasicBlock::<'ctx, R, Terminated, B, P
    |            ^^^^^^^^^ required by this bound in `BasicBlock::<'ctx, R, Terminated, B, Params, C>::split_before`
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
-  --> tests/compile_fail/verified_block_is_read_only.rs:96:10
-   |
-96 |         .set_name(&mut other_key, "renamed");
-   |          ^^^^^^^^ this handle was minted read-only
-   |
-   = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
-   = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
+   --> tests/compile_fail/verified_block_is_read_only.rs:100:10
+    |
+100 |         .set_name(&mut other_key, "renamed");
+    |          ^^^^^^^^ this handle was minted read-only
+    |
+    = help: the trait `CanMutate` is not implemented for `llvmkit_ir::ReadOnly`
+    = note: mutation needs a handle minted from `&Module<B, Unverified>` — `Module::resolve` on an unverified module; a `Module<B, Verified>`, a `ModuleView` and a read-only pass context mint `ReadOnly` handles
 help: the trait `CanMutate` is implemented for `Mutable`
-  --> src/capability.rs
-   |
-   | impl CanMutate for Mutable {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   --> src/capability.rs
+    |
+    | impl CanMutate for Mutable {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `FunctionValue::<'ctx, R, B, C>::set_name`
-  --> src/function.rs
-   |
-   |     pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
-   |            -------- required by a bound in this associated function
+   --> src/function.rs
+    |
+    |     pub fn set_name<Name>(self, key: &mut LayoutToken<'ctx, B>, name: Name) -> IrResult<()>
+    |            -------- required by a bound in this associated function
 ...
-   |         C: CanMutate,
-   |            ^^^^^^^^^ required by this bound in `FunctionValue::<'ctx, R, B, C>::set_name`
+    |         C: CanMutate,
+    |            ^^^^^^^^^ required by this bound in `FunctionValue::<'ctx, R, B, C>::set_name`

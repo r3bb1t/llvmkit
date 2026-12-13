@@ -700,6 +700,50 @@ passed seven checks. Formatting and strict all-targets Clippy passed.
 The remaining lookup, folding and publication audits and the final
 matched gate still apply.
 
+### M5 formatting, module identities and fold admission
+
+Checkpoint `b9aa737c` protects a standalone type render across sink
+callbacks. The new regression permits a rename after a formatting error,
+while a rename between repeated occurrences is refused. The
+`asm_writer_basic` and provenance targets passed 19 and seven checks on
+tree `bfd4daed6c7ce4e42a5252f7995ad7ff627d766b`.
+
+Checkpoint `6f2464115f97e5b61ee9bd4c839f6f9f9bc51615` reserves each
+runtime module tag once. A test with a local counter reaches the final tag
+without modifying the process counter. The failing snapshot reissued tag
+one after wraparound. Dynamic construction now returns
+`Result<Module<DynBrand>, ModuleIdExhausted>`. Named construction also
+checks brand conflicts, and exhaustion leaves a free registry entry
+unclaimed. Dynamic parsing can report the same limit before lexing.
+The Rust 1.96.0 library and focused ownership, parser and assembly
+targets counted 683 passes on tree
+`6c52bc6fa1c30168db4c0a66366b9106845c4f03`. Strict Clippy passed.
+The compiler-test and registry targets passed on the checkpoint's tree
+`464a3022ec19dc0f2c484e2a6cd88736a6d384c1` without fixture updates.
+Strict rustdoc and the 61 active doctests passed.
+
+Checkpoint `e2f98866d5b52f5717aeaa01a322139169189632` checks block
+liveness and coherence before returning count or emptiness. The check is
+constant time and uses the existing block payload. Live orphan blocks
+can still report their count. A retired or interrupted block refuses a
+fresh query. The assembler keeps its internal diagnostic reads.
+
+The DataLayout-aware folder admits the full list of constants before
+recursively folding them. This avoids publishing an earlier GEP
+simplification when a later operand is pending. The libcall folder
+checks stored bundle inputs even when the caller provides the formal
+arguments. Both regressions build incomplete IR and demonstrate that
+folding resumes after reference replacement. The two block regressions
+extend their existing retirement and caught-unwind cases. The
+`--lib` and `ordinary_forward_folding` targets reproduced the four
+failures on tree `86ac5f51343661f0fd1f6492305c2b0ce49a9611`.
+The corresponding green checkpoint tree
+`ed1769954d0ee8cae6a6b7083c5063cc6e44490c` passed 753 focused tests
+including both targets, analysis folding, pipeline, resource bounds
+and provenance. Formatting and strict all-targets Clippy passed.
+The unnamed Record example matched the pinned M4 output, including
+LLVM 22.1.4 assembly, verification and use-list order.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

@@ -31,7 +31,7 @@ impl<B: ModuleBrand> FunctionPass<B> for StaleRead {
     {
         let mut reshape = cx.mutate();
         let entry = reshape.function().entry_block().expect("definition");
-        let before = entry.instructions().next().expect("an instruction");
+        let before = entry.instructions()?.next().expect("an instruction");
 
         // Read a CFG analysis mid-reshape (reference tied to `&mut reshape`)...
         let dt = reshape.analysis_repaired::<DominatorTreeAnalysis, _>()?;

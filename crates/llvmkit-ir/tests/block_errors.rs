@@ -79,7 +79,7 @@ fn an_orphan_block_refuses_to_split() -> Result<(), IrError> {
         .position_at_end(orphan)?
         .br(target.id())?;
     let ret = terminated
-        .instructions()
+        .instructions()?
         .next()
         .expect("the orphan holds its `ret`");
     let err = refusal(

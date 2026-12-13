@@ -124,7 +124,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
             .collect::<IrResult<HashSet<_>>>()?;
         let dispatch = module.resolve(dispatch)?.to_block::<Unterminated>();
         let branch = dispatch
-            .terminator()
+            .stored_last_instruction()
             .ok_or(RegionCloneError::InvalidEntryEdge)?;
         let ValueKindData::Instruction(branch_data) = &module_ref
             .value_data(branch.slot_trusting_same_module())
@@ -197,7 +197,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
             {
                 return Err(RegionCloneError::ReferencedBlock.into());
             }
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 let opcode = instruction.opcode();
                 if !is_computation(opcode)
                     && !matches!(
@@ -328,7 +328,7 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
         let name = source.name().map_or_else(String::new, |name| name + suffix);
         let block = names.prepare(&name)?;
         let mut body = Vec::new();
-        for instruction in source.instructions() {
+        for instruction in source.stored_instructions() {
             let name = instruction
                 .name()
                 .map(|name| names.prepare(&(name + suffix)))

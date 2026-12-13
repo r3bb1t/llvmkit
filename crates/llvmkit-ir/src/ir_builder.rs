@@ -1307,7 +1307,10 @@ where
     where
         S: Repositionable,
     {
-        if bb.terminator().is_some_and(|last| last.is_terminator()) {
+        if bb
+            .stored_last_instruction()
+            .is_some_and(|last| last.is_terminator())
+        {
             return Err(BuilderError::PositionAfterTerminator.into());
         }
         // Same-module block: callers admitted ownership and liveness before reading the end.
@@ -1424,7 +1427,7 @@ where
         // `BasicBlock::getFirstNonPHIOrDbgOrAlloca`. We don't ship phi/dbg
         // filters yet, so the practical filter here is alloca-only.
         let mut anchor: Option<ValueSlot> = None;
-        for inst in entry.instructions() {
+        for inst in entry.stored_instructions() {
             match inst.kind() {
                 Some(InstructionKind::Alloca(_)) => continue,
                 _ => {
@@ -1525,7 +1528,7 @@ where
         let insert_block: BasicBlock<'ctx, R, Unterminated, B> = label.to_block();
         match ip.before {
             None if insert_block
-                .terminator()
+                .stored_last_instruction()
                 .is_some_and(|inst| inst.is_terminator()) =>
             {
                 return Err(BuilderError::RestoreAfterTerminator.into());
@@ -13597,7 +13600,7 @@ mod tests {
         // rather than a `TypeMismatch { expected: Integer, got: Integer }`
         // that could not say which width was wrong.
         assert_eq!(err, IrError::OperandWidthMismatch { lhs: 32, rhs: 64 });
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instructions()?.len(), 0);
         Ok(())
     }
 
@@ -13647,7 +13650,7 @@ mod tests {
             .expect_err("wrong-width fold result must be rejected at a static width too");
 
         assert_eq!(err, IrError::OperandWidthMismatch { lhs: 32, rhs: 64 });
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instructions()?.len(), 0);
         Ok(())
     }
 
@@ -13689,7 +13692,7 @@ mod tests {
             .expect_err("wrong-width cast fold result must be rejected at a static width");
 
         assert_eq!(err, IrError::OperandWidthMismatch { lhs: 32, rhs: 64 });
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instructions()?.len(), 0);
         Ok(())
     }
 
@@ -13737,7 +13740,7 @@ mod tests {
                 got: f64_ty.as_type().rendered(),
             }
         );
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instructions()?.len(), 0);
         Ok(())
     }
 
@@ -13783,7 +13786,7 @@ mod tests {
                 got: f64_ty.as_type().rendered(),
             }
         );
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instructions()?.len(), 0);
         Ok(())
     }
 }

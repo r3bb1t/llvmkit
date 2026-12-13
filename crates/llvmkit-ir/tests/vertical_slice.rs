@@ -58,7 +58,7 @@ fn vertical_slice_compiles_and_runs() -> Result<(), IrError> {
     assert_eq!(m.resolve(f)?.basic_blocks().count(), 1);
 
     // Terminator is a Ret.
-    let term = entry.terminator().expect("entry must have a terminator");
+    let term = entry.terminator()?.expect("entry must have a terminator");
     assert!(matches!(
         term.terminator_kind(),
         Some(TerminatorKind::Ret(_))

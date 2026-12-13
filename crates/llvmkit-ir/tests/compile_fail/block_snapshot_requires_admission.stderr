@@ -1,0 +1,14 @@
+error[E0277]: `BasicBlockView<'_, DynBrand>` is not an iterator
+ --> tests/compile_fail/block_snapshot_requires_admission.rs:7:24
+  |
+7 |     for instruction in block {
+  |                        ^^^^^ `BasicBlockView<'_, DynBrand>` is not an iterator
+  |
+  = help: the trait `Iterator` is not implemented for `BasicBlockView<'_, DynBrand>`
+help: the trait `IntoIterator` is implemented for `BasicBlockView<'_, B, InFunction<'_, '_>>`
+ --> src/pass_context.rs
+  |
+  | / impl<'ctx, 'module, 'function, B: ModuleBrand> IntoIterator
+  | |     for BasicBlockView<'ctx, B, crate::InFunction<'module, 'function>>
+  | |______________________________________________________________________^
+  = note: required for `BasicBlockView<'_, DynBrand>` to implement `IntoIterator`

@@ -31,7 +31,7 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseUnderBuilder {
         let entry = patch.function().entry_block().expect("definition");
         let anchor = entry.placed_instructions()?.next().expect("instruction");
         let doomed = entry
-            .instructions()
+            .instructions()?
             .next()
             .and_then(|instruction| instruction.as_non_terminator())
             .expect("a non-terminator");

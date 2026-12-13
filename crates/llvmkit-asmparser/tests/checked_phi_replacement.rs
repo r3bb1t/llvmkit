@@ -39,7 +39,7 @@ join:
                 };
                 let parallel = block("parallel").id();
                 let Some(InstructionKind::Phi(phi)) =
-                    block("join").instructions().next().unwrap().kind()
+                    block("join").instructions()?.next().unwrap().kind()
                 else {
                     panic!("expected phi");
                 };
@@ -98,7 +98,7 @@ join:
                     let pred = function.entry_block().unwrap().id();
                     let block = function.basic_blocks().nth(1).unwrap();
                     let Some(InstructionKind::Phi(phi)) =
-                        block.instructions().next().unwrap().kind()
+                        block.instructions()?.next().unwrap().kind()
                     else {
                         panic!("expected phi");
                     };
@@ -129,7 +129,7 @@ join:
                     assert!(worklist.step().is_none());
                 }
                 let block = editor.function().basic_blocks().nth(1).unwrap();
-                let Some(InstructionKind::Phi(phi)) = block.instructions().next().unwrap().kind()
+                let Some(InstructionKind::Phi(phi)) = block.instructions()?.next().unwrap().kind()
                 else {
                     panic!("expected phi");
                 };
@@ -193,7 +193,7 @@ exit:
                 let entry = function.entry_block().unwrap();
                 assert!(dominance.result().is_reachable_from_entry(entry));
                 entry
-                    .instructions()
+                    .instructions()?
                     .next()
                     .unwrap()
                     .as_computation()
@@ -205,12 +205,12 @@ exit:
         phases.edit(|editor| {
             let function = editor.function();
             let mut blocks = function.basic_blocks();
-            let mut entry = blocks.next().unwrap().instructions();
+            let mut entry = blocks.next().unwrap().instructions()?;
             let sum = entry.next().unwrap();
             let cmp = entry.next().unwrap().as_computation().unwrap();
             let left = blocks.next().unwrap().id();
             let right = blocks.next().unwrap().id();
-            let mut join = blocks.next().unwrap().instructions();
+            let mut join = blocks.next().unwrap().instructions()?;
             let exit = blocks.last().unwrap().id();
             let Some(InstructionKind::Phi(phi)) = join.next().unwrap().kind() else {
                 panic!("expected phi");

@@ -215,7 +215,7 @@ pub(super) fn insert_phi_batch<'edit, 'ctx: 'edit, B: ModuleBrand>(
             cfg.predecessor_slots(target.block),
             &Operand::ty,
         ) {
-            return Err(describe_phi_violation(violation, target.ty, module).into());
+            return Err(describe_phi_violation(violation, target.ty, module.module_ref()).into());
         }
 
         for &(operand, predecessor) in &incoming {
@@ -276,7 +276,7 @@ pub(super) fn insert_phi_batch<'edit, 'ctx: 'edit, B: ModuleBrand>(
                     phi.block, module_ref, label,
                 );
                 if let Some(first) = block
-                    .instructions()
+                    .stored_instructions()
                     .find(|view| !matches!(view.kind(), Some(crate::InstructionKind::Phi(_))))
                 {
                     crate::instruction::copy_debug_location(

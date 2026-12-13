@@ -203,7 +203,12 @@ fn a_direct_debug_operand_registers_one_record_use() {
         .resolve(module.function_dyn("f").unwrap())
         .expect("live ID");
     let block = function.basic_blocks().next().unwrap();
-    let local = block.instructions().next().unwrap().to_erased();
+    let local = block
+        .instructions()
+        .expect("live fixture block")
+        .next()
+        .unwrap()
+        .to_erased();
     assert_eq!(local.users().count(), 0);
     assert_eq!(local.num_uses(), 1);
     assert!(module.to_string().contains("#dbg_value(i32 %local,"));
@@ -236,6 +241,7 @@ eh:
         .next()
         .unwrap()
         .instructions()
+        .expect("live fixture block")
         .next()
         .unwrap();
     assert_eq!(invoke.to_erased().num_uses(), 2);

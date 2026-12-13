@@ -78,14 +78,14 @@ fn main() -> Result<(), ExampleError> {
                 .resolve(increment)?
                 .entry_block()
                 .expect("increment has a body")
-                .instructions()
+                .instructions()?
                 .next()
                 .expect("load");
             let update_call = module
                 .resolve(update)?
                 .entry_block()
                 .expect("update has a body")
-                .instructions()
+                .instructions()?
                 .next()
                 .expect("call");
             let counter_load = read.memory_instruction(counter_load)?;
@@ -107,7 +107,7 @@ fn main() -> Result<(), ExampleError> {
                 .resolve(read_untouched)?
                 .entry_block()
                 .expect("function body");
-            let mut instructions = body.instructions();
+            let mut instructions = body.instructions()?;
             let call = alias.memory_instruction(instructions.next().expect("call"))?;
             let load = alias.memory_instruction(instructions.next().expect("load"))?;
             let location = load.single_access_location().expect("load location");

@@ -1423,7 +1423,7 @@ mod emission_tests {
         let body = ir.to_string();
         assert!(body.contains("%p.x = insertvalue"));
         assert!(!body.contains("%p.y = insertvalue"));
-        assert_eq!(builder.into_insert_block().instructions().count(), 1);
+        assert_eq!(builder.into_insert_block().instructions()?.count(), 1);
         ir.core_ref().require_coherent()
     }
 
@@ -1468,7 +1468,7 @@ mod emission_tests {
                 .map(|_| ())),
             Err(IrError::EditRevisionExhausted)
         ));
-        assert_eq!(builder.into_insert_block().instructions().count(), 2);
+        assert_eq!(builder.into_insert_block().instructions()?.count(), 2);
         core.require_coherent()
     }
 
@@ -1579,7 +1579,7 @@ mod emission_tests {
         let wide = builder.zext(masked, ir.i32_type(), "wide")?;
         builder.ret(wide)?;
 
-        let mut instructions = view.as_function().entry_block().unwrap().instructions();
+        let mut instructions = view.as_function().entry_block().unwrap().instructions()?;
         let masked = instructions.next().unwrap().as_computation().unwrap();
         let wide = instructions.next().unwrap();
         let core = ir.core_ref();
@@ -1639,7 +1639,7 @@ mod emission_tests {
         let function = ir.as_view().functions()?.next().unwrap();
         ir.core_ref().edit_revision.set(u64::MAX - 2);
         let mut editor = FnPatch::<_, ()>::new(key, function, ());
-        let mut instructions = function.entry_block().unwrap().instructions();
+        let mut instructions = function.entry_block().unwrap().instructions()?;
         let sum = instructions.next().unwrap().as_computation().unwrap();
         let ret = instructions.last().unwrap().placed().unwrap();
         assert!(!editor.is_dirty());
@@ -1971,7 +1971,7 @@ mod emission_tests {
         assert_eq!(builder.gep(ty, base, [index], "b")?, folded);
         assert!(after == ir.as_view().analysis_revision());
         assert_eq!(base.as_erased().num_uses(), 1);
-        assert_eq!(builder.insert_block().instructions().count(), 0);
+        assert_eq!(builder.insert_block().instructions()?.count(), 0);
         builder.ret(ty.const_zero())?;
         module.verify().map(|_| ())
     }
@@ -4599,7 +4599,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
                 functions.push((data, align, attributes));
             }
             for block in function.basic_blocks() {
-                for instruction in block.instructions() {
+                for instruction in block.stored_instructions() {
                     let ValueKindData::Instruction(data) = &instruction.to_erased().data().kind
                     else {
                         continue;

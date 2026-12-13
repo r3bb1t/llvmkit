@@ -96,7 +96,7 @@ fn evaluate<B: ModuleBrand>(
     for instruction in alias
         .function()
         .basic_blocks()
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.stored_instructions())
     {
         let (pointer, access_type, decorated) = match instruction.classify() {
             Inst(Load(load)) => (load.pointer(), load.loaded_ty(), &mut loads),

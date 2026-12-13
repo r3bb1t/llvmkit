@@ -257,7 +257,7 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     let view = dead.as_view();
     let opcode = view.opcode();
     let block = function.as_function().entry_block().expect("definition");
-    let before = block.instructions();
+    let before = block.instructions()?;
     assert_eq!(ir.instruction_count(), 2);
     let detached = dead.detach_from_parent(&mut key)?;
     assert_eq!(ir.instruction_count(), 1);
@@ -276,7 +276,12 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     assert!(live.placed().is_some());
     let retained = function.as_function().entry_block().expect("definition");
     let history = retained.placed_instructions()?;
-    assert!(retained.first_insertion_anchor().is_some());
+    assert!(retained.first_insertion_anchor()?.is_some());
+    assert_eq!(
+        retained.terminator()?.map(|last| last.opcode()),
+        Some(crate::instr_types::Opcode::Add)
+    );
+    assert_eq!(retained.successors()?.len(), 0);
     list.push(live.to_erased().id());
     {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
@@ -288,7 +293,18 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
         retained.placed_instructions(),
         Err(IrError::MutationInterrupted)
     ));
-    assert!(retained.first_insertion_anchor().is_none());
+    assert!(matches!(
+        retained.first_insertion_anchor(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        retained.terminator(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        retained.successors(),
+        Err(IrError::MutationInterrupted)
+    ));
     assert!(live.as_non_terminator().is_none());
     assert!(live.as_computation().is_none());
     Ok(())

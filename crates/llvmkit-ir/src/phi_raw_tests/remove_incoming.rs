@@ -254,7 +254,7 @@ fn remove_incoming_never_deletes_an_emptied_phi() -> Result<(), IrError> {
         .basic_blocks()
         .find(|bb| bb.name().as_deref() == Some("join"))
         .expect("join block")
-        .instructions()
+        .instructions()?
         .any(|inst| matches!(inst.kind(), Some(InstructionKind::Phi(_))));
     assert!(still_there, "an emptied phi must not be self-erased");
     Ok(())

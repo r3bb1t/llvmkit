@@ -1349,7 +1349,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             self.module.proven_mutable(),
             value.ty().slot_trusting_same_module(),
         );
-        if block.terminator().is_some_and(|inst| inst.is_terminator()) {
+        if block
+            .stored_last_instruction()
+            .is_some_and(|inst| inst.is_terminator())
+        {
             return Err(BlockError::InsertionIntoTerminatedBlock.into());
         }
         Ok(block)

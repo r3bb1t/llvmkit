@@ -278,7 +278,7 @@ mod tests {
             .entry_block()
             .expect("definition has an entry block")
             .as_basic_block()
-            .terminator()
+            .terminator()?
             .expect("block is terminated by the ret")
             .to_erased()
             .id();

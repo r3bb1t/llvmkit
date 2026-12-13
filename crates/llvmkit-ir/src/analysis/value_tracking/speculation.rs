@@ -381,9 +381,10 @@ pub fn is_guaranteed_to_transfer_execution_to_successor<
 pub fn block_transfers_execution_to_successor<'ctx, B: ModuleBrand + 'ctx>(
     block: BasicBlockView<'ctx, B>,
 ) -> bool {
-    block
-        .instructions()
-        .all(|instruction| is_guaranteed_to_transfer_execution_to_successor(&instruction))
+    block.instructions().is_ok_and(|mut instructions| {
+        instructions
+            .all(|instruction| is_guaranteed_to_transfer_execution_to_successor(&instruction))
+    })
 }
 
 /// Whether every instruction in `instructions` transfers execution to its
@@ -445,7 +446,10 @@ pub fn is_guaranteed_to_execute_for_every_iteration<'ctx, B: ModuleBrand + 'ctx,
     if instruction.parent() != Some(loop_header.id()) {
         return false;
     }
-    for candidate in loop_header.instructions() {
+    let Ok(instructions) = loop_header.instructions() else {
+        return false;
+    };
+    for candidate in instructions {
         // boundary (F2): Task 27
         // The loop header's instructions against the caller's instruction.
         if candidate.slot_trusting_same_module() == instruction.slot_trusting_same_module() {

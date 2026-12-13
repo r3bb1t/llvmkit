@@ -141,7 +141,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
             let read_instruction = |function: FunctionId<Dyn, DynBrand>| {
                 let function = read.module().resolve(function).expect("live ID");
                 let block = function.entry_block().unwrap();
-                read.memory_instruction(block.instructions().next().unwrap())
+                read.memory_instruction(block.instructions()?.next().unwrap())
             };
             let call = read_instruction(update)?;
             let location = read_instruction(increment)?
@@ -151,7 +151,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
             assert_eq!(bound, effects.global_mod_ref(update, counter)?);
             let alias = AAResults::with_basic_aa(&read, update)?.with_globals_mod_ref(&input)?;
             let block = read.module().resolve(update)?.entry_block().unwrap();
-            let load = alias.memory_instruction(block.instructions().nth(1).unwrap())?;
+            let load = alias.memory_instruction(block.instructions()?.nth(1).unwrap())?;
             let caller_location = load.single_access_location().unwrap();
             let combined = alias.mod_ref_at(&call, &caller_location)?;
             assert_eq!(Some(combined), bound);
@@ -166,7 +166,7 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
                 .function()
                 .entry_block()
                 .unwrap()
-                .instructions()
+                .instructions()?
                 .nth(2)
                 .unwrap()
                 .as_non_terminator()
@@ -295,7 +295,7 @@ fn effectful_operand_bundle_prevents_a_callers_summary() -> IrResult<()> {
             );
             assert_eq!(effects.result().global_mod_ref(caller, counter)?, None);
             let block = read.module().resolve(caller)?.entry_block().unwrap();
-            let mut instructions = block.instructions();
+            let mut instructions = block.instructions()?;
             let call = read.memory_instruction(instructions.next().unwrap())?;
             let load = read.memory_instruction(instructions.next().unwrap())?;
             let location = load.single_access_location().unwrap();
@@ -425,7 +425,7 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
                 .resolve(foreign_update)?
                 .entry_block()
                 .unwrap()
-                .instructions()
+                .instructions()?
                 .next()
                 .unwrap();
             let foreign_call = foreign.memory_instruction(foreign_instruction)?;
@@ -434,7 +434,7 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
                 .resolve(increment)?
                 .entry_block()
                 .unwrap()
-                .instructions()
+                .instructions()?
                 .next()
                 .unwrap();
             let location = read
@@ -478,7 +478,7 @@ fn call_effects_rule_out_a_pointer_loaded_from_another_global() -> IrResult<()> 
               -> IrResult<()> {
             let function = read.module().resolve(main)?;
             let blocks = function.basic_blocks().collect::<Vec<_>>();
-            let mut loop_instructions = blocks[1].instructions();
+            let mut loop_instructions = blocks[1].instructions()?;
             let load = loop_instructions.nth(1).unwrap();
             let load = read.memory_instruction(load)?;
             let location = load.single_access_location().unwrap();
@@ -486,7 +486,7 @@ fn call_effects_rule_out_a_pointer_loaded_from_another_global() -> IrResult<()> 
                 .find(|instruction| instruction.opcode() == Opcode::Call)
                 .unwrap();
             let bar = blocks[0]
-                .instructions()
+                .instructions()?
                 .find(|instruction| instruction.opcode() == Opcode::Call)
                 .unwrap();
             assert_eq!(
@@ -554,7 +554,7 @@ fn call_effects_include_the_actual_argument_and_guard_escaping_local_functions()
                   -> IrResult<()> {
                 let function = read.module().resolve(reader)?;
                 let block = function.entry_block().unwrap();
-                let mut instructions = block.instructions();
+                let mut instructions = block.instructions()?;
                 let call = read.memory_instruction(instructions.next().unwrap())?;
                 let load = read.memory_instruction(instructions.next().unwrap())?;
                 let location = load.single_access_location().unwrap();

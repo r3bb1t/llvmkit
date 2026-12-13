@@ -111,7 +111,6 @@ crates/llvmkit-ir/src/pass_access.rs::preserved_floor_values
 crates/llvmkit-ir/src/pass_access.rs::verdict_fold_over_members
 crates/llvmkit-ir/src/pass_access.rs::verdict_join_truth_table
 crates/llvmkit-ir/src/pass_context.rs::analysis_repaired_reflects_the_edit
-crates/llvmkit-ir/src/pass_context.rs::basic_block_view_into_iter_yields_instructions_in_order
 crates/llvmkit-ir/src/pass_context.rs::body_instructions_early_inc_erase_of_yielded
 crates/llvmkit-ir/src/pass_context.rs::erase_pushes_operands_onto_active_worklist
 crates/llvmkit-ir/src/pass_context.rs::function_view_into_iter_yields_blocks_in_order

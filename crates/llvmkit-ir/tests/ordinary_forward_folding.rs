@@ -275,7 +275,7 @@ fn ordinary_integer_and_cast_folds_reject_nested_substitutions() -> IrResult<()>
         builder.zext(1_i8, ty, "cast"),
         Err(IrError::Builder(BuilderError::OperandUnavailable))
     ));
-    assert_eq!(builder.insert_block().instructions().len(), 0);
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
     builder.ret(0_i32)?;
     module.verify().map(|_| ())
 }
@@ -307,7 +307,7 @@ fn ordinary_floating_point_folds_reject_pending_substitutions() -> IrResult<()> 
         builder.ui_to_fp(1_i32, ty, "cast"),
         Err(IrError::Builder(BuilderError::OperandUnavailable))
     ));
-    assert_eq!(builder.insert_block().instructions().len(), 0);
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
     builder.ret(0_f32)?;
     module.verify().map(|_| ())
 }
@@ -484,7 +484,7 @@ fn comparison_substitutions_check_the_owner_before_the_width() -> IrResult<()> {
         builder.pointer_cmp(llvmkit_ir::IntPredicate::Eq, null, null, "ptr"),
         Err(IrError::ForeignValueId)
     ));
-    assert_eq!(builder.insert_block().instructions().len(), 0);
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
     builder.ret_void()?;
     owner.verify().map(|_| ())
 }

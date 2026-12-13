@@ -39,7 +39,10 @@ impl<B: ModuleBrand> FunctionPass<B> for SplitEntryPass {
         // Split at the terminator: `br next` (and the only edge into `next`)
         // moves into `entry.split`, and `entry` gains a branch to it, so
         // `entry.split` becomes `next`'s immediate dominator.
-        let terminator = entry.instructions().last().expect("entry has a terminator");
+        let terminator = entry
+            .instructions()?
+            .last()
+            .expect("entry has a terminator");
         reshape.split_block(entry.id(), &terminator, "entry.split")?;
         Ok(reshape.done())
     }
@@ -242,7 +245,7 @@ fn split_block_rewrites_successor_phi_incoming() -> Result<(), IrError> {
                 .entry_block()
                 .expect("definition has an entry block");
             let terminator = entry
-                .instructions()
+                .instructions()?
                 .last()
                 .expect("entry is terminated by the br");
             reshape.split_block(entry.id(), &terminator, "entry.split")?;
@@ -301,7 +304,7 @@ fn split_block_refuses_an_instruction_of_another_block_without_mutating() -> Res
             let entry = blocks.next().expect("entry was appended first");
             let next = blocks.next().expect("next was appended second");
             let foreign = next
-                .instructions()
+                .instructions()?
                 .last()
                 .expect("next is terminated by the ret");
             *self.refusal = reshape

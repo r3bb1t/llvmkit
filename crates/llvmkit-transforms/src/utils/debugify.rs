@@ -135,7 +135,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         let mut first_terminator = None;
         for block in function.basic_blocks() {
             let mut locations = Vec::new();
-            for instruction in block.instructions() {
+            for instruction in block.instructions()? {
                 let line = next(&mut self.next_line)?;
                 let metadata = editor.metadata_specialized(node(
                     DiLocation,

@@ -145,7 +145,7 @@ fn compute_live_in_blocks<'read, B: ModuleBrand>(
             let block = function
                 .basic_block(label.to_erased())
                 .ok_or(BlockError::BlockNotInFunction)?;
-            for instruction in block.instructions() {
+            for instruction in block.instructions()? {
                 match instruction.classify() {
                     Inst(Store(store)) if store.pointer().as_erased().id() == pointer => {
                         // LLVM swaps in the last entry and rechecks this index.

@@ -165,7 +165,7 @@ fn erase_no_invalidation() -> Result<(), IrError> {
     let bb = b.into_insert_block();
 
     // Pre-erase order before the terminator is emitted: I1, I2, I3.
-    let pre: Vec<_> = bb.instructions().map(|i| i.to_erased()).collect();
+    let pre: Vec<_> = bb.instructions()?.map(|i| i.to_erased()).collect();
     assert_eq!(pre.len(), 3);
     assert_eq!(pre[0], m.resolve(i1)?.as_erased());
     assert_eq!(pre[1], m.resolve(i2)?.as_erased());
@@ -182,7 +182,7 @@ fn erase_no_invalidation() -> Result<(), IrError> {
 
     // Post-erase: I1, I3, Ret. Upstream asserts via comesBefore +
     // iterator-equality; we assert the iteration order directly.
-    let post: Vec<_> = bb.instructions().map(|i| i.to_erased()).collect();
+    let post: Vec<_> = bb.instructions()?.map(|i| i.to_erased()).collect();
     assert_eq!(post.len(), 3);
     assert_eq!(post[0], m.resolve(i1)?.as_erased());
     assert_eq!(post[1], m.resolve(i3)?.as_erased());
@@ -611,7 +611,7 @@ fn split_at_refuses_an_instruction_of_another_block_without_mutating() -> Result
     let mut blocks = m.resolve(f)?.basic_blocks();
     let entry = blocks.next().expect("entry was appended first");
     let next = blocks.next().expect("next was appended second");
-    let foreign = next.terminator().expect("next is terminated by the ret");
+    let foreign = next.terminator()?.expect("next is terminated by the ret");
 
     let result = entry.split_at(&mut key, &foreign, "entry.split");
     assert!(
@@ -658,7 +658,7 @@ fn split_at_refuses_a_block_without_a_terminator_without_mutating() -> Result<()
         .basic_blocks()
         .next()
         .expect("entry was appended");
-    let x = entry.instructions().next().expect("entry holds %x");
+    let x = entry.instructions()?.next().expect("entry holds %x");
 
     let result = entry.split_at(&mut key, &x, "entry.split");
     assert!(
@@ -706,7 +706,7 @@ fn split_before_refuses_a_block_without_a_terminator_without_mutating() -> Resul
         .basic_blocks()
         .next()
         .expect("entry was appended");
-    let x = entry.instructions().next().expect("entry holds %x");
+    let x = entry.instructions()?.next().expect("entry holds %x");
 
     let result = entry.split_before(&mut key, &x, "entry.head");
     assert!(
@@ -808,7 +808,7 @@ fn position_before_refuses_an_anchor_in_no_block_without_mutating() -> Result<()
     let _before = positioned.int_add(a, 2_i32, "before")?;
     assert_eq!(
         block
-            .instructions()
+            .instructions()?
             .map(|instruction| instruction.name())
             .collect::<Vec<_>>(),
         vec![Some("before".to_string()), Some("x".to_string())],
@@ -945,7 +945,7 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
             .placed_instructions()?
             .map(|placed| placed.instruction())
             .collect::<Vec<_>>(),
-        block.instructions().collect::<Vec<_>>(),
+        block.instructions()?.collect::<Vec<_>>(),
         "the witness walk and the view walk agree element for element"
     );
 
@@ -958,7 +958,7 @@ fn placed_instructions_mint_a_witness_for_the_block_being_walked() -> Result<(),
     let _first = positioned.int_add(a, 3_i32, "first")?;
     assert_eq!(
         block
-            .instructions()
+            .instructions()?
             .map(|instruction| instruction.name())
             .collect::<Vec<_>>(),
         vec![

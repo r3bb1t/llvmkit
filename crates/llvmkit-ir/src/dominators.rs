@@ -693,7 +693,7 @@ fn compute_instruction_maps<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let mut positions = HashMap::new();
     for block in function.basic_blocks() {
         let block_id = block.to_erased().slot_trusting_same_module();
-        for (index, inst) in block.instructions().enumerate() {
+        for (index, inst) in block.stored_instructions().enumerate() {
             let inst_id = inst.to_erased().slot_trusting_same_module();
             let ValueKindData::Instruction(data) = &inst.as_erased().data().kind else {
                 continue;

@@ -51,7 +51,7 @@ fn instruction<'m>(
         .functions()
         .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
 }
@@ -66,7 +66,7 @@ fn assume<'m>(
         .functions()
         .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .filter(|candidate| format!("{candidate}").contains("@llvm.assume"))
         .nth(index)
         .expect("fixture has that many assumes")
@@ -544,7 +544,7 @@ else:
     let branch = function
         .basic_blocks()
         .next()
-        .and_then(|block| block.instructions().last())
+        .and_then(|block| block.instructions().expect("live fixture block").last())
         .expect("the entry block has a terminator");
     conditions.register_branch(branch.to_erased());
 

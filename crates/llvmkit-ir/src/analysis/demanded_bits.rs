@@ -324,7 +324,7 @@ impl DemandedBits {
         let anchor = analysed.as_erased();
 
         for block in analysed.basic_blocks() {
-            for inst in block.instructions() {
+            for inst in block.stored_instructions() {
                 let value = inst.to_erased();
                 let ValueKindData::Instruction(data) = &value.data().kind else {
                     continue;

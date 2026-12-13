@@ -642,7 +642,13 @@ fn block_view_routes<S: ModuleState>(m: &Module<DynBrand, S>) -> [(&'static str,
     [
         (
             "BasicBlockView::instructions",
-            capability(block.instructions().next().expect("not empty")),
+            capability(
+                block
+                    .instructions()
+                    .expect("live block")
+                    .next()
+                    .expect("not empty"),
+            ),
         ),
         (
             "BasicBlockView::placed_instructions",
@@ -656,7 +662,13 @@ fn block_view_routes<S: ModuleState>(m: &Module<DynBrand, S>) -> [(&'static str,
         ),
         (
             "BasicBlockView terminator",
-            capability(block.instructions().next_back().expect("not empty")),
+            capability(
+                block
+                    .instructions()
+                    .expect("live block")
+                    .next_back()
+                    .expect("not empty"),
+            ),
         ),
     ]
 }
@@ -1043,15 +1055,13 @@ fn an_inspect_pass_sees_only_read_only_instruction_views() {
             'ctx: 'm,
             Self: 'ctx,
         {
-            // Both walks: the named `instructions()` and the block view's
-            // `IntoIterator` (`for instruction in block`), which is a
-            // separate iterator type.
+            // Both checked walks project read-only instruction views.
             for block in cx.function().basic_blocks() {
-                for instruction in block.instructions() {
+                for instruction in block.instructions()? {
                     self.0.borrow_mut().push(capability(instruction));
                 }
-                for instruction in block {
-                    self.0.borrow_mut().push(capability(instruction));
+                for placed in block.placed_instructions()? {
+                    self.0.borrow_mut().push(capability(placed.instruction()));
                 }
             }
             Ok(cx.done())
@@ -1138,7 +1148,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
             let data_layout = function.module().data_layout();
             let query = ValueTrackingQuery::new(&data_layout).with_assumptions(&assumptions);
             for block in function.basic_blocks() {
-                for instruction in block.instructions() {
+                for instruction in block.instructions()? {
                     if instruction.name().as_deref() == Some("masked") {
                         let known = compute_known_bits(instruction.to_erased(), &query)?;
                         self.0.borrow_mut().push(known.count_min_leading_zeros());

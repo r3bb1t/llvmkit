@@ -35,7 +35,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
         };
         let incoming = phi.incoming_target(self.normal, value.as_erased().id())?;
         let entry = function.entry_block().expect("sample entry block");
-        let anchor = entry.first_insertion_anchor().expect("entry terminator");
+        let anchor = entry.first_insertion_anchor()?.expect("entry terminator");
         let slot = editor
             .builder_before(anchor)?
             .typed_alloca::<i32, _>("spill")?;
@@ -47,7 +47,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
             .find(|block| block.id() == edge)
             .expect("split created a forwarding block");
         let anchor = forwarding
-            .first_insertion_anchor()
+            .first_insertion_anchor()?
             .expect("forwarding branch");
         let builder = editor.builder_before(anchor)?;
         builder.typed_store(value, slot)?;

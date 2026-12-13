@@ -84,7 +84,12 @@ fn main() {
     let mut other = Module::dynamic("other").expect("create test module");
     let m = module.verify().expect("verifies");
     if let Callee::Direct(callee) = m.resolve(call).expect("live ID").classify_callee() {
-        for instruction in callee.entry_block().expect("a definition").instructions() {
+        for instruction in callee
+            .entry_block()
+            .expect("a definition")
+            .instructions()
+            .expect("live block")
+        {
             if let Some(InstructionKind::Phi(PhiKind::Fp(phi))) = instruction.kind() {
                 phi.set_fast_math_flags(&mut other.layout_token(), FastMathFlags::fast())
                     .expect("set");

@@ -1,12 +1,12 @@
 error[E0505]: cannot move out of `owner` because it is borrowed
-  --> tests/compile_fail/memory_location_across_unverify.rs:22:20
+  --> tests/compile_fail/memory_location_across_unverify.rs:23:20
    |
  6 | fn query_then_edit(owner: Module<DynBrand, Verified>) {
    |                    ----- binding `owner` declared here
  7 |     let inst = owner
    |                ----- borrow of `owner` occurs here
 ...
-22 |     let _mutable = owner.unverify();
+23 |     let _mutable = owner.unverify();
    |                    ^^^^^ move out of `owner` occurs here
-23 |     let _ = access.pointer();
+24 |     let _ = access.pointer();
    |             ------ borrow later used here

@@ -206,7 +206,7 @@ fn typed_gep_preflights_emission_and_leaves_folded_names_unused() -> IrResult<()
     assert_eq!(folded.as_pointer_value(), null.as_pointer_value());
     assert!(owner.named_struct("Container").is_some());
     assert_eq!(core.edit_revision.get(), u64::MAX);
-    assert_eq!(builder.into_insert_block().instructions().count(), 1);
+    assert_eq!(builder.into_insert_block().instructions()?.count(), 1);
     core.require_coherent()
 }
 
@@ -243,7 +243,7 @@ fn typed_gep_accounts_for_a_reentrant_name_before_registering_types() -> IrResul
     assert!(owner.named_struct("Container").is_none());
     assert!(owner.named_struct("Leaf").is_none());
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
-    assert_eq!(builder.into_insert_block().instructions().count(), 1);
+    assert_eq!(builder.into_insert_block().instructions()?.count(), 1);
     core.require_coherent()
 }
 
@@ -319,7 +319,7 @@ fn typed_memory_checks_publication_before_registering_the_layout() -> IrResult<(
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
     builder.typed_alloca::<Other, _>("")?;
     assert_eq!(core.edit_revision.get(), u64::MAX);
-    assert_eq!(builder.into_insert_block().instructions().count(), 2);
+    assert_eq!(builder.into_insert_block().instructions()?.count(), 2);
     core.require_coherent()
 }
 

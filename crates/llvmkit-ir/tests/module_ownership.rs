@@ -153,7 +153,7 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
             .basic_blocks()
             .next()
             .expect("entry block")
-            .instructions()
+            .instructions()?
             .next()
             .expect("the add emitted on the other thread")
             .to_erased()
@@ -207,7 +207,7 @@ fn splitting_authoring_across_threads_emits_identical_ir() -> Result<(), IrError
             .basic_blocks()
             .next()
             .expect("entry block")
-            .instructions()
+            .instructions()?
             .next()
             .expect("the add")
             .to_erased()

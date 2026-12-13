@@ -216,7 +216,9 @@ where
     pub(super) fn require_ordinary_insertion(&self) -> IrResult<()> {
         let block = self.positioned_block();
         if self.insert_before.is_none()
-            && block.terminator().is_some_and(|last| last.is_terminator())
+            && block
+                .stored_last_instruction()
+                .is_some_and(|last| last.is_terminator())
         {
             return Err(BuilderError::PositionAfterTerminator.into());
         }
@@ -343,7 +345,9 @@ where
         // An open block or a forward successor can still add a path. Avoid
         // treating a temporary dominance answer as evidence.
         if function.basic_blocks().any(|block| {
-            !block.terminator().is_some_and(|last| last.is_terminator())
+            !block
+                .stored_last_instruction()
+                .is_some_and(|last| last.is_terminator())
                 || crate::cfg::successor_ids(&block)
                     .iter()
                     .any(|slot| !blocks.contains(slot))

@@ -152,23 +152,36 @@ fn require_domtree_runs_through_both_pipeline_forms() -> IrResult<()> {
 fn find_dead(
     function: FunctionView<'_, DynBrand>,
     dom: Dominators<'_, DynBrand>,
-) -> Option<ValueId<DynBrand>> {
-    let entry = function.entry_block()?;
+) -> IrResult<Option<ValueId<DynBrand>>> {
+    let Some(entry) = function.entry_block() else {
+        return Ok(None);
+    };
     assert!(dom.result().is_reachable_from_entry(entry));
-    entry
-        .instructions()
+    Ok(entry
+        .instructions()?
         .find(|inst| inst.name().as_deref() == Some("dead"))
-        .map(|inst| inst.to_erased().id())
+        .map(|inst| inst.to_erased().id()))
+}
+
+fn find_non_terminator<'read>(
+    function: FunctionView<'read, DynBrand>,
+    id: ValueId<DynBrand>,
+) -> IrResult<llvmkit_ir::NonTerminator<'read, DynBrand, llvmkit_ir::ReadOnly>> {
+    for block in function.basic_blocks() {
+        if let Some(instruction) = block
+            .instructions()?
+            .find(|inst| inst.to_erased().id() == id)
+        {
+            return instruction
+                .as_non_terminator()
+                .ok_or(IrError::ForeignValueId);
+        }
+    }
+    Err(IrError::ForeignValueId)
 }
 
 fn erase_dead(editor: &mut BodyEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> IrResult<()> {
-    let inst = editor
-        .function()
-        .basic_blocks()
-        .flat_map(|block| block.instructions())
-        .find(|inst| inst.to_erased().id() == id)
-        .and_then(|inst| inst.as_non_terminator())
-        .ok_or(IrError::ForeignValueId)?;
+    let inst = find_non_terminator(editor.function(), id)?;
     editor.erase(&inst)
 }
 
@@ -197,7 +210,7 @@ fn inspect_then_patch_lends_an_editor_after_the_read() -> IrResult<()> {
 
 fn split(editor: &mut CfgEditor<'_, DynBrand>) -> IrResult<()> {
     let entry = editor.function().entry_block().unwrap();
-    let before = entry.instructions().last().unwrap();
+    let before = entry.instructions()?.last().unwrap();
     editor.split_block(entry.id(), &before, "split")?;
     Ok(())
 }
@@ -246,12 +259,12 @@ fn body_edits_refuse_instructions_from_another_function() -> IrResult<()> {
                     .expect("coherent function list")
                     .find(|candidate| candidate.id() != editor.function().id())
                     .unwrap();
-                let target = other.entry_block().unwrap().instructions().next().unwrap();
+                let target = other.entry_block().unwrap().instructions()?.next().unwrap();
                 let local = editor
                     .function()
                     .entry_block()
                     .unwrap()
-                    .instructions()
+                    .instructions()?
                     .next()
                     .unwrap();
                 assert!(matches!(
@@ -285,9 +298,9 @@ fn iterative_body_edits_preserve_cfg_analyses() -> IrResult<()> {
     let count = count_analyses(&mut analyses);
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
-            let dead = phases.read(find_dead)?.unwrap();
+            let dead = phases.read(find_dead)??.unwrap();
             phases.edit(|editor| erase_dead(editor, dead))?;
-            assert!(phases.read(find_dead)?.is_none());
+            assert!(phases.read(find_dead)??.is_none());
             Ok(())
         },
     );
@@ -310,7 +323,7 @@ fn typed_alias_analysis_refreshes_after_a_pointer_operand_edit() -> IrResult<()>
         let accesses = function
             .entry_block()
             .unwrap()
-            .instructions()
+            .instructions()?
             .filter_map(|instruction| {
                 alias
                     .memory_instruction(instruction)
@@ -470,8 +483,8 @@ impl<'ctx> ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
             module
                 .functions()?
                 .flat_map(|f| f.basic_blocks())
-                .map(|block| block.instructions().count())
-                .sum(),
+                .map(|block| block.instruction_count())
+                .sum::<IrResult<_>>()?,
         ))
     }
 }
@@ -500,12 +513,12 @@ fn read_only_module_handler_can_request_selected_function_analyses() -> IrResult
                         .id()
                 })?;
             assert_eq!(selected, function);
-            assert!(phases.read_function(selected, find_dead)?.is_some());
+            assert!(phases.read_function(selected, find_dead)??.is_some());
             assert!(matches!(
                 phases.read_function(foreign, find_dead),
                 Err(IrError::ForeignValueId)
             ));
-            assert!(phases.read_function(selected, find_dead)?.is_some());
+            assert!(phases.read_function(selected, find_dead)??.is_some());
             Ok(())
         },
     );
@@ -530,13 +543,7 @@ fn inspect_count(
 fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> IrResult<()> {
     let mut functions = editor.patch_functions()?;
     let mut body = functions.step().ok_or(IrError::ForeignValueId)?;
-    let dead = body
-        .function()
-        .basic_blocks()
-        .flat_map(|block| block.instructions())
-        .find(|inst| inst.to_erased().id() == id)
-        .and_then(|inst| inst.as_non_terminator())
-        .ok_or(IrError::ForeignValueId)?;
+    let dead = find_non_terminator(body.function(), id)?;
     body.erase(&dead)
 }
 
@@ -544,15 +551,23 @@ fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand
 /// `llvm/include/llvm/IR/PassManager.h::AnalysisManager::getResult`.
 #[test]
 fn module_handlers_infer_requirements_and_apply_owned_plans() -> IrResult<()> {
-    fn plan(module: ModuleView<'_, DynBrand>, count: ModuleCount<'_>) -> Option<ValueId<DynBrand>> {
+    fn plan(
+        module: ModuleView<'_, DynBrand>,
+        count: ModuleCount<'_>,
+    ) -> IrResult<Option<ValueId<DynBrand>>> {
         assert_eq!(count.result().0, 2);
-        module
-            .functions()
-            .expect("coherent function list")
+        for block in module
+            .functions()?
             .flat_map(|function| function.basic_blocks())
-            .flat_map(|block| block.instructions())
-            .find(|inst| inst.name().as_deref() == Some("dead"))
-            .map(|inst| inst.to_erased().id())
+        {
+            if let Some(inst) = block
+                .instructions()?
+                .find(|inst| inst.name().as_deref() == Some("dead"))
+            {
+                return Ok(Some(inst.to_erased().id()));
+            }
+        }
+        Ok(None)
     }
 
     let (module, _) = fixture();
@@ -591,7 +606,7 @@ fn iterative_module_reads_refresh_both_analysis_scopes_after_a_failed_edit() -> 
         let inst = function
             .entry_block()
             .unwrap()
-            .instructions()
+            .instructions()?
             .next()
             .unwrap();
         assert_eq!(
@@ -766,7 +781,7 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
             .function()
             .entry_block()
             .unwrap()
-            .instructions()
+            .instructions()?
             .next()
             .unwrap();
         let global = gep.operand(0).expect("GEP base");

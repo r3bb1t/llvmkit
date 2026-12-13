@@ -37,7 +37,7 @@ fn named_in<'m>(
         .resolve(function)
         .expect("live ID")
         .basic_blocks()
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
         .to_erased()

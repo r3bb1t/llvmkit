@@ -620,10 +620,10 @@ impl<'context> FunctionAnalysisResult<'context, DynBrand> for InstructionCount {
 impl<'context> ModuleAnalysisResult<'context, DynBrand> for InstructionCount {}
 impl<'context> PrefetchableAnalysis<'context, DynBrand> for CountInstructions {}
 
-fn instruction_count(function: FunctionView<'_, DynBrand>) -> usize {
+fn instruction_count(function: FunctionView<'_, DynBrand>) -> IrResult<usize> {
     function
         .basic_blocks()
-        .map(|block| block.instructions().count())
+        .map(|block| block.instruction_count())
         .sum()
 }
 
@@ -638,7 +638,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for CountInstructions {
     where
         'context: 'read,
     {
-        Ok(InstructionCount(instruction_count(function)))
+        Ok(InstructionCount(instruction_count(function)?))
     }
 }
 
@@ -654,7 +654,10 @@ impl<'context> ModuleAnalysis<'context, DynBrand> for CountInstructions {
         'context: 'read,
     {
         Ok(InstructionCount(
-            module.functions()?.map(instruction_count).sum(),
+            module
+                .functions()?
+                .map(instruction_count)
+                .sum::<IrResult<usize>>()?,
         ))
     }
 }
@@ -962,13 +965,13 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for CountAttachments {
     where
         'context: 'read,
     {
-        Ok(AttachmentCount(
-            function
-                .basic_blocks()
-                .flat_map(|block| block.instructions())
-                .map(|instruction| instruction.metadata().iter().len())
-                .sum(),
-        ))
+        let mut count = 0;
+        for block in function.basic_blocks() {
+            for instruction in block.instructions()? {
+                count += instruction.metadata().iter().len();
+            }
+        }
+        Ok(AttachmentCount(count))
     }
 }
 

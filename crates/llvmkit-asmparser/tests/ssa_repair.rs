@@ -40,9 +40,9 @@ join:
                 let left = block("left");
                 let right = block("right");
                 let join = block("join");
-                let left_value = left.instructions().next().unwrap().to_erased();
-                let right_value = right.instructions().next().unwrap().to_erased();
-                let user = join.instructions().next().unwrap();
+                let left_value = left.instructions()?.next().unwrap().to_erased();
+                let right_value = right.instructions()?.next().unwrap().to_erased();
+                let user = join.instructions()?.next().unwrap();
                 let definitions = [
                     SsaDefinition::new(left.id(), left_value.id()),
                     SsaDefinition::new(right.id(), right_value.id()),
@@ -108,7 +108,7 @@ dead:
                 let entry = function.entry_block().unwrap();
                 let loop_block = function.basic_blocks().nth(1).unwrap();
                 let dead = function.basic_blocks().last().unwrap();
-                let mut instructions = loop_block.instructions();
+                let mut instructions = loop_block.instructions()?;
                 let first = instructions.next().unwrap();
                 let local = instructions.next().unwrap().to_erased();
                 let initial = first.operand(0).unwrap();
@@ -124,7 +124,7 @@ dead:
                 )?;
                 assert_eq!(result.inserted_phis(), &[result.value()]);
                 let Some(InstructionKind::Phi(phi)) =
-                    loop_block.instructions().next().unwrap().kind()
+                    loop_block.instructions()?.next().unwrap().kind()
                 else {
                     panic!("expected loop phi");
                 };
@@ -189,7 +189,7 @@ exit:
                         .unwrap()
                 };
                 let header = block("header");
-                let user = header.instructions().next().unwrap();
+                let user = header.instructions()?.next().unwrap();
                 let integer = editor.module().i32_type();
                 let definitions = [
                     SsaDefinition::new(block("entry").id(), integer.const_int(1).as_erased().id()),
@@ -202,7 +202,7 @@ exit:
                     &definitions,
                 )?;
                 assert_eq!(result.inserted_phis(), &[result.value()]);
-                let Some(InstructionKind::Phi(phi)) = header.instructions().next().unwrap().kind()
+                let Some(InstructionKind::Phi(phi)) = header.instructions()?.next().unwrap().kind()
                 else {
                     panic!("expected loop phi");
                 };

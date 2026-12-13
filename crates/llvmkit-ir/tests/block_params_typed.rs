@@ -113,7 +113,7 @@ fn append_block_typed_unit_params() -> Result<(), IrError> {
         b.append_block_typed::<(), _, _>(m.resolve(f)?, "head")?;
 
     // No head-phis were materialised.
-    assert_eq!(head.instructions().count(), 0);
+    assert_eq!(head.instruction_count()?, 0);
     let id: BlockId<(), _, ()> = head.id();
     let label: BasicBlockLabel<'_, (), _, ()> = m.resolve(id)?;
     assert_eq!(label.to_erased().name().as_deref(), Some("head"));

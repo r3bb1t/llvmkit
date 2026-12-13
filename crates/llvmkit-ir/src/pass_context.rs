@@ -205,26 +205,25 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
         self.as_basic_block().instruction_count()
     }
 
-    /// Read-only instruction views in program order. Lets an `Inspect`-rung
-    /// pass walk a block's instructions without escaping to the underlying
-    /// function handle.
-    ///
-    /// Carries the same `use<..>` bound as
-    /// [`BasicBlock::instructions`](crate::BasicBlock::instructions), and for
-    /// the same reason: the iterator borrows nothing from `&self`, so keeping
-    /// that lifetime out of the opaque type is what lets callers `flat_map`
-    /// across blocks.
+    /// Snapshot this live block's read-only instruction views in program
+    /// order. See [`BasicBlock::instructions`] for admission and the lifetime
+    /// of the captured list.
     #[inline]
-    pub fn instructions(
-        &self,
-    ) -> impl ExactSizeIterator<Item = InstructionView<'ctx, B, ReadOnly>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + use<'ctx, B, Scope> {
-        let module = self.module;
-        let ids = self.as_basic_block().instruction_ids();
-        ids.into_iter()
-            .map(move |id| InstructionView::from_parts(id, module))
+    pub fn instructions(&self) -> IrResult<BlockInstructionViews<'ctx, B>> {
+        Ok(self.instruction_views(self.as_basic_block().admitted_instruction_ids()?))
+    }
+
+    /// Read the stored list after the enclosing operation admitted the body.
+    #[inline]
+    pub(crate) fn stored_instructions(&self) -> BlockInstructionViews<'ctx, B> {
+        self.instruction_views(self.as_basic_block().instruction_ids())
+    }
+
+    fn instruction_views(&self, ids: Vec<ValueSlot>) -> BlockInstructionViews<'ctx, B> {
+        BlockInstructionViews {
+            ids: ids.into_iter(),
+            module: self.module,
+        }
     }
 
     /// Instructions in program order, each already paired with this block as a
@@ -255,7 +254,7 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     /// The first instruction anchor after PHIs and an EH pad, if present.
     /// See [`BasicBlock::first_insertion_anchor`] for the placement contract.
     #[inline]
-    pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, ReadOnly>> {
+    pub fn first_insertion_anchor(&self) -> IrResult<Option<PlacedInstruction<'ctx, B, ReadOnly>>> {
         self.as_basic_block().first_insertion_anchor()
     }
 
@@ -267,11 +266,8 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     }
 }
 
-/// Iterator over read-only instruction views of one basic block, in program
-/// order. The named form of [`BasicBlockView::instructions`]'s walk, returned
-/// by [`BasicBlockView`]'s `IntoIterator`: it snapshots the block's
-/// instruction ids up front, so IR mutation during the walk does not disturb
-/// it.
+/// Historical instruction membership in program order, captured by
+/// [`BasicBlockView::instructions`].
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct BlockInstructionViews<'ctx, B: ModuleBrand> {
@@ -311,20 +307,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> DoubleEndedIterator for BlockInstructionViews<
 // The inner `vec::IntoIter` is fused, and `next` forwards to it directly.
 impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for BlockInstructionViews<'ctx, B> {}
 
-/// Iterating a block view yields its instruction views in program order —
-/// the innermost level of the idiomatic optimizer walk
-/// `for f in module.functions()? { for bb in f { for inst in bb } }`. Sugar beside the
-/// named [`BasicBlockView::instructions`], not a replacement.
-impl<'ctx, B: ModuleBrand, Scope> IntoIterator for BasicBlockView<'ctx, B, Scope> {
+impl<'ctx, 'module, 'function, B: ModuleBrand> IntoIterator
+    for BasicBlockView<'ctx, B, crate::InFunction<'module, 'function>>
+{
     type Item = InstructionView<'ctx, B, ReadOnly>;
     type IntoIter = BlockInstructionViews<'ctx, B>;
 
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        BlockInstructionViews {
-            ids: self.as_basic_block().instruction_ids().into_iter(),
-            module: self.module,
-        }
+        // The handler owns an admitted read for this function invocation.
+        self.stored_instructions()
     }
 }
 
@@ -430,7 +422,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for FunctionBasicBlockViews<'ctx
 
 /// Iterating a function view yields its basic-block views in insertion order
 /// — the middle level of the idiomatic optimizer walk
-/// `for f in module.functions()? { for bb in f { for inst in bb } }`. Sugar beside the
+/// `for f in module.functions()? { for bb in f { for inst in bb.instructions()? {} } }`.
+/// Sugar beside the
 /// named [`FunctionView::basic_blocks`], not a replacement.
 impl<'ctx, B: ModuleBrand + 'ctx> IntoIterator for FunctionView<'ctx, B> {
     type Item = BasicBlockView<'ctx, B>;
@@ -1037,7 +1030,7 @@ where
             .to_block::<Terminated>();
         // Verifier::verifyMustTailCall requires the suffix to stay contiguous.
         if block
-            .instructions()
+            .stored_instructions()
             .take_while(|instruction| instruction.slot_trusting_same_module() != before_slot)
             .any(|instruction| {
                 matches!(instruction.kind(), Some(crate::InstructionKind::Call(call))
@@ -1938,7 +1931,7 @@ where
             .ok_or(IrError::InstructionHasNoParent)?;
         let source_block = self.resolve_basic_block(BlockId::from_raw(module.id(), source))?;
         if source_block
-            .terminator()
+            .stored_last_instruction()
             .is_none_or(|current| current.slot_trusting_same_module() != terminator_slot)
         {
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
@@ -2043,9 +2036,13 @@ where
                 // Verifier::visitIntrinsicCall requires this intrinsic to be
                 // first in an indirect destination reached only by its callbr.
                 // Splitting a shared fallthrough edge can also violate that.
-                if target_block.instructions().next().is_some_and(|first| {
-                    first.called_intrinsic() == Some(IntrinsicId::CALLBR_LANDINGPAD)
-                }) {
+                if target_block
+                    .stored_instructions()
+                    .next()
+                    .is_some_and(|first| {
+                        first.called_intrinsic() == Some(IntrinsicId::CALLBR_LANDINGPAD)
+                    })
+                {
                     return Err(CfgEditError::SplitCallBrLandingPadEdge.into());
                 }
                 (forwarding, edit) =
@@ -2103,7 +2100,7 @@ where
     ) -> IrResult<BlockId<Dyn, B>> {
         let terminator = from
             .as_basic_block()
-            .terminator()
+            .stored_last_instruction()
             .filter(|terminator| terminator.slot_trusting_same_module() == expected_terminator)
             .ok_or(CfgEditError::MissingSuccessorOccurrence)?;
         self.split_selected_edge(&terminator, occurrence, name)
@@ -2178,7 +2175,7 @@ where
         let module_ref = module.capability_ref();
         let block = self.resolve_basic_block(placed.block())?;
         if block
-            .terminator()
+            .stored_last_instruction()
             .is_none_or(|current| current.slot_trusting_same_module() != old)
             || !matches!(
                 terminator.terminator_kind(),
@@ -2662,7 +2659,7 @@ where
         expected: ValueSlot,
     ) -> IrResult<()> {
         if block
-            .terminator()
+            .stored_last_instruction()
             .is_none_or(|current| current.slot_trusting_same_module() != expected)
         {
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
@@ -3084,7 +3081,9 @@ where
     ) -> IrResult<TermEdit<'e, 'm, 'r, 'ctx, B, R>> {
         let from_block = self.resolve_basic_block(from)?;
         let from_view = BasicBlockView::new(from_block.copy_handle());
-        let term = from_block.terminator().ok_or(CfgEditError::NoTerminator)?;
+        let term = from_block
+            .stored_last_instruction()
+            .ok_or(CfgEditError::NoTerminator)?;
         // Internal: the terminator of a block resolved against this module.
         let term_id = term.slot_trusting_same_module();
         let kind = term
@@ -3438,7 +3437,12 @@ where
             // Same renderer the .ll parser uses for its coherence diagnostics,
             // so a pass-side insert and a parse report the same message for the
             // same failure.
-            return Err(describe_phi_violation(violation, ty_id, self.patch.module_mut()).into());
+            return Err(describe_phi_violation(
+                violation,
+                ty_id,
+                self.patch.module_mut().module_ref(),
+            )
+            .into());
         }
         // (3) SSA dominance, witnessed before any IR mutation.
         let owner = self.function().as_function().slot_trusting_same_module();
@@ -4875,7 +4879,7 @@ mod tests {
             .entry_block()
             .expect("definition has an entry block")
             .as_basic_block()
-            .terminator()
+            .terminator()?
             .expect("block is terminated by the ret");
 
         // The `ret` refuses to narrow, so it can never reach `erase`.
@@ -5090,7 +5094,7 @@ mod tests {
             .expect("definition has an entry block");
         let terminator = entry_view
             .as_basic_block()
-            .terminator()
+            .terminator()?
             .expect("entry is terminated by the br");
         let new_id = reshape.split_block(entry_view.id(), &terminator, "entry.split")?;
 
@@ -5163,7 +5167,7 @@ mod tests {
             .expect("definition has an entry block");
         let terminator = entry_view
             .as_basic_block()
-            .terminator()
+            .terminator()?
             .expect("entry is terminated by the br");
         let new_block = reshape.split_block(entry_view.id(), &terminator, "entry.split")?;
 
@@ -5207,7 +5211,7 @@ mod tests {
             FnCx::new(key.reborrow(), function, results);
         let mut reshape = cx.mutate();
         let entry = function.entry_block().unwrap();
-        let ret = entry.instructions().next().unwrap();
+        let ret = entry.instructions()?.next().unwrap();
         reshape.split_block(entry.id(), &ret, "split")?;
         let (mut preservation, changes) = reshape.done().into_parts();
         assert!(!changes.is_empty());
@@ -5639,13 +5643,11 @@ mod tests {
         Ok(())
     }
 
-    /// Iterating a [`super::BasicBlockView`] (`for inst in block`) yields
-    /// exactly what the named [`super::BasicBlockView::instructions`] yields,
-    /// in program order. Locks the `IntoIterator` sugar added for idiomatic
-    /// optimizer loops (and exercises the view's new `Copy`: the loop consumes
-    /// a copy, and the original is read again afterwards).
+    /// llvmkit-specific. LLVM BasicBlock::iterator yields the current
+    /// instruction list. A checked snapshot keeps that order and supports
+    /// walking from both ends.
     #[test]
-    fn basic_block_view_into_iter_yields_instructions_in_order() -> Result<(), IrError> {
+    fn checked_block_view_walk_yields_instructions_in_order() -> Result<(), IrError> {
         let mut owned = crate::module_new!("bbv-into-iter")?;
         let mut key = owned.layout_token();
         let m = key.module();
@@ -5664,15 +5666,18 @@ mod tests {
         let block = function
             .entry_block()
             .expect("definition has an entry block");
-        let ids: Vec<_> = block
-            .instructions()
-            .map(|inst| inst.slot_trusting_same_module())
-            .collect();
-        let mut walked = Vec::new();
-        for inst in block {
-            walked.push(inst.slot_trusting_same_module());
-        }
-        assert_eq!(walked, ids);
+        let mut instructions = block.instructions()?;
+        assert_eq!(instructions.len(), 2);
+        assert_eq!(
+            instructions.next().map(|view| view.opcode()),
+            Some(crate::instr_types::Opcode::Add)
+        );
+        assert_eq!(
+            instructions.next_back().map(|view| view.opcode()),
+            Some(crate::instr_types::Opcode::Ret)
+        );
+        assert!(instructions.next().is_none());
+        assert!(instructions.next_back().is_none());
         assert_eq!(block.instruction_count()?, 2, "add + ret");
         Ok(())
     }

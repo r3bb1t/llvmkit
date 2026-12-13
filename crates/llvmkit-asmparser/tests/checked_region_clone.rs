@@ -37,7 +37,7 @@ fn clones_a_loop_and_remaps_backedge_and_exit_phis() -> IrResult<()> {
             let header = blocks.next().unwrap();
             let body = blocks.next().unwrap();
             let exit = blocks.next().unwrap();
-            let old_next = body.instructions().next().unwrap().to_erased().id();
+            let old_next = body.instructions()?.next().unwrap().to_erased().id();
             let condition = editor
                 .module()
                 .resolve(function.id())
@@ -53,7 +53,8 @@ fn clones_a_loop_and_remaps_backedge_and_exit_phis() -> IrResult<()> {
             let new_body = cloned.block(body.id()).unwrap();
             let new_next = cloned.instruction(old_next).unwrap();
             assert_ne!(old_next, new_next);
-            let Some(InstructionKind::Phi(phi)) = exit.instructions().next().unwrap().kind() else {
+            let Some(InstructionKind::Phi(phi)) = exit.instructions()?.next().unwrap().kind()
+            else {
                 panic!("expected exit phi");
             };
             assert!(
@@ -160,12 +161,13 @@ join:
             )?;
             let copy = cloned.block(body).unwrap();
             assert_eq!(editor.pending_cfg_updates().len(), 2);
-            let Some(InstructionKind::Phi(phi)) = exit.instructions().next().unwrap().kind() else {
+            let Some(InstructionKind::Phi(phi)) = exit.instructions()?.next().unwrap().kind()
+            else {
                 panic!("expected exit PHI");
             };
             assert_eq!(destination.num_uses(), 4);
             assert_eq!(value.num_uses(), 4);
-            let result = exit.instructions().next().unwrap().to_erased();
+            let result = exit.instructions()?.next().unwrap().to_erased();
             assert!(
                 value
                     .users()

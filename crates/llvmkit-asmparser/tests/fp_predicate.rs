@@ -49,7 +49,7 @@ fn compare_operands<'m>(
         .functions()
         .expect("coherent function list")
         .flat_map(|function| function.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"));
     let compare = compare
@@ -284,7 +284,7 @@ define float @test(float %x) {
         .functions()
         .expect("coherent function list")
         .flat_map(|f| f.basic_blocks())
-        .flat_map(|block| block.instructions())
+        .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some("A"))
         .expect("fixture defines %A")
         .to_erased();

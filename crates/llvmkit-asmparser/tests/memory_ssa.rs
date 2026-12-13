@@ -115,7 +115,7 @@ fn memory_phis_keep_loop_backedges_and_duplicate_edges() -> IrResult<()> {
                 },
             ]
         );
-        let load = block(function, "Loop.End").instructions().next().unwrap();
+        let load = block(function, "Loop.End").instructions()?.next().unwrap();
         assert_eq!(
             memory.access(load.to_erased().id()).unwrap().kind,
             MemoryAccessKind::Use
@@ -168,7 +168,7 @@ fn memory_access_lookup_respects_module_and_block_boundaries() -> IrResult<()> {
                 };
                 assert_eq!(memory.access(access.instruction), Some(access));
             }
-            for instruction in remote.instructions() {
+            for instruction in remote.instructions()? {
                 assert!(memory.access(instruction.to_erased().id()).is_none());
             }
         }
@@ -240,7 +240,7 @@ fn ordered_load_is_a_clobber() -> IrResult<()> {
             memory.verify()?;
             let entry = memory.function().entry_block().unwrap();
             let instructions: Vec<_> = entry
-                .instructions()
+                .instructions()?
                 .map(|view| view.to_erased().id())
                 .collect();
             assert_eq!(
@@ -265,8 +265,8 @@ fn ordered_load_is_a_clobber() -> IrResult<()> {
     let function = module.function_dyn("foo").unwrap();
     fn check(memory: MemorySsaRead<'_, DynBrand>) -> IrResult<()> {
         let entry = memory.function().entry_block().unwrap();
-        let ordered = entry.instructions().nth(1).unwrap().to_erased().id();
-        let ordinary_load = entry.instructions().nth(2).unwrap();
+        let ordered = entry.instructions()?.nth(1).unwrap().to_erased().id();
+        let ordinary_load = entry.instructions()?.nth(2).unwrap();
         assert_eq!(
             memory.load_clobber(ordinary_load)?,
             Some(MemoryVersion::Definition(ordered))
@@ -295,7 +295,7 @@ fn control_assume_has_no_memory_node() -> IrResult<()> {
         assert_eq!(store.defining, MemoryVersion::LiveOnEntry);
         assert!(
             memory
-                .access(entry.instructions().nth(1).unwrap().to_erased().id())
+                .access(entry.instructions()?.nth(1).unwrap().to_erased().id())
                 .is_none()
         );
         assert_eq!(load.kind, MemoryAccessKind::Use);
@@ -350,7 +350,7 @@ fn eliminates_only_across_the_disjoint_array_slot() -> IrResult<()> {
         function
             .entry_block()
             .unwrap()
-            .instructions()
+            .instructions()?
             .filter(|instruction| instruction.opcode() == Opcode::Load)
             .count(),
         2
@@ -387,7 +387,7 @@ entry:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let other = entry.instructions().nth(6).unwrap();
+                let other = entry.instructions()?.nth(6).unwrap();
                 editor.replace_operand_erased(
                     &other.as_non_terminator().unwrap().operand_target(0)?,
                     other.operand(1).unwrap().id(),
@@ -398,10 +398,10 @@ entry:
                 .unwrap();
             phases.edit(|editor| {
                 let entry = editor.function().entry_block().unwrap();
-                let p = entry.instructions().next().unwrap().to_erased().id();
-                let q = entry.instructions().nth(1).unwrap().to_erased().id();
-                let second = entry.instructions().nth(4).unwrap();
-                let third = entry.instructions().nth(5).unwrap();
+                let p = entry.instructions()?.next().unwrap().to_erased().id();
+                let q = entry.instructions()?.nth(1).unwrap().to_erased().id();
+                let second = entry.instructions()?.nth(4).unwrap();
+                let third = entry.instructions()?.nth(5).unwrap();
                 editor.replace_operand_erased(
                     &third.as_non_terminator().unwrap().operand_target(0)?,
                     q,

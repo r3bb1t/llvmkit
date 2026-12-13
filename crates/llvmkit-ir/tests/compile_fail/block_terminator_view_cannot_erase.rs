@@ -26,7 +26,7 @@ fn main() {
         .try_position_at_end(entry)
         .unwrap();
     let (sealed, _ret) = b.ret_void().unwrap();
-    let term = sealed.terminator().unwrap();
+    let term = sealed.terminator().unwrap().unwrap();
 
     term.erase_from_parent(&mut key);
 }

@@ -70,7 +70,7 @@ fn check_alloca_phi_blocks(source: &str, function_name: &str, expected: &[&str])
     let function = module.function_dyn(function_name).unwrap();
     let check = |function: FunctionView<'_, DynBrand>,
                  frontier: ForwardIdfCalculator<'_, DynBrand>| {
-        let allocation = find_alloca(function.entry_block().unwrap().instructions());
+        let allocation = find_alloca(function.entry_block().unwrap().instructions()?);
         let blocks = alloca_phi_blocks(allocation, &frontier)?.unwrap();
         let names: Vec<_> = blocks
             .iter()
@@ -148,7 +148,7 @@ fn alloca_placement_rejects_another_function() -> IrResult<()> {
             .expect("live ID")
             .entry_block()
             .unwrap();
-        let allocation = find_alloca(entry.instructions());
+        let allocation = find_alloca(entry.instructions()?);
         assert!(matches!(
             alloca_phi_blocks(allocation, &frontier),
             Err(IrError::Block(BlockError::BlockNotInFunction))

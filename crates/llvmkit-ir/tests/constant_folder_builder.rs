@@ -106,7 +106,7 @@ fn constant_folder_folds_fneg_constant_without_instruction() -> Result<(), IrErr
         b.resolve(result)?.as_erased(),
     )?)?;
     assert!(folded.ap_float().is_exactly_value_f64(-1.0));
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -131,7 +131,7 @@ fn constant_folder_folds_udiv_by_zero_to_poison_without_instruction() -> Result<
         Constant::try_from(b.resolve(result)?.as_erased())?,
         i32_ty.as_type().poison().as_constant()
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -163,7 +163,7 @@ fn constant_folder_exact_udiv_inexact_constants_match_upstream_plain_fold() -> R
         Constant::try_from(b.resolve(result)?.as_erased())?,
         i32_ty.const_int(2_i32).as_constant()
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -497,7 +497,7 @@ fn constant_folder_folds_is_null_of_constant_null_without_instruction() -> Resul
         Constant::try_from(b.resolve(result)?.as_erased())?,
         bool_ty.const_int(true).as_constant()
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -526,7 +526,7 @@ fn constant_folder_folds_is_not_null_of_constant_null_without_instruction() -> R
         Constant::try_from(b.resolve(result)?.as_erased())?,
         bool_ty.const_int(false).as_constant()
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -564,7 +564,7 @@ fn constant_folder_folds_pointer_cmp_global_vs_null_without_instruction() -> Res
         Constant::try_from(b.resolve(ne)?.as_erased())?,
         bool_ty.const_int(true).as_constant()
     );
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -600,7 +600,7 @@ fn default_builder_folds_insert_extract_element_chain() -> Result<(), IrError> {
 
     assert_eq!(Constant::try_from(b.resolve(x1)?)?, elt1.as_constant());
     assert_eq!(Constant::try_from(b.resolve(x2)?)?, elt2.as_constant());
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -640,7 +640,7 @@ fn custom_folder_no_wrap_hook_receives_mul() -> Result<(), IrError> {
     )?;
 
     assert_eq!(b.resolve(result)?.as_erased(), folded);
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -680,7 +680,7 @@ fn custom_folder_no_wrap_hook_receives_shl() -> Result<(), IrError> {
     )?;
 
     assert_eq!(b.resolve(result)?.as_erased(), folded);
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -704,7 +704,7 @@ fn no_folder_names_add_instruction_exactly() -> Result<(), IrError> {
     let name = b.resolve(add)?.as_erased().name();
     assert_eq!(name.as_deref(), Some("add"));
     assert!(InstructionView::try_from(b.resolve(add)?.as_erased()).is_ok());
-    assert_eq!(b.insert_block().instructions().len(), 1);
+    assert_eq!(b.insert_block().instruction_count()?, 1);
     Ok(())
 }
 
@@ -735,7 +735,7 @@ fn no_folder_emits_udiv_instruction_for_constants() -> Result<(), IrError> {
     assert_eq!(udiv.rhs(), rhs.as_erased());
     assert!(!udiv.is_exact());
     assert_eq!(b.resolve(result)?.as_erased().name().as_deref(), Some("q"));
-    assert_eq!(b.insert_block().instructions().len(), 1);
+    assert_eq!(b.insert_block().instruction_count()?, 1);
     Ok(())
 }
 
@@ -775,7 +775,7 @@ fn no_folder_emits_ptrtoaddr_instruction_with_address_type() -> Result<(), IrErr
         b.resolve(typed_result)?.as_erased().name().as_deref(),
         Some("addr")
     );
-    assert_eq!(b.insert_block().instructions().len(), 1);
+    assert_eq!(b.insert_block().instruction_count()?, 1);
     Ok(())
 }
 
@@ -809,7 +809,7 @@ fn no_folder_emits_pointer_cmp_instruction_for_constant_nulls() -> Result<(), Ir
         b.resolve(result)?.as_erased().name().as_deref(),
         Some("isn")
     );
-    assert_eq!(b.insert_block().instructions().len(), 1);
+    assert_eq!(b.insert_block().instruction_count()?, 1);
     Ok(())
 }
 
@@ -832,7 +832,7 @@ fn constant_folder_does_not_simplify_nonconstant_add_zero() -> Result<(), IrErro
     let result = b.int_add(x, i32_ty.const_zero(), "sum")?;
 
     assert!(InstructionView::try_from(b.resolve(result)?.as_erased()).is_ok());
-    assert_eq!(b.insert_block().instructions().len(), 1);
+    assert_eq!(b.insert_block().instruction_count()?, 1);
     Ok(())
 }
 
@@ -871,7 +871,7 @@ fn custom_folder_wrong_type_is_rejected() -> Result<(), IrError> {
         .expect_err("wrong-type folded value is rejected");
 
     assert_eq!(err, IrError::OperandWidthMismatch { lhs: 32, rhs: 64 });
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -904,7 +904,7 @@ fn typed_and_dyn_int_add_fold_to_identical_constant() -> Result<(), IrError> {
             Constant::try_from(b.resolve(result)?.as_erased())?,
             i32_ty.const_int(16_i32).as_constant()
         );
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instruction_count()?, 0);
         format!("{m}")
     };
 
@@ -930,7 +930,7 @@ fn typed_and_dyn_int_add_fold_to_identical_constant() -> Result<(), IrError> {
             Constant::try_from(b.resolve(result)?)?,
             i32_ty.const_int(16_i32).as_constant()
         );
-        assert_eq!(b.insert_block().instructions().len(), 0);
+        assert_eq!(b.insert_block().instruction_count()?, 0);
         format!("{m}")
     };
 
@@ -1099,7 +1099,7 @@ fn dyn_marker_fold_keeps_runtime_width_check() -> Result<(), IrError> {
         .expect_err("64-bit fold result for 32-bit IntDyn operands is rejected");
 
     assert_eq!(err, IrError::OperandWidthMismatch { lhs: 32, rhs: 64 });
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 
@@ -1269,6 +1269,6 @@ fn external_narrow_override_wrong_width_rejected_by_accept_folded_int() -> Resul
         .expect_err("64-bit narrow-built fold result for 32-bit IntDyn operands is rejected");
 
     assert_eq!(err, IrError::OperandWidthMismatch { lhs: 32, rhs: 64 });
-    assert_eq!(b.insert_block().instructions().len(), 0);
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }

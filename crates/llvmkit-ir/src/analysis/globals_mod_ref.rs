@@ -421,7 +421,7 @@ fn summarize_component<B: ModuleBrand>(
             }
         }
         for block in function.basic_blocks() {
-            for instruction in block.instructions() {
+            for instruction in block.stored_instructions() {
                 if let Some(call) = instruction.call_parts() {
                     // A callee summary does not cover effects introduced by
                     // the caller's operand bundles.

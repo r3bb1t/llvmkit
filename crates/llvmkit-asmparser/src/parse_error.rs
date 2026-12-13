@@ -275,7 +275,7 @@ pub enum ParseError {
     #[error("{source}")]
     TypeDeclaration { source: Box<IrError>, loc: Span },
 
-    /// Resolving, declaring or positioning a basic block failed.
+    /// Admitting, declaring or positioning a basic block failed.
     #[error("{source}")]
     BlockConstruction { source: Box<IrError>, loc: Span },
 

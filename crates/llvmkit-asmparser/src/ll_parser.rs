@@ -944,23 +944,23 @@ struct ValId<'ctx, B: ModuleBrand> {
 fn function_local_by_name<'ctx, B: ModuleBrand + 'ctx>(
     function: FunctionValue<'ctx, Dyn, B>,
     name: &str,
-) -> Option<llvmkit_ir::Value<'ctx, B>> {
+) -> IrResult<Option<llvmkit_ir::Value<'ctx, B>>> {
     for argument in function.params() {
         if argument.name().as_deref() == Some(name) {
-            return Some(argument.as_erased());
+            return Ok(Some(argument.as_erased()));
         }
     }
     for block in function.basic_blocks() {
         if block.name().as_deref() == Some(name) {
-            return Some(block.to_erased());
+            return Ok(Some(block.to_erased()));
         }
-        for instruction in block.instructions() {
+        for instruction in block.instructions()? {
             if instruction.name().as_deref() == Some(name) {
-                return Some(IsValue::as_erased(instruction));
+                return Ok(Some(IsValue::as_erased(instruction)));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// The over-estimate `APSInt::APSInt(StringRef)` opens with, before
@@ -5720,7 +5720,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 return Err(self.expected_at(label_loc, "basic block name in uselistorder_bb"));
             }
         };
-        let Some(local) = function_local_by_name(function, name) else {
+        let Some(local) = function_local_by_name(function, name).map_err(|source| {
+            ParseError::BlockConstruction {
+                source: Box::new(source),
+                loc: label_loc,
+            }
+        })?
+        else {
             return Err(self.message_at(label_loc, "invalid basic block in uselistorder_bb"));
         };
         if local.category() != ValueCategory::BasicBlock {
@@ -7145,6 +7151,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         if !pending_debug_records.is_empty() {
             let inst = bb
                 .instructions()
+                .map_err(|source| ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc: self.loc(),
+                })?
                 .last()
                 .ok_or_else(|| ParseError::Expected {
                     expected: "instruction after debug record".into(),
@@ -7175,7 +7185,13 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             // back a value rather than a lifecycle handle, so the block is
             // asked instead. A parse arm that appended nothing — none does
             // today — would record nothing rather than mislabel a neighbour.
-            let instruction = bb.instructions().last();
+            let instruction = bb
+                .instructions()
+                .map_err(|source| ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc: Span::new(instruction_start, instruction_start),
+                })?
+                .last();
             let range = self.file_loc_range_to_prev_token_end(instruction_start);
             if let Some(instruction) = instruction
                 && let Some(context) = self.parser_context.as_mut()
@@ -7213,7 +7229,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             };
             self.bump()?;
             let id = self.parse_metadata_attachment_operand()?;
-            if let Some(inst) = bb.instructions().last() {
+            if let Some(inst) = bb
+                .instructions()
+                .map_err(|source| ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc,
+                })?
+                .last()
+            {
                 let kind = MetadataAttachmentKind::from_name(&name);
                 // `if (MDK == LLVMContext::MD_tbaa)
                 //    InstsWithTBAATag.push_back(&Inst);`
@@ -12440,7 +12463,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             // with `?` instead, so a failed `define` records nothing; the parse has
             // failed either way and the registry never reaches a caller.
             self.record_function_location(f, function_start);
-            state.finish(self.module)
+            state.finish(decl_loc)
         })();
         let operands = self
             .body_operands
@@ -17082,7 +17105,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
     /// Close the function: every forward reference must have been defined.
     /// Mirrors `LLParser::PerFunctionState::finishFunction`, called by
     /// `Parser::parse_define` before `}`.
-    fn finish(self, module: &'ctx Module<B, Unverified>) -> ParseResult<()> {
+    fn finish(self, function_start: Span) -> ParseResult<()> {
         // Upstream holds blocks and values in the one `ForwardRefVals` map,
         // so an undefined label and an undefined value compete for the same
         // diagnostic — and both come out as `use of undefined value`, never
@@ -17125,7 +17148,12 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
         // coherence check here, anchored at the phi's source location,
         // instead of leaving an incomplete/incoherent phi to surface far
         // away from a later `Module::verify()`.
-        if let Err(e) = llvmkit_ir::check_function_phi_coherence(module, self.func) {
+        if let Some(e) = llvmkit_ir::check_function_phi_coherence(self.func).map_err(|source| {
+            ParseError::BlockConstruction {
+                source: Box::new(source),
+                loc: function_start,
+            }
+        })? {
             let loc = self
                 .phi_locs
                 .iter()

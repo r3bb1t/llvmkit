@@ -59,10 +59,12 @@ fn block_by_id<'m>(
 /// exactly one successor edge, duplicate edges counted.
 fn single_successor<S: BlockTerminationState>(
     block: &BasicBlock<'_, Dyn, S, DynBrand>,
-) -> Option<BlockId<Dyn, DynBrand>> {
-    let mut successors = block.successors();
-    let first = successors.next()?;
-    successors.next().is_none().then_some(first)
+) -> Result<Option<BlockId<Dyn, DynBrand>>, IrError> {
+    let mut successors = block.successors()?;
+    let Some(first) = successors.next() else {
+        return Ok(None);
+    };
+    Ok(successors.next().is_none().then_some(first))
 }
 
 /// `BasicBlock::getSinglePredecessor`: the predecessor when the block has
@@ -178,7 +180,7 @@ exit:
     let m = key.module();
     let entry = block_by_name(m, "f", "entry");
     let y = entry
-        .instructions()
+        .instructions()?
         .nth(1)
         .expect("entry holds %x, %y and the br");
 
@@ -237,14 +239,14 @@ exit:
     let mut key = module.layout_token();
     let m = key.module();
     let entry = block_by_name(m, "g", "entry");
-    let switch = entry.terminator().expect("entry ends in the switch");
+    let switch = entry.terminator()?.expect("entry ends in the switch");
 
     let tail = entry.split_at(&mut key, &switch, "tail")?;
     let tail_id = tail.id();
 
     let exit = block_by_name(m, "g", "exit");
     let phi = exit
-        .instructions()
+        .instructions()?
         .next()
         .expect("exit starts with the phi");
     let Some(InstructionKind::Phi(phi)) = phi.kind() else {
@@ -302,7 +304,7 @@ entry:
     let m = key.module();
     let entry = block_by_name(m, "func", "entry");
     let y = entry
-        .instructions()
+        .instructions()?
         .nth(1)
         .expect("entry holds %x, %y and the ret");
     assert_eq!(
@@ -313,14 +315,14 @@ entry:
 
     let tail = entry.split_at(&mut key, &y, "tail")?;
 
-    let moved = tail.instructions().next().expect("tail starts with %y");
+    let moved = tail.instructions()?.next().expect("tail starts with %y");
     assert_eq!(
         moved.debug_records().count(),
         0,
         "the record did not move with %y"
     );
     let entry = block_by_name(m, "func", "entry");
-    let branch = entry.terminator().expect("entry ends in the new br");
+    let branch = entry.terminator()?.expect("entry ends in the new br");
     assert_eq!(
         branch.debug_records().count(),
         1,
@@ -370,14 +372,14 @@ fn drop_source_atom_on_split() -> Result<(), IrError> {
             .next_back()
             .expect("F->back()");
         // Split at `ret void`.
-        let split_point = bb.terminator().expect("std::prev(BB.end(), 1)");
+        let split_point = bb.terminator()?.expect("std::prev(BB.end(), 1)");
         let before = bb.split_before(&mut key, &split_point, "before")?;
-        let br_to_after = before.terminator().expect("Before->getTerminator()");
+        let br_to_after = before.terminator()?.expect("Before->getTerminator()");
         assert_eq!(atom_group(m, &br_to_after), Some(0));
 
-        let after = single_successor(&before).expect("Before->getSingleSuccessor()");
+        let after = single_successor(&before)?.expect("Before->getSingleSuccessor()");
         let after = block_by_id(m, "func", after);
-        let orig_terminator = after.terminator().expect("After->getTerminator()");
+        let orig_terminator = after.terminator()?.expect("After->getTerminator()");
         assert_eq!(atom_group(m, &orig_terminator), Some(1));
     }
 
@@ -389,15 +391,15 @@ fn drop_source_atom_on_split() -> Result<(), IrError> {
             .next_back()
             .expect("F->back()");
         // Split at `ret void`.
-        let split_point = bb.terminator().expect("std::prev(BB.end(), 1)");
+        let split_point = bb.terminator()?.expect("std::prev(BB.end(), 1)");
         let after = bb.split_at(&mut key, &split_point, "before")?;
 
-        let orig_terminator = after.terminator().expect("After->getTerminator()");
+        let orig_terminator = after.terminator()?.expect("After->getTerminator()");
         assert_eq!(atom_group(m, &orig_terminator), Some(1));
 
         let before = single_predecessor(m, "func", &after).expect("After->getSinglePredecessor()");
         let before = block_by_id(m, "func", before);
-        let br_to_after = before.terminator().expect("Before->getTerminator()");
+        let br_to_after = before.terminator()?.expect("Before->getTerminator()");
         assert_eq!(atom_group(m, &br_to_after), Some(0));
     }
     Ok(())
@@ -432,14 +434,14 @@ bb3:
 
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block
-        .instructions()
+        .instructions()?
         .next()
         .expect("DestBlock->front()");
     let new_bb = dest_block.split_before(&mut key, &front, "test")?;
 
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block
-        .instructions()
+        .instructions()?
         .next()
         .expect("DestBlock->front()");
     let Some(InstructionKind::Phi(pn)) = front.kind() else {
@@ -447,7 +449,7 @@ bb3:
     };
     assert_eq!(pn.incoming(0)?.1, new_bb.id());
     assert_eq!(new_bb.name().as_deref(), Some("test"));
-    assert_eq!(single_successor(&new_bb), Some(dest_block.id()));
+    assert_eq!(single_successor(&new_bb)?, Some(dest_block.id()));
     assert_eq!(single_predecessor(m, "foo", &dest_block), Some(new_bb.id()));
     Ok(())
 }
@@ -484,6 +486,7 @@ bb3:
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block
         .instructions()
+        .expect("live fixture block")
         .next()
         .expect("DestBlock->front()");
     let printed_before = format!("{m}");
@@ -566,24 +569,24 @@ fn split_before_moves_the_split_points_debug_records_ahead_of_the_new_branch() -
 
     let bb = m.resolve(func)?.entry_block().expect("F->getEntryBlock()");
     let split_point = bb
-        .instructions()
+        .instructions()?
         .nth_back(1)
         .expect("std::prev(BB.end(), 2): store i32 2, ptr %1");
     bb.split_before(&mut key, &split_point, "before")?;
 
     let bb_before = m.resolve(func)?.entry_block().expect("F->getEntryBlock()");
     let branch = bb_before
-        .terminator()
+        .terminator()?
         .expect("std::prev(BBBefore.end()): br label %1 (new)");
     assert!(branch.debug_records().count() > 0, "I2->hasDbgRecords()");
 
     let bb = block_by_id(
         m,
         "func",
-        single_successor(&bb_before).expect("the new block branches to the old one"),
+        single_successor(&bb_before)?.expect("the new block branches to the old one"),
     );
     let store = bb
-        .instructions()
+        .instructions()?
         .next()
         .expect("the old block starts with the store");
     assert_eq!(
@@ -610,7 +613,7 @@ fn assert_split_before_retargets_every_edge(
         let edges_into_t = predecessor_names(module, function, "t");
         assert!(!edges_into_t.is_empty(), "@{function}: fixture reaches %t");
         let t = block_by_name(module, function, "t");
-        let first = t.instructions().next().expect("%t is not empty");
+        let first = t.instructions()?.next().expect("%t is not empty");
 
         t.split_before(key, &first, "new")?;
 
@@ -630,7 +633,7 @@ fn assert_split_before_retargets_every_edge(
         let function_id = module.function_dyn(function).expect("fixture function");
         for block in module.resolve(function_id)?.basic_blocks() {
             if block.name().as_deref() != Some("new")
-                && block.successors().any(|successor| successor == t_id)
+                && block.successors()?.any(|successor| successor == t_id)
             {
                 misses.push(format!(
                     "@{function}: %{} still names %t as a successor",

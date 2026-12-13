@@ -290,7 +290,7 @@ fn phi_range_iterates_three_phis() -> Result<(), IrError> {
 
     // Upstream `EXPECT_EQ(std::distance(Phis.begin(), Phis.end()), 3)`.
     let phi_count = terminated_bb
-        .instructions()
+        .instructions()?
         .filter(|inst| matches!(inst.kind(), Some(crate::InstructionKind::Phi(_))))
         .count();
     assert_eq!(phi_count, 3);

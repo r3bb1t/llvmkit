@@ -378,7 +378,7 @@ where
     Params: BlockParams,
     C: Capability,
 {
-    let Some(term) = block.terminator() else {
+    let Some(term) = block.stored_last_instruction() else {
         return Vec::new();
     };
     instruction_successor_ids(&term)

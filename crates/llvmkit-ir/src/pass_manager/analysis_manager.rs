@@ -2444,7 +2444,7 @@ mod tests {
         // The block to split comes from the unverified module itself: a
         // `FunctionView`'s blocks are `ReadOnly` and have no `split_at`.
         let entry_bb = m.resolve(f)?.entry_block().expect("definition");
-        let terminator = entry_bb.terminator().expect("terminated");
+        let terminator = entry_bb.terminator()?.expect("terminated");
         let new_bb = entry_bb.split_at(&mut key, &terminator, "entry.split")?;
         let new_label = new_bb.id();
         let updates = [

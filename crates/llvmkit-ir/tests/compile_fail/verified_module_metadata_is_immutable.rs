@@ -79,6 +79,7 @@ fn main() {
         .entry_block()
         .unwrap()
         .instructions()
+        .expect("live block")
         .next()
         .unwrap();
 
