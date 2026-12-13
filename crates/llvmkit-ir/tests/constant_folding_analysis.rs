@@ -2738,11 +2738,11 @@ fn a_load_through_an_unsized_struct_with_a_layout_is_folded() -> Result<(), IrEr
     // The sizes the offsets below rest on, asserted rather than assumed.
     assert_eq!(
         dl.try_type_alloc_size(inner),
-        Some(llvmkit_ir::TypeSize::fixed(16))
+        Some(llvmkit_ir::ByteSize::fixed(16))
     );
     assert_eq!(
         dl.try_type_alloc_size(outer),
-        Some(llvmkit_ir::TypeSize::fixed(20))
+        Some(llvmkit_ir::ByteSize::fixed(20))
     );
     let zero = i32_ty.const_zero().as_constant();
     let empty = constant_fold_load_from_uniform_value(&mut key, zero, empty_scalable, &dl)?

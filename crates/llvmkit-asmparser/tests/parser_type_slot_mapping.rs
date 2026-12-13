@@ -11,8 +11,8 @@
 use llvmkit_asmparser::ParsedModule;
 use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_ir::{
-    AnyTypeEnum, DynBrand, ElemDyn, LayoutToken, LenDyn, Module, StructBodyDyn, StructType, Type,
-    TypeKind, TypeSize, VectorType,
+    AnyTypeEnum, BitSize, DynBrand, ElemDyn, LayoutToken, LenDyn, Module, StructBodyDyn,
+    StructType, Type, TypeKind, VectorType,
 };
 
 /// Both tests' `Source`, split where upstream splits its literals.
@@ -62,7 +62,7 @@ fn assert_all_elements_are_i32(st: StructType<'_, StructBodyDyn, DynBrand>) {
     for i in 0..st.field_count() {
         let ty = st.field_type(i).expect("`i` is below `field_count`");
         assert!(ty.is_integer());
-        assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(32));
+        assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(32));
     }
 }
 
@@ -76,12 +76,12 @@ fn upstream_type_with_slot_mapping_parsing() {
     // Check we properly parse integer types.
     let ty = parsed.parse_type(b"i32").expect("`i32` parses");
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(32));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(32));
 
     // Check we properly parse integer types with exotic size.
     let ty = parsed.parse_type(b"i13").expect("`i13` parses");
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(13));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(13));
 
     // Check we properly parse floating point types.
     let ty = parsed.parse_type(b"float").expect("`float` parses");
@@ -116,10 +116,10 @@ fn upstream_type_with_slot_mapping_parsing() {
     // Check the details of the vector.
     let vt = vector_of(ty);
     assert_eq!(vt.min_len().get(), 5);
-    assert_eq!(vt.as_type().primitive_size_in_bits(), TypeSize::fixed(160));
+    assert_eq!(vt.as_type().primitive_size_in_bits(), BitSize::fixed(160));
     let ty = vt.element();
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(32));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(32));
 
     // Opaque struct.
     let ty = parsed.parse_type(b"%opaque").expect("`%opaque` parses");
@@ -150,7 +150,7 @@ fn upstream_type_at_beginning_with_slot_mapping_parsing() {
         .parse_type_at_beginning(b"i32")
         .expect("`i32` parses");
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(32));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(32));
     assert_eq!(read, 3);
 
     // Check we properly parse integer types with exotic size.
@@ -158,7 +158,7 @@ fn upstream_type_at_beginning_with_slot_mapping_parsing() {
         .parse_type_at_beginning(b"i13")
         .expect("`i13` parses");
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(13));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(13));
     assert_eq!(read, 3);
 
     // Check we properly parse floating point types.
@@ -207,10 +207,10 @@ fn upstream_type_at_beginning_with_slot_mapping_parsing() {
     // Check the details of the vector.
     let vt = vector_of(ty);
     assert_eq!(vt.min_len().get(), 5);
-    assert_eq!(vt.as_type().primitive_size_in_bits(), TypeSize::fixed(160));
+    assert_eq!(vt.as_type().primitive_size_in_bits(), BitSize::fixed(160));
     let ty = vt.element();
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(32));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(32));
 
     // Opaque struct.
     let (ty, read) = parsed
@@ -235,7 +235,7 @@ fn upstream_type_at_beginning_with_slot_mapping_parsing() {
         .parse_type_at_beginning(b"i32 garbage")
         .expect("the prefix parses");
     assert!(ty.is_integer());
-    assert_eq!(ty.primitive_size_in_bits(), TypeSize::fixed(32));
+    assert_eq!(ty.primitive_size_in_bits(), BitSize::fixed(32));
     // We go to the next token, i.e., we read "i32" + ' '.
     assert_eq!(read, 4);
 }

@@ -1,4 +1,4 @@
-use llvmkit_ir::{LocationExtent, LocationSize, TypeSize};
+use llvmkit_ir::{ByteSize, LocationExtent, LocationSize};
 
 /// llvmkit-specific check of `llvm/include/llvm/Analysis/MemoryLocation.h::LocationSize` constructors.
 #[test]
@@ -6,33 +6,33 @@ fn location_size_normalization() {
     let max = (1_u64 << 62) - 5;
     for constructor in [LocationSize::precise, LocationSize::upper_bound] {
         assert_eq!(
-            constructor(TypeSize::fixed(0)).extent(),
-            LocationExtent::Exact(TypeSize::fixed(0))
+            constructor(ByteSize::fixed(0)).extent(),
+            LocationExtent::Exact(ByteSize::fixed(0))
         );
         assert_eq!(
-            constructor(TypeSize::fixed(max + 1)).extent(),
+            constructor(ByteSize::fixed(max + 1)).extent(),
             LocationExtent::AfterPointer
         );
     }
     assert_eq!(
-        LocationSize::precise(TypeSize::fixed(max)).extent(),
-        LocationExtent::Exact(TypeSize::fixed(max))
+        LocationSize::precise(ByteSize::fixed(max)).extent(),
+        LocationExtent::Exact(ByteSize::fixed(max))
     );
     assert_eq!(
-        LocationSize::upper_bound(TypeSize::fixed(max)).extent(),
+        LocationSize::upper_bound(ByteSize::fixed(max)).extent(),
         LocationExtent::UpperBound(max)
     );
     assert_eq!(
-        LocationSize::precise(TypeSize::scalable(16)).extent(),
-        LocationExtent::Exact(TypeSize::scalable(16))
+        LocationSize::precise(ByteSize::scalable(16)).extent(),
+        LocationExtent::Exact(ByteSize::scalable(16))
     );
     assert_eq!(
-        LocationSize::precise(TypeSize::scalable(max + 1)).extent(),
+        LocationSize::precise(ByteSize::scalable(max + 1)).extent(),
         LocationExtent::AfterPointer
     );
     for minimum in [0, 16] {
         assert_eq!(
-            LocationSize::upper_bound(TypeSize::scalable(minimum)).extent(),
+            LocationSize::upper_bound(ByteSize::scalable(minimum)).extent(),
             LocationExtent::AfterPointer
         );
     }
@@ -41,8 +41,8 @@ fn location_size_normalization() {
 /// llvmkit-specific check of `llvm/include/llvm/Analysis/MemoryLocation.h::LocationSize::unionWith`.
 #[test]
 fn location_size_union() {
-    let fixed = |bytes| LocationSize::precise(TypeSize::fixed(bytes));
-    let scalable = |minimum| LocationSize::precise(TypeSize::scalable(minimum));
+    let fixed = |bytes| LocationSize::precise(ByteSize::fixed(bytes));
+    let scalable = |minimum| LocationSize::precise(ByteSize::scalable(minimum));
     let after = LocationSize::after_pointer();
     let either = LocationSize::before_or_after_pointer();
 
@@ -51,12 +51,12 @@ fn location_size_union() {
         (
             fixed(4),
             fixed(4),
-            LocationExtent::Exact(TypeSize::fixed(4)),
+            LocationExtent::Exact(ByteSize::fixed(4)),
         ),
         (
             scalable(4),
             scalable(4),
-            LocationExtent::Exact(TypeSize::scalable(4)),
+            LocationExtent::Exact(ByteSize::scalable(4)),
         ),
         (scalable(4), scalable(8), LocationExtent::AfterPointer),
         (scalable(4), fixed(4), LocationExtent::AfterPointer),

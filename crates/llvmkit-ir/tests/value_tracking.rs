@@ -1066,11 +1066,11 @@ fn gep_known_bits_reset_on_an_unsized_indexed_type() -> Result<(), IrError> {
         let dl = m.data_layout();
         assert_eq!(
             dl.try_type_alloc_size(unsized_with_layout),
-            Some(llvmkit_ir::TypeSize::fixed(16))
+            Some(llvmkit_ir::ByteSize::fixed(16))
         );
         assert_eq!(
             dl.try_type_alloc_size(two_scalable),
-            Some(llvmkit_ir::TypeSize::scalable(32))
+            Some(llvmkit_ir::ByteSize::scalable(32))
         );
     }
     let over_scalable = b.gep_erased(
@@ -1125,7 +1125,7 @@ fn a_gep_over_an_unsized_struct_with_a_layout_accumulates_no_offset() -> Result<
     assert!(unsized_with_layout.is_scalable());
     assert_eq!(
         dl.try_type_alloc_size(unsized_with_layout),
-        Some(llvmkit_ir::TypeSize::fixed(16))
+        Some(llvmkit_ir::ByteSize::fixed(16))
     );
     let fn_ty = m.function_type(m.void_type().as_type(), [ptr_ty.as_type()])?;
     let f = key

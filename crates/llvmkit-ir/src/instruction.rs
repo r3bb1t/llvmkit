@@ -447,26 +447,31 @@ impl InstructionKindData {
         }
     }
 
-    /// Operand `ValueSlot`s in declaration order. Mirrors
-    /// `User::operands`. Block references in branch terminators and
-    /// phi incoming pairs are NOT SSA operands at this layer; they
-    /// live in the per-variant payload and are surfaced via
-    /// per-opcode handles.
+    /// Value slots in registration order. Successor labels have their own
+    /// traversal. PHI predecessor labels describe edges without using them.
     pub(super) fn operand_ids(&self) -> Vec<ValueSlot> {
-        self.project_operands(<[ValueSlot]>::to_vec, core::convert::identity)
+        self.project_operands(
+            |slot, _| slot,
+            |_| (),
+            <[ValueSlot]>::to_vec,
+            core::convert::identity,
+        )
     }
 
-    fn editable_operand(&self, index: u32) -> IrResult<ValueSlot> {
+    fn editable_operand<P: Copy>(
+        &self,
+        index: u32,
+        predecessor: impl FnMut(ValueSlot) -> P,
+    ) -> IrResult<(ValueSlot, OperandRole<P>)> {
         let opcode = self.opcode();
         if !opcode.is_binary_op()
-            && !matches!(
-                opcode,
-                Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store
-            )
+            && !matches!(opcode, Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store)
         {
             return Err(OperandEditError::UnsupportedOpcode { opcode }.into());
         }
         self.project_operands(
+            |slot, role| (slot, role),
+            predecessor,
             |slots| {
                 usize::try_from(index)
                     .ok()
@@ -481,14 +486,18 @@ impl InstructionKindData {
         )
     }
 
-    // Keep the fixed roles supported by the checked editor in the same
-    // order as registration and User, without allocating a list to observe
-    // one slot. Other instruction families retain their existing traversal.
-    fn project_operands<T>(
+    // Both registration order and occurrence roles come from this walk.
+    // Fixed-role projections use stack slices. Variable lists can be captured
+    // without holding an interior borrow across a consumer's code.
+    fn project_operands<T, O, P>(
         &self,
-        fixed: impl FnOnce(&[ValueSlot]) -> T,
-        other: impl FnOnce(Vec<ValueSlot>) -> T,
+        mut project: impl FnMut(ValueSlot, OperandRole<P>) -> O,
+        mut predecessor: impl FnMut(ValueSlot) -> P,
+        fixed: impl FnOnce(&[O]) -> T,
+        other: impl FnOnce(Vec<O>) -> T,
     ) -> T {
+        use OperandRole::*;
+
         let slots = match self {
             Self::Add(b)
             | Self::Sub(b)
@@ -507,82 +516,81 @@ impl InstructionKindData {
             | Self::Fsub(b)
             | Self::Fmul(b)
             | Self::Fdiv(b)
-            | Self::Frem(b) => return fixed(&[b.lhs.get(), b.rhs.get()]),
-            Self::Cast(c) => vec![c.src.get()],
-            Self::Alloca(a) => a.num_elements.get().into_iter().collect(),
-            Self::Load(l) => return fixed(&[l.ptr.get()]),
-            Self::Store(s) => return fixed(&[s.value.get(), s.ptr.get()]),
-            Self::Gep(g) => {
-                let mut v = vec![g.ptr.get()];
-                v.extend(g.indices.iter().map(|c| c.get()));
-                v
-            }
-            Self::Call(c) => {
-                let mut v = vec![c.callee.get()];
-                v.extend(c.args.iter().map(|c| c.get()));
-                for bundle in c.operand_bundles.iter() {
-                    v.extend(bundle.inputs());
-                }
-                v
-            }
-            Self::Select(s) => vec![s.cond.get(), s.true_val.get(), s.false_val.get()],
-            Self::Icmp(c) => vec![c.lhs.get(), c.rhs.get()],
-            Self::Fcmp(c) => return fixed(&[c.lhs.get(), c.rhs.get()]),
-            Self::Phi(p) => p.incoming.borrow().iter().map(|(v, _)| v.get()).collect(),
-            Self::Ret(r) => r.value.get().into_iter().collect(),
-            Self::Br(b) => match &*b.kind.borrow() {
-                BranchKind::Unconditional(_) => Vec::new(),
-                BranchKind::Conditional { cond, .. } => vec![cond.get()],
+            | Self::Frem(b) => return fixed(&[project(b.lhs.get(), Left), project(b.rhs.get(), Right)]),
+            Self::Cast(c) => return fixed(&[project(c.src.get(), Source)]),
+            Self::Alloca(a) => return match a.num_elements.get() {
+                Some(count) => fixed(&[project(count, AllocationCount)]),
+                None => fixed(&[]),
             },
-            Self::Fneg(u) => return fixed(&[u.src.get()]),
-            Self::Freeze(u) => vec![u.src.get()],
-            Self::VaArg(u) => vec![u.src.get()],
-            Self::ExtractValue(e) => vec![e.aggregate.get()],
-            Self::InsertValue(i) => vec![i.aggregate.get(), i.value.get()],
-            Self::ExtractElement(e) => vec![e.vector.get(), e.index.get()],
-            Self::InsertElement(i) => vec![i.vector.get(), i.value.get(), i.index.get()],
-            Self::ShuffleVector(s) => vec![s.lhs.get(), s.rhs.get()],
-            Self::Fence(_) => Vec::new(),
-            Self::AtomicCmpXchg(c) => vec![c.ptr.get(), c.cmp.get(), c.new_val.get()],
-            Self::AtomicRmw(r) => vec![r.ptr.get(), r.value.get()],
+            Self::Load(l) => return fixed(&[project(l.ptr.get(), Address)]),
+            Self::Store(s) => return fixed(&[project(s.value.get(), StoredValue), project(s.ptr.get(), Address)]),
+            Self::Gep(g) => {
+                let mut operands = vec![project(g.ptr.get(), Address)];
+                operands.extend(g.indices.iter().enumerate().map(|(index, value)| {
+                    project(value.get(), GepIndex(index))
+                }));
+                operands
+            }
+            Self::Call(c) => project_call_operands(c.callee.get(), &c.args, &c.operand_bundles, project),
+            Self::Select(s) => return fixed(&[
+                project(s.cond.get(), Condition),
+                project(s.true_val.get(), TrueValue),
+                project(s.false_val.get(), FalseValue),
+            ]),
+            Self::Icmp(c) => return fixed(&[project(c.lhs.get(), Left), project(c.rhs.get(), Right)]),
+            Self::Fcmp(c) => return fixed(&[project(c.lhs.get(), Left), project(c.rhs.get(), Right)]),
+            Self::Phi(p) => p.incoming.borrow().iter().enumerate().map(|(index, (value, block))| {
+                project(value.get(), PhiIncoming { predecessor: predecessor(*block), index })
+            }).collect(),
+            Self::Ret(r) => return match r.value.get() {
+                Some(value) => fixed(&[project(value, ReturnValue)]),
+                None => fixed(&[]),
+            },
+            Self::Br(b) => return match &*b.kind.borrow() {
+                BranchKind::Unconditional(_) => fixed(&[]),
+                BranchKind::Conditional { cond, .. } => fixed(&[project(cond.get(), Condition)]),
+            },
+            Self::Fneg(u) => return fixed(&[project(u.src.get(), Source)]),
+            Self::Freeze(u) => return fixed(&[project(u.src.get(), Source)]),
+            Self::VaArg(u) => return fixed(&[project(u.src.get(), Address)]),
+            Self::ExtractValue(e) => return fixed(&[project(e.aggregate.get(), Aggregate)]),
+            Self::InsertValue(i) => return fixed(&[project(i.aggregate.get(), Aggregate), project(i.value.get(), Element)]),
+            Self::ExtractElement(e) => return fixed(&[project(e.vector.get(), Vector), project(e.index.get(), ElementIndex)]),
+            Self::InsertElement(i) => return fixed(&[
+                project(i.vector.get(), Vector),
+                project(i.value.get(), Element),
+                project(i.index.get(), ElementIndex),
+            ]),
+            Self::ShuffleVector(s) => return fixed(&[project(s.lhs.get(), Left), project(s.rhs.get(), Right)]),
+            Self::Fence(_) | Self::Unreachable(_) => return fixed(&[]),
+            Self::AtomicCmpXchg(c) => return fixed(&[
+                project(c.ptr.get(), Address),
+                project(c.cmp.get(), CompareValue),
+                project(c.new_val.get(), ReplacementValue),
+            ]),
+            Self::AtomicRmw(r) => return fixed(&[project(r.ptr.get(), Address), project(r.value.get(), StoredValue)]),
             Self::Switch(s) => {
-                let mut v = vec![s.cond.get()];
-                v.extend(s.cases.borrow().iter().map(|(c, _)| c.get()));
-                v
+                let mut operands = vec![project(s.cond.get(), Condition)];
+                operands.extend(s.cases.borrow().iter().enumerate().map(|(index, (value, _))| {
+                    project(value.get(), SwitchCase(index))
+                }));
+                operands
             }
-            Self::IndirectBr(i) => vec![i.addr.get()],
-            Self::Invoke(c) => {
-                let mut v = vec![c.callee.get()];
-                v.extend(c.args.iter().map(|c| c.get()));
-                for bundle in c.operand_bundles.iter() {
-                    v.extend(bundle.inputs());
-                }
-                v
-            }
-            Self::CallBr(c) => {
-                let mut v = vec![c.callee.get()];
-                v.extend(c.args.iter().map(|c| c.get()));
-                for bundle in c.operand_bundles.iter() {
-                    v.extend(bundle.inputs());
-                }
-                v
-            }
-            Self::LandingPad(l) => l.clauses.borrow().iter().map(|(_, c)| c.get()).collect(),
-            Self::Resume(r) => vec![r.value.get()],
-            Self::CleanupPad(p) => {
-                let mut v: Vec<ValueSlot> = p.parent_pad.get().into_iter().collect();
-                v.extend(p.args.iter().map(|c| c.get()));
-                v
-            }
-            Self::CatchPad(p) => {
-                let mut v: Vec<ValueSlot> = p.parent_pad.get().into_iter().collect();
-                v.extend(p.args.iter().map(|c| c.get()));
-                v
-            }
-            Self::CatchReturn(r) => vec![r.catch_pad.get()],
-            Self::CleanupReturn(r) => vec![r.cleanup_pad.get()],
-            Self::CatchSwitch(s) => s.parent_pad.get().into_iter().collect(),
-            Self::Unreachable(_) => Vec::new(),
+            Self::IndirectBr(i) => return fixed(&[project(i.addr.get(), Address)]),
+            Self::Invoke(c) => project_call_operands(c.callee.get(), &c.args, &c.operand_bundles, project),
+            Self::CallBr(c) => project_call_operands(c.callee.get(), &c.args, &c.operand_bundles, project),
+            Self::LandingPad(l) => l.clauses.borrow().iter().enumerate().map(|(index, (_, value))| {
+                project(value.get(), LandingPadClause(index))
+            }).collect(),
+            Self::Resume(r) => return fixed(&[project(r.value.get(), Source)]),
+            Self::CleanupPad(p) => project_pad_operands(p.parent_pad.get(), &p.args, project),
+            Self::CatchPad(p) => project_pad_operands(p.parent_pad.get(), &p.args, project),
+            Self::CatchReturn(r) => return fixed(&[project(r.catch_pad.get(), ParentPad)]),
+            Self::CleanupReturn(r) => return fixed(&[project(r.cleanup_pad.get(), ParentPad)]),
+            Self::CatchSwitch(s) => return match s.parent_pad.get() {
+                Some(pad) => fixed(&[project(pad, ParentPad)]),
+                None => fixed(&[]),
+            },
         };
         other(slots)
     }

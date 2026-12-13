@@ -9,29 +9,60 @@
 //! analysis. The shape requires hung-off operands and a small graveyard
 //! of pointer-tagging tricks (see `User.h` and `Use.cpp`).
 //!
-//! llvmkit stores operands in the instruction payload. A
-//! [`Use`] materialized by [`User::operand_use`](crate::user::User::operand_use)
-//! records the endpoints at observation time. An owned edit target also
-//! observes the user's revision, which an old use cannot reconstruct.
+//! An operand occurrence captures its role and endpoints from a
+//! classified instruction. An owned edit target also captures the user's
+//! revision, which an earlier observation cannot reconstruct.
 
+use super::instruction::InstructionView;
+use super::marker::Dyn;
 use super::module::ModuleBrand;
 use super::value::Value;
+use super::value_id::BlockId;
 use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
 
-/// A read-only view of one operand-edge: "user `U` references value
-/// `V` at operand index `i`".
+/// A data operand's role in a classified instruction. Ordinals describe
+/// occurrences within their own list, including repeated uses of one value.
+/// A PHI's role identifies the incoming CFG edge separately from its value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OperandRole<Predecessor> {
+    Left,
+    Right,
+    Source,
+    Condition,
+    TrueValue,
+    FalseValue,
+    AllocationCount,
+    Address,
+    StoredValue,
+    CompareValue,
+    ReplacementValue,
+    Aggregate,
+    Vector,
+    Element,
+    ElementIndex,
+    GepIndex(usize),
+    Callee,
+    CallArgument(usize),
+    BundleInput { bundle: usize, input: usize },
+    PhiIncoming { predecessor: Predecessor, index: usize },
+    SwitchCase(usize),
+    LandingPadClause(usize),
+    ParentPad,
+    PadArgument(usize),
+    ReturnValue,
+}
+
+/// A historical observation of a data operand and its semantic role.
 ///
-/// Lifetimes match the originating [`User`](crate::user::User) borrow.
-/// The view is `Copy` and both ends carry the capability `C` of the
-/// user the edge was read from. This is a historical read, with no revision.
-/// For an edit, capture [`crate::NonTerminator::operand_target`] or
-/// [`crate::PhiKind::incoming_target`] at the point of observation.
+/// Both endpoints retain the classified instruction's capability. Capture
+/// an owned edit target from the current instruction when planning a change.
 #[derive(Branded)]
 pub struct Use<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-    user: Value<'ctx, B, C>,
+    user: InstructionView<'ctx, B, C>,
     operand: Value<'ctx, B, C>,
-    index: u32,
+    role: OperandRole<BlockId<Dyn, B>>,
+    index: usize,
 }
 
 impl<B: ModuleBrand, C: Capability> CapabilityOf for Use<'_, B, C> {
@@ -41,29 +72,42 @@ impl<B: ModuleBrand, C: Capability> CapabilityOf for Use<'_, B, C> {
 impl<'ctx, B: ModuleBrand, C: Capability> Use<'ctx, B, C> {
     /// Crate-internal constructor.
     #[inline]
-    pub(super) fn new(user: Value<'ctx, B, C>, operand: Value<'ctx, B, C>, index: u32) -> Self {
+    pub(super) fn new(
+        user: InstructionView<'ctx, B, C>,
+        operand: Value<'ctx, B, C>,
+        role: OperandRole<BlockId<Dyn, B>>,
+        index: usize,
+    ) -> Self {
         Self {
             user,
             operand,
+            role,
             index,
         }
     }
 
     /// The using-side of the edge.
     #[inline]
-    pub fn user(self) -> Value<'ctx, B, C> {
+    pub fn user(self) -> InstructionView<'ctx, B, C> {
         self.user
     }
 
-    /// The operand value.
+    /// Project the operand as an erased value for a generic graph algorithm.
     #[inline]
-    pub fn operand(self) -> Value<'ctx, B, C> {
+    pub fn erased_operand(self) -> Value<'ctx, B, C> {
         self.operand
     }
 
-    /// 0-based operand index within the user.
+    /// The role and, where applicable, the ordinal within that role.
     #[inline]
-    pub fn index(self) -> u32 {
+    pub fn role(self) -> OperandRole<BlockId<Dyn, B>> {
+        self.role
+    }
+
+    /// Structural position for implementation paths that also use LLVM's
+    /// operand order, including verification and use-list rewrites.
+    #[inline]
+    pub(super) fn index(self) -> usize {
         self.index
     }
 }

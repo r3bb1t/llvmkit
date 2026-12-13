@@ -1,10 +1,10 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::{
-    AAResults, AliasResult, Analyses, BlockError, DynBrand, FunctionView, InstructionView, IrError,
-    IrResult, LocationExtent, MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly,
-    SpaceDyn, TypeSize, Verified, VerifiedRead, evaluate_aliases, evaluate_aliases_with_metadata,
-    inspect_function, run_function_pass,
+    AAResults, AliasResult, Analyses, BlockError, ByteSize, DynBrand, FunctionView,
+    InstructionView, IrError, IrResult, LocationExtent, MemoryLocation, MetadataAttachmentKind,
+    ModRefInfo, Module, ReadOnly, SpaceDyn, Verified, VerifiedRead, evaluate_aliases,
+    evaluate_aliases_with_metadata, inspect_function, run_function_pass,
 };
 use llvmkit_transforms::parse_function_pass_pipeline;
 
@@ -58,20 +58,26 @@ define void @accesses(ptr %p, ptr addrspace(3) %local) {
 #[test]
 fn single_access_extents() {
     let module = verified(ACCESSES);
+    let view = module.as_view();
+    let i24 = view.custom_width_int_type(24).unwrap();
+    // The target pads i24 objects to a four-byte stride. The store below
+    // touches only three bytes, even though its declared alignment is four.
+    assert_eq!(view.data_layout().type_alloc_size(i24), ByteSize::fixed(4));
     let mut insts = instructions(&module);
     for extent in [
-        LocationExtent::Exact(TypeSize::fixed(3)),
-        LocationExtent::Exact(TypeSize::scalable(16)),
-        LocationExtent::Exact(TypeSize::fixed(4)),
-        LocationExtent::Exact(TypeSize::fixed(8)),
+        LocationExtent::Exact(ByteSize::fixed(3)),
+        LocationExtent::Exact(ByteSize::scalable(16)),
+        LocationExtent::Exact(ByteSize::fixed(4)),
+        LocationExtent::Exact(ByteSize::fixed(8)),
         LocationExtent::AfterPointer,
     ] {
         let inst = insts.next().unwrap();
-        let access = module
-            .memory_instruction(inst)
-            .unwrap()
-            .single_access_location()
-            .unwrap();
+        let memory_instruction = module.memory_instruction(inst).unwrap();
+        assert_eq!(
+            memory_instruction.single_access_size().unwrap().extent(),
+            extent
+        );
+        let access = memory_instruction.single_access_location().unwrap();
         assert_eq!(access.size().extent(), extent);
         assert!(access.alias_metadata().tbaa().is_none());
         if inst.name().is_none() {
@@ -85,13 +91,9 @@ fn single_access_extents() {
             );
         }
     }
-    assert!(
-        module
-            .memory_instruction(insts.next().unwrap())
-            .unwrap()
-            .single_access_location()
-            .is_none()
-    );
+    let ret = module.memory_instruction(insts.next().unwrap()).unwrap();
+    assert!(ret.single_access_location().is_none());
+    assert!(ret.single_access_size().is_none());
 }
 
 /// llvmkit-specific module admission check anchored at `llvm/lib/IR/Verifier.cpp::Verifier::visitInstruction`.

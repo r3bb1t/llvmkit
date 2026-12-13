@@ -61,7 +61,7 @@ use crate::module::{ModuleBrand, ModuleRef};
 use crate::support::ap_float::{ApFloat, ApFloatSemantics, ApFloatSign};
 use crate::support::ap_int::Signedness;
 use crate::support::floating_point_mode::{DenormalMode, DenormalModeKind, DenormalModeSide};
-use crate::support::type_size::TypeSize;
+use crate::support::type_size::{BitSize, ByteSize};
 use crate::r#type::{MAX_INT_BITS, MIN_INT_BITS, Type, TypeData, TypeSlotAccess, erase_type};
 use crate::type_components::lanes;
 use crate::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
@@ -674,7 +674,7 @@ fn read_struct_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         // which a packed struct may hold, has one.
         let Some(element_size) = dl
             .try_type_alloc_size(element.ty())
-            .and_then(TypeSize::fixed_value)
+            .and_then(ByteSize::fixed_value)
         else {
             return Ok(false);
         };
@@ -729,7 +729,7 @@ fn read_sequence_data_from_global<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         // asserts, has no bytes to read.
         let Some(size) = dl
             .try_type_alloc_size(Type::new(element, module))
-            .and_then(TypeSize::fixed_value)
+            .and_then(ByteSize::fixed_value)
         else {
             return Ok(false);
         };
@@ -818,7 +818,7 @@ fn fold_reinterpret_load_from_const<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // `getTypeAllocSize` asserts.
     let Some(initializer_size) = dl
         .try_type_alloc_size(constant.ty())
-        .and_then(TypeSize::fixed_value)
+        .and_then(ByteSize::fixed_value)
     else {
         return Ok(None);
     };
@@ -2521,7 +2521,7 @@ pub(crate) fn constant_fold_load_through_bitcast_trusting_same_module<
         };
         let dest_size = dl.type_size_in_bits(dest_sized);
         let src_size = dl.type_size_in_bits(src_sized);
-        if !TypeSize::is_known_ge(src_size, dest_size) {
+        if !BitSize::is_known_ge(src_size, dest_size) {
             return Ok(None);
         }
         if let Some(folded) = constant_fold_load_from_uniform_value_trusting_same_module(
@@ -2901,7 +2901,7 @@ pub(crate) fn accumulate_constant_offset<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     Some(offset)
 }
 
-fn fixed_gep_layout_quantity(size: TypeSize) -> Option<u64> {
+fn fixed_gep_layout_quantity(size: ByteSize) -> Option<u64> {
     // DataLayout saturates oversized quantities (D42). Reducing this bound
     // modulo the pointer index width would manufacture a constant offset.
     size.fixed_value().filter(|bytes| *bytes != u64::MAX)
@@ -3306,7 +3306,7 @@ fn gep_indices_for_offset<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 /// Mirrors `getElementIndex` (`DataLayout.cpp`).
-fn element_index(element_size: TypeSize, offset: &mut ApInt) -> ApInt {
+fn element_index(element_size: ByteSize, offset: &mut ApInt) -> ApInt {
     let bit_width = offset.bit_width();
     // Skip over scalable or zero size elements. Also skip element sizes larger
     // than the positive index space, because the arithmetic below may not be

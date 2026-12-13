@@ -73,7 +73,7 @@ use super::value::{
 };
 use super::vec_len::VecLen;
 use crate::Branded;
-use crate::support::type_size::TypeSize;
+use crate::support::type_size::ByteSize;
 use core::convert::Infallible;
 use core::fmt;
 use core::marker::PhantomData;
@@ -3065,7 +3065,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepTypeCursor<'ctx, B, C> {
     /// first, and this `None` is that guard; `accumulateConstantOffset`
     /// refuses a scalable indexed type first, and every unsized type with an
     /// alloc size holds a scalable vector.
-    pub(crate) fn sequential_element_stride(self, data_layout: &DataLayout) -> Option<TypeSize> {
+    pub(crate) fn sequential_element_stride(self, data_layout: &DataLayout) -> Option<ByteSize> {
         match self.kind {
             GepStepKind::Struct => None,
             GepStepKind::Vector => crate::derived_types::erase_sized(self.ty)

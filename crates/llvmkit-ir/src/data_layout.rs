@@ -38,7 +38,7 @@ use crate::module::{ModuleBrand, ModuleCore, ModuleId};
 use crate::slot_hash::SlotMap;
 use crate::struct_body_state::StructBodyState;
 use crate::support::alignment::{Align, MaybeAlign};
-use crate::support::type_size::TypeSize;
+use crate::support::type_size::{BitSize, ByteSize};
 use crate::r#type::{
     MAX_INT_BITS, Type, TypeData, TypeSlot, TypeSlotAccess, is_scalable, is_sized,
 };
@@ -751,7 +751,7 @@ impl DataLayout {
     pub fn type_size_in_bits<'t, B: ModuleBrand, C: Capability>(
         &self,
         ty: impl Into<SizedType<'t, B, C>>,
-    ) -> TypeSize {
+    ) -> BitSize {
         let (module, id) = Self::sized_parts(ty);
         self.type_size_in_bits_inner(module, id)
     }
@@ -761,7 +761,7 @@ impl DataLayout {
     pub fn type_store_size<'t, B: ModuleBrand, C: Capability>(
         &self,
         ty: impl Into<SizedType<'t, B, C>>,
-    ) -> TypeSize {
+    ) -> ByteSize {
         let (module, id) = Self::sized_parts(ty);
         self.type_store_size_inner(module, id)
     }
@@ -770,7 +770,7 @@ impl DataLayout {
     pub fn type_store_size_in_bits<'t, B: ModuleBrand, C: Capability>(
         &self,
         ty: impl Into<SizedType<'t, B, C>>,
-    ) -> TypeSize {
+    ) -> BitSize {
         let (module, id) = Self::sized_parts(ty);
         self.type_store_size_in_bits_inner(module, id)
     }
@@ -790,7 +790,7 @@ impl DataLayout {
     pub fn type_alloc_size<'t, B: ModuleBrand, C: Capability>(
         &self,
         ty: impl Into<SizedType<'t, B, C>>,
-    ) -> TypeSize {
+    ) -> ByteSize {
         let (module, id) = Self::sized_parts(ty);
         self.type_alloc_size_inner(module, id)
     }
@@ -806,7 +806,7 @@ impl DataLayout {
     pub fn try_type_alloc_size<'t, B: ModuleBrand, C: Capability>(
         &self,
         ty: impl Into<Type<'t, B, C>>,
-    ) -> Option<TypeSize> {
+    ) -> Option<ByteSize> {
         let ty = ty.into();
         self.alloc_size_or_refusal(ty.module().core_ref(), ty.slot_trusting_same_module())
             .ok()
@@ -816,8 +816,8 @@ impl DataLayout {
     pub fn type_alloc_size_in_bits<'t, B: ModuleBrand, C: Capability>(
         &self,
         ty: impl Into<SizedType<'t, B, C>>,
-    ) -> TypeSize {
-        self.type_alloc_size(ty).saturating_scaled(8)
+    ) -> BitSize {
+        self.type_alloc_size(ty).saturating_bits()
     }
 
     /// Mirrors `DataLayout::getABITypeAlign`.
@@ -1108,32 +1108,32 @@ fn reaches_opaque_struct(
 // or from a struct field `struct_layout_inner` checked first, so none
 // reaches a type with no size; see `reached_unsized`.
 impl DataLayout {
-    fn type_size_in_bits_inner(&self, module: &ModuleCore, id: TypeSlot) -> TypeSize {
+    fn type_size_in_bits_inner(&self, module: &ModuleCore, id: TypeSlot) -> BitSize {
         // Upstream's `getTypeSizeInBits(VTy->getElementType()).getFixedValue()`:
         // an element is never a vector, so its size is fixed.
         let element_bits =
             |elem: TypeSlot| self.type_size_in_bits_inner(module, elem).known_min_value();
         match module.context().type_data(id) {
             TypeData::Pointer { addr_space } => {
-                TypeSize::fixed(u64::from(self.pointer_size_in_bits(*addr_space)))
+                BitSize::fixed(u64::from(self.pointer_size_in_bits(*addr_space)))
             }
             TypeData::Array { elem, n } => self
                 .type_alloc_size_inner(module, *elem)
-                .saturating_scaled(8)
+                .saturating_bits()
                 .saturating_scaled(*n),
             TypeData::Struct(_) => self.layout_of(module, id).size_in_bits(),
-            TypeData::Integer { bits } => TypeSize::fixed(u64::from(*bits)),
-            TypeData::Half | TypeData::Bfloat => TypeSize::fixed(16),
-            TypeData::Float => TypeSize::fixed(32),
-            TypeData::Double => TypeSize::fixed(64),
-            TypeData::PpcFp128 | TypeData::Fp128 => TypeSize::fixed(128),
-            TypeData::X86Fp80 => TypeSize::fixed(80),
-            TypeData::X86Amx => TypeSize::fixed(8192),
+            TypeData::Integer { bits } => BitSize::fixed(u64::from(*bits)),
+            TypeData::Half | TypeData::Bfloat => BitSize::fixed(16),
+            TypeData::Float => BitSize::fixed(32),
+            TypeData::Double => BitSize::fixed(64),
+            TypeData::PpcFp128 | TypeData::Fp128 => BitSize::fixed(128),
+            TypeData::X86Fp80 => BitSize::fixed(80),
+            TypeData::X86Amx => BitSize::fixed(8192),
             TypeData::FixedVector { elem, n } => {
-                TypeSize::fixed(u64::from(n.get()).saturating_mul(element_bits(*elem)))
+                BitSize::fixed(u64::from(n.get()).saturating_mul(element_bits(*elem)))
             }
             TypeData::ScalableVector { elem, min } => {
-                TypeSize::scalable(u64::from(min.get()).saturating_mul(element_bits(*elem)))
+                BitSize::scalable(u64::from(min.get()).saturating_mul(element_bits(*elem)))
             }
             TypeData::TargetExt(_) => match target_ext_layout_type(module, id) {
                 Some(layout) => self.type_size_in_bits_inner(module, layout),
@@ -1153,20 +1153,20 @@ impl DataLayout {
 
     /// [`Self::alloc_size_or_refusal`] under a [`SizedType`], where it
     /// cannot refuse.
-    fn type_alloc_size_inner(&self, module: &ModuleCore, id: TypeSlot) -> TypeSize {
+    fn type_alloc_size_inner(&self, module: &ModuleCore, id: TypeSlot) -> ByteSize {
         self.alloc_size_or_refusal(module, id)
             .unwrap_or_else(|_| reached_unsized())
     }
 
-    fn type_store_size_in_bits_inner(&self, module: &ModuleCore, id: TypeSlot) -> TypeSize {
+    fn type_store_size_in_bits_inner(&self, module: &ModuleCore, id: TypeSlot) -> BitSize {
         let base_size = self.type_size_in_bits_inner(module, id);
-        TypeSize::new(
+        BitSize::new(
             align_to_power_of_two(base_size.known_min_value(), 8),
             base_size.is_scalable(),
         )
     }
 
-    fn type_store_size_inner(&self, module: &ModuleCore, id: TypeSlot) -> TypeSize {
+    fn type_store_size_inner(&self, module: &ModuleCore, id: TypeSlot) -> ByteSize {
         // Upstream divides the bit size by 8, rounding up. An aggregate's bit
         // size is its byte size times 8, so it is read in bytes here: from
         // 2^61 bytes up there is no bit count in a `u64`, and dividing the
@@ -1181,13 +1181,7 @@ impl DataLayout {
                 Some(layout) => self.type_store_size_inner(module, layout),
                 None => reached_unsized(),
             },
-            _ => {
-                let store_size_in_bits = self.type_store_size_in_bits_inner(module, id);
-                TypeSize::new(
-                    store_size_in_bits.known_min_value() / 8,
-                    store_size_in_bits.is_scalable(),
-                )
-            }
+            _ => self.type_size_in_bits_inner(module, id).store_bytes(),
         }
     }
 
@@ -1379,7 +1373,7 @@ impl DataLayout {
         &self,
         module: &ModuleCore,
         id: TypeSlot,
-    ) -> Result<TypeSize, LayoutRefusal> {
+    ) -> Result<ByteSize, LayoutRefusal> {
         match module.context().type_data(id) {
             TypeData::Array { elem, n } => Ok(self
                 .alloc_size_or_refusal(module, *elem)?
@@ -1395,12 +1389,12 @@ impl DataLayout {
                 }
             }
             TypeData::Integer { bits } => {
-                let bytes = TypeSize::fixed(u64::from(div_ceil_u32(*bits, 8)));
+                let bytes = ByteSize::fixed(u64::from(div_ceil_u32(*bits, 8)));
                 let a = self.integer_alignment(*bits, AlignmentKind::Abi);
                 Ok(align_type_size(bytes, a))
             }
             TypeData::Pointer { addr_space } => {
-                let size = TypeSize::fixed(u64::from(self.pointer_size(*addr_space)));
+                let size = ByteSize::fixed(u64::from(self.pointer_size(*addr_space)));
                 Ok(align_type_size(size, self.pointer_abi_align(*addr_space)))
             }
             // The layout type of one with none is `void`, which reaches
@@ -1440,7 +1434,7 @@ impl DataLayout {
 
     /// `getTypeAllocSize`'s default arm, `alignTo(getTypeStoreSize(Ty),
     /// getABITypeAlign(Ty))`, for a sized type.
-    fn store_size_aligned(&self, module: &ModuleCore, id: TypeSlot) -> TypeSize {
+    fn store_size_aligned(&self, module: &ModuleCore, id: TypeSlot) -> ByteSize {
         let store = self.type_store_size_inner(module, id);
         align_type_size(store, self.alignment(module, id, AlignmentKind::Abi))
     }
@@ -1465,14 +1459,14 @@ impl DataLayout {
         let elements: &[TypeSlot] = &body.elements;
         let packed = body.packed;
 
-        let mut size = TypeSize::fixed(0);
+        let mut size = ByteSize::fixed(0);
         let mut alignment = Align::ONE;
         let mut is_padded = false;
         let mut member_offsets = Vec::with_capacity(elements.len());
 
         for (index, &elem) in elements.iter().enumerate() {
             if index == 0 && is_scalable(module, elem, &mut HashSet::new()) {
-                size = TypeSize::scalable(0);
+                size = ByteSize::scalable(0);
             }
 
             let ty_align = if packed {
@@ -1486,7 +1480,7 @@ impl DataLayout {
             // size, and its members need no padding.
             if !size.is_scalable() && !size.known_min_value().is_multiple_of(ty_align.value()) {
                 is_padded = true;
-                size = TypeSize::fixed(align_to(size.known_min_value(), ty_align));
+                size = ByteSize::fixed(align_to(size.known_min_value(), ty_align));
             }
             if ty_align.value() > alignment.value() {
                 alignment = ty_align;
@@ -1506,7 +1500,7 @@ impl DataLayout {
         }
         if !size.is_scalable() && !size.known_min_value().is_multiple_of(alignment.value()) {
             is_padded = true;
-            size = TypeSize::fixed(align_to(size.known_min_value(), alignment));
+            size = ByteSize::fixed(align_to(size.known_min_value(), alignment));
         }
 
         Ok(StructLayoutInfo::new(
@@ -1561,22 +1555,22 @@ impl DataLayout {
 /// `class StructLayout` in `DataLayout.h` for the values we expose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructLayoutInfo {
-    size: TypeSize,
+    size: ByteSize,
     alignment: Align,
     is_padded: bool,
-    member_offsets: Vec<TypeSize>,
+    member_offsets: Vec<ByteSize>,
 }
 
 impl StructLayoutInfo {
     /// Construct computed struct-layout information. `size` is in bytes.
     pub fn new<Offsets>(
-        size: TypeSize,
+        size: ByteSize,
         alignment: Align,
         is_padded: bool,
         member_offsets: Offsets,
     ) -> Self
     where
-        Offsets: Into<Vec<TypeSize>>,
+        Offsets: Into<Vec<ByteSize>>,
     {
         let member_offsets = member_offsets.into();
         Self {
@@ -1589,13 +1583,13 @@ impl StructLayoutInfo {
 
     /// Mirrors `StructLayout::getSizeInBytes`.
     #[inline]
-    pub fn size_in_bytes(&self) -> TypeSize {
+    pub fn size_in_bytes(&self) -> ByteSize {
         self.size
     }
     /// Mirrors `StructLayout::getSizeInBits`.
     #[inline]
-    pub fn size_in_bits(&self) -> TypeSize {
-        self.size.saturating_scaled(8)
+    pub fn size_in_bits(&self) -> BitSize {
+        self.size.saturating_bits()
     }
     /// Mirrors `StructLayout::getAlignment`.
     #[inline]
@@ -1614,16 +1608,16 @@ impl StructLayoutInfo {
     }
     /// All member byte offsets in declaration order.
     #[inline]
-    pub fn member_offsets(&self) -> &[TypeSize] {
+    pub fn member_offsets(&self) -> &[ByteSize] {
         &self.member_offsets
     }
     /// Mirrors `StructLayout::getElementOffset`.
-    pub fn element_offset(&self, index: usize) -> TypeSize {
+    pub fn element_offset(&self, index: usize) -> ByteSize {
         self.member_offsets()[index]
     }
     /// Mirrors `StructLayout::getElementOffsetInBits`.
-    pub fn element_offset_in_bits(&self, index: usize) -> TypeSize {
-        self.member_offsets()[index].saturating_scaled(8)
+    pub fn element_offset_in_bits(&self, index: usize) -> BitSize {
+        self.member_offsets()[index].saturating_bits()
     }
     /// Mirrors `StructLayout::getElementContainingOffset`. Returns the index
     /// of the field that contains the byte offset, or `None` for an
@@ -2245,8 +2239,8 @@ fn align_to(value: u64, align: Align) -> u64 {
 /// Mirrors `llvm::alignTo(TypeSize, uint64_t)` (`Support/TypeSize.h`): the
 /// quantity aligned, the scalability kept.
 #[inline]
-fn align_type_size(size: TypeSize, align: Align) -> TypeSize {
-    TypeSize::new(align_to(size.known_min_value(), align), size.is_scalable())
+fn align_type_size(size: ByteSize, align: Align) -> ByteSize {
+    ByteSize::new(align_to(size.known_min_value(), align), size.is_scalable())
 }
 
 #[inline]

@@ -5,17 +5,17 @@ use core::marker::PhantomData;
 use crate::error::BlockError;
 use crate::module::AnalysisRevision;
 use crate::{
-    AddrSpace, Branded, Dyn, FunctionId, InstructionKind, InstructionView, IrError, IrResult,
-    MemoryEffects, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo, Module,
-    ModuleBrand, ModuleView, PointerValue, PointerValueId, ReadOnly, SizedType, SpaceDyn, Type,
-    TypeSize, Verified,
+    AddrSpace, Branded, ByteSize, Dyn, FunctionId, InstructionKind, InstructionView, IrError,
+    IrResult, MemoryEffects, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo,
+    Module, ModuleBrand, ModuleView, PointerValue, PointerValueId, ReadOnly, SizedType, SpaceDyn,
+    Type, Verified,
 };
 
 /// An access extent in bytes. The unbounded cases stay within the underlying object.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum LocationExtent {
     /// Exact byte count, possibly scaled by the target's runtime vector scale.
-    Exact(TypeSize),
+    Exact(ByteSize),
     /// Upper bound on a fixed byte count.
     UpperBound(u64),
     /// Unknown extent starting at the pointer.
@@ -35,7 +35,7 @@ impl LocationSize {
     const MAX_VALUE: u64 = (1_u64 << 62) - 5;
 
     /// Exact byte count, or an unknown forward extent when it exceeds LLVM's limit.
-    pub const fn precise(bytes: TypeSize) -> Self {
+    pub const fn precise(bytes: ByteSize) -> Self {
         if bytes.known_min_value() > Self::MAX_VALUE {
             Self::after_pointer()
         } else {
@@ -44,7 +44,7 @@ impl LocationSize {
     }
 
     /// Fixed upper bound. Zero is exact, and scalable or oversized bounds widen.
-    pub const fn upper_bound(bytes: TypeSize) -> Self {
+    pub const fn upper_bound(bytes: ByteSize) -> Self {
         match bytes.fixed_value() {
             Some(0) => Self::precise(bytes),
             Some(bytes) if bytes <= Self::MAX_VALUE => Self(LocationExtent::UpperBound(bytes)),
@@ -94,7 +94,7 @@ impl LocationSize {
                 Self::before_or_after_pointer()
             }
             (left, right) => match (fixed_bound(left), fixed_bound(right)) {
-                (Some(left), Some(right)) => Self::upper_bound(TypeSize::fixed(left.max(right))),
+                (Some(left), Some(right)) => Self::upper_bound(ByteSize::fixed(left.max(right))),
                 _ => Self::after_pointer(),
             },
         }
@@ -315,10 +315,28 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
         self.inst.call_memory_effects()
     }
 
+    /// Byte extent of a single access, using the instruction's actual access
+    /// type and the module's layout. A `va_arg` has an unknown forward extent.
+    /// Returns `None` if this instruction has no single-access projection.
+    pub fn single_access_size(&self) -> Option<LocationSize> {
+        let (_, access_type) = self.single_access_operands()?;
+        Some(self.access_size(access_type))
+    }
+
     /// Project an access for the five cases in LLVM's `MemoryLocation::getOrNone`.
     ///
     /// A missing location places no bound on the instruction's memory effects.
     pub fn single_access_location(&self) -> Option<MemoryLocation<'read, SpaceDyn, B>> {
+        let (pointer, access_type) = self.single_access_operands()?;
+        Some(self.location_for_access(pointer, access_type))
+    }
+
+    fn single_access_operands(
+        &self,
+    ) -> Option<(
+        PointerValue<'read, SpaceDyn, B, ReadOnly>,
+        Option<Type<'read, B, ReadOnly>>,
+    )> {
         let (pointer, access_type) = match self.inst.kind()? {
             InstructionKind::Load(load) => (load.pointer(), Some(load.loaded_ty())),
             InstructionKind::Store(store) => (store.pointer(), Some(store.value_operand().ty())),
@@ -329,7 +347,15 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
             InstructionKind::VaArg(va_arg) => (va_arg.pointer(), None),
             _ => return None,
         };
-        Some(self.location_for_access(pointer, access_type))
+        Some((pointer, access_type))
+    }
+
+    fn access_size(&self, access_type: Option<Type<'read, B, ReadOnly>>) -> LocationSize {
+        access_type
+            .and_then(|ty| SizedType::try_from(ty).ok())
+            .map_or_else(LocationSize::after_pointer, |ty| {
+                LocationSize::precise(self.inst.module().data_layout().type_store_size(ty))
+            })
     }
 
     pub(crate) fn location_for_access(
@@ -337,15 +363,10 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
         pointer: PointerValue<'read, SpaceDyn, B, ReadOnly>,
         access_type: Option<Type<'read, B, ReadOnly>>,
     ) -> MemoryLocation<'read, SpaceDyn, B> {
-        let size = access_type
-            .and_then(|ty| SizedType::try_from(ty).ok())
-            .map_or_else(LocationSize::after_pointer, |ty| {
-                LocationSize::precise(self.inst.module().data_layout().type_store_size(ty))
-            });
         MemoryLocation {
             function: self.function,
             pointer: pointer.id(),
-            size,
+            size: self.access_size(access_type),
             alias_metadata: AliasMetadata::from_attachments(&MetadataAttachmentSet::from_stored(
                 &self.inst.metadata_stored(),
             )),

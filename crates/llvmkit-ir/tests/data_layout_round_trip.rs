@@ -9,9 +9,9 @@
 //! intentionally differs from upstream `FailedWithMessage` text.
 
 use llvmkit_ir::{
-    Align, ArrayType, DataLayout, DataLayoutError, IrError, ManglingMode, MaybeAlign, Module,
-    SizedType, StructType, Type, TypeKindLabel, TypeSize, VectorType, address_space, lanes,
-    module_new,
+    Align, ArrayType, BitSize, ByteSize, DataLayout, DataLayoutError, IrError, ManglingMode,
+    MaybeAlign, Module, SizedType, StructType, Type, TypeKindLabel, VectorType, address_space,
+    lanes, module_new,
 };
 
 fn parse(s: &str) -> DataLayout {
@@ -903,7 +903,7 @@ fn type_size_in_bits_basic_types() {
         (SizedType::from(m.fp128_type()), 128),
         (SizedType::from(m.x86_fp80_type()), 80),
     ] {
-        assert_eq!(dl.type_size_in_bits(ty), TypeSize::fixed(bits), "{ty}");
+        assert_eq!(dl.type_size_in_bits(ty), BitSize::fixed(bits), "{ty}");
     }
 }
 
@@ -914,8 +914,9 @@ fn type_store_size_non_power_of_two() {
     let m = module_new!("m").expect("fresh module");
     let dl = DataLayout::default();
     let i36 = m.custom_width_int_type(36).expect("i36");
-    assert_eq!(dl.type_store_size(i36), TypeSize::fixed(5));
-    assert_eq!(dl.type_store_size(m.x86_fp80_type()), TypeSize::fixed(10));
+    assert_eq!(dl.type_store_size(i36), ByteSize::fixed(5));
+    assert_eq!(dl.type_store_size_in_bits(i36), BitSize::fixed(40));
+    assert_eq!(dl.type_store_size(m.x86_fp80_type()), ByteSize::fixed(10));
 }
 
 /// `llvmkit-specific`: mirrors `DataLayout::getTypeAllocSize` for the
@@ -927,7 +928,7 @@ fn type_alloc_size_i64_default() {
     let dl = DataLayout::default();
     // Default i64 spec is `i64:32:64` (ABI=4, pref=8). So an i64
     // alloc-size rounds 8 up to 4-byte alignment -- still 8.
-    assert_eq!(dl.type_alloc_size(m.i64_type()), TypeSize::fixed(8));
+    assert_eq!(dl.type_alloc_size(m.i64_type()), ByteSize::fixed(8));
 }
 
 /// `llvmkit-specific`: mirrors `DataLayout::getABITypeAlign` for
@@ -960,10 +961,10 @@ fn struct_layout_simple() {
         .struct_type([i32_ty.as_type(), i64_ty.as_type()])
         .expect("valid struct elements");
     let layout = dl.struct_layout(st).expect("a struct with no opaque field");
-    assert_eq!(layout.element_offset(0), TypeSize::fixed(0));
+    assert_eq!(layout.element_offset(0), ByteSize::fixed(0));
     // i64 default ABI alignment is 4, so i64 placed at offset 4.
-    assert_eq!(layout.element_offset(1), TypeSize::fixed(4));
-    assert_eq!(layout.size_in_bytes(), TypeSize::fixed(12));
+    assert_eq!(layout.element_offset(1), ByteSize::fixed(4));
+    assert_eq!(layout.size_in_bytes(), ByteSize::fixed(12));
 }
 
 /// `llvmkit-specific`: mirrors `StructLayout::StructLayout` packed
@@ -978,9 +979,9 @@ fn struct_layout_packed() {
         .packed_struct_type([i8_ty.as_type(), i32_ty.as_type()])
         .expect("valid struct elements");
     let layout = dl.struct_layout(st).expect("a struct with no opaque field");
-    assert_eq!(layout.element_offset(0), TypeSize::fixed(0));
-    assert_eq!(layout.element_offset(1), TypeSize::fixed(1));
-    assert_eq!(layout.size_in_bytes(), TypeSize::fixed(5));
+    assert_eq!(layout.element_offset(0), ByteSize::fixed(0));
+    assert_eq!(layout.element_offset(1), ByteSize::fixed(1));
+    assert_eq!(layout.size_in_bytes(), ByteSize::fixed(5));
 }
 
 /// Mirrors `StructLayout::getElementOffset`, a `TypeSize`, and
@@ -1016,10 +1017,10 @@ fn a_struct_field_offset_says_whether_it_scales() {
     let scalable_layout = dl
         .struct_layout(scalable)
         .expect("a struct with no opaque field");
-    assert_eq!(scalable_layout.element_offset(1), TypeSize::scalable(16));
+    assert_eq!(scalable_layout.element_offset(1), ByteSize::scalable(16));
     assert_eq!(
         scalable_layout.element_offset_in_bits(1),
-        TypeSize::scalable(128)
+        BitSize::scalable(128)
     );
     assert_eq!(scalable_layout.element_containing_offset(4), None);
 }
@@ -1035,24 +1036,24 @@ fn a_scalable_size_stays_scalable_through_an_array_and_a_struct() {
     let dl = DataLayout::default();
     let sized = |ty| SizedType::try_from(ty).expect("built of a vector of integers");
     let vector = VectorType::scalable_of(m.i32_type(), lanes::<4>()).as_type();
-    assert_eq!(dl.type_size_in_bits(sized(vector)), TypeSize::scalable(128));
+    assert_eq!(dl.type_size_in_bits(sized(vector)), BitSize::scalable(128));
 
     let array = sized(m.array_type(vector, 2).expect("a valid element").as_type());
-    assert_eq!(dl.type_size_in_bits(array), TypeSize::scalable(256));
-    assert_eq!(dl.type_alloc_size(array), TypeSize::scalable(32));
-    assert_eq!(dl.type_store_size(array), TypeSize::scalable(32));
+    assert_eq!(dl.type_size_in_bits(array), BitSize::scalable(256));
+    assert_eq!(dl.type_alloc_size(array), ByteSize::scalable(32));
+    assert_eq!(dl.type_store_size(array), ByteSize::scalable(32));
 
     let tuple_struct = m
         .struct_type([vector, vector])
         .expect("valid struct elements");
     let tuple = sized(tuple_struct.as_type());
-    assert_eq!(dl.type_size_in_bits(tuple), TypeSize::scalable(256));
-    assert_eq!(dl.type_alloc_size(tuple), TypeSize::scalable(32));
+    assert_eq!(dl.type_size_in_bits(tuple), BitSize::scalable(256));
+    assert_eq!(dl.type_alloc_size(tuple), ByteSize::scalable(32));
     let layout = dl
         .struct_layout(tuple_struct)
         .expect("a struct with no opaque field");
-    assert_eq!(layout.size_in_bytes(), TypeSize::scalable(32));
-    assert_eq!(layout.size_in_bits(), TypeSize::scalable(256));
+    assert_eq!(layout.size_in_bytes(), ByteSize::scalable(32));
+    assert_eq!(layout.size_in_bits(), BitSize::scalable(256));
     assert!(!layout.is_padded());
 
     // `operator+=` alone takes a non-zero field's scalability. A first field of
@@ -1063,13 +1064,13 @@ fn a_scalable_size_stays_scalable_through_an_array_and_a_struct() {
         dl.struct_layout(empty_tuple)
             .expect("a struct with no opaque field")
             .size_in_bytes(),
-        TypeSize::scalable(0)
+        ByteSize::scalable(0)
     );
 
     let i64_array = m.array_type(m.i64_type(), 2).expect("a valid element");
     assert_eq!(
         dl.type_size_in_bits(sized(i64_array.as_type())),
-        TypeSize::fixed(128)
+        BitSize::fixed(128)
     );
 }
 
@@ -1105,7 +1106,7 @@ fn a_struct_mixing_scalable_and_fixed_sizes_has_no_layout() {
         dl.struct_layout(zero_tail)
             .expect("a zero-sized field adds nothing")
             .size_in_bytes(),
-        TypeSize::scalable(16)
+        ByteSize::scalable(16)
     );
 }
 
@@ -1140,7 +1141,7 @@ fn a_packed_struct_lays_out_an_unsized_field_that_has_an_alloc_size() {
         dl.struct_layout(mixed)
             .expect("an unsized struct with a layout")
             .size_in_bytes(),
-        TypeSize::scalable(32)
+        ByteSize::scalable(32)
     );
     let array = m.array_type(mixed, 1).expect("a valid element").as_type();
     for field in [mixed.as_type(), array] {
@@ -1151,7 +1152,7 @@ fn a_packed_struct_lays_out_an_unsized_field_that_has_an_alloc_size() {
             dl.struct_layout(packed)
                 .expect("a packed struct asks no field's alignment")
                 .size_in_bytes(),
-            TypeSize::scalable(32),
+            ByteSize::scalable(32),
             "{packed}"
         );
         let unpacked = m.struct_type([field]).expect("valid struct elements");
@@ -1175,11 +1176,11 @@ fn a_packed_struct_lays_out_an_unsized_field_that_has_an_alloc_size() {
     }
     // `getTypeAllocSize` answers the unsized struct with a layout, and its
     // array, as it answers any sized type.
-    assert_eq!(dl.try_type_alloc_size(mixed), Some(TypeSize::scalable(32)));
-    assert_eq!(dl.try_type_alloc_size(array), Some(TypeSize::scalable(32)));
+    assert_eq!(dl.try_type_alloc_size(mixed), Some(ByteSize::scalable(32)));
+    assert_eq!(dl.try_type_alloc_size(array), Some(ByteSize::scalable(32)));
     assert_eq!(
         dl.try_type_alloc_size(m.i32_type()),
-        Some(TypeSize::fixed(4))
+        Some(ByteSize::fixed(4))
     );
 }
 
@@ -1360,12 +1361,12 @@ fn struct_layout_of_an_opaque_field_is_refused_and_not_cached() {
         .set_struct_body(opaque, [m.i32_type().as_type()], false)
         .expect("the body is set once");
     let outer_sized = SizedType::try_from(outer.as_type()).expect("sized once the body is set");
-    assert_eq!(dl.type_alloc_size(outer_sized), TypeSize::fixed(8));
+    assert_eq!(dl.type_alloc_size(outer_sized), ByteSize::fixed(8));
     assert_eq!(
         dl.struct_layout(outer)
             .expect("a struct with no opaque field")
             .element_offset(1),
-        TypeSize::fixed(4)
+        ByteSize::fixed(4)
     );
 }
 
@@ -1409,12 +1410,12 @@ fn copy_assignment_invalidates_struct_layout() {
     let layout = |dl: &DataLayout| dl.struct_layout(ty).expect("a pointer struct has a layout");
 
     // Initialize struct layout caches.
-    assert_eq!(layout(&dl1).size_in_bits(), TypeSize::fixed(32));
+    assert_eq!(layout(&dl1).size_in_bits(), BitSize::fixed(32));
     assert_eq!(
         layout(&dl1).alignment(),
         Align::new(4).expect("a power of two")
     );
-    assert_eq!(layout(&dl2).size_in_bits(), TypeSize::fixed(64));
+    assert_eq!(layout(&dl2).size_in_bits(), BitSize::fixed(64));
     assert_eq!(
         layout(&dl2).alignment(),
         Align::new(8).expect("a power of two")
@@ -1422,12 +1423,12 @@ fn copy_assignment_invalidates_struct_layout() {
 
     // The copy should invalidate DL1's cache.
     dl1 = dl2.clone();
-    assert_eq!(layout(&dl1).size_in_bits(), TypeSize::fixed(64));
+    assert_eq!(layout(&dl1).size_in_bits(), BitSize::fixed(64));
     assert_eq!(
         layout(&dl1).alignment(),
         Align::new(8).expect("a power of two")
     );
-    assert_eq!(layout(&dl2).size_in_bits(), TypeSize::fixed(64));
+    assert_eq!(layout(&dl2).size_in_bits(), BitSize::fixed(64));
     assert_eq!(
         layout(&dl2).alignment(),
         Align::new(8).expect("a power of two")

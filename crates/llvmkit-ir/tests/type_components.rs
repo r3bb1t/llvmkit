@@ -2,15 +2,15 @@
 //! them, and the erased routes that refuse to.
 
 use llvmkit_ir::{
-    AddressSpace, ArrLenDyn, ArrayType, CastOpcode, ConstantFolder, DataLayout, Dyn, ElemDyn,
-    IntrinsicId, IrBuilder, IrBuilderFolder, IrError, LenDyn, Linkage, MAX_INT_BITS, Module,
-    ShuffleMaskElem, SizedType, TargetExtParameterRule, TargetExtProperty, Type, TypeKindLabel,
-    TypePosition, TypeSize, TypedPointee, TypedPointerType, VectorType, address_space,
+    AddressSpace, ArrLenDyn, ArrayType, BitSize, CastOpcode, ConstantFolder, DataLayout, Dyn,
+    ElemDyn, IntrinsicId, IrBuilder, IrBuilderFolder, IrError, LenDyn, Linkage, MAX_INT_BITS,
+    Module, ShuffleMaskElem, SizedType, TargetExtParameterRule, TargetExtProperty, Type,
+    TypeKindLabel, TypePosition, TypedPointee, TypedPointerType, VectorType, address_space,
     cast_is_valid, constant_fold_shuffle_vector_instruction, lanes,
 };
 
 /// Mirrors the `BitCast` arm of `CastInst::castIsValid`, which compares two
-/// `getPrimitiveSizeInBits` `TypeSize`s, and `Type::getPrimitiveSizeInBits`,
+/// `getPrimitiveSizeInBits` `BitSize`s, and `Type::getPrimitiveSizeInBits`,
 /// which multiplies in 64 bits. `<536870912 x i64>` is 2^35 bits and
 /// `<1073741824 x i64>` 2^36: they differ, so the bitcast is invalid.
 /// llvmkit-specific (rule anchor): upstream has no vector this wide in a test.
@@ -29,11 +29,11 @@ fn a_bitcast_compares_sizes_past_32_bits() {
         .as_type();
     assert_eq!(
         narrower.primitive_size_in_bits(),
-        TypeSize::fixed(34_359_738_368)
+        BitSize::fixed(34_359_738_368)
     );
     assert_eq!(
         wider.primitive_size_in_bits(),
-        TypeSize::fixed(68_719_476_736)
+        BitSize::fixed(68_719_476_736)
     );
     assert!(!cast_is_valid(CastOpcode::BitCast, narrower, wider));
     assert!(cast_is_valid(CastOpcode::BitCast, narrower, narrower));
@@ -213,8 +213,8 @@ fn a_spirv_type_layout_multiplies_as_upstream_does() {
         let sized = SizedType::try_from(ty.as_type()).expect("a well-formed `spirv.Type` is sized");
         dl.type_size_in_bits(sized)
     };
-    assert_eq!(size_of(1 << 29), TypeSize::fixed(0));
-    assert_eq!(size_of(4), TypeSize::fixed(32));
+    assert_eq!(size_of(1 << 29), BitSize::fixed(0));
+    assert_eq!(size_of(4), BitSize::fixed(32));
 }
 
 /// An intrinsic name whose overload suffix spells a zero-lane vector, or a

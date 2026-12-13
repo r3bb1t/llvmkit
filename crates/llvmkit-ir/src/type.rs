@@ -38,7 +38,7 @@ use crate::error::RenderedType;
 use crate::error::{IrError, IrResult};
 use crate::llvm_context::Context;
 use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef, ModuleView};
-use crate::support::type_size::TypeSize;
+use crate::support::type_size::BitSize;
 
 /// Minimum legal integer width. Mirrors `IntegerType::MIN_INT_BITS`
 /// (`DerivedTypes.h`).
@@ -835,7 +835,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Type<'ctx, B, C> {
     /// Mirrors `Type::getPrimitiveSizeInBits`: the bit width of a primitive
     /// or vector of primitives, and 0 for everything else. The product is 64
     /// bits wide: 2^32 lanes of the widest element fit.
-    pub fn primitive_size_in_bits(self) -> TypeSize {
+    pub fn primitive_size_in_bits(self) -> BitSize {
         // Upstream's `ETS.getFixedValue()`, behind an `assert`: an element is
         // never a vector, so its size is fixed.
         let element_bits = |elem: TypeSlot| {
@@ -844,20 +844,20 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Type<'ctx, B, C> {
                 .known_min_value()
         };
         match self.data() {
-            TypeData::Half | TypeData::Bfloat => TypeSize::fixed(16),
-            TypeData::Float => TypeSize::fixed(32),
-            TypeData::Double => TypeSize::fixed(64),
-            TypeData::X86Fp80 => TypeSize::fixed(80),
-            TypeData::Fp128 | TypeData::PpcFp128 => TypeSize::fixed(128),
-            TypeData::X86Amx => TypeSize::fixed(8192),
-            TypeData::Integer { bits } => TypeSize::fixed(u64::from(*bits)),
+            TypeData::Half | TypeData::Bfloat => BitSize::fixed(16),
+            TypeData::Float => BitSize::fixed(32),
+            TypeData::Double => BitSize::fixed(64),
+            TypeData::X86Fp80 => BitSize::fixed(80),
+            TypeData::Fp128 | TypeData::PpcFp128 => BitSize::fixed(128),
+            TypeData::X86Amx => BitSize::fixed(8192),
+            TypeData::Integer { bits } => BitSize::fixed(u64::from(*bits)),
             TypeData::FixedVector { elem, n } => {
-                TypeSize::fixed(element_bits(*elem) * u64::from(n.get()))
+                BitSize::fixed(element_bits(*elem) * u64::from(n.get()))
             }
             TypeData::ScalableVector { elem, min } => {
-                TypeSize::scalable(element_bits(*elem) * u64::from(min.get()))
+                BitSize::scalable(element_bits(*elem) * u64::from(min.get()))
             }
-            _ => TypeSize::fixed(0),
+            _ => BitSize::fixed(0),
         }
     }
 

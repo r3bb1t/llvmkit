@@ -2,8 +2,8 @@
 //!
 //! `ElementCount` has no public llvmkit spelling, so [`element_count`] reads
 //! the same two facts apart: `VectorType::min_len` plus
-//! `VectorType::is_scalable`. `TypeSize` is `llvmkit_ir::TypeSize`, compared as
-//! upstream compares it. `EXPECT_EQ` of a `TypeSize` against a number is
+//! `VectorType::is_scalable`. `BitSize` is `llvmkit_ir::BitSize`, compared as
+//! upstream compares it. `EXPECT_EQ` of a `BitSize` against a number is
 //! upstream's implicit `uint64_t`, which is `fixed_value`.
 //!
 //! `EXPECT_VTY_EQ` / `EXPECT_VTY_NE` are `assert_eq!` / `assert_ne!`. Their
@@ -14,7 +14,7 @@
 use core::num::NonZeroU32;
 
 use llvmkit_ir::{
-    DataLayout, DynBrand, ElemDyn, LenDyn, Module, SizedType, Type, TypeKind, TypeSize, VectorType,
+    BitSize, DataLayout, DynBrand, ElemDyn, LenDyn, Module, SizedType, Type, TypeKind, VectorType,
     lanes,
 };
 
@@ -342,7 +342,7 @@ fn upstream_fixed_len_comparisons() {
     assert_eq!(v2_i32_len.known_min_value(), 64);
     assert!(!v2_i32_len.is_scalable());
 
-    let fixed_value = |size: TypeSize| size.fixed_value().expect("a fixed vector's size");
+    let fixed_value = |size: BitSize| size.fixed_value().expect("a fixed vector's size");
     assert!(
         fixed_value(v2_i32.primitive_size_in_bits()) < fixed_value(v4_i32.primitive_size_in_bits())
     );
