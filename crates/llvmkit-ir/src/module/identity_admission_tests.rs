@@ -196,7 +196,12 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     let (live, _) = cursor.step().expect("second add");
     let view = dead.as_view();
     let opcode = view.opcode();
+    let block = function.as_function().entry_block().expect("definition");
+    let before = block.instructions();
+    assert_eq!(ir.instruction_count(), 2);
     let detached = dead.detach_from_parent(&mut key)?;
+    assert_eq!(ir.instruction_count(), 1);
+    assert_eq!(before.count(), 2);
     assert!(view.placed().is_none());
     assert!(view.as_non_terminator().is_some());
     assert!(view.as_computation().is_some());
@@ -302,6 +307,7 @@ fn interrupted_aggregate_cannot_be_folded_by_projection() -> IrResult<()> {
     {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
     }
+    assert!(array.aggregate_element(0).is_none());
     assert!(crate::constant_fold_extract_value_instruction(array, &[]).is_none());
     assert!(crate::constant_fold_extract_value_instruction(array, &[0]).is_none());
     Ok(())

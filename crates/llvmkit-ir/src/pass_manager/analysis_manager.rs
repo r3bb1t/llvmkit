@@ -1080,6 +1080,24 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         drop(results);
     }
 
+    /// A current entry proves that this analysis is already registered.
+    /// Registration changes clear cached results. A miss still uses the
+    /// regular provider path, including incremental CFG registration.
+    pub(crate) fn prefetch_result<'view, A>(
+        &mut self,
+        function: FunctionView<'view, B>,
+    ) -> IrResult<()>
+    where
+        A: PrefetchableAnalysis<'ctx, B>,
+        'ctx: 'view,
+    {
+        if self.cached_result_view::<A>(function).is_none() {
+            self.ensure_registered::<A>();
+            self.result_view::<A>(function)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn ensure_registered<A: PrefetchableAnalysis<'ctx, B>>(&mut self) {
         if let Entry::Vacant(entry) = self.analyses.entry(TypeId::of::<A>()) {
             A::register_default(FunctionAnalysisVacancy {
@@ -2108,8 +2126,7 @@ macro_rules! impl_function_analysis_list {
                 'ctx: 'v,
             {
                 $(
-                    fam.ensure_registered::<$member>();
-                    fam.result_view::<$member>(function)?;
+                    fam.prefetch_result::<$member>(function)?;
                 )+
                 Ok(())
             }

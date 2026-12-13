@@ -83,6 +83,11 @@ impl<K: Copy + Eq + Hash> KeyedList<K> {
         moved
     }
 
+    /// Number of linked members. Each member owns exactly one link record.
+    pub(crate) fn len(&self) -> usize {
+        self.links.len()
+    }
+
     /// Whether the list has no members.
     pub(crate) fn is_empty(&self) -> bool {
         self.links.is_empty()

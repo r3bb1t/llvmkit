@@ -171,9 +171,7 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
-        fam.ensure_registered::<AAManager>();
-        fam.result_view::<AAManager>(function)?;
-        Ok(())
+        fam.prefetch_result::<AAManager>(function)
     }
 
     fn extract<'read, 'ctx, 'module, 'function>(
@@ -206,9 +204,7 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
         function.module().verify_for_pass()?;
-        manager.ensure_registered::<MemorySsaAnalysis>();
-        manager.result_view::<MemorySsaAnalysis>(function)?;
-        Ok(())
+        manager.prefetch_result::<MemorySsaAnalysis>(function)
     }
 
     fn extract<'read, 'ctx, 'module, 'function>(
@@ -281,11 +277,7 @@ where
         fam: &mut FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
-        if fam.cached_result_view::<A>(function).is_none() {
-            fam.ensure_registered::<A>();
-            fam.result_view::<A>(function)?;
-        }
-        Ok(())
+        fam.prefetch_result::<A>(function)
     }
 
     fn extract<'read, 'ctx, 'module, 'function>(

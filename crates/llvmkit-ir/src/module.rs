@@ -6657,12 +6657,17 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     /// # Ok(()) }
     /// ```
     pub fn instruction_count(&'ctx self) -> usize {
-        self.core()
-            .iter_functions::<B>()
-            .map(|f| {
-                f.basic_blocks()
-                    .map(|bb| bb.instructions().len())
-                    .sum::<usize>()
+        // No consumer callbacks can run during this read. Only the
+        // public iterators need to own snapshots across possible edits.
+        let core = self.core();
+        let module = ModuleRef::<B, ReadOnly>::new(core);
+        core.functions
+            .borrow()
+            .iter()
+            .map(|&slot| {
+                let function =
+                    FunctionValue::<Dyn, B, ReadOnly>::from_parts_unchecked(slot, module);
+                super::basic_block::count_instructions(function)
             })
             .sum()
     }

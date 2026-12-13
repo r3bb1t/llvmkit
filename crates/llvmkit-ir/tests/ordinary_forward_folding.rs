@@ -634,7 +634,10 @@ fn folding_distinguishes_pending_and_retired_inputs_in_either_position() -> IrRe
         );
     }
     assert!(constant_fold_extract_element_instruction(&mut layout, vector, zero)?.is_none());
+    // Incomplete IR still exposes its actual, pending element for inspection.
+    assert_eq!(vector.aggregate_element(1), Some(pending));
     forward.replace_all_uses_with(&mut layout, zero.as_erased())?;
+    assert!(vector.aggregate_element(1).is_none());
     for (lhs, rhs) in [(pending, zero), (zero, pending)] {
         assert!(matches!(
             constant_fold_binary_instruction(&mut layout, BinaryOpcode::Add, lhs, rhs),

@@ -1739,9 +1739,22 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Constant<'ctx, B, C> {
     /// The bounds are upstream's `unsigned` counts, so past 2^32 elements an
     /// array answers as its length's low 32 bits say: `[4294967304 x i8]` has
     /// elements 0 to 7, and `[1099511627776 x i8]` none.
+    ///
+    /// A retained aggregate cannot issue a new element after retirement
+    /// or during an interrupted write. An incomplete aggregate still
+    /// exposes the parser's actual operand, including a pending reference.
     pub fn aggregate_element(self, index: u32) -> Option<Constant<'ctx, B, C>> {
-        let value = self.as_erased();
-        let ValueKindData::Constant(constant) = &value.data().kind else {
+        self.project_element(index, &self.as_erased().live_data().ok()?.kind)
+    }
+
+    /// The constant folder admitted the entire tree and keeps the owner
+    /// borrowed for this walk. Each index still needs its ordinary check.
+    pub(super) fn resolved_aggregate_element(self, index: u32) -> Option<Self> {
+        self.project_element(index, &self.as_erased().data().kind)
+    }
+
+    fn project_element(self, index: u32, kind: &ValueKindData) -> Option<Self> {
+        let ValueKindData::Constant(constant) = kind else {
             return None;
         };
         let data = self.ty().data();

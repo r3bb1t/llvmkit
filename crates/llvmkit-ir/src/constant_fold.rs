@@ -2205,9 +2205,9 @@ pub(super) fn fold_resolved_extract_value<'ctx, B: ModuleBrand + 'ctx, C: Capabi
     aggregate: Constant<'ctx, B, C>,
     indices: &[u32],
 ) -> Option<Constant<'ctx, B, C>> {
-    indices
-        .iter()
-        .try_fold(aggregate, |value, &index| value.aggregate_element(index))
+    indices.iter().try_fold(aggregate, |value, &index| {
+        value.resolved_aggregate_element(index)
+    })
 }
 
 /// Fold an `insertvalue` with constant operands.

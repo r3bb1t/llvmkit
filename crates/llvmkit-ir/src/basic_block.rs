@@ -1107,6 +1107,11 @@ impl<
         Some(PlacedInstruction::in_block(anchor, block))
     }
 
+    /// Number of instructions currently linked in this block.
+    pub fn instruction_count(&self) -> usize {
+        self.data().instructions.borrow().len()
+    }
+
     /// `true` if the block currently has no instructions.
     pub fn is_empty(&self) -> bool {
         self.data().instructions.borrow().is_empty()
@@ -1321,17 +1326,32 @@ impl PendingSemanticEdit<'_> {
 
 /// Borrow a block's storage payload straight from the arena, given its slot.
 ///
-/// The slot always comes from a resolved [`BasicBlockLabel`], which is only
-/// ever minted over a real basic block — the same invariant
+/// The slot comes from a resolved [`BasicBlockLabel`] or its function's
+/// own list of blocks. Both have the same invariant
 /// [`BasicBlock::data`] relies on.
 fn block_data<'ctx, B: ModuleBrand>(
-    module: ModuleRef<'ctx, B>,
+    module: ModuleRef<'ctx, B, impl Capability>,
     block: ValueSlot,
 ) -> &'ctx BasicBlockData {
     match &module.module().context().value_data(block).kind {
         ValueKindData::BasicBlock(data) => data,
         _ => unreachable!("branch-target invariant: a resolved label names a basic block"),
     }
+}
+
+/// The function owns these block slots. No iterator or borrow escapes
+/// this call, so reading the lengths does not need a snapshot.
+pub(super) fn count_instructions<B: ModuleBrand>(
+    function: FunctionValue<'_, Dyn, B, impl Capability>,
+) -> usize {
+    let module = function.module;
+    function
+        .data()
+        .basic_blocks
+        .borrow()
+        .iter()
+        .map(|slot| block_data(module, slot).instructions.borrow().len())
+        .sum()
 }
 
 /// A leading PHI resolved during the scan. Keep the type and payload

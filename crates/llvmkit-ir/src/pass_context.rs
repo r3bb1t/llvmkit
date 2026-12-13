@@ -201,7 +201,7 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     /// Number of instructions in program order.
     #[inline]
     pub fn instruction_count(&self) -> usize {
-        self.as_basic_block().instructions().len()
+        self.as_basic_block().instruction_count()
     }
 
     /// Read-only instruction views in program order. Lets an `Inspect`-rung
