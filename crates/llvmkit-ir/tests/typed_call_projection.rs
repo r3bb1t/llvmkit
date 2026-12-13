@@ -14,6 +14,39 @@ impl<'ctx, B: ModuleBrand + 'ctx> IntoCallArg<'ctx, i32, B> for Lift<'ctx, B> {
     }
 }
 
+/// A typed branch preserves the declared arity. An open value projection
+/// still needs the exact type required by `Verifier::visitPHINode`.
+#[test]
+fn typed_block_call_checks_open_projections_before_seeding() -> IrResult<()> {
+    let mut module = Module::dynamic("open-block-argument")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let function = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let function = ir.resolve(function)?;
+    let (param,) = function.params();
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let entry_id = entry.id();
+    let (join, (phi,)) = IrBuilder::new_for::<i32>(&mut key)
+        .append_block_typed::<(i32,), _, _>(function.as_function(), "join")?;
+    let wrong = ir.i64_type().const_zero().as_erased();
+    let before = ir.to_string();
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    assert!(matches!(
+        builder.br_call(join.call((Lift(wrong),))),
+        Err(IrError::TypeIdentityMismatch { .. })
+    ));
+    assert_eq!(ir.to_string(), before);
+    assert!(!wrong.has_uses()?);
+
+    IrBuilder::new_for::<i32>(&mut key)
+        .position_at_end_dyn(entry_id)?
+        .br_call(join.call((Lift(param.as_erased()),)))?;
+    IrBuilder::at_end(&mut key, join)?.ret(phi)?;
+    module.verify().map(|_| ())
+}
+
 /// llvmkit-specific admission at `llvm/lib/IR/Instructions.cpp::CallInst::init`.
 #[test]
 fn typed_call_checks_open_lifts_against_the_callee() -> IrResult<()> {

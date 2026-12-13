@@ -24,7 +24,7 @@ use super::block_state::{BlockTerminationState, Terminated, Unterminated};
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
 use super::error::{BlockError, BlockSplit, ValueCategoryLabel};
 use super::function::FunctionValue;
-use super::function_signature::{CallArgs, FunctionParamList};
+use super::function_signature::{CallArgs, FunctionParamList, LoweredCallArguments};
 use super::instr_types::Opcode;
 use super::instruction::{
     DebugRecordPlacement, InstructionKindData, InstructionView, PlacedInstruction,
@@ -650,7 +650,7 @@ pub struct BlockCall<R: ReturnMarker, B: ModuleBrand, Params: BlockParams = Bloc
     /// arity and per-position types are already fixed by the compile-time
     /// [`CallArgs<Params>`](crate::CallArgs) bound, so this only carries the
     /// value-level fallibility of `CallArgs::lower`.
-    lowered: IrResult<Box<[ValueSlot]>>,
+    lowered: IrResult<LoweredCallArguments>,
 }
 
 impl<'ctx, R, B, Params, C> BasicBlockLabel<'ctx, R, B, Params, C>
@@ -684,9 +684,7 @@ where
         A: CallArgs<'ctx, Params, B>,
         C: CanMutate,
     {
-        let lowered = args
-            .lower(self.module.proven_mutable(), crate::CrateOnly(()))
-            .map(|lowered| lowered.slots);
+        let lowered = args.lower(self.module.proven_mutable(), crate::CrateOnly(()));
         BlockCall {
             target: self.id(),
             lowered,
@@ -744,21 +742,28 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockCall<R, B, Param
     /// edge may also outlive one of its arguments.
     pub(super) fn admit(self, module: ModuleRef<'_, B>) -> IrResult<AdmittedBlockCall<'_, R, B>> {
         let target = self.target.resolve_checked(module)?.erase_params();
-        let arguments = self.lowered?;
-        let args = arguments
+        let LoweredCallArguments { slots, check_types } = self.lowered?;
+        let args = slots
             .iter()
             .map(|&slot| {
                 let data = module.live_value_data(slot)?;
                 Ok(Value::from_parts(slot, module, data.ty))
             })
             .collect::<IrResult<_>>()?;
-        Ok(AdmittedBlockCall { target, args })
+        Ok(AdmittedBlockCall {
+            target,
+            args,
+            check_types,
+        })
     }
 }
 
 pub(super) struct AdmittedBlockCall<'ctx, R: ReturnMarker, B: ModuleBrand> {
     pub(super) target: BasicBlockLabel<'ctx, R, B>,
     pub(super) args: Vec<Value<'ctx, B>>,
+    /// The schema and arity have survived. An open projection can still
+    /// return an independently typed argument that needs a type check.
+    pub(super) check_types: bool,
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> BasicBlock<'ctx, Dyn, Unterminated, B> {

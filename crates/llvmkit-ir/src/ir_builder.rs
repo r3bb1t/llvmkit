@@ -51,7 +51,7 @@ use core::num::NonZeroU32;
 use super::array_len::ArrayLen;
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{
-    BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel, ParameterState,
+    AdmittedBlockCall, BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel, ParameterState,
     block_parameter_phis, require_no_block_parameters,
 };
 use super::block_params::{BlockParams, BlockParamsDyn};
@@ -258,10 +258,55 @@ type LoweredSwitchCase<'ctx, 'args, R, B> = (
     &'args [Value<'ctx, B>],
 );
 
-/// An invoke edge whose target was admitted against this builder. A
-/// plain edge already passed its no-parameter check. An argument edge
-/// must seed its inputs only after admitting the complete call.
-type InvokeEdge<'ctx, 'args, R, B> = (BasicBlockLabel<'ctx, R, B>, Option<&'args [Value<'ctx, B>]>);
+/// A pending terminator edge with an admitted target. A plain edge has
+/// passed its no-parameter check. An argument edge still needs to seed
+/// its PHIs when the terminator publishes.
+enum TerminatorEdge<'ctx, 'args, R: ReturnMarker, B: ModuleBrand> {
+    Plain(BasicBlockLabel<'ctx, R, B>),
+    Arguments {
+        target: BasicBlockLabel<'ctx, R, B>,
+        values: &'args [Value<'ctx, B>],
+        parameters: ParameterMatch,
+    },
+}
+
+#[derive(PartialEq, Eq)]
+enum ParameterMatch {
+    Unchecked,
+    Arity,
+    Exact,
+}
+
+impl<'ctx, 'args, R: ReturnMarker, B: ModuleBrand> TerminatorEdge<'ctx, 'args, R, B> {
+    fn with_arguments(
+        target: BasicBlockLabel<'ctx, R, B>,
+        values: &'args [Value<'ctx, B>],
+    ) -> Self {
+        Self::Arguments {
+            target,
+            values,
+            parameters: ParameterMatch::Unchecked,
+        }
+    }
+
+    fn for_call(call: &'args AdmittedBlockCall<'ctx, R, B>) -> Self {
+        Self::Arguments {
+            target: call.target,
+            values: &call.args,
+            parameters: if call.check_types {
+                ParameterMatch::Arity
+            } else {
+                ParameterMatch::Exact
+            },
+        }
+    }
+
+    fn target(&self) -> BasicBlockLabel<'ctx, R, B> {
+        match self {
+            Self::Plain(target) | Self::Arguments { target, .. } => *target,
+        }
+    }
+}
 
 /// The leading PHIs and their admitted operands stay together until this
 /// terminator publishes. No user callback runs between admission and seeding.
@@ -9451,7 +9496,13 @@ where
         let then_bb = self.plain_edge_target(then_bb)?;
         let else_bb = self.plain_edge_target(else_bb)?;
         let cond = cond.into_int_value(self.mutable_ref())?;
-        self.cond_br_seeded(cond, then_bb, else_bb, None)
+        self.cond_br_seeded(
+            cond,
+            [
+                TerminatorEdge::Plain(then_bb),
+                TerminatorEdge::Plain(else_bb),
+            ],
+        )
     }
 
     /// Emit `br i1 <cond>, label %then, label %else` with the
@@ -9460,16 +9511,10 @@ where
     fn cond_br_seeded(
         self,
         cond: IntValue<'ctx, bool, B>,
-        then_bb: BasicBlockLabel<'ctx, R, B>,
-        else_bb: BasicBlockLabel<'ctx, R, B>,
-        arguments: Option<[&[Value<'ctx, B>]; 2]>,
+        edges: [TerminatorEdge<'ctx, '_, R, B>; 2],
     ) -> IrResult<TerminatedBlockInst<'ctx, R, B>> {
-        let edges = match arguments {
-            Some([left, right]) => {
-                self.admit_edge_pair([(then_bb, Some(left)), (else_bb, Some(right))])?
-            }
-            None => [None, None],
-        };
+        let [then_bb, else_bb] = edges.each_ref().map(TerminatorEdge::target);
+        let edges = self.admit_edge_pair(edges)?;
         let payload = BranchInstData {
             kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
                 cond: crate::publication_cell::PublicationCell::new(
@@ -9524,8 +9569,8 @@ where
         for argument in args {
             argument.slot_in(self.module.id())?;
         }
-        let edge = self.admit_edge(target, args, 1)?;
-        self.br_seeded(target, Some(edge))
+        let edge = self.admit_edge(TerminatorEdge::with_arguments(target, args), 1)?;
+        self.br_seeded(target, edge)
     }
 
     /// Produce `br i1 <cond>, label %then, label %else` while carrying block
@@ -9568,24 +9613,27 @@ where
         for argument in then_args.iter().chain(else_args) {
             argument.slot_in(self.module.id())?;
         }
-        self.cond_br_seeded(cond, then_bb, else_bb, Some([then_args, else_args]))
+        self.cond_br_seeded(
+            cond,
+            [
+                TerminatorEdge::with_arguments(then_bb, then_args),
+                TerminatorEdge::with_arguments(else_bb, else_args),
+            ],
+        )
     }
 
     /// The second occurrence of a destination needs room for both inputs.
     /// A plain edge has already passed its no-parameter check.
     fn admit_edge_pair<'args>(
         &self,
-        [(left, first), (right, second)]: [InvokeEdge<'ctx, 'args, R, B>; 2],
+        [left, right]: [TerminatorEdge<'ctx, 'args, R, B>; 2],
     ) -> IrResult<[Option<AdmittedEdge<'ctx, 'args, B>>; 2]> {
-        let repeated = first.is_some()
-            && left.slot_trusting_same_module() == right.slot_trusting_same_module();
+        let repeated = matches!(left, TerminatorEdge::Arguments { .. })
+            && left.target().slot_trusting_same_module()
+                == right.target().slot_trusting_same_module();
         Ok([
-            first
-                .map(|args| self.admit_edge(left, args, 1))
-                .transpose()?,
-            second
-                .map(|args| self.admit_edge(right, args, 1 + usize::from(repeated)))
-                .transpose()?,
+            self.admit_edge(left, 1)?,
+            self.admit_edge(right, 1 + usize::from(repeated))?,
         ])
     }
 
@@ -9596,13 +9644,20 @@ where
     /// pending references and definitions whose placement is incomplete.
     fn admit_edge<'args>(
         &self,
-        target: BasicBlockLabel<'ctx, R, B>,
-        args: &'args [Value<'ctx, B>],
+        edge: TerminatorEdge<'ctx, 'args, R, B>,
         occurrences: usize,
-    ) -> IrResult<AdmittedEdge<'ctx, 'args, B>> {
+    ) -> IrResult<Option<AdmittedEdge<'ctx, 'args, B>>> {
+        let TerminatorEdge::Arguments {
+            target,
+            values: args,
+            parameters,
+        } = edge
+        else {
+            return Ok(None);
+        };
         let module = self.mutable_ref();
         let params = block_parameter_phis(module, target.slot_trusting_same_module());
-        if params.len() != args.len() {
+        if parameters == ParameterMatch::Unchecked && params.len() != args.len() {
             return Err(IrError::PhiArgArityMismatch {
                 expected: params.len(),
                 got: args.len(),
@@ -9632,7 +9687,9 @@ where
                 return Err(BlockError::BlockNotInFunction.into());
             }
             let expected = phi.ty;
-            if arg.ty().slot_trusting_same_module() != expected {
+            if parameters != ParameterMatch::Exact
+                && arg.ty().slot_trusting_same_module() != expected
+            {
                 return Err(IrError::TypeIdentityMismatch {
                     expected: Type::new(expected, module).rendered(),
                     got: arg.ty().rendered(),
@@ -9641,10 +9698,10 @@ where
             crate::instr_types::HungOffOperands::Phi
                 .require_room(phi.payload.incoming.borrow().len(), occurrences)?;
         }
-        Ok(AdmittedEdge {
+        Ok(Some(AdmittedEdge {
             parameters: params,
             arguments: args,
-        })
+        }))
     }
 
     /// Preflight has established every shape and projected count. Each
@@ -9677,11 +9734,11 @@ where
 
     /// Produce `br label %target` for a **typed** [`BlockCall`] edge, seeding
     /// `target`'s leading head-phis with the edge's block-arguments. The typed
-    /// analog of [`br_with_args`](Self::br_with_args): the argument
-    /// arity and per-position types were already fixed at *compile* time by the
-    /// [`CallArgs<Params>`](crate::CallArgs) bound on
-    /// [`BasicBlockLabel::call`](crate::BasicBlockLabel::call) when the
-    /// [`BlockCall`] was built, so no mistyped or mis-sized edge can reach here.
+    /// analog of [`br_with_args`](Self::br_with_args). The
+    /// [`CallArgs<Params>`](crate::CallArgs) bound fixes the arity. The
+    /// declared parameter schema must still be live when the call is used.
+    /// Typed lifts prove the per-position types. An open projected argument
+    /// still needs its exact LLVM type checked.
     ///
     /// A distinct name from the label-taking [`br`](Self::br): both
     /// are inherent methods on the same builder type, so they cannot share the
@@ -9704,18 +9761,19 @@ where
     where
         Params: BlockParams + FunctionParamList,
     {
-        let edge = target.admit(self.mutable_ref())?;
-        let admitted = self.admit_edge(edge.target, &edge.args, 1)?;
-        self.br_seeded(edge.target, Some(admitted))
+        let call = target.admit(self.mutable_ref())?;
+        let edge = TerminatorEdge::for_call(&call);
+        let target = edge.target();
+        let admitted = self.admit_edge(edge, 1)?;
+        self.br_seeded(target, admitted)
     }
 
     /// Produce `br i1 <cond>, label %then, label %else` for two **typed**
     /// [`BlockCall`] edges, seeding each successor's leading head-phis with its
     /// own edge's block-arguments. The typed analog of
-    /// [`cond_br_with_args`](Self::cond_br_with_args); each edge's
-    /// arity and per-position types were fixed at *compile* time by the
-    /// [`CallArgs<Params>`](crate::CallArgs) bound when its [`BlockCall`] was
-    /// built. The two edges may carry different parameter schemas.
+    /// [`cond_br_with_args`](Self::cond_br_with_args). Each edge's
+    /// arity comes from [`CallArgs<Params>`](crate::CallArgs). Each edge
+    /// keeps its own declared schema and typed argument guarantees.
     ///
     /// Named `cond_br_call` for the same reason as
     /// [`br_call`](Self::br_call) — it cannot reuse the
@@ -9740,9 +9798,10 @@ where
         let else_edge = else_call.admit(self.mutable_ref())?;
         self.cond_br_seeded(
             cond,
-            then_edge.target,
-            else_edge.target,
-            Some([&then_edge.args, &else_edge.args]),
+            [
+                TerminatorEdge::for_call(&then_edge),
+                TerminatorEdge::for_call(&else_edge),
+            ],
         )
     }
 
@@ -10047,8 +10106,8 @@ where
                 *count += 1;
                 *count
             };
-            let edge = self.admit_edge(target, args, count)?;
-            if !args.is_empty() {
+            let edge = self.admit_edge(TerminatorEdge::with_arguments(target, args), count)?;
+            if let Some(edge) = edge.filter(|_| !args.is_empty()) {
                 edges.push(edge);
             }
         }
@@ -10214,8 +10273,8 @@ where
         self.invoke_seeded(
             callee,
             args,
-            (normal_dest, None),
-            (unwind_dest, None),
+            TerminatorEdge::Plain(normal_dest),
+            TerminatorEdge::Plain(unwind_dest),
             config,
         )
     }
@@ -10274,8 +10333,8 @@ where
         self.invoke_seeded(
             callee,
             args,
-            (normal_dest, Some(normal_args)),
-            (unwind_dest, Some(unwind_args)),
+            TerminatorEdge::with_arguments(normal_dest, normal_args),
+            TerminatorEdge::with_arguments(unwind_dest, unwind_args),
             CallSiteConfig::new(name.as_ref()),
         )
     }
@@ -10287,14 +10346,19 @@ where
         result_type: TypeSlot,
         payload: PreparedCall,
         name: &str,
-        edges: [InvokeEdge<'ctx, '_, R, B>; 2],
+        edges: [TerminatorEdge<'ctx, '_, R, B>; 2],
     ) -> IrResult<Instruction<'ctx, Attached, B>> {
-        if edges.iter().all(|(_, arguments)| arguments.is_none()) {
+        if edges
+            .iter()
+            .all(|edge| matches!(edge, TerminatorEdge::Plain(_)))
+        {
             return self.publish_instruction(result_type, payload, name);
         }
-        for (_, arguments) in &edges {
-            for argument in arguments.unwrap_or_default() {
-                argument.slot_in(self.module.id())?;
+        for edge in &edges {
+            if let TerminatorEdge::Arguments { values, .. } = edge {
+                for argument in *values {
+                    argument.slot_in(self.module.id())?;
+                }
             }
         }
         let name = if !name.is_empty()
@@ -10322,8 +10386,8 @@ where
         self,
         callee: TypedFunctionValue<'ctx, Ret, Params, B, C>,
         args: A,
-        normal: InvokeEdge<'ctx, '_, R, B>,
-        unwind: InvokeEdge<'ctx, '_, R, B>,
+        normal: TerminatorEdge<'ctx, '_, R, B>,
+        unwind: TerminatorEdge<'ctx, '_, R, B>,
         config: CallSiteConfig<'ctx, B>,
     ) -> IrResult<TerminatedBlockTypedInvoke<'ctx, R, Ret, B>>
     where
@@ -10346,8 +10410,8 @@ where
             f.slot_trusting_same_module(),
             f.signature().slot_trusting_same_module(),
             arg_ids.into_slots(),
-            normal.0.slot_trusting_same_module(),
-            unwind.0.slot_trusting_same_module(),
+            normal.target().slot_trusting_same_module(),
+            unwind.target().slot_trusting_same_module(),
             parts,
         )?;
         let ret_ty = f.return_type().slot_trusting_same_module();
@@ -10446,8 +10510,8 @@ where
         self.invoke_dyn_seeded(
             callee,
             args,
-            (normal_dest, None),
-            (unwind_dest, None),
+            TerminatorEdge::Plain(normal_dest),
+            TerminatorEdge::Plain(unwind_dest),
             config,
         )
     }
@@ -10486,8 +10550,8 @@ where
         self.invoke_dyn_seeded(
             callee,
             args,
-            (normal_dest, Some(normal_args)),
-            (unwind_dest, Some(unwind_args)),
+            TerminatorEdge::with_arguments(normal_dest, normal_args),
+            TerminatorEdge::with_arguments(unwind_dest, unwind_args),
             CallSiteConfig::new(name.as_ref()),
         )
     }
@@ -10497,8 +10561,8 @@ where
         self,
         callee: FunctionValue<'ctx, R2, B, C>,
         args: I,
-        normal: InvokeEdge<'ctx, '_, R, B>,
-        unwind: InvokeEdge<'ctx, '_, R, B>,
+        normal: TerminatorEdge<'ctx, '_, R, B>,
+        unwind: TerminatorEdge<'ctx, '_, R, B>,
         config: CallSiteConfig<'ctx, B>,
     ) -> IrResult<TerminatedBlockInvoke<'ctx, R, R2, B>>
     where
@@ -10526,8 +10590,8 @@ where
             callee_v.slot_trusting_same_module(),
             fn_ty.slot_trusting_same_module(),
             arg_ids,
-            normal.0.slot_trusting_same_module(),
-            unwind.0.slot_trusting_same_module(),
+            normal.target().slot_trusting_same_module(),
+            unwind.target().slot_trusting_same_module(),
             parts,
         )?;
         let inst = self.publish_invoke_edges(ret_ty, payload, &name, [normal, unwind])?;
