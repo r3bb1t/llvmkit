@@ -1000,6 +1000,14 @@ impl<'ctx, B: ModuleBrand, C: Capability> fmt::Display for Type<'ctx, B, C> {
     /// lands; deterministic but not a faithful reproduction of every
     /// LLVM corner case (notably padding/alignment annotations).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.module
+            .module()
+            .with_assembly_observation(|| self.fmt_type(f))
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> Type<'_, B, C> {
+    fn fmt_type(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.data() {
             TypeData::Void => f.write_str("void"),
             TypeData::Half => f.write_str("half"),

@@ -785,3 +785,28 @@ fn assembly_observation_guards_global_constant_users() -> Result<(), IrError> {
     assert!(global.as_erased().has_one_use());
     Ok(())
 }
+
+/// llvmkit-specific. TypePrinting::print in llvm/lib/IR/AsmWriter.cpp
+/// prints a literal struct one field at a time. A reentrant Rust sink
+/// must see the same name for repeated references to one identified type.
+#[test]
+fn standalone_type_print_holds_names_until_the_sink_finishes() -> Result<(), IrError> {
+    let mut module = llvmkit_ir::Module::dynamic("type-sink");
+    let mut layout = module.layout_token();
+    let named = layout.types().get_or_insert_named_struct("Before")?;
+    let fields = layout.module().struct_type([named.as_type(); 2])?.as_type();
+    let text = print_with_callback(&fields, ", ", || {
+        assert!(matches!(
+            layout.types().set_struct_name(named, "After"),
+            Err(IrError::MutationWhilePrinting)
+        ));
+        Ok(())
+    })
+    .expect("format literal struct");
+    assert_eq!(text, "{ %Before, %Before }");
+    let refused = print_with_callback(&fields, ", ", || Err(core::fmt::Error));
+    assert!(refused.is_err());
+    layout.types().set_struct_name(named, "After")?;
+    assert_eq!(fields.to_string(), "{ %After, %After }");
+    Ok(())
+}

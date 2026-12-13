@@ -4712,9 +4712,10 @@ impl ModuleCore {
             }
         }
 
-        if self.printing_assembly.replace(true) {
+        if self.printing_assembly.get() {
             return render();
         }
+        self.printing_assembly.set(true);
         let _printing = Printing(&self.printing_assembly);
         render()
     }
