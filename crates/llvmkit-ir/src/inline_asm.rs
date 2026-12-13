@@ -165,7 +165,7 @@ impl<'ctx, B: ModuleBrand> crate::BodyOperands<'ctx, B> {
             can_unwind: options.can_unwind(),
             dialect: options.dialect(),
         };
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let ty = core.context().ptr_type(crate::AddressSpace::DEFAULT);
         let id = edit.push_value(ValueData {
             ty,

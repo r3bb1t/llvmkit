@@ -1,23 +1,23 @@
-error[E0277]: the trait bound `&mut SignatureTypes<'_, _>: From<&Module<DynBrand>>` is not satisfied
+error[E0277]: the trait bound `&mut SignatureTypes<'_, '_, _>: From<&Module<DynBrand>>` is not satisfied
   --> tests/compile_fail/read_cannot_declare_signature_types.rs:10:56
    |
 10 |     let _ = <Item as FunctionReturn>::ir_type((&owner).into());
-   |                                                        ^^^^ the trait `From<&Module<DynBrand>>` is not implemented for `&mut SignatureTypes<'_, _>`
+   |                                                        ^^^^ the trait `From<&Module<DynBrand>>` is not implemented for `&mut SignatureTypes<'_, '_, _>`
    |
-   = note: required for `&Module<DynBrand>` to implement `Into<&mut SignatureTypes<'_, _>>`
+   = note: required for `&Module<DynBrand>` to implement `Into<&mut SignatureTypes<'_, '_, _>>`
 
-error[E0277]: the trait bound `&mut SignatureTypes<'_, _>: From<&Module<DynBrand>>` is not satisfied
+error[E0277]: the trait bound `&mut SignatureTypes<'_, '_, _>: From<&Module<DynBrand>>` is not satisfied
   --> tests/compile_fail/read_cannot_declare_signature_types.rs:11:55
    |
 11 |     let _ = <Item as FunctionParam>::ir_type((&owner).into());
-   |                                                       ^^^^ the trait `From<&Module<DynBrand>>` is not implemented for `&mut SignatureTypes<'_, _>`
+   |                                                       ^^^^ the trait `From<&Module<DynBrand>>` is not implemented for `&mut SignatureTypes<'_, '_, _>`
    |
-   = note: required for `&Module<DynBrand>` to implement `Into<&mut SignatureTypes<'_, _>>`
+   = note: required for `&Module<DynBrand>` to implement `Into<&mut SignatureTypes<'_, '_, _>>`
 
-error[E0277]: the trait bound `&mut SignatureTypes<'_, _>: From<&Module<DynBrand>>` is not satisfied
+error[E0277]: the trait bound `&mut SignatureTypes<'_, '_, _>: From<&Module<DynBrand>>` is not satisfied
   --> tests/compile_fail/read_cannot_declare_signature_types.rs:12:63
    |
 12 |     let _ = <(Item,) as FunctionParamList>::ir_types((&owner).into());
-   |                                                               ^^^^ the trait `From<&Module<DynBrand>>` is not implemented for `&mut SignatureTypes<'_, _>`
+   |                                                               ^^^^ the trait `From<&Module<DynBrand>>` is not implemented for `&mut SignatureTypes<'_, '_, _>`
    |
-   = note: required for `&Module<DynBrand>` to implement `Into<&mut SignatureTypes<'_, _>>`
+   = note: required for `&Module<DynBrand>` to implement `Into<&mut SignatureTypes<'_, '_, _>>`

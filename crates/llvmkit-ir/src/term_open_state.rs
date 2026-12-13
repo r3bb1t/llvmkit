@@ -17,7 +17,7 @@ mod sealed {
 }
 
 /// Sealed marker trait for terminator-state markers.
-pub trait TermOpenState: sealed::Sealed {}
+pub trait TermOpenState: sealed::Sealed + core::fmt::Debug {}
 
 pub use crate::ir_builder::Open;
 /// This handle view treats the variable-arity list as frozen.

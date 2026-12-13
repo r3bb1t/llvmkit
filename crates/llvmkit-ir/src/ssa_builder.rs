@@ -756,8 +756,7 @@ where
             .prepare_local_name(&name)?;
         let edit = self
             .cursor
-            .module()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         let block = self.function.insert_basic_block_unchecked(
             &edit,
@@ -1410,8 +1409,7 @@ where
         let src = cursor.insert_block().slot_trusting_same_module();
         let edit = self
             .cursor
-            .module()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         cursor.link_ssa_terminator(&edit, kind);
         for target in targets {
@@ -1810,8 +1808,7 @@ where
                 crate::instr_types::HungOffOperands::Phi.require_room(0, incoming.len())?;
                 let edit = self
                     .cursor
-                    .module()
-                    .core_ref()
+                    .publication_authority()
                     .begin_publication(Some(&self.writer_revision))?;
                 for (value, predecessor) in incoming {
                     edit.append_checked_phi_incoming(payload, phi, value, predecessor);
@@ -1838,8 +1835,7 @@ where
         let handle = Instruction::<Attached, B>::from_parts(phi, self.module_ref());
         let edit = self
             .cursor
-            .module()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         handle.replace_and_erase_in(&edit, replacement);
         self.state.phi_var.remove(&phi);
@@ -1887,8 +1883,7 @@ where
             .prepare_local_name(&data.name)?;
         let edit = self
             .cursor
-            .module()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         let phi = self.cursor.make_phi(&edit, block, data.ty);
         name.publish(&edit, phi);
@@ -2169,6 +2164,68 @@ mod tests {
             "expected a real phi, got:\n{text}"
         );
         Ok(())
+    }
+
+    /// llvmkit-specific. IRBuilderBase::CreateCondBr can give one block
+    /// both edges. A user folder's destructor must see the completed
+    /// branch and both predecessor entries when the cursor is released.
+    #[test]
+    fn positioned_folder_drop_unwinds_after_ssa_publication() -> IrResult<()> {
+        use core::cell::Cell;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        #[derive(Clone)]
+        struct Folder<'a>(&'a Cell<bool>);
+
+        impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for Folder<'_> {}
+
+        impl Drop for Folder<'_> {
+            fn drop(&mut self) {
+                assert!(!self.0.replace(false), "positioned folder released");
+            }
+        }
+
+        let mut module = Module::dynamic("ssa-folder-drop");
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let f = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let function = ir.resolve(f)?;
+        let mut state = SsaState::for_function(ir, function)?;
+        let armed = Cell::new(false);
+        let mut b =
+            SsaBuilder::with_folder_for_function(&mut key, function, &mut state, Folder(&armed))?;
+        let entry = b.create_block("entry")?;
+        let exit = b.create_block("exit")?;
+        let src = b.admit_block(&entry)?;
+        let dest = b.admit_block(&exit)?;
+        b.switch_to_block(entry)?;
+
+        // Only the cursor's clone is released during this call.
+        armed.set(true);
+        let result = catch_unwind(AssertUnwindSafe(|| b.cond_br(true, exit, exit)));
+        assert!(
+            !armed.replace(false),
+            "the positioned folder must be dropped"
+        );
+        assert!(result.is_err());
+        assert!(!b.is_positioned());
+        assert!(matches!(
+            b.switch_to_block(entry),
+            Err(IrError::SsaBlockAlreadyFilled { .. })
+        ));
+        assert_eq!(
+            b.state.preds.get(&dest).map(Vec::as_slice),
+            Some([src, src].as_slice())
+        );
+
+        // A completed publication leaves this same session usable.
+        b.switch_to_block(exit)?;
+        b.ret_void()?;
+        b.finish()?;
+        ir.verify_borrowed()
     }
 
     /// llvmkit-specific. Interrupt Value::replaceAllUsesWith between

@@ -745,7 +745,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> BasicBlock<'ctx, Dyn, Unterminated, B> {
             .label_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let edit = module.begin_publication(None)?;
+        let edit = layout.publication_authority().begin_publication(None)?;
         let id = edit.push_value(ValueData {
             ty: label_ty,
             name: crate::publication_cell::PublicationStorage::new(
@@ -1480,7 +1480,6 @@ impl<
         // block's module before either block is read or drained.
         let dest_id = dest.to_erased().slot_in(self.module.id())?;
         self.module.require_live(self.id)?;
-        let module = self.module.module();
         let source_fn_id = self.parent_id();
         let dest_fn_id = dest.parent_id();
         let rehome_names = source_fn_id != dest_fn_id;
@@ -1503,7 +1502,7 @@ impl<
         } else {
             Vec::new()
         };
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         let drained: Vec<ValueSlot> = {
             let mut src = edit.block(self.id).instructions.write(&edit);
             core::mem::take(&mut *src).to_vec()
@@ -1674,8 +1673,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C: CanMutate,
         C2: Capability,
     {
-        key.admit(self.module.id())?;
-        let (block, edit) = self.split_at_in(key, before, name.into(), None)?;
+        let (block, edit) = self.split_at_in(key, before, name, None)?;
         edit.complete();
         Ok(block)
     }
@@ -1686,7 +1684,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         self,
         layout: &mut LayoutToken<'ctx, B>,
         before: &InstructionView<'ctx, B, C2>,
-        name: String,
+        name: impl Into<String>,
         writer_revision: Option<&Cell<u64>>,
     ) -> IrResult<(
         BasicBlock<'ctx, R, Terminated, B>,
@@ -1697,6 +1695,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C2: Capability,
     {
         layout.admit(self.module.id())?;
+        let name = name.into();
         self.module.require_live(self.id)?;
         let own = self.module.proven_mutable();
         // Boundary: the caller's split point, admitted before the block is
@@ -1717,9 +1716,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // The source is in this owner. If removing the atom creates a
         // metadata node it belongs to the same publication as the splice.
         let name = parent_fn.data().symbol_table.prepare_local_name(&name)?;
-        let module = layout.module().core_ref();
         // Removing the atom can itself publish a fresh metadata node.
-        let edit = module.begin_publication(writer_revision)?;
+        let edit = layout
+            .publication_authority()
+            .begin_publication(writer_revision)?;
         let location = split_point_location(&edit, before);
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(),
@@ -1841,9 +1841,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         let parent_fn = self.parent_holding_this()?;
         // DebugLoc Loc = I->getDebugLoc(); if (Loc) Loc = Loc->getWithoutAtom();
         let name = parent_fn.data().symbol_table.prepare_local_name(&name)?;
-        let module = key.module().core_ref();
         // Removing the atom can itself publish a fresh metadata node.
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         let location = split_point_location(&edit, before);
 
         // BasicBlock *New = BasicBlock::Create(getContext(), BBName, getParent(), this);
@@ -2150,12 +2149,7 @@ mod tests {
         let entry = module.resolve(id)?.append_basic_block(&mut key, "entry")?;
         let (block, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
         assert!(matches!(
-            block.split_at_in(
-                &mut other.layout_token(),
-                &ret.as_view(),
-                "new".into(),
-                None
-            ),
+            block.split_at_in(&mut other.layout_token(), &ret.as_view(), "new", None),
             Err(IrError::ForeignLayoutToken)
         ));
         assert_eq!(module.instruction_count(), 1);

@@ -3105,19 +3105,20 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
     }
 }
 
-// Creating an identified struct or setting an opaque one's body changes what
-// the module prints, because it prints every identified struct, so each takes
-// the `Mutable` reference only an unverified module or a builder holds (D8).
-// Type interning above stays open to any capability: a structural type that
-// nothing uses prints nowhere.
+// Identified types change module text. Even a Mutable handle needs a
+// registration loan for that edit. Immutable structural interning above
+// remains available to a reader.
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// Idempotently intern schema `S`'s named struct type; see
     /// [`TypeWriter::get_or_insert_struct_of`].
-    pub(super) fn get_or_insert_struct_of<S>(self) -> IrResult<StructOf<'ctx, S, B>>
+    pub(super) fn get_or_insert_struct_of<S>(
+        self,
+        authority: PublicationAuthority<'_, 'ctx>,
+    ) -> IrResult<StructOf<'ctx, S, B>>
     where
         S: StructSchema,
     {
-        let ty = self.mint_layout::<S>()?;
+        let ty = self.mint_layout::<S>(authority)?;
         // The plan answered yes and the mint followed it, so `%S` has `S`'s
         // body.
         Ok(StructOf::new_unchecked(StructType::<BodySet, B>::new(
@@ -3129,10 +3130,13 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// Layout `L`'s type in this module. The one door into a mint: a walk that
     /// creates nothing gives the mint's answer first, so a refusal at any depth
     /// leaves the module as it was.
-    pub(crate) fn mint_layout<L: FieldLayout>(self) -> IrResult<Type<'ctx, B>> {
+    pub(crate) fn mint_layout<L: FieldLayout>(
+        self,
+        authority: PublicationAuthority<'_, 'ctx>,
+    ) -> IrResult<Type<'ctx, B>> {
         // A matching child can be held before its parent opens the edit.
         // Admit the parent's revision before permanently holding that child.
-        self.mint_layout_after::<L>(|registrations| {
+        self.mint_layout_after::<L>(authority, |registrations| {
             self.core
                 .check_signature_capacity(registrations, SignatureTarget::TypeOnly)
         })
@@ -3142,25 +3146,28 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// layout defines a body or permanently holds an existing name.
     pub(super) fn mint_layout_after<L: FieldLayout>(
         self,
+        authority: PublicationAuthority<'_, 'ctx>,
         preflight: impl FnOnce(u64) -> IrResult<()>,
     ) -> IrResult<Type<'ctx, B>> {
-        let mut plan = MintPlan::new();
+        let mut publication = crate::struct_schema::SchemaPublication::new(self, authority)?;
+        let mut plan = MintPlan::new(authority);
         L::plan_mint(self.read_only(), &mut plan, CrateOnly(()))?;
         if plan.changes_schema() {
             preflight(plan.registrations())?;
         }
-        let mut publication = crate::struct_schema::SchemaPublication::new(self.core);
-        let ty = L::mint_type(self, &mut publication)?;
+        let ty = L::mint_type(&mut publication)?;
         publication.complete();
         Ok(ty)
     }
+}
 
+impl<'ctx, B: ModuleBrand> crate::struct_schema::SchemaPublication<'_, 'ctx, B> {
     /// Mint schema `S`'s named struct type in this module, its body built
     /// from the field layouts: an existing `%S` with a body is taken as it is;
     /// otherwise the fields come first, then find or create `%S` and set its
     /// body.
     ///
-    /// Reached only through [`mint_layout`](Self::mint_layout), whose plan has
+    /// Reached only through [`ModuleRef::mint_layout`], whose plan has
     /// already answered every question this could refuse on: a body that
     /// differs ([`IrError::StructBodyMismatch`]) and a schema that contains
     /// itself by value ([`IrError::RecursiveStructBody`]), the two a
@@ -3174,10 +3181,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// Each struct this answers for is held by its schema from here on, so
     /// [`TypeWriter::set_struct_name`] refuses it: a `StructOf` proves `%S`, a nested
     /// field's `%Point` included.
-    pub(crate) fn mint_struct_of<S>(
-        self,
-        publication: &mut crate::struct_schema::SchemaPublication<'ctx>,
-    ) -> IrResult<TypeSlot>
+    pub(crate) fn mint_struct_of<S>(&mut self) -> IrResult<TypeSlot>
     where
         S: StructSchema,
     {
@@ -3187,10 +3191,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
                 "a struct schema's NAME must not be empty"
             )
         };
-        if let Some(id) = self.core.ctx.named_struct(S::NAME) {
-            let has_body = self
-                .core
-                .ctx
+        let context = self.module().context();
+        if let Some(id) = context.named_struct(S::NAME) {
+            let has_body = context
                 .type_data(id)
                 .as_struct()
                 .unwrap_or_else(|| unreachable!("named struct id stores struct data"))
@@ -3198,25 +3201,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
                 .borrow()
                 .is_some();
             if has_body {
-                publication.check_existing()?;
-                self.core.ctx.hold_schema_struct(id);
+                self.check_existing()?;
+                context.hold_schema_struct(id);
                 return Ok(id);
             }
         }
-        let field_types = <S::Fields as FieldList>::mint_types(self, publication)?;
+        let field_types = <S::Fields as FieldList>::mint_types(self)?;
         // Internal: each field type was minted in this module by its layout.
         let elements: Box<[TypeSlot]> = field_types
             .iter()
             .map(|t| t.slot_trusting_same_module())
             .collect();
-        let edit = publication.writing()?;
-        let id = self
-            .core
-            .ctx
+        let edit = self.writing()?;
+        let id = context
             .named_struct(S::NAME)
-            .unwrap_or_else(|| self.core.ctx.create_named_struct(edit, S::NAME));
-        self.core
-            .ctx
+            .unwrap_or_else(|| context.create_named_struct(edit, S::NAME));
+        context
             .prepare_struct_body(
                 id,
                 StructBody {
@@ -3225,7 +3225,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
                 },
             )?
             .publish(edit);
-        self.core.ctx.hold_schema_struct(id);
+        context.hold_schema_struct(id);
         Ok(id)
     }
 }
@@ -4460,9 +4460,8 @@ enum PassVerification {
     Interrupted,
 }
 
-/// A pending semantic store. Only the completed write can clear interruption.
-#[must_use = "complete the edit after its storage is coherent"]
-pub(super) struct PendingSemanticEdit<'owner>(&'owner ModuleCore);
+mod publication_authority;
+pub(crate) use publication_authority::{PendingSemanticEdit, PublicationAuthority};
 
 impl<B: ModuleBrand> LayoutToken<'_, B> {
     // Convert user-supplied strings before this boundary. Only crate-owned
@@ -4471,7 +4470,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         &mut self,
         write: impl FnOnce(&PendingSemanticEdit<'_>),
     ) -> Result<(), crate::PublicationError> {
-        let edit = self.module().core_ref().begin_publication(None)?;
+        let edit = self.publication_authority().begin_publication(None)?;
         write(&edit);
         edit.complete();
         Ok(())
@@ -4548,7 +4547,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
             return Ok(());
         }
         drop(groups);
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         match index {
             Ok(index) => core.attribute_groups.write(&edit)[index].1 = storage,
             Err(index) => core
@@ -4605,7 +4604,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         if functions.is_empty() && calls.is_empty() {
             return Ok(());
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         for (data, align, attributes) in functions {
             data.resolve_groups(&edit, align, attributes);
         }
@@ -4619,10 +4618,6 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
 }
 
 impl PendingSemanticEdit<'_> {
-    pub(super) fn core(&self) -> &ModuleCore {
-        self.0
-    }
-
     /// Keep only live PHIs outside function layouts in the auxiliary index.
     /// Their predecessor labels have no reverse SSA use edges. Creation and
     /// placement changes both arrive here under the instruction's edit.
@@ -4650,10 +4645,6 @@ impl PendingSemanticEdit<'_> {
         node: SpecializedMetadataNode<StoredBrand>,
     ) -> MetadataId<StoredBrand> {
         self.push_metadata(MetadataKind::Specialized(node))
-    }
-
-    pub(super) fn complete(self) {
-        self.0.verification_state.set(PassVerification::Required);
     }
 }
 
@@ -4746,40 +4737,6 @@ impl ModuleCore {
             return Err(IrError::EditRevisionExhausted);
         }
         Ok(())
-    }
-
-    // Called after preflight and immediately before the first semantic store.
-    // A caller that exits at any point before complete leaves a restricted owner.
-    pub(super) fn begin_semantic_edit(&self) -> IrResult<PendingSemanticEdit<'_>> {
-        self.begin_publication(None).map_err(Into::into)
-    }
-
-    /// The cache key is not a publication number or an edit target witness.
-    /// A loan starts at zero, which no checked write can publish. Another
-    /// writer, an intervening observation, or a fresh loan forces a successor.
-    pub(super) fn begin_publication(
-        &self,
-        writer: Option<&Cell<u64>>,
-    ) -> Result<PendingSemanticEdit<'_>, crate::PublicationError> {
-        self.require_publishable()?;
-        let current = self.edit_revision.get();
-        if current == 0
-            || self.revision_observed.get()
-            || writer.is_none_or(|last| last.get() != current)
-        {
-            let next = current
-                .checked_add(1)
-                .ok_or(crate::PublicationError::RevisionExhausted)?;
-            self.edit_revision.set(next);
-            self.revision_observed.set(false);
-            if let Some(last) = writer {
-                last.set(next);
-            }
-        }
-        // Every publication needs its own guard, including the second
-        // write on the last representable analysis revision.
-        self.verification_state.set(PassVerification::Interrupted);
-        Ok(PendingSemanticEdit(self))
     }
 }
 
@@ -5141,9 +5098,11 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     {
         let name = name.as_ref();
         self.check_function_name(name)?;
-        let signature = self
-            .module()
-            .typed_function_type::<Ret, Params>(false, SignatureTarget::PublishValue)?;
+        let signature = self.module().typed_function_type::<Ret, Params>(
+            self.publication_authority(),
+            false,
+            SignatureTarget::PublishValue,
+        )?;
         crate::function_signature::check_schema::<Ret, Params, _>(signature)?;
         let function = self.declare_function::<Ret::Marker>(name, signature, linkage)?;
         TypedFunctionValue::<Ret, Params, B>::from_checked_signature(function).map(|f| f.id())
@@ -5184,9 +5143,11 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
     {
         let name = name.as_ref();
         self.check_function_name(name)?;
-        let signature = self
-            .module()
-            .typed_function_type::<Ret, Params>(true, SignatureTarget::PublishValue)?;
+        let signature = self.module().typed_function_type::<Ret, Params>(
+            self.publication_authority(),
+            true,
+            SignatureTarget::PublishValue,
+        )?;
         crate::function_signature::check_schema::<Ret, Params, _>(signature)?;
         let function = self.declare_function::<Ret::Marker>(name, signature, linkage)?;
         TypedVarArgsFunctionValue::<Ret, Params, B>::from_checked_signature(function)
@@ -5395,7 +5356,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         self.check_function_name(name)?;
         let module = self.module();
         crate::function::require_return_marker::<R, _>(signature.return_type())?;
-        let edit = module.core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let function = module.push_function(&edit, name, signature, linkage, None);
         Ok((function, edit))
     }
@@ -5443,7 +5404,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         // since a declaration it would see is a function.
         module.core.require_coherent()?;
         let Some(holder) = module.core.named_value(&name) else {
-            let edit = module.core.begin_semantic_edit()?;
+            let edit = self.publication_authority().begin_semantic_edit()?;
             let declared =
                 module.push_function(&edit, &name, signature, Linkage::External, Some(prepared));
             edit.complete();
@@ -5478,7 +5439,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         // spelling before opening the edit that covers both changes.
         let invalid_name = format!("{}.invalid", function.name().unwrap_or_default());
         let rename = function.as_erased().admit_rename(&invalid_name)?;
-        let edit = module.core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let declared =
             module.rename_invalid_and_redeclare(&edit, rename, &name, signature, prepared);
         edit.complete();
@@ -5529,6 +5490,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
 impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
     fn typed_function_type<Ret, Params>(
         self,
+        authority: PublicationAuthority<'_, 'ctx>,
         variadic: bool,
         target: SignatureTarget,
     ) -> IrResult<FunctionType<'ctx, B>>
@@ -5536,8 +5498,8 @@ impl<'ctx, B: ModuleBrand> ModuleRef<'ctx, B> {
         Ret: FunctionReturn,
         Params: FunctionParamList,
     {
-        plan_signature_mint::<Ret, Params, B>(self, target)?;
-        let mut types = crate::SignatureTypes { owner: self };
+        let mut types = crate::SignatureTypes::new(self, authority)?;
+        plan_signature_mint::<Ret, Params, B>(self.read_only(), authority, target)?;
         let ret = Ret::ir_type(&mut types)?;
         let params = Params::ir_types(&mut types)?;
         self.raw_function_type(ret, params, variadic)
@@ -5771,7 +5733,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
             }
             return Ok(existing);
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let data = ComdatData::new(name.to_owned(), kind.unwrap_or_default());
         let id = ComdatId(core.comdats.push(data));
         core.comdat_by_name.write(&edit).insert(name.to_owned(), id);
@@ -5789,7 +5751,7 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
         core.require_coherent()?;
         comdat.name_in(core.id())?;
         if comdat.selection_kind() != kind {
-            let edit = core.begin_semantic_edit()?;
+            let edit = self.publication_authority().begin_semantic_edit()?;
             comdat.data().selection_kind.set(&edit, kind);
             edit.complete();
         }
@@ -6032,7 +5994,7 @@ impl<B: ModuleBrand> Globals<'_, '_, B> {
         // As in the GlobalVariable, GlobalAlias and GlobalIFunc constructors,
         // register the operand before inserting the value into the module.
         // The fresh binding cannot collide after the check above.
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let slot = edit.push_value(ValueData {
             ty: core.ctx.ptr_type(address_space),
             name: PublicationStorage::new(None),
@@ -6903,7 +6865,8 @@ impl<'ctx, B: ModuleBrand> crate::ConstantWriter<'_, 'ctx, B> {
         self,
         ty: Type<'ctx, B, impl Capability>,
     ) -> IrResult<ForwardRefValue<'ctx, B>> {
-        self.module()?.forward_ref_value_placeholder(ty)
+        self.module()?
+            .forward_ref_value_placeholder(self.publication_authority(), ty)
     }
 
     pub fn constant_expr<Operands, Indices, Mask>(

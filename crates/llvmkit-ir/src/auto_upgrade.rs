@@ -712,7 +712,7 @@ fn upgrade_tbaa<'ctx, B: ModuleBrand + 'ctx>(
         return Ok(tag);
     }
 
-    let edit = core.begin_semantic_edit()?;
+    let edit = layout.publication_authority().begin_semantic_edit()?;
     let zero = module.i64_type().const_zero().slot_trusting_same_module();
     let zero = edit.push_metadata(MetadataKind::Constant(ValueId::from_raw(core.id(), zero)));
     let tuple = |operands| {

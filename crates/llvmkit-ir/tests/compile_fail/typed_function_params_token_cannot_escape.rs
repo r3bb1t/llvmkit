@@ -13,11 +13,11 @@ struct Leaker;
 impl FunctionParam for Leaker {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
 
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(loan: &mut SignatureTypes<'_, 'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
-        Ok(module.as_view().i32_type().as_type())
+        Ok(loan.as_view().i32_type().as_type())
     }
 
     fn validate_argument<'ctx, B>(_arg: Argument<'ctx, B, ReadOnly>) -> IrResult<()>

@@ -1,0 +1,24 @@
+error[E0277]: a builder a pass's context lent cannot be repositioned
+  --> tests/compile_fail/pass_builder_cannot_append_phi_input.rs:21:10
+   |
+21 |         .phi_add_incoming_from_value(phi, value, predecessor)
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Repositionable` is not implemented for `InPass<PositionedBefore>`
+   |
+   = note: a function pass builds only into its own function: ask the context for another builder with `builder_before` or `builder_at`
+help: the following other types implement trait `Repositionable`
+  --> src/ir_builder.rs
+   |
+   | impl Repositionable for Unpositioned {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Unpositioned`
+   | impl Repositionable for PositionedAtEnd {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedAtEnd`
+   | impl Repositionable for PositionedBefore {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PositionedBefore`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::phi_add_incoming_from_value`
+  --> src/ir_builder.rs
+   |
+   |     pub fn phi_add_incoming_from_value<RBb, Phi, Val, Block>(
+   |            --------------------------- required by a bound in this associated function
+...
+   |         S: Repositionable<ViewCapability = Mutable>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::phi_add_incoming_from_value`

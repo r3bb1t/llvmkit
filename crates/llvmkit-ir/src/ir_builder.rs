@@ -193,8 +193,19 @@ pub type TypedBlockWithParams<'ctx, R, Params, B> = (
 
 /// A variable-arity instruction retains its builder's layout loan until
 /// the caller finishes it. Only this module can issue a fresh open proof.
-#[derive(Debug)]
-pub struct Open<'loan>(core::marker::PhantomData<&'loan mut ()>);
+pub struct Open<'loan>(&'loan ModuleCore);
+
+impl<'loan> Open<'loan> {
+    pub(super) fn publication_owner(&self) -> &'loan ModuleCore {
+        self.0
+    }
+}
+
+impl core::fmt::Debug for Open<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Open").field(&self.0.id()).finish()
+    }
+}
 
 /// Pair returned by the width-erased [`IrBuilder::switch_dyn`] before
 /// the case list is closed. Erased sibling of
@@ -343,7 +354,9 @@ where
 /// is not [`Repositionable`], so it has no `position_*`,
 /// `restore_insert_point`, `unposition`, `into_insert_block` or
 /// `append_block_*`; and it is not [`Terminating`], so it emits no
-/// terminator. At `PatchBody` a terminator would change the CFG the rung
+/// terminator. Typed memory operations and call signatures can use existing
+/// identified types. A missing or opaque schema must be defined through
+/// the module's type writer before the pass runs. At `PatchBody` a terminator would change the CFG the rung
 /// reports preserved; at `ReshapeCfg` the rung's CFG edits go through the
 /// context (`split_block`, `edit_terminator`, the `redirect_*` family),
 /// which log each edge change for the analyses the driver repairs, where a
@@ -363,6 +376,7 @@ mod state_sealed {
         // Only a protected loan may coalesce analysis invalidation.
         // Ordinary builders carry no additional storage.
         type Publication: Default;
+        const CAN_DEFINE_SCHEMAS: bool;
 
         fn writer_revision(_: &Self::Publication) -> Option<&core::cell::Cell<u64>> {
             None
@@ -371,15 +385,19 @@ mod state_sealed {
 
     impl Sealed for super::Unpositioned {
         type Publication = ();
+        const CAN_DEFINE_SCHEMAS: bool = true;
     }
     impl Sealed for super::PositionedAtEnd {
         type Publication = ();
+        const CAN_DEFINE_SCHEMAS: bool = true;
     }
     impl Sealed for super::PositionedBefore {
         type Publication = ();
+        const CAN_DEFINE_SCHEMAS: bool = true;
     }
     impl<P: super::InsertionPlace> Sealed for super::InPass<P> {
         type Publication = ();
+        const CAN_DEFINE_SCHEMAS: bool = false;
     }
 }
 
@@ -854,7 +872,7 @@ where
     /// position-moving edit can run on the module meanwhile, so the insertion
     /// point cannot go stale. The token itself carries no data the builder
     /// needs, so only its borrow is kept.
-    _key: PhantomData<&'m mut ()>,
+    _key: PhantomData<(&'m mut (), &'m &'ctx ModuleCore)>,
     publication: S::Publication,
     insert_block: Option<BasicBlock<'ctx, R, Unterminated, B>>,
     /// Optional insertion anchor: when `Some(id)`, new instructions are
@@ -1152,7 +1170,11 @@ where
     where
         S: InsertionPlace,
     {
-        crate::instruction::push_instruction_debug_record(self.mutable_ref(), target, record)
+        crate::instruction::push_instruction_debug_record(
+            self.publication_authority(),
+            target,
+            record,
+        )
     }
 
     /// The builder's [`ModuleView`], which is how it reaches the
@@ -1528,8 +1550,8 @@ where
     /// Add an incoming `(value, block)` pair to a phi instruction identified
     /// by its erased [`Value`] handle. This is the dynamic
     /// counterpart to [`PhiInst::add_incoming`] for
-    /// use by parsers and passes where compile-time type markers are
-    /// unavailable.
+    /// use by a parser with a full layout loan. A pass's insertion
+    /// point cannot authorize a write to an arbitrary PHI.
     ///
     /// Errors if `phi_val` does not refer to a phi instruction, if `val`'s
     /// type does not match the phi's result type
@@ -1563,7 +1585,7 @@ where
         block: Block,
     ) -> IrResult<()>
     where
-        S: BuilderPositionState<ViewCapability = Mutable>,
+        S: Repositionable<ViewCapability = Mutable>,
         RBb: ReturnMarker,
         Phi: IntoErasedValue<'ctx, B>,
         Val: IntoErasedValue<'ctx, B>,
@@ -1638,7 +1660,7 @@ where
                 block: crate::asm_writer::block_slot_label(self.mutable_ref(), block_id),
             });
         }
-        let edit = self.module.begin_publication(revision)?;
+        let edit = self.publication_authority().begin_publication(revision)?;
         edit.append_checked_phi_incoming(phi_payload, phi_id, val_id, block_id);
         edit.complete();
         Ok(())
@@ -1761,7 +1783,7 @@ where
             .data()
             .symbol_table
             .prepare_local_name(&name.into())?;
-        let edit = self.module.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let bb = function.insert_basic_block_unchecked(&edit, BlockPlacement::End, name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
@@ -1823,7 +1845,7 @@ where
             .into_iter()
             .map(|(ty, name)| Ok((ty, plan.prepare(&name)?)))
             .collect::<IrResult<Vec<_>>>()?;
-        let edit = self.module.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let bb = function.insert_basic_block_unchecked(&edit, BlockPlacement::End, name);
         // Internal: the block was minted in this module just above.
         let bb_id = bb.slot_trusting_same_module();
@@ -1888,16 +1910,19 @@ where
         // block (the erased sibling admits its `&[Type]` up front for the
         // same reason).
         let name = name.into();
-        if plan_signature_mint::<(), Params, B>(self.mutable_ref(), SignatureTarget::PublishValue)?
-        {
+        if plan_signature_mint::<(), Params, B>(
+            self.mutable_ref().read_only(),
+            self.publication_authority(),
+            SignatureTarget::PublishValue,
+        )? {
             // Refuse an unavailable spelling before registering any type.
             // A schema callback can reenter this builder. Select the actual
             // binding against the live table after the callback returns.
             function.data().symbol_table.prepare_local_name(&name)?;
         }
-        let param_types = Params::ir_types(&mut crate::SignatureTypes {
-            owner: self.mutable_ref(),
-        })?;
+        let mut types =
+            crate::SignatureTypes::new(self.mutable_ref(), self.publication_authority())?;
+        let param_types = Params::ir_types(&mut types)?;
         let (bb, phi_values) = self.append_block_with_params(function, &param_types, name)?;
         // One head-phi per `ir_types` entry was built in order, so the
         // per-position `values_from_phi_values` wraps cannot mistype; the
@@ -1941,7 +1966,8 @@ where
     where
         T: IrField,
     {
-        self.mutable_ref().mint_layout::<T::Layout>()
+        self.mutable_ref()
+            .mint_layout::<T::Layout>(self.publication_authority())
     }
 
     /// Check a result name before publishing a schema. Select the actual
@@ -1961,12 +1987,14 @@ where
     /// instruction revision before registering or holding a schema. GEP
     /// may fold without claiming either resource.
     fn memory_instruction_type<T: IrField>(&self, name: &str) -> IrResult<Type<'ctx, B>> {
-        self.mutable_ref()
-            .mint_layout_after::<T::Layout>(|registrations| {
+        self.mutable_ref().mint_layout_after::<T::Layout>(
+            self.publication_authority(),
+            |registrations| {
                 self.preflight_schema_result_name(name)?;
                 self.module
                     .check_signature_capacity(registrations, SignatureTarget::PublishValue)
-            })
+            },
+        )
     }
 
     /// IRBuilderBase::CreateGEP asks its folder before inserting. When
@@ -7240,7 +7268,8 @@ where
         let module = self.mutable_ref();
         let plan = |arguments| {
             crate::function_signature::plan_signature_with_arguments::<Sig::Ret, Sig::Params, B>(
-                module,
+                module.read_only(),
+                self.publication_authority(),
                 SignatureTarget::PublishValue,
                 arguments,
             )
@@ -7257,7 +7286,7 @@ where
         {
             self.preflight_schema_result_name(name)?;
         }
-        let mut types = crate::SignatureTypes { owner: module };
+        let mut types = crate::SignatureTypes::new(module, self.publication_authority())?;
         let ret = <Sig::Ret as FunctionReturn>::ir_type(&mut types)?;
         let params = <Sig::Params as FunctionParamList>::ir_types(&mut types)?;
         let fn_ty = self.schema_view().function_type(ret, params)?;
@@ -9587,7 +9616,7 @@ where
                 )?;
             }
         }
-        Ok(self.module.begin_publication(revision)?)
+        Ok(self.publication_authority().begin_publication(revision)?)
     }
 
     /// Produce `br label %target` for a **typed** [`BlockCall`] edge, seeding
@@ -9739,6 +9768,7 @@ where
             .slot_trusting_same_module();
         let payload = SwitchInstData::new(cond_id, default_target.slot_trusting_same_module());
         let inst = self.publish_instruction(void_ty, InstructionKindData::Switch(payload), name)?;
+        let open = Open(self.module);
         let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
@@ -9746,7 +9776,7 @@ where
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 void_ty,
-                Open(PhantomData),
+                open,
             ),
         ))
     }
@@ -10025,6 +10055,7 @@ where
         let inst =
             self.publish_instruction(void_ty, InstructionKindData::IndirectBr(payload), name)?;
         let module_ref = self.mutable_ref();
+        let open = Open(self.module);
         let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
@@ -10032,7 +10063,7 @@ where
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 void_ty,
-                Open(PhantomData),
+                open,
             ),
         ))
     }
@@ -10898,7 +10929,7 @@ where
             inst.to_erased().slot_trusting_same_module(),
             self.mutable_ref(),
             result_slot,
-            Open(PhantomData),
+            Open(self.module),
         ))
     }
 }
@@ -11223,6 +11254,7 @@ where
             name.as_ref(),
         )?;
         let module_ref = self.mutable_ref();
+        let open = Open(self.module);
         let bb = self.into_block_to_terminate();
         Ok((
             bb.retag_termination::<Terminated>(),
@@ -11230,7 +11262,7 @@ where
                 inst.to_erased().slot_trusting_same_module(),
                 module_ref,
                 token_ty,
-                Open(PhantomData),
+                open,
             ),
         ))
     }
@@ -11275,7 +11307,7 @@ where
         &self,
         kind: InstructionKindData,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
-        let edit = self.module.begin_publication(None)?;
+        let edit = self.publication_authority().begin_publication(None)?;
         let result = self.link_instruction(&edit, self.module.context().void(), kind, None);
         edit.complete();
         Ok(result)
@@ -11339,7 +11371,7 @@ where
             let function =
                 FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
             return function.data().symbol_table.insert_local_name(
-                self.module,
+                self.publication_authority(),
                 writer,
                 requested,
                 |edit, name| {
@@ -11348,7 +11380,7 @@ where
                 },
             );
         }
-        let edit = self.module.begin_publication(writer)?;
+        let edit = self.publication_authority().begin_publication(writer)?;
         let instruction = insert(&edit, None);
         edit.complete();
         Ok(instruction)

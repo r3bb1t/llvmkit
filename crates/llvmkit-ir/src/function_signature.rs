@@ -27,7 +27,7 @@ use crate::function::{FunctionValue, IntoCallee};
 use crate::int_width::{IntoIntValue, Width};
 use crate::ir_builder::{IrBuilder, Unpositioned, constant_folder::ConstantFolder};
 use crate::marker::{Ptr, ReturnMarker};
-use crate::module::{ModuleBrand, ModuleRef};
+use crate::module::{ModuleBrand, ModuleRef, PublicationAuthority};
 use crate::struct_schema::MintPlan;
 use crate::r#type::{Type, TypeKind};
 use crate::value::{FloatValue, IntValue, IntoPointerValue, PointerValue, Value, ValueSlotAccess};
@@ -48,7 +48,8 @@ pub(crate) enum SignatureTarget {
 /// name. A custom schema can also request a separate registration during
 /// its callback.
 pub(crate) fn plan_signature_mint<'ctx, Ret, Params, B>(
-    module: ModuleRef<'ctx, B>,
+    module: ModuleRef<'ctx, B, ReadOnly>,
+    authority: PublicationAuthority<'_, 'ctx>,
     target: SignatureTarget,
 ) -> IrResult<bool>
 where
@@ -56,14 +57,15 @@ where
     Params: FunctionParamList,
     B: ModuleBrand + 'ctx,
 {
-    plan_signature_with_arguments::<Ret, Params, B>(module, target, None)
+    plan_signature_with_arguments::<Ret, Params, B>(module, authority, target, None)
 }
 
 /// When an indirect call supplies erased arguments, compare them to the
 /// built-in parameter schemas while registration is still a plan. The
 /// final signature check also covers custom parameter callbacks.
 pub(super) fn plan_signature_with_arguments<'ctx, Ret, Params, B>(
-    module: ModuleRef<'ctx, B>,
+    module: ModuleRef<'ctx, B, ReadOnly>,
+    authority: PublicationAuthority<'_, 'ctx>,
     target: SignatureTarget,
     arguments: Option<&LoweredCallArguments>,
 ) -> IrResult<bool>
@@ -72,9 +74,9 @@ where
     Params: FunctionParamList,
     B: ModuleBrand + 'ctx,
 {
-    let mut plan = MintPlan::new();
-    Ret::plan_mint(module.read_only(), &mut plan, CrateOnly(()))?;
-    Params::plan_mints(module.read_only(), &mut plan, arguments, CrateOnly(()))?;
+    let mut plan = MintPlan::new(authority);
+    Ret::plan_mint(module, &mut plan, CrateOnly(()))?;
+    Params::plan_mints(module, &mut plan, arguments, CrateOnly(()))?;
     if !plan.changes_schema() {
         return Ok(false);
     }
@@ -162,13 +164,35 @@ use token::ValidatedFunctionParams;
 /// schemas. Implementations can inspect existing types or delegate to
 /// another schema. They cannot acquire a layout editor or rename a type.
 /// Only a declaration, type writer or builder can lend this authority.
+/// The writer loan is shorter than the returned types' module lifetime.
+/// Carry it in the object itself, since a callback can swap two mutable
+/// references' contents even if it cannot keep either reference.
 #[derive(crate::Branded)]
 #[branded(Debug)]
-pub struct SignatureTypes<'ctx, B: ModuleBrand> {
-    pub(super) owner: ModuleRef<'ctx, B>,
+pub struct SignatureTypes<'loan, 'ctx, B: ModuleBrand> {
+    owner: ModuleRef<'ctx, B>,
+    authority: PublicationAuthority<'loan, 'ctx>,
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx> SignatureTypes<'ctx, B> {
+impl<'loan, 'ctx, B: ModuleBrand + 'ctx> SignatureTypes<'loan, 'ctx, B> {
+    pub(super) fn new(
+        owner: ModuleRef<'ctx, B>,
+        authority: PublicationAuthority<'loan, 'ctx>,
+    ) -> IrResult<Self> {
+        if owner.id() != authority.core().id() {
+            return Err(IrError::ForeignLayoutToken);
+        }
+        Ok(Self { owner, authority })
+    }
+
+    /// Built-in struct parameters and returns can register a layout.
+    /// The open callback itself only receives a view or delegates.
+    pub(super) fn struct_type<S: crate::StructSchema>(
+        &mut self,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>> {
+        Ok(self.owner.mint_layout::<S>(self.authority)?.read_only())
+    }
+
     /// Inspect types at the capability of a reader.
     pub fn as_view(&self) -> crate::ModuleView<'ctx, B> {
         self.owner.as_view()
@@ -182,7 +206,9 @@ pub trait FunctionReturn: Sized + 'static {
 
     /// Construct the LLVM return type. A struct schema may need to
     /// declare a type here. Other schemas read through [`SignatureTypes::as_view`].
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut SignatureTypes<'_, 'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx;
 
@@ -241,7 +267,9 @@ pub trait FunctionParam: Sized + 'static {
 
     /// Construct this schema's LLVM IR parameter type in `module`; see
     /// [`FunctionReturn::ir_type`].
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut SignatureTypes<'_, 'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx;
 
@@ -314,7 +342,7 @@ pub trait FunctionParamList: Sized + 'static {
 
     /// Construct the LLVM IR parameter type list in tuple order.
     fn ir_types<'ctx, B>(
-        module: &mut SignatureTypes<'ctx, B>,
+        module: &mut SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx;
@@ -942,7 +970,9 @@ impl FunctionReturn for () {
     type Marker = ();
 
     #[inline]
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut SignatureTypes<'_, 'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -979,7 +1009,9 @@ impl<const AS: u32> FunctionReturn for Ptr<AS> {
     type Marker = Ptr<AS>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut SignatureTypes<'_, 'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -1020,7 +1052,7 @@ macro_rules! scalar_parameter_type {
     ($method:ident $(::<$number:ident>)?) => {
         #[inline]
         fn ir_type<'ctx, B>(
-            module: &mut SignatureTypes<'ctx, B>,
+            module: &mut SignatureTypes<'_, 'ctx, B>,
         ) -> IrResult<Type<'ctx, B, ReadOnly>>
         where
             B: ModuleBrand + 'ctx,
@@ -1093,7 +1125,7 @@ macro_rules! impl_int_signature_marker {
             type Marker = $marker;
 
             #[inline]
-            fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+            fn ir_type<'ctx, B>(module: &mut SignatureTypes<'_, 'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
             where
                 B: ModuleBrand + 'ctx,
             {
@@ -1173,7 +1205,9 @@ impl<const N: u32> FunctionReturn for Width<N> {
     type Marker = Width<N>;
 
     #[inline]
-    fn ir_type<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Type<'ctx, B, ReadOnly>>
+    fn ir_type<'ctx, B>(
+        module: &mut SignatureTypes<'_, 'ctx, B>,
+    ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
@@ -1247,7 +1281,7 @@ macro_rules! impl_float_signature_marker {
 
             #[inline]
             fn ir_type<'ctx, B>(
-                module: &mut SignatureTypes<'ctx, B>,
+                module: &mut SignatureTypes<'_, 'ctx, B>,
             ) -> IrResult<Type<'ctx, B, ReadOnly>>
             where
                 B: ModuleBrand + 'ctx,
@@ -1347,7 +1381,7 @@ impl FunctionParamList for () {
 
     #[inline]
     fn ir_types<'ctx, B>(
-        _module: &mut SignatureTypes<'ctx, B>,
+        _module: &mut SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx,
@@ -1394,7 +1428,7 @@ macro_rules! impl_param_list_tuple {
             type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ($($param::Value<'ctx, B, C>,)+);
 
             #[inline]
-            fn ir_types<'ctx, B>(module: &mut SignatureTypes<'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
+            fn ir_types<'ctx, B>(module: &mut SignatureTypes<'_, 'ctx, B>) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
             where
                 B: ModuleBrand + 'ctx,
             {

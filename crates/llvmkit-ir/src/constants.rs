@@ -53,7 +53,9 @@ use super::instruction::{rewrite_debug_record_value, rewrite_operand_cells};
 use super::instructions::cast_is_valid;
 use super::layout_token::LayoutToken;
 use super::marker::{Dyn, ReturnMarker};
-use super::module::{DynBrand, ModuleBrand, ModuleCore, ModuleRef, PendingSemanticEdit};
+use super::module::{
+    DynBrand, ModuleBrand, ModuleCore, ModuleRef, PendingSemanticEdit, PublicationAuthority,
+};
 use crate::layout_token::ConstantPublication;
 use crate::support::ap_float::{ApFloat, ApFloatSemantics, LosesInfo, RoundingMode};
 use crate::support::ap_int::ApInt;
@@ -1838,7 +1840,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
 impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// Parser-only placeholder for a value referenced before it is defined.
     /// It must be RAUW'd to the real definition before the parsed module is
-    /// observed — so it is minted on the parsing module's `Mutable` reference.
+    /// observed. Only a writer for this module can publish the sentinel.
     ///
     /// Mirrors the sentinel side of `LLParser::getGlobalVal` /
     /// `PerFunctionState::getVal`: upstream mints an `Argument` (or, for a
@@ -1848,15 +1850,19 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleRef<'ctx, B, Mutable> {
     /// the parser renders at the reference's own location.
     pub(crate) fn forward_ref_value_placeholder(
         self,
+        authority: PublicationAuthority<'_, 'ctx>,
         ty: Type<'ctx, B, impl Capability>,
     ) -> IrResult<ForwardRefValue<'ctx, B>> {
+        if self.id() != authority.core().id() {
+            return Err(IrError::ForeignLayoutToken);
+        }
         let ty_slot = ty.slot_in(self.id())?;
         if !ty.is_first_class() {
             return Err(IrError::Constant(
                 ConstantError::ForwardReferenceNotFirstClass,
             ));
         }
-        let edit = self.module().begin_semantic_edit()?;
+        let edit = authority.begin_semantic_edit()?;
         let id = edit.push_constant_forward_ref_placeholder(ty_slot);
         edit.complete();
         Ok(ForwardRefValue::from_constant(constant_handle::<B, _, _>(
@@ -2350,21 +2356,20 @@ fn vector_splat_value(module: &ModuleCore, vector: ValueSlot) -> Option<ValueSlo
 /// which likewise accepts any `Value *` — the definition may be an
 /// instruction result or an argument, not only a constant.
 pub(super) fn replace_placeholder_uses_with<'ctx, B: ModuleBrand + 'ctx>(
-    owner: ModuleRef<'ctx, B>,
+    authority: PublicationAuthority<'_, 'ctx>,
     from: Constant<'ctx, B>,
     replacement: Value<'ctx, B>,
 ) -> IrResult<()> {
-    // Boundary: the replacement is the caller's. It is admitted before its type
-    // slot is compared with the placeholder's and before any use moves.
-    let from_slot = from.slot_in(owner.id())?;
-    let replacement_slot = replacement.slot_in(owner.id())?;
+    // Admit both operands against the writer before comparing types or moving uses.
+    let module = authority.core();
+    let from_slot = from.slot_in(module.id())?;
+    let replacement_slot = replacement.slot_in(module.id())?;
     if replacement.ty().slot_trusting_same_module() != from.ty().slot_trusting_same_module() {
         return Err(IrError::TypeIdentityMismatch {
             expected: from.ty().rendered(),
             got: replacement.ty().rendered(),
         });
     }
-    let module = owner.module();
     if contains_reference(module, replacement_slot, from_slot) {
         return Err(ConstantError::RecursiveReplacement.into());
     }
@@ -2379,7 +2384,7 @@ pub(super) fn replace_placeholder_uses_with<'ctx, B: ModuleBrand + 'ctx>(
         return Err(ConstantError::NonConstantReplacement.into());
     }
     drop(uses);
-    let edit = module.begin_semantic_edit()?;
+    let edit = authority.begin_semantic_edit()?;
     replace_value_uses_with(&edit, from_slot, replacement_slot)?;
     edit.retire_forward_constant(from_slot);
     edit.complete();

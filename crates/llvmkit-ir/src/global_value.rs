@@ -79,8 +79,10 @@ impl<'edit, 'ctx, B: ModuleBrand, G: Copy> GlobalEditor<'edit, 'ctx, B, G> {
         &mut self,
         write: impl FnOnce(G, &PendingSemanticEdit<'_>),
     ) -> IrResult<()> {
-        let core = self.globals.module().module();
-        let edit = core.begin_publication(Some(&self.revision))?;
+        let edit = self
+            .globals
+            .publication_authority()
+            .begin_publication(Some(&self.revision))?;
         write(self.target, &edit);
         edit.complete();
         Ok(())

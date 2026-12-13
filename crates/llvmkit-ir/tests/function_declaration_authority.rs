@@ -12,7 +12,7 @@ impl<const N: u32> FunctionParamList for Refusing<N> {
     type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
 
     fn ir_types<'ctx, B>(
-        _module: &mut SignatureTypes<'ctx, B>,
+        _module: &mut SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx,
@@ -108,7 +108,7 @@ impl llvmkit_ir::FunctionReturn for InconsistentReturn {
     type Marker = i32;
 
     fn ir_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: &mut SignatureTypes<'ctx, B>,
+        module: &mut SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B, ReadOnly>> {
         Ok(module.as_view().i64_type().as_type())
     }

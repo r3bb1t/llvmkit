@@ -43,6 +43,7 @@ pub struct At<'point, S>(Invariant<'point>, PhantomData<S>);
 
 impl<S: Positioning> state_sealed::Sealed for At<'_, S> {
     type Publication = core::cell::Cell<u64>;
+    const CAN_DEFINE_SCHEMAS: bool = S::CAN_DEFINE_SCHEMAS;
 
     fn writer_revision(last: &Self::Publication) -> Option<&core::cell::Cell<u64>> {
         Some(last)

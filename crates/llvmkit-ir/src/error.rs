@@ -1470,6 +1470,14 @@ pub enum IrError {
         name: String,
     },
 
+    /// A function pass requested an absent or opaque identified type. Its
+    /// builder can emit local instructions but cannot define module types.
+    #[error("define struct {name:?} through the module's type writer before the function pass")]
+    SchemaDefinitionRequiresLayout {
+        /// The first schema that would require a definition.
+        name: &'static str,
+    },
+
     /// A struct schema found an existing named struct with a different body.
     #[error("named struct {name:?} has a different body")]
     StructBodyMismatch {
@@ -2481,6 +2489,7 @@ impl IrError {
             | Self::LiteralStructNameNotSettable
             | Self::SchemaStructNameNotSettable { .. }
             | Self::RecursiveStructBody { .. }
+            | Self::SchemaDefinitionRequiresLayout { .. }
             | Self::StructBodyMismatch { .. } => Blame::UsageError,
 
             // An index or an arity the caller supplied does not fit.

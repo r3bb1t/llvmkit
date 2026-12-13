@@ -5,7 +5,10 @@
 //! the field-GEP form (`getelementptr_struct.ll` is a negative fixture and
 //! is not an accurate print-form anchor).
 
-use llvmkit_ir::{IrResult, IrStruct, Linkage, module_new};
+use llvmkit_ir::{
+    Analyses, BodyEditor, DynBrand, FunctionView, IrBuilder, IrError, IrResult, IrStruct, Linkage,
+    Module, inspect_then_patch, module_new, run_function_pass,
+};
 
 #[derive(IrStruct)]
 struct CpuState {
@@ -100,5 +103,88 @@ fn field_gep_projects_field_type_at_compile_time() -> IrResult<()> {
         printed.contains("getelementptr inbounds nuw %CpuState, ptr %cpu, i32 0, i32 1"),
         "got:\n{printed}"
     );
+    Ok(())
+}
+
+/// llvmkit-specific. IRBuilderBase::CreateAlloca takes an existing type.
+/// A function pass may use it, but cannot run StructType::setBodyOrError
+/// on a module declaration as a side effect of allocating a local slot.
+#[test]
+fn pass_builder_uses_registered_layouts_without_defining_types() -> IrResult<()> {
+    #[derive(Clone, Copy)]
+    enum Layout {
+        Defined,
+        Opaque,
+        Absent,
+    }
+
+    fn allocate(editor: &mut BodyEditor<'_, DynBrand>, registered: bool) -> IrResult<()> {
+        let block = editor.function().entry_block().expect("definition");
+        let anchor = block.placed_instructions()?.last().expect("terminator");
+        if registered {
+            editor
+                .builder_before(anchor)?
+                .typed_alloca::<CpuState, _>("cpu")?;
+        } else {
+            let before = editor.module().to_string();
+            assert!(matches!(
+                editor
+                    .builder_before(anchor)?
+                    .typed_alloca::<CpuState, _>("cpu"),
+                Err(IrError::SchemaDefinitionRequiresLayout { name: "CpuState" })
+            ));
+            assert_eq!(editor.module().to_string(), before);
+            assert!(!editor.is_dirty());
+        }
+        editor
+            .builder_before(anchor)?
+            .typed_alloca::<i32, _>("word")?;
+        Ok(())
+    }
+
+    for layout in [Layout::Defined, Layout::Opaque, Layout::Absent] {
+        let mut module = Module::dynamic("function-schema");
+        let mut key = module.layout_token();
+        match layout {
+            Layout::Defined => {
+                key.types().get_or_insert_struct_of::<CpuState>()?;
+            }
+            Layout::Opaque => {
+                key.types().opaque_struct("CpuState")?;
+            }
+            Layout::Absent => {}
+        }
+        let function = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let entry = key
+            .module()
+            .resolve(function)?
+            .append_basic_block(&mut key, "entry")?;
+        IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+        let registered = matches!(layout, Layout::Defined);
+        let pass = inspect_then_patch(
+            move |_: FunctionView<'_, DynBrand>| Some(registered),
+            allocate,
+        );
+        let output = run_function_pass(
+            pass,
+            module.verify()?,
+            function.as_function(),
+            &mut Analyses::new(),
+        )?;
+        let text = output.verify()?.to_string();
+        assert!(text.contains("%word = alloca i32"), "{text}");
+        assert_eq!(
+            text.contains("%cpu = alloca %CpuState"),
+            registered,
+            "{text}"
+        );
+        match layout {
+            Layout::Defined => assert!(text.contains("%CpuState = type { i32, i64 }"), "{text}"),
+            Layout::Opaque => assert!(text.contains("%CpuState = type opaque"), "{text}"),
+            Layout::Absent => assert!(!text.contains("%CpuState"), "{text}"),
+        }
+    }
     Ok(())
 }

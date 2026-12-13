@@ -776,9 +776,10 @@ so a refusal at construction would make `.ll` that LLVM reads unreadable here.
 and this is an API call. No `.ll` text is involved, since `LLParser` never
 renames a struct it has named.
 **Where:** `crates/llvmkit-ir/src/module/identified_types.rs` — `TypeWriter::set_struct_name`, on the
-`schema_held` mark `Context::hold_schema_struct` sets. Its doors are
-`ModuleRef::mint_struct_of`, `SchemaValue::try_new`, `IrBuilder::extract_field` and
-both `try_from_function`s in `crates/llvmkit-ir/src/function_signature.rs`.
+`schema_held` mark set by `Context::hold_schema_struct`. Registration goes through
+`SchemaPublication::mint_struct_of`. Value and signature checks include
+`SchemaValue::try_new`, `IrBuilder::extract_field`, `IrBuilder::insert_field` and
+the `try_from_function` methods in `crates/llvmkit-ir/src/function_signature.rs`.
 
 **LLVM:** `StructType::setName` (`lib/IR/Type.cpp`) renames any identified
 struct. LLVM has no schemas, so nothing rests on the name.

@@ -9,7 +9,7 @@ use super::*;
 #[branded(Debug)]
 pub struct TypeWriter<'write, 'ctx, B: ModuleBrand> {
     module: &'ctx Module<B, Unverified>,
-    loan: core::marker::PhantomData<&'write mut ()>,
+    authority: PublicationAuthority<'write, 'ctx>,
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> LayoutToken<'ctx, B> {
@@ -17,7 +17,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> LayoutToken<'ctx, B> {
     pub fn types(&mut self) -> TypeWriter<'_, 'ctx, B> {
         TypeWriter {
             module: self.module(),
-            loan: core::marker::PhantomData,
+            authority: self.publication_authority(),
         }
     }
 }
@@ -31,7 +31,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> crate::BodyOperands<'ctx, B> {
     ) -> IrResult<StructType<'ctx, StructBodyDyn, B>> {
         TypeWriter {
             module: self.module(),
-            loan: core::marker::PhantomData,
+            authority: self.publication_authority(),
         }
         .create_identified_struct(name)
     }
@@ -44,9 +44,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
         &mut self,
         name: &str,
     ) -> IrResult<StructType<'ctx, StructBodyDyn, B>> {
-        let owner = self.module.core_ref();
+        let owner = self.authority.core();
         let name = owner.context().available_struct_name(name, None)?;
-        let edit = owner.begin_semantic_edit()?;
+        let edit = self.authority.begin_semantic_edit()?;
         let id = name.create(&edit);
         edit.complete();
         Ok(StructType::new(id, self.module.capability_ref()))
@@ -56,8 +56,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     pub fn anonymous_identified_struct(
         &mut self,
     ) -> Result<StructType<'ctx, StructBodyDyn, B>, crate::PublicationError> {
-        let owner = self.module.core_ref();
-        let edit = owner.begin_publication(None)?;
+        let owner = self.authority.core();
+        let edit = self.authority.begin_publication(None)?;
         let id = owner.context().create_anonymous_identified_struct(&edit);
         edit.complete();
         Ok(StructType::new(id, self.module.capability_ref()))
@@ -68,14 +68,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
         &mut self,
         name: &str,
     ) -> Result<StructType<'ctx, StructBodyDyn, B>, crate::PublicationError> {
-        let owner = self.module.core_ref();
+        let owner = self.authority.core();
         let id = match owner.context().named_struct(name) {
             Some(id) => {
                 owner.require_uninterrupted()?;
                 id
             }
             None => {
-                let edit = owner.begin_publication(None)?;
+                let edit = self.authority.begin_publication(None)?;
                 let id = owner.context().create_named_struct(&edit, name);
                 edit.complete();
                 id
@@ -116,7 +116,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     where
         S: StructSchema,
     {
-        self.module.capability_ref().get_or_insert_struct_of::<S>()
+        self.module
+            .capability_ref()
+            .get_or_insert_struct_of::<S>(self.authority)
     }
 
     /// Set an identified struct's body through the erased handle.
@@ -149,9 +151,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
             elements: elems,
             packed,
         };
-        let owner = self.module.core_ref();
+        let owner = self.authority.core();
         let body = owner.context().prepare_struct_body(st_id, body)?;
-        let edit = owner.begin_semantic_edit()?;
+        let edit = self.authority.begin_semantic_edit()?;
         body.publish(&edit);
         edit.complete();
         Ok(())
@@ -196,11 +198,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
         // Boundary: the caller's struct, admitted against this module before
         // it is read or renamed.
         let id = st.slot_in(self.module.id())?;
-        let owner = self.module.core_ref();
+        let owner = self.authority.core();
         let Some(name) = owner.context().prepare_struct_name(id, name)? else {
             return owner.require_coherent();
         };
-        let edit = owner.begin_semantic_edit()?;
+        let edit = self.authority.begin_semantic_edit()?;
         name.publish(&edit);
         edit.complete();
         Ok(())
@@ -240,9 +242,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
             elements: elems,
             packed,
         };
-        let owner = self.module.core_ref();
+        let owner = self.authority.core();
         let body = owner.context().prepare_struct_body(opaque_id, body)?;
-        let edit = owner.begin_semantic_edit()?;
+        let edit = self.authority.begin_semantic_edit()?;
         body.publish(&edit);
         edit.complete();
         Ok(opaque.retag::<BodySet>())
@@ -256,7 +258,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     {
         self.module
             .capability_ref()
-            .typed_function_type::<Ret, Params>(false, SignatureTarget::TypeOnly)
+            .typed_function_type::<Ret, Params>(self.authority, false, SignatureTarget::TypeOnly)
     }
 
     /// Fixed-arity typed function type from a Rust function-pointer
@@ -278,7 +280,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     {
         self.module
             .capability_ref()
-            .typed_function_type::<Ret, Params>(true, SignatureTarget::TypeOnly)
+            .typed_function_type::<Ret, Params>(self.authority, true, SignatureTarget::TypeOnly)
     }
 
     /// Variadic typed function type from a Rust function-pointer schema.

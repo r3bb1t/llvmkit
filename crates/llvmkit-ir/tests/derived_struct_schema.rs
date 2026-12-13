@@ -1,7 +1,8 @@
 use llvmkit_ir::{
-    AddressSpace, ArrLen, ArrayValue, Capability, ConstantFolder, FloatValue, IntValue, IrBuilder,
-    IrError, IrField, IrStruct, LayoutValue, Linkage, Module, ModuleBrand, NoFolder, PointerValue,
-    Ptr, Space, StructFields, address_space, module_new,
+    AddressSpace, Analyses, ArrLen, ArrayValue, BodyEditor, Capability, ConstantFolder, DynBrand,
+    FloatValue, FunctionView, IntValue, IrBuilder, IrError, IrField, IrResult, IrStruct,
+    LayoutValue, Linkage, Module, ModuleBrand, NoFolder, PointerValue, PointerValueId, Ptr, Space,
+    StructFields, address_space, inspect_then_patch, module_new, run_function_pass,
 };
 
 #[derive(IrStruct)]
@@ -1119,4 +1120,57 @@ fn a_retired_struct_cannot_hold_a_schema_name() -> Result<(), IrError> {
     ));
     key.types().set_struct_name(hand, "Available")?;
     Ok(())
+}
+
+/// llvmkit-specific D23. A refusal to define %Rect in a function pass
+/// must leave StructType::setName available on a matching raw %Point.
+#[test]
+fn rejected_pass_registration_leaves_nested_names_available() -> IrResult<()> {
+    fn refuse(
+        editor: &mut BodyEditor<'_, DynBrand>,
+        callee: PointerValueId<Space<0>, DynBrand>,
+    ) -> IrResult<()> {
+        let block = editor.function().entry_block().expect("definition");
+        let anchor = block.placed_instructions()?.last().expect("terminator");
+        let builder = editor.builder_before(anchor)?;
+        assert!(matches!(
+            builder.typed_alloca::<Rect, _>("r"),
+            Err(IrError::SchemaDefinitionRequiresLayout { name: "Rect" })
+        ));
+        assert!(matches!(
+            builder.indirect_call::<fn() -> Rect, _, _, _>(callee, (), "v"),
+            Err(IrError::SchemaDefinitionRequiresLayout { name: "Rect" })
+        ));
+        assert!(!editor.is_dirty());
+        Ok(())
+    }
+
+    let mut module = Module::dynamic("nested-pass-schema");
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let point = layout.types().get_or_insert_named_struct("Point")?;
+    layout
+        .types()
+        .set_struct_body_dyn(point, [ir.i32_type(); 2], false)?;
+    let id = layout
+        .globals()
+        .add_typed_function::<(), (Ptr,), _>("f", Linkage::External)?;
+    let function = ir.resolve(id)?;
+    let callee = function.params().0.id();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    IrBuilder::at_end(&mut layout, entry)?.ret_void()?;
+    let before = ir.to_string();
+    let pass = inspect_then_patch(move |_: FunctionView<'_, DynBrand>| Some(callee), refuse);
+    let mut output = run_function_pass(
+        pass,
+        module.verify()?,
+        id.as_function(),
+        &mut Analyses::new(),
+    )?;
+    assert_eq!(output.to_string(), before);
+    let mut layout = output.layout_token();
+    let point = layout.module().named_struct("Point").expect("raw type");
+    layout.types().set_struct_name(point, "Available")?;
+    assert_eq!(point.name(), Some("Available"));
+    output.verify_borrowed()
 }

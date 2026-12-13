@@ -306,7 +306,7 @@ fn interrupted_signature_callback_cannot_finish_narrowing() -> IrResult<()> {
         type Values<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ();
 
         fn ir_types<'ctx, B: ModuleBrand + 'ctx>(
-            _module: &mut SignatureTypes<'ctx, B>,
+            _module: &mut SignatureTypes<'_, 'ctx, B>,
         ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>> {
             Ok(Vec::new())
         }

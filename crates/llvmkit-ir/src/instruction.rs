@@ -63,7 +63,7 @@ use super::metadata::{
 };
 use super::module::{
     AnalysisRevision, Module, ModuleBrand, ModuleId, ModuleRef, ModuleView, PendingSemanticEdit,
-    Unverified,
+    PublicationAuthority, Unverified,
 };
 use super::pass_context::ModuleEditor;
 use super::publication_cell::{PublicationCell, PublicationStorage};
@@ -198,7 +198,8 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         kind: MetadataAttachmentKind,
         node: MetadataId<B>,
     ) -> IrResult<()> {
-        set_instruction_metadata(self, instruction, kind, node)
+        self.layout_token()
+            .set_instruction_metadata(instruction, kind, node)
     }
 
     /// Append one debug record and register its value uses in this owner.
@@ -207,7 +208,8 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         instruction: ValueId<B>,
         record: DebugRecord<B>,
     ) -> IrResult<()> {
-        push_instruction_debug_record(self.capability_ref(), instruction, record)
+        self.layout_token()
+            .push_instruction_debug_record(instruction, record)
     }
 }
 
@@ -219,7 +221,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         kind: MetadataAttachmentKind,
         node: MetadataId<B>,
     ) -> IrResult<()> {
-        set_instruction_metadata(self.module(), instruction, kind, node)
+        set_instruction_metadata(self.publication_authority(), instruction, kind, node)
     }
 
     /// Append one debug record and register its value uses in this owner.
@@ -228,7 +230,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         instruction: ValueId<B>,
         record: DebugRecord<B>,
     ) -> IrResult<()> {
-        push_instruction_debug_record(self.module().capability_ref(), instruction, record)
+        push_instruction_debug_record(self.publication_authority(), instruction, record)
     }
 }
 
@@ -240,7 +242,7 @@ impl<B: ModuleBrand> ModuleEditor<'_, B> {
         kind: MetadataAttachmentKind,
         node: MetadataId<B>,
     ) -> IrResult<()> {
-        set_instruction_metadata(self.module_mut(), instruction, kind, node)
+        set_instruction_metadata(self.publication_authority(), instruction, kind, node)
     }
 
     /// Append one debug record and register its value uses in this owner.
@@ -249,19 +251,19 @@ impl<B: ModuleBrand> ModuleEditor<'_, B> {
         instruction: ValueId<B>,
         record: DebugRecord<B>,
     ) -> IrResult<()> {
-        push_instruction_debug_record(self.module_mut().capability_ref(), instruction, record)
+        push_instruction_debug_record(self.publication_authority(), instruction, record)
     }
 }
 
 pub(super) fn push_instruction_debug_record<B: ModuleBrand>(
-    owner: ModuleRef<'_, B>,
+    authority: PublicationAuthority<'_, '_>,
     target: ValueId<B>,
     record: DebugRecord<B>,
 ) -> IrResult<()> {
+    let owner = ModuleRef::new(authority.core());
     let instruction = InstructionView::try_from(target.resolve_checked(owner)?)?;
-    let record = record.into_stored(owner.read_only())?;
-    let core = owner.module();
-    let edit = core.begin_semantic_edit()?;
+    let record = record.into_stored(owner)?;
+    let edit = authority.begin_semantic_edit()?;
     let data = instruction.data();
     data.invalidate_match();
     let mut records = data.debug_records.write(&edit);
@@ -273,19 +275,17 @@ pub(super) fn push_instruction_debug_record<B: ModuleBrand>(
 }
 
 fn set_instruction_metadata<B: ModuleBrand>(
-    module: &Module<B, Unverified>,
+    authority: PublicationAuthority<'_, '_>,
     instruction: ValueId<B>,
     kind: MetadataAttachmentKind,
     node: MetadataId<B>,
 ) -> IrResult<()> {
-    let instruction = InstructionView::try_from(crate::ViewIn::resolve_checked(
-        instruction,
-        module.capability_ref(),
-    )?)?;
-    let core = module.core_ref();
-    let node = MetadataId::from_raw(module.id(), core.metadata_slot_of(node)?);
-    let edit = core.begin_semantic_edit()?;
-    instruction.set_metadata_in(&edit, kind, node);
+    let core = authority.core();
+    let instruction =
+        InstructionView::try_from(instruction.resolve_checked(ModuleRef::new(core))?)?;
+    let node = MetadataId::from_raw(core.id(), core.metadata_slot_of(node)?);
+    let edit = authority.begin_semantic_edit()?;
+    instruction.data().set_metadata_in(&edit, kind, node);
     edit.complete();
     Ok(())
 }
@@ -298,8 +298,19 @@ impl<B: ModuleBrand> InstructionView<'_, B> {
         kind: MetadataAttachmentKind,
         node: MetadataId<StoredBrand>,
     ) {
-        self.data().invalidate_match();
-        self.data().metadata.write(edit).insert(kind, node);
+        self.data().set_metadata_in(edit, kind, node);
+    }
+}
+
+impl InstructionData {
+    fn set_metadata_in(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        kind: MetadataAttachmentKind,
+        node: MetadataId<StoredBrand>,
+    ) {
+        self.invalidate_match();
+        self.metadata.write(edit).insert(kind, node);
     }
 }
 
@@ -1594,7 +1605,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     {
         layout.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        let edit = self.module.module().begin_semantic_edit()?;
+        let edit = layout.publication_authority().begin_semantic_edit()?;
         self.data().invalidate_match();
         write(&edit);
         edit.complete();
@@ -2113,18 +2124,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         replacement: V,
     ) -> IrResult<()> {
         key.admit(self.module.id())?;
-        self.replace_all_uses_in(key.module(), None, replacement)
+        self.replace_all_uses_in(key.publication_authority(), None, replacement)
             .map(|_| ())
     }
 
     pub(crate) fn replace_all_uses_in<V: IsValue<'ctx, B>>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        authority: PublicationAuthority<'_, 'ctx>,
         writer_revision: Option<&core::cell::Cell<u64>>,
         replacement: V,
     ) -> IrResult<bool> {
         let source = self.as_view();
-        source.slot_in(module_token.id())?;
+        source.slot_in(authority.core().id())?;
         source
             .parent_slot()
             .ok_or(IrError::InstructionHasNoParent)?;
@@ -2143,11 +2154,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 got: new_value.ty().rendered(),
             });
         }
-        let module = module_token.core_ref();
         if !self.to_erased().has_uses() {
             return Ok(false);
         }
-        let edit = module.begin_publication(writer_revision)?;
+        let edit = authority.begin_publication(writer_revision)?;
         self.replace_admitted_uses_in(&edit, new_id);
         edit.complete();
         Ok(true)
@@ -2224,7 +2234,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         if self.to_erased().has_uses() {
             return Err(IrError::InstructionStillUsed);
         }
-        let edit = key.module().core_ref().begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         self.erase_from_parent_in(&edit);
         edit.complete();
         Ok(())
@@ -2285,7 +2295,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         let module = module_token.core_ref();
         let self_id = self.id;
         let parent_block_id = self.require_attached()?;
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         remove_local_name_from_parent(&edit, self.to_erased());
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
             parent_block_id,
@@ -2341,7 +2351,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
             self.to_erased(),
             new_parent_fn.filter(|_| old_parent_fn != new_parent_fn),
         )?;
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         if old_parent_fn != new_parent_fn {
             remove_local_name_from_parent(&edit, self.to_erased());
         }
@@ -2407,7 +2417,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
             self.to_erased(),
             new_parent_fn.filter(|_| old_parent_fn != new_parent_fn),
         )?;
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         if old_parent_fn != new_parent_fn {
             remove_local_name_from_parent(&edit, self.to_erased());
         }
@@ -2470,7 +2480,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         bb.insert_instruction_before(&edit, self.id, other_id)?;
         edit.attach_instruction(self.id, parent_id);
         if let Some(name) = name {
@@ -2514,7 +2524,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         bb.insert_instruction_after(&edit, self.id, other_id)?;
         edit.attach_instruction(self.id, parent_id);
         if let Some(name) = name {
@@ -2538,16 +2548,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
     ) -> IrResult<Instruction<'ctx, state::Attached, B>> {
         key.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        let module_token = key.module();
         // Boundary: the caller's block, admitted before it is read.
         let parent_id = block.to_erased().slot_in(self.module.id())?;
         if block.terminator_slot().is_some() {
             return Err(crate::BuilderError::PositionAfterTerminator.into());
         }
-        let module = module_token.core_ref();
         let parent_fn_id = block.to_erased().local_parent_function_id();
         let name = prepare_reinsertion(self.to_erased(), parent_fn_id)?;
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         block.as_dyn().append_instruction(&edit, self.id);
         edit.attach_instruction(self.id, parent_id);
         if let Some(name) = name {
@@ -2568,8 +2576,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
         if self.to_erased().has_uses() {
             return Err(IrError::InstructionStillUsed);
         }
-        let module = key.module().core_ref();
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         deregister_operand_uses(self.id, &self.data().kind, &edit);
         edit.place_instruction(self.id, Placement::Erased);
         edit.complete();
@@ -3660,7 +3667,7 @@ pub(crate) fn create_detached_instruction<'ctx, B: ModuleBrand + 'ctx>(
     if named {
         crate::value_symbol_table::ValueSymbolTable::validate_name(name)?;
     }
-    let edit = module.module().begin_semantic_edit()?;
+    let edit = layout.publication_authority().begin_semantic_edit()?;
     let id = push_instruction(
         &edit,
         ty,

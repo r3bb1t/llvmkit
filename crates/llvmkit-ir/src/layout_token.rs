@@ -179,7 +179,7 @@ impl<'ctx, B: ModuleBrand> ConstantWriter<'_, 'ctx, B> {
         }
     }
 
-    pub(super) fn module(self) -> IrResult<crate::module::ModuleRef<'ctx, B>> {
+    pub(super) fn module(&self) -> IrResult<crate::module::ModuleRef<'ctx, B>> {
         self.owner.module().require_publishable()?;
         Ok(self.owner)
     }
@@ -284,7 +284,11 @@ impl<'ctx, B: ModuleBrand> BodyOperands<'ctx, B> {
         if self.module.core_ref().id() != owner.id() {
             return Err(IrError::ForeignLayoutToken);
         }
-        crate::constants::replace_placeholder_uses_with(owner, reference.as_constant(), definition)
+        crate::constants::replace_placeholder_uses_with(
+            builder.publication_authority(),
+            reference.as_constant(),
+            definition,
+        )
     }
 
     /// The same joint permission after publishing a terminator.
@@ -392,7 +396,9 @@ impl<'ctx, B: ModuleBrand, R: ReturnMarker> ForwardBlocks<'_, 'ctx, B, R> {
         &mut self,
         ty: crate::Type<'ctx, B>,
     ) -> IrResult<crate::ForwardRefValue<'ctx, B>> {
-        self.function.module.forward_ref_value_placeholder(ty)
+        self.function
+            .module
+            .forward_ref_value_placeholder(self.publication_authority(), ty)
     }
 
     /// Publish one new label through the admitted function's symbol table.
@@ -406,7 +412,7 @@ impl<'ctx, B: ModuleBrand, R: ReturnMarker> ForwardBlocks<'_, 'ctx, B, R> {
             .data()
             .symbol_table
             .prepare_local_name(&name)?;
-        let edit = self.function.module.module().begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let block =
             self.function
                 .insert_basic_block_unchecked(&edit, BlockPlacement::End, prepared);
@@ -485,4 +491,16 @@ fn layout_issuance_requires_an_exclusive_loan() -> IrResult<()> {
     let node = layout.metadata_reserve()?;
     assert!(owner.metadata_get(node).is_some());
     Ok(())
+}
+
+impl<'ctx, B: ModuleBrand> ConstantWriter<'_, 'ctx, B> {
+    pub(super) fn publication_owner(&self) -> &'ctx crate::module::ModuleCore {
+        self.owner.module()
+    }
+}
+
+impl<'ctx, B: ModuleBrand, R: ReturnMarker> ForwardBlocks<'_, 'ctx, B, R> {
+    pub(super) fn publication_owner(&self) -> &'ctx crate::module::ModuleCore {
+        self.function.module.module()
+    }
 }

@@ -16,7 +16,9 @@
 use core::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
-use super::module::{ModuleCore, PendingSemanticEdit};
+#[cfg(test)]
+use super::module::ModuleCore;
+use super::module::{PendingSemanticEdit, PublicationAuthority};
 use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::value::ValueSlot;
 use crate::{IrError, IrResult, NamedPublicationError};
@@ -259,7 +261,7 @@ impl ValueSymbolTable {
     /// between selection and binding. Callers finish user conversions first.
     pub(super) fn insert_local_name<T, E: From<NamedPublicationError>>(
         &self,
-        owner: &ModuleCore,
+        owner: PublicationAuthority<'_, '_>,
         writer: Option<&Cell<u64>>,
         requested: &str,
         insert: impl FnOnce(&PendingSemanticEdit<'_>, String) -> Result<(ValueSlot, T), E>,
@@ -332,8 +334,9 @@ mod tests {
     /// counter steps by one.
     #[test]
     fn the_unique_name_counter_wraps_like_upstreams_uint32_t() {
-        let owner = crate::Module::dynamic("instruction-name");
-        let core = owner.core_ref();
+        let mut owner = crate::Module::dynamic("instruction-name");
+        let layout = owner.layout_token();
+        let core = layout.module().core_ref();
         let table = ValueSymbolTable::new();
         assert_eq!(
             table.create_value_name(core, "a", ValueSlot::from_index(0), true),
@@ -366,8 +369,9 @@ mod tests {
     /// `llvm/lib/IR/ValueSymbolTable.cpp::ValueSymbolTable::makeUniqueName`.
     #[test]
     fn checked_name_publication_preserves_the_next_suffix_on_refusal() {
-        let owner = crate::Module::dynamic("instruction-name");
-        let core = owner.core_ref();
+        let mut owner = crate::Module::dynamic("instruction-name");
+        let layout = owner.layout_token();
+        let core = layout.module().core_ref();
         let table = ValueSymbolTable::new();
         let original = ValueSlot::from_index(0);
         let collision = ValueSlot::from_index(1);
@@ -382,9 +386,12 @@ mod tests {
         edit.complete();
 
         assert!(matches!(
-            table.insert_local_name::<(), IrError>(core, None, "sum\0", |_, _| {
-                panic!("invalid names must be refused before insertion")
-            }),
+            table.insert_local_name::<(), IrError>(
+                layout.publication_authority(),
+                None,
+                "sum\0",
+                |_, _| { panic!("invalid names must be refused before insertion") }
+            ),
             Err(IrError::InvalidValueName {
                 reason: InvalidValueNameReason::ContainsNul,
                 ..
@@ -392,9 +399,12 @@ mod tests {
         ));
         core.with_assembly_observation(|| {
             assert!(matches!(
-                table.insert_local_name::<(), IrError>(core, None, "sum", |_, _| {
-                    panic!("refused publication must precede allocation")
-                }),
+                table.insert_local_name::<(), IrError>(
+                    layout.publication_authority(),
+                    None,
+                    "sum",
+                    |_, _| { panic!("refused publication must precede allocation") }
+                ),
                 Err(IrError::MutationWhilePrinting)
             ));
             Ok(())
@@ -404,9 +414,12 @@ mod tests {
         assert_eq!(table.lookup("sum1"), None);
 
         let spelling = table
-            .insert_local_name(core, None, "sum", |_, spelling| {
-                Ok::<_, IrError>((emitted, spelling))
-            })
+            .insert_local_name(
+                layout.publication_authority(),
+                None,
+                "sum",
+                |_, spelling| Ok::<_, IrError>((emitted, spelling)),
+            )
             .expect("emit into the selected vacancy");
         assert_eq!(spelling, "sum1");
         assert_eq!(table.last_unique.get(), 1);

@@ -14,7 +14,7 @@ use crate::instr_types::{BinaryOpData, CallInstData, CastOpData, CastOpcode, Inv
 use crate::instruction::{Instruction, InstructionData, InstructionKindData, state};
 use crate::int_width::IntDyn;
 use crate::intrinsics::{IntrinsicSemantic, semantic_for_callee};
-use crate::module::{ModuleBrand, ModuleRef, PendingSemanticEdit};
+use crate::module::{ModuleBrand, ModuleRef, PendingSemanticEdit, PublicationAuthority};
 use crate::pass_access::PatchBody;
 use crate::pass_context::FunctionView;
 use crate::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
@@ -1013,19 +1013,21 @@ fn operand_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     Ok(value_from_slot(user, id))
 }
 
-fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -> IrResult<bool> {
+fn simplify_demanded_bits_iteration<B: ModuleBrand>(
+    patch: &mut BodyEditor<'_, B>,
+) -> IrResult<bool> {
     let data_layout = patch.function().module().data_layout();
     let mut demanded = DemandedBits::new(std::sync::Arc::clone(&data_layout));
     demanded.perform_analysis(patch.function())?;
     let query = ValueTrackingQuery::new(&data_layout);
-    let module_token = patch.module_mut();
+    let module = patch.module_mut();
+    let authority = patch.publication_authority();
     let mut dead_to_erase = Vec::new();
 
     for block in patch.function_mut().basic_blocks() {
         let instruction_ids = block.instruction_ids();
         for id in instruction_ids {
-            let inst =
-                Instruction::<state::Attached, B>::from_parts(id, module_token.capability_ref());
+            let inst = Instruction::<state::Attached, B>::from_parts(id, module.capability_ref());
             let value = inst.to_erased();
             if !is_simplify_candidate(value) {
                 continue;
@@ -1036,13 +1038,13 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
             }
             let simplified = simplify_demanded_bits(value, &demanded, &query)?;
             let replacement = match simplified.replacement() {
-                Some(id) => Some(module_token.resolve(id)?.as_erased()),
+                Some(id) => Some(module.resolve(id)?.as_erased()),
                 None => demanded_value_replacement(value, &demanded, &query)?,
             };
             if let Some(replacement) = replacement {
                 // The simplifier returns a same-width constant or an operand
                 // of the binary operation. Admit it before dropping flags.
-                let new_id = replacement.slot_in(module_token.id())?;
+                let new_id = replacement.slot_in(module.id())?;
                 if value.ty().slot_trusting_same_module()
                     != replacement.ty().slot_trusting_same_module()
                 {
@@ -1051,28 +1053,27 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
                         got: replacement.ty().rendered(),
                     });
                 }
-                let edit = module_token.core_ref().begin_semantic_edit()?;
+                let edit = authority.begin_semantic_edit()?;
                 drop_zext_nneg_for_replaced_uses(&edit, id);
                 inst.replace_and_erase_in(&edit, new_id);
                 edit.complete();
                 return Ok(true);
             }
-            if mark_non_negative_zext(value, &query)? {
+            if mark_non_negative_zext(authority, value, &query)? {
                 return Ok(true);
             }
-            if simplify_demanded_operands(value, &demanded, &query)? {
+            if simplify_demanded_operands(authority, value, &demanded, &query)? {
                 return Ok(true);
             }
         }
     }
 
     for id in dead_to_erase.into_iter().rev() {
-        let erased =
-            Instruction::<state::Attached, B>::from_parts(id, module_token.capability_ref());
+        let erased = Instruction::<state::Attached, B>::from_parts(id, module.capability_ref());
         if erased.to_erased().has_uses() {
             continue;
         }
-        let edit = module_token.core_ref().begin_semantic_edit()?;
+        let edit = authority.begin_semantic_edit()?;
         erased.erase_from_parent_in(&edit);
         edit.complete();
         return Ok(true);
@@ -1082,6 +1083,7 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(patch: &BodyEditor<'_, B>) -
 }
 
 fn simplify_demanded_operands<'a, 'ctx, B: ModuleBrand + 'ctx>(
+    authority: PublicationAuthority<'_, 'ctx>,
     value: Value<'ctx, B>,
     demanded_bits: &DemandedBits,
     query: &ValueTrackingQuery<'a, 'ctx, B>,
@@ -1095,16 +1097,18 @@ fn simplify_demanded_operands<'a, 'ctx, B: ModuleBrand + 'ctx>(
             let lhs = value_from_slot(value, bin.lhs.get());
             let lhs_known = compute_known_bits(lhs, query)?;
             let mask = demanded.bitand(&lhs_known.zero_mask().not());
-            shrink_demanded_constant_operand(value, &bin.rhs, &mask)
+            shrink_demanded_constant_operand(authority, value, &bin.rhs, &mask)
         }
         InstructionKindData::Or(bin) => {
-            shrink_demanded_constant_operand(value, &bin.rhs, &demanded)
+            shrink_demanded_constant_operand(authority, value, &bin.rhs, &demanded)
         }
-        InstructionKindData::Xor(bin) => simplify_xor_constant_operand(value, bin, &demanded),
+        InstructionKindData::Xor(bin) => {
+            simplify_xor_constant_operand(authority, value, bin, &demanded)
+        }
         InstructionKindData::Add(bin)
         | InstructionKindData::Sub(bin)
         | InstructionKindData::Mul(bin) => {
-            simplify_unused_high_bits_constant_operands(value, bin, &demanded)
+            simplify_unused_high_bits_constant_operands(authority, value, bin, &demanded)
         }
         _ => Ok(false),
     }
@@ -1217,6 +1221,7 @@ fn drop_zext_nneg_for_replaced_operand(
 }
 
 fn mark_non_negative_zext<'a, 'ctx, B: ModuleBrand + 'ctx>(
+    authority: PublicationAuthority<'_, 'ctx>,
     value: Value<'ctx, B>,
     query: &ValueTrackingQuery<'a, 'ctx, B>,
 ) -> IrResult<bool> {
@@ -1234,7 +1239,7 @@ fn mark_non_negative_zext<'a, 'ctx, B: ModuleBrand + 'ctx>(
     if !known.is_non_negative() {
         return Ok(false);
     }
-    let edit = value.module().core_ref().begin_semantic_edit()?;
+    let edit = authority.begin_semantic_edit()?;
     inst.set_zext_non_negative(&edit, true);
     edit.complete();
     Ok(true)
@@ -1245,6 +1250,7 @@ fn is_subset_of(bits: &ApInt, mask: &ApInt) -> bool {
 }
 
 fn simplify_unused_high_bits_constant_operands<'ctx, B: ModuleBrand + 'ctx>(
+    authority: PublicationAuthority<'_, 'ctx>,
     value: Value<'ctx, B>,
     bin: &BinaryOpData,
     demanded: &ApInt,
@@ -1255,12 +1261,15 @@ fn simplify_unused_high_bits_constant_operands<'ctx, B: ModuleBrand + 'ctx>(
     let width = demanded.bit_width();
     let demanded_from_ops =
         ApInt::low_bits_set(width, width.saturating_sub(demanded.count_leading_zeros()));
-    let lhs_changed = shrink_demanded_constant_operand(value, &bin.lhs, &demanded_from_ops)?;
-    let rhs_changed = shrink_demanded_constant_operand(value, &bin.rhs, &demanded_from_ops)?;
+    let lhs_changed =
+        shrink_demanded_constant_operand(authority, value, &bin.lhs, &demanded_from_ops)?;
+    let rhs_changed =
+        shrink_demanded_constant_operand(authority, value, &bin.rhs, &demanded_from_ops)?;
     Ok(lhs_changed || rhs_changed)
 }
 
 fn simplify_xor_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
+    authority: PublicationAuthority<'_, 'ctx>,
     value: Value<'ctx, B>,
     bin: &BinaryOpData,
     demanded: &ApInt,
@@ -1275,12 +1284,13 @@ fn simplify_xor_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
     if rhs_bits.bitor(&demanded.not()).is_all_ones() {
         let int_ty = IntType::<IntDyn, B>::try_from(rhs.ty())?;
         let all_ones = int_ty.const_ap_int(&ApInt::all_ones(demanded.bit_width()))?;
-        return replace_instruction_operand(value, &bin.rhs, all_ones.as_erased());
+        return replace_instruction_operand(authority, value, &bin.rhs, all_ones.as_erased());
     }
-    shrink_demanded_constant_operand(value, &bin.rhs, demanded)
+    shrink_demanded_constant_operand(authority, value, &bin.rhs, demanded)
 }
 
 fn shrink_demanded_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
+    authority: PublicationAuthority<'_, 'ctx>,
     user: Value<'ctx, B>,
     operand: &PublicationCell<ValueSlot>,
     demanded: &ApInt,
@@ -1296,10 +1306,11 @@ fn shrink_demanded_constant_operand<'ctx, B: ModuleBrand + 'ctx>(
     }
     let int_ty = IntType::<IntDyn, B>::try_from(current.ty())?;
     let replacement = int_ty.const_ap_int(&shrunk)?;
-    replace_instruction_operand(user, operand, replacement.as_erased())
+    replace_instruction_operand(authority, user, operand, replacement.as_erased())
 }
 
 fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
+    authority: PublicationAuthority<'_, 'ctx>,
     user: Value<'ctx, B>,
     operand: &PublicationCell<ValueSlot>,
     replacement: Value<'ctx, B>,
@@ -1316,8 +1327,7 @@ fn replace_instruction_operand<'ctx, B: ModuleBrand + 'ctx>(
             got: replacement.ty().rendered(),
         });
     }
-    let module = user.module().core_ref();
-    let edit = module.begin_semantic_edit()?;
+    let edit = authority.begin_semantic_edit()?;
     let slot = user.slot_trusting_same_module();
     drop_zext_nneg_for_replaced_operand(&edit, slot, old_id);
     drop_zext_nneg_for_replaced_uses(&edit, slot);

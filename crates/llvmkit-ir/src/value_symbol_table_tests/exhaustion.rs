@@ -7,8 +7,9 @@ use crate::{BuilderError, IrError, IrResult};
 /// The checked writer must refuse a full cycle before publishing an edit.
 #[test]
 fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
-    let owner = crate::Module::dynamic("last-suffix");
-    let core = owner.core_ref();
+    let mut owner = crate::Module::dynamic("last-suffix");
+    let layout = owner.layout_token();
+    let core = layout.module().core_ref();
     let table = ValueSymbolTable {
         test_suffix_mask: super::PublicationCell::new(Some(0b11)),
         ..ValueSymbolTable::new()
@@ -26,9 +27,12 @@ fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
     table.last_unique.set(&edit, 2);
     edit.complete();
     let before = table.by_name.borrow().clone();
-    let result = table.insert_local_name::<(), IrError>(core, None, "sum", |_, _| {
-        panic!("no spelling is available for publication")
-    });
+    let result = table.insert_local_name::<(), IrError>(
+        layout.publication_authority(),
+        None,
+        "sum",
+        |_, _| panic!("no spelling is available for publication"),
+    );
     assert!(matches!(
         result,
         Err(IrError::Builder(BuilderError::InstructionNameExhausted))
@@ -42,7 +46,9 @@ fn a_full_suffix_cycle_refuses_insertion_without_changing_bindings() {
     edit.complete();
     let slot = ValueSlot::from_index(5);
     let name = table
-        .insert_local_name(core, None, "sum", |_, name| Ok::<_, IrError>((slot, name)))
+        .insert_local_name(layout.publication_authority(), None, "sum", |_, name| {
+            Ok::<_, IrError>((slot, name))
+        })
         .expect("reuse the last vacancy in the cycle");
     assert_eq!(name, "sum2");
     assert_eq!(table.lookup("sum2"), Some(slot));
@@ -357,23 +363,32 @@ fn invalid_head_phi_type_refuses_block_publication() -> IrResult<()> {
 /// fresh slot to that spelling, a nested edit cannot claim the same name.
 #[test]
 fn inserting_a_name_excludes_a_second_publication() -> IrResult<()> {
-    let owner = crate::Module::dynamic("nested-name");
-    let core = owner.core_ref();
+    let mut owner = crate::Module::dynamic("nested-name");
+    let layout = owner.layout_token();
+    let core = layout.module().core_ref();
     let table = ValueSymbolTable::new();
     let original = ValueSlot::from_index(0);
     let next = ValueSlot::from_index(1);
     table.create_value_name(core, "x", original, false);
-    let spelling = table.insert_local_name(core, None, "x", |_, spelling| -> IrResult<_> {
-        assert_eq!(spelling, "x1");
-        assert!(matches!(
-            table.insert_local_name::<(), IrError>(core, None, "x1", |_, _| {
-                panic!("reentrant insertion must not reach the allocation")
-            }),
-            Err(IrError::MutationInterrupted)
-        ));
-        assert_eq!(table.lookup("x1"), None);
-        Ok((next, spelling))
-    })?;
+    let spelling = table.insert_local_name(
+        layout.publication_authority(),
+        None,
+        "x",
+        |_, spelling| -> IrResult<_> {
+            assert_eq!(spelling, "x1");
+            assert!(matches!(
+                table.insert_local_name::<(), IrError>(
+                    layout.publication_authority(),
+                    None,
+                    "x1",
+                    |_, _| { panic!("reentrant insertion must not reach the allocation") }
+                ),
+                Err(IrError::MutationInterrupted)
+            ));
+            assert_eq!(table.lookup("x1"), None);
+            Ok((next, spelling))
+        },
+    )?;
     assert_eq!(table.lookup("x"), Some(original));
     assert_eq!(table.lookup(&spelling), Some(next));
     assert_eq!(table.last_unique.get(), 1);

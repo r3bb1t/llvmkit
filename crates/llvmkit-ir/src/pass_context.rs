@@ -976,8 +976,7 @@ where
     pub fn eliminate_redundant_loads(&mut self, plan: RedundantLoads<B>) -> IrResult<()> {
         let replacements = plan.admit(self.function())?;
         let edit = self
-            .module_mut()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         // Simultaneous substitutions from a single read. All replacements
         // dominate the corresponding loads, no replacement is erased and
@@ -1072,7 +1071,7 @@ where
         let ValueKindData::Instruction(instruction) = &context.value_data(source_slot).kind else {
             unreachable!("source was admitted as an instruction");
         };
-        let core = self.module_mut().core_ref();
+        let authority = self.publication_authority();
         let writer = Some(&self.writer_revision);
         let insert = |edit: &crate::module::PendingSemanticEdit<'_>, binding| -> IrResult<_> {
             let id = super::instruction::push_instruction(
@@ -1087,13 +1086,13 @@ where
             Ok(id)
         };
         let id = if name.is_empty() {
-            let edit = core.begin_publication(writer)?;
+            let edit = authority.begin_publication(writer)?;
             let id = insert(&edit, None)?;
             edit.complete();
             id
         } else {
             function.data().symbol_table.insert_local_name(
-                core,
+                authority,
                 writer,
                 name,
                 |edit, binding| -> IrResult<_> {
@@ -1178,8 +1177,7 @@ where
             }
         }
         let edit = self
-            .module_mut()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         super::instruction::rewrite_matching_operand_cells(
             &edit,
@@ -1263,8 +1261,7 @@ where
             target,
         )?;
         let edit = self
-            .module_mut()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         instruction.invalidate_match();
         for (value, _) in values() {
@@ -1423,8 +1420,7 @@ where
             return Err(IrError::InstructionStillUsed);
         }
         let edit = self
-            .module_mut()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         self.erase_unused_in(&edit, id);
         edit.complete();
@@ -1466,8 +1462,7 @@ where
         // A debug record may be the only remaining use. Reserve before
         // changing *any* record and guard the entire salvage and unlink.
         let edit = self
-            .module_mut()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         salvage_debug_info(&edit, plan);
         if instruction.to_erased().has_uses() {
@@ -1539,7 +1534,11 @@ where
         };
         let inst =
             Instruction::<state::Attached, B>::from_parts(id, self.module_mut().capability_ref());
-        if !inst.replace_all_uses_in(self.module_mut(), Some(&self.writer_revision), replacement)? {
+        if !inst.replace_all_uses_in(
+            self.publication_authority(),
+            Some(&self.writer_revision),
+            replacement,
+        )? {
             return Ok(());
         }
         if let Some(wl) = self.worklist.as_mut() {
@@ -1884,8 +1883,8 @@ where
         plan: crate::CfgEditPlan<B>,
     ) -> IrResult<crate::CfgEditResult<B>> {
         crate::cfg_edit_plan::apply(
-            self.patch.module_mut(),
-            self.function(),
+            &mut self.patch.layout,
+            self.patch.function,
             plan,
             &mut self.cfg_updates,
             &self.patch.writer_revision,
@@ -1910,8 +1909,8 @@ where
         suffix: &str,
     ) -> IrResult<crate::ClonedRegion<B>> {
         super::region_clone::clone_region(
-            self.patch.module_mut(),
-            self.function(),
+            &mut self.patch.layout,
+            self.patch.function,
             super::region_clone::RegionSelection {
                 blocks,
                 dispatch,
@@ -2115,9 +2114,7 @@ where
         id: ValueSlot,
     ) -> Result<crate::module::PendingSemanticEdit<'m>, crate::PublicationError> {
         let edit = self
-            .patch
-            .module_mut()
-            .core_ref()
+            .publication_authority()
             .begin_publication(Some(&self.patch.writer_revision))?;
         edit.invalidate_instruction_match(id);
         Ok(edit)
@@ -2245,8 +2242,8 @@ where
         }
 
         let parent = block.slot_trusting_same_module();
-        let edit = module
-            .core_ref()
+        let edit = self
+            .publication_authority()
             .begin_publication(Some(&self.patch.writer_revision))?;
         let id = super::instruction::push_instruction(
             &edit,
@@ -3458,10 +3455,9 @@ where
         // (4) All witnessed — create the phi at `block`'s phi head and record
         // every incoming. `make_phi_in_block` is cursor-independent, so an
         // Unpositioned builder is fine.
-        let module = self.patch.module_mut();
         let builder = IrBuilder::new(&mut self.patch.layout);
-        let edit = module
-            .core_ref()
+        let edit = builder
+            .publication_authority()
             .begin_publication(Some(&self.patch.writer_revision))?;
         let phi_val = builder.make_phi_in_block(&edit, target_id, ty_id);
         let ValueKindData::Instruction(instruction) = &phi_val.data().kind else {

@@ -262,7 +262,9 @@ pub(super) fn insert_phi_batch<'edit, 'ctx: 'edit, B: ModuleBrand>(
                 .iter()
                 .map(|declaration| declaration.name.as_str()),
         )?;
-    let edit = module.core_ref().begin_publication(Some(writer_revision))?;
+    let edit = builder
+        .publication_authority()
+        .begin_publication(Some(writer_revision))?;
     let values: Vec<_> = validated
         .iter()
         .zip(declarations)

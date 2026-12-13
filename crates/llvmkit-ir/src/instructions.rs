@@ -78,7 +78,7 @@ use super::ir_builder::{
     CallSiteConfig, ErasedCallOperands, admit_erased_call_operands, store_operand_bundles,
 };
 use super::marker::{Dyn, Ptr, ReturnMarker};
-use super::module::{ModuleBrand, ModuleRef};
+use super::module::{ModuleBrand, ModuleRef, PublicationAuthority};
 use super::publication_cell::PublicationCell;
 use super::sync_scope::SyncScope;
 use super::term_open_state::{Closed as TermClosed, Open as TermOpen, TermOpenState};
@@ -1778,6 +1778,7 @@ decl_handle_scaffold!(UnreachableInst);
 /// [`Module::verify`](crate::Module::verify) flags the leftover through the
 /// existing incoming-count-vs-predecessor rule.
 fn phi_remove_incoming<'ctx, B: ModuleBrand + 'ctx, C: CanMutate>(
+    authority: PublicationAuthority<'_, 'ctx>,
     phi_id: ValueSlot,
     module: ModuleRef<'ctx, B, C>,
     payload: &PhiData,
@@ -1792,7 +1793,7 @@ fn phi_remove_incoming<'ctx, B: ModuleBrand + 'ctx, C: CanMutate>(
     )?;
     drop(incoming);
     let ty = module.live_value_data(removed)?.ty;
-    let edit = module.module().begin_semantic_edit()?;
+    let edit = authority.begin_semantic_edit()?;
     edit.invalidate_instruction_match(phi_id);
     payload.incoming.write(&edit).swap_remove(index);
     edit.remove_use(removed, ValueUse::Instruction(phi_id));
@@ -1873,7 +1874,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
         crate::operator::require_phi_fast_math(self.as_view().ty(), fmf)?;
         let payload = self.payload();
         if payload.fmf.get() != fmf {
-            let edit = layout.module().core_ref().begin_semantic_edit()?;
+            let edit = layout.publication_authority().begin_semantic_edit()?;
             edit.invalidate_instruction_match(self.id);
             payload.fmf.set(&edit, fmf);
             edit.complete();
@@ -1988,7 +1989,13 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, C: Capability> PhiInst<'ctx, W, B
     {
         layout.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        phi_remove_incoming(self.id, self.module, self.payload(), index)
+        phi_remove_incoming(
+            layout.publication_authority(),
+            self.id,
+            self.module,
+            self.payload(),
+            index,
+        )
     }
 }
 
@@ -2137,7 +2144,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
         crate::operator::require_phi_fast_math(self.as_view().ty(), fmf)?;
         let payload = self.payload();
         if payload.fmf.get() != fmf {
-            let edit = layout.module().core_ref().begin_semantic_edit()?;
+            let edit = layout.publication_authority().begin_semantic_edit()?;
             edit.invalidate_instruction_match(self.id);
             payload.fmf.set(&edit, fmf);
             edit.complete();
@@ -2237,7 +2244,13 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx, C: Capability> FpPhiInst<'ctx, K
     {
         layout.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        phi_remove_incoming(self.id, self.module, self.payload(), index)
+        phi_remove_incoming(
+            layout.publication_authority(),
+            self.id,
+            self.module,
+            self.payload(),
+            index,
+        )
     }
 }
 
@@ -2448,7 +2461,13 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerPhiInst<'c
     {
         layout.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        phi_remove_incoming(self.id, self.module, self.payload(), index)
+        phi_remove_incoming(
+            layout.publication_authority(),
+            self.id,
+            self.module,
+            self.payload(),
+            index,
+        )
     }
 }
 
@@ -2572,7 +2591,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> OtherPhiInst<'ctx, B, C> {
         crate::operator::require_phi_fast_math(self.as_view().ty(), fmf)?;
         let payload = self.payload();
         if payload.fmf.get() != fmf {
-            let edit = layout.module().core_ref().begin_semantic_edit()?;
+            let edit = layout.publication_authority().begin_semantic_edit()?;
             edit.invalidate_instruction_match(self.id);
             payload.fmf.set(&edit, fmf);
             edit.complete();
@@ -2600,7 +2619,13 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> OtherPhiInst<'ctx, B, C> {
     {
         layout.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        phi_remove_incoming(self.id, self.module, self.payload(), index)
+        phi_remove_incoming(
+            layout.publication_authority(),
+            self.id,
+            self.module,
+            self.payload(),
+            index,
+        )
     }
 
     /// Number of incoming `(value, block)` edges.
@@ -3275,7 +3300,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         let value = value.admitted_at(self.module)?;
         // Internal: admitted just above.
         let value_id = value.slot_trusting_same_module();
-        let module = self.module.module();
         let expected = Type::new(self.ty, self.module);
         let got = value.ty();
         if got != expected {
@@ -3292,7 +3316,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         if let Some(owner) = self.to_erased().local_parent_function_id() {
             value.require_operand_owner(owner)?;
         }
-        let edit = module.begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         // AtomicRMWInst::getValOperand is operand 1. In an exchange the
         // pointer may name the same value and must retain its own use.
         edit.invalidate_instruction_match(self.id);
@@ -3351,7 +3375,7 @@ pub struct SwitchInst<
     id: ValueSlot,
     pub(super) module: ModuleRef<'ctx, B, C>,
     ty: TypeSlot,
-    _p: core::marker::PhantomData<P>,
+    state: P,
     _w: core::marker::PhantomData<W>,
 }
 
@@ -3380,7 +3404,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
     SwitchInst<'ctx, P, B, W, C>
 {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -3388,7 +3412,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
             id,
             module: module.into(),
             ty,
-            _p: core::marker::PhantomData,
+            state,
             _w: core::marker::PhantomData,
         }
     }
@@ -3398,7 +3422,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, W: IntWidth, C: Capability>
             id: self.id,
             module: self.module,
             ty: self.ty,
-            _p: core::marker::PhantomData,
+            state: TermClosed(()),
             _w: core::marker::PhantomData,
         }
     }
@@ -3542,7 +3566,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, W: IntWidth> SwitchInst<'ctx, TermOpen<'_>, B,
         let v_id = v.slot_trusting_same_module();
         let target_id = target.slot_trusting_same_module();
         crate::instr_types::HungOffOperands::Switch.require_room(self.case_count(), 1)?;
-        let edit = self.module.module().begin_semantic_edit()?;
+        let edit = self.state.publication_authority().begin_semantic_edit()?;
         edit.invalidate_instruction_match(self.id);
         self.payload().cases.write(&edit).push((
             crate::publication_cell::PublicationCell::new(v_id),
@@ -3614,7 +3638,7 @@ pub struct IndirectBrInst<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability 
     id: ValueSlot,
     pub(super) module: ModuleRef<'ctx, B, C>,
     ty: TypeSlot,
-    _p: core::marker::PhantomData<P>,
+    state: P,
 }
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> PartialEq
@@ -3637,7 +3661,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> core::hash::Hash
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrInst<'ctx, P, B, C> {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -3645,7 +3669,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrIns
             id,
             module: module.into(),
             ty,
-            _p: core::marker::PhantomData,
+            state,
         }
     }
     #[inline]
@@ -3654,7 +3678,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> IndirectBrIns
             id: self.id,
             module: self.module,
             ty: self.ty,
-            _p: core::marker::PhantomData,
+            state: TermClosed(()),
         }
     }
     #[inline]
@@ -3730,7 +3754,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> IndirectBrInst<'ctx, TermOpen<'_>, B> {
         self.module.require_live(self.id)?;
         crate::instr_types::HungOffOperands::IndirectBr
             .require_room(self.destination_count(), 1)?;
-        let edit = self.module.module().begin_semantic_edit()?;
+        let edit = self.state.publication_authority().begin_semantic_edit()?;
         self.payload().destinations.write(&edit).push(target_id);
         // `IndirectBrInst::addDestination` appends a real operand.
         edit.add_use(target_id, ValueUse::Instruction(self.id));
@@ -4362,7 +4386,7 @@ pub struct LandingPadInst<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability 
     id: ValueSlot,
     pub(super) module: ModuleRef<'ctx, B, C>,
     ty: TypeSlot,
-    _p: core::marker::PhantomData<P>,
+    state: P,
 }
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> PartialEq
@@ -4385,7 +4409,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> core::hash::Hash
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadInst<'ctx, P, B, C> {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -4393,7 +4417,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadIns
             id,
             module: module.into(),
             ty,
-            _p: core::marker::PhantomData,
+            state,
         }
     }
     #[inline]
@@ -4402,7 +4426,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> LandingPadIns
             id: self.id,
             module: self.module,
             ty: self.ty,
-            _p: core::marker::PhantomData,
+            state: TermClosed(()),
         }
     }
     #[inline]
@@ -4467,7 +4491,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen<'_>, B> {
         module.require_publishable()?;
         // The open handle retains the layout loan, excluding erasure.
         if !self.payload().cleanup.get() {
-            let edit = module.begin_publication(None)?;
+            let edit = self.state.publication_authority().begin_publication(None)?;
             self.payload().cleanup.set(&edit, true);
             edit.complete();
         }
@@ -4479,12 +4503,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen<'_>, B> {
     /// Errors with [`IrError::ForeignValueId`] if `type_info` belongs to
     /// another module.
     pub fn add_catch_clause<V: IsValue<'ctx, B>>(self, type_info: V) -> IrResult<Self> {
-        let module = self.module.module();
         // Boundary: the caller's type-info value, admitted before it is stored.
         let v_id = type_info.slot_in(self.module.id())?;
         self.module.require_live(self.id)?;
         crate::instr_types::HungOffOperands::LandingPad.require_room(self.clause_count(), 1)?;
-        let edit = module.begin_semantic_edit()?;
+        let edit = self.state.publication_authority().begin_semantic_edit()?;
         self.payload().clauses.write(&edit).push((
             LandingPadClauseKind::Catch,
             crate::publication_cell::PublicationCell::new(v_id),
@@ -4498,12 +4521,11 @@ impl<'ctx, B: ModuleBrand + 'ctx> LandingPadInst<'ctx, TermOpen<'_>, B> {
     /// Errors with [`IrError::ForeignValueId`] if `filter_array` belongs to
     /// another module.
     pub fn add_filter_clause<V: IsValue<'ctx, B>>(self, filter_array: V) -> IrResult<Self> {
-        let module = self.module.module();
         // Boundary: the caller's filter array, admitted before it is stored.
         let v_id = filter_array.slot_in(self.module.id())?;
         self.module.require_live(self.id)?;
         crate::instr_types::HungOffOperands::LandingPad.require_room(self.clause_count(), 1)?;
-        let edit = module.begin_semantic_edit()?;
+        let edit = self.state.publication_authority().begin_semantic_edit()?;
         self.payload().clauses.write(&edit).push((
             LandingPadClauseKind::Filter,
             crate::publication_cell::PublicationCell::new(v_id),
@@ -4712,7 +4734,7 @@ pub struct CatchSwitchInst<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability
     id: ValueSlot,
     pub(super) module: ModuleRef<'ctx, B, C>,
     ty: TypeSlot,
-    _p: core::marker::PhantomData<P>,
+    state: P,
 }
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> PartialEq
@@ -4735,7 +4757,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand, C: Capability> core::hash::Hash
 
 impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchInst<'ctx, P, B, C> {
     #[inline]
-    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, _state: P) -> Self
+    pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot, state: P) -> Self
     where
         M: Into<ModuleRef<'ctx, B, C>>,
     {
@@ -4743,7 +4765,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchIn
             id,
             module: module.into(),
             ty,
-            _p: core::marker::PhantomData,
+            state,
         }
     }
     #[inline]
@@ -4752,7 +4774,7 @@ impl<'ctx, P: TermOpenState, B: ModuleBrand + 'ctx, C: Capability> CatchSwitchIn
             id: self.id,
             module: self.module,
             ty: self.ty,
-            _p: core::marker::PhantomData,
+            state: TermClosed(()),
         }
     }
     #[inline]
@@ -4823,7 +4845,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> CatchSwitchInst<'ctx, TermOpen<'_>, B> {
             unwind: self.payload().unwind_dest.get().is_some(),
         }
         .require_room(self.handler_count(), 1)?;
-        let edit = self.module.module().begin_semantic_edit()?;
+        let edit = self.state.publication_authority().begin_semantic_edit()?;
         self.payload().handlers.write(&edit).push(handler_id);
         // `CatchSwitchInst::addHandler` appends a real operand.
         edit.add_use(handler_id, ValueUse::Instruction(self.id));

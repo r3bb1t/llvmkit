@@ -2014,7 +2014,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> DynFunctionPipeline<'ctx, B> {
         F: IntoFunctionId<B>,
     {
         let function = function.into_function_id();
-        // Downgrade once; thread the shared `&Module<Unverified>` to every member.
+        // Downgrade once and lend the layout token to one member at a time.
         let mut unverified = module.into_pass_token();
         let id = unverified.id();
         let token = unverified.layout_token();

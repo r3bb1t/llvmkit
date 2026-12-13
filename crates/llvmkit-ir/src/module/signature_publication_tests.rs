@@ -518,3 +518,34 @@ fn indirect_call_checks_capacity_after_name_conversion() -> IrResult<()> {
     builder.ret_void()?;
     core.require_coherent()
 }
+
+/// llvmkit-specific. StructType::setBodyOrError takes a type in one
+/// context. A registration loan must belong to that same owner, even
+/// when both modules share the dynamic brand.
+#[test]
+fn schema_registration_requires_its_own_writer() -> IrResult<()> {
+    let mut source = Module::dynamic("issuer");
+    let writer = source.layout_token();
+    let target = Module::dynamic("target");
+    let owner = writer.module().core_ref();
+    let other = target.core_ref();
+    let before = (owner.edit_revision.get(), other.edit_revision.get());
+    assert!(matches!(
+        crate::SignatureTypes::new(target.capability_ref(), writer.publication_authority()),
+        Err(IrError::ForeignLayoutToken)
+    ));
+    assert!(matches!(
+        target
+            .capability_ref()
+            .mint_layout::<Container>(writer.publication_authority()),
+        Err(IrError::ForeignLayoutToken)
+    ));
+    assert_eq!(
+        before,
+        (owner.edit_revision.get(), other.edit_revision.get())
+    );
+    assert!(target.named_struct("Container").is_none());
+    assert!(target.named_struct("Leaf").is_none());
+    owner.require_coherent()?;
+    other.require_coherent()
+}

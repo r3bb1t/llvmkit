@@ -31,7 +31,7 @@ use crate::function_signature::{
 use crate::instruction::{Instruction, state::Attached};
 use crate::int_width::{IntoIntValue, Width};
 use crate::marker::{Dyn, Ptr, ReturnMarker};
-use crate::module::{ModuleBrand, ModuleRef, UniqueBrand};
+use crate::module::{ModuleBrand, ModuleRef, PublicationAuthority, UniqueBrand};
 use crate::struct_body_state::BodySet;
 use crate::r#type::{Type, TypeData, TypeSlotAccess};
 use crate::value::{
@@ -73,7 +73,7 @@ mod mint_plan {
     ///
     /// Only the walk uses this. It finds every refusal first, so the mint that
     /// follows has no schema to re-enter and no body to refuse
-    /// (`ModuleRef::mint_struct_of`).
+    /// (`SchemaPublication::mint_struct_of`).
     #[derive(Debug, Default)]
     pub struct MintPlan {
         pub(super) frames: Vec<Frame>,
@@ -84,28 +84,44 @@ mod mint_plan {
         // Confirming a raw, matching body can permanently prevent renaming
         // even when minting needs no fresh type revision.
         pub(super) holds_name: bool,
+        pub(super) can_define_schemas: bool,
     }
 }
 
-/// Authority for the mint phase of an already checked schema. The sealed
-/// layout and field-list implementations share one guard for newly visible
-/// declarations. Looking up an existing body consumes no revision.
+/// The sealed layout walk carries the admitted owner and its writer as
+/// a pair. Every nested field uses that same owner and shares the first
+/// edit. Looking up an existing body consumes no revision.
 #[doc(hidden)]
-pub struct SchemaPublication<'ctx> {
-    owner: &'ctx crate::module::ModuleCore,
+pub struct SchemaPublication<'loan, 'ctx, B: ModuleBrand> {
+    owner: ModuleRef<'ctx, B>,
+    authority: PublicationAuthority<'loan, 'ctx>,
     edit: Option<crate::module::PendingSemanticEdit<'ctx>>,
 }
 
-impl<'ctx> SchemaPublication<'ctx> {
-    pub(crate) fn new(owner: &'ctx crate::module::ModuleCore) -> Self {
-        Self { owner, edit: None }
+impl<'loan, 'ctx, B: ModuleBrand> SchemaPublication<'loan, 'ctx, B> {
+    pub(crate) fn new(
+        owner: ModuleRef<'ctx, B>,
+        authority: PublicationAuthority<'loan, 'ctx>,
+    ) -> IrResult<Self> {
+        if owner.id() != authority.core().id() {
+            return Err(IrError::ForeignLayoutToken);
+        }
+        Ok(Self {
+            owner,
+            authority,
+            edit: None,
+        })
+    }
+
+    pub(crate) fn module(&self) -> ModuleRef<'ctx, B> {
+        self.owner
     }
 
     /// Confirming an existing layout can hold its name permanently. A
     /// preceding sibling may already have opened this layout's own edit.
     pub(crate) fn check_existing(&self) -> IrResult<()> {
         if self.edit.is_none() {
-            self.owner.require_coherent()?;
+            self.authority.core().require_coherent()?;
         }
         Ok(())
     }
@@ -113,7 +129,7 @@ impl<'ctx> SchemaPublication<'ctx> {
     pub(crate) fn writing(&mut self) -> IrResult<&crate::module::PendingSemanticEdit<'ctx>> {
         match &mut self.edit {
             Some(edit) => Ok(edit),
-            slot @ None => Ok(slot.insert(self.owner.begin_semantic_edit()?)),
+            slot @ None => Ok(slot.insert(self.authority.begin_semantic_edit()?)),
         }
     }
 
@@ -130,8 +146,11 @@ use mint_plan::{Frame, PlannedBody};
 impl MintPlan {
     /// A walk with nothing in progress and nothing planned.
     #[inline]
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(authority: PublicationAuthority<'_, '_>) -> Self {
+        Self {
+            can_define_schemas: authority.can_define_schemas(),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn registrations(&self) -> u64 {
@@ -266,14 +285,13 @@ pub trait FieldLayout: layout_sealed::Sealed + Sized + 'static {
     /// The value of a field of this layout: what a field read returns.
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability>: Copy;
 
-    /// Build this layout's type in `module`, whose reference is [`Mutable`]
-    /// because a schema's struct is created and its body set here (D8).
+    /// Build the layout in the registration loan's module. A schema can
+    /// require a new identified type and body (D8).
     /// [`ModuleRef::mint_layout_after`] starts this walk after
     /// [`plan_mint`](Self::plan_mint) and the caller's preflight succeed.
     #[doc(hidden)]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
-        token: &mut SchemaPublication<'ctx>,
+        token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B>>;
 
     /// What [`mint_type`](Self::mint_type) would answer here, with nothing
@@ -754,11 +772,10 @@ where
 
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
-        token: &mut SchemaPublication<'ctx>,
+        token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B>> {
-        let slot = module.mint_struct_of::<S>(token)?;
-        Ok(Type::new(slot, module))
+        let slot = token.mint_struct_of::<S>()?;
+        Ok(Type::new(slot, token.module()))
     }
 
     /// The mint's arms in the mint's order. A schema already in progress is a
@@ -782,6 +799,11 @@ where
                     name: S::NAME.to_owned(),
                 })
             };
+        }
+        // Reject before any earlier sibling can acquire a permanent name
+        // hold. A matching body above only needs a read of its definition.
+        if !plan.can_define_schemas {
+            return Err(IrError::SchemaDefinitionRequiresLayout { name: S::NAME });
         }
         plan.enter(S::NAME);
         let fields = <S::Fields as FieldList>::plan_mints(module, plan, token);
@@ -933,10 +955,9 @@ macro_rules! impl_int_layout {
 
             #[inline]
             fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-                module: ModuleRef<'ctx, B>,
-                _token: &mut SchemaPublication<'ctx>,
+                token: &mut SchemaPublication<'_, 'ctx, B>,
             ) -> IrResult<Type<'ctx, B>> {
-                Ok(module.$method().as_type())
+                Ok(token.module().$method().as_type())
             }
 
             #[inline]
@@ -1041,10 +1062,9 @@ impl<const N: u32> FieldLayout for Width<N> {
 
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
-        _token: &mut SchemaPublication<'ctx>,
+        token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B>> {
-        Ok(module.int_type_n::<N>().as_type())
+        Ok(token.module().int_type_n::<N>().as_type())
     }
 
     #[inline]
@@ -1128,10 +1148,9 @@ macro_rules! impl_float_layout {
 
             #[inline]
             fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-                module: ModuleRef<'ctx, B>,
-                _token: &mut SchemaPublication<'ctx>,
+                token: &mut SchemaPublication<'_, 'ctx, B>,
             ) -> IrResult<Type<'ctx, B>> {
-                Ok(module.$method().as_type())
+                Ok(token.module().$method().as_type())
             }
 
             #[inline]
@@ -1211,10 +1230,9 @@ impl<const AS: u32> FieldLayout for Ptr<AS> {
 
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
-        _token: &mut SchemaPublication<'ctx>,
+        token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B>> {
-        Ok(module.ptr_type_in::<AS>().as_type())
+        Ok(token.module().ptr_type_in::<AS>().as_type())
     }
 
     #[inline]
@@ -1303,11 +1321,13 @@ impl<L: ArrayElementLayout, const N: usize> FieldLayout for [L; N] {
     /// assert holds for every scalar layout.
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
-        token: &mut SchemaPublication<'ctx>,
+        token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B>> {
-        let element = L::mint_type(module, token)?;
-        Ok(module.array_type(element, static_len_u64(N))?.as_type())
+        let element = L::mint_type(token)?;
+        Ok(token
+            .module()
+            .array_type(element, static_len_u64(N))?
+            .as_type())
     }
 
     /// `[N x L]`, as `TypePrinting::print`'s `ArrayTyID` arm spells it.
@@ -1505,11 +1525,10 @@ impl<'ctx, S: StructSchema, B: ModuleBrand + 'ctx, C: Capability> CallArgLift<'c
 /// to sixteen. Sealed; its hidden methods take llvmkit's call token, so only
 /// llvmkit mints or matches a body from it.
 pub trait FieldList: field_list_sealed::Sealed {
-    /// Each field's type, minted in `module` from its layout.
+    /// Each field's type, minted in the registration loan's module.
     #[doc(hidden)]
     fn mint_types<'ctx, B: ModuleBrand + 'ctx>(
-        module: ModuleRef<'ctx, B>,
-        token: &mut SchemaPublication<'ctx>,
+        token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Vec<Type<'ctx, B>>>;
 
     /// Whether `types` are the fields' types: one per field, each its
@@ -1549,8 +1568,7 @@ impl field_list_sealed::Sealed for () {}
 impl FieldList for () {
     #[inline]
     fn mint_types<'ctx, B: ModuleBrand + 'ctx>(
-        _module: ModuleRef<'ctx, B>,
-        _token: &mut SchemaPublication<'ctx>,
+        _token: &mut SchemaPublication<'_, 'ctx, B>,
     ) -> IrResult<Vec<Type<'ctx, B>>> {
         Ok(Vec::new())
     }
@@ -1597,10 +1615,9 @@ macro_rules! impl_field_list {
         impl<$($f: IrField),+> FieldList for ($($f,)+) {
             #[inline]
             fn mint_types<'ctx, B: ModuleBrand + 'ctx>(
-                module: ModuleRef<'ctx, B>,
-                token: &mut SchemaPublication<'ctx>,
+                token: &mut SchemaPublication<'_, 'ctx, B>,
             ) -> IrResult<Vec<Type<'ctx, B>>> {
-                Ok(vec![$(<$f::Layout as FieldLayout>::mint_type(module, token)?),+])
+                Ok(vec![$(<$f::Layout as FieldLayout>::mint_type(token)?),+])
             }
 
             #[inline]
@@ -1740,7 +1757,7 @@ where
 
     #[inline]
     fn ir_types<'ctx, B>(
-        module: &mut crate::SignatureTypes<'ctx, B>,
+        module: &mut crate::SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Vec<Type<'ctx, B, ReadOnly>>>
     where
         B: ModuleBrand + 'ctx,
@@ -1826,16 +1843,12 @@ where
 
     #[inline]
     fn ir_type<'ctx, B>(
-        module: &mut crate::SignatureTypes<'ctx, B>,
+        module: &mut crate::SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
-        Ok(module
-            .owner
-            .get_or_insert_struct_of::<S>()?
-            .as_type()
-            .read_only())
+        module.struct_type::<S>()
     }
 
     #[inline]
@@ -1891,16 +1904,12 @@ where
 
     #[inline]
     fn ir_type<'ctx, B>(
-        module: &mut crate::SignatureTypes<'ctx, B>,
+        module: &mut crate::SignatureTypes<'_, 'ctx, B>,
     ) -> IrResult<Type<'ctx, B, ReadOnly>>
     where
         B: ModuleBrand + 'ctx,
     {
-        Ok(module
-            .owner
-            .get_or_insert_struct_of::<S>()?
-            .as_type()
-            .read_only())
+        module.struct_type::<S>()
     }
 
     #[inline]

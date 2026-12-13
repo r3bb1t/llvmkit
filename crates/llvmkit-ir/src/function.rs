@@ -197,8 +197,10 @@ impl<'edit, 'ctx, B: ModuleBrand> Globals<'edit, 'ctx, B> {
 
 impl<'ctx, B: ModuleBrand> FunctionEditor<'_, 'ctx, B> {
     fn publish(&mut self, write: impl FnOnce(&PendingSemanticEdit<'_>)) -> IrResult<()> {
-        let core = self.globals.module().module();
-        let edit = core.begin_publication(Some(&self.revision))?;
+        let edit = self
+            .globals
+            .publication_authority()
+            .begin_publication(Some(&self.revision))?;
         write(&edit);
         edit.complete();
         Ok(())
@@ -1253,7 +1255,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             return Ok(());
         }
         drop(blocks);
-        let edit = layout.module().core_ref().begin_semantic_edit()?;
+        let edit = layout.publication_authority().begin_semantic_edit()?;
         self.data().basic_blocks.write(&edit).push_back(block_id);
         edit.complete();
         Ok(())

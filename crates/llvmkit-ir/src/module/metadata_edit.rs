@@ -4,12 +4,11 @@
 
 use super::{
     IsConstant, LayoutToken, MetadataId, MetadataKind, MetadataSlot, ModuleBrand, ModuleRef,
-    PendingSemanticEdit, SpecializedMetadataNode, StoredBrand, Value, ValueData, ValueId,
-    ValueKindData, ValueSlot,
+    PendingSemanticEdit, PublicationAuthority, SpecializedMetadataNode, StoredBrand, Value,
+    ValueData, ValueId, ValueKindData, ValueSlot,
 };
 use crate::value::{UseListStorage, ValueUse};
 use crate::{BodyOperands, IrResult, Module, ModuleEditor, Unverified};
-use core::marker::PhantomData;
 
 /// Append metadata and wrap it as a value while parsing operands. This
 /// grant cannot replace a node or change an existing attachment.
@@ -17,7 +16,7 @@ use core::marker::PhantomData;
 #[branded(Debug)]
 pub struct MetadataDeclarations<'edit, 'ctx, B: ModuleBrand> {
     module: &'ctx Module<B, Unverified>,
-    _loan: PhantomData<&'edit mut ()>,
+    authority: PublicationAuthority<'edit, 'ctx>,
 }
 
 impl<'ctx, B: ModuleBrand> BodyOperands<'ctx, B> {
@@ -25,7 +24,7 @@ impl<'ctx, B: ModuleBrand> BodyOperands<'ctx, B> {
     pub fn metadata(&mut self) -> MetadataDeclarations<'_, 'ctx, B> {
         MetadataDeclarations {
             module: self.module(),
-            _loan: PhantomData,
+            authority: self.publication_authority(),
         }
     }
 }
@@ -34,7 +33,7 @@ impl<'ctx, B: ModuleBrand> MetadataDeclarations<'_, 'ctx, B> {
     /// Append a node after checking all nested metadata and value operands.
     /// A reference aliases its target. An interned string reuses its slot.
     pub fn metadata_node(&mut self, kind: MetadataKind<B>) -> IrResult<MetadataId<B>> {
-        let core = self.module.core_ref();
+        let core = self.authority.core();
         let kind = kind.into_stored(ModuleRef::new(core))?;
         match &kind {
             MetadataKind::Ref(id) => {
@@ -49,7 +48,7 @@ impl<'ctx, B: ModuleBrand> MetadataDeclarations<'_, 'ctx, B> {
             }
             _ => {}
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.authority.begin_semantic_edit()?;
         let id = edit.push_metadata(kind);
         edit.complete();
         Ok(MetadataId::from_stored(id))
@@ -67,7 +66,7 @@ impl<'ctx, B: ModuleBrand> MetadataDeclarations<'_, 'ctx, B> {
     /// Get or create a wrapper as in `MetadataAsValue::get`. Its identity
     /// follows the metadata slot across definition of a forward reference.
     pub fn metadata_as_value(&mut self, md: MetadataId<B>) -> IrResult<Value<'ctx, B>> {
-        let core = self.module.core_ref();
+        let core = self.authority.core();
         let slot = core.metadata_slot_of(md)?;
         core.require_coherent()?;
         if let Some(&id) = core.metadata_as_value_cache.borrow().get(&slot) {
@@ -77,7 +76,7 @@ impl<'ctx, B: ModuleBrand> MetadataDeclarations<'_, 'ctx, B> {
                 core.ctx.metadata(),
             ));
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.authority.begin_semantic_edit()?;
         let ty = core.ctx.metadata();
         let id = edit.push_value(ValueData {
             ty,
@@ -97,7 +96,7 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
     pub fn metadata_declarations(&mut self) -> MetadataDeclarations<'_, 'ctx, B> {
         MetadataDeclarations {
             module: self.module(),
-            _loan: PhantomData,
+            authority: self.publication_authority(),
         }
     }
 
@@ -127,7 +126,7 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
             .iter()
             .map(|id| id.into_stored(core.id()))
             .collect::<IrResult<Vec<_>>>()?;
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let id = edit.push_metadata(MetadataKind::Tuple { distinct, operands });
         edit.complete();
         Ok(MetadataId::from_stored(id))
@@ -173,7 +172,7 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
         let core = self.module().core_ref();
         let slot = core.metadata_slot_of(id)?;
         let kind = kind.into_stored(ModuleRef::new(core))?;
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         {
             let mut store = core.metadata.write(&edit);
             if let Some(old) = store.get(slot) {

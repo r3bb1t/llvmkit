@@ -601,7 +601,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         if matches!(rename.step, AdmittedNameStep::Return) {
             return Ok(());
         }
-        let edit = key.module().core_ref().begin_semantic_edit()?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
         rename.apply(&edit);
         edit.complete();
         Ok(())
@@ -1073,7 +1073,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         if self.use_list().borrow().iter().eq(uses.iter().copied()) {
             return Ok(());
         }
-        let edit = key.module().core_ref().begin_publication(None)?;
+        let edit = key.publication_authority().begin_publication(None)?;
         edit.replace_use_order(self.id, uses);
         edit.complete();
         Ok(())

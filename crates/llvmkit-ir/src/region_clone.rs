@@ -11,6 +11,7 @@ use super::instruction::{
     InstructionKindData, build_instruction_value, copy_debug_location, push_instruction,
     register_debug_record_uses, register_instruction_uses, rewrite_operand_cells, state,
 };
+use super::layout_token::LayoutToken;
 use super::metadata::{DebugMetadataOperand, DebugRecord, DebugVariableRecordKind};
 use super::support::cfg_update::CfgUpdate;
 use super::r#type::TypeSlotAccess;
@@ -294,13 +295,14 @@ pub(super) struct RegionSelection<'a, B: ModuleBrand> {
 }
 
 pub(super) fn clone_region<'m, B: ModuleBrand>(
-    module: &'m Module<B, Unverified>,
+    layout: &mut LayoutToken<'m, B>,
     function: FunctionView<'m, B>,
     selection: RegionSelection<'_, B>,
     suffix: &str,
     updates: &mut Vec<CfgUpdate<B>>,
     writer_revision: &core::cell::Cell<u64>,
 ) -> IrResult<ClonedRegion<B>> {
+    let module = layout.module();
     module.core_ref().require_coherent()?;
     let region = ValidatedRegion::new(
         module,
@@ -337,7 +339,9 @@ pub(super) fn clone_region<'m, B: ModuleBrand>(
     }
 
     let mut staged = Vec::with_capacity(region.blocks.len());
-    let edit = core.begin_publication(Some(writer_revision))?;
+    let edit = layout
+        .publication_authority()
+        .begin_publication(Some(writer_revision))?;
     // CloneBasicBlock (CloneFunction.cpp): clone the payloads and assign
     // fresh identities first. Register uses after the remap pass, so a
     // forward reference never enters an original value's reverse-use list.

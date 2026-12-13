@@ -777,7 +777,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> ForwardRefValue<'ctx, B> {
         replacement: Value<'ctx, B>,
     ) -> IrResult<()> {
         crate::constants::replace_placeholder_uses_with(
-            layout.module().capability_ref(),
+            layout.publication_authority(),
             self.constant,
             replacement,
         )

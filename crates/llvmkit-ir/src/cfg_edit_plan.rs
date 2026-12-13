@@ -14,6 +14,7 @@ use crate::instruction::{
     InstructionKindData, TargetDependencies, TerminatorMatch, copy_debug_location,
     push_instruction, state,
 };
+use crate::layout_token::LayoutToken;
 use crate::phi_check::check_phi_operand_kind;
 use crate::support::cfg_update::CfgUpdate;
 use crate::r#type::TypeSlotAccess;
@@ -987,12 +988,13 @@ impl Terminator {
 }
 
 pub(super) fn apply<B: ModuleBrand>(
-    module: &Module<B, Unverified>,
+    layout: &mut LayoutToken<'_, B>,
     function: FunctionView<'_, B>,
     plan: CfgEditPlan<B>,
     updates: &mut Vec<CfgUpdate<B>>,
     writer_revision: &Cell<u64>,
 ) -> IrResult<CfgEditResult<B>> {
+    let module = layout.module();
     module.core_ref().require_coherent()?;
     plan.dependencies
         .admit(module.capability_ref(), CfgPlanError::StalePremise)?;
@@ -1038,7 +1040,9 @@ pub(super) fn apply<B: ModuleBrand>(
     // Nothing below can reject caller input. Allocate all block identities
     // before installing the terminators so that cycles need no placeholders.
     let mut staged = Vec::new();
-    let edit = module.core_ref().begin_publication(Some(writer_revision))?;
+    let edit = layout
+        .publication_authority()
+        .begin_publication(Some(writer_revision))?;
     let mut created = Vec::with_capacity(plan.blocks.len());
     let mut after = HashMap::new();
     for (declaration, name) in plan.blocks.into_iter().zip(names) {
@@ -1218,7 +1222,7 @@ mod tests {
         let revision = ir.as_view().analysis_revision();
         let mut updates = Vec::new();
         let result = apply(
-            ir,
+            &mut key,
             function.as_function().as_view(),
             plan,
             &mut updates,
@@ -1257,7 +1261,7 @@ mod tests {
         let revision = ir.as_view().analysis_revision();
         let before = ir.to_string();
         let result = apply(
-            ir,
+            &mut key,
             function.as_function().as_view(),
             plan,
             &mut updates,
@@ -1297,11 +1301,11 @@ mod tests {
         let value = builder.resolve(phi)?.to_erased();
         builder.phi_add_incoming_from_value(value, ir.i32_type().const_zero(), target)?;
         assert!(!dead.to_erased().has_uses());
-        let remove = || {
+        let remove = |layout: &mut LayoutToken<'_, _>| {
             let mut plan = CfgEditPlan::new()?;
             plan.remove_dead_block(target);
             apply(
-                ir,
+                layout,
                 function.as_function().as_view(),
                 plan,
                 &mut Vec::new(),
@@ -1309,7 +1313,7 @@ mod tests {
             )
         };
         assert!(matches!(
-            remove(),
+            remove(&mut key),
             Err(IrError::CfgPlan(CfgPlanError::LiveBlockReference))
         ));
         let attached = Instruction::<state::Attached, _>::from_parts(
@@ -1318,11 +1322,11 @@ mod tests {
         );
         let detached = attached.detach_from_parent(&mut key)?;
         assert!(matches!(
-            remove(),
+            remove(&mut key),
             Err(IrError::CfgPlan(CfgPlanError::LiveBlockReference))
         ));
         detached.drop_detached(&mut key)?;
-        remove()?;
+        remove(&mut key)?;
         assert!(ir.try_view(phi).is_none());
         assert!(ir.try_view(target).is_none());
         Ok(())
@@ -1353,7 +1357,7 @@ mod tests {
         let mut plan = CfgEditPlan::new()?;
         plan.remove_dead_block(target);
         apply(
-            ir,
+            &mut key,
             function.as_function().as_view(),
             plan,
             &mut Vec::new(),

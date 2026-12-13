@@ -22,7 +22,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         if let Some(id) = core.named_metadata(&name) {
             return Ok(NamedMetadataId::from_stored(id));
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let id = edit.insert_named_metadata(name);
         edit.complete();
         Ok(NamedMetadataId::from_stored(id))
@@ -38,7 +38,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         let core = self.module().core_ref();
         let slot = id.slot_in(core.id())?;
         let operand = MetadataId::from_raw(core.id(), core.metadata_slot_of(operand)?);
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         core.named_metadata.write(&edit)[slot.0].add_operand(operand);
         edit.complete();
         Ok(())
@@ -52,7 +52,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         if core.named_metadata.borrow()[slot.0].operands().is_empty() {
             return Ok(());
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         core.named_metadata.write(&edit)[slot.0].clear_operands();
         edit.complete();
         Ok(())
@@ -79,7 +79,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
                     .collect::<IrResult<Vec<_>>>()
             })
             .collect::<IrResult<Vec<_>>>()?;
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         {
             let mut named = core.named_metadata.write(&edit);
             let node = &mut named[slot.0];
@@ -132,7 +132,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
             FlagOperand::Text(key.key().to_owned()),
             FlagOperand::Existing(value),
         ];
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         let flags = core
             .named_metadata(&NamedMetadataName::ModuleFlags)
             .unwrap_or_else(|| edit.insert_named_metadata(NamedMetadataName::ModuleFlags));
@@ -154,7 +154,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
         if changes.is_empty() {
             return Ok(false);
         }
-        let edit = core.begin_semantic_edit()?;
+        let edit = self.publication_authority().begin_semantic_edit()?;
         for change in changes {
             match change {
                 FlagChange::Append(operands) => edit.publish_flag(flags, None, operands),
