@@ -317,7 +317,7 @@ where
         parent: super::ValueSlot,
     ) -> Availability {
         let target = self.positioned_block();
-        let Some(function) = target.parent_function() else {
+        let Some(function) = target.stored_parent_function() else {
             return Availability::Unavailable;
         };
         let ValueKindData::BasicBlock(data) = &self.module.context().value_data(parent).kind else {

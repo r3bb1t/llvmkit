@@ -661,11 +661,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                             .as_type()
                             .slot_trusting_same_module(),
                     );
-                if block
-                    .parent_function()
-                    .map(|f| f.slot_trusting_same_module())
-                    != Some(*function)
-                {
+                if block.parent_id() != Some(*function) {
                     return Err(IrError::InvalidOperation {
                         message: "blockaddress block must belong to referenced function",
                     });

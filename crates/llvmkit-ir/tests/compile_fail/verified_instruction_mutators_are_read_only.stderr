@@ -9,8 +9,10 @@ help: there is a method `debug_records` with a similar name, but with different 
    |
    | /     pub fn debug_records(
    | |         &self,
-   | |     ) -> impl ExactSizeIterator<Item = DebugRecord<B>> + DoubleEndedIterator + FusedIterator + use<B, C>
-   | |________________________________________________________________________________________________________^
+   | |     ) -> IrResult<
+   | |         impl ExactSizeIterator<Item = DebugRecord<B>> + DoubleEndedIterator + FusedIterator + use<B, C>,
+   | |     > {
+   | |_____^
 
 error[E0277]: a `llvmkit_ir::ReadOnly` handle cannot mutate the module it reads
   --> tests/compile_fail/verified_instruction_mutators_are_read_only.rs:46:30

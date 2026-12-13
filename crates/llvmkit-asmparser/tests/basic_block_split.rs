@@ -118,7 +118,10 @@ fn atom_group(
     module: &Module<DynBrand, Unverified>,
     instruction: &InstructionView<'_, DynBrand>,
 ) -> Option<i128> {
-    let location = instruction.metadata().get(&MetadataAttachmentKind::Dbg)?;
+    let location = instruction
+        .metadata()
+        .expect("live instruction")
+        .get(&MetadataAttachmentKind::Dbg)?;
     let Some(MetadataKind::Specialized(node)) = module.metadata_get(location) else {
         panic!("a `!dbg` attachment is a DILocation node");
     };
@@ -312,7 +315,7 @@ entry:
         .nth(1)
         .expect("entry holds %x, %y and the ret");
     assert_eq!(
-        y.debug_records().count(),
+        y.debug_records()?.count(),
         1,
         "fixture: the record precedes %y"
     );
@@ -321,14 +324,14 @@ entry:
 
     let moved = tail.instructions()?.next().expect("tail starts with %y");
     assert_eq!(
-        moved.debug_records().count(),
+        moved.debug_records()?.count(),
         0,
         "the record did not move with %y"
     );
     let entry = block_by_name(m, "func", "entry");
     let branch = entry.terminator()?.expect("entry ends in the new br");
     assert_eq!(
-        branch.debug_records().count(),
+        branch.debug_records()?.count(),
         1,
         "the new br adopted the record"
     );
@@ -593,7 +596,7 @@ fn split_before_moves_the_split_points_debug_records_ahead_of_the_new_branch() -
     let branch = bb_before
         .terminator()?
         .expect("std::prev(BBBefore.end()): br label %1 (new)");
-    assert!(branch.debug_records().count() > 0, "I2->hasDbgRecords()");
+    assert!(branch.debug_records()?.count() > 0, "I2->hasDbgRecords()");
 
     let bb = block_by_id(
         m,
@@ -605,7 +608,7 @@ fn split_before_moves_the_split_points_debug_records_ahead_of_the_new_branch() -
         .next()
         .expect("the old block starts with the store");
     assert_eq!(
-        store.debug_records().count(),
+        store.debug_records()?.count(),
         0,
         "the record moved off the store"
     );

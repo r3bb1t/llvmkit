@@ -1679,9 +1679,9 @@ fn metadata_cannot_authorize_a_foreign_global() -> Result<(), IrError> {
             .and_then(|mut edit| edit.set_metadata(kind, node)),
         Err(IrError::ForeignValueId)
     ));
-    assert!(owner.resolve(global)?.metadata().is_empty());
-    assert!(owner.resolve(alias)?.metadata().is_empty());
-    assert!(owner.resolve(ifunc)?.metadata().is_empty());
+    assert!(owner.resolve(global)?.metadata()?.is_empty());
+    assert!(owner.resolve(alias)?.metadata()?.is_empty());
+    assert!(owner.resolve(ifunc)?.metadata()?.is_empty());
     Ok(())
 }
 

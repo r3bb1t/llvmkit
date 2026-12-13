@@ -18,7 +18,7 @@ pub(crate) fn callback_callee_indices<B: ModuleBrand>(
     let Some(broker) = call.called_function(module) else {
         return Ok(Vec::new());
     };
-    let Some(attachment) = broker.metadata().get(&MetadataAttachmentKind::Callback) else {
+    let Some(attachment) = broker.metadata()?.get(&MetadataAttachmentKind::Callback) else {
         return Ok(Vec::new());
     };
 

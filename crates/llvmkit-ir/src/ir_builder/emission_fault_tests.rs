@@ -97,6 +97,8 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         let input = position.available_value(param.id())?;
         let first = position.int_add(input, 1i32, "first")?;
         let first_value = position.resolve(first.id())?.as_erased();
+        let first_view = crate::InstructionView::try_from(first_value)?;
+        assert_eq!(first_view.parent()?, Some(block_view.id()));
         let mut historical_users = param.as_erased().users()?;
         assert_eq!(first_value.num_uses()?, 0);
         assert_eq!(ir.instruction_count()?, 1);
@@ -167,6 +169,19 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
             block_view.first_insertion_anchor(),
             Err(IrError::MutationInterrupted)
         ));
+        assert!(matches!(
+            position.positioned_block().parent_function(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            block_view.parent_function(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            first_view.parent(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(first_view.placed().is_none());
         assert!(matches!(
             function.basic_blocks(),
             Err(IrError::MutationInterrupted)

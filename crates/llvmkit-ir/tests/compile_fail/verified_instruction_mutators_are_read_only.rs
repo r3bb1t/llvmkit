@@ -28,7 +28,7 @@ use llvmkit_ir::{
     TerminatorKind,
 };
 
-fn main() {
+fn main() -> llvmkit_ir::IrResult<()> {
     // A second unverified module of the same brand: its token type-checks.
     let mut other = Module::dynamic("other").expect("create test module");
     let m = Module::dynamic("m")
@@ -38,7 +38,7 @@ fn main() {
     for function in m.functions() {
         for block in function.basic_blocks().expect("coherent function body") {
             for instruction in block.instructions().expect("live block") {
-                if let Some(record) = instruction.debug_records().next() {
+                if let Some(record) = instruction.debug_records()?.next() {
                     instruction.push_debug_record(&other, record).expect("push");
                 }
                 match instruction.kind() {
@@ -81,4 +81,5 @@ fn main() {
             }
         }
     }
+    Ok(())
 }

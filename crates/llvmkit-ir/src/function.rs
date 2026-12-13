@@ -955,8 +955,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         self.module.comdat(&name)
     }
 
-    pub fn metadata(self) -> MetadataAttachmentSet<B> {
-        MetadataAttachmentSet::from_stored(&self.data().metadata.borrow())
+    /// Snapshot the current metadata attachments after admitting the owner.
+    pub fn metadata(self) -> IrResult<MetadataAttachmentSet<B>> {
+        self.module.module().require_coherent()?;
+        Ok(MetadataAttachmentSet::from_stored(&self.metadata_stored()))
     }
 
     /// Crate-internal: the stored attachment set, for the printer and the

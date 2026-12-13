@@ -97,6 +97,7 @@ fn main() {
     let _ = block().split_before(&mut other_key, &first, "tail");
     block()
         .parent_function()
+        .expect("live entry")
         .expect("attached")
         .set_name(&mut other_key, "renamed");
 }

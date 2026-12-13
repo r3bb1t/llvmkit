@@ -364,7 +364,7 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
         .as_erased()
         .users()?
         .map(|user| user.parent())
-        .collect();
+        .collect::<Result<_, IrError>>()?;
 
     placeholder.replace_all_uses_with(&mut key, target_ptr.as_erased())?;
 
@@ -375,7 +375,7 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
         .as_erased()
         .users()?
         .map(|user| user.parent())
-        .collect();
+        .collect::<Result<_, IrError>>()?;
     assert_eq!(after, before);
     assert!(
         format!("{m}").contains("ret <2 x ptr> <ptr @target, ptr @target>"),

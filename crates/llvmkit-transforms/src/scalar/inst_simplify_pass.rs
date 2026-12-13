@@ -62,7 +62,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
             // An instruction the worklist still holds but that is in no block
             // is in none of the function's blocks, so it is skipped for the
             // same reason an unreachable block's instructions are.
-            let Some(parent) = view.parent() else {
+            let Some(parent) = view.parent()? else {
                 continue;
             };
             if !dominators.is_reachable_from_entry(parent) {

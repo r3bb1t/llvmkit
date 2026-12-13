@@ -502,14 +502,14 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
         Err(llvmkit_ir::IrError::ErasedValueId)
     ));
     assert_eq!(
-        terminator.debug_records().collect::<Vec<_>>(),
+        terminator.debug_records()?.collect::<Vec<_>>(),
         [first, second, third]
     );
     assert_eq!(source_value.num_uses()?, 3);
     inst.replace_all_uses_with(&mut key, x)?;
     assert_eq!(source_value.num_uses()?, 0);
     assert_eq!(
-        terminator.debug_records().collect::<Vec<_>>(),
+        terminator.debug_records()?.collect::<Vec<_>>(),
         names.map(|name| record(name, x.as_erased().id()))
     );
     Ok(())
@@ -561,7 +561,7 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
 
     assert_eq!(m.resolve(source)?.as_erased().num_uses()?, 0);
     assert_eq!(replacement.as_erased().num_uses()?, 1);
-    let records: Vec<_> = anchor_inst.debug_records().collect();
+    let records: Vec<_> = anchor_inst.debug_records()?.collect();
     let DebugRecord::Variable(record) = &records[0] else {
         panic!("expected variable debug record");
     };
@@ -761,18 +761,18 @@ fn detach_from_parent_leaves_the_instruction_in_no_block() -> Result<(), IrError
     let block = cursor.into_block();
 
     // Positive control: attached, it names the block it is in.
-    assert_eq!(instruction.as_view().parent(), Some(block_id.as_dyn()));
+    assert_eq!(instruction.as_view().parent()?, Some(block_id.as_dyn()));
 
     let detached = instruction.detach_from_parent(&mut key)?;
     assert_eq!(
-        detached.as_view().parent(),
+        detached.as_view().parent()?,
         None,
         "a detached instruction is in no block"
     );
 
     let reattached = detached.append_to(&mut key, &block)?;
     assert_eq!(
-        reattached.as_view().parent(),
+        reattached.as_view().parent()?,
         Some(block_id.as_dyn()),
         "re-inserting names the new block"
     );
@@ -1126,7 +1126,7 @@ fn retained_lifecycle_checks_current_placement() -> Result<(), IrError> {
     let _live = llvmkit_ir::IntValue::<i32, _>::try_from(b.to_erased())?;
     assert!(
         llvmkit_ir::InstructionView::try_from(b.to_erased())?
-            .parent()
+            .parent()?
             .is_none()
     );
     assert!(a.parent().is_none());

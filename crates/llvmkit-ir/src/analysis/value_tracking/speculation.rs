@@ -443,7 +443,7 @@ pub fn is_guaranteed_to_execute_for_every_iteration<'ctx, B: ModuleBrand + 'ctx,
 ) -> bool {
     // `I->getParent() != Header` — an instruction in no block is in no header
     // either, and takes the same early return.
-    if instruction.parent() != Some(loop_header.id()) {
+    if !matches!(instruction.parent(), Ok(Some(parent)) if parent == loop_header.id()) {
         return false;
     }
     let Ok(instructions) = loop_header.instructions() else {

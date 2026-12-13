@@ -154,7 +154,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
             return Err(RegionCloneError::ConditionNotDominating.into());
         }
         if branch
-            .metadata()
+            .metadata_stored()
             .iter()
             .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
         {
@@ -212,16 +212,20 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
                 {
                     return Err(RegionCloneError::UnsupportedOpcode { opcode }.into());
                 }
-                if instruction.debug_records().any(|record| match record {
-                    DebugRecord::Label { .. } => false,
-                    DebugRecord::Variable(record) => {
-                        record.kind() == DebugVariableRecordKind::Assign
-                            || !matches!(record.location(), DebugMetadataOperand::Value(_))
-                    }
-                }) || instruction
-                    .metadata()
+                if instruction
+                    .debug_records_stored()
                     .iter()
-                    .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
+                    .any(|record| match record {
+                        DebugRecord::Label { .. } => false,
+                        DebugRecord::Variable(record) => {
+                            record.kind() == DebugVariableRecordKind::Assign
+                                || !matches!(record.location(), DebugMetadataOperand::Value(_))
+                        }
+                    })
+                    || instruction
+                        .metadata_stored()
+                        .iter()
+                        .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
                 {
                     return Err(RegionCloneError::MetadataRequiresRemapping.into());
                 }

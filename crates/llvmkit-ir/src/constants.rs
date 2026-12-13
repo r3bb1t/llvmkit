@@ -1615,11 +1615,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ModuleRef<'ctx, B, C> {
         let owner = self.id();
         let function_slot = function.slot_in(owner)?;
         let block_slot = block.to_erased().slot_in(owner)?;
-        if block
-            .parent_function()
-            .map(|f| f.slot_trusting_same_module())
-            != Some(function_slot)
-        {
+        if block.parent_id() != Some(function_slot) {
             return Err(IrError::Constant(ConstantError::BlockAddressOfForeignBlock));
         }
         let ty = self

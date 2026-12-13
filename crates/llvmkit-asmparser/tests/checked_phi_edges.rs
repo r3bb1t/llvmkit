@@ -536,13 +536,13 @@ exit:
             assert_eq!(body.num_uses()?, 2);
             assert_eq!(
                 body.users()?
-                    .filter(|u| u.parent() == Some(forward))
+                    .filter(|u| u.parent().expect("live user") == Some(forward))
                     .count(),
                 1
             );
             assert_eq!(
                 body.users()?
-                    .filter(|u| u.parent() == Some(header.id()))
+                    .filter(|u| u.parent().expect("live user") == Some(header.id()))
                     .count(),
                 1
             );
@@ -755,7 +755,7 @@ other:
                         assert_eq!(
                             destination
                                 .users()?
-                                .filter(|u| u.parent() == Some(forward))
+                                .filter(|u| u.parent().expect("live user") == Some(forward))
                                 .count(),
                             1
                         );
@@ -764,7 +764,8 @@ other:
                         let term = entry.instructions()?.next().unwrap();
                         let forward = editor.split_block(start, &term, "body")?;
                         assert_eq!(module.resolve(forward)?.to_erased().num_uses()?, 1);
-                        assert!(destination.users()?.all(|u| u.parent() == Some(forward)));
+                        let mut users = destination.users()?;
+                        assert!(users.all(|u| u.parent().expect("live user") == Some(forward)));
                         let changes: Vec<_> = editor
                             .pending_cfg_updates()
                             .map(|u| (u.is_insert(), u.edge().from(), u.edge().to()))
@@ -800,15 +801,14 @@ other:
                 assert_eq!(
                     destination
                         .users()?
-                        .filter(|u| u.parent() == Some(start))
+                        .filter(|u| u.parent().expect("live user") == Some(start))
                         .count(),
                     usize::from(!matches!(operation, Edit::SplitBlock))
                 );
-                assert!(
-                    value
-                        .users()?
-                        .all(|u| u.opcode() == Opcode::Phi && u.parent() == Some(join))
-                );
+                assert!(value.users()?.all(|u| {
+                    let parent = u.parent().expect("live user");
+                    u.opcode() == Opcode::Phi && parent == Some(join)
+                }));
                 assert_eq!(
                     module.resolve(other)?.to_erased().num_uses()?,
                     usize::from(matches!(operation, Edit::Redirect))

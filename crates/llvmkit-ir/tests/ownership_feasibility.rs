@@ -103,9 +103,9 @@ fn function_properties_publish_only_after_admission() -> IrResult<()> {
         ),
         Err(IrError::ForeignType)
     ));
-    assert_eq!(other_ir.resolve(foreign_id)?.metadata().get(&kind), None);
+    assert_eq!(other_ir.resolve(foreign_id)?.metadata()?.get(&kind), None);
     let function = ir.resolve(id)?;
-    assert_eq!(function.metadata().get(&kind), None);
+    assert_eq!(function.metadata()?.get(&kind), None);
     edit.set_calling_conv(function.calling_conv())?;
     assert!(
         manager
@@ -124,7 +124,7 @@ fn function_properties_publish_only_after_admission() -> IrResult<()> {
     key.globals()
         .edit_function(id)?
         .set_metadata(kind.clone(), local)?;
-    assert_eq!(function.metadata().get(&kind), Some(local));
+    assert_eq!(function.metadata()?.get(&kind), Some(local));
     Ok(())
 }
 
@@ -953,9 +953,9 @@ fn global_writes_and_instruction_attachments_use_their_owner() -> IrResult<()> {
         layout.set_instruction_metadata(target, kind.clone(), foreign_id),
         Err(IrError::ForeignMetadataId)
     ));
-    assert!(instruction.metadata().is_empty());
+    assert!(instruction.metadata()?.is_empty());
     layout.set_instruction_metadata(target, kind, owned_id)?;
-    assert!(!instruction.metadata().is_empty());
+    assert!(!instruction.metadata()?.is_empty());
     module.verify()?;
     Ok(())
 }
@@ -979,7 +979,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for CountAttachments {
         let mut count = 0;
         for block in function.basic_blocks().expect("coherent function body") {
             for instruction in block.instructions()? {
-                count += instruction.metadata().iter().len();
+                count += instruction.metadata()?.iter().len();
             }
         }
         Ok(AttachmentCount(count))

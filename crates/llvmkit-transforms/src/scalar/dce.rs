@@ -30,7 +30,7 @@ fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
     let module = patch.module();
     let attached = |id| {
         let definition = InstructionView::try_from(module.try_view(id)?).ok()?;
-        definition.parent()?;
+        definition.placed()?;
         definition.as_non_terminator()
     };
     let mut pending = Vec::new();

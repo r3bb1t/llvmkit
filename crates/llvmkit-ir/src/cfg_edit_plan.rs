@@ -633,7 +633,9 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             let value = replacement.expected.resolve_checked(module)?;
             let instruction =
                 InstructionView::try_from(value).map_err(|_| CfgPlanError::StaleTerminator)?;
-            let parent = instruction.parent().ok_or(CfgPlanError::StaleTerminator)?;
+            let parent = instruction
+                .stored_parent()
+                .ok_or(CfgPlanError::StaleTerminator)?;
             if replacement.parent != parent
                 || !replacement
                     .observed
@@ -665,7 +667,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
                 return Err(crate::IrError::InstructionStillUsed);
             }
             if instruction
-                .metadata()
+                .metadata_stored()
                 .iter()
                 .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
             {
@@ -1399,6 +1401,18 @@ mod tests {
             Err(IrError::ErasedValueId)
         ));
         assert!(matches!(view.is_empty(), Err(IrError::ErasedValueId)));
+        assert!(matches!(
+            dead.parent_function(),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            view.parent_function(),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            ret.as_view().parent(),
+            Err(IrError::ErasedValueId)
+        ));
         assert!(matches!(dead.instructions(), Err(IrError::ErasedValueId)));
         assert!(matches!(view.instructions(), Err(IrError::ErasedValueId)));
         assert!(matches!(dead.terminator(), Err(IrError::ErasedValueId)));

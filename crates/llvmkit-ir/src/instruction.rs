@@ -890,7 +890,9 @@ impl<B: ModuleBrand> ObservedOperand<B> {
     ) -> IrResult<Self> {
         Ok(Self {
             user: user.to_erased().id(),
-            block: user.parent().ok_or(IrError::InstructionHasNoParent)?,
+            block: user
+                .stored_parent()
+                .ok_or(IrError::InstructionHasNoParent)?,
             expected,
             revision: user.data().observe_match(),
             dependencies: TargetDependencies::capture(user)?,
@@ -906,7 +908,9 @@ impl<B: ModuleBrand> ObservedOperand<B> {
         // changes its opcode or becomes another definition after erasure.
         let id = self.user.slot_in(module)?;
         let view = InstructionView::from_parts(id, module);
-        let block = view.parent().ok_or(IrError::InstructionHasNoParent)?;
+        let block = view
+            .stored_parent()
+            .ok_or(IrError::InstructionHasNoParent)?;
         if self.revision.strong_count() == 0 || block != self.block {
             return Err(stale.into());
         }
@@ -1390,7 +1394,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> ReplaceableTerminator<'ctx, B, C> {
     /// A stale view or an unresolved node cannot supply a valid match.
     pub(super) fn observe_match(self) -> Option<TerminatorMatch> {
         let instruction = self.placed.instruction();
-        let data = instruction.live_data()?;
+        let data = instruction.live_data().ok()?;
         Some(TerminatorMatch {
             payload: data.observe_match(),
             attachments: instruction.observe_attachments().ok()?,
@@ -1487,8 +1491,9 @@ impl<'ctx, S: state::InstructionState, B: ModuleBrand + 'ctx> Instruction<'ctx, 
         self.as_view().name()
     }
 
-    /// Metadata attachments on this instruction.
-    pub fn metadata(&self) -> MetadataAttachmentSet<B> {
+    /// Snapshot the attachments of this live instruction. An earlier
+    /// snapshot retains its IDs even after the instruction is retired.
+    pub fn metadata(&self) -> IrResult<MetadataAttachmentSet<B>> {
         self.as_view().metadata()
     }
 
@@ -1496,8 +1501,9 @@ impl<'ctx, S: state::InstructionState, B: ModuleBrand + 'ctx> Instruction<'ctx, 
     /// See [`InstructionView::debug_records`].
     pub fn debug_records(
         &self,
-    ) -> impl ExactSizeIterator<Item = DebugRecord<B>> + DoubleEndedIterator + FusedIterator + use<S, B>
-    {
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = DebugRecord<B>> + DoubleEndedIterator + FusedIterator + use<S, B>,
+    > {
         self.as_view().debug_records()
     }
 
@@ -1585,11 +1591,13 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     /// Historical opcodes survive erasure. Only a live instruction can
     /// yield a new placement, clone or edit handle.
     #[inline]
-    fn live_data(&self) -> Option<&'ctx InstructionData> {
-        match &self.to_erased().live_data().ok()?.kind {
-            ValueKindData::Instruction(inst) => Some(inst),
-            _ => None,
+    fn live_data(&self) -> IrResult<&'ctx InstructionData> {
+        self.module.module().require_coherent()?;
+        let instruction = self.data();
+        if instruction.is_erased() {
+            return Err(IrError::ErasedValueId);
         }
+        Ok(instruction)
     }
 
     /// Re-admit a retained call-site handle before consulting the payload.
@@ -1631,9 +1639,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         self.to_erased().name()
     }
 
-    /// Metadata attachments on this instruction.
-    pub fn metadata(&self) -> MetadataAttachmentSet<B> {
-        MetadataAttachmentSet::from_stored(&self.data().metadata.borrow())
+    /// Snapshot the attachments of this live instruction. An earlier
+    /// snapshot retains its IDs even after the instruction is retired.
+    pub fn metadata(&self) -> IrResult<MetadataAttachmentSet<B>> {
+        Ok(MetadataAttachmentSet::from_stored(
+            &self.live_data()?.metadata.borrow(),
+        ))
     }
 
     /// Crate-internal: the stored attachment set, for the printer and the
@@ -1646,20 +1657,18 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
 
     /// Debug records attached ahead of this instruction, in attachment order.
     ///
-    /// The iterator owns a snapshot of the records behind the [`RefCell`].
-    /// It holds no borrow that a later append could conflict with.
-    /// The `use<..>` bound then keeps `&self` out of the opaque type, so the
-    /// iterator chains freely off a borrowed instruction.
-    ///
-    /// [`RefCell`]: core::cell::RefCell
+    /// Takes an owned snapshot with the same admission errors as
+    /// [`metadata`](Self::metadata). Records already captured remain
+    /// historical even if a later edit transfers their attachment.
     pub fn debug_records(
         &self,
-    ) -> impl ExactSizeIterator<Item = DebugRecord<B>> + DoubleEndedIterator + FusedIterator + use<B, C>
-    {
-        let records = self.data().debug_records.borrow().clone();
-        records
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = DebugRecord<B>> + DoubleEndedIterator + FusedIterator + use<B, C>,
+    > {
+        let records = self.live_data()?.debug_records.borrow().clone();
+        Ok(records
             .into_iter()
-            .map(|record| DebugRecord::from_stored(&record))
+            .map(|record| DebugRecord::from_stored(&record)))
     }
 
     /// Crate-internal: the stored debug records, for the printer, which already
@@ -1695,13 +1704,23 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         self.to_erased().clear_name(key)
     }
 
-    /// Containing basic block label, or `None` while this instruction is in
-    /// no block. Ports `Instruction::getParent`, which is null for an
-    /// instruction created without an insert position and for one
-    /// `Instruction::removeFromParent` has taken out of its block.
-    pub fn parent(&self) -> Option<BlockId<Dyn, B>> {
-        self.parent_slot()
-            .map(|slot| BlockId::<Dyn, B>::from_raw(self.module.id(), slot))
+    /// Containing basic block label, or `None` for a live detached
+    /// instruction. Returns [`IrError::ErasedValueId`] for a retired
+    /// instruction and [`IrError::MutationInterrupted`] when its owner
+    /// cannot be observed.
+    pub fn parent(&self) -> IrResult<Option<BlockId<Dyn, B>>> {
+        Ok(self.parent_id(self.live_data()?))
+    }
+
+    /// The enclosing operation already admitted this instruction.
+    pub(super) fn stored_parent(&self) -> Option<BlockId<Dyn, B>> {
+        self.parent_id(self.data())
+    }
+
+    fn parent_id(&self, data: &InstructionData) -> Option<BlockId<Dyn, B>> {
+        data.parent
+            .get()
+            .map(|slot| BlockId::from_raw(self.module.id(), slot))
     }
 
     /// Crate-internal: the containing block's slot in this instruction's own
@@ -1720,8 +1739,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
     /// the witness does and does not prove.
     #[inline]
     pub fn placed(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
-        let parent = self.live_data()?.parent.get()?;
-        let block = BlockId::from_raw(self.module.id(), parent);
+        let block = self.parent().ok()??;
         Some(PlacedInstruction::in_block(*self, block))
     }
 
@@ -1963,7 +1981,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
 
     /// Classify a live instruction for checked computation cloning.
     pub fn as_computation(&self) -> Option<ComputationInstruction<'ctx, B, C>> {
-        super::region_clone::is_computation(self.live_data()?.kind.opcode())
+        super::region_clone::is_computation(self.live_data().ok()?.kind.opcode())
             .then_some(ComputationInstruction { view: *self })
     }
 

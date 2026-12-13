@@ -1430,7 +1430,9 @@ where
         // An erased anchor does not prove R. The caller can recover a
         // BlockId<R> from this position and reopen it in a later builder.
         if !matches!(R::expected_kind(), ExpectedRetKind::Dyn) {
-            let function = bb.parent_function().ok_or(BlockError::BlockNotInFunction)?;
+            let function = bb
+                .stored_parent_function()
+                .ok_or(BlockError::BlockNotInFunction)?;
             crate::function::require_return_marker::<R, _>(function.return_type())?;
         }
         Ok(IrBuilder {

@@ -275,9 +275,11 @@ impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instr_types::Opcode;
     use crate::value::ValueSlotAccess;
     use crate::{
-        IrError, Linkage, MetadataField, MetadataFieldValue, SpecializedMetadataKind, VerifierRule,
+        IrError, Linkage, MetadataAttachmentKind, MetadataField, MetadataFieldValue,
+        SpecializedMetadataKind, VerifierRule,
     };
 
     /// llvmkit-specific. ValueAsMetadata::handleDeletion and
@@ -326,6 +328,43 @@ mod tests {
         assert!(matches!(ir.metadata_get(list), Some(MetadataKind::Null)));
         assert_eq!(layout.metadata_as_value(list)?, wrapper);
         IrBuilder::at_end(&mut layout, cursor.into_block())?.ret_void()?;
+        module.verify().map(|_| ())
+    }
+
+    /// An erased instruction retains its opcode and earlier attachment
+    /// snapshots. A fresh query must refuse the retired identity.
+    #[test]
+    fn retired_instruction_refuses_a_fresh_attachment_snapshot() -> IrResult<()> {
+        use crate::iter::BlockCursor;
+
+        let mut module = Module::dynamic("retired-attachment")?;
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let function = layout
+            .globals()
+            .add_typed_function::<(), (i32,), _>("f", Linkage::External)?;
+        let function = ir.resolve(function)?;
+        let (param,) = function.params();
+        let entry = function.append_basic_block(&mut layout, "entry")?;
+        let builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+        let _ = builder.int_add(param, 1_i32, "temporary")?;
+        let (inst, cursor) = BlockCursor::at_start(builder.into_insert_block())
+            .step()
+            .expect("definition");
+        let view = inst.as_view();
+        let node = layout.metadata_tuple([])?;
+        let kind = MetadataAttachmentKind::Custom("test".into());
+        layout.set_instruction_metadata(view.to_erased().id(), kind.clone(), node)?;
+        let historic = view.metadata()?;
+        let earlier_records = view.debug_records()?;
+
+        inst.erase_from_parent(&mut layout)?;
+        assert_eq!(historic.get(&kind), Some(node));
+        assert_eq!(view.opcode(), Opcode::Add);
+        assert!(matches!(view.metadata(), Err(IrError::ErasedValueId)));
+        assert!(matches!(view.debug_records(), Err(IrError::ErasedValueId)));
+        assert_eq!(earlier_records.len(), 0);
+        crate::IrBuilder::at_end(&mut layout, cursor.into_block())?.ret_void()?;
         module.verify().map(|_| ())
     }
 
@@ -485,7 +524,7 @@ mod tests {
         core.edit_revision.set(u64::MAX - 1);
         auto_upgrade::upgrade_tbaa_attachment(&mut layout, instruction)?;
         let changed = crate::InstructionView::try_from(ir.resolve(instruction)?)?
-            .metadata()
+            .metadata()?
             .get(&MetadataAttachmentKind::Tbaa)
             .unwrap();
         assert_ne!(changed, tag);
@@ -513,6 +552,17 @@ mod tests {
         let id = layout.metadata_node(MetadataKind::Constant(old.id()))?;
         let text = layout.metadata_string("cached")?;
         let _wrapper = layout.metadata_as_value(text)?;
+        let function = layout
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let function = ir.resolve(function.as_function())?;
+        let block = function.append_basic_block(&mut layout, "entry")?;
+        let (_, instruction) = crate::IrBuilder::at_end(&mut layout, block)?.ret_void()?;
+        let kind = MetadataAttachmentKind::Custom("test".into());
+        layout.set_instruction_metadata(instruction.to_erased().id(), kind.clone(), id)?;
+        let historic = instruction.metadata()?;
+        let earlier_records = instruction.debug_records()?;
+        assert!(function.metadata()?.is_empty());
         let slot = new.slot_trusting_same_module();
         let held = ir.core_ref().context().use_list_of(slot).borrow();
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -522,6 +572,22 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(old.stored_use_count(), 0);
         assert!(matches!(old.num_uses(), Err(IrError::MutationInterrupted)));
+        assert_eq!(historic.get(&kind), Some(id));
+        // A fresh snapshot cannot use the attachment even when the value
+        // inside its node was the only part rewritten before interruption.
+        assert!(matches!(
+            instruction.metadata(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            instruction.debug_records(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            function.metadata(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert_eq!(earlier_records.len(), 0);
         assert!(matches!(
             layout.metadata_string("cached"),
             Err(IrError::MutationInterrupted)

@@ -189,15 +189,6 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
         self.as_basic_block().name()
     }
 
-    /// Parent function if the block is attached.
-    #[inline]
-    pub fn parent_function(&self) -> Option<FunctionView<'ctx, B>> {
-        let id = self.as_basic_block().parent_id()?;
-        Some(FunctionView::new(
-            FunctionValue::<'ctx, Dyn, B, ReadOnly>::from_parts_unchecked(id, self.module),
-        ))
-    }
-
     /// Read the stored list after the enclosing operation admitted the body.
     #[inline]
     pub(crate) fn stored_instructions(&self) -> BlockInstructionViews<'ctx, B> {
@@ -213,6 +204,16 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
 }
 
 impl<'ctx, B: ModuleBrand> BasicBlockView<'ctx, B> {
+    /// Parent function of a live block, if attached. See
+    /// [`BasicBlock::parent_function`] for admission errors.
+    #[inline]
+    pub fn parent_function(&self) -> IrResult<Option<FunctionView<'ctx, B>>> {
+        Ok(self
+            .as_basic_block()
+            .parent_function()?
+            .map(FunctionView::new))
+    }
+
     /// Number of instructions in this live block. See
     /// [`BasicBlock::instruction_count`] for admission errors.
     #[inline]
@@ -271,6 +272,14 @@ impl<'ctx, B: ModuleBrand> BasicBlockView<'ctx, B> {
 impl<'ctx, 'module, 'function, B: ModuleBrand>
     BasicBlockView<'ctx, B, crate::InFunction<'module, 'function>>
 {
+    /// Parent function of this block during the admitted function read.
+    #[inline]
+    pub fn parent_function(&self) -> Option<FunctionView<'ctx, B>> {
+        self.as_basic_block()
+            .stored_parent_function()
+            .map(FunctionView::new)
+    }
+
     /// Capture the read-only instruction views in program order during
     /// this handler's admitted function read.
     pub fn instructions(&self) -> BlockInstructionViews<'ctx, B> {
@@ -1034,7 +1043,7 @@ where
         let source_slot = self.admit_instruction(&source)?;
         let before = anchor.instruction();
         let before_slot = self.admit_instruction(&before)?;
-        if before.parent() != Some(anchor.block()) {
+        if before.stored_parent() != Some(anchor.block()) {
             return Err(BlockError::AnchorNotInBlock.into());
         }
         if before.opcode() == Opcode::Phi || before.opcode().is_eh_pad() {
@@ -1056,7 +1065,7 @@ where
             return Err(InstructionCloneError::InvalidAnchor.into());
         }
         if source
-            .metadata()
+            .metadata_stored()
             .iter()
             .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)
         {
@@ -1968,7 +1977,7 @@ where
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
         }
         if terminator
-            .metadata()
+            .metadata_stored()
             .get(&MetadataAttachmentKind::Loop)
             .is_some()
         {
@@ -2218,7 +2227,7 @@ where
         if terminator.to_erased().stored_use_count() != 0 {
             return Err(crate::IrError::InstructionStillUsed);
         }
-        let metadata = terminator.metadata();
+        let metadata = terminator.metadata_stored();
         if metadata
             .iter()
             .any(|(kind, _)| *kind != MetadataAttachmentKind::Dbg)

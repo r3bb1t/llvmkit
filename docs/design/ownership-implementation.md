@@ -938,6 +938,24 @@ before prefetch and the AA query's check after provider invocations.
 848 focused cases, strict workspace Clippy and formatting passed on the
 source in tree `dc8f1b999d51c8b85ba9071469b731e5a003fd5e`.
 
+### M5 placement and metadata observations
+
+Fresh parent queries on ordinary block and instruction views check
+coherence and liveness. `None` represents a live orphan or detached
+instruction. The direct block query inside `InFunction` uses the handler's
+existing admission. Fresh attachment and debug-record snapshots reject
+interrupted publication and retired instructions. Earlier snapshots retain
+their attachment IDs and record order. The printer, verifier and admitted
+editors keep their stored projections.
+
+Both metadata regressions failed on tree
+`ddb8b59e26c0b4501810689aa8be67c74628a880`. On source tree
+`dbb95f2f09b7a43eac4bcee07c71f65b64bd856d`, 1,021 focused tests passed,
+including retirement and caught unwind during publication. All four
+compiler-test groups, strict workspace Clippy and formatting passed.
+The two changed diagnostics retain the read-only capability errors
+after the checked projections.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

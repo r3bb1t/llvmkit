@@ -921,8 +921,11 @@ fn alter_call_bundles() -> Result<(), IrError> {
     assert_eq!(call.tail_call_kind(), clone.tail_call_kind());
     assert!(clone.has_fn_attr(AttrKind::Cold));
     assert_eq!(
-        call.as_view().metadata().get(&MetadataAttachmentKind::Dbg),
-        clone.as_view().metadata().get(&MetadataAttachmentKind::Dbg)
+        call.as_view().metadata()?.get(&MetadataAttachmentKind::Dbg),
+        clone
+            .as_view()
+            .metadata()?
+            .get(&MetadataAttachmentKind::Dbg)
     );
     assert_eq!(clone.operand_bundles().len(), 1);
     assert!(
@@ -1002,9 +1005,12 @@ fn alter_invoke_bundles() -> Result<(), IrError> {
     assert_eq!(
         invoke
             .as_view()
-            .metadata()
+            .metadata()?
             .get(&MetadataAttachmentKind::Dbg),
-        clone.as_view().metadata().get(&MetadataAttachmentKind::Dbg)
+        clone
+            .as_view()
+            .metadata()?
+            .get(&MetadataAttachmentKind::Dbg)
     );
     assert_eq!(clone.operand_bundles().len(), 1);
     assert!(
@@ -1234,7 +1240,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     assert_eq!(
         call_copy
             .as_view()
-            .metadata()
+            .metadata()?
             .get(&MetadataAttachmentKind::Dbg),
         Some(dbg)
     );
@@ -1257,7 +1263,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     assert_eq!(
         invoke_copy
             .as_view()
-            .metadata()
+            .metadata()?
             .get(&MetadataAttachmentKind::Dbg),
         Some(dbg)
     );
@@ -1280,7 +1286,7 @@ fn call_base_copies_each_call_site_with_other_bundles() -> Result<(), IrError> {
     assert_eq!(
         call_br_copy
             .as_view()
-            .metadata()
+            .metadata()?
             .get(&MetadataAttachmentKind::Dbg),
         Some(dbg)
     );
@@ -1416,7 +1422,7 @@ fn an_orphan_block_belongs_to_no_function() -> Result<(), IrError> {
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
     let orphan = BasicBlock::create_orphan(&mut m_layout, "orphan")?;
-    assert!(orphan.parent_function().is_none());
+    assert!(orphan.parent_function()?.is_none());
     assert_eq!(orphan.name().as_deref(), Some("orphan"));
     let unnamed = BasicBlock::create_orphan(&mut m_layout, "")?;
     assert_eq!(unnamed.name(), None);
@@ -1429,6 +1435,6 @@ fn an_orphan_block_belongs_to_no_function() -> Result<(), IrError> {
         .globals()
         .add_function_dyn("f", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut m_layout, "entry")?;
-    assert_eq!(entry.parent_function(), Some(m.resolve(f)?.as_dyn()));
+    assert_eq!(entry.parent_function()?, Some(m.resolve(f)?.as_dyn()));
     Ok(())
 }

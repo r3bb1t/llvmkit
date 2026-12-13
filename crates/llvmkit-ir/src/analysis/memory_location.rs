@@ -346,7 +346,9 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
             function: self.function,
             pointer: pointer.id(),
             size,
-            alias_metadata: AliasMetadata::from_attachments(&self.inst.metadata()),
+            alias_metadata: AliasMetadata::from_attachments(&MetadataAttachmentSet::from_stored(
+                &self.inst.metadata_stored(),
+            )),
             read: PhantomData,
         }
     }

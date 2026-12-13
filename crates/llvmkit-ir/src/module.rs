@@ -523,7 +523,7 @@ mod emission_tests {
         assert_eq!(core.context().value_count(), before);
         core.edit_revision.set(1);
         let orphan = crate::BasicBlock::create_orphan(&mut key, "x")?;
-        assert!(orphan.parent_function().is_none());
+        assert!(orphan.parent_function()?.is_none());
         assert_eq!(orphan.name().as_deref(), Some("x"));
         core.require_coherent()
     }
@@ -3444,7 +3444,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalVariableView<'ctx, B> {
     }
 
     #[inline]
-    pub fn metadata(self) -> MetadataAttachmentSet<B> {
+    pub fn metadata(self) -> IrResult<MetadataAttachmentSet<B>> {
         self.global.metadata()
     }
 }
@@ -3518,7 +3518,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalAliasView<'ctx, B> {
     }
 
     #[inline]
-    pub fn metadata(self) -> MetadataAttachmentSet<B> {
+    pub fn metadata(self) -> IrResult<MetadataAttachmentSet<B>> {
         self.alias.metadata()
     }
 
@@ -3582,7 +3582,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> GlobalIfuncView<'ctx, B> {
     }
 
     #[inline]
-    pub fn metadata(self) -> MetadataAttachmentSet<B> {
+    pub fn metadata(self) -> IrResult<MetadataAttachmentSet<B>> {
         self.ifunc.metadata()
     }
 

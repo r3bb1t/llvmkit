@@ -102,7 +102,7 @@ pub fn alloca_phi_blocks<'read, B: ModuleBrand>(
         .ok_or(IrError::ForeignValueId)?;
     let label = allocation
         .as_view()
-        .parent()
+        .parent()?
         .and_then(|block| module.try_view(block))
         .ok_or(IrError::InstructionHasNoParent)?;
     function
@@ -120,10 +120,10 @@ pub fn alloca_phi_blocks<'read, B: ModuleBrand>(
         // The read phase can omit those uses without editing the IR.
         match user.classify() {
             Inst(Store(_)) => {
-                definitions.insert(user.parent().ok_or(IrError::InstructionHasNoParent)?);
+                definitions.insert(user.parent()?.ok_or(IrError::InstructionHasNoParent)?);
             }
             Inst(Load(_)) => {
-                uses.push(user.parent().ok_or(IrError::InstructionHasNoParent)?);
+                uses.push(user.parent()?.ok_or(IrError::InstructionHasNoParent)?);
             }
             _ => {}
         }

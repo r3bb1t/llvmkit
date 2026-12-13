@@ -619,7 +619,7 @@ fn instruction_routes<S: ModuleState>(
         .entry_block()
         .expect("coherent function body")
         .expect("@f has an entry block");
-    let parent = entry.parent_function().expect("the entry is attached");
+    let parent = entry.parent_function()?.expect("the entry is attached");
     routes.push(("FunctionValue::entry_block", capability(entry)));
     routes.push((
         "FunctionValue::basic_blocks",

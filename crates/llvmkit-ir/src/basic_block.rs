@@ -827,16 +827,23 @@ impl<
     C: Capability,
 > BasicBlock<'ctx, R, Term, B, Params, C>
 {
-    /// Parent function as a runtime-checked [`FunctionValue<Dyn>`](FunctionValue),
-    /// at this block's capability. `None` if the block is an orphan (no
-    /// parent attached). The caller can narrow back to its static `R` via
-    /// [`crate::FunctionValue::as_dyn`] / `try_into` if needed.
-    pub fn parent_function(&self) -> Option<FunctionValue<'ctx, Dyn, B, C>> {
-        let id = self.parent_id()?;
-        Some(FunctionValue::<'ctx, Dyn, B, C>::from_parts_unchecked(
-            id,
-            self.module,
-        ))
+    /// Parent function at this block's capability, or `None` for a live
+    /// orphan. Returns [`IrError::ErasedValueId`] for a retired block and
+    /// [`IrError::MutationInterrupted`] when its owner cannot be observed.
+    pub fn parent_function(&self) -> IrResult<Option<FunctionValue<'ctx, Dyn, B, C>>> {
+        Ok(self
+            .live_data()?
+            .parent_id()
+            .map(|id| self.parent_handle(id)))
+    }
+
+    /// The enclosing read already admitted this block.
+    pub(super) fn stored_parent_function(&self) -> Option<FunctionValue<'ctx, Dyn, B, C>> {
+        self.parent_id().map(|id| self.parent_handle(id))
+    }
+
+    fn parent_handle(&self, id: ValueSlot) -> FunctionValue<'ctx, Dyn, B, C> {
+        FunctionValue::from_parts_unchecked(id, self.module)
     }
 }
 

@@ -133,7 +133,7 @@ define i32 @tagged(ptr %p) {
         .single_access_location()
         .unwrap();
     let tags = access.alias_metadata();
-    let attachments = inst.metadata();
+    let attachments = inst.metadata().expect("verified instruction");
     for (observed, kind) in [
         (tags.tbaa(), MetadataAttachmentKind::Tbaa),
         (tags.tbaa_struct(), MetadataAttachmentKind::TbaaStruct),

@@ -537,7 +537,7 @@ impl<B: ModuleBrand> ReachingGraph<B> {
                     continue;
                 }
                 let incoming_phi = InstructionView::try_from(incoming).ok()?;
-                if incoming_phi.parent()? != self.block(predecessor)
+                if incoming_phi.stored_parent()? != self.block(predecessor)
                     || !matches!(incoming_phi.kind(), Some(InstructionKind::Phi(_)))
                 {
                     return None;
@@ -596,7 +596,7 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
             });
         }
         if let Ok(instruction) = InstructionView::try_from(value)
-            && instruction.parent() == Some(definition.block)
+            && instruction.stored_parent() == Some(definition.block)
             && matches!(
                 instruction.terminator_kind(),
                 Some(TerminatorKind::Invoke(_))

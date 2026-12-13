@@ -178,7 +178,7 @@ join:
                 assert_eq!(
                     destination
                         .users()?
-                        .filter(|u| u.parent() == Some(block))
+                        .filter(|u| u.parent().expect("live user") == Some(block))
                         .count(),
                     2
                 );
