@@ -20,7 +20,11 @@ impl<B: ModuleBrand> FunctionPass<B> for CallBrNoRemove {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let bb = reshape.function().entry_block().expect("entry");
+        let bb = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("entry");
         // `CallBrEdit` has no `remove_*`: a callbr edge is not removable.
         reshape.edit_callbr(bb.id())?.remove_default();
         Ok(reshape.done())

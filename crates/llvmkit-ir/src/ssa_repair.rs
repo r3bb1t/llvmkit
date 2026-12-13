@@ -575,7 +575,7 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
         }
         .into());
     }
-    let cfg = FunctionCfg::new(function.as_function());
+    let cfg = FunctionCfg::from_admitted(function.as_function());
     let query = match position {
         SsaPosition::EndOfBlock(block) | SsaPosition::BeforeLocalDefinition(block) => block,
     };

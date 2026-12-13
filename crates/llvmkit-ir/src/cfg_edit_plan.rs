@@ -692,7 +692,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
         };
         let mut removed_values = HashSet::new();
         let mut removals = Vec::new();
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let raw = block.as_basic_block().slot_trusting_same_module();
             if validation.removed.contains(&raw) {
                 let context = validation.module.core_ref().context();
@@ -864,7 +864,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             Ok::<_, IrError>(())
         };
         let mut phis = Vec::new();
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let raw = block.as_basic_block().slot_trusting_same_module();
             if validation.removed.contains(&raw) {
                 continue;
@@ -1008,12 +1008,12 @@ pub(super) fn apply<B: ModuleBrand>(
         .as_function()
         .admitted_at(module.capability_ref())?;
     let entry = function
-        .entry_block()
+        .stored_entry_block()
         .ok_or(BlockError::BlockNotInFunction)?;
     let mut validation = Validation {
         module,
         function: FunctionView::new(function),
-        cfg: FunctionCfg::new(function),
+        cfg: FunctionCfg::from_admitted(function),
         entry: Block::Existing(entry.slot_trusting_same_module()),
         identity: plan.identity,
         removed: HashSet::new(),
@@ -1353,7 +1353,7 @@ mod tests {
         let view = function
             .as_function()
             .as_view()
-            .basic_blocks()
+            .basic_blocks()?
             .last()
             .expect("dead block is present");
         assert_eq!(view.id(), target);
@@ -1361,6 +1361,8 @@ mod tests {
         assert_eq!(view.instruction_count()?, 1);
         assert!(!dead.is_empty()?);
         assert!(!view.is_empty()?);
+        let membership = function.as_function().basic_blocks()?;
+        assert_eq!(membership.len(), 2);
         let mut snapshot = view.instructions()?;
         let instruction_value = ret.to_erased();
         let saved = IrBuilder::new_for::<()>(&mut key)
@@ -1409,6 +1411,11 @@ mod tests {
             view.first_insertion_anchor(),
             Err(IrError::ErasedValueId)
         ));
+        assert_eq!(function.as_function().basic_blocks()?.len(), 1);
+        assert_eq!(
+            membership.last().expect("prior membership").id().as_dyn(),
+            target
+        );
         let historical = snapshot.next().expect("prior snapshot contains return");
         assert_eq!(historical.opcode(), crate::instr_types::Opcode::Ret);
         assert!(matches!(

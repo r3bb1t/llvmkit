@@ -113,7 +113,6 @@ crates/llvmkit-ir/src/pass_access.rs::verdict_join_truth_table
 crates/llvmkit-ir/src/pass_context.rs::analysis_repaired_reflects_the_edit
 crates/llvmkit-ir/src/pass_context.rs::body_instructions_early_inc_erase_of_yielded
 crates/llvmkit-ir/src/pass_context.rs::erase_pushes_operands_onto_active_worklist
-crates/llvmkit-ir/src/pass_context.rs::function_view_into_iter_yields_blocks_in_order
 crates/llvmkit-ir/src/pass_context.rs::inspect_cx_reads_analysis_and_reports_all
 crates/llvmkit-ir/src/pass_context.rs::inspect_modcx_reads_analysis_and_reports_all
 crates/llvmkit-ir/src/pass_context.rs::module_view_into_iter_yields_functions_in_order
@@ -341,4 +340,3 @@ crates/llvmkit-ir/tests/vector_type_typed.rs::value_narrows_to_matching_typed_ve
 crates/llvmkit-ir/tests/vector_type_typed.rs::vector_type_n_constructor_prints_and_round_trips
 crates/llvmkit-ir/tests/vector_type_typed.rs::wrong_element_type_is_rejected
 crates/llvmkit-ir/tests/vector_type_typed.rs::wrong_lane_count_is_rejected
-crates/llvmkit-ir/tests/vertical_slice.rs::function_value_into_iter_yields_blocks_in_order

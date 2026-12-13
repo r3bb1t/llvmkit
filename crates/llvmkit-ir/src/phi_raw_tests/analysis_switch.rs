@@ -36,7 +36,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveSwitchEdge<B> {
         let mut reshape = cx.mutate();
         let from = reshape
             .function()
-            .basic_blocks()
+            .basic_blocks()?
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_switch(from.id())?.remove_successor(self.to)?;
@@ -68,7 +68,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectSwitchEdge<B> {
         let mut reshape = cx.mutate();
         let from = reshape
             .function()
-            .basic_blocks()
+            .basic_blocks()?
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_switch(from.id())?.redirect_successor(

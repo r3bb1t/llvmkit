@@ -200,7 +200,7 @@ fn a_scalable_splat_uses_its_element_through_its_insertelement() {
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .map(|instruction| instruction.to_string())
         .collect();

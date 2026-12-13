@@ -38,6 +38,7 @@ fn instruction_a<'m>(module: &'m Module<DynBrand, Unverified>) -> Value<'m, DynB
         .find(|function| function.name().as_deref() == Some("test"))
         .expect("@test must have a function named @test")
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some("A"))
         .expect("@test must have an instruction %A")

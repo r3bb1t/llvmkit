@@ -112,6 +112,7 @@ impl<B: ModuleBrand> FunctionPass<B> for ObserveEntryCount {
         let count = cx
             .function()
             .entry_block()
+            .expect("coherent function body")
             .map_or(Ok(0), |bb| bb.instruction_count())?;
         self.seen.set(count);
         Ok(cx.done())
@@ -181,7 +182,11 @@ impl<B: ModuleBrand> FunctionPass<B> for MutatingReshape {
     {
         let mut reshape = cx.mutate();
         let mut dead = Vec::new();
-        for block in reshape.function().basic_blocks() {
+        for block in reshape
+            .function()
+            .basic_blocks()
+            .expect("coherent function body")
+        {
             dead.extend(
                 block
                     .instructions()?
@@ -379,6 +384,7 @@ fn for_each_function_mutating_downgrades_and_visits_defs() -> Result<(), IrError
     assert_eq!(
         FunctionView::from(m.resolve(f1)?)
             .entry_block()
+            .expect("coherent function body")
             .expect("def")
             .instruction_count()?,
         2
@@ -386,6 +392,7 @@ fn for_each_function_mutating_downgrades_and_visits_defs() -> Result<(), IrError
     assert_eq!(
         FunctionView::from(m.resolve(f2)?)
             .entry_block()
+            .expect("coherent function body")
             .expect("def")
             .instruction_count()?,
         2
@@ -487,6 +494,7 @@ fn pipeline_runs_in_order_and_second_member_sees_first() -> Result<(), IrError> 
     assert_eq!(
         FunctionView::from(m.resolve(f)?)
             .entry_block()
+            .expect("coherent function body")
             .expect("def")
             .instruction_count()?,
         2
@@ -559,6 +567,7 @@ fn mutating_member_invalidates_and_analysis_recomputes() -> Result<(), IrError> 
         .module()
         .resolve(f)?
         .entry_block()
+        .expect("coherent function body")
         .expect("definition has an entry block");
     assert!(dt.is_reachable_from_entry(entry));
     assert!(

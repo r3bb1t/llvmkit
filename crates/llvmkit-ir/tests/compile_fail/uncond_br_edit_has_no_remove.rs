@@ -21,7 +21,11 @@ impl<B: ModuleBrand> FunctionPass<B> for BrNoRemove {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let bb = reshape.function().entry_block().expect("entry");
+        let bb = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("entry");
         // `BrEdit` has no `remove`: an unconditional br's sole edge is not
         // removable.
         reshape.edit_br(bb.id())?.remove();

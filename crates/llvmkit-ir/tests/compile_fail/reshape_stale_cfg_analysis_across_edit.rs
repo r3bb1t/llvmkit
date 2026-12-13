@@ -30,7 +30,11 @@ impl<B: ModuleBrand> FunctionPass<B> for StaleRead {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let entry = reshape.function().entry_block().expect("definition");
+        let entry = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("definition");
         let before = entry.instructions()?.next().expect("an instruction");
 
         // Read a CFG analysis mid-reshape (reference tied to `&mut reshape`)...

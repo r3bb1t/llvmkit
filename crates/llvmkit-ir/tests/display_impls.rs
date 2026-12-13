@@ -103,7 +103,12 @@ fn basic_block_display_matches_the_module_printer() -> Result<(), IrError> {
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit)?;
     b.ret_void()?;
 
-    let exit_block = m.resolve(f)?.basic_blocks().nth(1).expect("two blocks");
+    let exit_block = m
+        .resolve(f)?
+        .basic_blocks()
+        .expect("coherent function body")
+        .nth(1)
+        .expect("two blocks");
     let printed = format!("{exit_block}");
     let expected =
         "\nexit:                                             ; preds = %entry\n  ret void\n";

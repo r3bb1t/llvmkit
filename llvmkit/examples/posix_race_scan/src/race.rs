@@ -12,7 +12,7 @@ use llvmkit::ir::{
 };
 
 use memory::{Access, Effect, MemoryGap, local_global};
-use posix::{Call, CallGap, Callback, Mutex};
+use posix::{Call, CallDecodeError, CallGap, Callback, Mutex};
 
 type Function<B> = FunctionId<Dyn, B>;
 
@@ -143,12 +143,13 @@ fn instructions<B: ModuleBrand>(
     function: Function<B>,
 ) -> IrResult<Option<impl Iterator<Item = LocatedInstruction<'_, B>>>> {
     let body = read.module().resolve(function)?;
-    let Some(block) = body
-        .entry_block()
-        .filter(|_| body.basic_blocks().len() == 1)
-    else {
+    let mut blocks = body.basic_blocks()?;
+    let Some(block) = blocks.next() else {
         return Ok(None);
     };
+    if blocks.len() != 0 {
+        return Ok(None);
+    }
     Ok(Some(block.instructions()?.enumerate().map(
         move |(index, instruction)| LocatedInstruction {
             site: Site {
@@ -255,7 +256,8 @@ impl<B: ModuleBrand> Worker<B> {
                     }
                     Ok(Call::Acquire(_) | Call::Release(_)) => Reason::LockProtocol,
                     Ok(Call::Create(_) | Call::Join) => Reason::NestedThreadOperation,
-                    Err(reason) => Reason::Call(reason),
+                    Err(CallDecodeError::Unmodeled(reason)) => Reason::Call(reason),
+                    Err(CallDecodeError::Admission(error)) => return Err(error),
                 }
             } else {
                 match memory::effect(read, instruction)? {
@@ -322,7 +324,8 @@ pub(super) fn analyze<B: ModuleBrand>(
                     continue;
                 }
                 Ok(_) => Reason::CoordinatorCall,
-                Err(reason) => Reason::Call(reason),
+                Err(CallDecodeError::Unmodeled(reason)) => Reason::Call(reason),
+                Err(CallDecodeError::Admission(error)) => return Err(error),
             }
         } else if instruction
             .terminator_kind()

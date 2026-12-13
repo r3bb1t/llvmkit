@@ -1,11 +1,11 @@
 error[E0599]: no method named `set_instruction_metadata` found for struct `Module<DynBrand, Verified>` in the current scope
-  --> tests/compile_fail/verified_module_metadata_is_immutable.rs:88:14
+  --> tests/compile_fail/verified_module_metadata_is_immutable.rs:89:14
    |
-88 |     verified.set_instruction_metadata(inst.to_erased().id(), MetadataAttachmentKind::Dbg, node);
+89 |     verified.set_instruction_metadata(inst.to_erased().id(), MetadataAttachmentKind::Dbg, node);
    |              ^^^^^^^^^^^^^^^^^^^^^^^^
    |
 help: there is a method `instruction_count` with a similar name, but with different arguments
   --> src/module.rs
    |
-   |     pub fn instruction_count(&'ctx self) -> usize {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     pub fn instruction_count(&self) -> usize {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -232,7 +232,12 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
     assert_eq!(capability(m.resolve(ifunc).expect("live ID")), mutable);
     assert_eq!(capability(m.resolve(f).expect("live ID")), mutable);
     assert_eq!(
-        capability(m.resolve(f).expect("live ID").into_iter()),
+        capability(
+            m.resolve(f)
+                .expect("live ID")
+                .basic_blocks()
+                .expect("coherent function body")
+        ),
         mutable
     );
     assert_eq!(capability(m.resolve(typed).expect("live ID")), mutable);
@@ -295,7 +300,10 @@ fn a_verified_modules_globals_functions_and_comdats_are_read_only() {
     );
     let function = m.resolve(f).expect("live ID");
     assert_eq!(capability(function), read_only);
-    assert_eq!(capability(function.into_iter()), read_only);
+    assert_eq!(
+        capability(function.basic_blocks().expect("coherent function body")),
+        read_only
+    );
     assert_eq!(capability(function.signature()), read_only);
     assert_eq!(capability(function.param(0).expect("param")), read_only);
     assert_eq!(
@@ -607,12 +615,21 @@ fn instruction_routes<S: ModuleState>(
     ));
 
     let function = m.resolve(ids.function).expect("live ID");
-    let entry = function.entry_block().expect("@f has an entry block");
+    let entry = function
+        .entry_block()
+        .expect("coherent function body")
+        .expect("@f has an entry block");
     let parent = entry.parent_function().expect("the entry is attached");
     routes.push(("FunctionValue::entry_block", capability(entry)));
     routes.push((
         "FunctionValue::basic_blocks",
-        capability(function.basic_blocks().next().expect("@f has blocks")),
+        capability(
+            function
+                .basic_blocks()
+                .expect("coherent function body")
+                .next()
+                .expect("@f has blocks"),
+        ),
     ));
     routes.push(("BasicBlock::parent_function", capability(parent)));
     let Callee::Direct(direct) = m.resolve(ids.call).expect("live ID").classify_callee() else {
@@ -637,7 +654,7 @@ fn block_view_routes<S: ModuleState>(m: &Module<DynBrand, S>) -> [(&'static str,
         .functions()
         .expect("coherent function list")
         .find(|function| function.name().as_deref() == Some("f"))
-        .and_then(|function| function.entry_block())
+        .and_then(|function| function.entry_block().expect("coherent function body"))
         .expect("@f has an entry block");
     [
         (
@@ -971,7 +988,7 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
     let mutable_tree = DominatorTree::new(m.resolve(f)?)?;
     // A CFG snapshot borrows its module, so read the `Mutable` one out before
     // verification consumes the module.
-    let mutable_cfg = FunctionCfg::new(m.resolve(f)?);
+    let mutable_cfg = FunctionCfg::new(m.resolve(f)?)?;
     let mutable_edges: Vec<_> = mutable_cfg
         .edges()
         .map(|edge| (edge.start(), edge.end()))
@@ -989,7 +1006,7 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
     let read_only_tree = DominatorTree::new(function)?;
     let mut recalculated = DominatorTree::new(function)?;
     recalculated.recalculate(function)?;
-    let read_only_cfg = FunctionCfg::new(function);
+    let read_only_cfg = FunctionCfg::new(function)?;
 
     assert_eq!(read_only_cfg.function(), f);
     let read_only_edges: Vec<_> = read_only_cfg
@@ -1056,7 +1073,11 @@ fn an_inspect_pass_sees_only_read_only_instruction_views() {
             Self: 'ctx,
         {
             // Both checked walks project read-only instruction views.
-            for block in cx.function().basic_blocks() {
+            for block in cx
+                .function()
+                .basic_blocks()
+                .expect("coherent function body")
+            {
                 for instruction in block.instructions()? {
                     self.0.borrow_mut().push(capability(instruction));
                 }
@@ -1147,7 +1168,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
             let assumptions = AssumptionCache::new(function)?;
             let data_layout = function.module().data_layout();
             let query = ValueTrackingQuery::new(&data_layout).with_assumptions(&assumptions);
-            for block in function.basic_blocks() {
+            for block in function.basic_blocks().expect("coherent function body") {
                 for instruction in block.instructions()? {
                     if instruction.name().as_deref() == Some("masked") {
                         let known = compute_known_bits(instruction.to_erased(), &query)?;
@@ -1386,8 +1407,16 @@ fn a_patch_body_pass_builds_with_a_type_read_through_its_view() -> Result<(), Ir
             // The body's blocks are `ReadOnly` too: the rung mutates through
             // `patch`, not through them.
             let body = patch.function_mut();
-            let mut block_capabilities = vec![capability(body.entry_block().expect("entry"))];
-            block_capabilities.extend(body.basic_blocks().map(capability));
+            let mut block_capabilities = vec![capability(
+                body.entry_block()
+                    .expect("coherent function body")
+                    .expect("entry"),
+            )];
+            block_capabilities.extend(
+                body.basic_blocks()
+                    .expect("coherent function body")
+                    .map(capability),
+            );
             *self.block_capabilities.borrow_mut() = block_capabilities;
             let i8_ty = patch.module().i8_type();
             *self.type_capability.borrow_mut() = Some(capability(i8_ty));

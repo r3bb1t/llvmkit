@@ -151,6 +151,7 @@ fn a_half_authored_module_is_finished_on_another_thread() -> Result<(), IrError>
         let sum: IntValue<'_, i32, _> = m
             .resolve(f)?
             .basic_blocks()
+            .expect("coherent function body")
             .next()
             .expect("entry block")
             .instructions()?
@@ -205,6 +206,7 @@ fn splitting_authoring_across_threads_emits_identical_ir() -> Result<(), IrError
         let sum: IntValue<'_, i32, _> = module
             .resolve(f)?
             .basic_blocks()
+            .expect("coherent function body")
             .next()
             .expect("entry block")
             .instructions()?

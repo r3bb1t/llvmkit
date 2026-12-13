@@ -140,7 +140,10 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
             assert_eq!(effects.global_mod_ref(dispatch, counter)?, None);
             let read_instruction = |function: FunctionId<Dyn, DynBrand>| {
                 let function = read.module().resolve(function).expect("live ID");
-                let block = function.entry_block().unwrap();
+                let block = function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 read.memory_instruction(block.instructions()?.next().unwrap())
             };
             let call = read_instruction(update)?;
@@ -150,7 +153,12 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
             let bound = input.call_mod_ref(&call, &location)?;
             assert_eq!(bound, effects.global_mod_ref(update, counter)?);
             let alias = AAResults::with_basic_aa(&read, update)?.with_globals_mod_ref(&input)?;
-            let block = read.module().resolve(update)?.entry_block().unwrap();
+            let block = read
+                .module()
+                .resolve(update)?
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let load = alias.memory_instruction(block.instructions()?.nth(1).unwrap())?;
             let caller_location = load.single_access_location().unwrap();
             let combined = alias.mod_ref_at(&call, &caller_location)?;
@@ -160,11 +168,12 @@ fn editing_a_callee_refreshes_global_effects() -> IrResult<()> {
         assert_eq!(phases.read(query)??, ModRefInfo::ModRef);
         phases.edit(|editor| {
             let mut functions = editor.patch_functions()?;
-            let mut body = functions.step().expect("increment is first");
+            let mut body = functions.step()?.expect("increment is first");
             assert_eq!(body.function().id(), increment);
             let store = body
                 .function()
                 .entry_block()
+                .expect("coherent function body")
                 .unwrap()
                 .instructions()?
                 .nth(2)
@@ -294,7 +303,12 @@ fn effectful_operand_bundle_prevents_a_callers_summary() -> IrResult<()> {
                 Some(ModRefInfo::NoModRef)
             );
             assert_eq!(effects.result().global_mod_ref(caller, counter)?, None);
-            let block = read.module().resolve(caller)?.entry_block().unwrap();
+            let block = read
+                .module()
+                .resolve(caller)?
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let mut instructions = block.instructions()?;
             let call = read.memory_instruction(instructions.next().unwrap())?;
             let load = read.memory_instruction(instructions.next().unwrap())?;
@@ -424,6 +438,7 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
             let foreign_instruction = foreign
                 .resolve(foreign_update)?
                 .entry_block()
+                .expect("coherent function body")
                 .unwrap()
                 .instructions()?
                 .next()
@@ -433,6 +448,7 @@ fn module_analyses_reject_foreign_ids_with_the_same_brand() -> IrResult<()> {
                 .module()
                 .resolve(increment)?
                 .entry_block()
+                .expect("coherent function body")
                 .unwrap()
                 .instructions()?
                 .next()
@@ -477,7 +493,10 @@ fn call_effects_rule_out_a_pointer_loaded_from_another_global() -> IrResult<()> 
               effects: GlobalsModRefRead<'_, DynBrand>|
               -> IrResult<()> {
             let function = read.module().resolve(main)?;
-            let blocks = function.basic_blocks().collect::<Vec<_>>();
+            let blocks = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .collect::<Vec<_>>();
             let mut loop_instructions = blocks[1].instructions()?;
             let load = loop_instructions.nth(1).unwrap();
             let load = read.memory_instruction(load)?;
@@ -553,7 +572,10 @@ fn call_effects_include_the_actual_argument_and_guard_escaping_local_functions()
                   effects: GlobalsModRefRead<'_, DynBrand>|
                   -> IrResult<()> {
                 let function = read.module().resolve(reader)?;
-                let block = function.entry_block().unwrap();
+                let block = function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let mut instructions = block.instructions()?;
                 let call = read.memory_instruction(instructions.next().unwrap())?;
                 let load = read.memory_instruction(instructions.next().unwrap())?;

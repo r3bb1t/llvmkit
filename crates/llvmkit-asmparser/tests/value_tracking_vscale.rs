@@ -138,6 +138,7 @@ fn known_bits_of_a_vscale_call_read_the_range() {
         .expect("fixture defines @bounded");
     let call = f
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some("v"))
         .expect("@bounded defines %v")
@@ -165,6 +166,7 @@ fn a_vscale_call_is_a_power_of_two_exactly_when_the_attribute_is_present() {
             .unwrap_or_else(|| panic!("fixture defines @{name}"));
         let call = f
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .find(|instruction| instruction.name().as_deref() == Some("v"))
             .unwrap_or_else(|| panic!("@{name} defines %v"));

@@ -20,7 +20,7 @@ pub struct ForwardIdfCalculator<'read, B: ModuleBrand> {
 
 impl<'read, B: ModuleBrand> ForwardIdfCalculator<'read, B> {
     pub(crate) fn new(function: FunctionView<'read, B>, dominators: &DominatorTree) -> Self {
-        let cfg = FunctionCfg::new(function.as_function());
+        let cfg = FunctionCfg::from_admitted(function.as_function());
         let order = DominatorTraversal::new(function, dominators, &cfg);
         Self { cfg, order }
     }
@@ -149,7 +149,7 @@ impl<B: ModuleBrand> DominatorTraversal<B> {
         let mut blocks = Vec::new();
         let mut parents = HashMap::new();
         let owner = function.module().id();
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let id = block.id();
             let slot = block.as_basic_block().slot_trusting_same_module();
             blocks.push((id, dominators.dominator_depth(slot)));
@@ -159,7 +159,10 @@ impl<B: ModuleBrand> DominatorTraversal<B> {
         }
         // SemiNCAInfo::runDFS and attachNewSubtree append dominator-tree
         // children in CFG discovery order.
-        let entry = function.entry_block().map(|block| block.id());
+        let entry = function
+            .as_function()
+            .stored_entry_block()
+            .map(|block| block.id());
         let mut children = HashMap::<_, Vec<_>>::new();
         let mut pending: Vec<_> = entry.into_iter().collect();
         let mut visited = HashSet::new();

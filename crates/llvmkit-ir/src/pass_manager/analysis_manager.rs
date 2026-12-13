@@ -2399,7 +2399,7 @@ mod tests {
         let dt: &DominatorTree =
             <Reqs as AnalysisSelector<'_, DynBrand, DominatorTreeAnalysis, Idx0>>::select(&refs);
         let entry_view = function
-            .entry_block()
+            .entry_block()?
             .map(|bb| dt.is_reachable_from_entry(bb));
         assert_eq!(entry_view, Some(true));
         Ok(())
@@ -2446,7 +2446,7 @@ mod tests {
         // branch to it, so `entry.split` now dominates `next`.
         // The block to split comes from the unverified module itself: a
         // `FunctionView`'s blocks are `ReadOnly` and have no `split_at`.
-        let entry_bb = m.resolve(f)?.entry_block().expect("definition");
+        let entry_bb = m.resolve(f)?.entry_block()?.expect("definition");
         let terminator = entry_bb.terminator()?.expect("terminated");
         let new_bb = entry_bb.split_at(&mut key, &terminator, "entry.split")?;
         let new_label = new_bb.id();

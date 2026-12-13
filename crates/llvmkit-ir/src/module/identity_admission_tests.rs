@@ -273,7 +273,7 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     let (live, _) = cursor.step().expect("second add");
     let view = dead.as_view();
     let opcode = view.opcode();
-    let block = function.as_function().entry_block().expect("definition");
+    let block = function.as_function().entry_block()?.expect("definition");
     let before = block.instructions()?;
     assert_eq!(ir.instruction_count()?, 2);
     let detached = dead.detach_from_parent(&mut key)?;
@@ -291,7 +291,7 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     assert!(view.as_computation().is_none());
     let live = live.as_view();
     assert!(live.placed().is_some());
-    let retained = function.as_function().entry_block().expect("definition");
+    let retained = function.as_function().entry_block()?.expect("definition");
     let history = retained.placed_instructions()?;
     assert!(retained.first_insertion_anchor()?.is_some());
     assert_eq!(

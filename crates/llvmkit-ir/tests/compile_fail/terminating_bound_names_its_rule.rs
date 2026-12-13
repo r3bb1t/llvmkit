@@ -44,6 +44,7 @@ impl<B: ModuleBrand> FunctionPass<B> for CloseThroughHelper {
         let terminator = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition")
             .placed_instructions()?
             .last()

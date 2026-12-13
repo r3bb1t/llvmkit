@@ -251,7 +251,7 @@ fn remove_incoming_never_deletes_an_emptied_phi() -> Result<(), IrError> {
     // upstream's `DeletePHIIfEmpty` path which would have erased it.
     let still_there = m
         .resolve(f)?
-        .basic_blocks()
+        .basic_blocks()?
         .find(|bb| bb.name().as_deref() == Some("join"))
         .expect("join block")
         .instructions()?

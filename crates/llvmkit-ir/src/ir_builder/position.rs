@@ -336,7 +336,7 @@ where
             return Availability::Unknown;
         }
         let blocks: HashSet<_> = function
-            .basic_blocks()
+            .stored_basic_blocks()
             .map(|block| block.slot_trusting_same_module())
             .collect();
         if !blocks.contains(&parent) || !blocks.contains(&target.slot_trusting_same_module()) {
@@ -344,7 +344,7 @@ where
         }
         // An open block or a forward successor can still add a path. Avoid
         // treating a temporary dominance answer as evidence.
-        if function.basic_blocks().any(|block| {
+        if function.stored_basic_blocks().any(|block| {
             !block
                 .stored_last_instruction()
                 .is_some_and(|last| last.is_terminator())

@@ -22,7 +22,7 @@ fn instructions(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
 }
 
@@ -32,6 +32,7 @@ fn single_accesses<'read>(
 ) -> Vec<MemoryLocation<'read, SpaceDyn, DynBrand>> {
     function
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .filter_map(|instruction| {
             read.memory_instruction(instruction)
@@ -370,7 +371,12 @@ fn empty_aa_chain_dispatches_instruction_mod_ref() {
         .as_view()
         .functions()
         .expect("coherent function list")
-        .filter(|function| function.entry_block().is_some());
+        .filter(|function| {
+            function
+                .entry_block()
+                .expect("coherent function body")
+                .is_some()
+        });
 
     for expected in [
         &[
@@ -384,6 +390,7 @@ fn empty_aa_chain_dispatches_instruction_mod_ref() {
         let query = AAResults::without_providers(&read, function.id()).unwrap();
         let accesses: Vec<_> = function
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .map(|instruction| read.memory_instruction(instruction).unwrap())
             .collect();
@@ -460,6 +467,7 @@ define void @second() {
         .unwrap();
     let sibling_store = sibling
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .instructions()
         .expect("live fixture block")
@@ -608,6 +616,7 @@ fn basic_aa_partial_alias_offset_reverses() {
     let location = |name| {
         let load = function
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .find(|instruction| instruction.name().as_deref() == Some(name))
             .unwrap();
@@ -1104,7 +1113,12 @@ fn basic_aa_strips_returned_operands_and_invariant_groups() {
         .module()
         .functions()
         .expect("coherent function list")
-        .find(|function| function.entry_block().is_some())
+        .find(|function| {
+            function
+                .entry_block()
+                .expect("coherent function body")
+                .is_some()
+        })
         .unwrap();
     let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let locations: Vec<_> = instructions(&module)

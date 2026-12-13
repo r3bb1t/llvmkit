@@ -95,7 +95,7 @@ fn evaluate<B: ModuleBrand>(
     // Same-size accesses with different IR types are still different entries.
     for instruction in alias
         .function()
-        .basic_blocks()
+        .stored_basic_blocks()
         .flat_map(|block| block.stored_instructions())
     {
         let (pointer, access_type, decorated) = match instruction.classify() {

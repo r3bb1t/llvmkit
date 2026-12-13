@@ -44,7 +44,7 @@
 //!         'ctx: 'm,
 //!         Self: 'ctx,
 //!     {
-//!         let _blocks = cx.function().basic_blocks().count();
+//!         let _blocks = cx.function().basic_blocks()?.count();
 //!         Ok(cx.done())
 //!     }
 //! }
@@ -2653,7 +2653,7 @@ where
     let mut preserved = PreservedAnalyses::all();
     for function in module.functions()? {
         // `F.isDeclaration()`: only a definition has a body to run over.
-        if function.entry_block().is_none() {
+        if function.entry_block()?.is_none() {
             continue;
         }
         let pass_pa = run(function, fam)?;

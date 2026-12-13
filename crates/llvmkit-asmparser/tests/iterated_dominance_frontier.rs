@@ -32,6 +32,7 @@ E:
     ) -> IrResult<()> {
         let [_, b, _, d, e] = function
             .basic_blocks()
+            .expect("coherent function body")
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
@@ -70,7 +71,13 @@ fn check_alloca_phi_blocks(source: &str, function_name: &str, expected: &[&str])
     let function = module.function_dyn(function_name).unwrap();
     let check = |function: FunctionView<'_, DynBrand>,
                  frontier: ForwardIdfCalculator<'_, DynBrand>| {
-        let allocation = find_alloca(function.entry_block().unwrap().instructions()?);
+        let allocation = find_alloca(
+            function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap()
+                .instructions()?,
+        );
         let blocks = alloca_phi_blocks(allocation, &frontier)?.unwrap();
         let names: Vec<_> = blocks
             .iter()
@@ -147,6 +154,7 @@ fn alloca_placement_rejects_another_function() -> IrResult<()> {
             .resolve(second)
             .expect("live ID")
             .entry_block()
+            .expect("coherent function body")
             .unwrap();
         let allocation = find_alloca(entry.instructions()?);
         assert!(matches!(
@@ -170,6 +178,7 @@ fn liveness_prunes_dead_phi_placement() -> IrResult<()> {
     ) -> IrResult<()> {
         let [entry, left, right, join] = function
             .basic_blocks()
+            .expect("coherent function body")
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
@@ -211,6 +220,7 @@ fn liveness_keeps_a_phi_for_a_read_that_can_be_undef() -> IrResult<()> {
     ) -> IrResult<()> {
         let [entry, writes, reads] = function
             .basic_blocks()
+            .expect("coherent function body")
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
@@ -251,7 +261,13 @@ fn idf_refuses_blocks_outside_its_function() -> IrResult<()> {
         let mut functions = module.as_view().functions()?;
         (
             functions.next().unwrap().id(),
-            functions.next().unwrap().entry_block().unwrap().id(),
+            functions
+                .next()
+                .unwrap()
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap()
+                .id(),
         )
     };
     let foreign_block = other_module
@@ -260,6 +276,7 @@ fn idf_refuses_blocks_outside_its_function() -> IrResult<()> {
         .next()
         .unwrap()
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .id();
     let check = move |frontier: ForwardIdfCalculator<'_, DynBrand>| {

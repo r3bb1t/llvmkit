@@ -22,7 +22,11 @@ impl<B: ModuleBrand> FunctionPass<B> for InvokeNoRemove {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let bb = reshape.function().entry_block().expect("entry");
+        let bb = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("entry");
         // `InvokeEdit` has no `remove_*`: an invoke edge is not removable.
         reshape.edit_invoke(bb.id())?.remove_normal();
         Ok(reshape.done())

@@ -34,6 +34,7 @@ fn block_by_name<'m>(
         .resolve(function)
         .expect("live ID")
         .basic_blocks()
+        .expect("coherent function body")
         .find(|block| block.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
 }
@@ -51,6 +52,7 @@ fn block_by_id<'m>(
         .resolve(function_id)
         .expect("live ID")
         .basic_blocks()
+        .expect("coherent function body")
         .find(|block| block.id() == id)
         .unwrap_or_else(|| panic!("@{function} holds the block"))
 }
@@ -77,7 +79,8 @@ fn single_predecessor<S: BlockTerminationState>(
     let function = module
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
-    let cfg = FunctionCfg::new(module.resolve(function).expect("live ID"));
+    let cfg = FunctionCfg::new(module.resolve(function).expect("live ID"))
+        .expect("fixture CFG is coherent");
     let mut predecessors = cfg.predecessors(block.id());
     let first = predecessors.next()?;
     predecessors.next().is_none().then_some(first)
@@ -94,7 +97,8 @@ fn predecessor_names(
     let function_id = module
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
-    let cfg = FunctionCfg::new(module.resolve(function_id).expect("live ID"));
+    let cfg = FunctionCfg::new(module.resolve(function_id).expect("live ID"))
+        .expect("fixture CFG is coherent");
     let mut names: Vec<String> = cfg
         .predecessors(id)
         .map(|predecessor| {
@@ -369,6 +373,7 @@ fn drop_source_atom_on_split() -> Result<(), IrError> {
         let bb = m
             .resolve(func)?
             .basic_blocks()
+            .expect("coherent function body")
             .next_back()
             .expect("F->back()");
         // Split at `ret void`.
@@ -388,6 +393,7 @@ fn drop_source_atom_on_split() -> Result<(), IrError> {
         let bb = m
             .resolve(func)?
             .basic_blocks()
+            .expect("coherent function body")
             .next_back()
             .expect("F->back()");
         // Split at `ret void`.
@@ -568,14 +574,22 @@ fn split_before_moves_the_split_points_debug_records_ahead_of_the_new_branch() -
     let m = key.module();
     let func = m.function_dyn("func").expect("fixture defines @func");
 
-    let bb = m.resolve(func)?.entry_block().expect("F->getEntryBlock()");
+    let bb = m
+        .resolve(func)?
+        .entry_block()
+        .expect("coherent function body")
+        .expect("F->getEntryBlock()");
     let split_point = bb
         .instructions()?
         .nth_back(1)
         .expect("std::prev(BB.end(), 2): store i32 2, ptr %1");
     bb.split_before(&mut key, &split_point, "before")?;
 
-    let bb_before = m.resolve(func)?.entry_block().expect("F->getEntryBlock()");
+    let bb_before = m
+        .resolve(func)?
+        .entry_block()
+        .expect("coherent function body")
+        .expect("F->getEntryBlock()");
     let branch = bb_before
         .terminator()?
         .expect("std::prev(BBBefore.end()): br label %1 (new)");
@@ -632,7 +646,11 @@ fn assert_split_before_retargets_every_edge(
         }
         let t_id = block_by_name(module, function, "t").id();
         let function_id = module.function_dyn(function).expect("fixture function");
-        for block in module.resolve(function_id)?.basic_blocks() {
+        for block in module
+            .resolve(function_id)?
+            .basic_blocks()
+            .expect("coherent function body")
+        {
             if block.name().as_deref() != Some("new")
                 && block.successors()?.any(|successor| successor == t_id)
             {

@@ -32,9 +32,10 @@ join:
 ";
     let module = parse_dynamic(source).unwrap().verify()?;
     let function = module.resolve(module.function_dyn("f").unwrap())?;
-    let cfg = FunctionCfg::new(function);
+    let cfg = FunctionCfg::new(function)?;
     let [_, parallel, _, only, join] = function
         .basic_blocks()
+        .expect("coherent function body")
         .map(|block| block.id())
         .collect::<Vec<_>>()
         .try_into()
@@ -85,7 +86,11 @@ join:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let assembly = function.basic_blocks().nth(1).unwrap();
+            let assembly = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .nth(1)
+                .unwrap();
             assert!(matches!(
                 editor
                     .edit_callbr(assembly.id())?
@@ -165,7 +170,11 @@ indirect:
         let function = module.function_dyn("f").unwrap();
         let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let mut call = editor.edit_callbr(entry.id())?;
                 let result = match edge {
                     Edge::Fallthrough => call.split_default("rejected"),
@@ -181,6 +190,7 @@ indirect:
                     let indirect = editor
                         .function()
                         .basic_blocks()
+                        .expect("coherent function body")
                         .find(|block| block.name().as_deref() == Some("indirect"))
                         .unwrap();
                     assert_eq!(
@@ -238,10 +248,14 @@ impl FunctionPass<DynBrand> for InsertTerminatorResult {
     {
         let mut editor = context.mutate();
         let function = editor.function();
-        let entry = function.entry_block().unwrap();
+        let entry = function
+            .entry_block()
+            .expect("coherent function body")
+            .unwrap();
         let value = entry.instructions()?.last().unwrap().to_erased();
         if let Some(unwind) = function
             .basic_blocks()
+            .expect("coherent function body")
             .find(|block| block.name().as_deref() == Some("unwind"))
         {
             let instructions: Vec<_> = unwind
@@ -264,6 +278,7 @@ impl FunctionPass<DynBrand> for InsertTerminatorResult {
         }
         let target = function
             .basic_blocks()
+            .expect("coherent function body")
             .find(|block| block.name().as_deref() == Some("target"))
             .unwrap();
         editor.insert_phi_dyn(target.id(), value.ty(), &[(value.id(), entry.id())])?;
@@ -352,6 +367,7 @@ shared:
             let block = |name| {
                 function
                     .basic_blocks()
+                    .expect("coherent function body")
                     .find(|block| block.name().as_deref() == Some(name))
                     .unwrap()
             };
@@ -404,6 +420,7 @@ join:
             let block = |name| {
                 function
                     .basic_blocks()
+                    .expect("coherent function body")
                     .find(|block| block.name().as_deref() == Some(name))
                     .unwrap()
                     .id()
@@ -467,6 +484,7 @@ exit:
             let header = editor
                 .function()
                 .basic_blocks()
+                .expect("coherent function body")
                 .find(|block| block.name().as_deref() == Some("header"))
                 .unwrap();
             let terminator = header.instructions()?.last().unwrap();
@@ -535,8 +553,8 @@ exit:
                     DominatorTree::new(function.module().resolve(function.id()).expect("live ID"))
                         .expect("coherent fixture function");
                 assert!(repaired.result().is_reachable_from_entry(forward));
-                for block in function.basic_blocks() {
-                    for other in function.basic_blocks() {
+                for block in function.basic_blocks().expect("coherent function body") {
+                    for other in function.basic_blocks().expect("coherent function body") {
                         assert_eq!(
                             repaired.result().dominates_block(block, other),
                             fresh.dominates_block(block, other),
@@ -582,7 +600,7 @@ unwind:
         phases.read(|_: Dominators<'_, DynBrand>| ())?;
         let forward = phases.edit(|editor| {
             let function = editor.function();
-            let mut blocks = function.basic_blocks();
+            let mut blocks = function.basic_blocks().expect("coherent function body");
             let entry = blocks.next().unwrap();
             let call = blocks.next().unwrap();
             for block in blocks {
@@ -608,7 +626,7 @@ unwind:
         })?;
         phases.read(
             move |function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, DynBrand>| {
-                let mut blocks = function.basic_blocks();
+                let mut blocks = function.basic_blocks().expect("coherent function body");
                 let _entry = blocks.next().unwrap();
                 let invoke = blocks.next().unwrap().instructions()?.last().unwrap();
                 let forwarding_block = blocks.next().unwrap();
@@ -654,6 +672,7 @@ exit:
     let function = module.resolve(module.function_dyn("f").unwrap())?;
     let observed: Vec<_> = function
         .basic_blocks()
+        .expect("coherent function body")
         .map(|block| {
             Ok(block
                 .first_insertion_anchor()?
@@ -707,7 +726,7 @@ other:
         let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
             phases.edit(|editor| {
                 let function = editor.function();
-                let mut blocks = function.basic_blocks();
+                let mut blocks = function.basic_blocks().expect("coherent function body");
                 let entry = blocks.next().unwrap();
                 let start = entry.id();
                 let join = blocks.next().unwrap().id();
@@ -724,7 +743,12 @@ other:
                         let mut changes = editor.pending_cfg_updates();
                         assert_eq!(changes.len(), 2);
                         assert!(changes.all(|update| update.is_insert()));
-                        assert!(function.basic_blocks().any(|block| block.id() == forward));
+                        assert!(
+                            function
+                                .basic_blocks()
+                                .expect("coherent function body")
+                                .any(|block| block.id() == forward)
+                        );
                         assert_eq!(module.resolve(forward)?.to_erased().num_uses(), 1);
                         assert_eq!(
                             destination

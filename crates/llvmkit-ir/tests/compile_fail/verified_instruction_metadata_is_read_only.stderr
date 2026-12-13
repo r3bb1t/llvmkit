@@ -7,5 +7,5 @@ error[E0599]: no method named `set_instruction_metadata` found for mutable refer
 help: there is a method `instruction_count` with a similar name, but with different arguments
  --> src/module.rs
   |
-  |     pub fn instruction_count(&'ctx self) -> usize {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     pub fn instruction_count(&self) -> usize {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -54,6 +54,7 @@ fn a_value_with_a_million_uses_is_built_in_linear_time() {
             .resolve(function)
             .expect("live ID")
             .entry_block()
+            .expect("coherent function body")
             .expect("@f has a body")
             .instructions()
             .expect("live fixture block")
@@ -115,6 +116,7 @@ fn a_function_of_two_hundred_thousand_blocks_parses_in_linear_time() {
             .resolve(function)
             .expect("live ID")
             .basic_blocks()
+            .expect("coherent function body")
             .collect();
         assert_eq!(blocks.len(), BLOCKS + 1);
         assert_eq!(
@@ -160,6 +162,7 @@ fn a_switch_naming_every_block_first_parses_in_linear_time() {
             .resolve(function)
             .expect("live ID")
             .basic_blocks()
+            .expect("coherent function body")
             .collect();
         assert_eq!(blocks.len(), BLOCKS + 1);
         assert_eq!(
@@ -232,6 +235,7 @@ fn erasing_every_user_of_one_value_is_linear() {
             .resolve(f)
             .expect("live ID")
             .entry_block()
+            .expect("coherent function body")
             .expect("the block remains");
         assert!(
             entry.is_empty().expect("live entry block"),

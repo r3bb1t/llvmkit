@@ -51,7 +51,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveEdge {
         let mut reshape = cx.mutate();
         let from = reshape
             .function()
-            .basic_blocks()
+            .basic_blocks()?
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_cond_br(from.id())?.remove_then()?;
@@ -81,7 +81,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectEmptyEdge<B> {
         let mut reshape = cx.mutate();
         let from = reshape
             .function()
-            .basic_blocks()
+            .basic_blocks()?
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         // `new_to` has no leading phis, so no incoming values are supplied.

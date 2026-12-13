@@ -78,7 +78,14 @@ pub struct FunctionCfg<'ctx, B: ModuleBrand + 'ctx> {
 impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
     /// Build a fresh CFG snapshot from the function's current terminators.
     /// A function of either capability: building the snapshot only reads it.
-    pub fn new<C: Capability>(function: FunctionValue<'ctx, Dyn, B, C>) -> Self {
+    pub fn new<C: Capability>(function: FunctionValue<'ctx, Dyn, B, C>) -> IrResult<Self> {
+        function
+            .module
+            .require_live(function.slot_trusting_same_module())?;
+        Ok(Self::from_admitted(function))
+    }
+
+    pub(super) fn from_admitted<C: Capability>(function: FunctionValue<'ctx, Dyn, B, C>) -> Self {
         let module = function.module();
         let module_ref = function.module;
         let label_ty = module.label_type().as_type().slot_trusting_same_module();
@@ -86,7 +93,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionCfg<'ctx, B> {
         let mut predecessors: HashMap<ValueSlot, Vec<ValueSlot>> = HashMap::new();
         let mut edges = Vec::new();
 
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let block = block.as_dyn();
             let succ_ids = successor_ids(&block);
             let block_id = block.to_erased().slot_trusting_same_module();

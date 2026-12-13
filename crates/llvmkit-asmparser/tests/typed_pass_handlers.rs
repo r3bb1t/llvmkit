@@ -46,6 +46,7 @@ landingpad:
         .last()
         .unwrap()
         .basic_blocks()
+        .expect("coherent function body")
         .last()
         .unwrap();
     let (landingpad, ret) = {
@@ -100,14 +101,20 @@ fn handler_parameters_infer_and_share_the_analysis() -> IrResult<()> {
         second: Dominators<'_, DynBrand>,
     ) {
         assert!(
-            first
-                .result()
-                .is_reachable_from_entry(function.entry_block().unwrap())
+            first.result().is_reachable_from_entry(
+                function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+            )
         );
         assert!(
-            second
-                .result()
-                .is_reachable_from_entry(function.entry_block().unwrap())
+            second.result().is_reachable_from_entry(
+                function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+            )
         );
     }
 
@@ -153,7 +160,7 @@ fn find_dead(
     function: FunctionView<'_, DynBrand>,
     dom: Dominators<'_, DynBrand>,
 ) -> IrResult<Option<ValueId<DynBrand>>> {
-    let Some(entry) = function.entry_block() else {
+    let Some(entry) = function.entry_block().expect("coherent function body") else {
         return Ok(None);
     };
     assert!(dom.result().is_reachable_from_entry(entry));
@@ -167,7 +174,7 @@ fn find_non_terminator<'read>(
     function: FunctionView<'read, DynBrand>,
     id: ValueId<DynBrand>,
 ) -> IrResult<llvmkit_ir::NonTerminator<'read, DynBrand, llvmkit_ir::ReadOnly>> {
-    for block in function.basic_blocks() {
+    for block in function.basic_blocks().expect("coherent function body") {
         if let Some(instruction) = block
             .instructions()?
             .find(|inst| inst.to_erased().id() == id)
@@ -209,7 +216,11 @@ fn inspect_then_patch_lends_an_editor_after_the_read() -> IrResult<()> {
 }
 
 fn split(editor: &mut CfgEditor<'_, DynBrand>) -> IrResult<()> {
-    let entry = editor.function().entry_block().unwrap();
+    let entry = editor
+        .function()
+        .entry_block()
+        .expect("coherent function body")
+        .unwrap();
     let before = entry.instructions()?.last().unwrap();
     editor.split_block(entry.id(), &before, "split")?;
     Ok(())
@@ -237,8 +248,18 @@ fn two_phase_cfg_edits_repair_cached_dominators() -> IrResult<()> {
 }
 
 fn check_split(function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, DynBrand>) {
-    let last = function.basic_blocks().last().unwrap();
-    assert_eq!(function.basic_blocks().count(), 2);
+    let last = function
+        .basic_blocks()
+        .expect("coherent function body")
+        .last()
+        .unwrap();
+    assert_eq!(
+        function
+            .basic_blocks()
+            .expect("coherent function body")
+            .count(),
+        2
+    );
     assert!(dominators.result().is_reachable_from_entry(last));
 }
 
@@ -259,10 +280,17 @@ fn body_edits_refuse_instructions_from_another_function() -> IrResult<()> {
                     .expect("coherent function list")
                     .find(|candidate| candidate.id() != editor.function().id())
                     .unwrap();
-                let target = other.entry_block().unwrap().instructions()?.next().unwrap();
+                let target = other
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?
+                    .next()
+                    .unwrap();
                 let local = editor
                     .function()
                     .entry_block()
+                    .expect("coherent function body")
                     .unwrap()
                     .instructions()?
                     .next()
@@ -322,6 +350,7 @@ fn typed_alias_analysis_refreshes_after_a_pointer_operand_edit() -> IrResult<()>
     ) -> IrResult<AliasResult> {
         let accesses = function
             .entry_block()
+            .expect("coherent function body")
             .unwrap()
             .instructions()?
             .filter_map(|instruction| {
@@ -410,6 +439,7 @@ fn failed_edit_recomputes_before_the_next_read() -> IrResult<()> {
     ) -> usize {
         function
             .basic_blocks()
+            .expect("coherent function body")
             .filter(|block| dom.result().is_reachable_from_entry(*block))
             .count()
     }
@@ -482,7 +512,7 @@ impl<'ctx> ModuleAnalysis<'ctx, DynBrand> for InstructionCount {
         Ok(Count(
             module
                 .functions()?
-                .flat_map(|f| f.basic_blocks())
+                .flat_map(|f| f.basic_blocks().expect("coherent function body"))
                 .map(|block| block.instruction_count())
                 .sum::<IrResult<_>>()?,
         ))
@@ -542,7 +572,7 @@ fn inspect_count(
 
 fn erase_in_module(editor: &mut ModuleEditor<'_, DynBrand>, id: ValueId<DynBrand>) -> IrResult<()> {
     let mut functions = editor.patch_functions()?;
-    let mut body = functions.step().ok_or(IrError::ForeignValueId)?;
+    let mut body = functions.step()?.ok_or(IrError::ForeignValueId)?;
     let dead = find_non_terminator(body.function(), id)?;
     body.erase(&dead)
 }
@@ -558,7 +588,7 @@ fn module_handlers_infer_requirements_and_apply_owned_plans() -> IrResult<()> {
         assert_eq!(count.result().0, 2);
         for block in module
             .functions()?
-            .flat_map(|function| function.basic_blocks())
+            .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         {
             if let Some(inst) = block
                 .instructions()?
@@ -605,6 +635,7 @@ fn iterative_module_reads_refresh_both_analysis_scopes_after_a_failed_edit() -> 
     ) -> IrResult<ValueId<DynBrand>> {
         let inst = function
             .entry_block()
+            .expect("coherent function body")
             .unwrap()
             .instructions()?
             .next()
@@ -780,6 +811,7 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
         let gep = patch
             .function()
             .entry_block()
+            .expect("coherent function body")
             .unwrap()
             .instructions()?
             .next()
@@ -823,7 +855,7 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
         |_: ModuleView<'_, DynBrand>| Some(()),
         |editor, ()| {
             let mut cursor = editor.patch_functions()?;
-            let mut patch = cursor.step().expect("definition");
+            let mut patch = cursor.step()?.expect("definition");
             fold(&mut patch, 1)?;
             assert!(patch.is_dirty());
             fold(&mut patch, 2)?;

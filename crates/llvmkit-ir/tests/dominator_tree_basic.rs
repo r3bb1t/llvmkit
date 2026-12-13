@@ -271,7 +271,7 @@ fn duplicate_edges_do_not_dominate_successor() -> Result<(), IrError> {
         .position_at_end(join)?
         .ret(p)?;
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     let edge: BasicBlockEdge<_> = cfg.edges().next().expect("conditional branch has an edge");
     let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
 

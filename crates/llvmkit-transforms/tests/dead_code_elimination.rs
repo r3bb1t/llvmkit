@@ -20,7 +20,7 @@ fn optimized(source: &str) -> IrResult<Module<DynBrand, Verified>> {
 
 fn opcodes(function: FunctionView<'_, DynBrand>) -> IrResult<Vec<Opcode>> {
     let mut opcodes = Vec::new();
-    for block in function.basic_blocks() {
+    for block in function.basic_blocks().expect("coherent function body") {
         opcodes.extend(
             block
                 .instructions()?
@@ -67,7 +67,10 @@ define i32 @bundle2(ptr %P) {
 "#;
     let module = parse_dynamic(source).unwrap().verify()?;
     let function = module.resolve(module.function_dyn("bundle2").unwrap())?;
-    let entry = function.entry_block().unwrap();
+    let entry = function
+        .entry_block()
+        .expect("coherent function body")
+        .unwrap();
     let call = entry.instructions()?.next().unwrap();
     let Classified::Inst(InstructionKind::Call(call)) = call.classify() else {
         panic!("expected llvm.assume as the first instruction");

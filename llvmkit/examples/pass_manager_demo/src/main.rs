@@ -27,19 +27,19 @@ use llvmkit::transforms::{InstSimplifyPass, dce};
 fn report_function<B: ModuleBrand>(
     function: FunctionView<'_, B>,
     dominators: Dominators<'_, B>,
-) -> String {
+) -> Result<String, IrError> {
     let entry = function
-        .entry_block()
+        .entry_block()?
         .expect("demo function has an entry block");
     let merge = function
-        .basic_blocks()
+        .basic_blocks()?
         .find(|block| block.name().as_deref() == Some("merge"))
         .expect("demo function has a merge block");
-    format!(
+    Ok(format!(
         "function_pass {} entry_dominates_merge={}",
         function.name().unwrap_or_default(),
         dominators.result().dominates_block(entry, merge)
-    )
+    ))
 }
 
 pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError> {
@@ -92,12 +92,12 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
         .expect("demo function is present");
     let entry = m
         .resolve(function)?
-        .entry_block()
+        .entry_block()?
         .expect("demo function has an entry block")
         .id();
     let merge = m
         .resolve(function)?
-        .basic_blocks()
+        .basic_blocks()?
         .find(|bb| bb.name().as_deref() == Some("merge"))
         .expect("demo function has a merge block")
         .id();
@@ -136,7 +136,8 @@ pub fn run_demo<B: ModuleBrand>(m: Module<B>) -> Result<(String, String, String)
         let lines = Rc::clone(&lines);
         inspect_function(
             move |view: FunctionView<'_, B>, dominators: Dominators<'_, B>| {
-                lines.borrow_mut().push(report_function(view, dominators));
+                lines.borrow_mut().push(report_function(view, dominators)?);
+                Ok::<(), IrError>(())
             },
         )
     };

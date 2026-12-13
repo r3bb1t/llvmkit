@@ -81,7 +81,7 @@ fn rejected_head_phi_name_preserves_prior_block_and_suffix() -> IrResult<()> {
     ));
     assert!(ir.as_view().analysis_revision() == before);
     assert_eq!(ir.core_ref().context().value_count(), count);
-    assert_eq!(function.basic_blocks().len(), 1);
+    assert_eq!(function.basic_blocks()?.len(), 1);
     assert_eq!(entry.name().as_deref(), Some("head"));
     assert_eq!(table.lookup("head1"), None);
     assert_eq!(table.last_unique.get(), 0);
@@ -96,7 +96,7 @@ fn rejected_head_phi_name_preserves_prior_block_and_suffix() -> IrResult<()> {
     assert_eq!(params[1].name().as_deref(), Some("head13"));
     assert_eq!(params[2].name(), None);
     assert_eq!(table.last_unique.get(), 3);
-    assert_eq!(function.basic_blocks().len(), 2);
+    assert_eq!(function.basic_blocks()?.len(), 2);
     ir.core_ref().require_coherent()
 }
 
@@ -141,7 +141,7 @@ fn parameter_block_names_are_checked_before_insertion() -> IrResult<()> {
     ));
     assert!(ir.as_view().analysis_revision() == before);
     assert_eq!(ir.core_ref().context().value_count(), count);
-    assert_eq!(function.basic_blocks().len(), 0);
+    assert_eq!(function.basic_blocks()?.len(), 0);
     ir.core_ref().require_coherent()
 }
 
@@ -173,7 +173,7 @@ fn suffix_exhaustion_inside_a_parameter_batch_is_atomic() -> IrResult<()> {
     ));
     assert!(ir.as_view().analysis_revision() == before);
     assert_eq!(ir.core_ref().context().value_count(), count);
-    assert_eq!(function.basic_blocks().len(), 0);
+    assert_eq!(function.basic_blocks()?.len(), 0);
     assert!(table.by_name.borrow().is_empty());
     assert_eq!(table.last_unique.get(), 0);
     let (block, params) =
@@ -353,7 +353,7 @@ fn invalid_head_phi_type_refuses_block_publication() -> IrResult<()> {
         ))
     ));
     assert!(ir.as_view().analysis_revision() == before);
-    assert_eq!(function.basic_blocks().len(), 0);
+    assert_eq!(function.basic_blocks()?.len(), 0);
     assert!(function.data().symbol_table.lookup("head").is_none());
     Ok(())
 }

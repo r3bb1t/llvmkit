@@ -28,7 +28,11 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseUnderBuilder {
         Self: 'ctx,
     {
         let mut patch = cx.mutate();
-        let entry = patch.function().entry_block().expect("definition");
+        let entry = patch
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("definition");
         let anchor = entry.placed_instructions()?.next().expect("instruction");
         let doomed = entry
             .instructions()?

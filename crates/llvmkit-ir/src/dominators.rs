@@ -541,9 +541,9 @@ impl DominatorTree {
 fn compute<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     function: FunctionValue<'ctx, Dyn, B, C>,
 ) -> DominatorTree {
-    let cfg = FunctionCfg::new(function);
+    let cfg = FunctionCfg::from_admitted(function);
     let blocks: Vec<_> = function
-        .basic_blocks()
+        .stored_basic_blocks()
         .map(|block| block.to_erased().slot_trusting_same_module())
         .collect();
     let dominance = compute_block_dominance(
@@ -691,7 +691,7 @@ fn compute_predecessors<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     cfg: &FunctionCfg<'ctx, B>,
 ) -> HashMap<ValueSlot, Vec<ValueSlot>> {
     function
-        .basic_blocks()
+        .stored_basic_blocks()
         .map(|bb| {
             let block_id = bb.to_erased().slot_trusting_same_module();
             (block_id, cfg.predecessor_slots(block_id).to_vec())
@@ -703,7 +703,7 @@ fn compute_instruction_maps<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     function: FunctionValue<'ctx, Dyn, B, C>,
 ) -> HashMap<ValueSlot, InstructionPosition> {
     let mut positions = HashMap::new();
-    for block in function.basic_blocks() {
+    for block in function.stored_basic_blocks() {
         let block_id = block.to_erased().slot_trusting_same_module();
         for (index, inst) in block.stored_instructions().enumerate() {
             let inst_id = inst.to_erased().slot_trusting_same_module();

@@ -81,6 +81,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectInvokeEdge<B> {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry");
         let mut invoke = reshape.edit_invoke(entry.id())?;
         match self.which {
@@ -245,6 +246,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectCallBrEdge<B> {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry");
         let mut callbr = reshape.edit_callbr(entry.id())?;
         let redirected = match self.edge {
@@ -534,6 +536,7 @@ impl<B: ModuleBrand> FunctionPass<B> for ReachOutsideFunction<B> {
                     .expect("@other is in the module");
                 let anchor = other
                     .entry_block()
+                    .expect("coherent function body")
                     .expect("@other has a body")
                     .placed_instructions()?
                     .next()
@@ -722,6 +725,7 @@ impl<B: ModuleBrand> FunctionPass<B> for AllocaBeforeEntryTerminator {
         let terminator = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry")
             .placed_instructions()?
             .last()
@@ -779,6 +783,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveCondBrArm {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry");
         let cond_br = reshape.edit_cond_br(entry.id())?;
         if self.remove_then {
@@ -893,6 +898,7 @@ impl<B: ModuleBrand> FunctionPass<B> for SwitchCaseOp<B> {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry");
         let mut switch = reshape.edit_switch(entry.id())?;
         if self.remove {
@@ -1032,6 +1038,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectSwitchSuccessor<B> {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry");
         let mut switch = reshape.edit_switch(entry.id())?;
         switch.redirect_successor(self.old_to, self.new_to, &self.phi_values)?;
@@ -1185,6 +1192,7 @@ impl<B: ModuleBrand> FunctionPass<B> for AssertUneditable {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has entry");
         let edit = reshape.edit_terminator(entry.id())?;
         let TermEdit::Uneditable(view) = edit else {

@@ -4,7 +4,7 @@ use llvmkit_ir::{IrResult, ModuleBrand, ModuleEditor};
 
 fn declare<B: ModuleBrand>(mut rewrite: ModuleEditor<'_, B>) -> IrResult<()> {
     let mut functions = rewrite.patch_functions().expect("coherent function list");
-    if let Some(patch) = functions.step() {
+    if let Some(patch) = functions.step().expect("coherent function cursor") {
         functions.globals().add_global("overlap", 0i32)?;
         let _ = patch.done();
     }

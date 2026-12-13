@@ -13,6 +13,7 @@ fn check_eligibility(source: &str, cases: &[(&str, &str, bool)]) {
             .unwrap();
         let allocation = function
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .find_map(|instruction| {
                 let Classified::Inst(InstructionKind::Alloca(allocation)) = instruction.classify()

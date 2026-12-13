@@ -35,6 +35,7 @@ impl<B: ModuleBrand> FunctionPass<B> for SplitEntryPass {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has an entry block");
         // Split at the terminator: `br next` (and the only edge into `next`)
         // moves into `entry.split`, and `entry` gains a branch to it, so
@@ -96,6 +97,7 @@ fn reshape_pass_preserves_and_repairs_dominator_tree() -> Result<(), IrError> {
     // `entry.split`.
     let split = f_view
         .basic_blocks()
+        .expect("coherent function body")
         .find(|block| block.name().as_deref() == Some("entry.split"))
         .expect("the pass created entry.split")
         .id();
@@ -151,7 +153,7 @@ fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
         |_: ModuleView<'_, DynBrand>| Some(()),
         |editor: &mut ModuleEditor<'_, DynBrand>, ()| {
             let mut cursor = editor.patch_functions()?;
-            let mut patch = cursor.step().expect("definition");
+            let mut patch = cursor.step()?.expect("definition");
             let dead = patch.body_instructions().next().expect("unused add");
             patch.erase(&dead)?;
             saved.set(Some(patch.done()));
@@ -162,6 +164,7 @@ fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
         let split = tree
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|block| block.name().as_deref() == Some("entry.split"))
             .expect("the reshape was published");
         assert!(tree.result().is_reachable_from_entry(split));
@@ -243,6 +246,7 @@ fn split_block_rewrites_successor_phi_incoming() -> Result<(), IrError> {
             let entry = reshape
                 .function()
                 .entry_block()
+                .expect("coherent function body")
                 .expect("definition has an entry block");
             let terminator = entry
                 .instructions()?
@@ -300,7 +304,10 @@ fn split_block_refuses_an_instruction_of_another_block_without_mutating() -> Res
             Self: 'ctx,
         {
             let mut reshape = cx.mutate();
-            let mut blocks = reshape.function().basic_blocks();
+            let mut blocks = reshape
+                .function()
+                .basic_blocks()
+                .expect("coherent function body");
             let entry = blocks.next().expect("entry was appended first");
             let next = blocks.next().expect("next was appended second");
             let foreign = next
@@ -390,6 +397,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InsertMergePhi<B> {
         let merge = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.merge_name))
             .expect("merge block is present");
         let (first, _) = self.incomings[0];
@@ -549,6 +557,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InsertMergePhiTyped<B> {
         let merge = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.merge_name))
             .expect("merge block is present");
         let phi: IntValueId<i32, B> = reshape.insert_phi(merge.id(), &self.incomings)?;
@@ -719,6 +728,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectSwitchCase<B> {
         let from = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_switch(from.id())?.redirect_successor(
@@ -966,6 +976,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectCondBrThen<B> {
         let from = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape
@@ -998,6 +1009,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RedirectBr<B> {
         let from = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape
@@ -1028,6 +1040,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveCondBrElse {
         let from = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_cond_br(from.id())?.remove_else()?;
@@ -1056,6 +1069,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveCondBrThen {
         let from = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_cond_br(from.id())?.remove_then()?;
@@ -1695,7 +1709,10 @@ fn mid_reshape_verifies_dominance_before_invoking_repair() -> IrResult<()> {
         {
             let calls = Rc::clone(&cx.analysis::<Probe, _>().0);
             let mut editor = cx.mutate();
-            let mut blocks = editor.function().basic_blocks();
+            let mut blocks = editor
+                .function()
+                .basic_blocks()
+                .expect("coherent function body");
             let entry = blocks.next().unwrap().id();
             let def = blocks.next().unwrap().id();
             let out = blocks.next().unwrap().id();
@@ -1734,7 +1751,7 @@ fn cfg_verification_is_independent_of_cached_analyses() -> IrResult<()> {
         let function = module.as_view().functions()?.next().unwrap();
         let f = function.id();
         let (entry, def, out) = {
-            let mut blocks = function.basic_blocks();
+            let mut blocks = function.basic_blocks().expect("coherent function body");
             (
                 blocks.next().unwrap().id(),
                 blocks.next().unwrap().id(),

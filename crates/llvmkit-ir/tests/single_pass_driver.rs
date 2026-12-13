@@ -176,7 +176,10 @@ impl<B: ModuleBrand> FunctionPass<B> for InspectFnPass {
         Self: 'ctx,
     {
         assert_eq!(
-            cx.function().basic_blocks().count(),
+            cx.function()
+                .basic_blocks()
+                .expect("coherent function body")
+                .count(),
             1,
             "the Inspect FunctionPass must see the one basic block"
         );

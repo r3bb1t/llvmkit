@@ -2194,7 +2194,7 @@ impl<
             let slots = SlotTracker::for_function(parent);
             // `bool IsEntryBlock = BB->getParent() && BB->isEntryBlock();`
             let is_entry_block = parent
-                .entry_block()
+                .stored_entry_block()
                 // Internal: `entry` is this block's own function's entry.
                 .is_some_and(|entry| {
                     entry.slot_trusting_same_module() == self.slot_trusting_same_module()

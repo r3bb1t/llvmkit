@@ -22,7 +22,11 @@ impl<B: ModuleBrand> FunctionPass<B> for CondBrDoubleRemove {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let bb = reshape.function().entry_block().expect("entry");
+        let bb = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("entry");
         let e = reshape.edit_cond_br(bb.id())?;
         // `remove_then` consumes `e`; the second removal is a use-after-move.
         e.remove_then()?;

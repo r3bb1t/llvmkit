@@ -97,7 +97,7 @@ pub fn stale_id_is_refused_by_the_next_batch() -> Result<bool, IrError> {
     let batch_fn = first.function_dyn("batch").expect("declared just above");
     let stale: ValueId<Jit> = first
         .resolve(batch_fn)?
-        .basic_blocks()
+        .basic_blocks()?
         .next()
         .expect("entry")
         .instructions()?

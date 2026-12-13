@@ -326,7 +326,7 @@ impl DemandedBits {
             .module
             .require_live(anchor.slot_trusting_same_module())?;
 
-        for block in analysed.basic_blocks() {
+        for block in analysed.stored_basic_blocks() {
             for inst in block.stored_instructions() {
                 let value = inst.to_erased();
                 let ValueKindData::Instruction(data) = &value.data().kind else {
@@ -1027,7 +1027,7 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(
     let authority = patch.publication_authority();
     let mut dead_to_erase = Vec::new();
 
-    for block in patch.function_mut().basic_blocks() {
+    for block in patch.function_mut().as_function().stored_basic_blocks() {
         let instruction_ids = block.instruction_ids();
         for id in instruction_ids {
             let inst = Instruction::<state::Attached, B>::from_parts(id, module.capability_ref());

@@ -1,7 +1,7 @@
 error[E0277]: a builder in the `InPass<PositionedBefore>` state cannot emit a terminator
-  --> tests/compile_fail/terminating_bound_names_its_rule.rs:51:15
+  --> tests/compile_fail/terminating_bound_names_its_rule.rs:52:15
    |
-51 |         close(reshape.builder_before(terminator)?);
+52 |         close(reshape.builder_before(terminator)?);
    |         ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Terminating` is not implemented for `InPass<PositionedBefore>`
    |         |
    |         required by a bound introduced by this call
@@ -24,9 +24,9 @@ note: required by a bound in `close`
    |        ^^^^^^^^^^^ required by this bound in `close`
 
 error[E0277]: a builder in the `Unpositioned` state cannot emit a terminator
-  --> tests/compile_fail/terminating_bound_names_its_rule.rs:61:11
+  --> tests/compile_fail/terminating_bound_names_its_rule.rs:62:11
    |
-61 |     close(IrBuilder::new_for::<()>(&mut key));
+62 |     close(IrBuilder::new_for::<()>(&mut key));
    |     ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Terminating` is not implemented for `Unpositioned`
    |     |
    |     required by a bound introduced by this call

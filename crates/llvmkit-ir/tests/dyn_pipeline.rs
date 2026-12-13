@@ -112,6 +112,7 @@ impl<B: ModuleBrand> FunctionPass<B> for ObserveEntryCount {
         let count = cx
             .function()
             .entry_block()
+            .expect("coherent function body")
             .map_or(Ok(0), |bb| bb.instruction_count())?;
         self.seen.set(count);
         Ok(cx.done())
@@ -212,6 +213,7 @@ fn transform_dyn_function_pipeline_downgrades_mutates_and_orders() -> Result<(),
     assert_eq!(
         FunctionView::from(m.resolve(f)?)
             .entry_block()
+            .expect("coherent function body")
             .expect("def")
             .instruction_count()?,
         2

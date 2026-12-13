@@ -108,6 +108,7 @@ fn create_block_appends_named_block_to_function() -> Result<(), IrError> {
     let entry_fn = m
         .resolve(f)?
         .entry_block()
+        .expect("coherent function body")
         .expect("create_block's first call names the function's entry block");
     assert_eq!(entry_fn.name().as_deref(), Some("entry"));
     Ok(())

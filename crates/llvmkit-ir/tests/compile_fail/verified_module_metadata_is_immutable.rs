@@ -77,6 +77,7 @@ fn main() {
         .resolve(g)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .instructions()
         .expect("live block")

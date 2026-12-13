@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `InPass<PositionedBefore>: InsertionPlace` is not satisfied
-  --> tests/compile_fail/pass_builder_cannot_declare_intrinsic.rs:16:10
+  --> tests/compile_fail/pass_builder_cannot_declare_intrinsic.rs:17:10
    |
-16 |         .intrinsic_call(&descriptor, &[], "")?;
+17 |         .intrinsic_call(&descriptor, &[], "")?;
    |          ^^^^^^^^^^^^^^ the trait `InsertionPlace` is not implemented for `InPass<PositionedBefore>`
    |
 help: the following other types implement trait `InsertionPlace`

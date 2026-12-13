@@ -1,7 +1,7 @@
 error[E0499]: cannot borrow `functions` as mutable more than once at a time
  --> tests/compile_fail/pass_global_edit_during_patch.rs:8:9
   |
-7 |     if let Some(patch) = functions.step() {
+7 |     if let Some(patch) = functions.step().expect("coherent function cursor") {
   |                          --------- first mutable borrow occurs here
 8 |         functions.globals().add_global("overlap", 0i32)?;
   |         ^^^^^^^^^ second mutable borrow occurs here

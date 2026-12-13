@@ -246,8 +246,8 @@ takes the typed route, which is why its call reads
 |`function.get_nth_param(n)`|`m.resolve(f)?.param(n)?`|fallible (`Err(ArgumentIndexOutOfRange)`); returns `Argument<'ctx, B>`|
 |`function.get_param_iter()`|`m.resolve(f)?.params()`|`ExactSizeIterator<Item = Argument<'ctx, B>>`|
 ||`m.resolve(typed_f)?.params()`|returns a typed tuple such as `(IntValue<'_, i32, _>, PointerValue<'_, Space<0>, _>)` for `(i32, Ptr)`|
-|`function.get_first_basic_block()`|`m.resolve(f)?.entry_block()`|`Option<BasicBlock<'ctx, R, Terminated, B>>` — a read-only view; appends go through the `Unterminated` handle from `append_basic_block`|
-|`function.get_basic_blocks()`|`m.resolve(f)?.basic_blocks()`|`ExactSizeIterator` of the same read-only `Terminated` views|
+|`function.get_first_basic_block()`|`m.resolve(f)?.entry_block()?`|`Option<BasicBlock<'ctx, R, Terminated, B>>` — a read-only view; appends go through the `Unterminated` handle from `append_basic_block`|
+|`function.get_basic_blocks()`|`m.resolve(f)?.basic_blocks()?`|`ExactSizeIterator` of the same read-only `Terminated` views|
 |`function.append_basic_block("l")`|`m.resolve(f)?.append_basic_block(&mut key, "l")?`|requires the matching unverified module token; returns the linear `BasicBlock<'ctx, R, Unterminated, B>` insertion handle (not an id — call `.id()` for the storable `BlockId`)|
 |`Builder::build_int_add(a, b, name)`|`b.int_add(lhs, rhs, name)?`|no `build_` prefix — the llvmkit call is shorter. Operands are anything satisfying `IntoIntValue<'ctx, W, B>` — an `IntValue<'ctx, W, B>`, an `IntValueId<W, B>`, or a Rust scalar literal; `W` is inferred at the call site (explicit form `::<W, _, _, _>`) and mismatched widths reject at compile time. Returns `IrResult<IntValueId<W, B>>`. `b.int_add_dyn(lhs, rhs, name)?` is the runtime-checked `Value`-level fallback|
 |`Builder::build_int_sub` / `_mul`|`b.int_sub(...)` / `b.int_mul(...)`|same shape as `add`, including the `_dyn` fallbacks|

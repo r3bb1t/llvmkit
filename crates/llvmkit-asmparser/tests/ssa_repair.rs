@@ -34,6 +34,7 @@ join:
                 let block = |name| {
                     function
                         .basic_blocks()
+                        .expect("coherent function body")
                         .find(|block| block.name().as_deref() == Some(name))
                         .unwrap()
                 };
@@ -105,9 +106,20 @@ dead:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let function = editor.function();
-                let entry = function.entry_block().unwrap();
-                let loop_block = function.basic_blocks().nth(1).unwrap();
-                let dead = function.basic_blocks().last().unwrap();
+                let entry = function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
+                let loop_block = function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .nth(1)
+                    .unwrap();
+                let dead = function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .last()
+                    .unwrap();
                 let mut instructions = loop_block.instructions()?;
                 let first = instructions.next().unwrap();
                 let local = instructions.next().unwrap().to_erased();
@@ -185,6 +197,7 @@ exit:
                 let block = |name| {
                     function
                         .basic_blocks()
+                        .expect("coherent function body")
                         .find(|block| block.name().as_deref() == Some(name))
                         .unwrap()
                 };

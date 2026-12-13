@@ -27,14 +27,21 @@ use:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let entry = function.entry_block().unwrap();
+            let entry = function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let terminator = entry
                 .instructions()?
                 .last()
                 .unwrap()
                 .replaceable_terminator()
                 .unwrap();
-            let target = function.basic_blocks().last().unwrap();
+            let target = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .last()
+                .unwrap();
             let mut plan = CfgEditPlan::new()?;
             let forward = plan.reserve_block(CfgBlockPlacement::After(entry.id()), "forward");
             let forward_id = forward.id();
@@ -55,7 +62,13 @@ use:
             ));
             assert!(!editor.is_dirty());
             assert_eq!(editor.pending_cfg_updates().len(), 0);
-            assert_eq!(function.basic_blocks().len(), 3);
+            assert_eq!(
+                function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .len(),
+                3
+            );
             Ok(())
         })
     });
@@ -84,14 +97,21 @@ result:
         phases.read(|_: Dominators<'_, DynBrand>| ())?;
         let new_dispatch = phases.edit(|editor| {
             let function = editor.function();
-            let entry = function.entry_block().unwrap();
+            let entry = function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let old = entry
                 .instructions()?
                 .last()
                 .unwrap()
                 .replaceable_terminator()
                 .unwrap();
-            let result = function.basic_blocks().last().unwrap();
+            let result = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .last()
+                .unwrap();
             let handle = editor.module().resolve(function.id())?;
             let selector = IntValue::<IntDyn, _, _>::try_from(handle.param(0)?.as_erased())?;
             let repeat = IntValue::<bool, _, _>::try_from(handle.param(1)?.as_erased())?;
@@ -131,11 +151,21 @@ result:
             // requires one insertion for that pair of endpoints.
             assert_eq!(editor.pending_cfg_updates().len(), 6);
             assert_eq!(
-                function.basic_blocks().nth(1).unwrap().id(),
+                function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .nth(1)
+                    .unwrap()
+                    .id(),
                 edit.block(dispatch_id).unwrap()
             );
             assert_eq!(
-                function.basic_blocks().nth(2).unwrap().id(),
+                function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .nth(2)
+                    .unwrap()
+                    .id(),
                 edit.block(backedge_id).unwrap()
             );
             Ok(edit.block(dispatch_id).unwrap())
@@ -150,8 +180,8 @@ result:
                 )
                 .expect("coherent fixture function");
                 assert!(repaired.result().is_reachable_from_entry(new_dispatch));
-                for block in function.basic_blocks() {
-                    for other in function.basic_blocks() {
+                for block in function.basic_blocks().expect("coherent function body") {
+                    for other in function.basic_blocks().expect("coherent function body") {
                         assert_eq!(
                             repaired.result().dominates_block(block, other),
                             fresh.dominates_block(block, other),
@@ -200,6 +230,7 @@ exported:
             let block = |name| {
                 function
                     .basic_blocks()
+                    .expect("coherent function body")
                     .find(|block| block.name().as_deref() == Some(name))
                     .unwrap()
                     .id()
@@ -215,6 +246,7 @@ exported:
             let dead = block("dead");
             let term = function
                 .basic_blocks()
+                .expect("coherent function body")
                 .find(|bb| bb.id() == dead)
                 .unwrap()
                 .instructions()?
@@ -257,6 +289,7 @@ replacement:
     let foreign_block = foreign
         .resolve(foreign.function_dyn("f").unwrap())?
         .basic_blocks()
+        .expect("coherent function body")
         .last()
         .unwrap()
         .id();
@@ -264,8 +297,16 @@ replacement:
     let pass = iterative_function(move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let entry = function.entry_block().unwrap();
-            let replacement = function.basic_blocks().last().unwrap().id();
+            let entry = function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
+            let replacement = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .last()
+                .unwrap()
+                .id();
             let observed = entry
                 .instructions()?
                 .last()
@@ -355,7 +396,11 @@ entry:
     let function = module.function_dyn("f").unwrap();
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
-            let entry = editor.function().entry_block().unwrap();
+            let entry = editor
+                .function()
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let before = entry.instructions()?.next().unwrap();
             let unused = before.as_non_terminator().unwrap();
             editor.erase(&unused)?;
@@ -370,7 +415,14 @@ entry:
             ));
             assert!(converted.get());
             assert_eq!(editor.pending_cfg_updates().len(), 0);
-            assert_eq!(editor.function().basic_blocks().count(), 1);
+            assert_eq!(
+                editor
+                    .function()
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .count(),
+                1
+            );
             assert_eq!(entry.instruction_count()?, 1);
             Ok(())
         })
@@ -399,9 +451,22 @@ replacement:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let entry = function.entry_block().unwrap();
-            let original = function.basic_blocks().nth(1).unwrap().id();
-            let replacement = function.basic_blocks().last().unwrap().id();
+            let entry = function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
+            let original = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .nth(1)
+                .unwrap()
+                .id();
+            let replacement = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .last()
+                .unwrap()
+                .id();
             let observed = entry
                 .instructions()?
                 .last()
@@ -447,7 +512,11 @@ entry:
     let function = module.function_dyn("f").unwrap();
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
-            let entry = editor.function().entry_block().unwrap();
+            let entry = editor
+                .function()
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let mut instructions = entry.instructions()?;
             let unused = instructions.next().unwrap();
             let live = instructions.next().unwrap();
@@ -482,7 +551,10 @@ right:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let entry = function.entry_block().unwrap();
+            let entry = function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let mut instructions = entry.instructions()?;
             let alternate = instructions.next().unwrap();
             let condition = instructions.next().unwrap();
@@ -495,7 +567,12 @@ right:
             plan.replace_terminator(
                 observed,
                 CfgTerminator::Branch(CfgEdgeTarget::Existing {
-                    block: function.basic_blocks().last().unwrap().id(),
+                    block: function
+                        .basic_blocks()
+                        .expect("coherent function body")
+                        .last()
+                        .unwrap()
+                        .id(),
                     incoming: Vec::new(),
                 }),
             );
@@ -543,11 +620,20 @@ replacement:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let mut instructions = function.entry_block().unwrap().instructions()?;
+            let mut instructions = function
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap()
+                .instructions()?;
             let left = instructions.next().unwrap();
             let right = instructions.next().unwrap();
             let branch = instructions.next().unwrap();
-            let replacement = function.basic_blocks().last().unwrap().id();
+            let replacement = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .last()
+                .unwrap()
+                .id();
             let capture = || {
                 let mut plan = CfgEditPlan::new()?;
                 plan.replace_terminator(
@@ -630,7 +716,10 @@ replacement:
             |function: FunctionView<'_, DynBrand>,
              read: VerifiedRead<'_, DynBrand>,
              dominance: Dominators<'_, DynBrand>| {
-                let entry = function.entry_block().unwrap();
+                let entry = function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 assert!(dominance.result().is_reachable_from_entry(entry));
                 let mut instructions = entry.instructions()?;
                 let sum = instructions
@@ -640,7 +729,12 @@ replacement:
                     .unwrap()
                     .edit_target()?;
                 let branch = instructions.last().unwrap();
-                let block = function.basic_blocks().last().unwrap().id();
+                let block = function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .last()
+                    .unwrap()
+                    .id();
                 let capture = || {
                     let mut plan = CfgEditPlan::new()?;
                     plan.replace_terminator(
@@ -667,7 +761,12 @@ replacement:
                 Err(IrError::CfgPlan(CfgPlanError::StalePremise))
             ));
             assert!(!editor.is_dirty());
-            let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+            let mut instructions = editor
+                .function()
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap()
+                .instructions()?;
             let sum = instructions.next().unwrap();
             let other = instructions.next().unwrap();
             let Some(llvmkit_ir::InstructionKind::Add(add)) = sum.kind() else {
@@ -704,6 +803,7 @@ replacement:
             |function: FunctionView<'_, DynBrand>, read: VerifiedRead<'_, DynBrand>| {
                 function
                     .entry_block()
+                    .expect("coherent function body")
                     .unwrap()
                     .instructions()?
                     .next()

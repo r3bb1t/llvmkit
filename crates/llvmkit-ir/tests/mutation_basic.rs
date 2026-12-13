@@ -608,7 +608,10 @@ fn split_at_refuses_an_instruction_of_another_block_without_mutating() -> Result
     b2.ret(i32_ty.const_int(0_u32))?;
     let printed_before = format!("{m}");
 
-    let mut blocks = m.resolve(f)?.basic_blocks();
+    let mut blocks = m
+        .resolve(f)?
+        .basic_blocks()
+        .expect("coherent function body");
     let entry = blocks.next().expect("entry was appended first");
     let next = blocks.next().expect("next was appended second");
     let foreign = next.terminator()?.expect("next is terminated by the ret");
@@ -656,6 +659,7 @@ fn split_at_refuses_a_block_without_a_terminator_without_mutating() -> Result<()
     let entry = m
         .resolve(f)?
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .expect("entry was appended");
     let x = entry.instructions()?.next().expect("entry holds %x");
@@ -704,6 +708,7 @@ fn split_before_refuses_a_block_without_a_terminator_without_mutating() -> Resul
     let entry = m
         .resolve(f)?
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .expect("entry was appended");
     let x = entry.instructions()?.next().expect("entry holds %x");

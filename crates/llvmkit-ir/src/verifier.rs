@@ -1309,7 +1309,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         let predecessors = build_predecessors(f);
         // Verifier::visitFunction checks pred_empty before visiting the body.
         let entry = f
-            .basic_blocks()
+            .stored_basic_blocks()
             .next()
             .map(BasicBlock::retag_termination::<Unterminated>);
         if let Some(entry) = entry.as_ref() {
@@ -1326,7 +1326,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // can check forward references between blocks (cross-block
         // checks are conservative -- see deferred-coverage note).
         let block_ids: Vec<ValueSlot> = f
-            .basic_blocks()
+            .stored_basic_blocks()
             .map(|bb| bb.to_erased().slot_trusting_same_module())
             .collect();
         let block_index: HashMap<ValueSlot, usize> = block_ids
@@ -1371,7 +1371,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 self.verify_swift_error_value(f, entry, argument.slot_trusting_same_module())?;
             }
         }
-        for bb in f.basic_blocks() {
+        for bb in f.stored_basic_blocks() {
             let bb = bb.retag_termination::<Unterminated>();
             self.visit_block(f, &bb, &cx)?;
         }
@@ -3905,7 +3905,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         };
         // An instruction in no block is in none of `f`'s blocks either.
         let parent = data.parent.get()?;
-        f.basic_blocks()
+        f.stored_basic_blocks()
             .find(|bb| bb.to_erased().slot_trusting_same_module() == parent)
             .map(BasicBlock::retag_termination::<Unterminated>)
     }
@@ -5913,7 +5913,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `Check(BB != &F->getEntryBlock(), "EH pad cannot be in entry
         //  block.", &I);`
         let is_entry_block = f
-            .basic_blocks()
+            .stored_basic_blocks()
             .next()
             .is_some_and(|entry| entry.to_erased().slot_trusting_same_module() == block);
         self.verifier_check(
@@ -7301,8 +7301,8 @@ fn parameter_abi_attributes_of_call_site(
 fn build_predecessors<B: ModuleBrand>(
     f: FunctionValue<'_, Dyn, B, ReadOnly>,
 ) -> HashMap<ValueSlot, Vec<ValueSlot>> {
-    let cfg = FunctionCfg::new(f);
-    f.basic_blocks()
+    let cfg = FunctionCfg::from_admitted(f);
+    f.stored_basic_blocks()
         .map(|bb| {
             let block_id = bb.to_erased().slot_trusting_same_module();
             (block_id, cfg.predecessor_slots(block_id).to_vec())

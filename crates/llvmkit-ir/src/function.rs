@@ -826,7 +826,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     /// with a differently optimized definition. Mirrors
     /// `GlobalValue::hasExactDefinition` and `mayBeDerefined`.
     pub fn has_exact_definition(self) -> bool {
-        self.entry_block().is_some() && self.definition_is_exact()
+        self.stored_entry_block().is_some() && self.definition_is_exact()
     }
 
     /// `GlobalValue::isDefinitionExact`, which also classifies declarations.
@@ -842,7 +842,8 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
             | Linkage::Internal
             | Linkage::Private => {
                 !GlobalValue::Function(self.as_dyn()).is_interposable()
-                    && (self.entry_block().is_none() || !self.has_fn_attribute(AttrKind::NoBuiltin))
+                    && (self.stored_entry_block().is_none()
+                        || !self.has_fn_attribute(AttrKind::NoBuiltin))
             }
         }
     }
@@ -1271,7 +1272,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
     pub fn basic_block<C2: Capability>(
         self,
         value: Value<'ctx, B, C2>,
-    ) -> Option<BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>> {
+    ) -> Option<FunctionBlock<'ctx, R, B, C>> {
         let block_id = value.slot_in(self.module.id()).ok()?;
         let ValueKindData::BasicBlock(data) = &value.data().kind else {
             return None;
@@ -1286,27 +1287,38 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FunctionValue<
         ))
     }
 
-    /// Iterate the basic blocks in insertion order as non-insertion
-    /// labels/views, at this function's capability.
-    pub fn basic_blocks(
-        self,
-    ) -> impl ExactSizeIterator<Item = BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx {
+    /// Snapshot this function's basic-block membership in insertion order.
+    /// An incomplete publication returns [`IrError::MutationInterrupted`].
+    /// After an edit, resolve a saved block ID for current liveness.
+    pub fn basic_blocks(self) -> IrResult<FunctionBasicBlocks<'ctx, R, B, C>> {
+        self.module.module().require_coherent()?;
+        Ok(self.stored_basic_blocks())
+    }
+
+    /// The block list for a publication, diagnostic or admitted body read.
+    pub(super) fn stored_basic_blocks(self) -> FunctionBasicBlocks<'ctx, R, B, C> {
         let module = self.module.module();
         let label_ty = module
             .label_type::<B>()
             .as_type()
             .slot_trusting_same_module();
-        let block_module = self.module;
-        let ids: Vec<ValueSlot> = self.data().basic_blocks.borrow().to_vec();
-        ids.into_iter()
-            .map(move |id| BasicBlock::from_parts(id, block_module, label_ty))
+        let ids = self.data().basic_blocks.borrow().to_vec();
+        FunctionBasicBlocks {
+            ids: ids.into_iter(),
+            module: self.module,
+            label_ty,
+            _r: PhantomData,
+        }
     }
 
-    /// The entry block, at this function's capability.
-    pub fn entry_block(self) -> Option<BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>> {
+    /// The entry block of this function, or `Ok(None)` for a declaration.
+    /// Returns the same admission errors as [`Self::basic_blocks`].
+    pub fn entry_block(self) -> IrResult<Option<FunctionBlock<'ctx, R, B, C>>> {
+        self.module.module().require_coherent()?;
+        Ok(self.stored_entry_block())
+    }
+
+    pub(super) fn stored_entry_block(self) -> Option<FunctionBlock<'ctx, R, B, C>> {
         let id = self.data().basic_blocks.borrow().first()?;
         let module = self.module.module();
         Some(BasicBlock::from_parts(
@@ -1496,11 +1508,13 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionValue<'ctx, R, B, Mut
     }
 }
 
-/// Iterator over the basic blocks of one function, in insertion order. The
-/// named form of [`FunctionValue::basic_blocks`]'s walk, returned by
-/// [`FunctionValue`]'s `IntoIterator`: it snapshots the function's block ids
-/// up front, so IR mutation during the walk does not disturb it. `C` is the
-/// capability of the function it walks, and of the blocks it yields.
+/// Block observed through a function, with its return marker and capability.
+pub type FunctionBlock<'ctx, R, B, C = Mutable> =
+    BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>;
+
+/// Historical block membership captured by [`FunctionValue::basic_blocks`],
+/// in insertion order. Each block keeps the function's capability and
+/// return marker.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct FunctionBasicBlocks<'ctx, R: ReturnMarker, B: ModuleBrand, C: Capability = Mutable> {
@@ -1522,7 +1536,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability>
     /// The block at `id`, as the walk yields it: at the walked function's
     /// capability.
     #[inline]
-    fn block(&self, id: ValueSlot) -> BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C> {
+    fn block(&self, id: ValueSlot) -> FunctionBlock<'ctx, R, B, C> {
         BasicBlock::from_parts(id, self.module, self.label_ty)
     }
 }
@@ -1530,7 +1544,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability>
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> Iterator
     for FunctionBasicBlocks<'ctx, R, B, C>
 {
-    type Item = BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>;
+    type Item = FunctionBlock<'ctx, R, B, C>;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
@@ -1566,33 +1580,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> DoubleEndedIte
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> FusedIterator
     for FunctionBasicBlocks<'ctx, R, B, C>
 {
-}
-
-/// Iterating a function yields its basic blocks in insertion order (the same
-/// walk as [`FunctionValue::basic_blocks`]), matching LLVM's
-/// `for (BasicBlock &BB : F)`. Sugar beside the named method, not a
-/// replacement.
-impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> IntoIterator
-    for FunctionValue<'ctx, R, B, C>
-{
-    type Item = BasicBlock<'ctx, R, Terminated, B, BlockParamsDyn, C>;
-    type IntoIter = FunctionBasicBlocks<'ctx, R, B, C>;
-
-    #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        let module = self.module.module();
-        let label_ty = module
-            .label_type::<B>()
-            .as_type()
-            .slot_trusting_same_module();
-        let ids: Vec<ValueSlot> = self.data().basic_blocks.borrow().to_vec();
-        FunctionBasicBlocks {
-            ids: ids.into_iter(),
-            module: self.module,
-            label_ty,
-            _r: PhantomData,
-        }
-    }
 }
 
 // --------------------------------------------------------------------------

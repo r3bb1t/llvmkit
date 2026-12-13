@@ -80,11 +80,12 @@ impl<B: ModuleBrand> CallGraph<B> {
 
             // CallGraph::populateCallGraphNode.
             let mut edges = Vec::new();
-            if function.entry_block().is_none() && !function.has_fn_attribute(AttrKind::NoCallback)
+            if function.stored_entry_block().is_none()
+                && !function.has_fn_attribute(AttrKind::NoCallback)
             {
                 edges.push(CallGraphEdge::ExternalDeclaration);
             }
-            for block in view.basic_blocks() {
+            for block in view.stored_basic_blocks() {
                 for instruction in block.stored_instructions() {
                     let Some(call) = instruction.call_parts() else {
                         continue;

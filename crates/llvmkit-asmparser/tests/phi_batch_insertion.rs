@@ -30,6 +30,7 @@ fn cyclic_declarations<'edit>(
         editor
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|block| block.name().as_deref() == Some(name))
             .unwrap()
             .id()
@@ -188,7 +189,10 @@ fn rejects_conflicting_values_on_duplicate_edges() -> IrResult<()> {
                     .module()
                     .resolve(editor.function().id())
                     .expect("live ID");
-                let mut blocks = editor.function().basic_blocks();
+                let mut blocks = editor
+                    .function()
+                    .basic_blocks()
+                    .expect("coherent function body");
                 let predecessor = blocks.next().unwrap().id();
                 let target = blocks.next().unwrap().id();
                 let mut arguments = function.params();
@@ -258,7 +262,10 @@ fn rejects_inline_assembly_as_a_phi_incoming_value() -> IrResult<()> {
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut blocks = editor.function().basic_blocks();
+                let mut blocks = editor
+                    .function()
+                    .basic_blocks()
+                    .expect("coherent function body");
                 let predecessor = blocks.next().unwrap().id();
                 let target = blocks.next().unwrap().id();
                 let insertion = PhiInsertion::new(

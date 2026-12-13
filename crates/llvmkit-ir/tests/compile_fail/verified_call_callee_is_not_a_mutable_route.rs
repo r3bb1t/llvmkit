@@ -86,6 +86,7 @@ fn main() {
     if let Callee::Direct(callee) = m.resolve(call).expect("live ID").classify_callee() {
         for instruction in callee
             .entry_block()
+            .expect("coherent function body")
             .expect("a definition")
             .instructions()
             .expect("live block")

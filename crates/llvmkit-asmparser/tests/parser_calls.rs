@@ -1118,6 +1118,7 @@ fn operand_bundle_reads_back_and_refuses_a_duplicated_tag() {
         .find(|function| function.name().as_deref() == Some("f3"))
         .expect("the fixture defines @f3")
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find_map(|instruction| match instruction.kind() {
             Some(InstructionKind::Call(call)) => Some(call),
@@ -1206,6 +1207,7 @@ fn invoke_operand_bundles_read_back() {
             .find(|function| function.name().as_deref() == Some(name))
             .expect("the fixture defines the function")
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .filter_map(|instruction| match instruction.terminator_kind() {
                 Some(TerminatorKind::Invoke(invoke)) => Some(invoke),
@@ -1322,6 +1324,7 @@ fn callbr_operand_bundles_read_back() {
         })
         .expect("the fixture defines the function")
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find_map(|instruction| match instruction.terminator_kind() {
             Some(TerminatorKind::CallBr(callbr)) => Some(callbr),
@@ -3545,6 +3548,7 @@ attributes #0 = { nounwind }
         .find(|function| function.name().as_deref() == Some("f"))
         .expect("the source defines @f")
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .collect();
     let calls: Vec<_> = instructions
@@ -3631,6 +3635,7 @@ attributes #0 = { speculatable }
             .find(|function| function.name().as_deref() == Some("f"))
             .expect("the source defines @f")
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .find(|instruction| instruction.name().as_deref() == Some(name))
             .unwrap_or_else(|| panic!("the source defines %{name}"))

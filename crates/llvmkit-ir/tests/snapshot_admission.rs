@@ -52,7 +52,7 @@ fn body<'m>(layout: &mut LayoutToken<'m, DynBrand>, name: &str) -> IrResult<Body
     let (_, branch) = builder.cond_br(cmp, exit, no.id())?;
     let (_, ret) = IrBuilder::at_end(layout, yes)?.ret(input)?;
     IrBuilder::at_end(layout, no)?.ret(input)?;
-    let cfg = FunctionCfg::new(function);
+    let cfg = FunctionCfg::new(function)?;
     let edge = cfg.edges().find(|edge| edge.end() == exit).unwrap();
     Ok(Body {
         function,
@@ -293,7 +293,7 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
         "join",
     )?;
     let before = DominatorTree::new(function)?;
-    let cfg = FunctionCfg::new(function);
+    let cfg = FunctionCfg::new(function)?;
     let entry_id = entry.id();
     let join_id = join.id();
     IrBuilder::at_end(&mut layout, entry)?.br_with_args(join_id, &[arg])?;
@@ -301,7 +301,7 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
     let phi = InstructionView::try_from(params[0])?;
     let incoming = phi.operand_use(0).unwrap();
     let after = DominatorTree::new(function)?;
-    let updated = FunctionCfg::new(function);
+    let updated = FunctionCfg::new(function)?;
     let edge = updated.edges().next().unwrap();
     assert_eq!(cfg.successors(entry_id).len(), 0);
     assert_eq!(updated.successors(entry_id).next(), Some(join_id));

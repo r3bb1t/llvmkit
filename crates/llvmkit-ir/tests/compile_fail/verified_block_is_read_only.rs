@@ -80,6 +80,7 @@ fn main() {
         m.resolve(f)
             .expect("live ID")
             .entry_block()
+            .expect("coherent function body")
             .expect("a definition")
     };
     let first = block()

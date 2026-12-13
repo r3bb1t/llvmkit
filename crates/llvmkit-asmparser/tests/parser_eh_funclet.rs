@@ -390,6 +390,7 @@ fn color_eh_funclets_colours_the_wineh_fixture() {
     let block = |name: &str| {
         function
             .basic_blocks()
+            .expect("coherent function body")
             .find(|block| block.name().as_deref() == Some(name))
             .expect("the fixture names the block")
             .id()

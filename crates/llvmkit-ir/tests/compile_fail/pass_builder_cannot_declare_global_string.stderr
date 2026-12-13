@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `InPass<PositionedBefore>: InsertionPlace` is not satisfied
-  --> tests/compile_fail/pass_builder_cannot_declare_global_string.rs:15:10
+  --> tests/compile_fail/pass_builder_cannot_declare_global_string.rs:16:10
    |
-15 |         .global_string("text", "g", AddressSpace::DEFAULT)?;
+16 |         .global_string("text", "g", AddressSpace::DEFAULT)?;
    |          ^^^^^^^^^^^^^ the trait `InsertionPlace` is not implemented for `InPass<PositionedBefore>`
    |
 help: the following other types implement trait `InsertionPlace`

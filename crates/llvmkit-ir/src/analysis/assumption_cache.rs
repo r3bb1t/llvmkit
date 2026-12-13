@@ -651,7 +651,7 @@ impl AssumptionCache {
         let function_slot = function.as_function().slot_in(function.module().id())?;
         let mut cache = Self::default();
         let owner = function.module().id();
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             for instruction in block.stored_instructions() {
                 let value = instruction.to_erased();
                 if !is_assume_call(value) {

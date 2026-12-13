@@ -513,7 +513,7 @@ impl<B: ModuleBrand> SsaState<B> {
     {
         // Boundary: the caller's function must belong to `module`.
         function.slot_in(module.id())?;
-        if function.entry_block().is_some() {
+        if function.stored_entry_block().is_some() {
             return Err(IrError::SsaFunctionHasBlocks);
         }
         Ok(Self {

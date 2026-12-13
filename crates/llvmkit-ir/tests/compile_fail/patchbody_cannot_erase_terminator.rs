@@ -26,6 +26,7 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseTerminator {
         let terminator = patch
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition")
             .instructions()?
             .last()

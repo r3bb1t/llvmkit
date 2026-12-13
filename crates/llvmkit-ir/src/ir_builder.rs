@@ -1422,7 +1422,9 @@ where
         // Boundary: the caller's function, admitted against this builder's
         // module before any of its blocks or instructions is read.
         f.slot_in(module.id())?;
-        let entry = f.entry_block().ok_or(BuilderError::FunctionWithoutBlocks)?;
+        let entry = f
+            .stored_entry_block()
+            .ok_or(BuilderError::FunctionWithoutBlocks)?;
         // Find the first non-alloca instruction id, mirroring
         // `BasicBlock::getFirstNonPHIOrDbgOrAlloca`. We don't ship phi/dbg
         // filters yet, so the practical filter here is alloca-only.

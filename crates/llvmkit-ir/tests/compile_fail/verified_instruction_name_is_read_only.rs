@@ -28,7 +28,7 @@ fn main() {
         .verify()
         .expect("verifies");
     for function in m.functions() {
-        for block in function.basic_blocks() {
+        for block in function.basic_blocks().expect("coherent function body") {
             for instruction in block.instructions().expect("live block") {
                 instruction.set_name(&mut other_key, "renamed");
                 instruction.clear_name(&mut other_key);

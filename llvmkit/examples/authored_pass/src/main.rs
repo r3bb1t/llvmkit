@@ -48,7 +48,7 @@ fn report_memory<'read, B: ModuleBrand>(
     alias: AAResults<'read, B>,
 ) -> IrResult<()> {
     let mut previous = None;
-    for block in function.basic_blocks() {
+    for block in function.basic_blocks()? {
         if !dominators.result().is_reachable_from_entry(block) {
             continue;
         }

@@ -950,7 +950,7 @@ fn function_local_by_name<'ctx, B: ModuleBrand + 'ctx>(
             return Ok(Some(argument.as_erased()));
         }
     }
-    for block in function.basic_blocks() {
+    for block in function.basic_blocks()? {
         if block.name().as_deref() == Some(name) {
             return Ok(Some(block.to_erased()));
         }
@@ -5704,7 +5704,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             return Err(self.expected_at(function_loc, "function name in uselistorder_bb"));
         };
         // `F->isDeclaration()` — a function with no body.
-        if function.basic_blocks().count() == 0 {
+        if function
+            .entry_block()
+            .map_err(|source| ParseError::BlockConstruction {
+                source: Box::new(source),
+                loc: function_loc,
+            })?
+            .is_none()
+        {
             return Err(self.message_at(function_loc, "invalid declaration in uselistorder_bb"));
         }
 
@@ -9612,7 +9619,11 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         self.expect_punct(PunctKind::RParen, "')' in blockaddress")?;
         match function {
             ParsedBlockAddressFunction::Resolved(function) => {
-                if function.basic_blocks().len() == 0 {
+                if function
+                    .entry_block()
+                    .map_err(|error| self.builder_err("blockaddress", error))?
+                    .is_none()
+                {
                     return Err(self.message("cannot take blockaddress inside a declaration"));
                 }
                 // Upstream's `BlockAddressPFS` route: a blockaddress naming the
@@ -9653,6 +9664,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     BlockLabel::Named(name) => {
                         let block = function
                             .basic_blocks()
+                            .map_err(|error| self.builder_err("blockaddress", error))?
                             .find(|bb| bb.name().as_deref() == Some(name.as_str()))
                             .ok_or_else(|| {
                                 self.message_at(label_loc, "referenced value is not a basic block")
@@ -12408,7 +12420,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 declarations,
                 mut emission,
             } = body.writers();
-            let mut state = PerFunctionState::new(f, declarations);
+            let mut state = PerFunctionState::new(f, declarations).map_err(|source| {
+                ParseError::BlockConstruction {
+                    source: Box::new(source),
+                    loc: decl_loc,
+                }
+            })?;
             // Mirrors `PerFunctionState::PerFunctionState`, which walks the
             // created function's arguments and hands every *unnamed* one the next
             // entry of `UnnamedArgNums`. The numbering rule itself lives in
@@ -16555,13 +16572,13 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
     fn new(
         func: FunctionValue<'ctx, Dyn, B>,
         forward_blocks: ForwardBlocks<'edit, 'ctx, B>,
-    ) -> Self {
+    ) -> llvmkit_ir::IrResult<Self> {
         let mut blocks = std::collections::HashMap::new();
-        for bb in func.basic_blocks() {
+        for bb in func.basic_blocks()? {
             let name = bb.name().unwrap_or_default();
             blocks.insert(name, bb.to_erased());
         }
-        Self {
+        Ok(Self {
             func,
             forward_blocks: RefCell::new(forward_blocks),
             local_named: std::collections::HashMap::new(),
@@ -16576,7 +16593,7 @@ impl<'edit, 'ctx, B: ModuleBrand + 'ctx> PerFunctionState<'edit, 'ctx, B> {
             forward_ref_named: RefCell::new(BTreeMap::new()),
             forward_ref_numbered: RefCell::new(BTreeMap::new()),
             phi_locs: Vec::new(),
-        }
+        })
     }
 
     fn invalid_numbered_slot(&self, id: u32, loc: Span) -> ParseError {

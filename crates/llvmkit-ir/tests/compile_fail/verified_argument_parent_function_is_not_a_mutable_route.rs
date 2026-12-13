@@ -51,6 +51,7 @@ fn main() {
         .resolve(f)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("a definition")
         .instructions()
         .expect("live block")
@@ -64,6 +65,7 @@ fn main() {
         let parent = argument.parent_function();
         for inner in parent
             .entry_block()
+            .expect("coherent function body")
             .expect("a definition")
             .instructions()
             .expect("live block")

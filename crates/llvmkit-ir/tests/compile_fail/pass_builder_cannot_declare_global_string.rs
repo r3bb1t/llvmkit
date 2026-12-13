@@ -6,6 +6,7 @@ fn insert<B: ModuleBrand>(mut reshape: FnReshape<'_, '_, '_, B, ()>) -> IrResult
     let anchor = reshape
         .function()
         .entry_block()
+        .expect("coherent function body")
         .expect("definition")
         .placed_instructions()?
         .last()

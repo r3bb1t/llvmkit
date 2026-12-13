@@ -1,7 +1,7 @@
 error[E0277]: a builder a pass's context lent cannot be repositioned
-  --> tests/compile_fail/pass_builder_cannot_append_phi_input.rs:21:10
+  --> tests/compile_fail/pass_builder_cannot_append_phi_input.rs:22:10
    |
-21 |         .phi_add_incoming_from_value(phi, value, predecessor)
+22 |         .phi_add_incoming_from_value(phi, value, predecessor)
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Repositionable` is not implemented for `InPass<PositionedBefore>`
    |
    = note: a function pass builds only into its own function: ask the context for another builder with `builder_before` or `builder_at`

@@ -249,7 +249,7 @@ pub use error::{
 };
 pub use fmf::FastMathFlags;
 pub use function::{
-    FunctionBasicBlocks, FunctionBuilder, FunctionEditor, FunctionValue, IntoCallee,
+    FunctionBasicBlocks, FunctionBlock, FunctionBuilder, FunctionEditor, FunctionValue, IntoCallee,
 };
 pub use function_signature::{
     CallArgs, CheckedCallArg, FunctionParam, FunctionParamList, FunctionReturn, FunctionSignature,

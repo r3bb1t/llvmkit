@@ -66,7 +66,7 @@ impl<'read, 'module, 'function, B: ModuleBrand>
         &self,
     ) -> impl Iterator<Item = BasicBlockView<'read, B, InFunction<'module, 'function>>> + '_ {
         self.function
-            .basic_blocks()
+            .stored_basic_blocks()
             .filter(|&block| self.result.is_reachable_from_entry(block))
             .map(|block| block.with_function_scope(self.scope))
     }

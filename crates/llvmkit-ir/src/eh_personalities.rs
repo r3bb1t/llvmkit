@@ -303,7 +303,7 @@ fn color_eh_funclet_slots<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // `BasicBlock *EntryBlock = &F->getEntryBlock();` — a declaration has none,
     // and upstream never colours one because `visitIntrinsicCall` only runs on
     // instructions inside a definition.
-    let Some(entry_block) = function.basic_blocks().next() else {
+    let Some(entry_block) = function.stored_basic_blocks().next() else {
         return block_colors;
     };
     let entry_block = entry_block.to_erased().slot_trusting_same_module();

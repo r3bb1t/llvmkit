@@ -21,7 +21,11 @@ impl<B: ModuleBrand> FunctionPass<B> for SwitchNoRemoveDefault {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let bb = reshape.function().entry_block().expect("entry");
+        let bb = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("entry");
         // `SwitchEdit` has no `remove_default`: a switch must keep its default.
         reshape.edit_switch(bb.id())?.remove_default();
         Ok(reshape.done())

@@ -38,11 +38,18 @@ fn a_value_is_a_block_only_of_its_own_function_and_module() {
         .resolve(module.function_dyn("g").expect("@g"))
         .expect("live ID");
 
-    let next = f.basic_blocks().nth(1).expect("@f has %next");
+    let next = f
+        .basic_blocks()
+        .expect("coherent function body")
+        .nth(1)
+        .expect("@f has %next");
     let found = f.basic_block(next.to_erased()).expect("%next is @f's");
     assert_eq!(found.name().as_deref(), Some("next"));
 
-    let g_entry = g.entry_block().expect("@g has a body");
+    let g_entry = g
+        .entry_block()
+        .expect("coherent function body")
+        .expect("@g has a body");
     assert!(
         f.basic_block(g_entry.to_erased()).is_none(),
         "another function's block"
@@ -57,6 +64,7 @@ fn a_value_is_a_block_only_of_its_own_function_and_module() {
         .expect("live ID");
     let other_next = other_f
         .basic_blocks()
+        .expect("coherent function body")
         .nth(1)
         .expect("the other @f has %next");
     assert!(

@@ -27,7 +27,7 @@ fn main() {
         .verify()
         .expect("verifies");
     for function in m.functions() {
-        for block in function.basic_blocks() {
+        for block in function.basic_blocks().expect("coherent function body") {
             for instruction in block.instructions().expect("live block") {
                 if let Some(InstructionKind::Call(call)) = instruction.kind() {
                     let _ = call.with_operand_bundles(

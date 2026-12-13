@@ -1,5 +1,5 @@
 use llvmkit::ir::{
-    AddressSpace, Branded, CallInst, Callee, CallingConv, Dyn, FunctionValue, GlobalId,
+    AddressSpace, Branded, CallInst, Callee, CallingConv, Dyn, FunctionValue, GlobalId, IrError,
     ModuleBrand, Ptr, ReadOnly, TypedFunctionId, Value,
 };
 
@@ -31,32 +31,49 @@ pub(super) enum CallGap {
     MutexAddress,
 }
 
+pub(super) enum CallDecodeError {
+    Admission(IrError),
+    Unmodeled(CallGap),
+}
+
+impl From<IrError> for CallDecodeError {
+    fn from(error: IrError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<CallGap> for CallDecodeError {
+    fn from(gap: CallGap) -> Self {
+        Self::Unmodeled(gap)
+    }
+}
+
 impl<B: ModuleBrand> Call<B> {
-    pub(super) fn decode(call: CallInst<'_, Dyn, B, ReadOnly>) -> Result<Self, CallGap> {
+    pub(super) fn decode(call: CallInst<'_, Dyn, B, ReadOnly>) -> Result<Self, CallDecodeError> {
         let function = match call.classify_callee() {
             Callee::Direct(function) => function,
-            Callee::SignatureMismatch(_) => return Err(CallGap::SignatureMismatch),
-            Callee::Indirect(_) => return Err(CallGap::Indirect),
+            Callee::SignatureMismatch(_) => return Err(CallGap::SignatureMismatch.into()),
+            Callee::Indirect(_) => return Err(CallGap::Indirect.into()),
         };
         if call.operand_bundles().len() != 0 {
-            return Err(CallGap::OperandBundles);
+            return Err(CallGap::OperandBundles.into());
         }
         if call.calling_conv() != function.calling_conv() {
-            return Err(CallGap::CallingConvention);
+            return Err(CallGap::CallingConvention.into());
         }
         if call.has_passing_attributes() || function.has_passing_attributes() {
-            return Err(CallGap::PassingAttributes);
+            return Err(CallGap::PassingAttributes.into());
         }
-        if function.entry_block().is_some() {
+        if function.entry_block()?.is_some() {
             return Ok(Self::Helper(function.id()));
         }
         if function.calling_conv() != CallingConv::C
             || function.address_space() != AddressSpace::DEFAULT
         {
-            return Err(CallGap::UnsupportedDeclaration);
+            return Err(CallGap::UnsupportedDeclaration.into());
         }
         let Some(name) = function.name() else {
-            return Err(CallGap::UnsupportedDeclaration);
+            return Err(CallGap::UnsupportedDeclaration.into());
         };
         let status = || {
             function
@@ -76,7 +93,7 @@ impl<B: ModuleBrand> Call<B> {
                     || worker.calling_conv() != CallingConv::C
                     || worker.address_space() != AddressSpace::DEFAULT
                 {
-                    return Err(CallGap::WorkerSignature);
+                    return Err(CallGap::WorkerSignature.into());
                 }
                 let callback = worker
                     .with_return_marker::<Ptr>()
@@ -91,7 +108,7 @@ impl<B: ModuleBrand> Call<B> {
                     && status.with_typed_params::<(i32, Ptr)>().is_err()
                     && status.with_typed_params::<(Ptr, Ptr)>().is_err()
                 {
-                    return Err(CallGap::SignatureMismatch);
+                    return Err(CallGap::SignatureMismatch.into());
                 }
                 Ok(Self::Join)
             }
@@ -107,7 +124,7 @@ impl<B: ModuleBrand> Call<B> {
                     Self::Release(mutex)
                 })
             }
-            _ => Err(CallGap::UnsupportedDeclaration),
+            _ => Err(CallGap::UnsupportedDeclaration.into()),
         }
     }
 }

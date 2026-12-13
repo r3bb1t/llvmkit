@@ -78,7 +78,7 @@ use super::error::{
     BlockError, CfgEditError, EditedTerminator, InstructionCloneError, IrError, OperandEditError,
     PhiEditError, PhiInsertionError, SwitchSuccessorEdit,
 };
-use super::function::{BlockPlacement, FunctionBasicBlocks, FunctionValue};
+use super::function::{BlockPlacement, FunctionBasicBlocks, FunctionBlock, FunctionValue};
 use super::instr_types::{BranchInstData, BranchKind, Opcode};
 use super::instruction::InstructionKindData;
 use super::instruction::{
@@ -400,27 +400,33 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionView<'ctx, B> {
         self.function.module()
     }
 
-    /// Entry block if the function is a definition.
+    /// Entry block if the function is a definition. See
+    /// [`FunctionValue::entry_block`] for admission.
     #[inline]
-    pub fn entry_block(self) -> Option<BasicBlockView<'ctx, B>> {
-        self.function.entry_block().map(BasicBlockView::new)
+    pub fn entry_block(self) -> IrResult<Option<BasicBlockView<'ctx, B>>> {
+        Ok(self.function.entry_block()?.map(BasicBlockView::new))
     }
 
-    /// Basic blocks in insertion order.
+    /// Snapshot this live function's basic blocks in insertion order. See
+    /// [`FunctionValue::basic_blocks`] for admission.
     #[inline]
-    pub fn basic_blocks(
-        self,
-    ) -> impl ExactSizeIterator<Item = BasicBlockView<'ctx, B>>
-    + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx {
-        self.function.basic_blocks().map(BasicBlockView::new)
+    pub fn basic_blocks(self) -> IrResult<FunctionBasicBlockViews<'ctx, B>> {
+        Ok(FunctionBasicBlockViews {
+            inner: self.function.basic_blocks()?,
+        })
+    }
+
+    /// Block membership inside a verified or already admitted read.
+    #[inline]
+    pub(super) fn stored_basic_blocks(self) -> FunctionBasicBlockViews<'ctx, B> {
+        FunctionBasicBlockViews {
+            inner: self.function.stored_basic_blocks(),
+        }
     }
 }
 
-/// Iterator over read-only basic-block views of one function, in insertion
-/// order. The named form of [`FunctionView::basic_blocks`]'s walk, returned
-/// by [`FunctionView`]'s `IntoIterator`.
+/// Historical block membership of a read-only function view, in insertion
+/// order. Returned by [`FunctionView::basic_blocks`].
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct FunctionBasicBlockViews<'ctx, B: ModuleBrand> {
@@ -457,23 +463,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> DoubleEndedIterator for FunctionBasicBlockView
 // The inner [`FunctionBasicBlocks`] is fused, and `next` forwards to it
 // directly.
 impl<'ctx, B: ModuleBrand + 'ctx> FusedIterator for FunctionBasicBlockViews<'ctx, B> {}
-
-/// Iterating a function view yields its basic-block views in insertion order
-/// — the middle level of the idiomatic optimizer walk
-/// `for f in module.functions()? { for bb in f { for inst in bb.instructions()? {} } }`.
-/// Sugar beside the
-/// named [`FunctionView::basic_blocks`], not a replacement.
-impl<'ctx, B: ModuleBrand + 'ctx> IntoIterator for FunctionView<'ctx, B> {
-    type Item = BasicBlockView<'ctx, B>;
-    type IntoIter = FunctionBasicBlockViews<'ctx, B>;
-
-    #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        FunctionBasicBlockViews {
-            inner: self.function.into_iter(),
-        }
-    }
-}
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, C: Capability> From<FunctionValue<'ctx, R, B, C>>
     for FunctionView<'ctx, B>
@@ -562,27 +551,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionBody<'ctx, B> {
         self.function.name()
     }
 
-    /// Entry block if the function is a definition, at [`ReadOnly`] like
-    /// every handle a pass context hands out: the rung mutates the body
-    /// through its own mutator — `erase`, `replace_all_uses`, `builder_at` —
-    /// which takes a block's instructions of either capability (D8).
+    /// Entry block if the function is a definition, at [`ReadOnly`].
+    /// Returns the same admission errors as [`FunctionValue::entry_block`].
     #[inline]
-    pub fn entry_block(
-        self,
-    ) -> Option<BasicBlock<'ctx, Dyn, Terminated, B, BlockParamsDyn, ReadOnly>> {
+    pub fn entry_block(self) -> IrResult<Option<FunctionBlock<'ctx, Dyn, B, ReadOnly>>> {
         self.function.entry_block()
     }
 
-    /// Basic blocks in insertion order, at [`ReadOnly`] (see
-    /// [`Self::entry_block`]).
+    /// Snapshot this function's basic blocks in insertion order.
     #[inline]
-    pub fn basic_blocks(
-        self,
-    ) -> impl ExactSizeIterator<
-        Item = BasicBlock<'ctx, Dyn, Terminated, B, BlockParamsDyn, ReadOnly>,
-    > + DoubleEndedIterator
-    + FusedIterator
-    + 'ctx {
+    pub fn basic_blocks(self) -> IrResult<FunctionBasicBlocks<'ctx, Dyn, B, ReadOnly>> {
         self.function.basic_blocks()
     }
 }
@@ -1526,7 +1504,7 @@ where
         let module = self.module_mut().module_ref();
         self.function
             .as_function()
-            .basic_blocks()
+            .stored_basic_blocks()
             .flat_map(move |block| block.instruction_ids())
             .filter_map(move |id| NonTerminator::try_from_slot(id, module))
     }
@@ -2896,8 +2874,7 @@ where
         }
         let function = self.function().as_function();
         if function
-            .basic_blocks()
-            .next()
+            .stored_entry_block()
             .is_some_and(|entry| entry.slot_trusting_same_module() == new_id)
         {
             return Err(CfgEditError::EntryBlockTarget.into());
@@ -3447,7 +3424,7 @@ where
         // uses), keeping edge multiplicity so a multi-edge is counted once per
         // edge.
         let mut preds: Vec<ValueSlot> = Vec::new();
-        for bb in self.function().basic_blocks() {
+        for bb in self.function().stored_basic_blocks() {
             let handle = bb.as_basic_block();
             let pred_id = handle.slot_trusting_same_module();
             for succ in crate::cfg::successor_ids(&handle) {
@@ -4504,7 +4481,7 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     /// ```ignore
     /// let m = rewrite.module_mut();          // fetched first: `&'m Module`
     /// let mut functions = rewrite.patch_functions()?;
-    /// while let Some(patch) = functions.step() {
+    /// while let Some(patch) = functions.step()? {
     ///     // The shared module can still supply types for the current function.
     /// }
     /// ```
@@ -4582,15 +4559,22 @@ pub struct PatchFunctions<'a, 'm, B: ModuleBrand> {
 
 impl<B: ModuleBrand> PatchFunctions<'_, '_, B> {
     /// The next function definition's mutator, or `None` once every one has
-    /// been lent. The mutator borrows this cursor, so it is gone before the
+    /// been lent. Refuses an interrupted owner before lending an editor.
+    /// The mutator borrows this cursor, so it is gone before the
     /// next one is lent. Named `step`, like the other cursors
     /// ([`BlockCursor::step`](crate::iter::BlockCursor::step)), because it is
     /// not `Iterator::next`. The `'r` (prefetched-results) slot is the same
     /// borrow: the `Requires` list is `()`, so it carries nothing.
     #[inline]
-    pub fn step(&mut self) -> Option<FnPatch<'_, '_, '_, B, ()>> {
-        let function = self.functions.find(|f| f.entry_block().is_some())?;
-        Some(FnPatch::new(self.token.reborrow(), function, ()))
+    pub fn step(&mut self) -> IrResult<Option<FnPatch<'_, '_, '_, B, ()>>> {
+        self.token.module().core_ref().require_coherent()?;
+        let Some(function) = self
+            .functions
+            .find(|f| f.as_function().stored_entry_block().is_some())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(FnPatch::new(self.token.reborrow(), function, ())))
     }
 }
 
@@ -4609,9 +4593,15 @@ impl<B: ModuleBrand> ReshapeFunctions<'_, '_, B> {
     /// The next function definition's mutator, or `None` once every one has
     /// been lent; see [`PatchFunctions::step`].
     #[inline]
-    pub fn step(&mut self) -> Option<FnReshape<'_, '_, '_, B, ()>> {
-        let function = self.functions.find(|f| f.entry_block().is_some())?;
-        Some(FnReshape::new(self.token.reborrow(), function, ()))
+    pub fn step(&mut self) -> IrResult<Option<FnReshape<'_, '_, '_, B, ()>>> {
+        self.token.module().core_ref().require_coherent()?;
+        let Some(function) = self
+            .functions
+            .find(|f| f.as_function().stored_entry_block().is_some())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(FnReshape::new(self.token.reborrow(), function, ())))
     }
 }
 
@@ -4675,7 +4665,7 @@ mod tests {
         // accessor, and the entry block is reachable from itself.
         let dt = cx.analysis::<DominatorTreeAnalysis, _>();
         let entry_view = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block");
         assert!(dt.is_reachable_from_entry(entry_view));
 
@@ -4718,7 +4708,7 @@ mod tests {
         // Before mutation: entry holds `%dead` and `ret`.
         assert_eq!(
             function
-                .entry_block()
+                .entry_block()?
                 .expect("definition has an entry block")
                 .instruction_count()?,
             2
@@ -4735,7 +4725,7 @@ mod tests {
         // After mutation: only `ret` remains.
         assert_eq!(
             function
-                .entry_block()
+                .entry_block()?
                 .expect("definition has an entry block")
                 .instruction_count()?,
             1
@@ -4874,7 +4864,7 @@ mod tests {
         let mut patch = cx.mutate();
         let terminator = patch
             .function()
-            .entry_block()
+            .entry_block()?
             .expect("definition has entry")
             .placed_instructions()?
             .last()
@@ -4914,7 +4904,7 @@ mod tests {
 
         let function = FunctionView::from(m.resolve(f)?);
         let terminator = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block")
             .as_basic_block()
             .terminator()?
@@ -4950,7 +4940,7 @@ mod tests {
         let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key, function, results);
         let dt = cx.analysis::<DominatorTreeAnalysis, _>();
         let entry_view = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block");
         assert!(dt.is_reachable_from_entry(entry_view));
         let (preserved, edits) = cx.mutate().done().into_parts();
@@ -4999,7 +4989,10 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(names.len(), 2);
         // Both dead adds gone; only ret remains.
-        assert_eq!(function.entry_block().expect("def").instruction_count()?, 1);
+        assert_eq!(
+            function.entry_block()?.expect("def").instruction_count()?,
+            1
+        );
         let _ = patch.done();
         Ok(())
     }
@@ -5128,7 +5121,7 @@ mod tests {
         // Split the entry at its terminator: `br next` (with its out-edge)
         // moves into the fresh block, and entry gains a branch to it.
         let entry_view = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block");
         let terminator = entry_view
             .as_basic_block()
@@ -5201,7 +5194,7 @@ mod tests {
         assert!(function.module().verified_for_pass());
 
         let entry_view = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block");
         let terminator = entry_view
             .as_basic_block()
@@ -5248,7 +5241,7 @@ mod tests {
         let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> =
             FnCx::new(key.reborrow(), function, results);
         let mut reshape = cx.mutate();
-        let entry = function.entry_block().unwrap();
+        let entry = function.entry_block()?.unwrap();
         let ret = entry.instructions()?.next().unwrap();
         reshape.split_block(entry.id(), &ret, "split")?;
         let (mut preservation, changes) = reshape.done().into_parts();
@@ -5300,7 +5293,7 @@ mod tests {
         // accessor, and the entry block is reachable from itself.
         let dt = cx.function_analysis::<DominatorTreeAnalysis>(function)?;
         let entry_view = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block");
         assert!(dt.is_reachable_from_entry(entry_view));
 
@@ -5455,8 +5448,8 @@ mod tests {
         let dead2_view = InstructionView::try_from(m.resolve(dead2)?.as_erased())?;
 
         // Each def starts with `dead` + `ret`.
-        assert_eq!(fv1.entry_block().expect("def").instruction_count()?, 2);
-        assert_eq!(fv2.entry_block().expect("def").instruction_count()?, 2);
+        assert_eq!(fv1.entry_block()?.expect("def").instruction_count()?, 2);
+        assert_eq!(fv2.entry_block()?.expect("def").instruction_count()?, 2);
 
         let module = m.as_view();
         let mam = ModuleAnalysisManager::new();
@@ -5474,7 +5467,7 @@ mod tests {
         let mut visited = Vec::new();
         let mut functions = r.patch_functions()?;
         let mut i = 0_usize;
-        while let Some(mut p) = functions.step() {
+        while let Some(mut p) = functions.step()? {
             let fv = p.function();
             visited.push(id_of(fv));
             for (f, dead) in &dead_by_fn {
@@ -5497,8 +5490,8 @@ mod tests {
         assert!(!visited.contains(&id_of(decl_view)));
 
         // Each visited def now holds only `ret` — the dead `add` is gone.
-        assert_eq!(fv1.entry_block().expect("def").instruction_count()?, 1);
-        assert_eq!(fv2.entry_block().expect("def").instruction_count()?, 1);
+        assert_eq!(fv1.entry_block()?.expect("def").instruction_count()?, 1);
+        assert_eq!(fv2.entry_block()?.expect("def").instruction_count()?, 1);
         Ok(())
     }
 
@@ -5543,7 +5536,10 @@ mod tests {
         }
         drop(scope);
         // Only the ret survives.
-        assert_eq!(function.entry_block().expect("def").instruction_count()?, 1);
+        assert_eq!(
+            function.entry_block()?.expect("def").instruction_count()?,
+            1
+        );
         let _ = patch.done();
         Ok(())
     }
@@ -5647,11 +5643,10 @@ mod tests {
         Ok(())
     }
 
-    /// Iterating a [`FunctionView`] (`for bb in function`) yields exactly what
-    /// the named [`FunctionView::basic_blocks`] yields, in insertion order.
-    /// Locks the `IntoIterator` sugar added for idiomatic optimizer loops.
+    /// llvmkit-specific. LLVM Function::iterator follows the basic-block
+    /// list in insertion order. A checked snapshot preserves that order.
     #[test]
-    fn function_view_into_iter_yields_blocks_in_order() -> Result<(), IrError> {
+    fn checked_function_view_walk_yields_blocks_in_order() -> Result<(), IrError> {
         let mut owned = crate::module_new!("fv-into-iter")?;
         let mut key = owned.layout_token();
         let m = key.module();
@@ -5668,16 +5663,18 @@ mod tests {
         b.ret(i32_ty.const_int(0_u32))?;
 
         let function = FunctionView::from(m.resolve(f)?);
-        let named: Vec<Option<String>> = function.basic_blocks().map(|bb| bb.name()).collect();
-        let mut walked = Vec::new();
-        for bb in function {
-            walked.push(bb.name());
-        }
-        assert_eq!(walked, named);
+        let mut blocks = function.basic_blocks()?;
+        assert_eq!(blocks.len(), 2);
         assert_eq!(
-            walked,
-            [Some("entry".to_string()), Some("exit".to_string())]
+            blocks.next().and_then(|block| block.name()).as_deref(),
+            Some("entry")
         );
+        assert_eq!(
+            blocks.next_back().and_then(|block| block.name()).as_deref(),
+            Some("exit")
+        );
+        assert!(blocks.next().is_none());
+        assert!(blocks.next_back().is_none());
         Ok(())
     }
 
@@ -5702,7 +5699,7 @@ mod tests {
 
         let function = FunctionView::from(m.resolve(f)?);
         let block = function
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block");
         let mut instructions = block.instructions()?;
         assert_eq!(instructions.len(), 2);

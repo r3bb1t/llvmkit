@@ -99,6 +99,7 @@ fn classify_is_total() -> Result<(), IrError> {
     let term = m
         .resolve(f)?
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .unwrap()
         .terminator()?

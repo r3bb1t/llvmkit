@@ -329,7 +329,7 @@ impl<B: ModuleBrand> FunctionInfo<B> {
         &mut self,
         function: FunctionValue<'_, Dyn, B, ReadOnly>,
     ) -> Option<()> {
-        let declaration = function.entry_block().is_none();
+        let declaration = function.stored_entry_block().is_none();
         let may_sync_or_callback = !declaration
             || !function.has_fn_attribute(AttrKind::NoSync)
             || !function.has_fn_attribute(AttrKind::NoCallback);
@@ -399,7 +399,9 @@ fn summarize_component<B: ModuleBrand>(
         if !function.definition_is_exact() {
             return None;
         }
-        if function.entry_block().is_none() || function.has_fn_attribute(AttrKind::OptimizeNone) {
+        if function.stored_entry_block().is_none()
+            || function.has_fn_attribute(AttrKind::OptimizeNone)
+        {
             info.add_attribute_effects(function)?;
             continue;
         }
@@ -420,7 +422,7 @@ fn summarize_component<B: ModuleBrand>(
                 info.union(functions.get(&callee)?);
             }
         }
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             for instruction in block.stored_instructions() {
                 if let Some(call) = instruction.call_parts() {
                     // A callee summary does not cover effects introduced by
@@ -566,7 +568,7 @@ fn call_argument_effect<B: ModuleBrand>(
             effect = effect | ModRefInfo::Mod;
         } else {
             let function = call.called_function(module)?;
-            if function.entry_block().is_some()
+            if function.stored_entry_block().is_some()
                 || !call.has_function_attribute(module, AttrKind::NoCallback)
                 || !call.argument_does_not_capture(module, index)
             {

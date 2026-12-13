@@ -32,7 +32,11 @@ entry:
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let mut instructions = entry.instructions()?;
                 let sum = instructions.next().unwrap();
                 let late = instructions.next().unwrap().to_erased();
@@ -105,7 +109,12 @@ entry:
                 let old = signature.param(0)?.as_erased();
                 let address = signature.param(1)?.as_erased();
                 let input = signature.param(2)?.as_erased();
-                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+                let mut instructions = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let load = instructions.next().unwrap();
                 let store = instructions.next().unwrap();
                 editor.replace_operand_erased(
@@ -159,7 +168,12 @@ entry:
                     .expect("live ID");
                 let ordinary = signature.param(0)?.as_erased();
                 let argument = signature.param(1)?.as_erased();
-                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+                let mut instructions = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let allocated = instructions.next().unwrap().to_erased();
                 let store = instructions.next().unwrap();
                 let swift_store = instructions.next().unwrap();
@@ -224,6 +238,7 @@ entry:
         let sum = module
             .resolve(function)?
             .entry_block()
+            .expect("coherent function body")
             .unwrap()
             .instructions()?
             .next()
@@ -236,7 +251,11 @@ entry:
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             let (target, unrelated, a, b) =
                 phases.read(|function: FunctionView<'_, DynBrand>| {
-                    let mut body = function.entry_block().unwrap().instructions()?;
+                    let mut body = function
+                        .entry_block()
+                        .expect("coherent function body")
+                        .unwrap()
+                        .instructions()?;
                     let sum = body.next().unwrap();
                     let other = body.next().unwrap();
                     let cmp = body.next().unwrap().as_non_terminator().unwrap();
@@ -268,7 +287,12 @@ entry:
                 editor.replace_operand_erased(&target, a)?;
                 assert!(!editor.is_dirty());
                 editor.replace_operand_erased(&unrelated, b)?;
-                let mut body = editor.function().entry_block().unwrap().instructions()?;
+                let mut body = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let sum = body.next().unwrap();
                 let other = body.next().unwrap().as_non_terminator().unwrap();
                 // Observing a neighbour-sensitive computation must not change

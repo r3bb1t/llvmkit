@@ -55,7 +55,13 @@ fn vertical_slice_compiles_and_runs() -> Result<(), IrError> {
     // ---- Assertions ----
 
     // Exactly one basic block.
-    assert_eq!(m.resolve(f)?.basic_blocks().count(), 1);
+    assert_eq!(
+        m.resolve(f)?
+            .basic_blocks()
+            .expect("coherent function body")
+            .count(),
+        1
+    );
 
     // Terminator is a Ret.
     let term = entry.terminator()?.expect("entry must have a terminator");
@@ -242,11 +248,10 @@ fn dyn_path_keeps_runtime_return_check() -> Result<(), IrError> {
     Ok(())
 }
 
-/// llvmkit-specific: iterating a `FunctionValue` (`for bb in f`) yields its
-/// basic blocks in insertion order — the same walk as the named
-/// `basic_blocks()` — matching LLVM's `for (BasicBlock &BB : F)` range loop.
+/// llvmkit-specific. LLVM Function::iterator follows the basic-block
+/// list in insertion order. A checked snapshot preserves that order.
 #[test]
-fn function_value_into_iter_yields_blocks_in_order() -> Result<(), IrError> {
+fn function_value_walk_yields_blocks_in_order() -> Result<(), IrError> {
     let mut m_owner = module_new!("fv-into-iter")?;
     let mut m_layout = m_owner.layout_token();
     let m = m_layout.module();
@@ -259,12 +264,9 @@ fn function_value_into_iter_yields_blocks_in_order() -> Result<(), IrError> {
     m.resolve(f)?.append_basic_block(&mut m_layout, "mid")?;
     m.resolve(f)?.append_basic_block(&mut m_layout, "exit")?;
 
-    let named: Vec<Option<String>> = m.resolve(f)?.basic_blocks().map(|bb| bb.name()).collect();
-    let mut walked = Vec::new();
-    for bb in m.resolve(f)? {
-        walked.push(bb.name());
-    }
-    assert_eq!(walked, named);
+    let blocks = m.resolve(f)?.basic_blocks()?;
+    assert_eq!(blocks.len(), 3);
+    let walked: Vec<_> = blocks.map(|block| block.name()).collect();
     assert_eq!(
         walked,
         [

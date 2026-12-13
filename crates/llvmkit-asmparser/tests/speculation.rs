@@ -46,7 +46,7 @@ fn named_instruction<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
@@ -70,7 +70,13 @@ fn dominator_tree(module: &Module<DynBrand, Unverified>) -> DominatorTree {
         .as_view()
         .functions()
         .expect("coherent function list")
-        .filter(|function| function.basic_blocks().next().is_some())
+        .filter(|function| {
+            function
+                .basic_blocks()
+                .expect("coherent function body")
+                .next()
+                .is_some()
+        })
         .map(|function| function.id())
         .collect();
     let id = *ids.first().expect("fixture defines a function body");
@@ -141,6 +147,7 @@ define void @f(ptr %p) {
         .find(|function| function.name().as_deref() == Some("f"))
         .expect("fixture defines @f")
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .expect("@f has an entry block");
 
@@ -256,7 +263,7 @@ BB2:
     let blocks: Vec<_> = view
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .collect();
     let (entry, rest) = blocks.split_first().expect("fixture has blocks");
     assert_eq!(
@@ -369,7 +376,7 @@ exit:
     let context = view
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .find(|block| block.name().as_deref() == Some("then"))
         .expect("fixture defines %then")
         .instructions()
@@ -573,7 +580,7 @@ exit:
     let context = view
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .find(|block| block.name().as_deref() == Some("then"))
         .expect("fixture defines %then")
         .instructions()
@@ -810,7 +817,7 @@ fn xor_chain_over_a_symbol_difference<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .find(|block| block.name().as_deref() == Some("body"))
         .expect("fixture defines %body")
         .instructions()
@@ -1102,6 +1109,7 @@ fn can_create_poison_or_undef() {
         .resolve(function)
         .expect("live ID")
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .expect("Bad assembly?");
 
@@ -1729,6 +1737,7 @@ fn instruction_in<'m>(
         .resolve(function)
         .expect("live ID")
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))

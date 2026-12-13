@@ -16,7 +16,7 @@ fn report_memory<'read>(
     function: FunctionView<'read, DynBrand>,
     alias: AAResults<'read, DynBrand>,
 ) -> IrResult<()> {
-    for block in function.basic_blocks() {
+    for block in function.basic_blocks()? {
         for instruction in block.instructions()? {
             let access = alias.memory_instruction(instruction)?;
             println!("{:?}: {:?}", instruction.opcode(), alias.mod_ref(&access)?);

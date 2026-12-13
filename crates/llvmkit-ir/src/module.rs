@@ -1088,7 +1088,7 @@ mod emission_tests {
             crate::SsaBuilder::for_function(&mut key, f, &mut state),
             Err(IrError::SsaIdentityExhausted)
         ));
-        assert!(f.entry_block().is_none());
+        assert!(f.entry_block()?.is_none());
         ir.core_ref().require_coherent()
     }
 
@@ -1579,7 +1579,7 @@ mod emission_tests {
         let wide = builder.zext(masked, ir.i32_type(), "wide")?;
         builder.ret(wide)?;
 
-        let mut instructions = view.as_function().entry_block().unwrap().instructions()?;
+        let mut instructions = view.as_function().entry_block()?.unwrap().instructions()?;
         let masked = instructions.next().unwrap().as_computation().unwrap();
         let wide = instructions.next().unwrap();
         let core = ir.core_ref();
@@ -1639,7 +1639,7 @@ mod emission_tests {
         let function = ir.as_view().functions()?.next().unwrap();
         ir.core_ref().edit_revision.set(u64::MAX - 2);
         let mut editor = FnPatch::<_, ()>::new(key, function, ());
-        let mut instructions = function.entry_block().unwrap().instructions()?;
+        let mut instructions = function.entry_block()?.unwrap().instructions()?;
         let sum = instructions.next().unwrap().as_computation().unwrap();
         let ret = instructions.last().unwrap().placed().unwrap();
         assert!(!editor.is_dirty());
@@ -1756,7 +1756,7 @@ mod emission_tests {
         assert_eq!(ir.function_dyn("f"), Some(id));
         assert_eq!(ir.function_dyn("g"), None);
         assert_eq!(arg.name().as_deref(), Some("x"));
-        assert_eq!(f.basic_blocks().len(), 0);
+        assert_eq!(f.basic_blocks()?.len(), 0);
         assert!(f.data().symbol_table.lookup("x1").is_none());
         core.require_coherent()?;
         core.edit_revision.set(u64::MAX - 1);
@@ -4601,7 +4601,7 @@ impl<B: ModuleBrand> LayoutToken<'_, B> {
                 }
                 functions.push((data, align, attributes));
             }
-            for block in function.basic_blocks() {
+            for block in function.stored_basic_blocks() {
                 for instruction in block.stored_instructions() {
                     let ValueKindData::Instruction(data) = &instruction.to_erased().data().kind
                     else {

@@ -3547,6 +3547,7 @@ fn split_at_rejects_an_instruction_from_another_module() {
         .resolve(g)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("entry")
         .instructions()
         .expect("live block")
@@ -3558,6 +3559,7 @@ fn split_at_rejects_an_instruction_from_another_module() {
         .resolve(f)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("entry")
         .split_at(&mut home_key, &foreign_add, "tail");
     assert!(
@@ -3622,6 +3624,7 @@ impl<'s> FunctionPass<DynBrand> for InsertPhiOfForeignType<'s> {
         let entry = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition has an entry block")
             .id();
         reshape.insert_phi_dyn(entry, self.ty, &[])?;
@@ -3646,6 +3649,7 @@ fn a_pass_rejects_an_instruction_or_type_from_another_module() {
         .resolve(g)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("entry")
         .instructions()
         .expect("live block")
@@ -3713,6 +3717,7 @@ fn an_instruction_move_rejects_a_handle_from_another_module() {
         .resolve(g)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("entry")
         .instructions()
         .expect("live block")
@@ -3953,6 +3958,7 @@ fn a_constant_fold_rejects_an_operand_or_type_from_another_module() {
         .resolve(f)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("entry")
         .instructions()
         .expect("live block")
@@ -4546,12 +4552,14 @@ fn a_block_move_or_splice_rejects_a_block_from_another_module() {
             .resolve(g)
             .expect("live ID")
             .entry_block()
+            .expect("coherent function body")
             .expect("entry")
     };
     let home_entry = home
         .resolve(f)
         .expect("live ID")
         .entry_block()
+        .expect("coherent function body")
         .expect("entry");
     let before = (format!("{home}"), format!("{foreign}"));
 

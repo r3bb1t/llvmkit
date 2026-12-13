@@ -9,6 +9,7 @@ fn query_then_edit(owner: Module<DynBrand, Verified>) {
         .next()
         .unwrap()
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .unwrap()
         .instructions()

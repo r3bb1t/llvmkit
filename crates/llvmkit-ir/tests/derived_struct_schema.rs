@@ -1130,7 +1130,11 @@ fn rejected_pass_registration_leaves_nested_names_available() -> IrResult<()> {
         editor: &mut BodyEditor<'_, DynBrand>,
         callee: PointerValueId<Space<0>, DynBrand>,
     ) -> IrResult<()> {
-        let block = editor.function().entry_block().expect("definition");
+        let block = editor
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("definition");
         let anchor = block.placed_instructions()?.last().expect("terminator");
         let builder = editor.builder_before(anchor)?;
         assert!(matches!(

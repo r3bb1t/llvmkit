@@ -119,7 +119,11 @@ fn pass_builder_uses_registered_layouts_without_defining_types() -> IrResult<()>
     }
 
     fn allocate(editor: &mut BodyEditor<'_, DynBrand>, registered: bool) -> IrResult<()> {
-        let block = editor.function().entry_block().expect("definition");
+        let block = editor
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("definition");
         let anchor = block.placed_instructions()?.last().expect("terminator");
         if registered {
             editor

@@ -275,7 +275,7 @@ mod tests {
         // The `ret` terminator is the block's last instruction; reach it the
         // same way `pass_context`'s tests do, then take its storable id.
         let ret_id = FunctionView::from(m.resolve(f)?)
-            .entry_block()
+            .entry_block()?
             .expect("definition has an entry block")
             .as_basic_block()
             .terminator()?

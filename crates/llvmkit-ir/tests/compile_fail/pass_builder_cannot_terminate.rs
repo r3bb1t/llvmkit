@@ -32,6 +32,7 @@ impl<B: ModuleBrand> FunctionPass<B> for TerminateMidBlock {
         let terminator = reshape
             .function()
             .entry_block()
+            .expect("coherent function body")
             .expect("definition")
             .placed_instructions()?
             .last()

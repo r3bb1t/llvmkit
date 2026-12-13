@@ -34,6 +34,7 @@ join:
                 let block = |name| {
                     function
                         .basic_blocks()
+                        .expect("coherent function body")
                         .find(|block| block.name().as_deref() == Some(name))
                         .unwrap()
                 };
@@ -95,8 +96,16 @@ join:
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             let (target, pred, a, b) = phases.read(
                 |function: FunctionView<'_, DynBrand>, read: VerifiedRead<'_, DynBrand>| {
-                    let pred = function.entry_block().unwrap().id();
-                    let block = function.basic_blocks().nth(1).unwrap();
+                    let pred = function
+                        .entry_block()
+                        .expect("coherent function body")
+                        .unwrap()
+                        .id();
+                    let block = function
+                        .basic_blocks()
+                        .expect("coherent function body")
+                        .nth(1)
+                        .unwrap();
                     let Some(InstructionKind::Phi(phi)) =
                         block.instructions()?.next().unwrap().kind()
                     else {
@@ -128,7 +137,12 @@ join:
                     assert_eq!(worklist.step().unwrap().to_erased().id(), phi);
                     assert!(worklist.step().is_none());
                 }
-                let block = editor.function().basic_blocks().nth(1).unwrap();
+                let block = editor
+                    .function()
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .nth(1)
+                    .unwrap();
                 let Some(InstructionKind::Phi(phi)) = block.instructions()?.next().unwrap().kind()
                 else {
                     panic!("expected phi");
@@ -190,7 +204,10 @@ exit:
             |function: FunctionView<'_, DynBrand>,
              read: VerifiedRead<'_, DynBrand>,
              dominance: Dominators<'_, DynBrand>| {
-                let entry = function.entry_block().unwrap();
+                let entry = function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 assert!(dominance.result().is_reachable_from_entry(entry));
                 entry
                     .instructions()?
@@ -204,7 +221,7 @@ exit:
         )??;
         phases.edit(|editor| {
             let function = editor.function();
-            let mut blocks = function.basic_blocks();
+            let mut blocks = function.basic_blocks().expect("coherent function body");
             let mut entry = blocks.next().unwrap().instructions()?;
             let sum = entry.next().unwrap();
             let cmp = entry.next().unwrap().as_computation().unwrap();

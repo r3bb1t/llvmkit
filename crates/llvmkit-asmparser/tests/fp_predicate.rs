@@ -30,7 +30,13 @@ fn defined_function<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .find(|function| function.basic_blocks().next().is_some())
+        .find(|function| {
+            function
+                .basic_blocks()
+                .expect("coherent function body")
+                .next()
+                .is_some()
+        })
         .expect("fixture defines a function")
         .id();
     module.resolve(definition).expect("live ID")
@@ -48,7 +54,7 @@ fn compare_operands<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"));
@@ -67,7 +73,13 @@ fn only_argument<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .find(|function| function.basic_blocks().next().is_some())
+        .find(|function| {
+            function
+                .basic_blocks()
+                .expect("coherent function body")
+                .next()
+                .is_some()
+        })
         .expect("fixture defines a function")
         .id();
     module
@@ -283,7 +295,7 @@ define float @test(float %x) {
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|f| f.basic_blocks())
+        .flat_map(|f| f.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some("A"))
         .expect("fixture defines %A")

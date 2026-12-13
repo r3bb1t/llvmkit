@@ -22,7 +22,11 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let mut instructions = entry.instructions()?;
                 let base = instructions.next().unwrap();
                 let original = instructions.next().unwrap();
@@ -83,7 +87,11 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let source = entry
                     .instructions()?
                     .next()
@@ -123,7 +131,12 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+                let mut instructions = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let sum = instructions.next().unwrap();
                 let other = instructions.next().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
@@ -199,6 +212,7 @@ fn retained_target_expires_on_metadata_replacement() -> IrResult<()> {
     let instruction = module
         .resolve(function)?
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .instructions()?
         .next()
@@ -225,7 +239,11 @@ fn retained_target_expires_on_metadata_replacement() -> IrResult<()> {
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 assert!(matches!(
                     editor.clone_target_before(&target, ret, "stale"),
@@ -295,7 +313,11 @@ fn check_demanded_bits_edit(
     let module = parse_dynamic(source).unwrap().verify()?;
     let function = module.function_dyn("f").unwrap();
     let mut analyses = Analyses::new();
-    let entry = module.resolve(function)?.entry_block().unwrap();
+    let entry = module
+        .resolve(function)?
+        .entry_block()
+        .expect("coherent function body")
+        .unwrap();
     let changed = entry.instructions()?.nth(changed_index).unwrap();
     let id = changed.to_erased().id();
     let target = changed.as_computation().unwrap().edit_target()?;
@@ -316,7 +338,11 @@ fn check_demanded_bits_edit(
     let check = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 for stale in [&target, &unchanged] {
                     assert!(matches!(
@@ -353,6 +379,7 @@ fn check_demanded_bits_edit(
         module
             .resolve(function)?
             .entry_block()
+            .expect("coherent function body")
             .unwrap()
             .instructions()?
             .nth(changed_index)
@@ -376,6 +403,7 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
     let instruction = module
         .resolve(function)?
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .instructions()?
         .next()
@@ -416,7 +444,11 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
     let pass = iterative_patch(
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 for stale in [&before, &changed] {
                     assert!(matches!(
@@ -469,7 +501,12 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+                let mut instructions = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let alternate = instructions.next().unwrap();
                 let comparison = instructions.next().unwrap();
                 let select = instructions.next().unwrap();
@@ -576,7 +613,12 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+                let mut instructions = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let other = instructions.nth(1).unwrap();
                 editor.replace_operand_erased(
                     &other.as_non_terminator().unwrap().operand_target(0)?,
@@ -587,7 +629,10 @@ entry:
                 |function: FunctionView<'_, DynBrand>,
                  read: VerifiedRead<'_, DynBrand>,
                  dominance: Dominators<'_, DynBrand>| {
-                    let entry = function.entry_block().unwrap();
+                    let entry = function
+                        .entry_block()
+                        .expect("coherent function body")
+                        .unwrap();
                     assert!(dominance.result().is_reachable_from_entry(entry));
                     let target = entry
                         .instructions()?
@@ -616,7 +661,11 @@ entry:
                 },
             )??;
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 editor.clone_target_before(&dependent, ret, "verified")?;
                 let replacement = entry
@@ -675,7 +724,12 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut instructions = editor.function().entry_block().unwrap().instructions()?;
+                let mut instructions = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .instructions()?;
                 let left = instructions.next().unwrap();
                 let right = instructions.next().unwrap();
                 let sum = instructions.next().unwrap().as_computation().unwrap();

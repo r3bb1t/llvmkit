@@ -32,7 +32,7 @@ fn clones_a_loop_and_remaps_backedge_and_exit_phis() -> IrResult<()> {
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let mut blocks = function.basic_blocks();
+            let mut blocks = function.basic_blocks().expect("coherent function body");
             let dispatch = blocks.next().unwrap();
             let header = blocks.next().unwrap();
             let body = blocks.next().unwrap();
@@ -93,7 +93,7 @@ fn refuses_an_escaping_definition_without_changing_the_function() -> IrResult<()
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let mut blocks = function.basic_blocks();
+            let mut blocks = function.basic_blocks().expect("coherent function body");
             let dispatch = blocks.next().unwrap().id();
             let region: Vec<_> = blocks.take(2).map(|block| block.id()).collect();
             let condition = editor
@@ -142,7 +142,7 @@ join:
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let mut blocks = function.basic_blocks();
+            let mut blocks = function.basic_blocks().expect("coherent function body");
             let dispatch = blocks.next().unwrap().id();
             let body = blocks.next().unwrap().id();
             let exit = blocks.next().unwrap();

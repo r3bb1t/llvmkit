@@ -202,7 +202,11 @@ fn a_direct_debug_operand_registers_one_record_use() {
     let function = module
         .resolve(module.function_dyn("f").unwrap())
         .expect("live ID");
-    let block = function.basic_blocks().next().unwrap();
+    let block = function
+        .basic_blocks()
+        .expect("coherent function body")
+        .next()
+        .unwrap();
     let local = block
         .instructions()
         .expect("live fixture block")
@@ -238,6 +242,7 @@ eh:
         .expect("live ID");
     let invoke = f
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .unwrap()
         .instructions()

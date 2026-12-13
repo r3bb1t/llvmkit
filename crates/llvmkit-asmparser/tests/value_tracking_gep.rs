@@ -52,6 +52,7 @@ fn named<'m>(module: &'m Module<DynBrand, Unverified>, name: &str) -> Value<'m, 
                 .resolve(function.id())
                 .expect("live ID")
                 .basic_blocks()
+                .expect("coherent function body")
         })
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|instruction| instruction.name().as_deref() == Some(name))

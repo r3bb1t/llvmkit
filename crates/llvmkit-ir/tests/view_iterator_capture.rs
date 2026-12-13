@@ -11,7 +11,7 @@
 //! lifetime in anyway, and composing the admitted walks
 //!
 //! ```text
-//! function.basic_blocks()
+//! function.basic_blocks().expect("coherent function body")
 //!     .map(|block| block.instructions())
 //!     .collect::<Result<Vec<_>, _>>()?
 //!     .into_iter().flatten()
@@ -91,6 +91,7 @@ fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), I
     // `block` it came from — with the borrow captured this would not compile.
     let walk: Vec<InstructionView<'_, _, ReadOnly>> = f
         .basic_blocks()
+        .expect("coherent function body")
         .map(|block| block.instructions())
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
@@ -99,6 +100,7 @@ fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), I
 
     let per_block = f
         .basic_blocks()
+        .expect("coherent function body")
         .map(|b| b.instruction_count())
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(
@@ -114,7 +116,7 @@ fn instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Result<(), I
     // Block-by-block order must agree with the flattened order.
     let nested: Vec<InstructionView<'_, _, ReadOnly>> = {
         let mut collected = Vec::new();
-        for block in f.basic_blocks() {
+        for block in f.basic_blocks().expect("coherent function body") {
             for instruction in block.instructions()? {
                 collected.push(instruction);
             }
@@ -149,6 +151,7 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
     // outlives the `block` it came from, exactly as the view walk does.
     let walk: Vec<_> = f
         .basic_blocks()
+        .expect("coherent function body")
         .flat_map(|block| block.placed_instructions().expect("live block"))
         .collect();
 
@@ -163,6 +166,7 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
             .map(|placed| placed.instruction().to_erased().id())
             .collect::<Vec<_>>(),
         f.basic_blocks()
+            .expect("coherent function body")
             .map(|block| block.instructions())
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
@@ -175,7 +179,7 @@ fn placed_instructions_flat_map_across_blocks_compiles_and_is_ordered() -> Resul
     // Every witness names the block it was walked from, so no element of this
     // walk could have needed a check.
     let mut walked = walk.iter();
-    for block in f.basic_blocks() {
+    for block in f.basic_blocks().expect("coherent function body") {
         for _ in 0..block.instructions()?.len() {
             let placed = walked.next().expect("one witness per instruction");
             assert_eq!(
@@ -201,7 +205,11 @@ fn instructions_iterator_outlives_its_block_view() -> Result<(), IrError> {
     let f = m.as_view().functions()?.next().expect("@f exists");
 
     let iterator = {
-        let block = f.basic_blocks().next().expect("entry block");
+        let block = f
+            .basic_blocks()
+            .expect("coherent function body")
+            .next()
+            .expect("entry block");
         block.instructions()?
         // `block` is dropped here, before a single item is pulled.
     };
@@ -218,7 +226,11 @@ fn phi_incomings_iterator_outlives_its_phi_handle() -> Result<(), IrError> {
     let mut m = module_new!("view-iter-phi")?;
     two_block_function(&mut m.layout_token())?;
     let f = m.as_view().functions()?.next().expect("@f exists");
-    let join = f.basic_blocks().nth(1).expect("join block");
+    let join = f
+        .basic_blocks()
+        .expect("coherent function body")
+        .nth(1)
+        .expect("join block");
 
     let pairs: Vec<(Value<'_, _, ReadOnly>, _)> = join
         .instructions()?

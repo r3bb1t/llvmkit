@@ -40,7 +40,7 @@ fn named<'m>(
     let instruction = view
         .functions()
         .expect("coherent function list")
-        .flat_map(|f| f.basic_blocks())
+        .flat_map(|f| f.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .map(|instruction| instruction.to_erased())
         .find(|value| value.name().as_deref() == Some(name));

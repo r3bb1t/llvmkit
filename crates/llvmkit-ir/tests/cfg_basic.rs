@@ -53,7 +53,7 @@ fn unconditional_branch_cfg_edges() -> Result<(), IrError> {
         .position_at_end(entry)?
         .br(exit_label)?;
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(&cfg, entry_label, &[exit_label]);
     assert_predecessors(&cfg, exit_label, &[entry_label]);
     assert_eq!(cfg.edges().collect::<Vec<_>>().len(), 1);
@@ -86,7 +86,7 @@ fn conditional_branch_preserves_duplicate_edges() -> Result<(), IrError> {
         .position_at_end(entry)?
         .cond_br(cond, target_label, target_label)?;
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(&cfg, entry_label, &[target_label, target_label]);
     assert_predecessors(&cfg, target_label, &[entry_label, entry_label]);
     Ok(())
@@ -128,7 +128,7 @@ fn switch_cfg_edges_include_default_then_cases() -> Result<(), IrError> {
         .add_case(i8_ty.const_int(1_i8), case1_label)?
         .finish();
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(
         &cfg,
         entry_label,
@@ -174,7 +174,7 @@ fn indirectbr_cfg_edges_are_listed_destinations() -> Result<(), IrError> {
         .add_destination(bb2_label)?
         .finish();
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(&cfg, entry_label, &[bb1_label, bb2_label]);
     assert_predecessors(&cfg, bb1_label, &[entry_label]);
     assert_predecessors(&cfg, bb2_label, &[entry_label]);
@@ -219,7 +219,7 @@ fn invoke_cfg_edges_are_normal_then_unwind() -> Result<(), IrError> {
             "",
         )?;
 
-    let cfg = FunctionCfg::new(m.resolve(caller)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(caller)?.as_dyn())?;
     assert_successors(&cfg, entry_label, &[normal_label, unwind_label]);
     assert_predecessors(&cfg, normal_label, &[entry_label]);
     assert_predecessors(&cfg, unwind_label, &[entry_label]);
@@ -266,7 +266,7 @@ fn callbr_cfg_edges_are_default_then_indirect_dests() -> Result<(), IrError> {
             "",
         )?;
 
-    let cfg = FunctionCfg::new(m.resolve(caller)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(caller)?.as_dyn())?;
     assert_successors(&cfg, entry_label, &[dflt_label, indirect_label]);
     assert_predecessors(&cfg, dflt_label, &[entry_label]);
     assert_predecessors(&cfg, indirect_label, &[entry_label]);
@@ -307,7 +307,7 @@ fn catchret_cfg_edge_is_target_block() -> Result<(), IrError> {
     )?;
     b_cp.catch_ret(cp.to_erased(), ret_label, "")?;
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(&cfg, cs_label, &[cp_label]);
     assert_successors(&cfg, cp_label, &[ret_label]);
     assert_predecessors(&cfg, ret_label, &[cp_label]);
@@ -338,7 +338,7 @@ fn cleanupret_cfg_edge_is_optional_unwind_dest() -> Result<(), IrError> {
     let cp = b.cleanup_pad_within_none(Vec::<llvmkit_ir::Value<'_, _>>::new(), "cp")?;
     b.cleanup_ret(cp.to_erased(), unwind_label, "")?;
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(&cfg, entry_label, &[unwind_label]);
     assert_predecessors(&cfg, unwind_label, &[entry_label]);
     Ok(())
@@ -378,7 +378,7 @@ fn catchswitch_cfg_edges_are_handlers_then_unwind_dest() -> Result<(), IrError> 
         .add_handler(handler1_label)?
         .finish();
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_successors(
         &cfg,
         entry_label,
@@ -442,7 +442,7 @@ fn predecessors_are_in_use_list_order_not_block_order() -> Result<(), IrError> {
         .position_at_end(entry)?
         .cond_br(cond, a_label, b_label)?;
 
-    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
+    let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn())?;
     assert_predecessors(&cfg, merge_label, &[b_label, a_label]);
 
     // The printer reads the same use list; the comment and the analysis must

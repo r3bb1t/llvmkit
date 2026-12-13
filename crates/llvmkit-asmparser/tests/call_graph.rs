@@ -30,6 +30,7 @@ fn callback_edges_follow_the_broker_call() -> IrResult<()> {
     let site = module
         .resolve(caller)?
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .instructions()?
         .next()
@@ -222,11 +223,12 @@ fn editing_the_module_refreshes_handler_call_graph_queries() -> IrResult<()> {
         assert_eq!(phases.read(query)??, 2);
         phases.edit(|editor| {
             let mut functions = editor.patch_functions()?;
-            let mut body = functions.step().expect("caller is the first definition");
+            let mut body = functions.step()?.expect("caller is the first definition");
             assert_eq!(body.function().id(), caller);
             let call = body
                 .function()
                 .entry_block()
+                .expect("coherent function body")
                 .unwrap()
                 .instructions()?
                 .next()
@@ -263,6 +265,7 @@ fn discovered_call_targets_preserve_identity_signature_and_capability() -> IrRes
     let caller = module.resolve(function(&module, "caller"))?;
     let calls: Vec<_> = caller
         .entry_block()
+        .expect("coherent function body")
         .unwrap()
         .instructions()?
         .filter_map(|instruction| match instruction.kind() {

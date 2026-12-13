@@ -514,7 +514,11 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
         {
             self.function_calls += 1;
             let mut editor = context.mutate();
-            let entry = editor.function().entry_block().expect("definition");
+            let entry = editor
+                .function()
+                .entry_block()
+                .expect("coherent function body")
+                .expect("definition");
             let anchor = entry.placed_instructions()?.last().expect("terminator");
             let mut builder = editor.builder_before(anchor)?;
             builder.with_position(|position| {
@@ -628,6 +632,7 @@ impl<'context> PrefetchableAnalysis<'context, DynBrand> for CountInstructions {}
 fn instruction_count(function: FunctionView<'_, DynBrand>) -> IrResult<usize> {
     function
         .basic_blocks()
+        .expect("coherent function body")
         .map(|block| block.instruction_count())
         .sum()
 }
@@ -701,6 +706,7 @@ fn each_checked_write_expires_independent_results() -> IrResult<()> {
             let view = layout.module().resolve(function.as_function())?;
             let anchor = view
                 .entry_block()
+                .expect("coherent function body")
                 .unwrap()
                 .placed_instructions()?
                 .last()
@@ -971,7 +977,7 @@ impl<'context> FunctionAnalysis<'context, DynBrand> for CountAttachments {
         'context: 'read,
     {
         let mut count = 0;
-        for block in function.basic_blocks() {
+        for block in function.basic_blocks().expect("coherent function body") {
             for instruction in block.instructions()? {
                 count += instruction.metadata().iter().len();
             }
@@ -1065,7 +1071,11 @@ fn module_pass_failure_returns_the_actual_changed_module() -> IrResult<()> {
 #[test]
 fn unused_builder_recovers_the_verified_function_owner() -> IrResult<()> {
     fn refuse(editor: &mut llvmkit_ir::BodyEditor<'_, DynBrand>, (): ()) -> IrResult<()> {
-        let block = editor.function().entry_block().expect("definition");
+        let block = editor
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("definition");
         let anchor = block.placed_instructions()?.last().expect("terminator");
         let _builder = editor.builder_before(anchor)?;
         Err(BuilderError::OperandUnavailable.into())

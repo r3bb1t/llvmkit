@@ -76,14 +76,14 @@ fn main() -> Result<(), ExampleError> {
             let module = read.module();
             let counter_load = module
                 .resolve(increment)?
-                .entry_block()
+                .entry_block()?
                 .expect("increment has a body")
                 .instructions()?
                 .next()
                 .expect("load");
             let update_call = module
                 .resolve(update)?
-                .entry_block()
+                .entry_block()?
                 .expect("update has a body")
                 .instructions()?
                 .next()
@@ -105,7 +105,7 @@ fn main() -> Result<(), ExampleError> {
                 .with_globals_mod_ref(&effects)?;
             let body = module
                 .resolve(read_untouched)?
-                .entry_block()
+                .entry_block()?
                 .expect("function body");
             let mut instructions = body.instructions()?;
             let call = alias.memory_instruction(instructions.next().expect("call"))?;

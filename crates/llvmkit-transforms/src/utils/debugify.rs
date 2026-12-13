@@ -133,7 +133,7 @@ impl<'module, B: ModuleBrand> SyntheticDebugInfo<'module, B> {
         let start = self.next_line;
         let mut variables = Vec::new();
         let mut first_terminator = None;
-        for block in function.basic_blocks() {
+        for block in function.basic_blocks()? {
             let mut locations = Vec::new();
             for instruction in block.instructions()? {
                 let line = next(&mut self.next_line)?;

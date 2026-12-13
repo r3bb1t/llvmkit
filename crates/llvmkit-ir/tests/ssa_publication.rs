@@ -55,7 +55,12 @@ fn foreign_variable_types_and_bad_block_names_preserve_the_session() -> IrResult
         b.create_block("bad\0name"),
         Err(llvmkit_ir::NamedPublicationError::ContainsNul(_))
     ));
-    assert!(ir.resolve(f)?.entry_block().is_none());
+    assert!(
+        ir.resolve(f)?
+            .entry_block()
+            .expect("coherent function body")
+            .is_none()
+    );
     let entry = b.create_block("entry")?;
     b.switch_to_block(entry)?;
     b.ret_void()?;
@@ -187,7 +192,12 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.edit(|editor| {
             let function = editor.function();
-            let exit = function.basic_blocks().last().unwrap().id();
+            let exit = function
+                .basic_blocks()
+                .expect("coherent function body")
+                .last()
+                .unwrap()
+                .id();
             let mut plan = CfgEditPlan::new()?;
             for name in ["entry", "bad\0name"] {
                 let pending = plan.reserve_block(CfgBlockPlacement::End, name);
@@ -205,7 +215,13 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
             ));
             assert!(!editor.is_dirty());
             assert_eq!(editor.pending_cfg_updates().len(), 0);
-            assert_eq!(function.basic_blocks().len(), 2);
+            assert_eq!(
+                function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .len(),
+                2
+            );
             Ok(())
         })
     });
@@ -214,8 +230,17 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let function = editor.function();
-                let entry = function.entry_block().unwrap().id();
-                let exit = function.basic_blocks().last().unwrap().id();
+                let entry = function
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap()
+                    .id();
+                let exit = function
+                    .basic_blocks()
+                    .expect("coherent function body")
+                    .last()
+                    .unwrap()
+                    .id();
                 let value = editor.module().i32_type().const_int(1).as_erased();
                 let phi = |name| {
                     PhiInsertion::new(
@@ -379,6 +404,7 @@ fn resumed_finish_rechecks_a_spliced_return() -> IrResult<()> {
     let other = ir.resolve(f)?.append_basic_block(&mut key, "other")?;
     ir.resolve(f)?
         .entry_block()
+        .expect("coherent function body")
         .expect("entry")
         .splice_into(&mut key, other)?;
     let before = format!("{ir}");

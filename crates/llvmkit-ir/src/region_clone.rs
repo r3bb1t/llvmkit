@@ -108,7 +108,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
     ) -> IrResult<Self> {
         let module_ref = module.capability_ref();
         let function = function.as_function();
-        let graph = FunctionCfg::new(function);
+        let graph = FunctionCfg::from_admitted(function);
         let admit = |block| {
             if graph.contains_block(block)? {
                 block.slot_in(module_ref)
@@ -178,7 +178,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
         }
         let blocks: Vec<_> = module
             .resolve(function.id())?
-            .basic_blocks()
+            .stored_basic_blocks()
             .filter(|block| selected.contains(&block.slot_trusting_same_module()))
             .map(BasicBlock::retag_termination::<Unterminated>)
             .collect();

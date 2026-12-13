@@ -271,7 +271,7 @@ fn typed_block_refuses_before_registering_a_parameter_type() -> IrResult<()> {
         Err(IrError::EditRevisionExhausted)
     ));
     assert!(ir.named_struct("Leaf").is_none());
-    assert_eq!(f.basic_blocks().len(), 0);
+    assert_eq!(f.basic_blocks()?.len(), 0);
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
     core.require_coherent()
 }
@@ -380,7 +380,7 @@ fn rejected_typed_block_keeps_the_parameter_type_renameable() -> IrResult<()> {
         builder.append_block_typed::<(Leaf,), _, _>(f, "bad\0name"),
         Err(IrError::InvalidValueName { .. })
     ));
-    assert_eq!(f.basic_blocks().len(), 0);
+    assert_eq!(f.basic_blocks()?.len(), 0);
     layout.types().set_struct_name(raw, "Renamed")?;
     assert_eq!(raw.name(), Some("Renamed"));
     Ok(())

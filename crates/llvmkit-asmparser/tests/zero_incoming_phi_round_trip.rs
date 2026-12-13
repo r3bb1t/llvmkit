@@ -47,6 +47,7 @@ impl<B: ModuleBrand> FunctionPass<B> for RemoveEdge {
         let from = reshape
             .function()
             .basic_blocks()
+            .expect("coherent function body")
             .find(|bb| bb.name().as_deref() == Some(self.from_name))
             .expect("`from` block is present");
         reshape.edit_cond_br(from.id())?.remove_then()?;

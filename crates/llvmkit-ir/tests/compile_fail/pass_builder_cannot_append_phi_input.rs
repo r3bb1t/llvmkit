@@ -12,6 +12,7 @@ fn append<B: ModuleBrand>(
     let anchor = patch
         .function()
         .entry_block()
+        .expect("coherent function body")
         .expect("definition")
         .placed_instructions()?
         .last()

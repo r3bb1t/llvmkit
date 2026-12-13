@@ -42,7 +42,7 @@ fn recovering_pass_cannot_verify_an_interrupted_publication() -> IrResult<()> {
             INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
             let interrupted = catch_unwind(AssertUnwindSafe(|| {
                 phases.edit(|editor| {
-                    let entry = editor.function().entry_block().expect("definition");
+                    let entry = editor.function().entry_block()?.expect("definition");
                     let anchor = entry.placed_instructions()?.last().expect("return");
                     let builder = editor.builder_before(anchor)?;
                     builder.int_add(input, 1i32, "interrupted")?;
@@ -83,11 +83,10 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let view = ir.resolve(function)?;
     let (param,) = view.params();
     let entry = view.append_basic_block(&mut layout, "entry")?;
-    let block_view = view
-        .as_function()
-        .as_view()
-        .entry_block()
-        .expect("entry before emission");
+    let function = view.as_function();
+    let function_view = function.as_view();
+    let membership = function.basic_blocks()?;
+    let block_view = function_view.entry_block()?.expect("entry before emission");
     assert_eq!(ir.instruction_count()?, 0);
     assert_eq!(entry.instruction_count()?, 0);
     assert!(entry.is_empty()?);
@@ -138,6 +137,23 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
             block_view.first_insertion_anchor(),
             Err(IrError::MutationInterrupted)
         ));
+        assert!(matches!(
+            function.basic_blocks(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            function.entry_block(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            function_view.entry_block(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            function_view.basic_blocks(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert_eq!(membership.len(), 1);
         assert!(matches!(
             position.int_add(input, 1i32, "retry"),
             Err(IrError::MutationInterrupted)
@@ -318,13 +334,17 @@ fn interrupted_body_refuses_fresh_analysis_snapshots() -> IrResult<()> {
         .add_typed_function::<(), (), _>("f", Linkage::External)?;
     let function = ir.resolve(function)?.as_function().as_dyn();
     let entry = function.append_basic_block(&mut layout, "entry")?;
-    let observed_entry = function.entry_block().expect("attached entry");
+    let observed_entry = function.entry_block()?.expect("attached entry");
     let builder = IrBuilder::at_end(&mut layout, entry)?;
     let mut historical = DominatorTree::new(function)?;
     assert!(historical.is_reachable_from_entry(observed_entry.id()));
     AssumptionCache::new(function.into())?;
 
     catch_partial_insertion(id, || builder.alloca(ir.i32_type(), "partial"));
+    assert!(matches!(
+        crate::FunctionCfg::new(function),
+        Err(IrError::MutationInterrupted)
+    ));
     assert!(matches!(
         DominatorTree::new(function),
         Err(IrError::MutationInterrupted)

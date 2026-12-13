@@ -32,7 +32,7 @@ fn phi_add_incoming_from_value_rejects_type_mismatch() -> Result<(), IrError> {
     let f64_val = f64_ty.const_double(1.0).as_erased();
     let block = m
         .resolve(f)?
-        .basic_blocks()
+        .basic_blocks()?
         .next()
         .expect("entry block handle");
     let raw = IrBuilder::new(&mut key);
@@ -73,13 +73,17 @@ fn phi_add_incoming_from_value_rejects_differing_duplicate() -> Result<(), IrErr
     let c2 = i32_ty.const_int(2_i32).as_erased();
     let raw = IrBuilder::new(&mut key);
     // First edge from block `a` (index 1) is accepted.
-    let block_a = m.resolve(f)?.basic_blocks().nth(1).expect("block a handle");
+    let block_a = m
+        .resolve(f)?
+        .basic_blocks()?
+        .nth(1)
+        .expect("block a handle");
     raw.phi_add_incoming_from_value(phi_val, c1, block_a)?;
     // A second edge from the SAME block with a DIFFERENT value is
     // rejected at the call site, not deferred to verify().
     let block_a2 = m
         .resolve(f)?
-        .basic_blocks()
+        .basic_blocks()?
         .nth(1)
         .expect("block a handle again");
     let err = raw

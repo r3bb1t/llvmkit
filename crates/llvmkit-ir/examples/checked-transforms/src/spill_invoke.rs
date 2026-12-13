@@ -34,7 +34,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
             unreachable!("the join's block parameter is a PHI");
         };
         let incoming = phi.incoming_target(self.normal, value.as_erased().id())?;
-        let entry = function.entry_block().expect("sample entry block");
+        let entry = function.entry_block()?.expect("sample entry block");
         let anchor = entry.first_insertion_anchor()?.expect("entry terminator");
         let slot = editor
             .builder_before(anchor)?
@@ -43,7 +43,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
         // The invoke result becomes available on its normal edge.
         let edge = editor.edit_invoke(self.call)?.split_normal("normal.edge")?;
         let forwarding = function
-            .basic_blocks()
+            .basic_blocks()?
             .find(|block| block.id() == edge)
             .expect("split created a forwarding block");
         let anchor = forwarding

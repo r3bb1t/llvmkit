@@ -302,6 +302,7 @@ fn parser_object_locations() {
 
         let entry_bb = main_fn
             .basic_blocks()
+            .expect("coherent function body")
             .next()
             .expect("@main has an entry block");
         let entry_loc = context

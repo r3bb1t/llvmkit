@@ -43,6 +43,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for CountFunctionAna
         self.runs.set(self.runs.get() + 1);
         let instructions = function
             .basic_blocks()
+            .expect("coherent function body")
             .map(|bb| bb.instruction_count())
             .sum::<IrResult<usize>>()?;
         Ok(CountFunctionResult { instructions })
@@ -1231,7 +1232,13 @@ fn dominator_tree_analysis_caches_and_cfg_preserves() -> Result<(), IrError> {
         fam.register_pass(DominatorTreeAnalysis);
 
         let dt = fam.result::<DominatorTreeAnalysis, _>(m.analysis_read(), f)?;
-        assert!(dt.is_reachable_from_entry(f.entry_block().expect("body")));
+        assert!(
+            dt.is_reachable_from_entry(
+                f.entry_block()
+                    .expect("coherent function body")
+                    .expect("body")
+            )
+        );
 
         let mut pa = PreservedAnalyses::none();
         pa.preserve_set::<CfgAnalyses>();

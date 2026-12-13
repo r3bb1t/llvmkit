@@ -220,7 +220,7 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
         let mut optimized_uses = HashMap::new();
         for instruction in self
             .function()
-            .basic_blocks()
+            .stored_basic_blocks()
             .flat_map(|block| block.stored_instructions())
         {
             let id = instruction.to_erased().id();
@@ -246,7 +246,7 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
         let function = self.function();
         let revision = function.module().analysis_revision();
         let mut replacements = Vec::new();
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let mut available = HashMap::new();
             for instruction in block.stored_instructions() {
                 let Inst(Load(load)) = instruction.classify() else {
@@ -531,7 +531,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
         let mut positions = SlotMap::default();
         let mut definitions = HashSet::new();
         let mut versions = Vec::new();
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let id = block.id();
             let mut accesses = Vec::new();
             let mut defines = false;
@@ -592,7 +592,10 @@ impl<B: ModuleBrand> MemorySsa<B> {
             }
             ends.insert(id, current);
         }
-        let entry = function.entry_block().map(|block| block.id());
+        let entry = function
+            .as_function()
+            .stored_entry_block()
+            .map(|block| block.id());
         let mut predecessors = phi_predecessors(&frontier, entry, &phis);
         for id in phis {
             let data = blocks
@@ -629,7 +632,7 @@ impl<B: ModuleBrand> MemorySsa<B> {
         if self.blocks.len() != order.blocks.len() {
             return Err(MemorySsaViolation::InstructionOrder.into());
         }
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             let id = block.id();
             let data = self
                 .blocks
@@ -698,7 +701,10 @@ impl<B: ModuleBrand> MemorySsa<B> {
             }
             ends.insert(id, current);
         }
-        let entry = function.entry_block().map(|block| block.id());
+        let entry = function
+            .as_function()
+            .stored_entry_block()
+            .map(|block| block.id());
         let mut predecessors = phi_predecessors(&frontier, entry, &phis);
         for id in phis {
             let incoming = self
@@ -794,7 +800,7 @@ mod tests {
         let mut graph = MemorySsa::build(&alias, &dominators)?;
         graph.verify(&alias, &dominators)?;
 
-        let block = alias.function().entry_block().unwrap().id();
+        let block = alias.function().entry_block()?.unwrap().id();
         let last = graph
             .blocks
             .get_mut(&block)

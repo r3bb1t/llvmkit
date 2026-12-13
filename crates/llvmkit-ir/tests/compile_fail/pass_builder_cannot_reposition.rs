@@ -26,7 +26,11 @@ impl<B: ModuleBrand> FunctionPass<B> for Wander {
         Self: 'ctx,
     {
         let mut reshape = cx.mutate();
-        let entry = reshape.function().entry_block().expect("definition");
+        let entry = reshape
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .expect("definition");
         let first = entry.placed_instructions()?.next().expect("instruction");
         let last = entry.placed_instructions()?.last().expect("terminator");
         let _ = reshape.builder_before(first)?.position_before(last);

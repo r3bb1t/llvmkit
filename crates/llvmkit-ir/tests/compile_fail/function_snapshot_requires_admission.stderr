@@ -1,0 +1,17 @@
+error[E0277]: `FunctionValue<'_, Dyn, B, llvmkit_ir::ReadOnly>` is not an iterator
+ --> tests/compile_fail/function_snapshot_requires_admission.rs:8:19
+  |
+8 |     for _block in function {}
+  |                   ^^^^^^^^ `FunctionValue<'_, Dyn, B, llvmkit_ir::ReadOnly>` is not an iterator
+  |
+  = help: the trait `Iterator` is not implemented for `FunctionValue<'_, Dyn, B, llvmkit_ir::ReadOnly>`
+  = note: required for `FunctionValue<'_, Dyn, B, llvmkit_ir::ReadOnly>` to implement `IntoIterator`
+
+error[E0277]: `FunctionView<'_, B>` is not an iterator
+  --> tests/compile_fail/function_snapshot_requires_admission.rs:12:19
+   |
+12 |     for _block in function {}
+   |                   ^^^^^^^^ `FunctionView<'_, B>` is not an iterator
+   |
+   = help: the trait `Iterator` is not implemented for `FunctionView<'_, B>`
+   = note: required for `FunctionView<'_, B>` to implement `IntoIterator`

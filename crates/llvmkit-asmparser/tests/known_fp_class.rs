@@ -34,7 +34,7 @@ fn named<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
@@ -50,7 +50,7 @@ fn instruction<'m>(
         .as_view()
         .functions()
         .expect("coherent function list")
-        .flat_map(|function| function.basic_blocks())
+        .flat_map(|function| function.basic_blocks().expect("coherent function body"))
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"))
@@ -62,7 +62,13 @@ fn defined_function<'m>(module: &'m Module<DynBrand, Unverified>) -> FunctionVie
         .as_view()
         .functions()
         .expect("coherent function list")
-        .find(|function| function.basic_blocks().next().is_some())
+        .find(|function| {
+            function
+                .basic_blocks()
+                .expect("coherent function body")
+                .next()
+                .is_some()
+        })
         .expect("fixture defines a function")
 }
 
@@ -740,6 +746,7 @@ if.else:
     let mut conditions = DomConditionCache::new();
     let branch = function
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .and_then(|block| block.instructions().expect("live fixture block").last())
         .expect("the entry block has a terminator");
@@ -805,6 +812,7 @@ if.end:
     let mut conditions = DomConditionCache::new();
     let branch = function
         .basic_blocks()
+        .expect("coherent function body")
         .next()
         .and_then(|block| block.instructions().expect("live fixture block").last())
         .expect("the entry block has a terminator");
@@ -1042,6 +1050,7 @@ define float @ret_plain(float %x) {
             .unwrap_or_else(|| panic!("fixture defines @{function_name}"));
         let terminator = function
             .basic_blocks()
+            .expect("coherent function body")
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .next_back()
             .expect("the function has a terminator");

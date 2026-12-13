@@ -12,6 +12,7 @@ fn block<'read>(
 ) -> BasicBlockView<'read, DynBrand> {
     function
         .basic_blocks()
+        .expect("coherent function body")
         .find(|block| block.name().as_deref() == Some(name))
         .unwrap()
 }
@@ -238,7 +239,11 @@ fn ordered_load_is_a_clobber() -> IrResult<()> {
         // annotation. Use the same instruction as the graph lookup key.
         let check = move |memory: MemorySsaRead<'_, DynBrand>| -> IrResult<()> {
             memory.verify()?;
-            let entry = memory.function().entry_block().unwrap();
+            let entry = memory
+                .function()
+                .entry_block()
+                .expect("coherent function body")
+                .unwrap();
             let instructions: Vec<_> = entry
                 .instructions()?
                 .map(|view| view.to_erased().id())
@@ -264,7 +269,11 @@ fn ordered_load_is_a_clobber() -> IrResult<()> {
     }
     let function = module.function_dyn("foo").unwrap();
     fn check(memory: MemorySsaRead<'_, DynBrand>) -> IrResult<()> {
-        let entry = memory.function().entry_block().unwrap();
+        let entry = memory
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .unwrap();
         let ordered = entry.instructions()?.nth(1).unwrap().to_erased().id();
         let ordinary_load = entry.instructions()?.nth(2).unwrap();
         assert_eq!(
@@ -287,7 +296,11 @@ fn ordered_load_is_a_clobber() -> IrResult<()> {
 fn control_assume_has_no_memory_node() -> IrResult<()> {
     fn check(memory: MemorySsaRead<'_, DynBrand>) -> IrResult<()> {
         memory.verify()?;
-        let entry = memory.function().entry_block().unwrap();
+        let entry = memory
+            .function()
+            .entry_block()
+            .expect("coherent function body")
+            .unwrap();
         let [store, load] = memory.accesses(entry.id()).unwrap() else {
             panic!("the assume is between the store and load");
         };
@@ -349,6 +362,7 @@ fn eliminates_only_across_the_disjoint_array_slot() -> IrResult<()> {
     assert_eq!(
         function
             .entry_block()
+            .expect("coherent function body")
             .unwrap()
             .instructions()?
             .filter(|instruction| instruction.opcode() == Opcode::Load)
@@ -386,7 +400,11 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let other = entry.instructions()?.nth(6).unwrap();
                 editor.replace_operand_erased(
                     &other.as_non_terminator().unwrap().operand_target(0)?,
@@ -397,7 +415,11 @@ entry:
                 .read(|memory: MemorySsaRead<'_, DynBrand>| memory.redundant_loads())??
                 .unwrap();
             phases.edit(|editor| {
-                let entry = editor.function().entry_block().unwrap();
+                let entry = editor
+                    .function()
+                    .entry_block()
+                    .expect("coherent function body")
+                    .unwrap();
                 let p = entry.instructions()?.next().unwrap().to_erased().id();
                 let q = entry.instructions()?.nth(1).unwrap().to_erased().id();
                 let second = entry.instructions()?.nth(4).unwrap();

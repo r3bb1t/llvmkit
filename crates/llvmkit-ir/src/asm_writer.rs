@@ -129,7 +129,7 @@ impl SlotTracker {
             }
         }
 
-        for bb in f.basic_blocks() {
+        for bb in f.stored_basic_blocks() {
             if bb.name().is_none() {
                 blocks.insert(bb.to_erased().slot_trusting_same_module(), next);
                 next += 1;
@@ -198,7 +198,7 @@ impl AttributeGroupSlots {
             {
                 continue;
             }
-            for block in function.basic_blocks() {
+            for block in function.stored_basic_blocks() {
                 for instruction in block.stored_instructions() {
                     let attributes = match inst_kind_data(&instruction) {
                         InstructionKindData::Call(call) => call.attrs.get(),
@@ -646,13 +646,13 @@ fn order_module(m: &ModuleCore) -> OrderMap {
         order_value(m, function.as_erased().slot_trusting_same_module(), &mut om);
         // `F.isDeclaration()` — llvmkit spells it as an empty block list, the
         // same test `printFunction` uses to choose `declare` over `define`.
-        if function.basic_blocks().count() == 0 {
+        if function.stored_basic_blocks().count() == 0 {
             continue;
         }
         for argument in function.params() {
             order_value(m, argument.slot_trusting_same_module(), &mut om);
         }
-        for block in function.basic_blocks() {
+        for block in function.stored_basic_blocks() {
             order_value(m, block.to_erased().slot_trusting_same_module(), &mut om);
             for instruction in block.stored_instructions() {
                 // Debug records sit outside the `Value` hierarchy, so any
@@ -3668,7 +3668,7 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     let sig = func.signature();
     let linkage = func.linkage();
     let attrs = func.data().attributes();
-    let header = if func.basic_blocks().count() == 0 {
+    let header = if func.stored_basic_blocks().count() == 0 {
         "declare"
     } else {
         "define"
@@ -3838,7 +3838,7 @@ fn fmt_function_with_use_lists<B: ModuleBrand, C: Capability>(
     // while an unnamed one yields `{\n` and no label line at all.
     f.write_str(" {")?;
     let mut is_entry_block = true;
-    for bb in func.basic_blocks() {
+    for bb in func.stored_basic_blocks() {
         fmt_basic_block_annotated(f, bb, &slots, is_entry_block, annotations)?;
         is_entry_block = false;
     }
