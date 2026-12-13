@@ -1825,6 +1825,9 @@ where
             return Ok(phi);
         }
 
+        let handle = Instruction::<Attached, B>::from_parts(phi, self.module_ref());
+        handle.as_view().require_debug_record_destination(block)?;
+
         // A self-only cycle has the same undefined-read policy as the
         // variable that created this PHI, even for equal-typed variables.
         let replacement = match same {
@@ -1839,7 +1842,6 @@ where
             }
         };
         let users = self.phi_user_ids(phi);
-        let handle = Instruction::<Attached, B>::from_parts(phi, self.module_ref());
         let edit = self
             .cursor
             .publication_authority()

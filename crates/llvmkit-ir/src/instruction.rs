@@ -1731,6 +1731,22 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         self.data().parent.get()
     }
 
+    /// A standalone removal must keep the records at their current position.
+    /// LLVM can use a trailing block marker. Here an admitted instruction
+    /// with records needs a successor, which compound replacements can supply.
+    pub(super) fn require_debug_record_destination(&self, parent: ValueSlot) -> IrResult<()> {
+        if self.data().debug_records.borrow().is_empty() {
+            return Ok(());
+        }
+        let ValueKindData::BasicBlock(block) = &self.module.value_data(parent).kind else {
+            unreachable!("an admitted instruction's parent is a basic block");
+        };
+        if block.instructions.borrow().last() == Some(self.id) {
+            return Err(IrError::TrailingDebugRecords);
+        }
+        Ok(())
+    }
+
     /// This instruction paired with its block, for the entries that insert or
     /// move relative to it. Returns [`None`] without a parent or while
     /// the owner is interrupted.
@@ -2097,23 +2113,28 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         }
     }
 
-    /// The current containing block, if still attached. A second cursor
-    /// can detach or erase an instruction after this handle was issued.
-    pub fn parent(&self) -> Option<BlockId<Dyn, B>> {
-        let parent = self.require_attached().ok()?;
-        Some(BlockId::from_raw(self.module.id(), parent))
+    /// The current containing block. A second cursor can detach or erase
+    /// the instruction, so the retained handle must re-admit attachment.
+    pub fn parent(&self) -> IrResult<BlockId<Dyn, B>> {
+        Ok(BlockId::from_raw(
+            self.module.id(),
+            self.require_attached()?,
+        ))
     }
 
     /// The instruction and its current block, as on [`InstructionView::placed`].
     #[inline]
     pub fn placed(&self) -> Option<PlacedInstruction<'ctx, B>> {
-        Some(PlacedInstruction::in_block(self.as_view(), self.parent()?))
+        Some(PlacedInstruction::in_block(
+            self.as_view(),
+            self.parent().ok()?,
+        ))
     }
 
-    /// For erasure within an admitted publication. The parent cannot
-    /// change between admission and unlinking under the same edit guard.
+    /// For an instruction whose current attachment has been admitted
+    /// under the exclusive edit loan.
     #[inline]
-    fn parent_slot(&self) -> ValueSlot {
+    pub(super) fn parent_slot(&self) -> ValueSlot {
         self.as_view()
             .parent_slot()
             .unwrap_or_else(|| unreachable!("an attached instruction is in a block"))
@@ -2244,14 +2265,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     ///
     /// # Errors
     ///
-    /// A foreign token, stale definition, live use or exhausted revision
-    /// leaves the IR unchanged.
+    /// A foreign token, stale definition, live use, exhausted revision or
+    /// debug records with no following owner leave the IR unchanged.
     pub fn erase_from_parent(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
         key.admit(self.module.id())?;
-        self.require_attached()?;
+        let block = self.require_attached()?;
         if self.to_erased().stored_use_count() != 0 {
             return Err(IrError::InstructionStillUsed);
         }
+        self.as_view().require_debug_record_destination(block)?;
         let edit = key.publication_authority().begin_semantic_edit()?;
         self.erase_from_parent_in(&edit);
         edit.complete();
@@ -2281,14 +2303,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
-        // Instruction::eraseFromParent calls DbgMarker::removeMarker before
-        // unlinking the instruction. In a terminated block, a non-terminator
-        // with a marker can always pass it to the following instruction.
-        if !self.data().debug_records.borrow().is_empty()
-            && let Some(next) = bb.next_instruction_slot(self_id)
-        {
-            absorb_debug_records(edit, self_id, next, DebugRecordPlacement::Before);
-        }
+        self.transfer_debug_records(edit, &bb);
         deregister_operand_uses(self_id, &self.data().kind, edit);
         bb.remove_instruction(edit, self_id);
         // The instruction is in no block now, and `getParent` answers that.
@@ -2303,7 +2318,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     ///
     /// # Errors
     ///
-    /// [`IrError::ForeignLayoutToken`] if `key` is another module's.
+    /// A foreign layout token or stale instruction refuses detachment.
+    /// Debug records require a following instruction to keep their position.
     pub fn detach_from_parent(
         self,
         key: &mut LayoutToken<'ctx, B>,
@@ -2313,6 +2329,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
         let module = module_token.core_ref();
         let self_id = self.id;
         let parent_block_id = self.require_attached()?;
+        self.as_view()
+            .require_debug_record_destination(parent_block_id)?;
         let edit = key.publication_authority().begin_semantic_edit()?;
         remove_local_name_from_parent(&edit, self.to_erased());
         let bb = BasicBlock::<'ctx, Dyn, Unterminated, B>::from_parts(
@@ -2323,6 +2341,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 .as_type()
                 .slot_trusting_same_module(),
         );
+        self.transfer_debug_records(&edit, &bb);
         bb.remove_instruction(&edit, self_id);
         // `Instruction::removeFromParent` ends with `Parent = nullptr`, so a
         // detached instruction names no block rather than the one that no
@@ -2335,6 +2354,20 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
             ty: self.ty,
             _state: core::marker::PhantomData,
         })
+    }
+
+    /// Both `Instruction::eraseFromParent` and `removeFromParent` run
+    /// `DbgMarker::removeMarker` before unlinking the instruction.
+    fn transfer_debug_records(
+        &self,
+        edit: &PendingSemanticEdit<'_>,
+        block: &BasicBlock<'ctx, Dyn, Unterminated, B>,
+    ) {
+        if !self.data().debug_records.borrow().is_empty()
+            && let Some(next) = block.next_instruction_slot(self.id)
+        {
+            absorb_debug_records(edit, self.id, next, DebugRecordPlacement::Before);
+        }
     }
 
     /// Move this instruction so it appears immediately before `other`

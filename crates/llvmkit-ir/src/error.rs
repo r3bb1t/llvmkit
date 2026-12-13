@@ -2168,6 +2168,11 @@ pub enum IrError {
     #[error("instruction still has uses")]
     InstructionStillUsed,
 
+    /// Removing this instruction would leave its debug records without a
+    /// following instruction to own them.
+    #[error("cannot remove the last instruction while it has debug records")]
+    TrailingDebugRecords,
+
     /// The stored value does not have the category the ID denotes.
     #[error("ID category does not match stored value")]
     ValueIdKindMismatch,
@@ -2592,6 +2597,7 @@ impl IrError {
             // put in one, handed to an API that needs that block.
             Self::InstructionHasNoParent
             | Self::InstructionStillUsed
+            | Self::TrailingDebugRecords
             | Self::ErasedValueId
             | Self::RetiredBlockParameters
             | Self::ValueIdKindMismatch

@@ -483,6 +483,32 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
 
     assert_eq!(source_value.num_uses()?, 1);
     assert_eq!(source_value.users()?.len(), 0);
+    let view = to_erase.as_view();
+    let before = format!("{m}");
+    // MarkerOperations keeps an end marker. With no trailing storage,
+    // refusal must leave the original record and its reverse edge intact.
+    assert!(matches!(
+        to_erase.erase_from_parent(&mut key),
+        Err(IrError::TrailingDebugRecords)
+    ));
+    assert_eq!(format!("{m}"), before);
+    assert_eq!(source_value.num_uses()?, 1);
+    assert_eq!(view.debug_records()?.collect::<Vec<_>>(), [first.clone()]);
+
+    let (_, cursor) = BlockCursor::at_start(cursor.into_block())
+        .step()
+        .expect("source instruction");
+    let (to_detach, cursor) = cursor.step().expect("surviving sum");
+    assert!(matches!(
+        to_detach.detach_from_parent(&mut key),
+        Err(IrError::TrailingDebugRecords)
+    ));
+    assert_eq!(format!("{m}"), before);
+
+    let (source, cursor) = BlockCursor::at_start(cursor.into_block())
+        .step()
+        .expect("source instruction");
+    let (to_erase, cursor) = cursor.step().expect("surviving sum");
     let block = cursor.into_block();
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     let (_, terminator) = b.ret_void()?;
@@ -508,10 +534,23 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     assert_eq!(source_value.num_uses()?, 3);
     inst.replace_all_uses_with(&mut key, x)?;
     assert_eq!(source_value.num_uses()?, 0);
+    let expected = names.map(|name| record(name, x.as_erased().id()));
+    assert_eq!(terminator.debug_records()?.collect::<Vec<_>>(), expected);
+
+    let source_record = record(key.metadata_string("source-location")?, x.as_erased().id());
+    key.push_instruction_debug_record(source.to_erased().id(), source_record.clone())?;
+    let uses = x.as_erased().num_uses()?;
+    let detached = source.detach_from_parent(&mut key)?;
+    assert_eq!(detached.debug_records()?.count(), 0);
     assert_eq!(
         terminator.debug_records()?.collect::<Vec<_>>(),
-        names.map(|name| record(name, x.as_erased().id()))
+        [source_record]
+            .into_iter()
+            .chain(expected)
+            .collect::<Vec<_>>()
     );
+    assert_eq!(x.as_erased().num_uses()?, uses);
+    detached.drop_detached(&mut key)?;
     Ok(())
 }
 
@@ -1110,7 +1149,7 @@ fn retained_lifecycle_checks_current_placement() -> Result<(), IrError> {
     }
     let (a, cursor) = BlockCursor::at_start(b.into_insert_block()).step().unwrap();
     let (b, cursor) = cursor.step().unwrap();
-    assert_eq!(a.parent(), Some(id.as_dyn()));
+    assert_eq!(a.parent()?, id.as_dyn());
     let (removed, cursor) = BlockCursor::at_start(cursor.into_block()).step().unwrap();
     let (detached, _) = cursor.step().unwrap();
     removed.erase_from_parent(&mut key)?;
@@ -1129,9 +1168,9 @@ fn retained_lifecycle_checks_current_placement() -> Result<(), IrError> {
             .parent()?
             .is_none()
     );
-    assert!(a.parent().is_none());
+    assert!(matches!(a.parent(), Err(IrError::ErasedValueId)));
     assert!(a.placed().is_none());
-    assert!(b.parent().is_none());
+    assert!(matches!(b.parent(), Err(IrError::InstructionHasNoParent)));
     assert!(b.placed().is_none());
     assert!(matches!(
         a.erase_from_parent(&mut key),
@@ -1257,7 +1296,7 @@ fn splice_rechecks_the_destination_before_draining_the_source() -> Result<(), Ir
             llvmkit_ir::BuilderError::PositionAfterTerminator
         ))
     ));
-    assert_eq!(first.parent(), Some(source_id.as_dyn()));
+    assert_eq!(first.parent()?, source_id.as_dyn());
     assert_eq!(format!("{m}"), printed);
     IrBuilder::new_for::<Dyn>(&mut key)
         .position_at_end_dyn(source_id)?

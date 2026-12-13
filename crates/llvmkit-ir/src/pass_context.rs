@@ -1439,29 +1439,37 @@ where
         if target.to_erased().stored_use_count() != 0 {
             return Err(IrError::InstructionStillUsed);
         }
+        let instruction =
+            Instruction::<state::Attached, B>::from_parts(id, self.module_mut().capability_ref());
+        instruction
+            .as_view()
+            .require_debug_record_destination(instruction.parent_slot())?;
         let edit = self
             .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
-        self.erase_unused_in(&edit, id);
+        self.erase_unused_in(&edit, instruction);
         edit.complete();
         Ok(())
     }
 
     // The caller has admitted an attached non-terminator, armed publication
     // and ruled out every remaining use, including debug records.
-    fn erase_unused_in(&mut self, edit: &crate::module::PendingSemanticEdit<'_>, id: ValueSlot) {
-        let inst =
-            Instruction::<state::Attached, B>::from_parts(id, self.module_mut().capability_ref());
+    fn erase_unused_in(
+        &mut self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
+        inst: Instruction<'m, state::Attached, B>,
+    ) {
         // Capture operand ids before erasing (erase drops their uses). Push them
         // all unconditionally — `Worklist::pop` is panic-safe and skips any id that
         // is not an instruction (constant/param operands), so no filter is needed
         // here. Then remove `id` itself so the erased instruction never surfaces.
         if let Some(wl) = self.worklist.as_mut() {
             let tag = edit.core().id();
-            for op_id in inst.as_view().operand_ids() {
+            let view = inst.as_view();
+            for op_id in view.operand_ids() {
                 wl.push(ValueId::from_raw(tag, op_id));
             }
-            wl.remove(ValueId::from_raw(tag, id));
+            wl.remove(view.to_erased().id());
         }
         inst.erase_from_parent_in(edit);
     }
@@ -1475,10 +1483,13 @@ where
         target: &NonTerminator<'m, B, C2>,
     ) -> IrResult<bool> {
         let id = self.admit_instruction(&target.as_view())?;
-        let instruction = InstructionView::from_parts(id, self.module_mut().capability_ref());
+        let inst =
+            Instruction::<state::Attached, B>::from_parts(id, self.module_mut().capability_ref());
+        let instruction = inst.as_view();
         let Some(plan) = prepare_dead_instruction(&instruction) else {
             return Ok(false);
         };
+        instruction.require_debug_record_destination(inst.parent_slot())?;
         // A debug record may be the only remaining use. Reserve before
         // changing *any* record and guard the entire salvage and unlink.
         let edit = self
@@ -1490,7 +1501,7 @@ where
             edit.complete();
             return Ok(false);
         }
-        self.erase_unused_in(&edit, id);
+        self.erase_unused_in(&edit, inst);
         edit.complete();
         Ok(true)
     }

@@ -956,6 +956,22 @@ compiler-test groups, strict workspace Clippy and formatting passed.
 The two changed diagnostics retain the read-only capability errors
 after the checked projections.
 
+Erasure and detachment transfer debug records to the next instruction
+under the unlink publication. LLVM also supports a trailing block marker.
+llvmkit has no trailing marker storage, so removal of a tail with records
+returns `TrailingDebugRecords` before changing the IR. The same check
+precedes trivial-PHI replacement and pass-editor erasure. Compound
+terminator replacement supplies its successor before removing the old
+one. A retained attached handle's parent query distinguishes detachment
+from retirement and reports the current block directly on success.
+
+The erasure and SSA retry cases failed at their refusal assertions on
+tree `25e77ff509fe358592ba4716836d41287d392916`. On tree
+`185c8dec8d59fb2e22d89549cd19e9d6c2fae2c5`, 884 focused tests passed.
+The regressions exercise refusal without mutation, record order and
+reverse uses after retry, and a live detached instruction whose records
+remain at their original program position.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

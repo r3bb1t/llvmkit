@@ -2088,3 +2088,73 @@ fn a_cloned_state_restores_the_variable_environment() -> Result<(), IrError> {
     m.verify_borrowed()?;
     Ok(())
 }
+
+/// LLVM's `DbgMarker::removeMarker` keeps trailing records when a block
+/// temporarily has no following instruction. In the absence of that
+/// storage, trivial-PHI elimination must refuse before rewriting uses
+/// or retiring the PHI. A completed block gives the record a successor.
+#[test]
+fn trivial_tail_phi_preserves_debug_records_until_its_successor_exists() -> Result<(), IrError> {
+    use llvmkit_ir::metadata::{
+        DebugMetadataOperand, DebugRecord, DebugVariableRecord, DebugVariableRecordKind,
+    };
+
+    let mut module = module_new!("tail-phi-record")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let ty = ir.i32_type();
+    let signature = ir.function_type(ty, [ty.as_type()])?;
+    let f = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let function = ir.resolve(f)?;
+    let param: IntValue<'_, i32, _> = function.param(0)?.try_into()?;
+    let mut state = SsaState::for_function(ir, function)?;
+    let mut builder = SsaBuilder::for_function(&mut layout, function, &mut state)?;
+    let entry = builder.create_block("entry")?;
+    let join = builder.create_block("join")?;
+    let variable = builder.declare_int_var::<i32, _>("x");
+    builder.switch_to_block(entry)?;
+    builder.def_int_var(variable, param)?;
+    builder.br(join)?;
+    builder.switch_to_block(join)?;
+    let phi = builder.use_int_var(variable)?;
+    drop(builder);
+
+    let node = layout.metadata_tuple([])?;
+    let record = DebugRecord::Variable(DebugVariableRecord::new(
+        DebugVariableRecordKind::Value,
+        DebugMetadataOperand::Value(param.as_erased().id()),
+        node,
+        node,
+        node,
+    ));
+    layout.push_instruction_debug_record(phi.as_erased().id(), record.clone())?;
+    let view = llvmkit_ir::InstructionView::try_from(phi.as_erased())?;
+    let before = format!("{ir}");
+    let mut builder = SsaBuilder::for_function(&mut layout, function, &mut state)?;
+    assert!(matches!(
+        builder.seal_block(join),
+        Err(IrError::TrailingDebugRecords)
+    ));
+    assert_eq!(format!("{ir}"), before);
+    assert_eq!(param.as_erased().num_uses()?, 1);
+    assert_eq!(view.debug_records()?.collect::<Vec<_>>(), [record.clone()]);
+
+    builder.switch_to_block(join)?;
+    builder.ret(phi)?;
+    builder.seal_block(join)?;
+    builder.finish()?;
+    let join = ir.resolve(join.id())?.to_erased();
+    let join = function
+        .basic_block(join)
+        .expect("the join is live and local");
+    let ret = join.terminator()?.expect("join ends in return");
+    assert_eq!(ret.debug_records()?.collect::<Vec<_>>(), [record]);
+    assert_eq!(param.as_erased().num_uses()?, 2);
+    assert!(matches!(
+        ir.resolve(phi.as_erased().id()),
+        Err(IrError::ErasedValueId)
+    ));
+    Ok(())
+}
