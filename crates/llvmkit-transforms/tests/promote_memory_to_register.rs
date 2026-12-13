@@ -25,7 +25,7 @@ fn check_eligibility(source: &str, cases: &[(&str, &str, bool)]) {
             })
             .unwrap();
         assert_eq!(
-            is_alloca_promotable(allocation),
+            is_alloca_promotable(allocation).expect("live fixture allocation"),
             expected,
             "{function_name}: %{allocation_name}"
         );

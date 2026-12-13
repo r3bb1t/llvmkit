@@ -71,7 +71,7 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
             // Upstream runImpl only simplifies instructions with uses, so
             // a folded instruction retained for side effects cannot be
             // simplified again when revisited.
-            if !view.to_erased().has_uses() {
+            if !view.to_erased().has_uses()? {
                 continue;
             }
             // `if (Value *V = simplifyInstruction(&I, SQ))`. A phi is answered

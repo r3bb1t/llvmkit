@@ -2751,7 +2751,7 @@ fn an_operand_bundle_input_from_another_module_is_refused() {
 /// No upstream counterpart: the `Value *` and `BasicBlock *` upstream's
 /// constructors take carry no module to compare.
 #[test]
-fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
+fn detached_call_sites_and_their_copies_refuse_another_modules_operands() -> IrResult<()> {
     let mut home_module = Module::dynamic("home").expect("create test module");
     let mut home_key = home_module.layout_token();
     let home = home_key.module();
@@ -2824,7 +2824,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
         )
         .expect("callbr");
 
-    let uses_before = callee.num_uses();
+    let uses_before = callee.num_uses()?;
     let home_before = format!("{home}");
     let outcomes = vec![
         (
@@ -2929,7 +2929,7 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
     let let_through = not_refused_as_expected(outcomes);
     assert!(let_through.is_empty(), "{let_through:#?}");
     assert_eq!(
-        callee.num_uses(),
+        callee.num_uses()?,
         uses_before,
         "a refused construction must create nothing"
     );
@@ -2945,11 +2945,11 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
         CallSiteConfig::new("r").operand_bundles([home_bundle()]),
     )
     .expect("a detached call of home operands");
-    assert_eq!(callee.num_uses(), uses_before + 1);
+    assert_eq!(callee.num_uses()?, uses_before + 1);
     created
         .drop_detached(&mut home_key)
         .expect("detached call has no users");
-    assert_eq!(callee.num_uses(), uses_before);
+    assert_eq!(callee.num_uses()?, uses_before);
 
     let (created, _) = InvokeInst::<Dyn, _>::create_detached(
         &mut home_key,
@@ -2961,11 +2961,11 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
         CallSiteConfig::new("r").operand_bundles([home_bundle()]),
     )
     .expect("a detached invoke of home operands");
-    assert_eq!(callee.num_uses(), uses_before + 1);
+    assert_eq!(callee.num_uses()?, uses_before + 1);
     created
         .drop_detached(&mut home_key)
         .expect("detached call has no users");
-    assert_eq!(callee.num_uses(), uses_before);
+    assert_eq!(callee.num_uses()?, uses_before);
 
     for (label, copy) in [
         (
@@ -2993,8 +2993,9 @@ fn detached_call_sites_and_their_copies_refuse_another_modules_operands() {
         ),
     ] {
         assert!(copy.is_ok(), "{label}: a copy with a home bundle: {copy:?}");
-        assert_eq!(callee.num_uses(), uses_before, "{label}: the dropped copy");
+        assert_eq!(callee.num_uses()?, uses_before, "{label}: the dropped copy");
     }
+    Ok(())
 }
 
 /// `position_before` refuses an anchor instruction from another module: it
@@ -4727,7 +4728,7 @@ fn a_function_builder_rejects_a_signature_or_constant_from_another_module() {
 /// (`lib/Analysis/ValueTracking.cpp`) takes a `SmallPtrSetImpl<const Value *>`,
 /// whose members are compared by address.
 #[test]
-fn must_trigger_ub_matches_a_known_poison_value_in_its_own_module_only() {
+fn must_trigger_ub_matches_a_known_poison_value_in_its_own_module_only() -> IrResult<()> {
     use llvmkit_ir::must_trigger_ub;
     use std::collections::HashSet;
 
@@ -4747,7 +4748,7 @@ fn must_trigger_ub_matches_a_known_poison_value_in_its_own_module_only() {
     let mut foreign_key = foreign.layout_token();
     let home_divisor = udiv_by_parameter(&mut home_key, "f");
     let foreign_divisor = udiv_by_parameter(&mut foreign_key, "f");
-    let udiv = home_divisor.users().next().expect("the udiv");
+    let udiv = home_divisor.users()?.next().expect("the udiv");
 
     assert!(
         must_trigger_ub(&udiv, &HashSet::from([home_divisor.id()])),
@@ -4757,6 +4758,7 @@ fn must_trigger_ub_matches_a_known_poison_value_in_its_own_module_only() {
         !must_trigger_ub(&udiv, &HashSet::from([foreign_divisor.id()])),
         "a divisor of another module is not this udiv's operand"
     );
+    Ok(())
 }
 
 use llvmkit_ir::{

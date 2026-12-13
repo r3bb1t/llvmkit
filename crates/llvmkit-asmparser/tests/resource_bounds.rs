@@ -48,8 +48,12 @@ fn a_value_with_a_million_uses_is_built_in_linear_time() {
             .param(0)
             .expect("@f has %p")
             .as_erased();
-        assert_eq!(pointer.num_uses(), STORES);
-        let newest = pointer.users().next().expect("%p has users");
+        assert_eq!(pointer.num_uses().expect("live fixture value"), STORES);
+        let newest = pointer
+            .users()
+            .expect("live fixture value")
+            .next()
+            .expect("%p has users");
         let last_store = module
             .resolve(function)
             .expect("live ID")
@@ -219,7 +223,7 @@ fn erasing_every_user_of_one_value_is_linear() {
         for _ in 0..USERS {
             b.int_add(x, 0_i32, "").expect("an add");
         }
-        assert_eq!(x.as_erased().num_uses(), USERS);
+        assert_eq!(x.as_erased().num_uses().expect("live fixture value"), USERS);
         let mut cursor = BlockCursor::at_start(b.into_insert_block());
         let mut users = Vec::with_capacity(USERS);
         while let Some((user, next)) = cursor.step() {
@@ -230,7 +234,7 @@ fn erasing_every_user_of_one_value_is_linear() {
             user.erase_from_parent(&mut key)
                 .expect("the user is this module's");
         }
-        assert_eq!(x.as_erased().num_uses(), 0);
+        assert_eq!(x.as_erased().num_uses().expect("live fixture value"), 0);
         let entry = m
             .resolve(f)
             .expect("live ID")

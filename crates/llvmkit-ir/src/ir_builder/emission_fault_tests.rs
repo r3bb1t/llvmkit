@@ -96,6 +96,9 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;
         let first = position.int_add(input, 1i32, "first")?;
+        let first_value = position.resolve(first.id())?.as_erased();
+        let mut historical_users = param.as_erased().users()?;
+        assert_eq!(first_value.num_uses()?, 0);
         assert_eq!(ir.instruction_count()?, 1);
         assert_eq!(position.positioned_block().instruction_count()?, 1);
         assert_eq!(block_view.instruction_count()?, 1);
@@ -105,6 +108,33 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         }));
         assert!(interrupted.is_err());
         assert!(INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none()));
+        // The rejected fresh reads cannot expose the partial add, even
+        // though its operand use was already registered.
+        assert_eq!(first_value.stored_use_count(), 1);
+        assert!(matches!(
+            first_value.users(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            first_value.num_uses(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            first_value.has_uses(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            first_value.has_one_use(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert_eq!(
+            historical_users
+                .next()
+                .and_then(|user| user.name())
+                .as_deref(),
+            Some("first")
+        );
+        assert!(historical_users.next().is_none());
         assert!(matches!(
             ir.instruction_count(),
             Err(IrError::MutationInterrupted)

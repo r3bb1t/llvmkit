@@ -72,18 +72,18 @@ fn use_test_sort() -> Result<(), IrError> {
     }
     b.ret_void()?;
 
-    let names = |value: llvmkit_ir::Value<'_, _>| -> Vec<String> {
-        value
-            .users()
+    let names = |value: llvmkit_ir::Value<'_, _>| -> Result<Vec<String>, IrError> {
+        Ok(value
+            .users()?
             .map(|user| user.name().expect("every add is named"))
-            .collect()
+            .collect())
     };
 
     // `X.sortUseList([](L, R) { return L.getUser()->getName() < ...; })`
     x.as_erased()
         .sort_use_list_by(&mut key, |left, right| left.name().cmp(&right.name()))
         .expect("sort admitted users");
-    let ascending = names(x.as_erased());
+    let ascending = names(x.as_erased())?;
     assert_eq!(ascending.len(), 8, "upstream's ASSERT_EQ(8u, I)");
     assert_eq!(ascending, ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]);
 
@@ -91,7 +91,7 @@ fn use_test_sort() -> Result<(), IrError> {
     x.as_erased()
         .sort_use_list_by(&mut key, |left, right| right.name().cmp(&left.name()))
         .expect("sort admitted users");
-    let descending = names(x.as_erased());
+    let descending = names(x.as_erased())?;
     assert_eq!(descending.len(), 8, "upstream's ASSERT_EQ(8u, I)");
     assert_eq!(descending, ["v7", "v6", "v5", "v4", "v3", "v2", "v1", "v0"]);
     Ok(())
@@ -128,7 +128,7 @@ fn use_list_reads_newest_first() -> Result<(), IrError> {
 
     let order: Vec<String> = x
         .as_erased()
-        .users()
+        .users()?
         .map(|user| user.name().expect("every add is named"))
         .collect();
     assert_eq!(order, ["third", "second", "first"]);
@@ -352,7 +352,7 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
 
     let erased_id = m.resolve(i2)?.as_erased().id();
     // Pre-erase: x has 3 users (one per add).
-    assert_eq!(x.as_erased().num_uses(), 3);
+    assert_eq!(x.as_erased().num_uses()?, 3);
 
     let cursor = BlockCursor::at_start(bb);
     let (_, cursor) = cursor.step().expect("i1 instruction");
@@ -363,8 +363,8 @@ fn erase_deregisters_from_operand_use_lists() -> Result<(), IrError> {
     let _ = b.ret_void()?;
 
     // Post-erase: x has 2 users (only the surviving adds).
-    assert_eq!(x.as_erased().num_uses(), 2);
-    let users: Vec<_> = x.as_erased().users().map(|i| i.to_erased()).collect();
+    assert_eq!(x.as_erased().num_uses()?, 2);
+    let users: Vec<_> = x.as_erased().users()?.map(|i| i.to_erased()).collect();
     assert!(users.contains(&m.resolve(i1)?.as_erased()));
     assert!(users.contains(&m.resolve(i3)?.as_erased()));
     assert!(m.try_view(i2).is_none());
@@ -383,15 +383,15 @@ fn metadata_constant_operand_counts_as_structural_value_use() -> Result<(), IrEr
     let m = layout.module();
     let i64_ty = m.i64_type();
     let c = i64_ty.const_int(4_i64);
-    assert_eq!(c.as_erased().num_uses(), 0);
+    assert_eq!(c.as_erased().num_uses()?, 0);
 
     let md = layout.metadata_constant(c)?;
     let tuple = layout.metadata_tuple([md])?;
     let idx = layout.get_or_insert_named_metadata("uses")?;
     layout.named_metadata_add_operand(idx, tuple)?;
 
-    assert_eq!(c.as_erased().num_uses(), 1);
-    assert_eq!(c.as_erased().users().len(), 0);
+    assert_eq!(c.as_erased().num_uses()?, 1);
+    assert_eq!(c.as_erased().users()?.len(), 0);
     assert!(format!("{m}").contains("!0 = !{i64 4}"));
     Ok(())
 }
@@ -455,7 +455,7 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let source = b.int_add::<i32, _, _, _>(x, 1_i32, "source")?;
     let source_value = m.resolve(source)?.as_erased();
-    assert_eq!(source_value.num_uses(), 0);
+    assert_eq!(source_value.num_uses()?, 0);
     let _add =
         b.int_add::<i32, _, _, _>(i32_ty.const_int(1_i32), i32_ty.const_int(2_i32), "sum")?;
     let block = b.into_insert_block();
@@ -481,8 +481,8 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     let [first, second, third] = names.map(|name| record(name, source_value.id()));
     key.push_instruction_debug_record(to_erase.to_erased().id(), first.clone())?;
 
-    assert_eq!(source_value.num_uses(), 1);
-    assert_eq!(source_value.users().len(), 0);
+    assert_eq!(source_value.num_uses()?, 1);
+    assert_eq!(source_value.users()?.len(), 0);
     let block = cursor.into_block();
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(block)?;
     let (_, terminator) = b.ret_void()?;
@@ -505,9 +505,9 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
         terminator.debug_records().collect::<Vec<_>>(),
         [first, second, third]
     );
-    assert_eq!(source_value.num_uses(), 3);
+    assert_eq!(source_value.num_uses()?, 3);
     inst.replace_all_uses_with(&mut key, x)?;
-    assert_eq!(source_value.num_uses(), 0);
+    assert_eq!(source_value.num_uses()?, 0);
     assert_eq!(
         terminator.debug_records().collect::<Vec<_>>(),
         names.map(|name| record(name, x.as_erased().id()))
@@ -554,13 +554,13 @@ fn debug_record_value_operand_is_rewritten_by_rauw() -> Result<(), IrError> {
     )?;
 
     let replacement = i32_ty.const_int(42_i32);
-    assert_eq!(m.resolve(source)?.as_erased().num_uses(), 1);
-    assert_eq!(replacement.as_erased().num_uses(), 0);
+    assert_eq!(m.resolve(source)?.as_erased().num_uses()?, 1);
+    assert_eq!(replacement.as_erased().num_uses()?, 0);
 
     source_inst.replace_all_uses_with(&mut key, replacement)?;
 
-    assert_eq!(m.resolve(source)?.as_erased().num_uses(), 0);
-    assert_eq!(replacement.as_erased().num_uses(), 1);
+    assert_eq!(m.resolve(source)?.as_erased().num_uses()?, 0);
+    assert_eq!(replacement.as_erased().num_uses()?, 1);
     let records: Vec<_> = anchor_inst.debug_records().collect();
     let DebugRecord::Variable(record) = &records[0] else {
         panic!("expected variable debug record");
@@ -1043,8 +1043,8 @@ fn replacement_rejects_another_functions_argument_before_publication() -> Result
         Err(IrError::Block(llvmkit_ir::BlockError::BlockNotInFunction))
     ));
     assert_eq!(format!("{m}"), before);
-    assert!(!foreign.as_erased().has_uses());
-    assert!(m.resolve(x)?.as_erased().has_uses());
+    assert!(!foreign.as_erased().has_uses()?);
+    assert!(m.resolve(x)?.as_erased().has_uses()?);
     Ok(())
 }
 

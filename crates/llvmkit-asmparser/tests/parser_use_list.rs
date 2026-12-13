@@ -422,7 +422,12 @@ fn function_operands_participate_in_the_use_list() {
 
     let g = module.global("g").expect("@g is defined");
     assert_eq!(
-        module.resolve(g).expect("live ID").as_erased().num_uses(),
+        module
+            .resolve(g)
+            .expect("live ID")
+            .as_erased()
+            .num_uses()
+            .expect("live fixture value"),
         6
     );
 }

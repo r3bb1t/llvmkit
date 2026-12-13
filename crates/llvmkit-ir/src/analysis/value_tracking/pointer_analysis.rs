@@ -604,7 +604,10 @@ fn only_used_by_markers<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 ) -> bool {
     // LLVM counts operand users, including constants, but tracks metadata
     // references separately. IntrinsicInst::classof admits ordinary calls.
-    value.data().operand_users().into_iter().all(|user| {
+    let Ok(data) = value.live_data() else {
+        return false;
+    };
+    data.operand_users().into_iter().all(|user| {
         let Ok(instruction) = InstructionView::try_from(value_from_slot(value, user)) else {
             return false;
         };

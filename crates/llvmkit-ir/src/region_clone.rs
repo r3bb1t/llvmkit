@@ -138,7 +138,7 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
         let BranchKind::Unconditional(entry) = *branch_kind.kind.borrow() else {
             return Err(RegionCloneError::InvalidEntryEdge.into());
         };
-        if branch.to_erased().has_uses() {
+        if branch.to_erased().stored_use_count() != 0 {
             return Err(crate::IrError::InstructionStillUsed);
         }
         if selected.contains(&dispatch_slot) || !selected.contains(&entry) {

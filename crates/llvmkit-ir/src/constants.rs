@@ -3760,7 +3760,7 @@ mod tests {
                     ConstantExprOptions::new().source_ty(source.as_type()),
                 )
             };
-            let uses = index.num_uses();
+            let uses = index.num_uses()?;
             let bad_field = field.const_int(1i32).as_erased();
             let before = ir.as_view().analysis_revision();
             let count = ir.core_ref().context().value_count();
@@ -3769,17 +3769,17 @@ mod tests {
                 (bad_field, GepConstantError::InvalidIndices),
             ] {
                 assert_eq!(gep(member).unwrap_err(), IrError::from(error));
-                assert_eq!(index.num_uses(), uses);
+                assert_eq!(index.num_uses()?, uses);
                 assert_eq!(ir.core_ref().context().value_count(), count);
                 assert!(ir.as_view().matches_analysis_revision(before));
             }
             let valid = field.const_zero().as_erased();
             let expression = gep(valid)?;
-            assert_eq!(index.num_uses(), uses + 1);
+            assert_eq!(index.num_uses()?, uses + 1);
             assert!(!ir.as_view().matches_analysis_revision(before));
             let after = ir.as_view().analysis_revision();
             assert_eq!(gep(valid)?, expression);
-            assert_eq!(index.num_uses(), uses + 1);
+            assert_eq!(index.num_uses()?, uses + 1);
             assert!(ir.as_view().matches_analysis_revision(after));
         }
         Ok(())

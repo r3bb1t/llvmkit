@@ -183,11 +183,11 @@ fn a_global_initializer_is_a_use() -> Result<(), IrError> {
     let m = key.module();
     let i32_ty = m.i32_type();
     let seven = i32_ty.const_int(7);
-    assert_eq!(seven.as_erased().num_uses(), 0);
+    assert_eq!(seven.as_erased().num_uses()?, 0);
 
     let g = key.globals().add_global("g", seven)?;
     assert_eq!(
-        seven.as_erased().num_uses(),
+        seven.as_erased().num_uses()?,
         1,
         "the initializer edge must be registered at construction"
     );
@@ -195,14 +195,14 @@ fn a_global_initializer_is_a_use() -> Result<(), IrError> {
     let eight = i32_ty.const_int(8);
     key.globals().edit_global(g)?.set_initializer(eight)?;
     assert_eq!(
-        seven.as_erased().num_uses(),
+        seven.as_erased().num_uses()?,
         0,
         "replacing the initializer must retire the old edge"
     );
-    assert_eq!(eight.as_erased().num_uses(), 1);
+    assert_eq!(eight.as_erased().num_uses()?, 1);
 
     key.globals().edit_global(g)?.clear_initializer()?;
-    assert_eq!(eight.as_erased().num_uses(), 0);
+    assert_eq!(eight.as_erased().num_uses()?, 0);
     Ok(())
 }
 
@@ -315,7 +315,7 @@ fn rauw_inside_a_constant_rejects_a_non_constant_replacement() -> Result<(), IrE
         "an argument cannot stand in a constant aggregate"
     );
     assert_eq!(before, m.to_string());
-    assert!(!argument.has_uses());
+    assert!(!argument.has_uses()?);
     assert!(matches!(
         m.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
@@ -360,7 +360,11 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
             .position_at_end(entry)?
             .ret(list)?;
     }
-    let before: Vec<_> = list.as_erased().users().map(|user| user.parent()).collect();
+    let before: Vec<_> = list
+        .as_erased()
+        .users()?
+        .map(|user| user.parent())
+        .collect();
 
     placeholder.replace_all_uses_with(&mut key, target_ptr.as_erased())?;
 
@@ -369,7 +373,7 @@ fn a_vector_made_a_splat_by_rauw_keeps_its_users_in_order() -> Result<(), IrErro
         .as_constant();
     let after: Vec<_> = splat
         .as_erased()
-        .users()
+        .users()?
         .map(|user| user.parent())
         .collect();
     assert_eq!(after, before);
@@ -447,14 +451,14 @@ fn recursive_constant_replacement_refuses_before_mutation() -> Result<(), IrErro
         [],
         llvmkit_ir::ConstantExprFlags::none(),
     )?;
-    let count = old.num_uses();
+    let count = old.num_uses()?;
     assert!(matches!(
         reference.replace_all_uses_with(&mut layout, expr.as_erased()),
         Err(IrError::Constant(
             llvmkit_ir::ConstantError::RecursiveReplacement
         ))
     ));
-    assert_eq!(ir.resolve(old.id())?.num_uses(), count);
+    assert_eq!(ir.resolve(old.id())?.num_uses()?, count);
     Ok(())
 }
 
@@ -493,13 +497,13 @@ fn nested_rewrites_follow_the_current_constant_user() -> Result<(), IrError> {
         aggregate.as_erased().id(),
     ];
     second.replace_all_uses_with(&mut layout, first.as_value())?;
-    assert_eq!(first.as_value().num_uses(), 2);
+    assert_eq!(first.as_value().num_uses()?, 2);
     first.replace_all_uses_with(&mut layout, ty.const_int(2_i32).as_erased())?;
     for id in saved {
         assert!(matches!(ir.resolve(id), Err(IrError::ErasedValueId)));
     }
-    assert_eq!(ty.const_int(2_i32).as_erased().num_uses(), 1);
-    assert_eq!(ty.const_int(3_i32).as_erased().num_uses(), 1);
+    assert_eq!(ty.const_int(2_i32).as_erased().num_uses()?, 1);
+    assert_eq!(ty.const_int(3_i32).as_erased().num_uses()?, 1);
     assert!(owner.verify()?.to_string().contains("[i32 2, i32 3]"));
     Ok(())
 }

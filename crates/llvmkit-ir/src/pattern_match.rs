@@ -328,7 +328,7 @@ where
     type Bindings = M::Bindings;
     #[inline]
     fn try_match(&self, value: Value<'ctx, B>) -> Option<Self::Bindings> {
-        if !value.has_one_use() {
+        if !value.has_one_use().ok()? {
             return None;
         }
         self.0.try_match(value)

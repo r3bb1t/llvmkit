@@ -153,7 +153,7 @@ pub(super) fn effect<'read, B: ModuleBrand>(
     let (base, offset) = pointer_base_with_constant_offset(pointer.as_erased(), &layout, false);
     if let Ok(instruction) = InstructionView::try_from(base)
         && let Some(InstructionKind::Alloca(allocation)) = instruction.kind()
-        && is_alloca_promotable(allocation)
+        && is_alloca_promotable(allocation)?
     {
         return Ok(Effect::Irrelevant);
     }

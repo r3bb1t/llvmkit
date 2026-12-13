@@ -656,10 +656,10 @@ replacement:
             )?;
             let before = capture()?;
             editor.replace_all_uses(&left, right.to_erased())?;
-            assert_eq!(right.to_erased().num_uses(), 2);
+            assert_eq!(right.to_erased().num_uses()?, 2);
             let changed = capture()?;
             editor.replace_all_uses(&right, left.to_erased())?;
-            assert_eq!(left.to_erased().num_uses(), 2);
+            assert_eq!(left.to_erased().num_uses()?, 2);
             for stale in [before, changed] {
                 assert!(matches!(
                     editor.apply_cfg_edit(stale),
@@ -679,7 +679,7 @@ replacement:
                     .id(),
             )?;
             editor.apply_cfg_edit(current)?;
-            assert_eq!(left.to_erased().num_uses(), 2);
+            assert_eq!(left.to_erased().num_uses()?, 2);
             Ok(())
         })
     });

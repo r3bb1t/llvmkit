@@ -636,7 +636,13 @@ pub fn must_execute_ub_if_poison_on_path_to<'ctx, B: ModuleBrand + 'ctx, C: Capa
     // Assume `root` is poison, propagate that forward through every user whose
     // propagation is tractable, then ask whether any of them is provable UB
     // that must run before `on_path_to`.
-    let root_slot = root.slot_trusting_same_module();
+    let owner = root.to_erased().module.id();
+    let Ok(root_slot) = root.slot_in(owner) else {
+        return false;
+    };
+    if on_path_to.slot_in(owner).is_err() {
+        return false;
+    }
     let mut known_poison: HashSet<ValueSlot> = HashSet::new();
     let mut worklist: VecDeque<InstructionView<'ctx, B, C>> = VecDeque::new();
     worklist.push_back(*root);
@@ -666,7 +672,7 @@ pub fn must_execute_ub_if_poison_on_path_to<'ctx, B: ModuleBrand + 'ctx, C: Capa
         }
 
         if known_poison.insert(view.slot_trusting_same_module()) {
-            worklist.extend(instruction.users());
+            worklist.extend(instruction.stored_users());
         }
     }
 

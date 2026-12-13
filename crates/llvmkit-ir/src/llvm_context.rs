@@ -1067,9 +1067,14 @@ impl Context {
     /// answers 3. `uselistorder`, whose index vector has to name every use
     /// exactly once, is where that stops being invisible.
     pub(crate) fn use_edge_target(&self, value: ValueSlot) -> ValueSlot {
-        match &self.value_data(value).kind {
-            ValueKindData::Constant(ConstantData::GlobalValueRef { value: global }) => *global,
-            _ => value,
+        Self::referenced_global(self.value_data(value)).unwrap_or(value)
+    }
+
+    #[inline]
+    fn referenced_global(data: &ValueData) -> Option<ValueSlot> {
+        match &data.kind {
+            ValueKindData::Constant(ConstantData::GlobalValueRef { value }) => Some(*value),
+            _ => None,
         }
     }
 
@@ -1084,7 +1089,20 @@ impl Context {
     /// The use list of `value`, read through the wrapper. Mirrors
     /// `Value::UseList` (`Value.h`).
     pub(crate) fn use_list_of(&self, value: ValueSlot) -> &UseListStorage {
-        &self.value_data(self.use_edge_target(value)).use_list
+        self.use_list_for(self.value_data(value))
+    }
+
+    /// Keep a payload already admitted by the caller. A wrapper refers to
+    /// the named global's one use list.
+    #[inline]
+    pub(super) fn use_list_for<'read>(
+        &'read self,
+        data: &'read ValueData,
+    ) -> &'read UseListStorage {
+        match Self::referenced_global(data) {
+            Some(global) => &self.value_data(global).use_list,
+            None => &data.use_list,
+        }
     }
 
     /// Point a global object's single-slot field at `replacement` when it

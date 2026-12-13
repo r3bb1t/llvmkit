@@ -161,11 +161,11 @@ fn indirect_call_checks_erased_arguments_before_registering_types() -> IrResult<
         Err(IrError::CallArgumentTypeMismatch { index: 1, .. })
     ));
     assert!(ir.named_struct("Parameter").is_none());
-    assert!(!wide.has_uses());
-    assert!(!callee.as_erased().has_uses());
+    assert!(!wide.has_uses()?);
+    assert!(!callee.as_erased().has_uses()?);
     let arg = ir.i32_type().const_int(7_i32).as_erased();
     builder.indirect_call::<fn(i32) -> ResultType, _, _, _>(callee, (Lift(arg),), "ok")?;
-    assert!(arg.has_one_use());
+    assert!(arg.has_one_use()?);
     builder.ret_void()?;
     module.verify()?;
     Ok(())

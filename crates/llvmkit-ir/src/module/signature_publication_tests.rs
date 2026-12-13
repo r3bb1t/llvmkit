@@ -141,7 +141,7 @@ fn refused_field_extraction_leaves_the_field_type_renameable() -> IrResult<()> {
         builder.extract_field::<Container, Leaf, _, _>(argument, 0, "bad\0field"),
         Err(IrError::InvalidValueName { .. })
     ));
-    assert!(!argument.as_erased().has_uses());
+    assert!(!argument.as_erased().has_uses()?);
     builder.ret_void()?;
     layout.types().set_struct_name(child, "Available")?;
     assert_eq!(child.name(), Some("Available"));
@@ -470,9 +470,9 @@ fn rejected_indirect_call_name_preserves_the_return_schema() -> IrResult<()> {
     ));
     assert!(ir.named_struct("Other").is_none());
     assert_eq!(ir.core_ref().edit_revision.get(), before);
-    assert!(!callee.as_erased().has_uses());
+    assert!(!callee.as_erased().has_uses()?);
     builder.indirect_call::<fn() -> Other, _, _, _>(callee, (), "result")?;
-    assert!(callee.as_erased().has_one_use());
+    assert!(callee.as_erased().has_one_use()?);
     builder.ret_void()?;
     layout.types().set_struct_name(raw, "Renamed")?;
     assert_eq!(raw.name(), Some("Renamed"));
@@ -513,7 +513,7 @@ fn indirect_call_checks_capacity_after_name_conversion() -> IrResult<()> {
     ));
     assert_eq!(ir.instruction_count()?, 1);
     assert!(ir.named_struct("Leaf").is_none());
-    assert!(!callee.as_erased().has_uses());
+    assert!(!callee.as_erased().has_uses()?);
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
     builder.ret_void()?;
     core.require_coherent()

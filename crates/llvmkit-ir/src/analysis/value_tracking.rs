@@ -3063,7 +3063,10 @@ fn zero_comparison_users<'ctx, B: ModuleBrand + 'ctx, C: Capability, F>(
 where
     F: Fn(IntPredicate) -> bool,
 {
-    let mut users = instruction.users().peekable();
+    let Ok(users) = instruction.users() else {
+        return false;
+    };
+    let mut users = users.peekable();
     if users.peek().is_none() {
         return false;
     }

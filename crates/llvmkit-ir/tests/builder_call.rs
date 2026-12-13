@@ -1347,7 +1347,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
         "merge",
     )?;
     let plain = m.resolve(f)?.append_basic_block(&mut key, "plain")?;
-    let uses = callee.num_uses();
+    let uses = callee.num_uses()?;
 
     for (edge, refused) in [
         (
@@ -1388,7 +1388,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
             "{edge}: {refused:?}"
         );
     }
-    assert_eq!(callee.num_uses(), uses, "a refusal creates nothing");
+    assert_eq!(callee.num_uses()?, uses, "a refusal creates nothing");
 
     let (created, _) = InvokeInst::<Dyn, _>::create_detached(
         &mut key,
@@ -1399,7 +1399,7 @@ fn a_detached_invoke_refuses_a_parameterised_destination() -> Result<(), IrError
         [i32_ty.const_int(1_i32)],
         CallSiteConfig::new("r"),
     )?;
-    assert_eq!(callee.num_uses(), uses + 1);
+    assert_eq!(callee.num_uses()?, uses + 1);
     created.drop_detached(&mut key)?;
     Ok(())
 }

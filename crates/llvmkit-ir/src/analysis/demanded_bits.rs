@@ -1073,7 +1073,7 @@ fn simplify_demanded_bits_iteration<B: ModuleBrand>(
 
     for id in dead_to_erase.into_iter().rev() {
         let erased = Instruction::<state::Attached, B>::from_parts(id, module.capability_ref());
-        if erased.to_erased().has_uses() {
+        if erased.to_erased().stored_use_count() != 0 {
             continue;
         }
         let edit = authority.begin_semantic_edit()?;
@@ -1123,7 +1123,7 @@ fn demanded_value_replacement<'a, 'ctx, B: ModuleBrand + 'ctx>(
     query: &ValueTrackingQuery<'a, 'ctx, B>,
 ) -> IrResult<Option<Value<'ctx, B>>> {
     let demanded = demanded_bits.demanded_bits(value)?;
-    if !demanded.is_all_ones() && value.num_uses() != 1 {
+    if !demanded.is_all_ones() && value.stored_use_count() != 1 {
         return Ok(None);
     }
     let ValueKindData::Instruction(inst) = &value.data().kind else {

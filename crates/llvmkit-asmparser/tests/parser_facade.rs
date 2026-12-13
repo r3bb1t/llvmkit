@@ -585,14 +585,14 @@ fn follow_on_constants_keep_the_parser_slots_and_owner() {
             .expect("the parser supplied %Pair");
         let text = "[%Pair { i32 7, i32 8 }]";
         let seven = ir.i32_type().const_int(7_i32).as_erased();
-        assert_eq!(seven.num_uses(), 0);
+        assert_eq!(seven.num_uses().expect("live fixture value"), 0);
         let first = parsed.parse_constant_value(text, ty).expect("nested array");
         let second = parsed
             .parse_constant_value(text, ty)
             .expect("same nested array");
         assert_eq!(first, second);
         assert_eq!(first.ty(), ty);
-        assert_eq!(seven.num_uses(), 1);
+        assert_eq!(seven.num_uses().expect("live fixture value"), 1);
     })
     .expect("type definition");
 }
@@ -625,7 +625,7 @@ fn standalone_constants_refuse_foreign_types_and_slots() {
         .add(0, function.into())
         .expect("first slot");
     assert!(parser::parse_constant_value_with_slots("7", &mut key, ty, &slots).is_err());
-    assert!(!function.as_erased().has_uses());
+    assert!(!function.as_erased().has_uses().expect("live fixture value"));
     assert_eq!(
         parser::parse_constant_value("7", &mut key, ty)
             .expect("own type")

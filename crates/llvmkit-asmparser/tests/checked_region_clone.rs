@@ -151,8 +151,8 @@ join:
             let condition = source.param(0)?.as_erased();
             let value = source.param(1)?.as_erased();
             let destination = module.resolve(exit.id())?.to_erased();
-            assert_eq!(destination.num_uses(), 2);
-            assert_eq!(value.num_uses(), 2);
+            assert_eq!(destination.num_uses()?, 2);
+            assert_eq!(value.num_uses()?, 2);
             let cloned = editor.clone_computation_region(
                 &[body],
                 dispatch,
@@ -165,19 +165,19 @@ join:
             else {
                 panic!("expected exit PHI");
             };
-            assert_eq!(destination.num_uses(), 4);
-            assert_eq!(value.num_uses(), 4);
+            assert_eq!(destination.num_uses()?, 4);
+            assert_eq!(value.num_uses()?, 4);
             let result = exit.instructions()?.next().unwrap().to_erased();
             assert!(
                 value
-                    .users()
+                    .users()?
                     .all(|user| user.to_erased().id() == result.id())
             );
             for block in [body, copy] {
-                assert_eq!(module.resolve(block)?.to_erased().num_uses(), 1);
+                assert_eq!(module.resolve(block)?.to_erased().num_uses()?, 1);
                 assert_eq!(
                     destination
-                        .users()
+                        .users()?
                         .filter(|u| u.parent() == Some(block))
                         .count(),
                     2

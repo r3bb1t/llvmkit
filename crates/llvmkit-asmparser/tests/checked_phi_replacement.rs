@@ -55,8 +55,8 @@ join:
                 assert!(!editor.is_dirty());
                 let observed = phi.incoming_target(parallel, old.id())?;
                 editor.replace_phi_incoming_erased(&observed, new.id())?;
-                assert_eq!(old.users().count(), 1);
-                assert_eq!(new.users().count(), 2);
+                assert_eq!(old.users()?.count(), 1);
+                assert_eq!(new.users()?.count(), 2);
                 assert_eq!(
                     phi.incomings()
                         .map(|(value, _)| value.id())

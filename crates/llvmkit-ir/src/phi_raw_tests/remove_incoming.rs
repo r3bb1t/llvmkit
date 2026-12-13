@@ -106,11 +106,11 @@ fn remove_incoming_deregisters_one_use_of_the_removed_value() -> Result<(), IrEr
         .add_incoming(7_i32, a_lbl)?
         .add_incoming(7_i32, a_lbl)?;
     let seven = i32_ty.const_int(7_i32).as_erased();
-    assert_eq!(seven.num_uses(), 2);
+    assert_eq!(seven.num_uses()?, 2);
 
     phi.remove_incoming(&mut key, 0)?;
     assert_eq!(
-        seven.num_uses(),
+        seven.num_uses()?,
         1,
         "exactly one use-list edge leaves per removed incoming"
     );

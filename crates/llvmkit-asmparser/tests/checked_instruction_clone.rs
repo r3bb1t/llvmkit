@@ -42,11 +42,11 @@ entry:
                     ))
                 ));
                 assert!(!editor.is_dirty());
-                assert_eq!(base_value.users().count(), 2);
+                assert_eq!(base_value.users()?.count(), 2);
                 let cloned =
                     editor.clone_computation_before(computation, ret.placed().unwrap(), "copy")?;
                 assert_ne!(cloned, original.to_erased().id());
-                assert_eq!(base_value.users().count(), 4);
+                assert_eq!(base_value.users()?.count(), 4);
                 let view =
                     InstructionView::try_from(editor.module().resolve(cloned).expect("live ID"))?;
                 let zero = editor.module().i32_type().const_zero().as_erased().id();
@@ -54,7 +54,7 @@ entry:
                     &view.as_non_terminator().unwrap().operand_target(1)?,
                     zero,
                 )?;
-                assert_eq!(base_value.users().count(), 3);
+                assert_eq!(base_value.users()?.count(), 3);
                 assert_eq!(original.operand(1).unwrap().id(), base_value.id());
                 assert_eq!(view.operand(1).unwrap().id(), zero);
                 Ok(())
@@ -739,15 +739,15 @@ entry:
                     left.operand(1).unwrap().id(),
                 )?;
                 let before = sum.edit_target()?;
-                assert_eq!(left.to_erased().num_uses(), 2);
-                assert!(!right.to_erased().has_uses());
+                assert_eq!(left.to_erased().num_uses()?, 2);
+                assert!(!right.to_erased().has_uses()?);
                 editor.replace_all_uses(&left, right.to_erased())?;
-                assert!(!left.to_erased().has_uses());
-                assert_eq!(right.to_erased().num_uses(), 2);
+                assert!(!left.to_erased().has_uses()?);
+                assert_eq!(right.to_erased().num_uses()?, 2);
                 let changed = sum.edit_target()?;
                 editor.replace_all_uses(&right, left.to_erased())?;
-                assert_eq!(left.to_erased().num_uses(), 2);
-                assert!(!right.to_erased().has_uses());
+                assert_eq!(left.to_erased().num_uses()?, 2);
+                assert!(!right.to_erased().has_uses()?);
                 for stale in [&before, &changed] {
                     assert!(matches!(
                         editor.clone_target_before(stale, ret, "stale"),

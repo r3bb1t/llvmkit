@@ -340,11 +340,11 @@ mod emission_tests {
         assert_eq!(core.edit_revision.get(), revision);
         assert_eq!(ir.metadata_count()?, count);
         assert!(ir.named_metadata(&NamedMetadataName::ModuleFlags).is_none());
-        assert!(!behavior.as_erased().has_uses());
+        assert!(!behavior.as_erased().has_uses()?);
         core.edit_revision.set(u64::MAX - 1);
         layout.set_module_flag(ModuleFlagBehavior::Error, "Key", value)?;
         assert_eq!(core.edit_revision.get(), u64::MAX);
-        assert!(behavior.as_erased().has_one_use());
+        assert!(behavior.as_erased().has_one_use()?);
         let before = ir.to_string();
         let count = ir.metadata_count()?;
         assert!(matches!(
@@ -353,7 +353,7 @@ mod emission_tests {
         ));
         assert_eq!(ir.metadata_count()?, count);
         assert_eq!(ir.to_string(), before);
-        assert!(behavior.as_erased().has_one_use());
+        assert!(behavior.as_erased().has_one_use()?);
         core.require_coherent()
     }
 
@@ -406,7 +406,11 @@ mod emission_tests {
         }));
         drop(held);
         assert!(result.is_err());
-        assert!(behavior.as_erased().has_one_use());
+        assert_eq!(behavior.as_erased().stored_use_count(), 1);
+        assert!(matches!(
+            behavior.as_erased().has_one_use(),
+            Err(IrError::MutationInterrupted)
+        ));
         assert!(matches!(
             layout.get_or_insert_named_metadata(NamedMetadataName::ModuleFlags),
             Err(IrError::MutationInterrupted)
@@ -492,7 +496,7 @@ mod emission_tests {
         ));
         assert_eq!(phi.fast_math_flags(), flags);
         assert_eq!(phi.incoming_count(), 1);
-        assert!(value.as_erased().has_uses());
+        assert!(value.as_erased().has_uses()?);
         module.verify().map(|_| ())
     }
 
@@ -551,8 +555,8 @@ mod emission_tests {
         ));
         assert_eq!(ir.to_string(), before);
         assert!(ir.as_view().matches_analysis_revision(observed));
-        assert!(!value.as_erased().has_uses());
-        assert!(!target.to_erased().has_uses());
+        assert!(!value.as_erased().has_uses()?);
+        assert!(!target.to_erased().has_uses()?);
         core.require_coherent()
     }
 
@@ -613,7 +617,7 @@ mod emission_tests {
             "",
         );
         assert!(matches!(result, Err(IrError::TypeMismatch { .. })));
-        assert!(!value.as_erased().has_uses());
+        assert!(!value.as_erased().has_uses()?);
         assert!(ir.as_view().matches_analysis_revision(revision));
         assert_eq!(ir.to_string(), before);
         ir.core_ref().require_coherent()
@@ -681,7 +685,7 @@ mod emission_tests {
             "x",
         );
         assert!(matches!(invalid, Err(IrError::PhiArgArityMismatch { .. })));
-        assert!(!args[0].has_uses());
+        assert!(!args[0].has_uses()?);
         let invalid = crate::IrBuilder::at_end(&mut key, mistyped)?.invoke_dyn_with_args(
             ir.resolve(callee)?.as_function(),
             args[..0].iter().copied(),
@@ -692,7 +696,7 @@ mod emission_tests {
         assert!(matches!(invalid, Err(IrError::TypeIdentityMismatch { .. })));
         assert_eq!(ir.to_string(), before);
         assert!(ir.as_view().matches_analysis_revision(revision));
-        assert!(!args[0].has_uses());
+        assert!(!args[0].has_uses()?);
         ir.core_ref().require_coherent()
     }
 
@@ -720,7 +724,7 @@ mod emission_tests {
         let revision = ir.as_view().analysis_revision();
         let invalid = builder.cond_br_with_args(true, target.id(), &args, target.id(), &[]);
         assert!(matches!(invalid, Err(IrError::PhiArgArityMismatch { .. })));
-        assert!(!args[0].has_uses());
+        assert!(!args[0].has_uses()?);
         let invalid = crate::IrBuilder::at_end(&mut key, switch)?.switch_dyn_with_args(
             ir.i32_type().const_zero(),
             (target.id(), &args),
@@ -728,7 +732,7 @@ mod emission_tests {
             "",
         );
         assert!(matches!(invalid, Err(IrError::PhiArgArityMismatch { .. })));
-        assert!(!args[0].has_uses());
+        assert!(!args[0].has_uses()?);
         assert_eq!(before, ir.to_string());
         assert!(ir.as_view().matches_analysis_revision(revision));
         let core = ir.core_ref();
@@ -741,7 +745,7 @@ mod emission_tests {
             &args,
         )?;
         assert_eq!(core.edit_revision.get(), u64::MAX);
-        assert!(args[0].has_uses() && !args[0].has_one_use());
+        assert!(args[0].has_uses()? && !args[0].has_one_use()?);
         assert!(ir.to_string().contains("br i1 true"));
         core.require_coherent()
     }
@@ -770,13 +774,13 @@ mod emission_tests {
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX);
         assert!(matches!(make("x"), Err(IrError::EditRevisionExhausted)));
-        assert!(!arg.as_erased().has_uses());
+        assert!(!arg.as_erased().has_uses()?);
         core.edit_revision.set(1);
         assert!(matches!(
             make("bad\0name"),
             Err(IrError::InvalidValueName { .. })
         ));
-        assert!(!arg.as_erased().has_uses());
+        assert!(!arg.as_erased().has_uses()?);
         let (instruction, call) = make("x")?;
         assert!(matches!(
             call.with_operand_bundles(&mut other.layout_token(), []),
@@ -806,7 +810,7 @@ mod emission_tests {
             call.set_attributes(&mut key, crate::CallAttributeData::default()),
             Err(IrError::ErasedValueId)
         ));
-        assert!(!arg.as_erased().has_uses());
+        assert!(!arg.as_erased().has_uses()?);
         assert!(matches!(
             call.with_operand_bundles(&mut key, []),
             Err(IrError::ErasedValueId)
@@ -840,13 +844,13 @@ mod emission_tests {
                 Ok(())
             })
             .expect("assembly observation");
-        assert!(!byte.has_uses());
+        assert!(!byte.has_uses()?);
         assert_eq!(owner.context().value_count(), count);
         assert!(owner.named_value("s").is_none());
         assert_eq!(ir.as_view().analysis_revision(), before);
 
         builder.global_string("x", "s", AddressSpace::DEFAULT)?;
-        assert!(byte.has_one_use());
+        assert!(byte.has_one_use()?);
         builder.ret_void()?;
         module.verify().map(|_| ())
     }
@@ -909,7 +913,7 @@ mod emission_tests {
             key.globals().add_global("bad\0name", new),
             Err(IrError::InvalidValueName { .. })
         ));
-        assert!(!wrong.as_erased().has_uses());
+        assert!(!wrong.as_erased().has_uses()?);
         assert_eq!(core.edit_revision.get(), u64::MAX - 1);
 
         let mut edit = key.globals().edit_global(id)?;
@@ -932,8 +936,8 @@ mod emission_tests {
         assert!(!global.has_section());
         assert_eq!(global.linkage(), Linkage::Internal);
         assert!(global.has_initializer()?);
-        assert!(!old.as_erased().has_uses());
-        assert_eq!(new.as_erased().num_uses(), 1);
+        assert!(!old.as_erased().has_uses()?);
+        assert_eq!(new.as_erased().num_uses()?, 1);
         assert!(matches!(
             key.globals().add_global("refused", 4i32),
             Err(IrError::EditRevisionExhausted)
@@ -948,8 +952,8 @@ mod emission_tests {
         ));
         assert!(core.named_value("refused").is_none());
         assert!(core.named_value("wrong").is_none());
-        assert!(!global.as_erased().has_uses());
-        assert_eq!(new.as_erased().num_uses(), 1);
+        assert!(!global.as_erased().has_uses()?);
+        assert_eq!(new.as_erased().num_uses()?, 1);
         assert_eq!(core.context().value_count(), count);
         assert_eq!(ir.as_view().analysis_revision(), observed);
         ir.verify_borrowed()
@@ -983,7 +987,11 @@ mod emission_tests {
         let result = catch_unwind(AssertUnwindSafe(|| edit.set_initializer(new)));
         drop(held);
         assert!(result.is_err());
-        assert!(!old.as_erased().has_uses());
+        assert_eq!(old.as_erased().stored_use_count(), 0);
+        assert!(matches!(
+            old.as_erased().has_uses(),
+            Err(IrError::MutationInterrupted)
+        ));
         let previous = snapshot.next().expect("global present before interruption");
         drop(snapshot);
         assert!(matches!(
@@ -1178,7 +1186,7 @@ mod emission_tests {
         let dispatch = editor.split_block(start, &branch.as_view(), "dispatch")?;
         let committed: Vec<_> = editor.pending_cfg_updates().collect();
         assert_eq!(committed.len(), 3);
-        assert_eq!(value.num_uses(), 2);
+        assert_eq!(value.num_uses()?, 2);
 
         // Fault after installing a terminator, at addition or removal of a
         // reverse PHI use. The previous split shares this analysis revision.
@@ -1267,13 +1275,13 @@ mod emission_tests {
         builder.switch_to_block(next)?;
         let phi = builder.use_int_var(x)?;
         builder.ret(phi)?;
-        assert_eq!(phi.as_erased().num_uses(), 1);
+        assert_eq!(phi.as_erased().num_uses()?, 1);
         let held = value.as_erased().data().use_list.borrow();
         let fault = catch_unwind(AssertUnwindSafe(|| builder.seal_block(next)));
         drop(held);
         assert!(fault.is_err());
         // RAUW already drained the old list before registering the new use.
-        assert!(!phi.as_erased().has_uses());
+        assert_eq!(phi.as_erased().stored_use_count(), 0);
         assert_eq!(core.edit_revision.get(), u64::MAX);
         assert!(matches!(
             builder.seal_block(next),
@@ -1553,8 +1561,8 @@ mod emission_tests {
         ));
         edit.set_section("text")?;
         assert_eq!(ir.resolve(id)?.section().as_deref(), Some("text"));
-        assert!(local.as_erased().has_one_use());
-        assert!(!foreign.as_erased().has_uses());
+        assert!(local.as_erased().has_one_use()?);
+        assert!(!foreign.as_erased().has_uses()?);
         assert_eq!(ir.as_view().analysis_revision(), observed);
         Ok(())
     }
@@ -1703,7 +1711,7 @@ mod emission_tests {
             builder.store(ty.const_zero(), ptr),
             Err(IrError::EditRevisionExhausted)
         ));
-        assert!(!ir.resolve(ptr)?.as_erased().has_uses());
+        assert!(!ir.resolve(ptr)?.as_erased().has_uses()?);
         core.edit_revision.set(before + 1);
         let value = builder.int_load::<i32, _, _>(ptr, "refused")?;
         assert_eq!(ir.resolve(value)?.name().as_deref(), Some("refused"));
@@ -1788,7 +1796,7 @@ mod emission_tests {
         let ret = builder.ret(x);
         assert!(matches!(phi, Err(IrError::EditRevisionExhausted)));
         assert!(matches!(ret, Err(IrError::EditRevisionExhausted)));
-        assert!(!x.has_uses());
+        assert!(!x.has_uses()?);
         assert_eq!(original, ir.to_string());
         ir.core_ref().require_coherent()
     }
@@ -1856,6 +1864,7 @@ mod emission_tests {
         let names = || {
             value
                 .users()
+                .expect("coherent test value")
                 .map(|user| user.name().unwrap())
                 .collect::<Vec<_>>()
         };
@@ -1931,8 +1940,12 @@ mod emission_tests {
         }));
         drop(held);
         assert!(result.is_err());
-        assert_eq!(first.num_uses(), 1);
-        assert_eq!(second.num_uses(), 0);
+        assert_eq!(first.stored_use_count(), 1);
+        assert_eq!(second.stored_use_count(), 0);
+        assert!(matches!(
+            first.num_uses(),
+            Err(IrError::MutationInterrupted)
+        ));
         assert!(!ir.as_view().matches_analysis_revision(before));
         assert_eq!(
             first.sort_use_list(&mut key, &[0]),
@@ -1967,10 +1980,10 @@ mod emission_tests {
         let after = ir.as_view().analysis_revision();
         assert_eq!(before.edit, after.edit);
         assert!(before != after);
-        assert_eq!(base.as_erased().num_uses(), 1);
+        assert_eq!(base.as_erased().num_uses()?, 1);
         assert_eq!(builder.gep(ty, base, [index], "b")?, folded);
         assert!(after == ir.as_view().analysis_revision());
-        assert_eq!(base.as_erased().num_uses(), 1);
+        assert_eq!(base.as_erased().num_uses()?, 1);
         assert_eq!(builder.insert_block().instructions()?.count(), 0);
         builder.ret(ty.const_zero())?;
         module.verify().map(|_| ())

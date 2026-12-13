@@ -577,14 +577,18 @@ fn interrupted_alias_refuses_fresh_membership_and_target_reads() -> IrResult<()>
         pointer_base_with_constant_offset(pointer, &data_layout, false),
         (old.as_erased(), 0)
     );
-    assert!(old.as_erased().has_one_use());
+    assert!(old.as_erased().has_one_use()?);
     let mut edit = layout.globals().edit_alias(id)?;
     let slot = new.as_erased().slot_trusting_same_module();
     let held = ir.core_ref().context().use_list_of(slot).borrow();
     let result = catch_unwind(AssertUnwindSafe(|| edit.set_aliasee(new)));
     drop(held);
     assert!(result.is_err());
-    assert!(!old.as_erased().has_uses());
+    assert_eq!(old.as_erased().stored_use_count(), 0);
+    assert!(matches!(
+        old.as_erased().num_uses(),
+        Err(IrError::MutationInterrupted)
+    ));
     let previous = saved.next_back().expect("saved alias");
     assert_eq!(previous.name().as_deref(), Some("a"));
     assert_eq!(saved.len(), 0);
@@ -664,7 +668,7 @@ fn interrupted_ifunc_refuses_fresh_membership_and_resolver_reads() -> IrResult<(
             .id(),
         old.as_erased().id()
     );
-    assert!(old.as_erased().has_one_use());
+    assert!(old.as_erased().has_one_use()?);
     ir.verify_borrowed()?;
     let mut edit = layout.globals().edit_ifunc(id)?;
     let slot = new.as_erased().slot_trusting_same_module();
@@ -672,7 +676,11 @@ fn interrupted_ifunc_refuses_fresh_membership_and_resolver_reads() -> IrResult<(
     let result = catch_unwind(AssertUnwindSafe(|| edit.set_resolver(new)));
     drop(held);
     assert!(result.is_err());
-    assert!(!old.as_erased().has_uses());
+    assert_eq!(old.as_erased().stored_use_count(), 0);
+    assert!(matches!(
+        old.as_erased().num_uses(),
+        Err(IrError::MutationInterrupted)
+    ));
     let previous = saved.next_back().expect("saved ifunc");
     assert_eq!(previous.name().as_deref(), Some("i"));
     assert_eq!(saved.len(), 0);

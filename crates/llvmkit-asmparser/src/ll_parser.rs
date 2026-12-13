@@ -2260,12 +2260,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     ///   so the empty edge list is treated as one here.
     fn reject_intrinsic_non_callee(&self, entry: &ForwardRef<'ctx, B>) -> ParseResult<()> {
         let placeholder = entry.placeholder.as_value();
-        let users: Vec<_> = placeholder.users().collect();
-        let only_callee_uses = !users.is_empty()
-            && users.len() == placeholder.num_uses()
-            && users
-                .iter()
-                .all(|user| Self::callee_function_type(user, placeholder).is_some());
+        let refused = |source| ParseError::UseListObservation {
+            source: Box::new(source),
+            loc: entry.loc,
+        };
+        let mut users = placeholder.users().map_err(refused)?;
+        let instruction_uses = users.len();
+        let only_callee_uses = instruction_uses != 0
+            && instruction_uses == placeholder.num_uses().map_err(refused)?
+            && users.all(|user| Self::callee_function_type(&user, placeholder).is_some());
         if only_callee_uses {
             return Ok(());
         }
@@ -2285,7 +2288,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         placeholder: llvmkit_ir::Value<'ctx, B>,
         loc: Span,
     ) -> ParseResult<GlobalRef<'ctx, B>> {
-        match Self::common_call_site_function_type(placeholder) {
+        match Self::common_call_site_function_type(placeholder, loc)? {
             // `if (auto *FTy = dyn_cast<FunctionType>(Ty))
             //    GV = Function::Create(FTy, ExternalLinkage, Name, M);`
             Some(signature) => {
@@ -2337,20 +2340,27 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// *and* called takes the fallback here and the function type upstream.
     fn common_call_site_function_type(
         value: llvmkit_ir::Value<'ctx, B>,
-    ) -> Option<llvmkit_ir::FunctionType<'ctx, B>> {
-        let users: Vec<_> = value.users().collect();
-        if users.len() != value.num_uses() {
-            return None;
+        loc: Span,
+    ) -> ParseResult<Option<llvmkit_ir::FunctionType<'ctx, B>>> {
+        let refused = |source| ParseError::UseListObservation {
+            source: Box::new(source),
+            loc,
+        };
+        let users = value.users().map_err(refused)?;
+        if users.len() != value.num_uses().map_err(refused)? {
+            return Ok(None);
         }
         let mut signature = None;
         for user in users {
-            let called_at = Self::callee_function_type(&user, value)?;
+            let Some(called_at) = Self::callee_function_type(&user, value) else {
+                return Ok(None);
+            };
             if signature.is_some_and(|already| already != called_at) {
-                return None;
+                return Ok(None);
             }
             signature = Some(called_at);
         }
-        signature
+        Ok(signature)
     }
 
     /// The call site's function type when `user` calls `value` — upstream's

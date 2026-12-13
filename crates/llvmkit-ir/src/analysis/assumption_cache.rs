@@ -521,7 +521,7 @@ fn is_ephemeral_value_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 
         // Ephemeral only when every user already is.
         if !value
-            .users()
+            .stored_users()
             .all(|user| ephemeral.contains(&user.to_erased().slot_trusting_same_module()))
         {
             continue;

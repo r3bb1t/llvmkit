@@ -145,14 +145,14 @@ fn function_operand_edits_keep_each_reverse_use() -> IrResult<()> {
     let mut edit = key.globals().edit_function(id)?;
     edit.set_prefix_data(first)?;
     edit.set_prologue_data(first)?;
-    assert_eq!(first.as_erased().num_uses(), 2);
+    assert_eq!(first.as_erased().num_uses()?, 2);
     edit.set_prefix_data(next)?;
-    assert!(first.as_erased().has_one_use());
-    assert!(next.as_erased().has_one_use());
+    assert!(first.as_erased().has_one_use()?);
+    assert!(next.as_erased().has_one_use()?);
     edit.clear_prefix_data()?;
     edit.clear_prologue_data()?;
-    assert!(!first.as_erased().has_uses());
-    assert!(!next.as_erased().has_uses());
+    assert!(!first.as_erased().has_uses()?);
+    assert!(!next.as_erased().has_uses()?);
     Ok(())
 }
 
@@ -349,12 +349,12 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
     let sum_users: Vec<_> = ir
         .resolve(sum)?
         .as_erased()
-        .users()
+        .users()?
         .map(|instruction| instruction.opcode())
         .collect();
     assert_eq!(sum_users, [Opcode::Ret, Opcode::Icmp]);
-    assert_eq!(ir.resolve(input)?.as_erased().num_uses(), 2);
-    assert_eq!(ir.resolve(equal)?.as_erased().num_uses(), 0);
+    assert_eq!(ir.resolve(input)?.as_erased().num_uses()?, 2);
+    assert_eq!(ir.resolve(equal)?.as_erased().num_uses()?, 0);
 
     fn inspect<'module, 'function>(
         dominators: Dominators<'_, DynBrand, InFunction<'module, 'function>>,

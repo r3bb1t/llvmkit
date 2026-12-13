@@ -532,7 +532,7 @@ struct InstructionIds {
 fn instruction_routes<S: ModuleState>(
     m: &Module<DynBrand, S>,
     ids: &InstructionIds,
-) -> Vec<(&'static str, TypeId)> {
+) -> Result<Vec<(&'static str, TypeId)>, IrError> {
     let mut routes = vec![
         (
             "view(BlockId)",
@@ -586,7 +586,7 @@ fn instruction_routes<S: ModuleState>(
     let user = m
         .resolve(ids.pointer)
         .expect("live ID")
-        .users()
+        .users()?
         .next()
         .expect("the pointer has users");
     routes.push(("Value::users", capability(user)));
@@ -603,7 +603,7 @@ fn instruction_routes<S: ModuleState>(
         .resolve(ids.block)
         .expect("live ID")
         .to_erased()
-        .users()
+        .users()?
         .next()
         .expect("the join block is a branch target");
     let Some(TerminatorKind::Br(branch)) = branch.terminator_kind() else {
@@ -642,7 +642,7 @@ fn instruction_routes<S: ModuleState>(
         "CallInst::callee -> FunctionValue::try_from",
         capability(callee),
     ));
-    routes
+    Ok(routes)
 }
 
 /// The capability a pass context's `BasicBlockView` walk of `@f`'s entry hands
@@ -813,7 +813,7 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
 
     // Positive control: through the unverified module every route but the
     // pass context's block view is `Mutable`.
-    for (route, seen) in instruction_routes(m, &ids) {
+    for (route, seen) in instruction_routes(m, &ids)? {
         assert_eq!(
             seen,
             TypeId::of::<Mutable>(),
@@ -829,7 +829,7 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
     }
 
     let m = module.verify()?;
-    for (route, seen) in instruction_routes(&m, &ids) {
+    for (route, seen) in instruction_routes(&m, &ids)? {
         assert_eq!(
             seen,
             TypeId::of::<ReadOnly>(),

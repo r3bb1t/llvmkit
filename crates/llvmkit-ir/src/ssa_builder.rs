@@ -1908,7 +1908,7 @@ where
         let value = Value::from_parts(phi, module, module.value_data(phi).ty);
         // Internal: the users of this module's own phi.
         value
-            .users()
+            .stored_users()
             .map(|u| u.slot_trusting_same_module())
             .collect()
     }

@@ -18,7 +18,7 @@ use crate::{
 pub fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     view: &InstructionView<'ctx, B, C>,
 ) -> bool {
-    if view.to_erased().has_uses() {
+    if !matches!(view.to_erased().has_uses(), Ok(false)) {
         return false;
     }
     would_be_trivially_dead(view, DebugUses::Keep)
@@ -28,7 +28,10 @@ pub fn is_trivially_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 pub fn is_trivially_dead_after_debug_salvage<B: ModuleBrand, C: Capability>(
     instruction: &InstructionView<'_, B, C>,
 ) -> bool {
-    prepare_dead_instruction(instruction).is_some()
+    instruction
+        .slot_in(instruction.to_erased().module.id())
+        .is_ok()
+        && prepare_dead_instruction(instruction).is_some()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,7 +161,7 @@ fn lifetime_marker_is_dead<B: ModuleBrand, C: Capability>(
             debug_uses == DebugUses::Keep || !matches!(edge, ValueUse::DebugRecord { .. })
         })
         .count();
-    let mut users = pointer.users();
+    let mut users = pointer.stored_users();
     users.len() == use_count
         && users.all(|user| {
             matches!(user.classify(), Classified::Inst(InstructionKind::Call(_)))

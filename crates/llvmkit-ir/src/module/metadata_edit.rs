@@ -312,7 +312,7 @@ mod tests {
             inst.erase_from_parent(&mut layout),
             Err(IrError::InstructionStillUsed)
         ));
-        assert_eq!(ir.resolve(value.id())?.num_uses(), 2);
+        assert_eq!(ir.resolve(value.id())?.num_uses()?, 2);
 
         layout.metadata_set(list, MetadataKind::Null)?;
         let (inst, cursor) = BlockCursor::at_start(cursor.into_block())
@@ -365,6 +365,14 @@ mod tests {
             assert_ne!(live.id(), old);
             assert!(matches!(ir.resolve(old), Err(IrError::ErasedValueId)));
             assert!(matches!(
+                retained.as_erased().users(),
+                Err(IrError::ErasedValueId)
+            ));
+            assert!(matches!(
+                retained.as_erased().num_uses(),
+                Err(IrError::ErasedValueId)
+            ));
+            assert!(matches!(
                 layout.metadata_set(node, MetadataKind::Constant(old)),
                 Err(IrError::ErasedValueId)
             ));
@@ -382,12 +390,12 @@ mod tests {
                 ir.metadata_get(args),
                 Some(MetadataKind::ArgList { arguments }) if arguments == [live.id(), live.id()]
             ));
-            assert_eq!(live.num_uses(), 4);
+            assert_eq!(live.num_uses()?, 4);
             layout.metadata_set(args, MetadataKind::Null)?;
             layout.metadata_set(node, MetadataKind::Null)?;
-            assert!(live.has_one_use());
+            assert!(live.has_one_use()?);
             layout.globals().edit_global(table)?.clear_initializer()?;
-            assert!(!live.has_uses());
+            assert!(!live.has_uses()?);
         }
         Ok(())
     }
@@ -437,7 +445,7 @@ mod tests {
         ));
         assert_eq!(core.metadata.borrow().len(), nodes);
         assert_eq!(core.context().value_count(), values);
-        assert_eq!(value.num_uses(), 2);
+        assert_eq!(value.num_uses()?, 2);
         core.require_coherent()
     }
 
@@ -481,14 +489,14 @@ mod tests {
             .get(&MetadataAttachmentKind::Tbaa)
             .unwrap();
         assert_ne!(changed, tag);
-        assert!(zero.has_one_use());
+        assert!(zero.has_one_use()?);
         assert_eq!(core.edit_revision.get(), u64::MAX);
         auto_upgrade::upgrade_tbaa_attachment(&mut layout, instruction)?;
         assert!(matches!(
             auto_upgrade::upgrade_tbaa_node(&mut layout, tag),
             Err(IrError::EditRevisionExhausted)
         ));
-        assert!(zero.has_one_use());
+        assert!(zero.has_one_use()?);
         core.require_coherent()
     }
 
@@ -512,7 +520,8 @@ mod tests {
         }));
         drop(held);
         assert!(result.is_err());
-        assert!(!old.has_uses());
+        assert_eq!(old.stored_use_count(), 0);
+        assert!(matches!(old.num_uses(), Err(IrError::MutationInterrupted)));
         assert!(matches!(
             layout.metadata_string("cached"),
             Err(IrError::MutationInterrupted)
@@ -570,9 +579,9 @@ mod tests {
                 ..
             })
         ));
-        assert!(local.as_erased().has_one_use());
+        assert!(local.as_erased().has_one_use()?);
         layout.metadata_set(leaf, MetadataKind::Null)?;
-        assert!(!local.as_erased().has_uses());
+        assert!(!local.as_erased().has_uses()?);
         owner.verify().map(|_| ())
     }
 }

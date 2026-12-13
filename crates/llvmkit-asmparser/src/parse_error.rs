@@ -279,6 +279,10 @@ pub enum ParseError {
     #[error("{source}")]
     BlockConstruction { source: Box<IrError>, loc: Span },
 
+    /// The parser could not observe a value's use list.
+    #[error("{source}")]
+    UseListObservation { source: Box<IrError>, loc: Span },
+
     /// Publication of an inline assembly operand failed.
     #[error("{source}")]
     InlineAsmPublication { source: Box<IrError>, loc: Span },
@@ -466,6 +470,7 @@ impl ParseError {
             | ParseError::DirectivePublication { loc, .. }
             | ParseError::TypeDeclaration { loc, .. }
             | ParseError::BlockConstruction { loc, .. }
+            | ParseError::UseListObservation { loc, .. }
             | ParseError::InlineAsmPublication { loc, .. }
             | ParseError::MetadataPublication { loc, .. }
             | ParseError::InstructionMetadataAttachment { loc, .. }

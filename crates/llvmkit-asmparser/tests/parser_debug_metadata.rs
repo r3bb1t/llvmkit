@@ -213,8 +213,8 @@ fn a_direct_debug_operand_registers_one_record_use() {
         .next()
         .unwrap()
         .to_erased();
-    assert_eq!(local.users().count(), 0);
-    assert_eq!(local.num_uses(), 1);
+    assert_eq!(local.users().expect("live fixture value").count(), 0);
+    assert_eq!(local.num_uses().expect("live fixture value"), 1);
     assert!(module.to_string().contains("#dbg_value(i32 %local,"));
 }
 
@@ -249,7 +249,10 @@ eh:
         .expect("live fixture block")
         .next()
         .unwrap();
-    assert_eq!(invoke.to_erased().num_uses(), 2);
+    assert_eq!(
+        invoke.to_erased().num_uses().expect("live fixture value"),
+        2
+    );
     module.verify().unwrap();
 }
 

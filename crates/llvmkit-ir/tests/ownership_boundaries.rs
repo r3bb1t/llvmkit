@@ -74,7 +74,7 @@ fn cross_function_argument() -> IrResult<()> {
             llvmkit_ir::ConstantError::NonConstantOperand
         ))
     ));
-    assert!(!input.has_uses());
+    assert!(!input.has_uses()?);
     let entry = ir
         .resolve(first)?
         .append_basic_block(&mut layout, "entry")?;
@@ -226,12 +226,15 @@ fn erased_and_detached_identities() -> IrResult<()> {
     let id = builder.int_add(param, 1i32, "temporary")?;
     let old = ir.resolve(id)?;
     let erased = old.as_erased().id();
+    let mut prior_users = param.as_erased().users()?;
+    assert_eq!(prior_users.len(), 1);
     let (instruction, cursor) =
         llvmkit_ir::iter::BlockCursor::at_start(builder.into_insert_block())
             .step()
             .expect("emitted temporary");
     let block = cursor.into_block();
     let detached = instruction.detach_from_parent(&mut key)?;
+    assert_eq!(old.as_erased().num_uses()?, 0);
     assert!(ir.try_view(id).is_some());
     let mut builder = IrBuilder::at_end(&mut key, block)?;
     assert!(matches!(
@@ -248,6 +251,24 @@ fn erased_and_detached_identities() -> IrResult<()> {
         Err(IrError::ErasedValueId)
     ));
     assert!(ir.as_view().try_view(erased).is_none());
+    let stale_value = old.as_erased();
+    assert!(matches!(stale_value.users(), Err(IrError::ErasedValueId)));
+    assert!(matches!(
+        stale_value.num_uses(),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        stale_value.has_uses(),
+        Err(IrError::ErasedValueId)
+    ));
+    assert!(matches!(
+        stale_value.has_one_use(),
+        Err(IrError::ErasedValueId)
+    ));
+    assert_eq!(param.as_erased().users()?.len(), 0);
+    let former_user = prior_users.next().expect("prior snapshot contains add");
+    assert_eq!(former_user.to_erased().id(), erased);
+    drop(prior_users);
     let original = MetadataKind::ArgList {
         arguments: vec![param.as_erased().id()],
     };
@@ -270,7 +291,7 @@ fn erased_and_detached_identities() -> IrResult<()> {
     assert!(
         matches!(ir.metadata_get(node), Some(MetadataKind::ArgList { arguments }) if arguments == [param.as_erased().id()])
     );
-    assert_eq!(param.as_erased().num_uses(), 1);
+    assert_eq!(param.as_erased().num_uses()?, 1);
     let builder = IrBuilder::at_end(&mut key, block)?;
     assert!(builder.try_view(id).is_none());
     assert!(matches!(builder.resolve(id), Err(IrError::ErasedValueId)));
@@ -371,9 +392,9 @@ fn metadata_tracks_all_occurrences() -> IrResult<()> {
     assert!(
         matches!(module.metadata_get(node), Some(MetadataKind::ArgList { arguments }) if arguments == [after, after, after])
     );
-    assert_eq!(constant.num_uses(), 3);
+    assert_eq!(constant.num_uses()?, 3);
     key.metadata_set(node, MetadataKind::Null)?;
-    assert!(!constant.has_uses());
+    assert!(!constant.has_uses()?);
     Ok(())
 }
 
@@ -550,7 +571,7 @@ fn erased_edge_argument_is_rejected_before_seeding_either_arm() -> IrResult<()> 
         Err(IrError::ErasedValueId)
     ));
     assert_eq!(ir.to_string(), before);
-    assert!(!param.as_erased().has_uses());
+    assert!(!param.as_erased().has_uses()?);
     Ok(())
 }
 
@@ -616,7 +637,7 @@ fn erased_return_categories_preserve_exact_signature() -> IrResult<()> {
         IrBuilder::at_end(&mut layout, other)?.ret(float),
         Err(IrError::ReturnTypeMismatch { .. })
     ));
-    assert!(!integer.as_erased().has_uses());
-    assert!(!float.as_erased().has_uses());
+    assert!(!integer.as_erased().has_uses()?);
+    assert!(!float.as_erased().has_uses()?);
     Ok(())
 }

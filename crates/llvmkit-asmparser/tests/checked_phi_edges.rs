@@ -40,8 +40,8 @@ join:
         .collect::<Vec<_>>()
         .try_into()
         .unwrap();
-    assert_eq!(module.resolve(only)?.to_erased().num_uses(), 2);
-    assert_eq!(module.resolve(join)?.to_erased().num_uses(), 3);
+    assert_eq!(module.resolve(only)?.to_erased().num_uses()?, 2);
+    assert_eq!(module.resolve(join)?.to_erased().num_uses()?, 3);
     let edges = |policy| {
         cfg.critical_edges(policy)
             .map(|edge| (edge.start(), edge.end()))
@@ -198,7 +198,7 @@ indirect:
                             .module()
                             .resolve(indirect.id())?
                             .to_erased()
-                            .num_uses(),
+                            .num_uses()?,
                         2
                     );
                 }
@@ -262,7 +262,7 @@ impl FunctionPass<DynBrand> for InsertTerminatorResult {
                 .instructions()?
                 .map(|inst| inst.to_erased().id())
                 .collect();
-            let users: Vec<_> = value.users().map(|user| user.to_erased().id()).collect();
+            let users: Vec<_> = value.users()?.map(|user| user.to_erased().id()).collect();
             assert!(matches!(
                 editor.insert_phi_dyn(unwind.id(), value.ty(), &[(value.id(), entry.id())]),
                 Err(IrError::PhiIncomingNotDominating { .. })
@@ -274,7 +274,7 @@ impl FunctionPass<DynBrand> for InsertTerminatorResult {
                     .map(|inst| inst.to_erased().id())
                     .eq(instructions)
             );
-            assert!(value.users().map(|user| user.to_erased().id()).eq(users));
+            assert!(value.users()?.map(|user| user.to_erased().id()).eq(users));
         }
         let target = function
             .basic_blocks()
@@ -429,20 +429,20 @@ join:
             let replacement = module.i32_type().const_int(7).as_erased();
             let old = module.resolve(block("old"))?.to_erased();
             let join = module.resolve(block("join"))?.to_erased();
-            assert_eq!(old.num_uses(), 2);
-            assert_eq!(join.num_uses(), 1);
+            assert_eq!(old.num_uses()?, 2);
+            assert_eq!(join.num_uses()?, 1);
             editor.edit_switch(block("entry"))?.redirect_successor(
                 block("old"),
                 block("join"),
                 &[replacement.id()],
             )?;
-            assert_eq!(old.num_uses(), 0);
-            assert_eq!(join.num_uses(), 3);
+            assert_eq!(old.num_uses()?, 0);
+            assert_eq!(join.num_uses()?, 3);
             // The same constant also appears in the return in %old.
-            assert_eq!(replacement.num_uses(), 3);
+            assert_eq!(replacement.num_uses()?, 3);
             assert_eq!(
                 replacement
-                    .users()
+                    .users()?
                     .filter(|user| user.opcode() == Opcode::Phi)
                     .count(),
                 2
@@ -499,8 +499,8 @@ exit:
             let default = switch.default_destination();
             let body = editor.module().resolve(default)?.to_erased();
             let counter = header.instructions()?.next().unwrap().to_erased();
-            assert_eq!(body.num_uses(), 2);
-            assert_eq!(counter.num_uses(), 2);
+            assert_eq!(body.num_uses()?, 2);
+            assert_eq!(counter.num_uses()?, 2);
             let replaceable = terminator.replaceable_terminator().unwrap();
             let rejected =
                 editor.replace_with_branch(replaceable, BranchReplacement::Direct(default));
@@ -532,19 +532,21 @@ exit:
                 },
             )?;
             let forwarding = editor.module().resolve(forward)?.to_erased();
-            assert_eq!(forwarding.num_uses(), 1);
-            assert_eq!(body.num_uses(), 2);
+            assert_eq!(forwarding.num_uses()?, 1);
+            assert_eq!(body.num_uses()?, 2);
             assert_eq!(
-                body.users().filter(|u| u.parent() == Some(forward)).count(),
+                body.users()?
+                    .filter(|u| u.parent() == Some(forward))
+                    .count(),
                 1
             );
             assert_eq!(
-                body.users()
+                body.users()?
                     .filter(|u| u.parent() == Some(header.id()))
                     .count(),
                 1
             );
-            assert_eq!(counter.num_uses(), 2);
+            assert_eq!(counter.num_uses()?, 2);
             Ok(forward)
         })?;
         phases.read(
@@ -735,8 +737,8 @@ other:
                 let module = editor.module();
                 let destination = module.resolve(join)?.to_erased();
                 let value = module.resolve(function.id())?.param(1)?.as_erased();
-                assert_eq!(destination.num_uses(), 2);
-                assert_eq!(value.num_uses(), 2);
+                assert_eq!(destination.num_uses()?, 2);
+                assert_eq!(value.num_uses()?, 2);
                 match operation {
                     Edit::SplitEdge => {
                         let forward = editor.edit_cond_br(start)?.split_then("edge")?;
@@ -749,10 +751,10 @@ other:
                                 .expect("coherent function body")
                                 .any(|block| block.id() == forward)
                         );
-                        assert_eq!(module.resolve(forward)?.to_erased().num_uses(), 1);
+                        assert_eq!(module.resolve(forward)?.to_erased().num_uses()?, 1);
                         assert_eq!(
                             destination
-                                .users()
+                                .users()?
                                 .filter(|u| u.parent() == Some(forward))
                                 .count(),
                             1
@@ -761,8 +763,8 @@ other:
                     Edit::SplitBlock => {
                         let term = entry.instructions()?.next().unwrap();
                         let forward = editor.split_block(start, &term, "body")?;
-                        assert_eq!(module.resolve(forward)?.to_erased().num_uses(), 1);
-                        assert!(destination.users().all(|u| u.parent() == Some(forward)));
+                        assert_eq!(module.resolve(forward)?.to_erased().num_uses()?, 1);
+                        assert!(destination.users()?.all(|u| u.parent() == Some(forward)));
                         let changes: Vec<_> = editor
                             .pending_cfg_updates()
                             .map(|u| (u.is_insert(), u.edge().from(), u.edge().to()))
@@ -793,22 +795,22 @@ other:
                     Edit::SplitEdge | Edit::SplitBlock => 2,
                     Edit::Remove | Edit::Redirect => 1,
                 };
-                assert_eq!(destination.num_uses(), remaining);
-                assert_eq!(value.num_uses(), remaining);
+                assert_eq!(destination.num_uses()?, remaining);
+                assert_eq!(value.num_uses()?, remaining);
                 assert_eq!(
                     destination
-                        .users()
+                        .users()?
                         .filter(|u| u.parent() == Some(start))
                         .count(),
                     usize::from(!matches!(operation, Edit::SplitBlock))
                 );
                 assert!(
                     value
-                        .users()
+                        .users()?
                         .all(|u| u.opcode() == Opcode::Phi && u.parent() == Some(join))
                 );
                 assert_eq!(
-                    module.resolve(other)?.to_erased().num_uses(),
+                    module.resolve(other)?.to_erased().num_uses()?,
                     usize::from(matches!(operation, Edit::Redirect))
                 );
                 assert!(editor.is_dirty());

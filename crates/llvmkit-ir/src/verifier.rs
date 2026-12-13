@@ -3740,7 +3740,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             self.value_type(swift_error_val),
         );
         // `for (const User *U : SwiftErrorVal->users())`
-        for user in value.users() {
+        for user in value.stored_users() {
             let user_slot = user.slot_trusting_same_module();
             let user_block = self.block_of(f, user_slot);
             let at = user_block.as_ref().unwrap_or(report_bb);
@@ -6662,7 +6662,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 self.value_type(current_pad),
             );
             // `for (User *U : CurrentPad->users())`
-            for user in current_pad_value.users() {
+            for user in current_pad_value.stored_users() {
                 let u = user.slot_trusting_same_module();
                 let ValueKindData::Instruction(user_instruction) =
                     &self.module.context().value_data(u).kind

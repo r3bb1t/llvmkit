@@ -1681,7 +1681,10 @@ fn select_condition_has_one_use<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     let Some(InstructionKindData::Select(select)) = instruction_kind(value) else {
         return false;
     };
-    value_from_slot(value, select.cond.get()).users().count() == 1
+    value_from_slot(value, select.cond.get())
+        .stored_users()
+        .count()
+        == 1
 }
 
 /// The `ApInt` behind a scalar integer constant.

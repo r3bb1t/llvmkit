@@ -184,6 +184,7 @@ fn a_scalable_splat_uses_its_element_through_its_insertelement() {
             .as_global_constant_ptr()
             .as_erased()
             .num_uses()
+            .expect("live fixture value")
     };
     // Upstream: `@x`'s one user is the `insertelement`.
     assert_eq!(uses(source), 1);

@@ -2154,7 +2154,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
                 got: new_value.ty().rendered(),
             });
         }
-        if !self.to_erased().has_uses() {
+        if self.to_erased().stored_use_count() == 0 {
             return Ok(false);
         }
         let edit = authority.begin_publication(writer_revision)?;
@@ -2231,7 +2231,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Attached, B> {
     pub fn erase_from_parent(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
         key.admit(self.module.id())?;
         self.require_attached()?;
-        if self.to_erased().has_uses() {
+        if self.to_erased().stored_use_count() != 0 {
             return Err(IrError::InstructionStillUsed);
         }
         let edit = key.publication_authority().begin_semantic_edit()?;
@@ -2573,7 +2573,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Instruction<'ctx, state::Detached, B> {
     pub fn drop_detached(self, key: &mut LayoutToken<'ctx, B>) -> IrResult<()> {
         key.admit(self.module.id())?;
         self.module.require_live(self.id)?;
-        if self.to_erased().has_uses() {
+        if self.to_erased().stored_use_count() != 0 {
             return Err(IrError::InstructionStillUsed);
         }
         let edit = key.publication_authority().begin_semantic_edit()?;
@@ -3816,15 +3816,15 @@ mod tests {
             Err(IrError::Block(BlockError::BlockNotInFunction))
         ));
         assert_eq!(observed.strong_count(), 1);
-        assert_eq!(original.num_uses(), 2);
-        assert_eq!(unrelated.num_uses(), 0);
+        assert_eq!(original.num_uses()?, 2);
+        assert_eq!(unrelated.num_uses()?, 0);
 
         exchange.set_value_operand(&mut key, replacement)?;
         assert_eq!(observed.strong_count(), 0);
         assert_eq!(exchange.pointer().as_erased().id(), original.id());
         assert_eq!(exchange.value_operand().id(), replacement.id());
-        assert_eq!(original.num_uses(), 1);
-        assert_eq!(replacement.num_uses(), 1);
+        assert_eq!(original.num_uses()?, 1);
+        assert_eq!(replacement.num_uses()?, 1);
         module.verify().map(|_| ())
     }
 }

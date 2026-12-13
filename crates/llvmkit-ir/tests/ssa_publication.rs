@@ -257,7 +257,7 @@ fn invalid_local_names_leave_cfg_and_phi_batches_untouched() -> IrResult<()> {
                     editor.insert_phi_batch_erased(&[phi("entry"), phi("bad\0name")]),
                     Err(IrError::InvalidValueName { .. })
                 ));
-                assert!(!value.has_uses());
+                assert!(!value.has_uses()?);
                 assert!(!editor.is_dirty());
                 let inserted = editor.insert_phi_batch_erased(&[phi("entry"), phi("entry")])?;
                 let names: Vec<_> = inserted

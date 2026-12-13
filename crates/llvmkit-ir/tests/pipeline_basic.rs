@@ -182,16 +182,12 @@ impl<B: ModuleBrand> FunctionPass<B> for MutatingReshape {
     {
         let mut reshape = cx.mutate();
         let mut dead = Vec::new();
-        for block in reshape
-            .function()
-            .basic_blocks()
-            .expect("coherent function body")
-        {
-            dead.extend(
-                block
-                    .instructions()?
-                    .filter(|view| !view.is_terminator() && !view.to_erased().has_uses()),
-            );
+        for block in reshape.function().basic_blocks()? {
+            for view in block.instructions()? {
+                if !view.is_terminator() && !view.to_erased().has_uses()? {
+                    dead.push(view);
+                }
+            }
         }
         for view in &dead {
             reshape.erase(

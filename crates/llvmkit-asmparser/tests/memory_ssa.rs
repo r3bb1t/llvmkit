@@ -436,8 +436,8 @@ entry:
                     editor.eliminate_redundant_loads(stale),
                     Err(IrError::StaleAnalysis)
                 ));
-                assert!(second.to_erased().has_one_use());
-                assert!(third.to_erased().has_one_use());
+                assert!(second.to_erased().has_one_use()?);
+                assert!(third.to_erased().has_one_use()?);
                 Ok(())
             })?;
             let fresh = phases

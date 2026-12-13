@@ -247,13 +247,13 @@ fn a_splat_is_classified_as_its_lanes_are() {
 /// llvmkit stores the one element and registers one use. This pins that
 /// answer, so a change to the splat's use registration is a deliberate one.
 #[test]
-fn a_constant_vector_splat_is_one_use_of_its_element() {
+fn a_constant_vector_splat_is_one_use_of_its_element() -> llvmkit_ir::IrResult<()> {
     let mut module = Module::dynamic("splat_uses").expect("create test module");
     let mut key = module.layout_token();
     let m = key.module();
     let global = key.globals().add_global("g", 0_i32).expect("a fresh name");
     let pointer = m.resolve(global).expect("live ID").as_global_constant_ptr();
-    let before = pointer.as_erased().num_uses();
+    let before = pointer.as_erased().num_uses()?;
     let pointers = m
         .vector_type(pointer.ty(), lanes(2))
         .expect("ptr is a vector element")
@@ -265,7 +265,8 @@ fn a_constant_vector_splat_is_one_use_of_its_element() {
         ConstantKind::Aggregate(ConstantAggregateKind::Vector)
     ));
     // Upstream: `before + 2`, one per lane.
-    assert_eq!(pointer.as_erased().num_uses(), before + 1);
+    assert_eq!(pointer.as_erased().num_uses()?, before + 1);
+    Ok(())
 }
 
 /// `ConstantFoldSelectInstruction`'s `NotPoison` refuses a vector that

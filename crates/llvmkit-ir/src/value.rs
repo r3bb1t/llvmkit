@@ -49,6 +49,7 @@ use super::layout_token::LayoutToken;
 use super::module::{ModuleBrand, ModuleId, ModuleRef, ModuleView, PendingSemanticEdit};
 use super::struct_body_state::StructBodyDyn;
 use super::r#type::{Type, TypeData, TypeSlot, TypeSlotAccess};
+use super::use_list::UseList;
 use super::value_id::{FloatValueId, IntValueId, PointerValueId, ValueId};
 use super::value_symbol_table::PreparedLocalName;
 use core::fmt;
@@ -843,26 +844,46 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
         global_value_or_self(self)
     }
 
-    /// Snapshot the instruction views that use this value, at this value's
-    /// capability. Metadata and debug-record uses are tracked structurally and
-    /// counted by [`Self::num_uses`], but are intentionally omitted here
-    /// because callers of `users()` expect concrete instruction views.
+    /// Snapshot the current instruction users of a live value. A retired
+    /// value or an interrupted owner refuses a new observation. Pending
+    /// forward references remain live until they are replaced.
     ///
-    /// The list is a snapshot, not a live view: callers may mutate the IR
-    /// (erase, RAUW) without invalidating the iterator. Order is the use-list
-    /// order — newest-first, as upstream's `Value::uses()` reads — and user
-    /// ids may appear more than once if the same instruction references this
-    /// value in multiple slots.
+    /// The iterator owns the use-list membership and order captured here.
+    /// Later rewrites or erasure may retire a captured user. Resolve its ID
+    /// again when current liveness matters. Duplicate uses remain separate,
+    /// and the list is newest first as in LLVM's `Value::users()`.
+    /// Non-instruction edges are included in [`Self::num_uses`].
     pub fn users(
+        self,
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = InstructionView<'ctx, B, C>>
+        + DoubleEndedIterator
+        + FusedIterator
+        + use<'ctx, B, C>,
+    > {
+        Ok(self.user_snapshot(&self.live_use_list()?.borrow()))
+    }
+
+    /// The enclosing verifier, predicate or editor has admitted the value
+    /// or owns the pending edit covering its use list.
+    pub(crate) fn stored_users(
         self,
     ) -> impl ExactSizeIterator<Item = InstructionView<'ctx, B, C>>
     + DoubleEndedIterator
     + FusedIterator
-    + 'ctx {
+    + use<'ctx, B, C> {
+        self.user_snapshot(&self.use_list().borrow())
+    }
+
+    fn user_snapshot(
+        self,
+        uses: &UseList,
+    ) -> impl ExactSizeIterator<Item = InstructionView<'ctx, B, C>>
+    + DoubleEndedIterator
+    + FusedIterator
+    + use<'ctx, B, C> {
         let module = self.module;
-        let snapshot: Vec<ValueSlot> = self
-            .use_list()
-            .borrow()
+        let snapshot: Vec<ValueSlot> = uses
             .iter()
             .filter_map(|edge| match edge {
                 ValueUse::Instruction(id) => Some(id),
@@ -877,25 +898,33 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Value<'ctx, B, C> {
             .map(move |id| InstructionView::<'ctx, B, C>::from_parts(id, module))
     }
 
-    /// `true` when at least one structural user references this value.
-    /// Mirrors `Value::hasUses`. Cheaper than [`Self::users`] for the
-    /// common "is this dead?" check.
     #[inline]
-    pub fn has_uses(self) -> bool {
-        !self.use_list().borrow().is_empty()
+    fn live_use_list(self) -> IrResult<&'ctx UseListStorage> {
+        Ok(self.module.context().use_list_for(self.live_data()?))
     }
 
-    /// `true` when exactly one use references this value. Mirrors
-    /// `Value::hasOneUse` — the gate peephole rewrites use (via
-    /// `m_one_use`) to avoid duplicating a shared sub-expression.
+    /// Whether this live value has a structural use. Mirrors `Value::hasUses`.
     #[inline]
-    pub fn has_one_use(self) -> bool {
-        self.use_list().borrow().len() == 1
+    pub fn has_uses(self) -> IrResult<bool> {
+        Ok(self.num_uses()? != 0)
     }
 
-    /// Number of currently-registered structural uses. Mirrors `Value::getNumUses`.
+    /// Whether this live value has exactly one structural use. Mirrors
+    /// `Value::hasOneUse`.
     #[inline]
-    pub fn num_uses(self) -> usize {
+    pub fn has_one_use(self) -> IrResult<bool> {
+        Ok(self.num_uses()? == 1)
+    }
+
+    /// Number of structural uses of a live value. This includes metadata and
+    /// debug-record uses. Mirrors `Value::getNumUses`.
+    #[inline]
+    pub fn num_uses(self) -> IrResult<usize> {
+        Ok(self.live_use_list()?.borrow().len())
+    }
+
+    #[inline]
+    pub(crate) fn stored_use_count(self) -> usize {
         self.use_list().borrow().len()
     }
 

@@ -34,7 +34,7 @@ fn arithmetic_keeps_forward_uses_replaceable_by_arguments() -> IrResult<()> {
     let sum = builder.int_add(operand, 9_i32, "sum")?;
     builder.int_and(operand, 0_i32, "masked")?;
     builder.ret(sum)?;
-    assert_eq!(pending.as_value().num_uses(), 2);
+    assert_eq!(pending.as_value().num_uses()?, 2);
     assert!(matches!(
         ir.verify_borrowed(),
         Err(IrError::UnresolvedForwardReference)
@@ -166,7 +166,7 @@ fn direct_folders_decline_incomplete_constants() -> IrResult<()> {
             )?
             .is_none()
     );
-    assert!(!pair.as_erased().has_uses());
+    assert!(!pair.as_erased().has_uses()?);
     Ok(())
 }
 
@@ -403,17 +403,17 @@ fn materializing_folds_require_the_inputs_writer_even_on_cache_hits() -> IrResul
             wrong.globals().ptr_offset(global, 8),
             Err(IrError::ForeignValueId)
         ));
-        assert_eq!(scalar.as_erased().num_uses(), before);
-        assert_eq!(address.as_erased().num_uses(), before);
-        assert_eq!(ones.as_erased().num_uses(), before);
+        assert_eq!(scalar.as_erased().num_uses()?, before);
+        assert_eq!(address.as_erased().num_uses()?, before);
+        assert_eq!(ones.as_erased().num_uses()?, before);
         let fresh = constant_fold_insert_value_instruction(&mut key, stored, scalar, &[0])?
             .expect("insertvalue folds with the owner's writer");
         assert_eq!(fresh.aggregate_element(0), Some(scalar));
         assert!(vector.all_ones_value(&mut key)?.is_some());
         key.globals().ptr_offset(global, 8)?;
-        assert_eq!(scalar.as_erased().num_uses(), 1);
-        assert_eq!(address.as_erased().num_uses(), 1);
-        assert_eq!(ones.as_erased().num_uses(), 1);
+        assert_eq!(scalar.as_erased().num_uses()?, 1);
+        assert_eq!(address.as_erased().num_uses()?, 1);
+        assert_eq!(ones.as_erased().num_uses()?, 1);
     }
     Ok(())
 }
@@ -438,9 +438,9 @@ fn a_direct_hook_rejects_another_modules_writer_before_adding_uses() -> IrResult
         insert(wrong.fold_writer()),
         Err(IrError::ForeignValueId)
     ));
-    assert_eq!(scalar.num_uses(), 0);
+    assert_eq!(scalar.num_uses()?, 0);
     assert!(insert(key.fold_writer())?.is_some());
-    assert_eq!(scalar.num_uses(), 1);
+    assert_eq!(scalar.num_uses()?, 1);
     Ok(())
 }
 
@@ -516,8 +516,8 @@ fn constant_constructors_admit_the_owner_before_publishing_uses() -> IrResult<()
         local.constants().dso_local_equivalent(foreign),
         Err(IrError::ForeignValueId)
     ));
-    assert!(!target.as_erased().has_uses());
-    assert!(!foreign.as_erased().has_uses());
+    assert!(!target.as_erased().has_uses()?);
+    assert!(!foreign.as_erased().has_uses()?);
 
     let ty = left_ir.array_type_n::<i32, 1>();
     let scalar = left_ir.i32_type().const_int(7_i32);
@@ -531,19 +531,19 @@ fn constant_constructors_admit_the_owner_before_publishing_uses() -> IrResult<()
         Err(IrError::ForeignType)
     ));
     assert!(!read.get());
-    assert!(!scalar.as_erased().has_uses());
+    assert!(!scalar.as_erased().has_uses()?);
     let first = ty.const_array(local.constants(), [scalar])?;
-    assert_eq!(scalar.as_erased().num_uses(), 1);
+    assert_eq!(scalar.as_erased().num_uses()?, 1);
     let second = ty.const_array(local.constants(), [scalar])?;
     assert_eq!(first.as_erased(), second.as_erased());
-    assert_eq!(scalar.as_erased().num_uses(), 1);
+    assert_eq!(scalar.as_erased().num_uses()?, 1);
     assert!(matches!(
         ty.const_array(other.constants(), [scalar]),
         Err(IrError::ForeignType)
     ));
     let _wrapper = local.constants().no_cfi(target)?;
     let _equivalent = local.constants().dso_local_equivalent(target)?;
-    assert_eq!(target.as_erased().num_uses(), 2);
+    assert_eq!(target.as_erased().num_uses()?, 2);
     Ok(())
 }
 
@@ -576,7 +576,7 @@ fn function_body_requires_its_own_operand_writer_to_finish() -> IrResult<()> {
     let aggregate = ir
         .array_type_n::<i32, 1>()
         .const_array(operands.constants(), [scalar])?;
-    assert_eq!(scalar.as_erased().num_uses(), 1);
+    assert_eq!(scalar.as_erased().num_uses()?, 1);
     builder.ret_void()?;
     let mut key = body.finish(operands)?;
     let again = ir
@@ -758,13 +758,13 @@ fn incomplete_analysis_fold_keeps_prior_constant_uses() -> IrResult<()> {
     builder.ret(select_id)?;
     let select = InstructionView::try_from(ir.resolve(select_id)?)?;
     let dl = DataLayout::parse("e-p:64:64:64")?;
-    let prior_uses = global.as_erased().num_uses();
+    let prior_uses = global.as_erased().num_uses()?;
     assert!(analysis_fold(&mut layout, &select, &dl, None)?.is_none());
-    assert_eq!(global.as_erased().num_uses(), prior_uses);
+    assert_eq!(global.as_erased().num_uses()?, prior_uses);
 
     pending.replace_all_uses_with(&mut layout, ptr_ty.const_null().as_erased())?;
     let folded = analysis_fold(&mut layout, &select, &dl, None)?.expect("resolved select folds");
-    assert_eq!(global.as_erased().num_uses(), prior_uses + 1);
+    assert_eq!(global.as_erased().num_uses()?, prior_uses + 1);
     assert_eq!(
         folded.to_string(),
         "ptr getelementptr inbounds (i8, ptr @g, i64 4)"

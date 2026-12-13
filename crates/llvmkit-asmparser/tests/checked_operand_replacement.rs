@@ -61,13 +61,13 @@ entry:
                     Err(IrError::InstructionStillUsed)
                 ));
                 assert!(!editor.is_dirty());
-                assert_eq!(old.users().count(), 2);
+                assert_eq!(old.users()?.count(), 2);
 
                 editor.replace_operand_erased(&observed, new.id())?;
                 assert_eq!(sum.operand(0).unwrap().id(), old.id());
                 assert_eq!(sum.operand(1).unwrap().id(), new.id());
-                assert_eq!(old.users().count(), 1);
-                assert_eq!(new.users().count(), 1);
+                assert_eq!(old.users()?.count(), 1);
+                assert_eq!(new.users()?.count(), 1);
                 assert!(matches!(
                     editor.replace_operand_erased(&observed, new.id()),
                     Err(IrError::OperandEdit(OperandEditError::StaleUse))
@@ -129,10 +129,10 @@ entry:
                     &store.as_non_terminator().unwrap().operand_target(1)?,
                     address.id(),
                 )?;
-                assert_eq!(old.num_uses(), 0);
-                assert_eq!(address.num_uses(), 2);
-                assert_eq!(input.num_uses(), 1);
-                assert_eq!(load.to_erased().num_uses(), 1);
+                assert_eq!(old.num_uses()?, 0);
+                assert_eq!(address.num_uses()?, 2);
+                assert_eq!(input.num_uses()?, 1);
+                assert_eq!(load.to_erased().num_uses()?, 1);
                 Ok(())
             })
         },
@@ -197,9 +197,9 @@ entry:
                         OperandEditError::SwiftErrorStoreOperand
                     ))
                 ));
-                assert_eq!(argument.num_uses(), 0);
-                assert_eq!(allocated.num_uses(), 2);
-                assert_eq!(ordinary.num_uses(), 2);
+                assert_eq!(argument.num_uses()?, 0);
+                assert_eq!(allocated.num_uses()?, 2);
+                assert_eq!(ordinary.num_uses()?, 2);
                 assert!(!editor.is_dirty());
                 editor.replace_operand_erased(
                     &store.as_non_terminator().unwrap().operand_target(1)?,

@@ -16,62 +16,67 @@ use llvmkit_ir::{
 /// Mirrors `llvm::isAllocaPromotable` in `PromoteMemoryToRegister.cpp`.
 /// The answer describes the current use list and should be recomputed after
 /// changing it.
+///
+/// # Errors
+///
+/// Refuses a retired allocation or an interrupted owner.
 pub fn is_alloca_promotable<B: ModuleBrand, C: Capability>(
     allocation: AllocaInst<'_, B, C>,
-) -> bool {
+) -> IrResult<bool> {
     let pointer = allocation.to_erased();
+    let users = pointer.users()?;
     let allocated_type = allocation.allocated_type();
     // An alloca is a local instruction value. Its LLVM users are instructions.
     // Metadata and debug records are tracked separately from LLVM operand uses.
-    for user in pointer.users() {
+    for user in users {
         match user.classify() {
             Inst(Load(load)) => {
                 if load.is_volatile() || user.ty() != allocated_type {
-                    return false;
+                    return Ok(false);
                 }
             }
             Inst(Store(store)) => {
                 let stored_value = store.value_operand();
                 if stored_value.id() == pointer.id() || stored_value.ty() != allocated_type {
-                    return false;
+                    return Ok(false);
                 }
                 if store.is_volatile() {
-                    return false;
+                    return Ok(false);
                 }
             }
             Inst(Call(call)) => {
                 let Some(intrinsic) = IntrinsicInst::from_call(call) else {
-                    return false;
+                    return Ok(false);
                 };
                 if !intrinsic.is_lifetime_start_or_end()
                     && !intrinsic.is_droppable()
                     && intrinsic.intrinsic_id() != IntrinsicId::FAKE_USE
                 {
-                    return false;
+                    return Ok(false);
                 }
             }
             Inst(Cast(BitCast(cast))) => {
                 if !only_used_by_lifetime_markers_or_droppable_instructions(cast.to_erased()) {
-                    return false;
+                    return Ok(false);
                 }
             }
             Inst(Gep(gep)) => {
                 if !gep.has_all_zero_indices() {
-                    return false;
+                    return Ok(false);
                 }
                 if !only_used_by_lifetime_markers_or_droppable_instructions(gep.to_erased()) {
-                    return false;
+                    return Ok(false);
                 }
             }
             Inst(Cast(AddrSpaceCast(cast))) => {
                 if !only_used_by_lifetime_markers(cast.to_erased()) {
-                    return false;
+                    return Ok(false);
                 }
             }
-            _ => return false,
+            _ => return Ok(false),
         }
     }
-    true
+    Ok(true)
 }
 
 /// Find the pruned phi placement for a promotable allocation from the current
@@ -104,13 +109,13 @@ pub fn alloca_phi_blocks<'read, B: ModuleBrand>(
         .basic_block(label.to_erased())
         .ok_or(BlockError::BlockNotInFunction)?;
 
-    if !is_alloca_promotable(allocation) {
+    if !is_alloca_promotable(allocation)? {
         return Ok(None);
     }
 
     let mut definitions = HashSet::new();
     let mut uses = Vec::new();
-    for user in allocation.to_erased().users() {
+    for user in allocation.to_erased().users()? {
         // AllocaInfo::AnalyzeAlloca sees this list after removeIntrinsicUsers.
         // The read phase can omit those uses without editing the IR.
         match user.classify() {

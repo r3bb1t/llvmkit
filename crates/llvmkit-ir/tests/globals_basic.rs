@@ -1728,18 +1728,18 @@ fn global_redirects_transfer_one_use_after_refusal() -> Result<(), IrError> {
         redirect.set_aliasee(wrong),
         Err(IrError::TypeMismatch { .. })
     ));
-    assert_eq!(old.as_erased().num_uses(), 2);
+    assert_eq!(old.as_erased().num_uses()?, 2);
     redirect.set_aliasee(new.as_global_constant_ptr())?;
     let mut redirect = key.globals().edit_ifunc(ifunc)?;
     assert!(matches!(
         redirect.set_resolver(wrong),
         Err(IrError::TypeMismatch { .. })
     ));
-    assert_eq!(old.as_erased().num_uses(), 1);
-    assert_eq!(new.as_erased().num_uses(), 1);
+    assert_eq!(old.as_erased().num_uses()?, 1);
+    assert_eq!(new.as_erased().num_uses()?, 1);
     redirect.set_resolver(new.as_global_constant_ptr())?;
-    assert!(!wrong.as_erased().has_uses());
-    assert!(!old.as_erased().has_uses());
-    assert_eq!(new.as_erased().num_uses(), 2);
+    assert!(!wrong.as_erased().has_uses()?);
+    assert!(!old.as_erased().has_uses()?);
+    assert_eq!(new.as_erased().num_uses()?, 2);
     ir.verify_borrowed()
 }

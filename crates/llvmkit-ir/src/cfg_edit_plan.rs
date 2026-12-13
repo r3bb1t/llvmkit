@@ -661,7 +661,7 @@ impl<B: ModuleBrand> CfgEditPlan<B> {
             ) {
                 return Err(CfgPlanError::UnsupportedTerminator.into());
             }
-            if instruction.to_erased().has_uses() {
+            if instruction.to_erased().stored_use_count() != 0 {
                 return Err(crate::IrError::InstructionStillUsed);
             }
             if instruction
@@ -1231,7 +1231,7 @@ mod tests {
         assert!(matches!(result, Err(IrError::InstructionStillUsed)));
         assert!(updates.is_empty());
         assert!(ir.as_view().matches_analysis_revision(revision));
-        assert_eq!(ir.resolve(id)?.num_uses(), 1);
+        assert_eq!(ir.resolve(id)?.num_uses()?, 1);
         Ok(())
     }
 
@@ -1300,7 +1300,7 @@ mod tests {
         let phi = builder.phi_dyn(ir.i32_type().as_type(), "x")?;
         let value = builder.resolve(phi)?.to_erased();
         builder.phi_add_incoming_from_value(value, ir.i32_type().const_zero(), target)?;
-        assert!(!dead.to_erased().has_uses());
+        assert!(!dead.to_erased().has_uses()?);
         let remove = |layout: &mut LayoutToken<'_, _>| {
             let mut plan = CfgEditPlan::new()?;
             plan.remove_dead_block(target);

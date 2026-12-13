@@ -148,7 +148,7 @@ fn call_builders_check_inline_lists_before_publication() -> IrResult<()> {
             Err(IrError::ForeignType)
         ));
         assert_eq!(ir.to_string(), before);
-        assert!(!target.as_erased().has_uses());
+        assert!(!target.as_erased().has_uses()?);
     }
 
     let attrs = CallAttributeData::new(
@@ -158,7 +158,7 @@ fn call_builders_check_inline_lists_before_publication() -> IrResult<()> {
     );
     let call = builder.call_with_config(callee, (arg,), CallSiteConfig::new("x").attrs(attrs))?;
     builder.ret(ir.resolve(call)?.result())?;
-    assert_eq!(target.as_erased().num_uses(), 1);
+    assert_eq!(target.as_erased().num_uses()?, 1);
     let text = ir.to_string();
     assert!(
         text.contains("call range(i8 0, 42) i8 @callee(i8 7)"),
@@ -186,7 +186,7 @@ fn call_builders_check_inline_lists_before_publication() -> IrResult<()> {
         Err(IrError::ForeignType)
     ));
     assert_eq!(text, ir.to_string());
-    assert_eq!(target.as_erased().num_uses(), 1);
+    assert_eq!(target.as_erased().num_uses()?, 1);
     Ok(())
 }
 

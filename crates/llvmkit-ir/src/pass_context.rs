@@ -1427,7 +1427,7 @@ where
     #[inline]
     pub fn erase<C2: Capability>(&mut self, target: &NonTerminator<'m, B, C2>) -> IrResult<()> {
         let id = self.admit_instruction(&target.as_view())?;
-        if target.to_erased().has_uses() {
+        if target.to_erased().stored_use_count() != 0 {
             return Err(IrError::InstructionStillUsed);
         }
         let edit = self
@@ -1476,7 +1476,7 @@ where
             .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
         salvage_debug_info(&edit, plan);
-        if instruction.to_erased().has_uses() {
+        if instruction.to_erased().stored_use_count() != 0 {
             // Never retire an identity still named by a record.
             edit.complete();
             return Ok(false);
@@ -1537,7 +1537,7 @@ where
         // inactive path stays allocation-free. RAUW rewires these users.
         let users: Vec<ValueId<B>> = if self.worklist.is_some() {
             view.as_erased()
-                .users()
+                .stored_users()
                 .map(|u| u.to_erased().id())
                 .collect()
         } else {
@@ -2200,7 +2200,7 @@ where
         {
             return Err(CfgEditError::MissingSuccessorOccurrence.into());
         }
-        if terminator.to_erased().has_uses() {
+        if terminator.to_erased().stored_use_count() != 0 {
             return Err(crate::IrError::InstructionStillUsed);
         }
         let metadata = terminator.metadata();

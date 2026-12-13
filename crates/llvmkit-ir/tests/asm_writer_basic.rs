@@ -622,8 +622,8 @@ fn assembly_observation_protects_constant_users_and_use_order() -> Result<(), Ir
     array.const_array(layout.constants(), [1_i32, 5_i32])?;
     let operand = ir.i32_type().const_int(1_i32).as_erased();
     let inserted = ir.i32_type().const_int(3_i32).as_erased();
-    assert_eq!(operand.num_uses(), 2);
-    assert_eq!(inserted.num_uses(), 0);
+    assert_eq!(operand.num_uses()?, 2);
+    assert_eq!(inserted.num_uses()?, 0);
 
     let constant = original.as_constant();
     let expected = constant.to_string();
@@ -654,14 +654,14 @@ fn assembly_observation_protects_constant_users_and_use_order() -> Result<(), Ir
     })
     .unwrap();
     assert_eq!(text, expected);
-    assert_eq!(inserted.num_uses(), 0);
+    assert_eq!(inserted.num_uses()?, 0);
     operand.sort_use_list(&mut layout, &[1, 0]).unwrap();
     assert!(
         ConstantFolder
             .fold_insert_value_dyn(layout.fold_writer(), original.as_erased(), inserted, &[0])?
             .is_some()
     );
-    assert_eq!(inserted.num_uses(), 1);
+    assert_eq!(inserted.num_uses()?, 1);
     Ok(())
 }
 
@@ -696,7 +696,7 @@ fn assembly_observation_guards_instruction_folders() -> Result<(), IrError> {
     let insert = builder.insert_value(array, element, [0], "inserted")?;
     builder.ret_void()?;
     let instruction = InstructionView::try_from(ir.resolve(insert)?)?;
-    assert_eq!(element.as_erased().num_uses(), 1);
+    assert_eq!(element.as_erased().num_uses()?, 1);
     let expected = instruction.to_string();
     let text = print_with_callback(&instruction, "insertvalue", || {
         assert!(matches!(
@@ -731,9 +731,9 @@ fn assembly_observation_guards_instruction_folders() -> Result<(), IrError> {
     })
     .unwrap();
     assert_eq!(text, expected);
-    assert_eq!(element.as_erased().num_uses(), 1);
+    assert_eq!(element.as_erased().num_uses()?, 1);
     assert!(constant_fold_instruction(&mut layout, &instruction)?.is_some());
-    assert_eq!(element.as_erased().num_uses(), 2);
+    assert_eq!(element.as_erased().num_uses()?, 2);
     Ok(())
 }
 
@@ -779,10 +779,10 @@ fn assembly_observation_guards_global_constant_users() -> Result<(), IrError> {
     })
     .unwrap();
     assert_eq!(text, expected);
-    assert!(!global.as_erased().has_uses());
-    assert!(!ir.resolve(function)?.as_erased().has_uses());
+    assert!(!global.as_erased().has_uses()?);
+    assert!(!ir.resolve(function)?.as_erased().has_uses()?);
     layout.globals().ptr_offset(first, 1)?;
-    assert!(global.as_erased().has_one_use());
+    assert!(global.as_erased().has_one_use()?);
     Ok(())
 }
 

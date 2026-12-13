@@ -817,12 +817,12 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
             .next()
             .unwrap();
         let global = gep.operand(0).expect("GEP base");
-        assert_eq!(global.num_uses(), prior);
+        assert_eq!(global.num_uses()?, prior);
         let layout = patch.module().data_layout();
         patch
             .constant_fold_instruction(&gep, &layout, None)?
             .expect("global GEP folds");
-        assert_eq!(global.num_uses(), 2);
+        assert_eq!(global.num_uses()?, 2);
         Ok(())
     }
 
