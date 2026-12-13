@@ -562,6 +562,86 @@ lookup controls below 1.05. Neither the controls nor a previous
 favorable run resolve that result. Keep all runs and investigate the
 complete workload again before exit.
 
+### M5 declaration evidence and registration preflight
+
+At `e596f6aa7be3190d76a57d482ccd44427c3ce3d6`, use
+`view.functions()?`, `view.globals()?`, `view.aliases()?` and
+`view.ifuncs()?` for a new declaration snapshot. Bare module views
+no longer implement `IntoIterator`. A verified owner still returns
+`functions()` and `globals()` directly. Module edit cursors acquire the
+snapshot before lending editing authority. Reads through old handles
+recheck the owner before returning initializers, alias targets, resolvers,
+prefix and prologue data or a personality. Prior snapshots retain their
+membership. The diagnostic printer has separate internal reads.
+Unverified numbered attribute-group queries also report interruption.
+A symbolic difference from `try_delta_from` or `try_delta_from_plus`
+is a `SymbolDeltaValue`. Its `id()` retains `i64` and its payload
+has no integer-literal digit accessors.
+
+Registration checks the revision budget before holding a matching
+child name. Failed extraction leaves an unheld field name renameable.
+When a built-in folder must emit a typed GEP, resolve the name before
+registering its source. An operation that can fold still gets a chance
+to fold without using the name or spending an instruction revision.
+A custom folder may observe a completed type registration before its
+own failure. Indirect calls check the applicable built-in argument
+types and name before new schema writes. A caller conversion can change
+capacity, so final admission follows the callback. Open extensions
+still need result validation.
+
+The SSA diamond test captures the operand before inserting a PHI.
+A plan depending on its neighbour fails with `StaleUse`. The original
+occurrence remains admissible by itself. This tests a placement change
+independently of analysis invalidation.
+
+**Focused checks.** The Rust 1.96.0 workspace library suite plus the
+integration targets for declaration admission, calls, GEP, constant
+projection, CFG and SSA edits, use tracking, analysis and handlers
+returned 1,169 successes and one inventory failure on tree
+`bc8082c2efd367d2a90efe146b0777e7ccd83e74`. The two remaining
+`Constant::from_parts` sites had moved into `stored_aliasee` and
+`stored_resolver`. After updating their proof entries and compiler
+diagnostics, tree `a07afccf2ac4e88d3596bd01eff4a760a9e2c6ba`
+passed all 11 tests across `constant_handle_mint_drift`,
+`lane_read_drift` and `upstream_registry_drift`, formatting and
+strict Clippy. The four compiler-test groups ran in update mode.
+Compared with the parent, the only new diagnostic messages were the
+two expected missing digit methods. Recheck without updating the
+fixtures in the workspace gate.
+
+**Runtime repeat.** [640 pairs](ownership-implementation/m5-slots/pairs.csv),
+[summary](ownership-implementation/m5-slots/summary.csv),
+[digests](ownership-implementation/m5-slots/digests.csv) and
+[inputs](ownership-implementation/m5-slots/inputs.sha256) use the same
+protocol, pinned M4 binaries and identical input hashes. All 21 emitted
+texts matched both sides and the previous run byte for byte. Each passed
+LLVM assembly, verification, use-list and round-trip checks. Between
+runs, 16 disassembly hashes differ. Replaying the saved bitcode showed
+that only LLVM's inferred `source_filename` directory changed. No paired
+comparison drops that field.
+
+| Workload | Pairs | Median ratio | Upper 95% | Allocation delta |
+| --- | ---: | ---: | ---: | ---: |
+| Lifting repeat | 48 | 0.9744 | 0.9819 | −73,841 |
+| Clone repeat | 48 | 0.9699 | 0.9725 | −10,020 |
+| Invoke spilling | 24 | 0.9297 | 0.9451 | −30,668 |
+| Warm MemorySSA repeat | 64 | 0.4021 | 0.4043 | −13,441 |
+
+Every runtime upper bound was below 1.05 on this snapshot. The highest
+was isolated acquisition at 1.0477. Lift-drive was 0.9766 with upper
+0.9830. The isolated walk fell to 0.5371, isolated lookup to 0.3408.
+This change reserves the linked length when copying a snapshot, hashes
+native slot indices as words and uses the existing slot hasher for
+SSA maps and MemorySSA's two private indices. Key equality still
+includes owner identity. Callgrind with `lift-drive 120` counted
+19,569,965 and 19,301,102 instructions, respectively. This combined
+comparison does not isolate each optimization's contribution.
+The handle sizes matched M4, including 16-byte IDs, 16-byte protected
+integers and 24-byte instruction views. Checked and protected helpers
+contained 13 and six integer comparisons. Release library archive
+sizes were 57,373,444 and 62,269,812 bytes. Repeat timing and compiler
+measurements on the final migration. Retain earlier regressions.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
