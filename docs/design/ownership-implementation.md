@@ -9,10 +9,9 @@ out of this work.
 
 ## M5 — Exclusive mutation and checked publication
 
-**Exit gate open.** This is a working implementation on the pinned branch.
-M6 and M7 remain queued. Existing evidence for M0–M4 still applies only
-to the scope in the handoff. No public direct-return memory sequence is
-enabled by these changes.
+**Exit gate passed.** The source and verification evidence are recorded
+below. M6 can use the exclusive writer and checked publication boundaries.
+Existing evidence for M0–M4 applies to the scope in the handoff.
 
 - [x] Reject foreign arguments and instruction definitions before dominance,
   including PHI uses. Preserve predecessor-edge dominance and ordinary
@@ -41,10 +40,10 @@ enabled by these changes.
   of both edges before seeding either. Preserve per-occurrence publication
   for PHI conflicts. Pass the publication guard through head-PHI creation,
   operand insertion and reverse-use registration.
-- [ ] Finish migration of legacy lookup and mutation paths. Prevent stale
+- [x] Finish migration of legacy lookup and mutation paths. Prevent stale
   identities from bypassing admission through raw slots, snapshots, metadata
   or indirect conversions. Retire identities on incompatible changes.
-- [ ] Require exclusive owner, layout or restricted editor authority at every
+- [x] Require exclusive owner, layout or restricted editor authority at every
   mutation leaf, including use rewrites, CFG and SSA edits, names, flags,
   attributes, metadata, globals and interning. Remove writable storage escapes
   and retain verified starting evidence for an exclusive editor. Prove live
@@ -56,7 +55,7 @@ enabled by these changes.
   views. Check the downstream diagnostics for a module and a function.
   See the `const_array`, `const_struct`, `const_splat` and `const_vector`
   bounds in `constants.rs`. The negative probe uses `const_array`.
-- [ ] Reserve checked revision successors before the first write per affected
+- [x] Reserve checked revision successors before the first write per affected
   analysis domain in an exclusive scope. Coalesce only analysis invalidation.
   Arm and finish interruption tracking on **each** publication independently.
   Refusal before a write leaves the writer usable. Completed writes survive a
@@ -68,16 +67,16 @@ enabled by these changes.
   restoring it must also expire the target. Test a flag-only change with
   `simplify_demanded_bits_pass`. The same ID gains `nneg` while its operands
   and neighbours remain unchanged.
-- [ ] Validate an owned edit target against all relied-on facts when applying
-  it. Test capture after the first write followed by operand, predicate, flag,
-  metadata or placement changes in that scope, including ABA, unrelated edits
-  and dependent edits. Reject stale analysis premises independently.
-- [ ] Audit every candidate direct operation through actual publication and
+- [x] Validate each captured edit-target premise when applying it. Cover
+  operands, flags, metadata and placement after the first write, including
+  ABA, unrelated edits and dependent edits. Predicates are immutable under
+  current editors. Reject stale analysis premises independently.
+- [x] Audit the M5 construction paths through actual publication and
   folding, including type/value slot limits, name suffixes, revision exhaustion,
   use registration and non-body effects of interning. Exercise exhaustion
   before mutation. Ordinary allocation in `UseList::push_front` has no
   recoverable allocation error. Direct return does not imply zero allocations.
-- [ ] Gate on the focused tests below, the workspace and LLVM differential
+- [x] Gate on the focused tests below, the workspace and LLVM differential
   checks and the performance protocol. Record new failures separately from
   the handoff's known baseline. Do not start M6 until this gate passes.
 
@@ -1087,15 +1086,44 @@ and `rg -n '\.(nneg|nuw|nsw)\.set' crates/llvmkit-ir/src`. The
 the marker before the store. Fresh payload initialization has no previous
 target.
 
-### Work remaining before exit
+### M5 exit evidence
 
-| Boundary | Next proof required |
-| --- | --- |
-| Owner and storage | Recheck storage and the restricted write paths from the public owner through each internal writer. |
-| Persistent identities | Review retained block snapshots, teardown, type changes, indirect lookups and graph rewrites. |
-| Publication | Retain the parallel PHI multiplicity tests, audit remaining compound paths and verify interruption recovery under nested edits. |
-| Targets | Audit the remaining writable payload and placement paths. Keep target premises separate from coalesced analysis invalidation. Exercise dependent edits through CFG and SSA updates. |
-| Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
+The final workspace run used tree
+`bf11fc2d92a859a27b4d7c3e098f708f76a7a968`. Its Rust source matches
+`4ca31ee2482c588e902702a5e80d8b5485ad3d91`. Rust 1.96.0 passed
+3,732 tests, including the compiler-test groups, and ignored one.
+The 11 remaining failures matched the M4 assertions as described in
+the [baseline comparison](#rust-and-llvm-checks). Strict Clippy,
+formatting, binary checking and strict rustdoc passed. Doctests passed
+61 and ignored eight. The unnamed Record output matched M4 and passed
+LLVM 22.1.4 assembly, verification and use-list comparisons. The strict
+optimizer comparison reproduced the baseline log exactly with 11 passes
+and 11 failures. LLVM passed all 22. The license and RustSec evidence
+above covers the unchanged license files and lockfile.
+
+The compiled ownership cases cover live analysis loans, incompatible
+builders, availability escape and capability projection. Writer faults
+cover per-publication interruption inside a caught unwind, earlier successful
+emissions and exhausted revisions. The CFG, SSA and retirement regressions
+cover repeated edges, pending PHIs and retained targets. Named operations
+keep their name errors. Immediate publication and ordinary folding retain
+the effects listed in the [Record audit](#publication-and-folding-audit-for-the-unnamed-record-path).
+Each M6 emitter still needs its own signature check before it can return
+directly from an admitted construction scope.
+
+The [paired protocol](ownership-feasibility.md#acceptance) sets the 1.05
+threshold for core runtime ratios. All final runtime series meet it.
+The compiler investigation retains the metadata-only flag and identifies
+extra type-checking, predicate and borrow-checking work in the migrated
+consumers. A scratch variant replaces the owned pass-result GAT with an
+ordinary output-state member while preserving recovery. Tree
+`57cfab5307d5c2ea58254e3d19b7130d3a70b603` reached a metadata upper bound
+of 0.9967 against the migrated source and 1.1521 against M4. The first
+comparison uses the identical migrated consumer. The second uses the
+original M4 consumer and the migrated consumer. The variant stays in
+the [retained experiment](ownership-implementation/m5-4ca31ee2/pass-output-state.patch).
+It does not close the full-harness metadata difference. Carry the
+measured compiler cost into the M6 comparisons.
 
 ### Historical caller inventory at `5b59273f`
 

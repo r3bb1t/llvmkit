@@ -1,0 +1,216 @@
+--- a/crates/llvmkit-ir/src/pass_manager.rs
++++ b/crates/llvmkit-ir/src/pass_manager.rs
+@@ -8,10 +8,6 @@
+ //! that prefetch a pass's `Requires`, build its entry context, run it, and honor
+ //! the report's preservation set when invalidating the analysis managers.
+ //!
+-//! Scope: exactly one pass over one function / one module. Tuple pipelines,
+-//! instrumentation, and the erased `dyn` containers are separate tasks; the
+-//! [`PassExecution`] GAT here is written so the pipeline task can reuse it.
+-//!
+ //! The read-only path threads a verified module through untouched
+ //! ([`StaysVerified`] → `Module<Verified>`); a mutating rung downgrades the
+ //! module ([`Downgrades`] → `Module<Unverified>`), which must be re-verified
+@@ -268,25 +264,25 @@
+ /// `Module<Unverified>` (D8). Sealed to the two verdict markers.
+ ///
+ /// This is the verdict→output-module seam, keyed on the pipeline
+-/// verdict. The token construction lives on the
+-/// per-rung [`FnRungExecute`]/[`ModRungExecute`] traits below (only there is a
+-/// rung's `Token` concrete); this trait owns just the output-module GAT, which
+-/// the pipeline task reuses to spell a whole pipeline's return type.
++/// verdict. The per-rung [`FnRungExecute`]/[`ModRungExecute`] traits construct
++/// the token. This trait gives single passes and pipelines the same module
++/// state and recovery mapping. The owned module is independent of the
++/// analysis lifetime.
+ #[doc(hidden)]
+ pub trait PassExecution: PipelineVerdict + pass_execution_sealed::Sealed {
+     /// Module typestate produced by a run whose derived verdict is `Self`.
+-    type OutModule<'ctx, B: ModuleBrand + 'ctx>;
++    type OutputState: ModuleState;
+     /// Ownership returned on failure at this verdict.
+     type Recovery<B: ModuleBrand>;
+ }
+ 
+ impl PassExecution for StaysVerified {
+-    type OutModule<'ctx, B: ModuleBrand + 'ctx> = Module<B, Verified>;
++    type OutputState = Verified;
+     type Recovery<B: ModuleBrand> = Module<B, Verified>;
+ }
+ 
+ impl PassExecution for Downgrades {
+-    type OutModule<'ctx, B: ModuleBrand + 'ctx> = Module<B, Unverified>;
++    type OutputState = Unverified;
+     type Recovery<B: ModuleBrand> = RecoveredModule<B>;
+ }
+ 
+@@ -355,8 +351,8 @@
+     Result<Output, PassFailure<<Verdict as PassExecution>::Recovery<B>>>;
+ 
+ /// Result of a recovering pass driver at the given verification verdict.
+-pub type PassResult<'context, B, Verdict> =
+-    PassRun<B, Verdict, <Verdict as PassExecution>::OutModule<'context, B>>;
++pub type PassResult<B, Verdict> =
++    PassRun<B, Verdict, Module<B, <Verdict as PassExecution>::OutputState>>;
+ 
+ /// Mint a function view against a live module token.
+ ///
+@@ -386,9 +382,9 @@
+ 
+ /// What [`FnRungExecute::execute`] hands back: the preservation set and the module in the typestate the rung's verdict maps it
+ /// to.
+-type FnRungOutcome<'ctx, B, Verdict> = (
++type FnRungOutcome<B, Verdict> = (
+     PreservedAnalyses,
+-    <Verdict as PassExecution>::OutModule<'ctx, B>,
++    Module<B, <Verdict as PassExecution>::OutputState>,
+ );
+ 
+ /// Per-rung execution seam for [`run_function_pass`]: builds the rung's entry
+@@ -412,7 +408,7 @@
+         module: Module<B, Verified>,
+         function: FunctionId<Dyn, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, Self::Verdict, FnRungOutcome<'ctx, B, Self::Verdict>>
++    ) -> PassRun<B, Self::Verdict, FnRungOutcome<B, Self::Verdict>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: FunctionAnalysisList<'ctx, B>,
+@@ -426,7 +422,7 @@
+         module: Module<B, Verified>,
+         function: FunctionId<Dyn, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, StaysVerified, FnRungOutcome<'ctx, B, StaysVerified>>
++    ) -> PassRun<B, StaysVerified, FnRungOutcome<B, StaysVerified>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: FunctionAnalysisList<'ctx, B>,
+@@ -448,7 +444,7 @@
+         module: Module<B, Verified>,
+         function: FunctionId<Dyn, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, Downgrades, FnRungOutcome<'ctx, B, Downgrades>>
++    ) -> PassRun<B, Downgrades, FnRungOutcome<B, Downgrades>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: FunctionAnalysisList<'ctx, B>,
+@@ -464,7 +460,7 @@
+         module: Module<B, Verified>,
+         function: FunctionId<Dyn, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, Downgrades, FnRungOutcome<'ctx, B, Downgrades>>
++    ) -> PassRun<B, Downgrades, FnRungOutcome<B, Downgrades>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: FunctionAnalysisList<'ctx, B>,
+@@ -479,7 +475,7 @@
+     module: Module<B, Verified>,
+     function: FunctionId<Dyn, B>,
+     fam: &mut FunctionAnalysisManager<'ctx, B>,
+-) -> PassRun<B, Downgrades, FnRungOutcome<'ctx, B, Downgrades>>
++) -> PassRun<B, Downgrades, FnRungOutcome<B, Downgrades>>
+ where
+     B: ModuleBrand,
+     A: for<'edit> FnAccess<Token<'edit, B> = LayoutToken<'edit, B>>,
+@@ -519,7 +515,7 @@
+         module: Module<B, Verified>,
+         mam: &mut ModuleAnalysisManager<'ctx, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, Self::Verdict, FnRungOutcome<'ctx, B, Self::Verdict>>
++    ) -> PassRun<B, Self::Verdict, FnRungOutcome<B, Self::Verdict>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: ModuleAnalysisList<'ctx, B>,
+@@ -533,7 +529,7 @@
+         module: Module<B, Verified>,
+         mam: &mut ModuleAnalysisManager<'ctx, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, StaysVerified, FnRungOutcome<'ctx, B, StaysVerified>>
++    ) -> PassRun<B, StaysVerified, FnRungOutcome<B, StaysVerified>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: ModuleAnalysisList<'ctx, B>,
+@@ -553,7 +549,7 @@
+         module: Module<B, Verified>,
+         mam: &mut ModuleAnalysisManager<'ctx, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> PassRun<B, Downgrades, FnRungOutcome<'ctx, B, Downgrades>>
++    ) -> PassRun<B, Downgrades, FnRungOutcome<B, Downgrades>>
+     where
+         B: ModuleBrand + 'ctx,
+         R: ModuleAnalysisList<'ctx, B>,
+@@ -584,7 +580,7 @@
+     module: Module<B, Verified>,
+     function: F,
+     analyses: &mut Analyses<'ctx, B>,
+-) -> IrResult<<<P::Access as FnAccess>::Verdict as PassExecution>::OutModule<'ctx, B>>
++) -> IrResult<Module<B, <<P::Access as FnAccess>::Verdict as PassExecution>::OutputState>>
+ where
+     B: ModuleBrand + 'ctx,
+     P: FunctionPass<B> + 'ctx,
+@@ -602,7 +598,7 @@
+     module: Module<B, Verified>,
+     function: F,
+     analyses: &mut Analyses<'ctx, B>,
+-) -> PassResult<'ctx, B, <P::Access as FnAccess>::Verdict>
++) -> PassResult<B, <P::Access as FnAccess>::Verdict>
+ where
+     B: ModuleBrand + 'ctx,
+     P: FunctionPass<B> + 'ctx,
+@@ -652,7 +648,7 @@
+     pass: P,
+     module: Module<B, Verified>,
+     analyses: &mut Analyses<'ctx, B>,
+-) -> IrResult<<<P::Access as ModAccess>::Verdict as PassExecution>::OutModule<'ctx, B>>
++) -> IrResult<Module<B, <<P::Access as ModAccess>::Verdict as PassExecution>::OutputState>>
+ where
+     B: ModuleBrand + 'ctx,
+     P: ModulePass<B> + 'ctx,
+@@ -668,7 +664,7 @@
+     mut pass: P,
+     module: Module<B, Verified>,
+     analyses: &mut Analyses<'ctx, B>,
+-) -> PassResult<'ctx, B, <P::Access as ModAccess>::Verdict>
++) -> PassResult<B, <P::Access as ModAccess>::Verdict>
+ where
+     B: ModuleBrand + 'ctx,
+     P: ModulePass<B> + 'ctx,
+@@ -1094,7 +1090,7 @@
+         function: F,
+         analyses: &mut Analyses<'ctx, B>,
+     ) -> IrResult<
+-        <<P as FunctionPassList<'ctx, B, Kinds>>::Verdict as PassExecution>::OutModule<'ctx, B>,
++        Module<B, <<P as FunctionPassList<'ctx, B, Kinds>>::Verdict as PassExecution>::OutputState>,
+     >
+     where
+         B: ModuleBrand + 'ctx,
+@@ -1156,10 +1152,7 @@
+         module: Module<B, Verified>,
+         function: FunctionId<Dyn, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> IrResult<(
+-        PreservedAnalyses,
+-        <Self as PassExecution>::OutModule<'ctx, B>,
+-    )>
++    ) -> IrResult<(PreservedAnalyses, Module<B, Self::OutputState>)>
+     where
+         B: ModuleBrand + 'ctx,
+         P: FunctionPassList<'ctx, B, Kinds, Verdict = Self>;
+@@ -1555,7 +1548,7 @@
+         module: Module<B, Verified>,
+         analyses: &mut Analyses<'ctx, B>,
+     ) -> IrResult<
+-        <<P as ModulePassList<'ctx, B, Kinds>>::Verdict as PassExecution>::OutModule<'ctx, B>,
++        Module<B, <<P as ModulePassList<'ctx, B, Kinds>>::Verdict as PassExecution>::OutputState>,
+     >
+     where
+         B: ModuleBrand + 'ctx,
+@@ -1606,7 +1599,7 @@
+         module: Module<B, Verified>,
+         mam: &mut ModuleAnalysisManager<'ctx, B>,
+         fam: &mut FunctionAnalysisManager<'ctx, B>,
+-    ) -> IrResult<<Self as PassExecution>::OutModule<'ctx, B>>
++    ) -> IrResult<Module<B, Self::OutputState>>
+     where
+         B: ModuleBrand + 'ctx,
+         P: ModulePassList<'ctx, B, Kinds, Verdict = Self>;
