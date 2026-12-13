@@ -800,6 +800,34 @@ a fresh dominance or assumption request refuses while the historical
 tree still answers its original query. The scoped construction test
 checks the direct result types and their placement projections.
 
+### M5 function membership and reverse-use observations
+
+At `de8b1a93c6bd1d22be4e1117a18fe74c2a4083d7`, function entry and
+block-list snapshots admit coherence before capturing membership. Function
+selection in patch and reshape editors reports interruption before issuing
+another editing loan. `FunctionCfg::new` takes the same checked boundary.
+At `d1ae551f84f2a2ba7fc7f859295dd9bba2b6690a`, new module flag and
+COMDAT snapshots refuse interruption. Typed and dynamic struct definition
+share one body publication. A retained opaque declaration can report that
+the body has already been defined.
+
+At `aed3df5db19e2b3881e0073066334d15d51ddab2`, `Value::users`,
+`num_uses`, `has_uses` and `has_one_use` admit current liveness. An old
+iterator retains its captured order and duplicate edges. Global constant
+wrappers and globals read the same list. A focused fault test sees an
+instruction use in partial storage while a public snapshot refuses it.
+Parser callers preserve the admission error and source location.
+
+The focused run passed 711 tests on tree
+`6f6765dd85f970b0c7de009f00b4ad1dd42cee08`. The first full run exhausted
+disk during compilation. A retry used `--jobs 2` with the same Rust
+1.96.0 configuration and incremental caching. The full retry passed 3,721
+tests, ignored one and reproduced the 11 baseline failures with matching
+assertions. Strict Clippy, formatting, binary checks, strict rustdoc and
+61 active doctests passed. Record text and its LLVM verification and
+use-list order matched M4. The optimizer fixtures matched the baseline's
+11 passes and 11 failures. LLVM 22.1.4 passed all 22 fixtures.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
