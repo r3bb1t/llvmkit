@@ -1486,27 +1486,27 @@ where
         Ok(true)
     }
 
-    /// Early-increment walk over every non-terminator of the function body, in
-    /// program order. Each block's instruction ids are snapshotted up front and
-    /// walked by index, so erasing the *yielded* instruction does not disturb the
-    /// walk (its successor is already fixed — LLVM's `make_early_inc_range`
-    /// idiom). Yields [`NonTerminator`] (so [`Self::erase`] takes it directly) and
-    /// never yields a terminator. Cascades (erasing instructions *ahead* of the
-    /// cursor) are a worklist's job, not the cursor's.
+    /// Capture every non-terminator of the live function body in program
+    /// order. The iterator owns the instruction IDs, so later insertions and
+    /// erasures leave the captured membership intact. The editor admits any
+    /// retained instruction again when applying an edit.
     ///
-    /// The snapshot is why the `use<..>` bound can leave `&self` out: the walk
-    /// owns its ids outright, so the iterator may outlive the borrow it was
-    /// created from.
+    /// # Errors
+    ///
+    /// Returns [`IrError::MutationInterrupted`] after a partial publication.
     #[inline]
     pub fn body_instructions(
         &self,
-    ) -> impl Iterator<Item = NonTerminator<'m, B, ReadOnly>> + use<'m, 'r, 'ctx, B, R> {
-        let module = self.module_mut().module_ref();
-        self.function
-            .as_function()
-            .stored_basic_blocks()
-            .flat_map(move |block| block.instruction_ids())
-            .filter_map(move |id| NonTerminator::try_from_slot(id, module))
+    ) -> IrResult<impl Iterator<Item = NonTerminator<'m, B, ReadOnly>> + use<'m, 'r, 'ctx, B, R>>
+    {
+        let function = self.function.as_function();
+        let module = function.module;
+        module.module().require_coherent()?;
+        let mut ids = Vec::with_capacity(crate::basic_block::count_instructions(function));
+        crate::basic_block::visit_stored_instruction_slots(function, |id| ids.push(id));
+        Ok(ids
+            .into_iter()
+            .filter_map(move |id| NonTerminator::from_stored_slot(id, module)))
     }
 
     /// Replace every use of `view`'s result with `replacement`, leaving the
@@ -1601,17 +1601,26 @@ where
         Ok(())
     }
 
-    /// Seed a fixpoint traversal with the function's non-terminators.
+    /// Seed a fixpoint traversal with the live function's non-terminators.
     /// The scope exclusively borrows this patch until dropped. Drive it
     /// with [`WorklistScope::step`] and edit through the scope to schedule
     /// dependent instructions. A subsequent traversal starts with a new seed.
-    pub fn worklist(&mut self) -> WorklistScope<'_, 'm, 'r, 'ctx, B, R> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::MutationInterrupted`] after a partial publication.
+    pub fn worklist(&mut self) -> IrResult<WorklistScope<'_, 'm, 'r, 'ctx, B, R>> {
+        let function = self.function.as_function();
+        let module = function.module;
+        module.module().require_coherent()?;
         let mut wl = Worklist::new();
-        for inst in self.body_instructions() {
-            wl.push(inst.to_erased().id());
-        }
+        crate::basic_block::visit_stored_instruction_slots(function, |slot| {
+            if let Some(inst) = NonTerminator::from_stored_slot(slot, module) {
+                wl.push(inst.to_erased().id());
+            }
+        });
         self.worklist = Some(wl);
-        WorklistScope { patch: self }
+        Ok(WorklistScope { patch: self })
     }
 
     /// A body edit preserves CFG analyses. Publishing a constant user
@@ -1701,12 +1710,18 @@ where
     }
 
     /// Pop the next instruction to process, or `None` when the fixpoint is
-    /// reached. Skips terminators and erased ids (the latter never surface —
-    /// `erase` removes them).
+    /// reached. Skips terminators and erased IDs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::MutationInterrupted`] without draining the queue.
     #[inline]
-    pub fn step(&mut self) -> Option<NonTerminator<'m, B, ReadOnly>> {
+    pub fn step(&mut self) -> IrResult<Option<NonTerminator<'m, B, ReadOnly>>> {
         let module = self.patch.module_mut().module_ref();
-        self.patch.worklist.as_mut()?.pop(module)
+        self.patch
+            .worklist
+            .as_mut()
+            .map_or(Ok(None), |wl| wl.pop(module))
     }
 }
 
@@ -4978,7 +4993,7 @@ mod tests {
         // it is yielded — early-inc means the walk is unperturbed.
         let mut count = 0;
         let names: Vec<_> = patch
-            .body_instructions()
+            .body_instructions()?
             .map(|nt| {
                 count += 1;
                 let name = nt.as_view().name();
@@ -4994,6 +5009,73 @@ mod tests {
             1
         );
         let _ = patch.done();
+        Ok(())
+    }
+
+    /// llvmkit-specific. InstSimplifyPass.cpp seeds an instruction worklist
+    /// from a coherent function. An owned snapshot records later blocks
+    /// before the editor can change them. An interrupted writer cannot
+    /// provide a fresh body read or consume a queued instruction.
+    #[test]
+    fn body_snapshot_and_worklist_require_coherence_at_capture() -> Result<(), IrError> {
+        let mut owned = crate::Module::dynamic("body-read")?;
+        let mut key = owned.layout_token();
+        let ir = key.module();
+        let function = key
+            .globals()
+            .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+        let function = ir.resolve(function)?;
+        let (input,) = function.params();
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let tail = function.append_basic_block(&mut key, "tail")?;
+        let builder = IrBuilder::at_end(&mut key, entry)?;
+        let original = builder.int_add(input, 1_i32, "original")?;
+        builder.br(tail.id())?;
+        let (_, ret) = IrBuilder::at_end(&mut key, tail)?.ret(original)?;
+        let original = ir.resolve(original)?.as_erased().id();
+        let function = FunctionView::from(function.as_function());
+        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(key, function, ());
+        let mut patch = cx.mutate();
+
+        let mut before_insertion = patch.body_instructions()?;
+        assert_eq!(
+            before_insertion
+                .next()
+                .expect("entry instruction")
+                .to_erased()
+                .id(),
+            original
+        );
+        let inserted = patch
+            .builder_before(ret.as_view().placed().expect("linked return"))?
+            .int_add(input, 2_i32, "inserted")?;
+        let inserted = ir.resolve(inserted)?.as_erased().id();
+        assert!(before_insertion.next().is_none());
+
+        let history = patch.body_instructions()?;
+        let mut scope = patch.worklist()?;
+        assert_eq!(
+            scope.step()?.expect("tail instruction").to_erased().id(),
+            inserted
+        );
+        {
+            let _unfinished = ir.core_ref().begin_semantic_edit()?;
+        }
+        assert!(matches!(scope.step(), Err(IrError::MutationInterrupted)));
+        drop(scope);
+        assert!(matches!(
+            patch.body_instructions(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
+            patch.worklist(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(
+            history
+                .map(|inst| inst.to_erased().id())
+                .eq([original, inserted])
+        );
         Ok(())
     }
 
@@ -5528,8 +5610,8 @@ mod tests {
 
         // Seed + drain once: only `c` is dead initially, but erasing it makes
         // `b` dead, then `a`. One drain removes all three.
-        let mut scope = patch.worklist();
-        while let Some(inst) = scope.step() {
+        let mut scope = patch.worklist()?;
+        while let Some(inst) = scope.step()? {
             if crate::transforms::utils::local::is_trivially_dead(&inst.as_view()) {
                 scope.erase(&inst)?;
             }
@@ -5579,16 +5661,16 @@ mod tests {
         // Seed [a, b]; drain the seed WITHOUT erasing, saving `b`'s handle.
         // LIFO pops `b` first, then `a`; then the worklist is empty and both
         // instructions are still attached.
-        let mut scope = patch.worklist();
-        let first = scope.step().expect("seed pops b first (LIFO)");
+        let mut scope = patch.worklist()?;
+        let first = scope.step()?.expect("seed pops b first (LIFO)");
         assert_eq!(
             first.to_erased().slot_trusting_same_module(),
             b_id,
             "LIFO seed order: b before a"
         );
-        let second = scope.step().expect("seed pops a second");
+        let second = scope.step()?.expect("seed pops a second");
         assert_eq!(second.to_erased().slot_trusting_same_module(), a_id);
-        assert!(scope.step().is_none(), "seed fully drained");
+        assert!(scope.step()?.is_none(), "seed fully drained");
 
         // Erase `b` through the active worklist: this must push `b`'s
         // operand defs, including the instruction `%a` (the constant `1` is
@@ -5597,7 +5679,7 @@ mod tests {
 
         // `%a` resurfaces ONLY because `erase` re-pushed it. Without the
         // push loop this is `None`.
-        let resurfaced = scope.step();
+        let resurfaced = scope.step()?;
         assert_eq!(
             resurfaced
                 .expect("a re-pushed by erase's operand cascade")

@@ -154,7 +154,7 @@ fn a_saved_patch_report_cannot_preserve_a_reshaped_cfg() -> IrResult<()> {
         |editor: &mut ModuleEditor<'_, DynBrand>, ()| {
             let mut cursor = editor.patch_functions()?;
             let mut patch = cursor.step()?.expect("definition");
-            let dead = patch.body_instructions().next().expect("unused add");
+            let dead = patch.body_instructions()?.next().expect("unused add");
             patch.erase(&dead)?;
             saved.set(Some(patch.done()));
             Ok(())

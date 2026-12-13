@@ -1436,6 +1436,20 @@ pub(super) fn count_instructions<B: ModuleBrand>(
         .sum()
 }
 
+/// Visit linked instruction slots in program order. The enclosing operation
+/// has admitted a coherent function. Keep the raw list borrows inside the
+/// visit, and use only internal callbacks that cannot edit the module.
+pub(super) fn visit_stored_instruction_slots<B: ModuleBrand>(
+    function: FunctionValue<'_, Dyn, B, impl Capability>,
+    mut visit: impl FnMut(ValueSlot),
+) {
+    let module = function.module;
+    for block in function.data().basic_blocks.borrow().iter() {
+        let data = block_data(module, block);
+        data.instructions.borrow().iter().for_each(&mut visit);
+    }
+}
+
 /// A leading PHI resolved during the scan. Keep the type and payload
 /// together so seeding never has to look up or classify the result again.
 pub(super) struct ParameterPhi<'ctx> {

@@ -22,6 +22,7 @@
 
 use std::collections::HashSet;
 
+use crate::IrResult;
 use crate::capability::Capability;
 use crate::instruction::NonTerminator;
 use crate::module::{ModuleBrand, ModuleRef};
@@ -103,21 +104,26 @@ impl<B: ModuleBrand> Worklist<B> {
     /// stale slot. Releases each popped id from the dedup set so a later
     /// [`Self::push`] can re-queue it. Returns [`None`] when drained.
     /// The instruction keeps `module`'s capability.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::IrError::MutationInterrupted`] without consuming any ID.
     #[inline]
     pub fn pop<'ctx, C: Capability>(
         &mut self,
         module: ModuleRef<'ctx, B, C>,
-    ) -> Option<NonTerminator<'ctx, B, C>>
+    ) -> IrResult<Option<NonTerminator<'ctx, B, C>>>
     where
         B: 'ctx,
     {
+        module.module().require_coherent()?;
         while let Some(id) = self.stack.pop() {
             self.queued.remove(&id);
-            if let Some(nt) = id.resolve_non_terminator(module) {
-                return Some(nt);
+            if let Some(nt) = id.resolve_non_terminator_in_coherent_module(module) {
+                return Ok(Some(nt));
             }
         }
-        None
+        Ok(None)
     }
 }
 
@@ -160,13 +166,13 @@ mod tests {
         assert!(!wl.is_empty());
 
         // LIFO: c popped before a.
-        assert_eq!(wl.pop(module).unwrap().to_erased().id(), c_id);
-        assert_eq!(wl.pop(module).unwrap().to_erased().id(), a_id);
-        assert!(wl.pop(module).is_none());
+        assert_eq!(wl.pop(module)?.unwrap().to_erased().id(), c_id);
+        assert_eq!(wl.pop(module)?.unwrap().to_erased().id(), a_id);
+        assert!(wl.pop(module)?.is_none());
         assert!(wl.is_empty());
         // Re-queue after pop is allowed (cascade requirement).
         wl.push(a_id);
-        assert_eq!(wl.pop(module).unwrap().to_erased().id(), a_id);
+        assert_eq!(wl.pop(module)?.unwrap().to_erased().id(), a_id);
         Ok(())
     }
 
@@ -198,8 +204,8 @@ mod tests {
         wl.remove(a_id);
         assert!(!wl.contains(a_id));
         // Only c remains.
-        assert_eq!(wl.pop(module).unwrap().to_erased().id(), c_id);
-        assert!(wl.pop(module).is_none());
+        assert_eq!(wl.pop(module)?.unwrap().to_erased().id(), c_id);
+        assert!(wl.pop(module)?.is_none());
         Ok(())
     }
 
@@ -237,7 +243,7 @@ mod tests {
         wl.remove(a_id);
         // Nothing instruction-like remains: pop drains the two non-inst ids
         // without panicking and yields None.
-        assert!(wl.pop(module).is_none());
+        assert!(wl.pop(module)?.is_none());
         assert!(wl.is_empty());
 
         // And with a real instruction underneath, the non-inst ids are
@@ -245,8 +251,8 @@ mod tests {
         wl.push(const_id);
         wl.push(a_id);
         wl.push(param_id);
-        assert_eq!(wl.pop(module).unwrap().to_erased().id(), a_id);
-        assert!(wl.pop(module).is_none());
+        assert_eq!(wl.pop(module)?.unwrap().to_erased().id(), a_id);
+        assert!(wl.pop(module)?.is_none());
         Ok(())
     }
 
@@ -291,8 +297,8 @@ mod tests {
         // `ret_id` instead of `a_id` and fail.
         wl.push(a_id);
         wl.push(ret_id);
-        assert_eq!(wl.pop(module).unwrap().to_erased().id(), a_id);
-        assert!(wl.pop(module).is_none());
+        assert_eq!(wl.pop(module)?.unwrap().to_erased().id(), a_id);
+        assert!(wl.pop(module)?.is_none());
         assert!(wl.is_empty());
         Ok(())
     }

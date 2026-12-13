@@ -130,12 +130,12 @@ join:
                 editor.replace_phi_incoming_erased(&target, a)?;
                 assert!(!editor.is_dirty());
                 {
-                    let mut worklist = editor.worklist();
-                    let phi = worklist.step().unwrap().to_erased().id();
-                    assert!(worklist.step().is_none());
+                    let mut worklist = editor.worklist()?;
+                    let phi = worklist.step()?.unwrap().to_erased().id();
+                    assert!(worklist.step()?.is_none());
                     worklist.replace_phi_incoming_erased(&target, b)?;
-                    assert_eq!(worklist.step().unwrap().to_erased().id(), phi);
-                    assert!(worklist.step().is_none());
+                    assert_eq!(worklist.step()?.unwrap().to_erased().id(), phi);
+                    assert!(worklist.step()?.is_none());
                 }
                 let block = editor
                     .function()

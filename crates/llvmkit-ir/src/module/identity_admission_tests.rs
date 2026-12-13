@@ -294,7 +294,7 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     let mut list = crate::Worklist::new();
     list.push(view.to_erased().id());
     detached.drop_detached(&mut key)?;
-    assert!(list.pop(ir.capability_ref()).is_none());
+    assert!(list.pop(ir.capability_ref())?.is_none());
     assert_eq!(view.opcode(), opcode);
     assert!(view.as_non_terminator().is_none());
     assert!(view.as_computation().is_none());
@@ -312,7 +312,11 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
     }
-    assert!(list.pop(ir.capability_ref()).is_none());
+    assert!(matches!(
+        list.pop(ir.capability_ref()),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(list.contains(live.to_erased().id()));
     assert!(live.placed().is_none());
     assert_eq!(history.count(), 1);
     assert!(matches!(
@@ -450,7 +454,7 @@ fn worklist_skips_a_foreign_instruction_at_the_same_slot() -> IrResult<()> {
     let mut list = crate::Worklist::new();
     list.push(wanted);
     list.push(other);
-    let popped = list.pop(local.capability_ref()).expect("local add");
+    let popped = list.pop(local.capability_ref())?.expect("local add");
     assert_eq!(popped.to_erased().id(), wanted);
     assert!(list.is_empty());
     Ok(())

@@ -209,8 +209,8 @@ The computation match includes its neighbours. None of these checks
 establishes that a replacement is semantically equivalent.
 
 During a worklist walk, apply either target through the mutable
-`WorklistScope` returned by `editor.worklist()`. This exclusively borrows the patch. Call
-`step`, `erase`, `replace_all_uses` and `constant_fold_instruction` on the
+`WorklistScope` returned by `editor.worklist()?`. This exclusively borrows the
+patch. Call `step()?`, `erase`, `replace_all_uses` and `constant_fold_instruction` on the
 scope until the traversal finishes. Its replacement methods
 use the same checks and schedule the user and previous definition again
 when the operand changes.

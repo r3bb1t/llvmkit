@@ -213,10 +213,10 @@ impl<B: ModuleBrand> ValueId<B> {
         live_data(self.tag, self.slot, owner).map(|_| self.slot)
     }
 
-    /// Worklist entries can be any value. Check the tag before asking
-    /// the shared non-terminator constructor to admit the local slot.
+    /// The worklist has checked owner coherence. Its entries can be any
+    /// value, so check the tag and classify the live local slot.
     #[inline]
-    pub(super) fn resolve_non_terminator<'ctx, C: Capability>(
+    pub(super) fn resolve_non_terminator_in_coherent_module<'ctx, C: Capability>(
         self,
         owner: ModuleRef<'ctx, B, C>,
     ) -> Option<NonTerminator<'ctx, B, C>>
@@ -224,7 +224,7 @@ impl<B: ModuleBrand> ValueId<B> {
         B: 'ctx,
     {
         let slot = slot_admitted_by(self.tag, self.slot, owner.id())?;
-        NonTerminator::try_from_slot(slot, owner)
+        NonTerminator::try_from_coherent_slot(slot, owner)
     }
 
     /// Historical graph queries only. A matching owner allows a lookup in

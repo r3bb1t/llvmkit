@@ -5,7 +5,7 @@
 use llvmkit_ir::{BodyEditor, DynBrand};
 
 fn nested(editor: &mut BodyEditor<'_, DynBrand>) {
-    let mut first = editor.worklist();
+    let mut first = editor.worklist().unwrap();
     let _second = editor.worklist();
     let _ = first.step();
 }

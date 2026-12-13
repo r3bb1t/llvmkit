@@ -392,7 +392,7 @@ fn typed_alias_analysis_refreshes_after_a_pointer_operand_edit() -> IrResult<()>
             assert_eq!(phases.read(query)??, AliasResult::No);
             assert_eq!(count.get(), 2);
             phases.edit(|editor| {
-                let mut instructions = editor.body_instructions();
+                let mut instructions = editor.body_instructions()?;
                 let first = instructions.next().unwrap();
                 let second = instructions.next().unwrap();
                 editor.replace_all_uses(&first.as_view(), second.to_erased())

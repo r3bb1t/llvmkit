@@ -38,7 +38,7 @@ fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
 
     // DCE.cpp::eliminateDeadCode visits the original instructions in order
     // and drains the newly dead definitions afterwards, in LIFO order.
-    let mut original = patch.body_instructions();
+    let mut original = patch.body_instructions()?;
     while let Some(instruction) = original
         .find(|instruction| !queued.contains(&instruction.to_erased().id()))
         .or_else(|| {

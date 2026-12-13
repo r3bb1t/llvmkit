@@ -49,8 +49,8 @@ impl<B: ModuleBrand> FunctionPass<B> for InstSimplifyPass {
         let dominators = cx.analysis::<DominatorTreeAnalysis, _>().clone();
         let mut patch = cx.mutate();
         let data_layout = patch.function().module().data_layout();
-        let mut scope = patch.worklist();
-        while let Some(inst) = scope.step() {
+        let mut scope = patch.worklist()?;
+        while let Some(inst) = scope.step()? {
             let view = inst.as_view();
             // `for (BasicBlock &BB : F) { if (!SQ.DT->isReachableFromEntry(&BB))
             // continue; ... }` — runImpl's first statement, with its own

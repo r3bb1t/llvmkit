@@ -2660,6 +2660,15 @@ impl<'ctx, B: ModuleBrand, C: Capability> ModuleRef<'ctx, B, C> {
     #[inline]
     pub(super) fn live_value_data(self, slot: ValueSlot) -> IrResult<&'ctx ValueData> {
         self.core.require_coherent()?;
+        self.live_value_data_in_coherent_module(slot)
+    }
+
+    /// The caller already admitted coherence and ownership.
+    #[inline]
+    pub(super) fn live_value_data_in_coherent_module(
+        self,
+        slot: ValueSlot,
+    ) -> IrResult<&'ctx ValueData> {
         let data = self.value_data(slot);
         if data.is_retired(self.context(), slot) {
             return Err(IrError::ErasedValueId);

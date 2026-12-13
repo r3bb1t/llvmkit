@@ -3588,7 +3588,35 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> NonTerminator<'ctx, B, C> {
     /// opcode with one arena access, including for a queued value ID.
     #[inline]
     pub(super) fn try_from_slot(id: ValueSlot, module: ModuleRef<'ctx, B, C>) -> Option<Self> {
-        let data = module.live_value_data(id).ok()?;
+        Self::from_value_data(id, module, module.live_value_data(id).ok()?)
+    }
+
+    /// Classify a live slot when the encompassing walk admitted coherence.
+    #[inline]
+    pub(super) fn try_from_coherent_slot(
+        id: ValueSlot,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> Option<Self> {
+        Self::from_value_data(
+            id,
+            module,
+            module.live_value_data_in_coherent_module(id).ok()?,
+        )
+    }
+
+    /// Classify a slot from an admitted or historical instruction list.
+    /// The arena retains its immutable category, opcode and type after erasure.
+    #[inline]
+    pub(super) fn from_stored_slot(id: ValueSlot, module: ModuleRef<'ctx, B, C>) -> Option<Self> {
+        Self::from_value_data(id, module, module.value_data(id))
+    }
+
+    #[inline]
+    fn from_value_data(
+        id: ValueSlot,
+        module: ModuleRef<'ctx, B, C>,
+        data: &ValueData,
+    ) -> Option<Self> {
         let ValueKindData::Instruction(inst) = &data.kind else {
             return None;
         };

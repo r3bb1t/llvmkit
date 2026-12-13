@@ -350,27 +350,27 @@ entry:
     let pass = iterative_patch(
         |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
-                let mut worklist = editor.worklist();
-                let sum = worklist.step().unwrap();
-                let def = worklist.step().unwrap();
-                assert!(worklist.step().is_none());
+                let mut worklist = editor.worklist()?;
+                let sum = worklist.step()?.unwrap();
+                let def = worklist.step()?.unwrap();
+                assert!(worklist.step()?.is_none());
                 let x = def.as_view().operand(0).unwrap().id();
                 let target = sum.operand_target(1)?;
                 worklist.replace_operand_erased(&target, x)?;
                 assert_eq!(
-                    worklist.step().unwrap().to_erased().id(),
+                    worklist.step()?.unwrap().to_erased().id(),
                     sum.to_erased().id()
                 );
                 assert_eq!(
-                    worklist.step().unwrap().to_erased().id(),
+                    worklist.step()?.unwrap().to_erased().id(),
                     def.to_erased().id()
                 );
-                assert!(worklist.step().is_none());
+                assert!(worklist.step()?.is_none());
                 assert!(matches!(
                     worklist.replace_operand_erased(&target, x),
                     Err(IrError::OperandEdit(OperandEditError::StaleUse))
                 ));
-                assert!(worklist.step().is_none());
+                assert!(worklist.step()?.is_none());
                 Ok(())
             })
         },
