@@ -7,8 +7,9 @@ use super::cfg::FunctionCfg;
 use super::error::{BlockError, IrError, IrResult, PhiInsertionError};
 use super::instruction::{InstructionKindData, InstructionView};
 use super::ir_builder::IrBuilder;
+use super::layout_token::LayoutToken;
 use super::marker::Dyn;
-use super::module::{Module, ModuleBrand, Unverified};
+use super::module::ModuleBrand;
 use super::pass_context::FunctionView;
 use super::phi_check::{
     check_incoming_dominance, check_phi_incoming, check_phi_operand_kind, describe_phi_violation,
@@ -125,12 +126,14 @@ struct ValidatedPhi {
     incoming: Vec<(Operand, ValueSlot)>,
 }
 
-pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
-    module: &'edit Module<B, Unverified>,
+pub(super) fn insert_phi_batch<'edit, 'ctx: 'edit, B: ModuleBrand>(
+    layout: &mut LayoutToken<'ctx, B>,
     function: FunctionView<'edit, B>,
     declarations: &[PhiInsertion<'edit, B>],
     writer_revision: &core::cell::Cell<u64>,
 ) -> IrResult<Vec<ValueId<B>>> {
+    layout.admit(function.module().id())?;
+    let module = layout.module();
     module.core_ref().require_coherent()?;
     if declarations.is_empty() {
         return Ok(Vec::new());
@@ -248,7 +251,7 @@ pub(super) fn insert_phi_batch<'edit, B: ModuleBrand>(
 
     // QueuePhiNode prepends each declaration. Allocate the results in that
     // order, then wire their operands. No caller can observe an open phi.
-    let builder = IrBuilder::new_for_unkeyed::<Dyn>(module);
+    let builder = IrBuilder::new(layout);
     let label = module.label_type().as_type().slot_trusting_same_module();
     let names = function
         .as_function()

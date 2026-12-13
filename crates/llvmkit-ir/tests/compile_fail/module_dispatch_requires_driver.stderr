@@ -1,9 +1,9 @@
 error[E0061]: this function takes 6 arguments but 5 arguments were supplied
-  --> tests/compile_fail/module_dispatch_requires_driver.rs:20:13
+  --> tests/compile_fail/module_dispatch_requires_driver.rs:21:13
    |
-20 |     let _ = <RewriteModule as ModMemberExec>::run_member::<DynBrand, (), P>(
+21 |     let _ = <RewriteModule as ModMemberExec>::run_member::<DynBrand, (), P>(
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-21 |         &mut pass, token, module, mam, fam,
+22 |         &mut pass, access, module, mam, fam,
    |         --------- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
    |
 note: associated function defined here
@@ -13,19 +13,19 @@ note: associated function defined here
    |        ^^^^^^^^^^
 help: provide the argument
    |
-20 -     let _ = <RewriteModule as ModMemberExec>::run_member::<DynBrand, (), P>(
-21 -         &mut pass, token, module, mam, fam,
-22 -     );
-20 +     let _ = <RewriteModule as ModMemberExec>::run_member::<DynBrand, (), P>(/* llvmkit_ir::crate_only::CrateOnly */, &mut pass, token, module, mam, fam);
+21 -     let _ = <RewriteModule as ModMemberExec>::run_member::<DynBrand, (), P>(
+22 -         &mut pass, access, module, mam, fam,
+23 -     );
+21 +     let _ = <RewriteModule as ModMemberExec>::run_member::<DynBrand, (), P>(/* llvmkit_ir::crate_only::CrateOnly */, &mut pass, access, module, mam, fam);
    |
 
 error[E0061]: this function takes 6 arguments but 5 arguments were supplied
-  --> tests/compile_fail/module_dispatch_requires_driver.rs:23:13
+  --> tests/compile_fail/module_dispatch_requires_driver.rs:24:13
    |
-23 |     let _ = ModulePipelineMember::<DynBrand, LeafMember>::run_member(
+24 |     let _ = ModulePipelineMember::<DynBrand, LeafMember>::run_member(
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-24 |         &mut pass, token, module, mam, fam,
-   |                    ----- argument #2 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+25 |         &mut pass, member, module, mam, fam,
+   |                    ------ argument #2 of type `llvmkit_ir::crate_only::CrateOnly` is missing
    |
 note: method defined here
   --> src/pass_manager.rs
@@ -34,17 +34,17 @@ note: method defined here
    |        ^^^^^^^^^^
 help: provide the argument
    |
-23 -     let _ = ModulePipelineMember::<DynBrand, LeafMember>::run_member(
-24 -         &mut pass, token, module, mam, fam,
-25 -     );
-23 +     let _ = ModulePipelineMember::<DynBrand, LeafMember>::run_member(&mut pass, /* llvmkit_ir::crate_only::CrateOnly */, token, module, mam, fam);
+24 -     let _ = ModulePipelineMember::<DynBrand, LeafMember>::run_member(
+25 -         &mut pass, member, module, mam, fam,
+26 -     );
+24 +     let _ = ModulePipelineMember::<DynBrand, LeafMember>::run_member(&mut pass, /* llvmkit_ir::crate_only::CrateOnly */, member, module, mam, fam);
    |
 
 error[E0061]: this function takes 6 arguments but 5 arguments were supplied
-  --> tests/compile_fail/module_dispatch_requires_driver.rs:27:9
+  --> tests/compile_fail/module_dispatch_requires_driver.rs:28:9
    |
-27 |         ModulePassList::<DynBrand, (LeafMember,)>::run_all(&mut (pass,), token, module, mam, fam);
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^               ----- argument #2 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+28 |         ModulePassList::<DynBrand, (LeafMember,)>::run_all(&mut (pass,), list, module, mam, fam);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^               ---- argument #2 of type `llvmkit_ir::crate_only::CrateOnly` is missing
    |
 note: method defined here
   --> src/pass_manager.rs
@@ -53,5 +53,5 @@ note: method defined here
    |        ^^^^^^^
 help: provide the argument
    |
-27 |         ModulePassList::<DynBrand, (LeafMember,)>::run_all(&mut (pass,), /* llvmkit_ir::crate_only::CrateOnly */, token, module, mam, fam);
+28 |         ModulePassList::<DynBrand, (LeafMember,)>::run_all(&mut (pass,), /* llvmkit_ir::crate_only::CrateOnly */, list, module, mam, fam);
    |                                                                          ++++++++++++++++++++++++++++++++++++++++

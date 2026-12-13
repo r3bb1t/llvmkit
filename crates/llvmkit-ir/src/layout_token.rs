@@ -53,6 +53,14 @@ impl<'m, B: ModuleBrand> LayoutToken<'m, B> {
         Self { module }
     }
 
+    /// Lend authority to one pass or edit phase. The pipeline cannot
+    /// lend again until this member's borrow ends.
+    pub(super) fn reborrow(&mut self) -> LayoutToken<'_, B> {
+        LayoutToken {
+            module: self.module,
+        }
+    }
+
     /// Verifier fixtures intentionally construct malformed IR while
     /// retaining raw slots and borrowing types from the same module.
     #[cfg(test)]
@@ -364,13 +372,6 @@ impl<'ctx, B: ModuleBrand> LayoutToken<'ctx, B> {
 }
 
 impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
-    /// Keep layout authority within a reborrow of the editor.
-    pub(super) fn borrow_layout(&mut self) -> LayoutToken<'_, B> {
-        LayoutToken {
-            module: self.module_mut(),
-        }
-    }
-
     /// The new block borrows the module, while the declaration permission
     /// lasts only for this reborrow of the editor.
     pub(super) fn block_declarations_by_id<R: ReturnMarker>(

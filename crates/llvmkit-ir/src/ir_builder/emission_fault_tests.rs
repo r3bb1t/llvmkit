@@ -116,3 +116,138 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     ));
     Ok(())
 }
+
+fn catch_partial_insertion<T>(id: ModuleId, insert: impl FnOnce() -> T) {
+    INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
+    let interrupted = catch_unwind(AssertUnwindSafe(insert));
+    let hook_ran = INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none());
+    assert!(interrupted.is_err() && hook_ran);
+}
+
+/// llvmkit-specific. A caller's field conversion may catch a partial
+/// insertion before IRBuilderBase::CreateInsertValue reaches its folder.
+#[test]
+fn caught_unwind_during_field_lowering_refuses_trusted_fold() -> IrResult<()> {
+    #[derive(crate::IrStruct)]
+    #[llvmkit(crate = crate)]
+    struct Record {
+        x: i32,
+    }
+
+    struct Reenter<F>(i32, F);
+    impl<'ctx, B: crate::UniqueBrand, F: FnOnce()> crate::FieldArg<'ctx, i32, B> for Reenter<F> {
+        fn lower(self, module: crate::ModuleRef<'ctx, B>) -> crate::LoweredField<'ctx, i32, B> {
+            let lowered = <i32 as crate::FieldArg<'ctx, i32, B>>::lower(self.0, module);
+            (self.1)();
+            lowered
+        }
+    }
+
+    let mut module = crate::module_new!("field-reentry")?;
+    let id = module.id();
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
+    let schema = layout.types().get_or_insert_struct_of::<Record>()?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let aggregate = builder.struct_poison(schema);
+    let record = Record { x: 7 };
+    let value = Reenter(record.x, || {
+        catch_partial_insertion(id, || builder.alloca(ir.i32_type(), "partial"));
+    });
+    let context = ir.core_ref().context();
+    let before = context.last_constant_user();
+    let result = builder.write_field::<Record, 0, _, _>(aggregate, value, "");
+    assert!(matches!(
+        result,
+        Err(crate::FieldEmissionError::Publication(
+            crate::NamedPublicationError::Publication(crate::PublicationError::Interrupted)
+        ))
+    ));
+    assert_eq!(context.last_constant_user(), before);
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
+/// llvmkit-specific. Constant inputs supplied by an iterator may catch
+/// an interruption through the matching body writer even at end of input.
+#[test]
+fn caught_unwind_during_constant_input_refuses_reverse_edges() -> IrResult<()> {
+    #[derive(Debug)]
+    enum Input {
+        Array,
+        Struct,
+        Vector,
+        Expression,
+    }
+
+    for input in [
+        Input::Array,
+        Input::Struct,
+        Input::Vector,
+        Input::Expression,
+    ] {
+        let mut module = Module::dynamic("constant-reentry");
+        let id = module.id();
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let ty = ir.function_type_no_parameters(ir.i32_type())?;
+        let function = layout
+            .globals()
+            .add_function_dyn("f", ty, Linkage::External)?;
+        let function = ir.resolve(function)?;
+        let mut writers = layout.into_function_body(function)?;
+        let mut blocks = writers.body.writers();
+        let entry = blocks.declarations.append("entry")?;
+        let builder = blocks.emission.at_end(entry)?;
+        let context = ir.core_ref().context();
+        let before = context.last_constant_user();
+        let end = std::iter::from_fn(|| {
+            catch_partial_insertion(id, || builder.alloca(ir.i32_type(), "partial"));
+            None
+        });
+        let writer = writers.operands.constants();
+        let result = match input {
+            Input::Array => ir
+                .array_type_n::<i32, 1>()
+                .const_array(writer, [7i32].into_iter().chain(end))
+                .map(|_| ()),
+            Input::Struct => ir
+                .struct_type([ir.i32_type().as_type()])?
+                .const_struct(writer, [7i32].into_iter().chain(end))
+                .map(|_| ()),
+            Input::Vector => ir
+                .vector_type_n::<i32, 2>()
+                .const_vector(writer, [7i32, 8].into_iter().chain(end))
+                .map(|_| ()),
+            Input::Expression => writer
+                .constant_expr(
+                    ir.i64_type().as_type(),
+                    crate::ConstantExprOpcode::PtrToInt,
+                    [function.as_global_constant_ptr().as_erased()],
+                    [],
+                    end,
+                    crate::ConstantExprFlags::none(),
+                )
+                .map(|_| ()),
+        };
+        assert!(
+            matches!(result, Err(IrError::MutationInterrupted)),
+            "{input:?}"
+        );
+        assert_eq!(context.last_constant_user(), before, "{input:?}");
+        assert!(matches!(
+            ir.verify_borrowed(),
+            Err(IrError::MutationInterrupted)
+        ));
+    }
+    Ok(())
+}

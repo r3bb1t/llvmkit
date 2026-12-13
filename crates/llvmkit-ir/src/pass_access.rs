@@ -28,7 +28,8 @@
 #![deny(missing_docs)]
 
 use crate::CrateOnly;
-use crate::module::{Module, ModuleBrand, Unverified};
+use crate::layout_token::LayoutToken;
+use crate::module::ModuleBrand;
 use crate::pass_context::{FnReport, FunctionView};
 use crate::pass_manager::analysis_manager::{CfgAnalyses, FunctionAnalysisList, PreservedAnalyses};
 
@@ -128,14 +129,14 @@ pub trait FnAccess: access_sealed::Sealed + 'static {
     /// Type-level contribution to a pipeline's verified/unverified verdict.
     type Verdict: PipelineVerdict;
     /// Driver storage for a pass invocation. [`Inspect`] carries `()`. The
-    /// mutating rungs carry a shared borrow of the driver's unverified module.
+    /// mutating rungs carry an exclusive layout loan.
     /// Only the driver can pair this borrow with the selected function and
     /// its analyses. Obtain an editor through [`crate::FnCx::mutate`].
     ///
     /// `'m` is the DRIVER's borrow of the module value it owns; the token and
     /// every handle minted through it live at that one region. It is deliberately
     /// unrelated to a pass's analysis region (`'ctx`), which outlives it.
-    type Token<'m, B: ModuleBrand + 'm>: Copy;
+    type Token<'m, B: ModuleBrand + 'm>;
     /// Preservation floor the driver applies after a mutating run at this rung.
     /// DERIVED, never author-supplied; always a SAFE under-approximation.
     #[doc(hidden)]
@@ -148,9 +149,9 @@ pub trait ModAccess: access_sealed::Sealed + 'static {
     /// Type-level contribution to a pipeline's verified/unverified verdict.
     type Verdict: PipelineVerdict;
     /// Driver storage for a module pass. [`Inspect`] carries `()` and
-    /// [`RewriteModule`] carries the driver's module borrow. Obtain an
-    /// editor through [`crate::ModCx::mutate`]. See [`FnAccess::Token`].
-    type Token<'m, B: ModuleBrand + 'm>: Copy;
+    /// [`RewriteModule`] carries an exclusive layout loan. Obtain an
+    /// editor through [`crate::ModCx::mutate`].
+    type Token<'m, B: ModuleBrand + 'm>;
     /// Preservation floor the driver applies after a mutating run at this rung.
     /// DERIVED, never author-supplied; always a SAFE under-approximation.
     #[doc(hidden)]
@@ -177,7 +178,7 @@ impl ModAccess for Inspect {
 
 impl FnAccess for PatchBody {
     type Verdict = Downgrades;
-    type Token<'m, B: ModuleBrand + 'm> = &'m Module<B, Unverified>;
+    type Token<'m, B: ModuleBrand + 'm> = LayoutToken<'m, B>;
 
     fn preserved_floor() -> PreservedAnalyses {
         PreservedAnalyses::all_in_set::<CfgAnalyses>()
@@ -186,7 +187,7 @@ impl FnAccess for PatchBody {
 
 impl FnAccess for ReshapeCfg {
     type Verdict = Downgrades;
-    type Token<'m, B: ModuleBrand + 'm> = &'m Module<B, Unverified>;
+    type Token<'m, B: ModuleBrand + 'm> = LayoutToken<'m, B>;
 
     fn preserved_floor() -> PreservedAnalyses {
         PreservedAnalyses::none()
@@ -195,7 +196,7 @@ impl FnAccess for ReshapeCfg {
 
 impl ModAccess for RewriteModule {
     type Verdict = Downgrades;
-    type Token<'m, B: ModuleBrand + 'm> = &'m Module<B, Unverified>;
+    type Token<'m, B: ModuleBrand + 'm> = LayoutToken<'m, B>;
 
     fn preserved_floor() -> PreservedAnalyses {
         PreservedAnalyses::none()
@@ -219,6 +220,13 @@ pub trait MutatingFn: FnAccess {
     where
         'ctx: 'm,
         'ctx: 'r;
+
+    /// Lend the driver's layout for one edit phase.
+    #[doc(hidden)]
+    fn borrow_token<'loan, 'm: 'loan, B: ModuleBrand>(
+        _: CrateOnly,
+        token: &'loan mut Self::Token<'m, B>,
+    ) -> Self::Token<'loan, B>;
 
     /// The driver admits the function and its results together. A shared
     /// module borrow alone cannot establish that they belong to it.

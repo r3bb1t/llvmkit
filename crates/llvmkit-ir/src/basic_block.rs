@@ -39,7 +39,7 @@ use super::metadata::{
     MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId, MetadataKind,
     SpecializedMetadataKind, SpecializedMetadataNode, StoredBrand,
 };
-use super::module::{Module, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit, Unverified};
+use super::module::{ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::value::{
     HasDebugLoc, HasName, SetName, Typed, UseListStorage, Value, ValueData, ValueKindData,
@@ -1675,7 +1675,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C2: Capability,
     {
         key.admit(self.module.id())?;
-        let (block, edit) = self.split_at_in(key.module(), before, name.into(), None)?;
+        let (block, edit) = self.split_at_in(key, before, name.into(), None)?;
         edit.complete();
         Ok(block)
     }
@@ -1684,7 +1684,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
     /// its CFG update log. Both callers hold this owner's layout authority.
     pub(super) fn split_at_in<C2>(
         self,
-        module_token: &'ctx Module<B, Unverified>,
+        layout: &mut LayoutToken<'ctx, B>,
         before: &InstructionView<'ctx, B, C2>,
         name: String,
         writer_revision: Option<&Cell<u64>>,
@@ -1696,6 +1696,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         C: CanMutate,
         C2: Capability,
     {
+        layout.admit(self.module.id())?;
         self.module.require_live(self.id)?;
         let own = self.module.proven_mutable();
         // Boundary: the caller's split point, admitted before the block is
@@ -1716,7 +1717,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         // The source is in this owner. If removing the atom creates a
         // metadata node it belongs to the same publication as the splice.
         let name = parent_fn.data().symbol_table.prepare_local_name(&name)?;
-        let module = module_token.core_ref();
+        let module = layout.module().core_ref();
         // Removing the atom can itself publish a fresh metadata node.
         let edit = module.begin_publication(writer_revision)?;
         let location = split_point_location(&edit, before);
@@ -1747,7 +1748,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
 
         // BranchInst *BI = BranchInst::Create(New, this);
         // Same-module block: the block being split, re-minted in its own module.
-        let (_, branch) = IrBuilder::new_for_unkeyed::<R>(module_token)
+        let (_, branch) = IrBuilder::new_for::<R>(layout)
             .position_at_end_trusting_same_module(
                 BasicBlock::<'ctx, R, Unterminated, B>::from_parts(self.id, own, self.ty),
             )
@@ -2133,6 +2134,36 @@ impl<
 mod tests {
     use super::*;
     use crate::Linkage;
+
+    /// llvmkit-specific. BasicBlock::splitBasicBlock gets the owner
+    /// from the block. Its internal branch builder must use that same
+    /// layout, including when invoked by a pass.
+    #[test]
+    fn split_requires_its_own_layout_before_publication() -> IrResult<()> {
+        let mut owned = crate::Module::dynamic("split");
+        let mut other = crate::Module::dynamic("other");
+        let mut key = owned.layout_token();
+        let module = key.module();
+        let id = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let entry = module.resolve(id)?.append_basic_block(&mut key, "entry")?;
+        let (block, ret) = IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+        assert!(matches!(
+            block.split_at_in(
+                &mut other.layout_token(),
+                &ret.as_view(),
+                "new".into(),
+                None
+            ),
+            Err(IrError::ForeignLayoutToken)
+        ));
+        assert_eq!(module.instruction_count(), 1);
+        assert_eq!(other.instruction_count(), 0);
+        owned.verify()?;
+        other.verify()?;
+        Ok(())
+    }
 
     /// Accepts only the parameter-erased label form. Passing a recovered
     /// label here is a compile-time assertion that the erased `TryFrom`

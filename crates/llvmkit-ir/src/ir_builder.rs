@@ -911,7 +911,7 @@ where
     /// The builder holds `key` `&mut` for as long as it lives
     /// ([`LayoutToken`]): one builder per module at a time.
     pub fn new(key: &'m mut LayoutToken<'ctx, B>) -> Self {
-        IrBuilder::with_folder_unkeyed(key.module(), ConstantFolder)
+        IrBuilder::with_folder(key, ConstantFolder)
     }
 
     /// Construct an unpositioned, typed-return builder. Use this
@@ -929,22 +929,7 @@ where
     where
         R: ReturnMarker,
     {
-        IrBuilder::with_folder_unkeyed(key.module(), ConstantFolder)
-    }
-
-    /// Crate-internal: a builder over `module` that borrows no
-    /// [`LayoutToken`], its `'m` free for the caller to bind. For library
-    /// code that already holds the permission further up: a keyed edit
-    /// building its own branch (the split routines), or a pass context,
-    /// whose `builder_at` binds `'m` to a `&mut` borrow of the context.
-    /// Never handed to a caller unbound.
-    pub(crate) fn new_for_unkeyed<R>(
-        module: &'ctx Module<B, Unverified>,
-    ) -> IrBuilder<'m, 'ctx, B, ConstantFolder, Unpositioned, R>
-    where
-        R: ReturnMarker,
-    {
-        IrBuilder::with_folder_unkeyed(module, ConstantFolder)
+        IrBuilder::with_folder(key, ConstantFolder)
     }
 
     /// Construct an unpositioned builder from a Rust function-pointer
@@ -955,7 +940,7 @@ where
     where
         Sig: FunctionSignature,
     {
-        IrBuilder::with_folder_unkeyed(key.module(), ConstantFolder)
+        IrBuilder::with_folder(key, ConstantFolder)
     }
 }
 
@@ -1002,11 +987,11 @@ where
     F: IrBuilderFolder<'ctx, B>,
     R: ReturnMarker,
 {
-    /// Crate-internal [`with_folder`](Self::with_folder) that borrows no
-    /// [`LayoutToken`]; see [`IrBuilder::new_for_unkeyed`] for who may call it.
-    pub(crate) fn with_folder_unkeyed(module: &'ctx Module<B, Unverified>, folder: F) -> Self {
+    /// Construct an unpositioned builder using a caller-supplied folder,
+    /// holding `key` `&mut` for as long as it lives ([`LayoutToken`]).
+    pub fn with_folder(key: &'m mut LayoutToken<'ctx, B>, folder: F) -> Self {
         Self {
-            module: module.core_ref(),
+            module: key.module().core_ref(),
             _key: PhantomData,
             publication: Default::default(),
             insert_block: None,
@@ -1016,11 +1001,74 @@ where
             _state: PhantomData,
         }
     }
+}
 
-    /// Construct an unpositioned builder using a caller-supplied folder,
-    /// holding `key` `&mut` for as long as it lives ([`LayoutToken`]).
-    pub fn with_folder(key: &'m mut LayoutToken<'ctx, B>, folder: F) -> Self {
-        Self::with_folder_unkeyed(key.module(), folder)
+/// The SSA session owns its insertion point across switches. Only a
+/// reference to the positioned builder can leave this cursor. The layout
+/// loan stays here through every reposition, clear and PHI insertion.
+pub(super) struct SsaCursor<'session, 'ctx, B, F, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    R: ReturnMarker,
+{
+    layout: &'session mut LayoutToken<'ctx, B>,
+    positioned: Option<IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>>,
+}
+
+impl<'session, 'ctx, B, F, R> SsaCursor<'session, 'ctx, B, F, R>
+where
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    R: ReturnMarker,
+{
+    pub(super) fn new(layout: &'session mut LayoutToken<'ctx, B>) -> Self {
+        Self {
+            layout,
+            positioned: None,
+        }
+    }
+
+    pub(super) fn module(&self) -> &'ctx Module<B, Unverified> {
+        self.layout.module()
+    }
+
+    pub(super) fn current(&self) -> Option<&IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>> {
+        self.positioned.as_ref()
+    }
+
+    pub(super) fn position(&mut self, block: BlockId<R, B>, folder: F) -> IrResult<()> {
+        let next = IrBuilder::with_folder(self.layout, folder).position_at_end_dyn(block)?;
+        // Keep the admitted point inside the owner of the layout loan.
+        // Its handles borrow the module and its use borrows this cursor.
+        self.positioned = Some(IrBuilder {
+            module: next.module,
+            _key: PhantomData,
+            publication: next.publication,
+            insert_block: next.insert_block,
+            insert_before: next.insert_before,
+            folder: next.folder,
+            fmf: next.fmf,
+            _state: PhantomData,
+        });
+        Ok(())
+    }
+
+    /// A custom folder's destructor can run user code. A terminator
+    /// releases it only after the publication has completed.
+    pub(super) fn clear(&mut self) -> Option<F> {
+        self.positioned.take().map(|builder| builder.folder)
+    }
+
+    pub(super) fn make_phi(
+        &mut self,
+        edit: &crate::module::PendingSemanticEdit<'_>,
+        block: ValueSlot,
+        ty: TypeSlot,
+    ) -> ValueSlot {
+        IrBuilder::new(self.layout)
+            .make_phi_in_block(edit, block, ty)
+            .slot_trusting_same_module()
     }
 }
 
@@ -1127,15 +1175,9 @@ where
     /// builder mints, and every operand it admits, is re-minted at.
     #[inline]
     pub(crate) fn mutable_ref(&self) -> ModuleRef<'ctx, B, Mutable> {
-        // capability (proof): an IrBuilder is minted from the module's
-        // `LayoutToken`, borrowed `&mut` (`IrBuilder::new` / `new_for` /
-        // `new_for_return` / `with_folder`, and `IrBuilder::at_end`, which
-        // also refuses a block of another module with
-        // `IrError::ForeignValueId`), or, crate-internally, from a
-        // `&Module<B, Unverified>` (`new_for_unkeyed` / `with_folder_unkeyed`);
-        // only a holder of the module's mutation authority has either. Every
-        // other constructor moves an existing builder's module. So it holds
-        // the module's mutation authority for its whole life.
+        // capability (proof): every constructor borrows a LayoutToken
+        // exclusively or moves an existing builder's module. SsaCursor
+        // retains its layout loan and lends the stored builder by reference.
         ModuleRef::from(self.schema_view()).mutable_at_marked_boundary()
     }
 
@@ -4747,6 +4789,11 @@ where
         // builder's module, so it is re-minted here with no module check.
         let aggregate = aggregate.as_erased().reminted_trusting_same_module(module);
         let value = value.lower(module).value();
+        // FieldArg is open. Its conversion can catch an interrupted edit
+        // through this same builder before the trusted fold runs.
+        self.module
+            .require_publishable()
+            .map_err(crate::NamedPublicationError::from)?;
         if module.retired(aggregate.slot_trusting_same_module())
             || module.retired(value.slot_trusting_same_module())
         {
@@ -13283,6 +13330,36 @@ fn walk_aggregate_for_builder(
 mod tests {
     use super::*;
     use crate::Linkage;
+
+    /// llvmkit-specific. IRBuilderBase::SetInsertPoint has no layout
+    /// token. An SSA cursor must borrow one and keep the current point
+    /// when admission of a new block fails.
+    #[test]
+    fn ssa_cursor_holds_layout_across_failed_reposition() -> IrResult<()> {
+        let mut owned = Module::dynamic("cursor");
+        let mut key = owned.layout_token();
+        let module = key.module();
+        let id = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let function = module.resolve(id)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let exit = function.append_basic_block(&mut key, "exit")?;
+        let target = exit.id();
+        IrBuilder::at_end(&mut key, exit)?.ret_void()?;
+        let mut cursor = SsaCursor::new(&mut key);
+        cursor.position(entry.id(), ConstantFolder)?;
+        assert!(matches!(
+            cursor.position(target, ConstantFolder),
+            Err(IrError::Builder(BuilderError::PositionAfterTerminator))
+        ));
+        let current = cursor.current().unwrap();
+        assert_eq!(current.insert_block().id(), entry.id());
+        current.typed_alloca::<i32, _>("slot")?;
+        IrBuilder::at_end(&mut key, entry)?.br(target)?;
+        owned.verify()?;
+        Ok(())
+    }
 
     /// Hostile in-crate folder simulating a *buggy* native typed-hook
     /// override -- the class of bug `ConstantFolder`'s own native typed

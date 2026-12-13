@@ -50,7 +50,7 @@
 //! [`SsaState`] carries the Braun bookkeeping and is an owned, `Send`,
 //! `Clone`, lifetime-free value: a real lifter stores it in a struct
 //! field and snapshots/restores the whole variable environment per
-//! branch. The working builder is minted from `(&module, function,
+//! branch. The working builder is minted from `(&mut layout, function,
 //! &mut state)` and dropped again between steps.
 
 use crate::Branded;
@@ -71,7 +71,7 @@ use super::instruction::{Instruction, InstructionKindData, state::Attached};
 use super::int_width::{IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth};
 use super::ir_builder::constant_folder::ConstantFolder;
 use super::ir_builder::folder::IrBuilderFolder;
-use super::ir_builder::{IntoReturnValue, PositionedAtEnd};
+use super::ir_builder::{IntoReturnValue, PositionedAtEnd, SsaCursor};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{Invariant, Module, ModuleBrand, ModuleId, ModuleRef, Unverified};
 use super::r#type::TypeSlot;
@@ -613,7 +613,6 @@ where
     F: IrBuilderFolder<'ctx, B> + Clone,
     R: ReturnMarker,
 {
-    module: &'ctx Module<B, Unverified>,
     function: FunctionValue<'ctx, R, B>,
     folder: F,
     /// The cursor, as data: `None` = unpositioned. Every operation that
@@ -631,7 +630,7 @@ where
     /// about "the position is data" is given up.
     ///
     /// [`IrBuilder`]: crate::IrBuilder
-    cursor: Option<super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>>,
+    cursor: SsaCursor<'s, 'ctx, B, F, R>,
     state: &'s mut SsaState<B>,
     /// Resuming a snapshot revalidates the blocks it actually touches.
     /// The builder's exclusive layout loan protects the checked sets,
@@ -640,11 +639,6 @@ where
     checked_predecessors: Option<CheckedPredecessors>,
     declaration_scope: u64,
     writer_revision: core::cell::Cell<u64>,
-    /// The borrow of the module's [`LayoutToken`](crate::LayoutToken), taken
-    /// `&'s mut` by the constructors: this session is the module's one
-    /// editor for as long as it lives, so the builders it makes internally
-    /// cannot be invalidated by an edit elsewhere.
-    _key: core::marker::PhantomData<&'s mut ()>,
 }
 
 /// Prints the session's *position*, not its contents: which function is being
@@ -661,7 +655,7 @@ where
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("SsaBuilder")
             .field("function", &self.function.name())
-            .field("positioned", &self.cursor.is_some())
+            .field("positioned", &self.cursor.current().is_some())
             .finish()
     }
 }
@@ -709,16 +703,14 @@ where
             return Err(IrError::SsaForeignFunction);
         }
         Ok(SsaBuilder {
-            module,
             function,
             folder,
-            cursor: None,
+            cursor: SsaCursor::new(key),
             checked_predecessors: (!state.block_order.is_empty())
                 .then_some(CheckedPredecessors::Inline([None; 4])),
             state,
             declaration_scope: module.next_ssa_builder_id()?,
             writer_revision: core::cell::Cell::new(0),
-            _key: core::marker::PhantomData,
         })
     }
 }
@@ -763,7 +755,8 @@ where
             .symbol_table
             .prepare_local_name(&name)?;
         let edit = self
-            .module
+            .cursor
+            .module()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         let block = self.function.insert_basic_block_unchecked(
@@ -814,7 +807,7 @@ where
         ty: IntType<'ctx, super::int_width::IntDyn, B, impl Capability>,
         name: Name,
     ) -> IrResult<IntVariable<super::int_width::IntDyn, B>> {
-        let ty = ty.slot_in(self.module.id())?;
+        let ty = ty.slot_in(self.cursor.module().id())?;
         Ok(self.declare_var_raw(ty, name, false).into())
     }
 
@@ -824,7 +817,7 @@ where
         ty: IntType<'ctx, super::int_width::IntDyn, B, impl Capability>,
         name: Name,
     ) -> IrResult<IntVariable<super::int_width::IntDyn, B>> {
-        let ty = ty.slot_in(self.module.id())?;
+        let ty = ty.slot_in(self.cursor.module().id())?;
         Ok(self.declare_var_raw(ty, name, true).into())
     }
 
@@ -853,7 +846,7 @@ where
         ty: FloatType<'ctx, super::float_kind::FloatDyn, B, impl Capability>,
         name: Name,
     ) -> IrResult<FloatVariable<super::float_kind::FloatDyn, B>> {
-        let ty = ty.slot_in(self.module.id())?;
+        let ty = ty.slot_in(self.cursor.module().id())?;
         Ok(self.declare_var_raw(ty, name, false).into())
     }
 
@@ -863,7 +856,7 @@ where
         ty: FloatType<'ctx, super::float_kind::FloatDyn, B, impl Capability>,
         name: Name,
     ) -> IrResult<FloatVariable<super::float_kind::FloatDyn, B>> {
-        let ty = ty.slot_in(self.module.id())?;
+        let ty = ty.slot_in(self.cursor.module().id())?;
         Ok(self.declare_var_raw(ty, name, true).into())
     }
 
@@ -873,7 +866,11 @@ where
         &mut self,
         name: Name,
     ) -> PointerVariable<crate::Space<0>, B> {
-        let ty = self.module.ptr_type_in::<0>().slot_trusting_same_module();
+        let ty = self
+            .cursor
+            .module()
+            .ptr_type_in::<0>()
+            .slot_trusting_same_module();
         self.declare_var_raw(ty, name, false).into()
     }
 
@@ -882,7 +879,11 @@ where
         &mut self,
         name: Name,
     ) -> PointerVariable<crate::Space<0>, B> {
-        let ty = self.module.ptr_type_in::<0>().slot_trusting_same_module();
+        let ty = self
+            .cursor
+            .module()
+            .ptr_type_in::<0>()
+            .slot_trusting_same_module();
         self.declare_var_raw(ty, name, true).into()
     }
 
@@ -893,7 +894,7 @@ where
         ty: PointerType<'ctx, A, B, impl Capability>,
         name: Name,
     ) -> IrResult<PointerVariable<A, B>> {
-        let ty = ty.slot_in(self.module.id())?;
+        let ty = ty.slot_in(self.cursor.module().id())?;
         Ok(self.declare_var_raw(ty, name, false).into())
     }
 
@@ -903,7 +904,7 @@ where
         ty: PointerType<'ctx, A, B, impl Capability>,
         name: Name,
     ) -> IrResult<PointerVariable<A, B>> {
-        let ty = ty.slot_in(self.module.id())?;
+        let ty = ty.slot_in(self.cursor.module().id())?;
         Ok(self.declare_var_raw(ty, name, true).into())
     }
 
@@ -941,7 +942,7 @@ where
     /// reference carries that module's authority.
     #[inline]
     fn module_ref(&self) -> ModuleRef<'ctx, B> {
-        self.module.capability_ref()
+        self.cursor.module().capability_ref()
     }
 
     /// The SSA layer's boundary for a caller's block: it must come from this
@@ -1019,7 +1020,7 @@ where
         {
             return Err(IrError::SsaForeignVariable);
         }
-        self.module.core_ref().require_coherent()
+        self.cursor.module().core_ref().require_coherent()
     }
 
     fn admit_definition(&self, slot: ValueSlot) -> IrResult<()> {
@@ -1109,17 +1110,13 @@ where
         // still open, so the strict builder's own guarantee is enforced
         // at every reposition rather than assumed from a token this
         // layer had been hoarding.
-        self.cursor = Some(
-            super::ir_builder::IrBuilder::with_folder_unkeyed(self.module, self.folder.clone())
-                .position_at_end_dyn(block.id)?,
-        );
-        Ok(())
+        self.cursor.position(block.id, self.folder.clone())
     }
 
     /// `true` while the cursor names a block.
     #[inline]
     pub fn is_positioned(&self) -> bool {
-        self.cursor.is_some()
+        self.cursor.current().is_some()
     }
 
     /// Clear the cursor without emitting anything. The block keeps its
@@ -1127,7 +1124,7 @@ where
     /// for it.
     #[inline]
     pub fn clear_position(&mut self) {
-        self.cursor = None;
+        drop(self.cursor.clear());
     }
 
     /// Seal every remaining unsealed block (draining their incomplete
@@ -1142,10 +1139,10 @@ where
     /// error names the block the caller was mid-way through rather than
     /// whichever unfilled block happens to come first in creation order.
     pub fn finish(mut self) -> IrResult<()> {
-        self.module.core_ref().require_coherent()?;
+        self.cursor.module().core_ref().require_coherent()?;
         if let Some(open) = self
             .cursor
-            .as_ref()
+            .current()
             .map(|b| b.insert_block().slot_trusting_same_module())
         {
             return Err(IrError::SsaUnfilledBlock {
@@ -1219,8 +1216,8 @@ where
     fn positioned(
         &self,
     ) -> IrResult<&super::ir_builder::IrBuilder<'ctx, 'ctx, B, F, PositionedAtEnd, R>> {
-        self.module.core_ref().require_coherent()?;
-        self.cursor.as_ref().ok_or(IrError::SsaUnpositioned)
+        self.cursor.module().core_ref().require_coherent()?;
+        self.cursor.current().ok_or(IrError::SsaUnpositioned)
     }
 
     /// The block the cursor names, as a copyable [`SsaBlock`] handle
@@ -1412,7 +1409,8 @@ where
         let cursor = self.positioned()?;
         let src = cursor.insert_block().slot_trusting_same_module();
         let edit = self
-            .module
+            .cursor
+            .module()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         cursor.link_ssa_terminator(&edit, kind);
@@ -1420,7 +1418,7 @@ where
             self.state.preds.entry(target).or_default().push(src);
         }
         self.state.filled.insert(src);
-        let consumed = self.cursor.take();
+        let consumed = self.cursor.clear();
         edit.complete();
         // A custom folder can have its own Drop implementation.
         drop(consumed);
@@ -1455,7 +1453,7 @@ where
         self.positioned()?;
         let cond = cond
             .into_int_value(self.module_ref())?
-            .slot_in(self.module.id())?;
+            .slot_in(self.cursor.module().id())?;
         self.admit_definition(cond)?;
         self.terminate(InstructionKindData::Br(BranchInstData {
             kind: crate::publication_cell::PublicationStorage::new(BranchKind::Conditional {
@@ -1496,7 +1494,7 @@ where
     {
         let default = self.admit_target(&default_dest)?;
         let cond = cond.into_int_value(self.module_ref())?;
-        let slot = cond.slot_in(self.module.id())?;
+        let slot = cond.slot_in(self.cursor.module().id())?;
         self.admit_definition(slot)?;
         let mut payload = SwitchInstData::new(slot, default);
         *payload.cases.get_mut() = cases
@@ -1504,7 +1502,7 @@ where
             .map(|(case_value, target)| {
                 let target = self.admit_target(&target)?;
                 let lifted = case_value.into_constant_int(cond.ty()).into_ir_result()?;
-                let value = lifted.slot_in(self.module.id())?;
+                let value = lifted.slot_in(self.cursor.module().id())?;
                 cond.as_erased()
                     .ty()
                     .require_match(lifted.as_erased().ty())?;
@@ -1811,7 +1809,8 @@ where
             if fresh {
                 crate::instr_types::HungOffOperands::Phi.require_room(0, incoming.len())?;
                 let edit = self
-                    .module
+                    .cursor
+                    .module()
                     .core_ref()
                     .begin_publication(Some(&self.writer_revision))?;
                 for (value, predecessor) in incoming {
@@ -1838,7 +1837,8 @@ where
         let users = self.phi_user_ids(phi);
         let handle = Instruction::<Attached, B>::from_parts(phi, self.module_ref());
         let edit = self
-            .module
+            .cursor
+            .module()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         handle.replace_and_erase_in(&edit, replacement);
@@ -1885,14 +1885,12 @@ where
             .data()
             .symbol_table
             .prepare_local_name(&data.name)?;
-        let builder = super::ir_builder::IrBuilder::new_for_unkeyed::<Dyn>(self.module);
         let edit = self
-            .module
+            .cursor
+            .module()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
-        let phi = builder
-            .make_phi_in_block(&edit, block, data.ty)
-            .slot_trusting_same_module();
+        let phi = self.cursor.make_phi(&edit, block, data.ty);
         name.publish(&edit, phi);
         self.state.created_phis.insert(phi);
         self.state.phi_var.insert(phi, var);

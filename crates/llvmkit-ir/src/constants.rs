@@ -1223,6 +1223,9 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, Cap: Capability>
             }
             ids.push(value.slot_trusting_same_module());
         }
+        // The matching body writer can be used by the caller's iterator,
+        // even when it returns None or drops at the end of the loop.
+        self.module.module().require_publishable()?;
         if u64::try_from(ids.len()).unwrap_or_else(|_| unreachable!("element count fits in u64"))
             != expected_len
         {
@@ -1286,6 +1289,8 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, Cap: Capability>
             }
             ids.push(value.slot_trusting_same_module());
         }
+        // Recheck after the caller's iterator, as in fold_array.
+        self.module.module().require_publishable()?;
         if ids.len() != count {
             return Err(IrError::OperandWidthMismatch {
                 lhs: u32::try_from(count).unwrap_or(u32::MAX),
@@ -1356,6 +1361,8 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, Cap: Capability>
             }
             ids.push(value.slot_trusting_same_module());
         }
+        // Recheck after the caller's iterator, as in fold_array.
+        self.module.module().require_publishable()?;
         let n = ids.len();
         let expected = usize::try_from(self.min_len().get())
             .unwrap_or_else(|_| unreachable!("vector lane count fits in usize"));
@@ -1563,6 +1570,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ConstantExpressions<'_, 'ctx, B
             mask: mask.into_iter().collect::<Vec<_>>().into_boxed_slice(),
             flags: canonical_constant_expr_flags(options.constant_flags().clone()),
         };
+        // The operand, index and mask iterators can all run client code.
+        // Even a fold may publish a new constant user.
+        module.module().require_publishable()?;
         canonicalize_constant_expr_data(publication, module.module(), &mut data)?;
         if let Some(folded) = fold_constant_expr_data(publication, module, result_ty, &data)? {
             return Ok(folded);

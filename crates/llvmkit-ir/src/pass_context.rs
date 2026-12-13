@@ -829,7 +829,7 @@ where
     'ctx: 'm,
     'ctx: 'r,
 {
-    module: &'m Module<B, Unverified>,
+    layout: LayoutToken<'m, B>,
     function: FunctionView<'m, B>,
     results: R::ResultRefs<'r>,
     /// The observed key at editor entry covers body edits and constant
@@ -897,13 +897,13 @@ where
     'ctx: 'r,
 {
     #[inline]
-    pub(crate) fn new(
-        module: &'m Module<B, Unverified>,
+    pub(super) fn new(
+        layout: LayoutToken<'m, B>,
         function: FunctionView<'m, B>,
         results: R::ResultRefs<'r>,
     ) -> Self {
         Self {
-            module,
+            layout,
             function,
             results,
             start: function.module().analysis_revision(),
@@ -932,8 +932,8 @@ where
         declarations: &[PhiInsertion<'_, B>],
     ) -> IrResult<Vec<ValueId<B>>> {
         let values = insert_phi_batch(
-            self.module_mut(),
-            self.function(),
+            &mut self.layout,
+            self.function,
             declarations,
             &self.writer_revision,
         )?;
@@ -959,7 +959,7 @@ where
         definitions: &[crate::SsaDefinition<B>],
     ) -> IrResult<crate::SsaRepairResult<B>> {
         crate::ssa_repair::resolve(
-            self.module,
+            self.module_mut(),
             self.function,
             position,
             result_type,
@@ -976,7 +976,7 @@ where
     pub fn eliminate_redundant_loads(&mut self, plan: RedundantLoads<B>) -> IrResult<()> {
         let replacements = plan.admit(self.function())?;
         let edit = self
-            .module
+            .module_mut()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         // Simultaneous substitutions from a single read. All replacements
@@ -985,7 +985,7 @@ where
         for (redundant, previous) in replacements {
             let load = Instruction::<state::Attached, B>::from_parts(
                 redundant,
-                self.module.capability_ref(),
+                self.module_mut().capability_ref(),
             );
             load.replace_and_erase_in(&edit, previous);
         }
@@ -1003,7 +1003,7 @@ where
         anchor: PlacedInstruction<'m, B, A>,
         name: &str,
     ) -> IrResult<ValueId<B>> {
-        let source = target.admit(self.module.module_ref())?;
+        let source = target.admit(self.module_mut().module_ref())?;
         self.clone_computation_before(source, anchor, name)
     }
 
@@ -1031,7 +1031,7 @@ where
             return Err(InstructionCloneError::InvalidAnchor.into());
         }
         let block = self
-            .module
+            .module_mut()
             .resolve(anchor.block())?
             .to_block::<Terminated>();
         // Verifier::verifyMustTailCall requires the suffix to stay contiguous.
@@ -1067,12 +1067,12 @@ where
             }
         }
 
-        let module = self.module.capability_ref();
-        let context = self.module.core_ref().context();
+        let module = self.module_mut().capability_ref();
+        let context = self.module_mut().core_ref().context();
         let ValueKindData::Instruction(instruction) = &context.value_data(source_slot).kind else {
             unreachable!("source was admitted as an instruction");
         };
-        let core = self.module.core_ref();
+        let core = self.module_mut().core_ref();
         let writer = Some(&self.writer_revision);
         let insert = |edit: &crate::module::PendingSemanticEdit<'_>, binding| -> IrResult<_> {
             let id = super::instruction::push_instruction(
@@ -1134,7 +1134,7 @@ where
         observed: &OperandTarget<B>,
         replacement: ValueId<B>,
     ) -> IrResult<()> {
-        let module = self.module.capability_ref();
+        let module = self.module_mut().capability_ref();
         let admitted = observed.admit(module)?;
         let user = admitted.user;
         self.require_local_instruction(&user)?;
@@ -1157,7 +1157,7 @@ where
         if !DominatorTree::new(function).dominates_use(replacement, current) {
             return Err(OperandEditError::NotDominating.into());
         }
-        let context = self.module.core_ref().context();
+        let context = self.module_mut().core_ref().context();
         let ValueKindData::Instruction(instruction) = &context.value_data(user_slot).kind else {
             unreachable!("the admitted view names an instruction");
         };
@@ -1178,7 +1178,7 @@ where
             }
         }
         let edit = self
-            .module
+            .module_mut()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         super::instruction::rewrite_matching_operand_cells(
@@ -1209,7 +1209,7 @@ where
         observed: &PhiIncomingTarget<B>,
         replacement: ValueId<B>,
     ) -> IrResult<()> {
-        let module = self.module.capability_ref();
+        let module = self.module_mut().capability_ref();
         let view = observed.admit(module)?;
         self.require_local_instruction(&view)?;
         let result = view.slot_trusting_same_module();
@@ -1226,7 +1226,7 @@ where
             return Err(BlockError::BlockNotInFunction.into());
         }
         let target = view.parent_slot().ok_or(IrError::InstructionHasNoParent)?;
-        let context = self.module.core_ref().context();
+        let context = self.module_mut().core_ref().context();
         let ValueKindData::Instruction(instruction) = &context.value_data(result).kind else {
             unreachable!("a PHI view names an instruction");
         };
@@ -1263,7 +1263,7 @@ where
             target,
         )?;
         let edit = self
-            .module
+            .module_mut()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         instruction.invalidate_match();
@@ -1304,20 +1304,16 @@ where
     /// [`ModuleEditor::module`].
     #[inline]
     pub fn module(&self) -> ModuleView<'m, B> {
-        self.module.as_view()
+        self.module_mut().as_view()
     }
 
-    /// Mutation-capable module token for saved-handle mutators / the IR builder.
-    ///
-    /// `pub(crate)` on purpose: this token carries the module's declaration
-    /// surface, which the `PatchBody` floor ("everything but the body of this
-    /// function is preserved") does not account for. Pass authors reach types
-    /// through [`Self::module`], and a positioned builder through
-    /// [`Self::builder_before`] (before one of this function's instructions)
-    /// or [`Self::builder_at`] (a saved [`InsertPoint`]).
+    /// Borrow the unverified module for internal operand and payload access.
+    /// Constructing a builder also requires an exclusive loan of the layout.
+    /// Pass authors use [`Self::module`] for types and [`Self::builder_before`]
+    /// or [`Self::builder_at`] for insertion in this function.
     #[inline]
     pub(crate) fn module_mut(&self) -> &'m Module<B, Unverified> {
-        self.module
+        self.layout.module()
     }
 
     /// A builder positioned before `anchor`, an instruction of this function.
@@ -1345,14 +1341,14 @@ where
         &mut self,
         anchor: PlacedInstruction<'m, B, C2>,
     ) -> IrResult<IrBuilder<'_, 'm, B, ConstantFolder, InPass<PositionedBefore>, Dyn>> {
-        let builder = IrBuilder::new_for_unkeyed::<Dyn>(self.module).position_before(anchor)?;
-        self.lend(builder)
+        let builder = IrBuilder::new(&mut self.layout).position_before(anchor)?;
+        Self::lend(self.function, builder)
     }
 
     /// Check that the insertion point belongs to this function and restrict
     /// the lent builder to its body.
     fn lend<'s, P, R2>(
-        &'s mut self,
+        function: FunctionView<'m, B>,
         builder: IrBuilder<'s, 'm, B, ConstantFolder, P, R2>,
     ) -> IrResult<IrBuilder<'s, 'm, B, ConstantFolder, InPass<P>, R2>>
     where
@@ -1360,7 +1356,7 @@ where
         R2: ReturnMarker,
     {
         // Internal: the pass's own function, read in its own module.
-        let own_function = self.function.as_function().slot_trusting_same_module();
+        let own_function = function.as_function().slot_trusting_same_module();
         if builder.insert_block().parent_id() != Some(own_function) {
             return Err(BlockError::BlockNotInFunction.into());
         }
@@ -1391,8 +1387,8 @@ where
     {
         // The builder's key borrow is this `&mut self`: while it lives, no
         // other context edit, and no second builder, can run on the function.
-        let builder = IrBuilder::new_for_unkeyed::<R2>(self.module).restore_insert_point(ip)?;
-        self.lend(builder)
+        let builder = IrBuilder::new_for::<R2>(&mut self.layout).restore_insert_point(ip)?;
+        Self::lend(self.function, builder)
     }
 
     /// Erase a non-terminator instruction from its parent block, deregistering
@@ -1427,7 +1423,7 @@ where
             return Err(IrError::InstructionStillUsed);
         }
         let edit = self
-            .module
+            .module_mut()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         self.erase_unused_in(&edit, id);
@@ -1438,13 +1434,14 @@ where
     // The caller has admitted an attached non-terminator, armed publication
     // and ruled out every remaining use, including debug records.
     fn erase_unused_in(&mut self, edit: &crate::module::PendingSemanticEdit<'_>, id: ValueSlot) {
-        let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
+        let inst =
+            Instruction::<state::Attached, B>::from_parts(id, self.module_mut().capability_ref());
         // Capture operand ids before erasing (erase drops their uses). Push them
         // all unconditionally — `Worklist::pop` is panic-safe and skips any id that
         // is not an instruction (constant/param operands), so no filter is needed
         // here. Then remove `id` itself so the erased instruction never surfaces.
         if let Some(wl) = self.worklist.as_mut() {
-            let tag = self.module.id();
+            let tag = edit.core().id();
             for op_id in inst.as_view().operand_ids() {
                 wl.push(ValueId::from_raw(tag, op_id));
             }
@@ -1462,14 +1459,14 @@ where
         target: &NonTerminator<'m, B, C2>,
     ) -> IrResult<bool> {
         let id = self.admit_instruction(&target.as_view())?;
-        let instruction = InstructionView::from_parts(id, self.module.capability_ref());
+        let instruction = InstructionView::from_parts(id, self.module_mut().capability_ref());
         let Some(plan) = prepare_dead_instruction(&instruction) else {
             return Ok(false);
         };
         // A debug record may be the only remaining use. Reserve before
         // changing *any* record and guard the entire salvage and unlink.
         let edit = self
-            .module
+            .module_mut()
             .core_ref()
             .begin_publication(Some(&self.writer_revision))?;
         salvage_debug_info(&edit, plan);
@@ -1498,7 +1495,7 @@ where
     pub fn body_instructions(
         &self,
     ) -> impl Iterator<Item = NonTerminator<'m, B, ReadOnly>> + use<'m, 'r, 'ctx, B, R> {
-        let module = self.module.module_ref();
+        let module = self.module_mut().module_ref();
         self.function
             .as_function()
             .basic_blocks()
@@ -1529,7 +1526,7 @@ where
         C2: Capability,
     {
         let id = self.admit_instruction(view)?;
-        let replacement = replacement.into_erased_value(self.module.capability_ref())?;
+        let replacement = replacement.into_erased_value(self.module_mut().capability_ref())?;
         // Capture the former users only when a worklist is active — the
         // inactive path stays allocation-free. RAUW rewires these users.
         let users: Vec<ValueId<B>> = if self.worklist.is_some() {
@@ -1540,8 +1537,9 @@ where
         } else {
             Vec::new()
         };
-        let inst = Instruction::<state::Attached, B>::from_parts(id, self.module.capability_ref());
-        if !inst.replace_all_uses_in(self.module, Some(&self.writer_revision), replacement)? {
+        let inst =
+            Instruction::<state::Attached, B>::from_parts(id, self.module_mut().capability_ref());
+        if !inst.replace_all_uses_in(self.module_mut(), Some(&self.writer_revision), replacement)? {
             return Ok(());
         }
         if let Some(wl) = self.worklist.as_mut() {
@@ -1573,7 +1571,7 @@ where
         &self,
         instruction: &InstructionView<'m, B, C2>,
     ) -> IrResult<ValueSlot> {
-        let slot = instruction.slot_in(self.module.id())?;
+        let slot = instruction.slot_in(self.module_mut().id())?;
         self.require_local_instruction(instruction)?;
         Ok(slot)
     }
@@ -1697,7 +1695,7 @@ where
     /// `erase` removes them).
     #[inline]
     pub fn step(&mut self) -> Option<NonTerminator<'m, B, ReadOnly>> {
-        let module = self.patch.module.module_ref();
+        let module = self.patch.module_mut().module_ref();
         self.patch.worklist.as_mut()?.pop(module)
     }
 }
@@ -1844,13 +1842,13 @@ where
     'ctx: 'r,
 {
     #[inline]
-    pub(crate) fn new(
-        module: &'m Module<B, Unverified>,
+    pub(super) fn new(
+        layout: LayoutToken<'m, B>,
         function: FunctionView<'m, B>,
         results: R::ResultRefs<'r>,
     ) -> Self {
         Self {
-            patch: FnPatch::new(module, function, results),
+            patch: FnPatch::new(layout, function, results),
             cfg_updates: Vec::new(),
             repaired: Vec::new(),
         }
@@ -2545,7 +2543,7 @@ where
         let successors = crate::cfg::distinct_successors(crate::cfg::block_successors(&source));
 
         let (new_block, edit) = source.split_at_in(
-            self.patch.module_mut(),
+            &mut self.patch.layout,
             before,
             name,
             Some(&self.patch.writer_revision),
@@ -3460,10 +3458,9 @@ where
         // (4) All witnessed — create the phi at `block`'s phi head and record
         // every incoming. `make_phi_in_block` is cursor-independent, so an
         // Unpositioned builder is fine.
-        let builder = IrBuilder::new_for_unkeyed::<Dyn>(self.patch.module_mut());
-        let edit = self
-            .patch
-            .module_mut()
+        let module = self.patch.module_mut();
+        let builder = IrBuilder::new(&mut self.patch.layout);
+        let edit = module
             .core_ref()
             .begin_publication(Some(&self.patch.writer_revision))?;
         let phi_val = builder.make_phi_in_block(&edit, target_id, ty_id);
@@ -4043,6 +4040,14 @@ impl MutatingFn for PatchBody {
         R: FunctionAnalysisList<'ctx, B>;
 
     #[inline]
+    fn borrow_token<'loan, 'm: 'loan, B: ModuleBrand>(
+        _: CrateOnly,
+        token: &'loan mut Self::Token<'m, B>,
+    ) -> Self::Token<'loan, B> {
+        token.reborrow()
+    }
+
+    #[inline]
     fn into_mutator<'m, 'r, 'ctx, B, R>(
         _: CrateOnly,
         token: Self::Token<'m, B>,
@@ -4074,6 +4079,14 @@ impl MutatingFn for ReshapeCfg {
         'ctx: 'r,
         B: ModuleBrand + 'ctx,
         R: FunctionAnalysisList<'ctx, B>;
+
+    #[inline]
+    fn borrow_token<'loan, 'm: 'loan, B: ModuleBrand>(
+        _: CrateOnly,
+        token: &'loan mut Self::Token<'m, B>,
+    ) -> Self::Token<'loan, B> {
+        token.reborrow()
+    }
 
     #[inline]
     fn into_mutator<'m, 'r, 'ctx, B, R>(
@@ -4379,7 +4392,7 @@ impl<'ctx, B: ModuleBrand> ModuleEditor<'ctx, B> {
     /// Borrow global editing authority for this module rewrite.
     pub fn globals(&mut self) -> Globals<'_, 'ctx, B> {
         Globals {
-            module: self.token.capability_ref(),
+            module: self.token.module().capability_ref(),
             loan: PhantomData,
         }
     }
@@ -4390,7 +4403,7 @@ impl<'ctx, B: ModuleBrand> PatchFunctions<'_, 'ctx, B> {
     /// A live function mutator excludes this loan.
     pub fn globals(&mut self) -> Globals<'_, 'ctx, B> {
         Globals {
-            module: self.token.capability_ref(),
+            module: self.token.module().capability_ref(),
             loan: PhantomData,
         }
     }
@@ -4400,25 +4413,30 @@ impl<'ctx, B: ModuleBrand> PatchFunctions<'_, 'ctx, B> {
 /// globals, or lend a function cursor. A publication in either scope
 /// invalidates the module's analyses.
 pub struct ModuleEditor<'m, B: ModuleBrand> {
-    token: &'m Module<B, Unverified>,
+    token: LayoutToken<'m, B>,
     before: AnalysisRevision,
 }
 
 impl<B: ModuleBrand> core::fmt::Debug for ModuleEditor<'_, B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ModuleEditor")
-            .field("module", &self.token.name())
+            .field("module", &self.token.module().name())
             .finish()
     }
 }
 
 impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     #[inline]
-    pub(crate) fn new(token: &'m Module<B, Unverified>) -> Self {
+    pub(super) fn new(token: LayoutToken<'m, B>) -> Self {
         Self {
+            before: token.module().as_view().analysis_revision(),
             token,
-            before: token.as_view().analysis_revision(),
         }
+    }
+
+    /// Keep layout authority within a reborrow of the editor.
+    pub(super) fn borrow_layout(&mut self) -> LayoutToken<'_, B> {
+        self.token.reborrow()
     }
 
     pub(crate) fn start_revision(&self) -> AnalysisRevision {
@@ -4428,14 +4446,14 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     /// Read-only module view.
     #[inline]
     pub fn module(&self) -> ModuleView<'m, B> {
-        self.token.as_view()
+        self.token.module().as_view()
     }
 
     /// Borrow the unverified module for existing type and metadata operations.
     /// Use [`Self::globals`] to declare or edit functions and other global values.
     #[inline]
     pub fn module_mut(&self) -> &'m Module<B, Unverified> {
-        self.token
+        self.token.module()
     }
 
     /// Walk every function *definition* in module order as a [`PatchBody`]
@@ -4469,9 +4487,8 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     #[inline]
     pub fn patch_functions(&mut self) -> IrResult<PatchFunctions<'_, 'm, B>> {
         Ok(PatchFunctions {
-            token: self.token,
             functions: ModuleFunctionViews::new(self.module())?,
-            _rewrite: PhantomData,
+            token: &mut self.token,
         })
     }
 
@@ -4485,9 +4502,8 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
     #[inline]
     pub fn reshape_functions(&mut self) -> IrResult<ReshapeFunctions<'_, 'm, B>> {
         Ok(ReshapeFunctions {
-            token: self.token,
             functions: ModuleFunctionViews::new(self.module())?,
-            _rewrite: PhantomData,
+            token: &mut self.token,
         })
     }
 
@@ -4520,11 +4536,8 @@ impl<'m, B: ModuleBrand> ModuleEditor<'m, B> {
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct PatchFunctions<'a, 'm, B: ModuleBrand> {
-    token: &'m Module<B, Unverified>,
+    token: &'a mut LayoutToken<'m, B>,
     functions: ModuleFunctionViews<'m, B>,
-    /// The `&mut` borrow of the [`ModuleEditor`] this cursor walks, which keeps
-    /// a second cursor from existing alongside it.
-    _rewrite: PhantomData<&'a mut ()>,
 }
 
 impl<B: ModuleBrand> PatchFunctions<'_, '_, B> {
@@ -4537,7 +4550,7 @@ impl<B: ModuleBrand> PatchFunctions<'_, '_, B> {
     #[inline]
     pub fn step(&mut self) -> Option<FnPatch<'_, '_, '_, B, ()>> {
         let function = self.functions.find(|f| f.entry_block().is_some())?;
-        Some(FnPatch::new(self.token, function, ()))
+        Some(FnPatch::new(self.token.reborrow(), function, ()))
     }
 }
 
@@ -4548,10 +4561,8 @@ impl<B: ModuleBrand> PatchFunctions<'_, '_, B> {
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct ReshapeFunctions<'a, 'm, B: ModuleBrand> {
-    token: &'m Module<B, Unverified>,
+    token: &'a mut LayoutToken<'m, B>,
     functions: ModuleFunctionViews<'m, B>,
-    /// The `&mut` borrow of the [`ModuleEditor`] this cursor walks.
-    _rewrite: PhantomData<&'a mut ()>,
 }
 
 impl<B: ModuleBrand> ReshapeFunctions<'_, '_, B> {
@@ -4560,7 +4571,7 @@ impl<B: ModuleBrand> ReshapeFunctions<'_, '_, B> {
     #[inline]
     pub fn step(&mut self) -> Option<FnReshape<'_, '_, '_, B, ()>> {
         let function = self.functions.find(|f| f.entry_block().is_some())?;
-        Some(FnReshape::new(self.token, function, ()))
+        Some(FnReshape::new(self.token.reborrow(), function, ()))
     }
 }
 
@@ -4673,7 +4684,7 @@ mod tests {
             2
         );
 
-        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key, function, results);
         let mut patch = cx.mutate();
         patch.erase(
             &dead_view
@@ -4727,7 +4738,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key, function, results);
         let patch = cx.mutate();
 
         // The read-only view carries the type constructors, and the type it
@@ -4780,7 +4791,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key.reborrow(), function, results);
         let mut patch = cx.mutate();
 
         assert!(!patch.is_dirty());
@@ -4788,7 +4799,7 @@ mod tests {
         assert!(!patch.is_dirty());
         assert!(patch.done().into_parts().0.are_all_preserved());
 
-        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key, function, results);
         let mut patch = cx.mutate();
         patch.builder_at(ip)?.alloca(i32_ty, "slot")?;
         assert!(patch.is_dirty());
@@ -4819,7 +4830,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key, function, results);
         let mut patch = cx.mutate();
         let terminator = patch
             .function()
@@ -4896,7 +4907,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, PatchBody, Reqs> = FnCx::new(key, function, results);
         let dt = cx.analysis::<DominatorTreeAnalysis, _>();
         let entry_view = function
             .entry_block()
@@ -4930,7 +4941,7 @@ mod tests {
         b.ret(x)?;
 
         let function = FunctionView::from(m.resolve(f)?);
-        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
+        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(key, function, ());
         let mut patch = cx.mutate();
 
         // Two non-terminators visited; the ret is never yielded. Erase each as
@@ -4978,7 +4989,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(key, function, results);
         let mut reshape = cx.mutate();
         // Erase the dead instruction so the revision changes; only then
         // does `done()` report the ReshapeCfg floor.
@@ -5018,7 +5029,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(key, function, results);
         let report = cx.mutate().done();
         let pa = report.into_parts().0;
         assert!(pa.checker::<DominatorTreeAnalysis>().preserved());
@@ -5068,7 +5079,7 @@ mod tests {
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
 
-        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(key, function, results);
         let mut reshape = cx.mutate();
 
         // Nothing recorded before any structural edit.
@@ -5139,7 +5150,7 @@ mod tests {
         );
 
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
-        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(key, function, results);
         let mut reshape = cx.mutate();
 
         // This hand-built editor has never been through pass admission.
@@ -5194,7 +5205,8 @@ mod tests {
         let before = function.module().analysis_revision();
         Reqs::prefetch(CrateOnly(()), &mut fam, function)?;
         let results = Reqs::collect(CrateOnly(()), &fam, function)?;
-        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> = FnCx::new(m, function, results);
+        let cx: FnCx<'_, '_, '_, _, ReshapeCfg, Reqs> =
+            FnCx::new(key.reborrow(), function, results);
         let mut reshape = cx.mutate();
         let entry = function.entry_block().unwrap();
         let ret = entry.instructions().next().unwrap();
@@ -5262,6 +5274,58 @@ mod tests {
         Ok(())
     }
 
+    /// llvmkit-specific. ModuleToFunctionPassAdaptor::run gives each
+    /// function pass a turn. Its body and CFG editors must take a layout
+    /// loan, even when a shared reference to the same module is in scope.
+    #[test]
+    fn function_editors_require_the_layout_loan() -> Result<(), IrError> {
+        let mut owned = crate::module_new!("function-editors")?;
+        let mut key = owned.layout_token();
+        let module = key.module();
+        let id = key
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?;
+        let entry = module.resolve(id)?.append_basic_block(&mut key, "entry")?;
+        IrBuilder::at_end(&mut key, entry)?.ret_void()?;
+        module.as_view().verify_for_pass()?;
+        let function = FunctionView::from(module.resolve(id.as_function())?);
+        let patch: <PatchBody as crate::FnAccess>::Token<'_, _> = key.reborrow();
+        let body = super::FnPatch::<_, ()>::new(patch, function, ());
+        assert!(body.done().into_parts().0.are_all_preserved());
+        let reshape: <ReshapeCfg as crate::FnAccess>::Token<'_, _> = key;
+        let cfg = super::FnReshape::<_, ()>::new(reshape, function, ());
+        assert!(cfg.done().into_parts().0.are_all_preserved());
+        owned.verify()?;
+        Ok(())
+    }
+
+    /// llvmkit-specific. PassManager::run lends the module to one pass
+    /// at a time. The rewrite token and the constructor must both require
+    /// layout authority, even for a caller inside this crate.
+    #[test]
+    fn module_editor_consumes_layout_authority() -> Result<(), IrError> {
+        fn issue<B: crate::ModuleBrand>(
+            layout: crate::LayoutToken<'_, B>,
+        ) -> super::ModuleEditor<'_, B> {
+            let token: <RewriteModule as crate::ModAccess>::Token<'_, B> = layout;
+            super::ModuleEditor::new(token)
+        }
+
+        let mut owned = crate::module_new!("module-editor")?
+            .verify()?
+            .into_pass_token();
+        let layout = owned.layout_token();
+        let module = layout.module();
+        let mut editor = issue(layout);
+        let before = editor.start_revision();
+        editor.globals().add_global("marker", 1_i32)?;
+        assert!(!module.as_view().matches_analysis_revision(before));
+        assert_eq!(module.globals()?.len(), 1);
+        editor.done();
+        owned.verify()?;
+        Ok(())
+    }
+
     /// A [`RewriteModule`] [`ModCx`] transitions through `mutate()` into a
     /// [`super::ModuleEditor`], adds a global straight through the raw module token
     /// (no sugar), and its `done()` reports the `none()` floor — nothing
@@ -5290,7 +5354,7 @@ mod tests {
         let before = module.analysis_revision();
 
         let cx: ModCx<'_, '_, '_, '_, _, RewriteModule, ()> =
-            ModCx::new(module, m, (), &mam, &mut fam);
+            ModCx::new(module, key, (), &mam, &mut fam);
         let mut r = cx.mutate();
         r.globals().add_global("g", i32_ty.const_zero())?;
 
@@ -5361,7 +5425,7 @@ mod tests {
         let dead_by_fn = [(fv1, dead1_view), (fv2, dead2_view)];
 
         let cx: ModCx<'_, '_, '_, '_, _, RewriteModule, ()> =
-            ModCx::new(module, m, (), &mam, &mut fam);
+            ModCx::new(module, key, (), &mam, &mut fam);
         let mut r = cx.mutate();
 
         // The cursor lends one mutator at a time, so its views do not outlive
@@ -5426,7 +5490,7 @@ mod tests {
         b.ret(x)?;
 
         let function = FunctionView::from(m.resolve(f)?);
-        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
+        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(key, function, ());
         let mut patch = cx.mutate();
 
         // Seed + drain once: only `c` is dead initially, but erasing it makes
@@ -5473,7 +5537,7 @@ mod tests {
         let b_id = m.resolve(bb)?.slot_trusting_same_module();
 
         let function = FunctionView::from(m.resolve(f)?);
-        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(m, function, ());
+        let cx: FnCx<'_, '_, '_, _, PatchBody, ()> = FnCx::new(key, function, ());
         let mut patch = cx.mutate();
 
         // Seed [a, b]; drain the seed WITHOUT erasing, saving `b`'s handle.

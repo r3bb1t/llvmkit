@@ -22,8 +22,8 @@ use crate::passes::pass_pipeline::{
     AA_EVAL, NO_OP_FUNCTION, NO_OP_MODULE, PRINT_MEMORYSSA, REQUIRE_DOMTREE, VERIFY_MEMORYSSA,
 };
 use crate::{
-    CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, Module, ModuleBrand, ModuleView,
-    PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, Unverified, VerifiedRead,
+    CrateOnly, Dyn, FunctionId, Inspect, IrError, IrResult, LayoutToken, ModuleBrand, ModuleView,
+    PatchBody, PreservedAnalyses, ReshapeCfg, RewriteModule, VerifiedRead,
 };
 
 type Invariant<'identity> = PhantomData<fn(&'identity ()) -> &'identity ()>;
@@ -759,21 +759,14 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
 
         let before = module.analysis_revision();
         self.pending = Some(before);
-        let mut editor =
-            Access::into_mutator::<B, ()>(CrateOnly(()), self.token, self.function, ());
-        let output = match apply(&mut editor) {
-            Ok(output) => output,
+        let (output, report) = match self.apply_edit(apply) {
+            Ok(result) => result,
             Err(error) => {
                 self.recover_interrupted_edit();
                 return Err(error);
             }
         };
-        if let Err(error) = module.core_ref().require_coherent() {
-            self.recover_interrupted_edit();
-            return Err(error);
-        }
-        let (mut preservation, changes) =
-            Access::finish_editor::<B>(CrateOnly(()), editor).for_run(self.function, before);
+        let (mut preservation, changes) = report.for_run(self.function, before);
         self.preserved.intersect(preservation.clone());
         if let Err(error) =
             self.fam
@@ -791,6 +784,18 @@ impl<'ctx, B: ModuleBrand, Access: MutatingFn> FunctionPhases<'_, '_, 'ctx, B, A
         }
         self.pending = None;
         Ok(output)
+    }
+
+    // End the loan before either repair or recovery needs the phase controller.
+    fn apply_edit<Output>(
+        &mut self,
+        apply: impl for<'edit> FnOnce(&mut FunctionEditor<'edit, B, Access>) -> IrResult<Output>,
+    ) -> IrResult<(Output, FnReport<B>)> {
+        let token = Access::borrow_token::<B>(CrateOnly(()), &mut self.token);
+        let mut editor = Access::into_mutator::<B, ()>(CrateOnly(()), token, self.function, ());
+        let output = apply(&mut editor)?;
+        self.function.module().core_ref().require_coherent()?;
+        Ok((output, Access::finish_editor::<B>(CrateOnly(()), editor)))
     }
 
     fn recover_interrupted_edit(&mut self) {
@@ -1257,7 +1262,7 @@ impl<B: ModuleBrand> ModulePhases<'_, '_, '_, B, RewriteModule> {
     ) -> IrResult<Output> {
         self.finish_edit();
         self.module.core_ref().require_coherent()?;
-        let mut editor = ModuleEditor::new(self.token);
+        let mut editor = ModuleEditor::new(self.token.reborrow());
         self.pending = Some(editor.start_revision());
         let output = edit(&mut editor);
         self.finish_edit();
@@ -1327,7 +1332,7 @@ where
     fn run_managed<'m, 'ctx>(
         &mut self,
         _: CrateOnly,
-        token: ManagedPassToken<&'m Module<B, Unverified>>,
+        token: ManagedPassToken<LayoutToken<'m, B>>,
         module: ModuleView<'m, B>,
         mam: &mut ModuleAnalysisManager<'ctx, B>,
         _: &mut FunctionAnalysisManager<'ctx, B>,

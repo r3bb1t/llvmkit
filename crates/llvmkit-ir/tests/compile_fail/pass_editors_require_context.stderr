@@ -2,8 +2,15 @@ error[E0061]: this function takes 4 arguments but 3 arguments were supplied
   --> tests/compile_fail/pass_editors_require_context.rs:12:13
    |
 12 |     let _ = PatchBody::into_mutator::<DynBrand, ()>(token, subject, ());
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ----- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^        ------- argument #2 of type `LayoutToken<'_, DynBrand>` is missing
    |
+note: expected `CrateOnly`, found `&Module<DynBrand>`
+  --> tests/compile_fail/pass_editors_require_context.rs:12:53
+   |
+12 |     let _ = PatchBody::into_mutator::<DynBrand, ()>(token, subject, ());
+   |                                                     ^^^^^
+   = note: expected struct `llvmkit_ir::crate_only::CrateOnly`
+           found reference `&'m Module<DynBrand>`
 note: associated function defined here
   --> src/pass_access.rs
    |
@@ -11,15 +18,23 @@ note: associated function defined here
    |        ^^^^^^^^^^^^
 help: provide the argument
    |
-12 |     let _ = PatchBody::into_mutator::<DynBrand, ()>(/* llvmkit_ir::crate_only::CrateOnly */, token, subject, ());
-   |                                                     ++++++++++++++++++++++++++++++++++++++++
+12 -     let _ = PatchBody::into_mutator::<DynBrand, ()>(token, subject, ());
+12 +     let _ = PatchBody::into_mutator::<DynBrand, ()>(/* llvmkit_ir::crate_only::CrateOnly */, /* LayoutToken<'_, DynBrand> */, subject, ());
+   |
 
 error[E0061]: this function takes 4 arguments but 3 arguments were supplied
   --> tests/compile_fail/pass_editors_require_context.rs:13:13
    |
 13 |     let _ = ReshapeCfg::into_mutator::<DynBrand, ()>(token, subject, ());
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ----- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^        ------- argument #2 of type `LayoutToken<'_, DynBrand>` is missing
    |
+note: expected `CrateOnly`, found `&Module<DynBrand>`
+  --> tests/compile_fail/pass_editors_require_context.rs:13:54
+   |
+13 |     let _ = ReshapeCfg::into_mutator::<DynBrand, ()>(token, subject, ());
+   |                                                      ^^^^^
+   = note: expected struct `llvmkit_ir::crate_only::CrateOnly`
+           found reference `&'m Module<DynBrand>`
 note: associated function defined here
   --> src/pass_access.rs
    |
@@ -27,15 +42,23 @@ note: associated function defined here
    |        ^^^^^^^^^^^^
 help: provide the argument
    |
-13 |     let _ = ReshapeCfg::into_mutator::<DynBrand, ()>(/* llvmkit_ir::crate_only::CrateOnly */, token, subject, ());
-   |                                                      ++++++++++++++++++++++++++++++++++++++++
+13 -     let _ = ReshapeCfg::into_mutator::<DynBrand, ()>(token, subject, ());
+13 +     let _ = ReshapeCfg::into_mutator::<DynBrand, ()>(/* llvmkit_ir::crate_only::CrateOnly */, /* LayoutToken<'_, DynBrand> */, subject, ());
+   |
 
 error[E0061]: this function takes 2 arguments but 1 argument was supplied
   --> tests/compile_fail/pass_editors_require_context.rs:14:13
    |
 14 |     let _ = RewriteModule::into_mutator(token);
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ ----- argument #1 of type `llvmkit_ir::crate_only::CrateOnly` is missing
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^------- argument #2 of type `LayoutToken<'_, _>` is missing
    |
+note: expected `CrateOnly`, found `&Module<DynBrand>`
+  --> tests/compile_fail/pass_editors_require_context.rs:14:41
+   |
+14 |     let _ = RewriteModule::into_mutator(token);
+   |                                         ^^^^^
+   = note: expected struct `llvmkit_ir::crate_only::CrateOnly`
+           found reference `&'m Module<DynBrand>`
 note: associated function defined here
   --> src/pass_access.rs
    |
@@ -43,5 +66,6 @@ note: associated function defined here
    |        ^^^^^^^^^^^^
 help: provide the argument
    |
-14 |     let _ = RewriteModule::into_mutator(/* llvmkit_ir::crate_only::CrateOnly */, token);
-   |                                         ++++++++++++++++++++++++++++++++++++++++
+14 -     let _ = RewriteModule::into_mutator(token);
+14 +     let _ = RewriteModule::into_mutator(/* llvmkit_ir::crate_only::CrateOnly */, /* token */);
+   |

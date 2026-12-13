@@ -1113,7 +1113,7 @@ mod emission_tests {
                 .id();
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX - 1);
-        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(key, f.as_view(), ());
         let dispatch = editor.split_block(start, &branch.as_view(), "dispatch")?;
         assert_eq!(core.edit_revision.get(), u64::MAX);
         let cloned = editor.clone_computation_region(&[end], dispatch, cond, ".copy")?;
@@ -1170,7 +1170,7 @@ mod emission_tests {
 
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX - 1);
-        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(key, f.as_view(), ());
         let dispatch = editor.split_block(start, &branch.as_view(), "dispatch")?;
         let committed: Vec<_> = editor.pending_cfg_updates().collect();
         assert_eq!(committed.len(), 3);
@@ -1317,7 +1317,7 @@ mod emission_tests {
 
         let core = ir.core_ref();
         core.edit_revision.set(u64::MAX);
-        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(ir, f.as_view(), ());
+        let mut editor = crate::pass_context::FnReshape::<_, ()>::new(key, f.as_view(), ());
         let before = ir.to_string();
         let entry = entry.id().as_dyn();
         let left = left.id().as_dyn();
@@ -1634,7 +1634,7 @@ mod emission_tests {
 
         let function = ir.as_view().functions()?.next().unwrap();
         ir.core_ref().edit_revision.set(u64::MAX - 2);
-        let mut editor = FnPatch::<_, ()>::new(ir, function, ());
+        let mut editor = FnPatch::<_, ()>::new(key, function, ());
         let mut instructions = function.entry_block().unwrap().instructions();
         let sum = instructions.next().unwrap().as_computation().unwrap();
         let ret = instructions.last().unwrap().placed().unwrap();
