@@ -19,6 +19,7 @@ use crate::analysis::value_tracking::pointer_analysis::{
     strip_and_accumulate_constant_offsets, underlying_object,
 };
 use crate::analysis::value_tracking::{ValueTrackingQuery, is_known_not_undef_or_poison};
+use crate::attributes::AttrKind;
 use crate::capability::{Capability, Mutable};
 use crate::cmp_predicate::{CmpPredicate, IntPredicate};
 use crate::constant::{
@@ -51,7 +52,9 @@ use crate::fmf::FastMathFlags;
 use crate::gep_no_wrap_flags::GepNoWrapFlags;
 use crate::global_value::GlobalValue;
 use crate::global_variable::GlobalVariable;
-use crate::instr_types::{BinaryOpcode, CallInstData, CastOpcode, PhiData, UnaryOpcode};
+use crate::instr_types::{
+    BinaryOpcode, CallBaseParts, CallInstData, CastOpcode, PhiData, UnaryOpcode, called_function,
+};
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::instructions::{cast_is_valid, is_eliminable_cast_pair};
 use crate::int_width::IntDyn;
@@ -1345,13 +1348,8 @@ where
         let Some(tli) = tli else {
             return Ok(None);
         };
-        let callee_data = value.module.context().value_data(call.callee.get());
-        let ValueKindData::Function(_) = &callee_data.kind else {
-            return Ok(None);
-        };
-        let function =
-            FunctionValue::<Dyn, B, C>::from_parts_unchecked(call.callee.get(), value.module);
-        let Some(lib_func) = tli.lib_func_for_name(&function.name().unwrap_or_default()) else {
+        let parts = CallBaseParts::of_call(value.module.context(), call);
+        let Some(lib_func) = lib_func_for_fold(parts, parts.callee, value.module, tli) else {
             return Ok(None);
         };
         if has_incomplete_bundle_operand(call, value.module) {
@@ -1366,13 +1364,7 @@ where
             return Ok(None);
         };
         fold_complete_operands(publication, &mut args, dl, Some(tli))?;
-        return constant_fold_call_trusting_same_module(
-            lib_func,
-            &args,
-            value.ty(),
-            tli,
-            FoldNonDeterminism::Allow,
-        );
+        return Ok(fold_available_libcall(lib_func, &args, value.ty()));
     }
 
     // ConstantFoldInstruction checks the entire operand list before any
@@ -1398,6 +1390,35 @@ where
         tli,
         FoldNonDeterminism::Allow,
     )
+}
+
+/// `canConstantFoldCallTo` and the prototype gate of `getLibFunc(Function)`
+/// for the modelled math library calls.
+fn lib_func_for_fold<B: ModuleBrand, C: Capability>(
+    call: CallBaseParts<'_>,
+    callee: ValueSlot,
+    owner: ModuleRef<'_, B, C>,
+    tli: &TargetLibraryInfo,
+) -> Option<LibFunc> {
+    if call.has_function_attribute(owner, AttrKind::NoBuiltin)
+        && !call.has_function_attribute(owner, AttrKind::Builtin)
+    {
+        return None;
+    }
+    // getCalledFunction requires the actual callee and call-site types to match.
+    let function = called_function(owner, callee, call.function_type)?;
+    if call.has_function_attribute(owner, AttrKind::StrictFp) {
+        return None;
+    }
+    let lib_func = tli.lib_func_for_name(&function.name()?)?;
+    if !matches!(lib_func, LibFunc::Sqrt | LibFunc::Sqrtf) {
+        return None;
+    }
+    // Both sqrt prototypes take one parameter of the return type. The fold
+    // checks which floating format the symbol requires against its inputs.
+    let signature = function.signature();
+    (!signature.is_var_arg() && signature.params().eq([signature.return_type()]))
+        .then_some(lib_func)
 }
 
 /// Call-specific folds take formal arguments. Other operand uses are still
@@ -1567,6 +1588,9 @@ fn constant_fold_constant_impl<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 
 /// Fold an instruction with caller-provided constant operands.
+///
+/// For calls, supply the formal arguments alone, or a callee followed by the
+/// formal arguments. Operand bundles remain attached to the instruction.
 ///
 /// Errors with [`IrError::ForeignValueId`] if an operand belongs to a module
 /// other than `instruction`'s.
@@ -1821,29 +1845,20 @@ where
             if has_incomplete_bundle_operand(call, value.module) {
                 return Ok(None);
             }
-            let callee_data = value.module.context().value_data(call.callee.get());
-            let ValueKindData::Function(_) = &callee_data.kind else {
-                return Ok(None);
-            };
-            let function =
-                FunctionValue::<Dyn, B, C>::from_parts_unchecked(call.callee.get(), value.module);
-            let Some(lib_func) = tli.lib_func_for_name(&function.name().unwrap_or_default()) else {
-                return Ok(None);
-            };
-            let args = if operands.len() == call.args.len() {
-                operands
-            } else if operands.len() == call.args.len().saturating_add(1) {
-                &operands[1..]
+            let parts = CallBaseParts::of_call(value.module.context(), call);
+            let (callee, args) = if operands.len() == parts.args.len() {
+                (parts.callee, operands)
+            } else if let Some((callee, args)) = operands.split_first()
+                && args.len() == parts.args.len()
+            {
+                (callee.slot_trusting_same_module(), args)
             } else {
                 return Ok(None);
             };
-            constant_fold_call_trusting_same_module(
-                lib_func,
-                args,
-                value.ty(),
-                tli,
-                allow_non_deterministic,
-            )
+            let Some(lib_func) = lib_func_for_fold(parts, callee, value.module, tli) else {
+                return Ok(None);
+            };
+            Ok(fold_available_libcall(lib_func, args, value.ty()))
         }
         InstructionKindData::Add(_)
         | InstructionKindData::Sub(_)
@@ -2684,6 +2699,8 @@ pub fn lossless_signed_trunc<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 }
 /// Fold a known library call with constant operands.
 ///
+/// The supported `sqrt` and `sqrtf` folds are available in deterministic mode.
+///
 /// Errors with [`IrError::ForeignValueId`] if an operand belongs to a module
 /// other than `result_ty`'s.
 pub fn constant_fold_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -2691,7 +2708,7 @@ pub fn constant_fold_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     operands: &[Constant<'ctx, B, C>],
     result_ty: Type<'ctx, B, C>,
     tli: &TargetLibraryInfo,
-    allow_non_deterministic: FoldNonDeterminism,
+    _allow_non_deterministic: FoldNonDeterminism,
 ) -> IrResult<Option<Constant<'ctx, B, C>>> {
     // Boundary: the caller's operands, admitted against `result_ty`'s module —
     // the one handle a call with no operands still carries.
@@ -2699,40 +2716,10 @@ pub fn constant_fold_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     for operand in operands {
         operand.slot_in(owner)?;
     }
-    if operands.iter().copied().any(unresolved) {
+    if !can_constant_fold_call_to(lib_func, tli) || operands.iter().copied().any(unresolved) {
         return Ok(None);
     }
-    constant_fold_call_trusting_same_module(
-        lib_func,
-        operands,
-        result_ty,
-        tli,
-        allow_non_deterministic,
-    )
-}
-
-/// [`constant_fold_call`] for operands and a result type of one module.
-pub(crate) fn constant_fold_call_trusting_same_module<
-    'ctx,
-    B: ModuleBrand + 'ctx,
-    C: Capability,
->(
-    lib_func: LibFunc,
-    operands: &[Constant<'ctx, B, C>],
-    result_ty: Type<'ctx, B, C>,
-    tli: &TargetLibraryInfo,
-    allow_non_deterministic: FoldNonDeterminism,
-) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    if !can_constant_fold_call_to(lib_func, tli) {
-        return Ok(None);
-    }
-    // Keep APFloat-native folds such as sqrt available when deterministic mode
-    // denies host-libm-dependent folds; unported libm arms decline below.
-    match lib_func {
-        LibFunc::Sqrt | LibFunc::Sqrtf => fold_sqrt_call(operands, result_ty),
-        _ if matches!(allow_non_deterministic, FoldNonDeterminism::Deny) => Ok(None),
-        _ => Ok(None),
-    }
+    Ok(fold_available_libcall(lib_func, operands, result_ty))
 }
 
 fn fold_phi<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -2764,56 +2751,36 @@ fn fold_phi<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     })
 }
 
-fn fold_sqrt_call<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+/// Fold a target-available library call with operands and result type from
+/// one admitted owner.
+fn fold_available_libcall<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+    lib_func: LibFunc,
     operands: &[Constant<'ctx, B, C>],
     result_ty: Type<'ctx, B, C>,
-) -> IrResult<Option<Constant<'ctx, B, C>>> {
+) -> Option<Constant<'ctx, B, C>> {
     let [operand] = operands else {
-        return Ok(None);
+        return None;
     };
-    let Ok(src) = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(*operand) else {
-        return Ok(None);
-    };
+    let src = ConstantFloatValue::<FloatDyn, B, C>::try_from_admitted(*operand).ok()?;
     if src.ty().as_type() != result_ty {
-        return Ok(None);
+        return None;
     }
 
-    let ap = src.ap_float();
-    if ap.is_negative() && ap.is_finite() {
-        return Ok(None);
-    }
-
-    match src.ty().semantics() {
-        ApFloatSemantics::IeeeSingle => {
-            let Some(bits) = ap.to_bits().try_zext_u64() else {
-                return Ok(None);
-            };
-            let Ok(bits) = u32::try_from(bits) else {
-                return Ok(None);
-            };
-            let result = f32::from_bits(bits).sqrt();
-            let apf = ApFloat::from_bits(
-                ApFloatSemantics::IeeeSingle,
-                &ApInt::from_words(32, &[u64::from(result.to_bits())]),
-            )?;
-            Ok(Some(src.ty().const_ap_float(&apf)?.as_constant()))
+    match lib_func {
+        LibFunc::Sqrtf => {
+            let ty = FloatType::<f32, B, C>::try_from(result_ty).ok()?;
+            // The equal admitted types give the bit pattern its host width.
+            let value = f32::from_bits(src.bit_pattern() as u32);
+            (value.is_finite() && !value.is_sign_negative())
+                .then(|| ty.const_float(value.sqrt()).as_constant())
         }
-        ApFloatSemantics::IeeeDouble => {
-            let Some(bits) = ap.to_bits().try_zext_u64() else {
-                return Ok(None);
-            };
-            let result = f64::from_bits(bits).sqrt();
-            let apf = ApFloat::from_bits(
-                ApFloatSemantics::IeeeDouble,
-                &ApInt::from_words(64, &[result.to_bits()]),
-            )?;
-            Ok(Some(src.ty().const_ap_float(&apf)?.as_constant()))
+        LibFunc::Sqrt => {
+            let ty = FloatType::<f64, B, C>::try_from(result_ty).ok()?;
+            let value = f64::from_bits(src.bit_pattern() as u64);
+            (value.is_finite() && !value.is_sign_negative())
+                .then(|| ty.const_double(value.sqrt()).as_constant())
         }
-        ApFloatSemantics::IeeeHalf
-        | ApFloatSemantics::Bfloat
-        | ApFloatSemantics::IeeeQuad
-        | ApFloatSemantics::X87DoubleExtended
-        | ApFloatSemantics::PpcDoubleDouble => Ok(None),
+        _ => None,
     }
 }
 

@@ -62,7 +62,8 @@ jobs:
       # schedule run it.
       - name: Test
         if: github.event_name != 'push' || github.ref == 'refs/heads/master'
-        run: cargo test --workspace --all-targets --all-features
+        # Trybuild snapshots use Rust 1.96.0 without optional stdlib sources.
+        run: cargo +1.96.0 test --workspace --all-targets --all-features
 
       - name: Test doc examples
         if: github.event_name != 'push' || github.ref == 'refs/heads/master'

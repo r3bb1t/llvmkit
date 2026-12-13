@@ -13,7 +13,10 @@
 
 use llvmkit_asmparser::parser;
 use llvmkit_ir::analysis::constant_folding;
-use llvmkit_ir::{DataLayout, DynBrand, InstructionView, Module, Unverified};
+use llvmkit_ir::{
+    Classified, Constant, DataLayout, DynBrand, FoldNonDeterminism, InstructionKind,
+    InstructionView, IrResult, Module, TargetLibraryInfo, Unverified,
+};
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {
     match parser::parse_dynamic(source) {
@@ -125,6 +128,166 @@ define void @f() {
     assert_eq!(fold("volatile"), None);
     assert_eq!(fold("variable"), None);
     assert_eq!(fold("weak"), None);
+}
+
+/// Pins the call eligibility checks in `ConstantFolding.cpp::canConstantFoldCallTo`
+/// and the `sqrt` fold in `ConstantFoldScalarCall`. LLVM's `calls-errno.ll`
+/// also exercises the `nobuiltin` and `strictfp` boundaries for math libcalls.
+#[test]
+fn a_math_libcall_requires_a_compatible_call_contract_to_fold() -> IrResult<()> {
+    assert_libcall_folds(
+        r#"
+declare float @sqrtf(float) nobuiltin
+
+define double @ordinary() {
+  %call = call double @sqrt(double 4.0)
+  ret double %call
+}
+
+declare double @sqrt(double)
+
+define double @no_builtin() {
+  %call = call double @sqrt(double 4.0) nobuiltin
+  ret double %call
+}
+
+define double @strict() strictfp {
+  %call = call double @sqrt(double 4.0) strictfp
+  ret double %call
+}
+
+define double @different_call_type() {
+  %call = call double (double, ...) @sqrt(double 4.0)
+  ret double %call
+}
+
+define float @callee_no_builtin() {
+  %call = call float @sqrtf(float 4.0)
+  ret float %call
+}
+
+define float @explicit_builtin() {
+  %call = call float @sqrtf(float 4.0) builtin
+  ret float %call
+}
+
+define double @negative_zero() {
+  %call = call double @sqrt(double -0.0)
+  ret double %call
+}
+
+define double @positive_infinity() {
+  %call = call double @sqrt(double 0x7FF0000000000000)
+  ret double %call
+}
+"#,
+        &[
+            ("ordinary", Some("double 2.000000e+00")),
+            ("no_builtin", None),
+            ("strict", None),
+            ("different_call_type", None),
+            ("callee_no_builtin", None),
+            ("explicit_builtin", Some("float 2.000000e+00")),
+            ("negative_zero", None),
+            ("positive_infinity", None),
+        ],
+    )
+}
+
+/// A matching call-site type is insufficient when the declared prototype
+/// does not match `TargetLibraryInfo.td`.
+#[test]
+fn a_math_libcall_requires_the_library_prototype_to_fold() -> IrResult<()> {
+    assert_libcall_folds(
+        r#"
+declare double @sqrt(double, ...)
+declare double @sqrtf(double)
+
+define double @variadic() {
+  %call = call double (double, ...) @sqrt(double 4.0)
+  ret double %call
+}
+
+define double @wrong_format() {
+  %call = call double @sqrtf(double 4.0)
+  ret double %call
+}
+"#,
+        &[("variadic", None), ("wrong_format", None)],
+    )
+}
+
+fn assert_libcall_folds(source: &str, cases: &[(&str, Option<&str>)]) -> IrResult<()> {
+    let mut module = parse(source);
+    module.verify_borrowed()?;
+    let layout = module.data_layout();
+    let tli = TargetLibraryInfo::default();
+    let mut key = module.layout_token();
+    let ir = key.module();
+    for &(name, expected) in cases {
+        let view = named(ir, name, "call");
+        let Classified::Inst(InstructionKind::Call(call)) = view.classify() else {
+            panic!("fixture contains a call in @{name}");
+        };
+        let operand = Constant::try_from(call.args().next().expect("one argument"))?;
+        let fold =
+            constant_folding::constant_fold_instruction(&mut key, &view, &layout, Some(&tli))?;
+        let with_operands = constant_folding::constant_fold_inst_operands(
+            &mut key,
+            &view,
+            &[operand],
+            &layout,
+            Some(&tli),
+            FoldNonDeterminism::Allow,
+        )?;
+        assert_eq!(
+            fold.map(|value| value.to_string()).as_deref(),
+            expected,
+            "@{name}"
+        );
+        assert_eq!(with_operands, fold, "@{name}, with supplied operands");
+    }
+    Ok(())
+}
+
+/// `ConstantFoldInstOperandsImpl` uses the caller-supplied callee in its call
+/// arm. Here the original call and its substituted operands have the same IR
+/// type, but the replacement function has no target-library semantics.
+#[test]
+fn a_supplied_callee_governs_libcall_folding() -> IrResult<()> {
+    let mut module = parse(
+        r#"
+declare double @sqrt(double)
+declare double @other(double)
+
+define double @ordinary() {
+  %call = call double @sqrt(double 4.0)
+  ret double %call
+}
+"#,
+    );
+    let layout = module.data_layout();
+    let other = module.function_dyn("other").expect("fixture function");
+    let sqrt = module.function_dyn("sqrt").expect("fixture function");
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let view = named(ir, "ordinary", "call");
+    let four = ir.f64_type().const_double(4.0).as_constant();
+    let two = ir.f64_type().const_double(2.0).as_constant();
+    let tli = TargetLibraryInfo::default();
+    for (callee, expected) in [(other, None), (sqrt, Some(two))] {
+        let callee = ir.resolve(callee)?.as_global_constant_ptr();
+        let result = constant_folding::constant_fold_inst_operands(
+            &mut key,
+            &view,
+            &[callee, four],
+            &layout,
+            Some(&tli),
+            FoldNonDeterminism::Allow,
+        )?;
+        assert_eq!(result, expected, "supplied callee {callee}");
+    }
+    Ok(())
 }
 
 /// Ports the comparisons of a function and of a global variable with `null` in

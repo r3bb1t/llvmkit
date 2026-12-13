@@ -116,9 +116,9 @@ fn a_label_cannot_define_a_variable() {
 /// A regex this subset does not read is a panic, not a literal: reading it as
 /// text would silently check something else.
 #[test]
-#[should_panic(expected = "this FileCheck subset reads literal text and `.*`, not: [0-9]+")]
+#[should_panic(expected = "unsupported regex in this FileCheck subset: [A-Z]+")]
 fn an_unimplemented_regex_is_refused() {
-    check_directives("a\n", &[Check::Line("{{[0-9]+}}")]);
+    check_directives("A\n", &[Check::Line("{{[A-Z]+}}")]);
 }
 
 /// `Pattern::parsePattern` keeps the first `[` of a `[[[` as text.

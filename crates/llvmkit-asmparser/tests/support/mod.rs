@@ -1,6 +1,6 @@
 //! A faithful subset of FileCheck, shared by the integration tests in this
-//! directory: five directives, and the two pattern forms
-//! `utils/update_test_checks.py` writes.
+//! directory: five directives and the regex fragments used by the ported
+//! `utils/update_test_checks.py` assertions.
 //!
 //! Items do not cross integration-test binaries, so a routine used by more than
 //! one of them has to live in a module they each `mod`-include. This is the
@@ -205,6 +205,8 @@ enum Piece {
     /// `.*`. `Pattern::match` compiles with `Regex::Newline`, so it stays on
     /// one line.
     AnyRun,
+    /// `[0-9]+`, including numeric attribute slots captured as text.
+    AsciiDigits,
     /// The start of a `[[NAME:...]]` definition.
     Open,
     /// The end of a `[[NAME:...]]` definition.
@@ -214,9 +216,8 @@ enum Piece {
 }
 
 /// The regex inside a `{{...}}` block or a `[[NAME:...]]` definition: literal
-/// text and `.*`, the only forms this subset reads. Anything else a regex can
-/// say is a panic rather than a literal, because reading it as text would
-/// silently check something else.
+/// text, `.*`, and `[0-9]+`. Anything else is an error, since treating an
+/// unsupported regex as literal text changes the check.
 fn parse_regex(regex: &str, pieces: &mut Vec<Piece>) {
     let mut rest = regex;
     while !rest.is_empty() {
@@ -225,12 +226,17 @@ fn parse_regex(regex: &str, pieces: &mut Vec<Piece>) {
             rest = tail;
             continue;
         }
+        if let Some(tail) = rest.strip_prefix("[0-9]+") {
+            pieces.push(Piece::AsciiDigits);
+            rest = tail;
+            continue;
+        }
         let end = rest
             .find(|c| ".*+?()[]{}|^$\\".contains(c))
             .unwrap_or(rest.len());
         assert!(
             end != 0,
-            "this FileCheck subset reads literal text and `.*`, not: {regex}"
+            "unsupported regex in this FileCheck subset: {regex}"
         );
         pieces.push(Piece::Text(rest[..end].to_owned()));
         rest = &rest[end..];
@@ -324,6 +330,12 @@ fn match_at(
                 .filter(|&end| text.is_char_boundary(end))
                 .find_map(|end| match_at(rest, text, end, open, captures))
         }
+        Piece::AsciiDigits => {
+            let count = text[at..].bytes().take_while(u8::is_ascii_digit).count();
+            (at + 1..=at + count)
+                .rev()
+                .find_map(|end| match_at(rest, text, end, open, captures))
+        }
         Piece::Open => match_at(rest, text, at, at, captures),
         Piece::Close(name) => {
             let end = match_at(rest, text, at, open, captures)?;
@@ -352,6 +364,7 @@ fn find_pattern(
         .map(|piece| match piece {
             Piece::Text(fixed) => Piece::Text(fixed.clone()),
             Piece::AnyRun => Piece::AnyRun,
+            Piece::AsciiDigits => Piece::AsciiDigits,
             Piece::Open => Piece::Open,
             Piece::Close(name) => Piece::Close(name.clone()),
             Piece::Use(name) => Piece::Text(
@@ -451,7 +464,7 @@ fn count_newlines_between(region: &str) -> usize {
 /// **Five directives and two pattern forms are implemented:** `CHECK`,
 /// `CHECK-NEXT`, `CHECK-SAME`, `CHECK-LABEL`, `CHECK-DAG`, a `{{...}}` block, and a
 /// `[[NAME:...]]` definition with its `[[NAME]]` use, whose regex may hold only
-/// literal text and `.*`. Everything else FileCheck understands is
+/// literal text, `.*`, and `[0-9]+`. Everything else FileCheck understands is
 /// *unimplemented here*, and a fixture needing any of it is *unported*, not
 /// narrowed — do not trim the fixture to fit this.
 ///

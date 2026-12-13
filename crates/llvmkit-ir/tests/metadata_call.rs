@@ -21,18 +21,6 @@ fn assert_line(text: &str, expected: &str) {
     panic!("missing line `{expected}` in:\n{text}");
 }
 
-fn assert_line_with_fragments(text: &str, fragments: &[&str]) {
-    'lines: for line in text.lines() {
-        for fragment in fragments {
-            if line.find(fragment).is_none() {
-                continue 'lines;
-            }
-        }
-        return;
-    }
-    panic!("missing line with fragments {fragments:?} in:\n{text}");
-}
-
 fn assert_no_line_with_fragment(text: &str, fragment: &str) {
     for line in text.lines() {
         assert!(
@@ -122,7 +110,7 @@ fn call_with_metadata_argument() -> Result<(), IrError> {
 
 /// A forward-declared function gains attributes after creation via
 /// `FunctionEditor::add_attribute` / `set_string_attribute`, and they
-/// print on the definition. Mirrors `Function::addFnAttr` usage where a
+/// print in the definition's attribute group. Mirrors `Function::addFnAttr` usage where a
 /// declaration is created first and decorated as its body is emitted.
 #[test]
 fn post_construction_function_attributes() -> Result<(), IrError> {
@@ -153,14 +141,10 @@ fn post_construction_function_attributes() -> Result<(), IrError> {
     b.ret_void()?;
 
     let text = format!("{m}");
-    assert_line_with_fragments(
+    assert_line(&text, "define void @trampoline() #0 {");
+    assert_line(
         &text,
-        &[
-            "define void @trampoline()",
-            "noredzone",
-            "naked",
-            r#""frame-pointer"="all""#,
-        ],
+        r#"attributes #0 = { naked noredzone "frame-pointer"="all" }"#,
     );
     Ok(())
 }

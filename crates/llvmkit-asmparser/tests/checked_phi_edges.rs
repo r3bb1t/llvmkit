@@ -827,3 +827,86 @@ other:
     }
     Ok(())
 }
+
+/// llvmkit-specific. Forwarding and branch replacement require explicit
+/// handling of loop metadata. Use the annotated loop from
+/// llvm/test/Transforms/LoopSimplify/preserve-llvm-loop-metadata.ll and check
+/// the additional dominance and entry-block rules from Verifier::visitInstruction
+/// and Verifier::visitFunction in llvm/lib/IR/Verifier.cpp.
+#[test]
+fn cfg_edge_refusals_preserve_the_annotated_loop() -> IrResult<()> {
+    let source =
+        include_str!("fixtures/upstream/Transforms/LoopSimplify/preserve-llvm-loop-metadata.ll");
+    let module = parse_dynamic(source)
+        .expect("upstream fixture parses")
+        .verify()?;
+    let function = module.function_dyn("test2").expect("fixture function");
+    let before = module.to_string();
+    let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
+        phases.edit(|editor| {
+            let function = editor.function();
+            let block = |name| -> IrResult<_> {
+                Ok(function
+                    .basic_blocks()?
+                    .find(|candidate| candidate.name().as_deref() == Some(name))
+                    .expect("fixture block"))
+            };
+            let entry = block("entry")?;
+            let latch = block("for.cond")?;
+            let entry_term = entry.instructions()?.last().expect("entry terminator");
+            let latch_term = latch.instructions()?.last().expect("latch terminator");
+            let Some(TerminatorKind::Br(latch_branch)) = latch_term.terminator_kind() else {
+                panic!("fixture latch branches");
+            };
+            let condition = IntValue::<bool, _, _>::try_from(
+                latch_branch.condition().expect("latch condition"),
+            )?
+            .id();
+            let entry_branch = entry_term.replaceable_terminator().expect("entry branch");
+            let latch_branch = latch_term.replaceable_terminator().expect("latch branch");
+
+            assert!(matches!(
+                editor.edit_cond_br(latch.id())?.split_then("forward"),
+                Err(IrError::CfgEdit(CfgEditError::SplitEdgeWithLoopMetadata))
+            ));
+            assert!(matches!(
+                editor.replace_with_branch(
+                    latch_branch,
+                    BranchReplacement::Conditional {
+                        condition,
+                        then_target: block("cleanup.loopexit")?.id(),
+                        else_target: block("for.body")?.id(),
+                    },
+                ),
+                Err(IrError::CfgEdit(
+                    CfgEditError::ReplacementRequiresMetadataRemapping
+                ))
+            ));
+            assert!(matches!(
+                editor.replace_with_branch(
+                    entry_branch,
+                    BranchReplacement::Conditional {
+                        condition,
+                        then_target: block("for.body.preheader")?.id(),
+                        else_target: block("cleanup")?.id(),
+                    },
+                ),
+                Err(IrError::CfgEdit(
+                    CfgEditError::ReplacementConditionNotDominating
+                ))
+            ));
+            assert!(matches!(
+                editor
+                    .edit_cond_br(entry.id())?
+                    .redirect_then(entry.id(), &[]),
+                Err(IrError::CfgEdit(CfgEditError::EntryBlockTarget))
+            ));
+            assert!(!editor.is_dirty());
+            assert_eq!(editor.pending_cfg_updates().len(), 0);
+            Ok(())
+        })
+    });
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert_eq!(output.to_string(), before);
+    Ok(())
+}

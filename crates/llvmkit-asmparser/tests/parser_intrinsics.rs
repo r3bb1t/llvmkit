@@ -12,6 +12,20 @@ fn parse_and_render(src: &str) -> String {
     format!("{module}")
 }
 
+fn assert_bswap_function_attributes(text: &str) {
+    for expected in [
+        // llvmkit retains declaration parameter names.
+        "declare i32 @llvm.bswap.i32(i32 %x) #0",
+        "attributes #0 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }",
+    ] {
+        assert_eq!(
+            text.lines().filter(|line| *line == expected).count(),
+            1,
+            "{text}"
+        );
+    }
+}
+
 fn parse_err(src: &str) -> ParseError {
     let mut module = Module::dynamic("parser_intrinsics_err").expect("create test module");
     Parser::new(src.as_bytes(), module.layout_token())
@@ -375,10 +389,7 @@ fn intrinsic_declaration_accepts_matching_function_attr_group() {
         "attributes #0 = { nounwind nocallback nosync nofree willreturn speculatable nocreateundeforpoison memory(none) }\ndeclare i32 @llvm.bswap.i32(i32 %x) #0\n",
     );
 
-    assert!(
-        text.contains("declare i32 @llvm.bswap.i32(i32 %x) nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)"),
-        "{text}"
-    );
+    assert_bswap_function_attributes(&text);
 }
 
 /// Mirrors `llvm/lib/AsmParser/LLParser.cpp::LLParser::parseDeclare` and
@@ -386,14 +397,13 @@ fn intrinsic_declaration_accepts_matching_function_attr_group() {
 /// be supplied alone or duplicate a matching resolved group.
 #[test]
 fn intrinsic_declaration_accepts_inline_generated_attr_with_matching_group() {
-    let expected = "declare i32 @llvm.bswap.i32(i32 %x) nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)";
     let inline = parse_and_render("declare i32 @llvm.bswap.i32(i32 %x) nounwind\n");
     let grouped = parse_and_render(
         "attributes #0 = { nounwind nocallback nosync nofree willreturn speculatable nocreateundeforpoison memory(none) }\ndeclare i32 @llvm.bswap.i32(i32 %x) nounwind #0\n",
     );
 
-    assert!(inline.contains(expected), "{inline}");
-    assert!(grouped.contains(expected), "{grouped}");
+    assert_bswap_function_attributes(&inline);
+    assert_bswap_function_attributes(&grouped);
 }
 
 /// Mirrors `LLParser::parseDeclare`: a declaration may spell only a subset of
@@ -404,10 +414,7 @@ fn intrinsic_declaration_accepts_partial_function_attr_group() {
     let text =
         parse_and_render("attributes #0 = { nounwind }\ndeclare i32 @llvm.bswap.i32(i32 %x) #0\n");
 
-    assert!(
-        text.contains("declare i32 @llvm.bswap.i32(i32 %x) nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)"),
-        "{text}"
-    );
+    assert_bswap_function_attributes(&text);
 }
 
 /// Mirrors `LLParser::parseDeclare`: declaration attributes outside the
