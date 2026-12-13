@@ -430,7 +430,7 @@ bb3:
     let mut key = module.layout_token();
     let m = key.module();
     let foo = m.function_dyn("foo").expect("fixture defines @foo");
-    let _dominator_tree = DominatorTree::new(m.resolve(foo)?);
+    let _dominator_tree = DominatorTree::new(m.resolve(foo)?)?;
 
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block
@@ -481,7 +481,8 @@ bb3:
     let mut key = module.layout_token();
     let m = key.module();
     let foo = m.function_dyn("foo").expect("fixture defines @foo");
-    let _dominator_tree = DominatorTree::new(m.resolve(foo).expect("live ID"));
+    let _dominator_tree =
+        DominatorTree::new(m.resolve(foo).expect("live ID")).expect("coherent fixture function");
 
     let dest_block = block_by_name(m, "foo", "bb2");
     let front = dest_block

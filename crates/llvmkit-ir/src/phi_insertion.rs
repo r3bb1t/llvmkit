@@ -141,7 +141,7 @@ pub(super) fn insert_phi_batch<'edit, 'ctx: 'edit, B: ModuleBrand>(
     let owner = function.as_function().slot_trusting_same_module();
     let module_ref = module.capability_ref();
     let cfg = FunctionCfg::new(function.as_function());
-    let dominators = DominatorTree::new(function.as_function());
+    let dominators = DominatorTree::from_admitted(function.as_function());
     let mut validated = Vec::with_capacity(declarations.len());
 
     // Validate types and target blocks first so forward references can use the

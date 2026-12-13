@@ -532,7 +532,8 @@ exit:
         phases.read(
             move |function: FunctionView<'_, DynBrand>, repaired: Dominators<'_, DynBrand>| {
                 let fresh =
-                    DominatorTree::new(function.module().resolve(function.id()).expect("live ID"));
+                    DominatorTree::new(function.module().resolve(function.id()).expect("live ID"))
+                        .expect("coherent fixture function");
                 assert!(repaired.result().is_reachable_from_entry(forward));
                 for block in function.basic_blocks() {
                     for other in function.basic_blocks() {

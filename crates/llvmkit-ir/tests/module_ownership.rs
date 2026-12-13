@@ -477,8 +477,8 @@ fn a_metadata_id_from_another_module_is_refused_everywhere() -> Result<(), IrErr
     let b_text = b_key.metadata_string("from-b")?;
     let b_node = b_key.metadata_tuple([b_text])?;
     assert_eq!(
-        a.metadata_count(),
-        b.metadata_count(),
+        a.metadata_count()?,
+        b.metadata_count()?,
         "the two arenas must be the same size for this test to mean anything"
     );
 

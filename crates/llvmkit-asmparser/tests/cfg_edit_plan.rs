@@ -147,7 +147,8 @@ result:
                         .module()
                         .resolve(function.id())
                         .expect("live function"),
-                );
+                )
+                .expect("coherent fixture function");
                 assert!(repaired.result().is_reachable_from_entry(new_dispatch));
                 for block in function.basic_blocks() {
                     for other in function.basic_blocks() {

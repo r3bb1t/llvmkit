@@ -744,6 +744,62 @@ and provenance. Formatting and strict all-targets Clippy passed.
 The unnamed Record example matched the pinned M4 output, including
 LLVM 22.1.4 assembly, verification and use-list order.
 
+### M5 block capture and parser PHI admission
+
+Checkpoint `343c36b4772e19b2c7631905a122a6f701e8c3fc` checks block
+membership and interruption once before a fresh instruction, tail or
+successor capture. Scope-free instruction iteration uses
+`block.instructions()?`. Existing snapshots retain their historical
+order. Successors retain duplicate edges, and a live incomplete block
+can report its last instruction. The internal verifier and diagnostic
+printer keep their admitted and stored traversals.
+
+The parser's PHI checker derives the module from the function. Its
+admission can refuse interruption before looking at any block, and a
+coherent function can report the first violation with the original
+source anchor. The diagnostic renderer uses the same admitted owner.
+
+The all-targets run on tree
+`22a5082b6952da2fe93f72cd0063925a9076a984` counted 3,719 passes,
+12 failures and one ignored with the aggregation below. The documented
+11 failures matched the baseline assertions. The extra failure was the
+summary-index scaffold source guard. During the constructor migration
+its expected source string acquired the test-only `expect` adaptation.
+The guard now expects the parser's actual `?` spelling and still pins
+the scaffold name. All 25 facade tests passed on the checkpoint's tree
+`0c23c6c73c1d6b4e0ac62dfb108fe5fd53d58c82`.
+
+On the production snapshot, strict Clippy, binary checks, four
+compiler-test groups, the seven registry checks, strict rustdoc and
+61 active doctests passed. Record text, verification and use-list order
+matched M4. The optimizer fixture logs matched the pinned baseline
+at 11 passed and 11 failed. LLVM passed 22.
+
+### M5 fresh analysis reads and retained scoped facts
+
+Fresh dominance and assumption snapshots admit the function once.
+A failed recomputation leaves a historical tree intact. Module-wide
+counts distinguish unverified owners, which can report interruption,
+from verified owners, which count directly. Both count the same
+stored lists. The count used by the lifter checks coherence once per
+query, without checking each block or allocating an iterator snapshot.
+
+The block projection follows the existing scoped `MemorySsaRead`
+pattern. A block from `Dominators::reachable_blocks` carries
+`InFunction`. Its instruction, count, placement and anchor methods
+use the handler's admitted read, and only the genuinely optional
+anchor still returns `Option`. Scope-free views keep their checked
+boundary. The two paths share the iterator and anchor projection.
+The module ID allocator records the last issued tag. Its checked
+successor refuses exhaustion without a special reserved counter state.
+
+The Rust 1.96.0 focused library and integration targets passed 653
+tests on tree `33f3d4c5eeffbf7dff511a78b7c4a5c564a2a1e2` with
+strict all-targets Clippy. The caught-unwind regression verifies that
+a fresh dominance or assumption request refuses while the historical
+tree still answers its original query. The scoped construction test
+checks the direct result types and their placement projections.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

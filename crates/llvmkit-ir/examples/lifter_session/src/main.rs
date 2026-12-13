@@ -149,8 +149,7 @@ pub enum Step {
         addr: u64,
         /// Its mnemonic.
         mnemonic: &'static str,
-        /// [`Module::instruction_count`] *after* lifting it — the cheap
-        /// module-size probe a fixpoint driver watches for a plateau.
+        /// Number of linked instructions in the module after this step.
         module_size: usize,
     },
     /// The program is fully lifted; call [`LifterSession::finish`].
@@ -422,7 +421,7 @@ impl<B: ModuleBrand> LifterSession<B> {
         Ok(Step::Lifted {
             addr,
             mnemonic: op.mnemonic(),
-            module_size: self.module.instruction_count(),
+            module_size: self.module.instruction_count()?,
         })
     }
 

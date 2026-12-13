@@ -478,7 +478,7 @@ fn phi_target_refusals() -> Result<(), IrError> {
         err,
         IrError::from(BuilderError::PhiFastMathNotFloatingPoint)
     );
-    assert_eq!(m.instruction_count(), 0);
+    assert_eq!(m.instruction_count()?, 0);
     let arg = m.resolve(f)?.param(0)?.as_erased();
     let err = refusal(
         b.phi_add_incoming_from_value(arg, arg, entry_id),

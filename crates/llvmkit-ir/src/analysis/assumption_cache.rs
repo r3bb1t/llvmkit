@@ -45,7 +45,7 @@ use crate::module::{ModuleBrand, ModuleId, ModuleRef};
 use crate::pass_context::FunctionView;
 use crate::r#type::{TypeKind, TypeSlotAccess};
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
-use crate::{ApInt, IntPredicate};
+use crate::{ApInt, IntPredicate, IrResult};
 use std::collections::{HashMap, HashSet};
 
 /// How many instructions [`is_valid_assume_for_context`] will scan between a
@@ -647,10 +647,10 @@ impl AssumptionCache {
     ///
     /// Ports `AssumptionCache::scanFunction` together with the
     /// `updateAffectedValues` it ends with.
-    pub fn new<'ctx, B: ModuleBrand + 'ctx>(function: FunctionView<'ctx, B>) -> Self {
+    pub fn new<'ctx, B: ModuleBrand + 'ctx>(function: FunctionView<'ctx, B>) -> IrResult<Self> {
+        let function_slot = function.as_function().slot_in(function.module().id())?;
         let mut cache = Self::default();
         let owner = function.module().id();
-        let function_slot = function.as_function().slot_trusting_same_module();
         for block in function.basic_blocks() {
             for instruction in block.stored_instructions() {
                 let value = instruction.to_erased();
@@ -666,7 +666,7 @@ impl AssumptionCache {
                 cache.update_affected_values(value, site);
             }
         }
-        cache
+        Ok(cache)
     }
 
     /// Every `@llvm.assume` in the scanned function, in program order.

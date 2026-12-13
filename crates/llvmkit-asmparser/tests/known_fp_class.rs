@@ -735,7 +735,8 @@ if.else:
     );
     let data_layout = module.data_layout();
     let function = defined_function(&module);
-    let dominator_tree = DominatorTree::new(module.resolve(function.id()).expect("live ID"));
+    let dominator_tree = DominatorTree::new(module.resolve(function.id()).expect("live ID"))
+        .expect("coherent fixture function");
     let mut conditions = DomConditionCache::new();
     let branch = function
         .basic_blocks()
@@ -799,7 +800,8 @@ if.end:
     );
     let data_layout = module.data_layout();
     let function = defined_function(&module);
-    let dominator_tree = DominatorTree::new(module.resolve(function.id()).expect("live ID"));
+    let dominator_tree = DominatorTree::new(module.resolve(function.id()).expect("live ID"))
+        .expect("coherent fixture function");
     let mut conditions = DomConditionCache::new();
     let branch = function
         .basic_blocks()

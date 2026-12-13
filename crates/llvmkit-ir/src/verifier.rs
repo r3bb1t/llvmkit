@@ -1336,7 +1336,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             .map(|(i, id)| (id, i))
             .collect();
 
-        let dom_tree = DominatorTree::new(f);
+        let dom_tree = DominatorTree::from_admitted(f);
         let eh_funclet_colors = OnceCell::new();
         let sibling_funclet_info = RefCell::new(Vec::new());
         let landing_pad_result_ty = Cell::new(None);

@@ -74,7 +74,7 @@ fn dominator_tree(module: &Module<DynBrand, Unverified>) -> DominatorTree {
         .map(|function| function.id())
         .collect();
     let id = *ids.first().expect("fixture defines a function body");
-    DominatorTree::new(module.resolve(id).expect("live ID"))
+    DominatorTree::new(module.resolve(id).expect("live ID")).expect("coherent fixture function")
 }
 
 /// `TEST(ValueTracking, GuaranteedToTransferExecutionToSuccessor)` from
@@ -1748,7 +1748,8 @@ fn freeze_simplifies_to_its_operand(
     let id = module
         .function_dyn(function)
         .unwrap_or_else(|| panic!("fixture defines @{function}"));
-    let dominator_tree = DominatorTree::new(module.resolve(id).expect("live ID"));
+    let dominator_tree = DominatorTree::new(module.resolve(id).expect("live ID"))
+        .expect("coherent fixture function");
     let data_layout = module.data_layout();
     let freeze = instruction_in(module, function, freeze);
     let operand = freeze.operand(0).expect("a freeze has an operand");

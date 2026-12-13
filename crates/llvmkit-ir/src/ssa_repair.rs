@@ -582,7 +582,7 @@ pub(super) fn resolve<'edit, B: ModuleBrand>(
     if !cfg.contains_block(query)? {
         return Err(BlockError::BlockNotInFunction.into());
     }
-    let dominance = DominatorTree::new(function.as_function());
+    let dominance = DominatorTree::from_admitted(function.as_function());
     let mut available = HashMap::with_capacity(definitions.len());
     for definition in definitions {
         if !cfg.contains_block(definition.block)? {

@@ -68,7 +68,7 @@ fn body<'m>(layout: &mut LayoutToken<'m, DynBrand>, name: &str) -> IrResult<Body
 }
 
 fn check_membership(local: &Body<'_>, other: &Body<'_>) {
-    let tree = DominatorTree::new(local.function);
+    let tree = DominatorTree::new(local.function).expect("coherent fixture function");
     let use_edge = local.ret.operand_use(0).unwrap();
     let other_use = other.ret.operand_use(0).unwrap();
     assert!(tree.dominates_block(local.entry, local.exit));
@@ -121,13 +121,13 @@ fn absent_blocks_and_uses_are_not_unreachable_members() -> IrResult<()> {
     let other = body(&mut layout, "g")?;
     check_membership(&local, &other);
 
-    let mut tree = DominatorTree::new(local.function);
+    let mut tree = DominatorTree::new(local.function)?;
     let late = local.function.append_basic_block(&mut layout, "late")?;
     let id = late.id();
     let (_, late_ret) = IrBuilder::at_end(&mut layout, late)?.ret(local.argument)?;
     assert!(!tree.dominates_block(local.entry, id));
     assert!(!tree.dominates_instruction(&local.comparison, &late_ret.as_view()));
-    tree.recalculate(local.function);
+    tree.recalculate(local.function)?;
     assert!(!tree.is_reachable_from_entry(id));
     assert!(tree.dominates_block(local.entry, id));
     assert!(tree.dominates_instruction(&local.comparison, &late_ret.as_view()));
@@ -143,7 +143,7 @@ fn caches_never_rebind_an_assumption_or_branch_in_another_module() -> IrResult<(
     let mut right = Module::dynamic("right")?;
     let local = body(&mut left.layout_token(), "f")?;
     let other = body(&mut right.layout_token(), "f")?;
-    let assumptions = AssumptionCache::new(local.function.into());
+    let assumptions = AssumptionCache::new(local.function.into())?;
     let record = assumptions.assumptions_for(local.argument)[0];
     assert!(record.assume(local.argument.module().into()).is_some());
     assert!(record.assume(other.argument.module().into()).is_none());
@@ -203,7 +203,7 @@ fn assumption_ranges_require_a_common_function() -> IrResult<()> {
             false
         ));
         assert!(!will_not_free_between(&local.assume, &alien.branch));
-        let tree = DominatorTree::new(alien.function);
+        let tree = DominatorTree::new(alien.function)?;
         assert!(!is_valid_assume_for_context(
             &local.assume,
             &local.ret,
@@ -245,18 +245,18 @@ fn erased_assumptions_and_branches_are_not_reissued() -> IrResult<()> {
         [cmp],
         "",
     )?;
-    let cache = AssumptionCache::new(function.into());
+    let cache = AssumptionCache::new(function.into())?;
     let record = cache.assumptions_for(arg)[0];
     let cursor = llvmkit_ir::iter::BlockCursor::at_start(builder.into_insert_block());
     let (comparison, cursor) = cursor.step().unwrap();
     let (call, cursor) = cursor.step().unwrap();
-    let tree = DominatorTree::new(function);
+    let tree = DominatorTree::new(function)?;
     let old_call = call.as_view();
     assert!(tree.dominates_instruction(&comparison.as_view(), &old_call));
     assert!(record.assume(ir.as_view().into()).is_some());
     call.erase_from_parent(&mut layout)?;
     assert!(tree.dominates_instruction(&comparison.as_view(), &old_call));
-    assert!(!DominatorTree::new(function).dominates_instruction(&comparison.as_view(), &old_call));
+    assert!(!DominatorTree::new(function)?.dominates_instruction(&comparison.as_view(), &old_call));
     assert!(record.assume(ir.as_view().into()).is_none());
     assert_eq!(cache.assumptions(ir.as_view().into()).count(), 0);
 
@@ -292,7 +292,7 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
         &[integer.as_type()],
         "join",
     )?;
-    let before = DominatorTree::new(function);
+    let before = DominatorTree::new(function)?;
     let cfg = FunctionCfg::new(function);
     let entry_id = entry.id();
     let join_id = join.id();
@@ -300,7 +300,7 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
     IrBuilder::at_end(&mut layout, join)?.ret(params[0])?;
     let phi = InstructionView::try_from(params[0])?;
     let incoming = phi.operand_use(0).unwrap();
-    let after = DominatorTree::new(function);
+    let after = DominatorTree::new(function)?;
     let updated = FunctionCfg::new(function);
     let edge = updated.edges().next().unwrap();
     assert_eq!(cfg.successors(entry_id).len(), 0);
@@ -325,8 +325,8 @@ fn branch_facts_require_the_tree_and_context_to_share_the_branch_owner() -> IrRe
     let layout = local.argument.module().data_layout();
     let mut branches = DomConditionCache::new();
     branches.register_branch(local.branch.to_erased());
-    let tree = DominatorTree::new(local.function);
-    let foreign = DominatorTree::new(other.function);
+    let tree = DominatorTree::new(local.function)?;
+    let foreign = DominatorTree::new(other.function)?;
     let facts = |context: &InstructionView<'_, DynBrand>, tree: &DominatorTree| {
         compute_known_bits_from_context(
             local.argument,

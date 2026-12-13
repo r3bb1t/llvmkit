@@ -1109,10 +1109,28 @@ impl<
         + FusedIterator
         + use<'ctx, R, Term, B, Params, C>,
     > {
+        Ok(self.placed_instruction_views(self.admitted_instruction_ids()?))
+    }
+
+    pub(super) fn stored_placed_instructions(
+        &self,
+    ) -> impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, C>>
+    + DoubleEndedIterator
+    + FusedIterator
+    + use<'ctx, R, Term, B, Params, C> {
+        self.placed_instruction_views(self.instruction_ids())
+    }
+
+    fn placed_instruction_views(
+        &self,
+        ids: Vec<ValueSlot>,
+    ) -> impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, C>>
+    + DoubleEndedIterator
+    + FusedIterator
+    + use<'ctx, R, Term, B, Params, C> {
         let block = BlockId::<Dyn, B>::from_raw(self.module.id(), self.id);
-        Ok(self
-            .instructions()?
-            .map(move |instruction| PlacedInstruction::in_block(instruction, block)))
+        self.instruction_views(ids)
+            .map(move |instruction| PlacedInstruction::in_block(instruction, block))
     }
 
     /// The instruction anchor after this block's leading PHIs and EH pad.
@@ -1123,20 +1141,26 @@ impl<
     /// Returns the same admission errors as [`Self::instructions`].
     /// The anchor uses llvmkit's usual builder placement for attached records.
     pub fn first_insertion_anchor(&self) -> IrResult<Option<PlacedInstruction<'ctx, B, C>>> {
-        let list = self.live_data()?.instructions.borrow();
+        Ok(self.first_anchor_in(self.live_data()?))
+    }
+
+    pub(super) fn stored_first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, C>> {
+        self.first_anchor_in(self.data())
+    }
+
+    fn first_anchor_in(&self, block: &BasicBlockData) -> Option<PlacedInstruction<'ctx, B, C>> {
+        let list = block.instructions.borrow();
         let mut instructions = list
             .iter()
             .map(|id| InstructionView::from_parts(id, self.module));
-        let Some(first) = instructions.find(|view| view.opcode() != Opcode::Phi) else {
-            return Ok(None);
-        };
+        let first = instructions.find(|view| view.opcode() != Opcode::Phi)?;
         let anchor = if first.opcode().is_eh_pad() {
             instructions.next()
         } else {
             Some(first)
         };
         let block = BlockId::<Dyn, B>::from_raw(self.module.id(), self.id);
-        Ok(anchor.map(|instruction| PlacedInstruction::in_block(instruction, block)))
+        anchor.map(|instruction| PlacedInstruction::in_block(instruction, block))
     }
 
     /// Number of instructions currently linked in this block.
@@ -1146,6 +1170,10 @@ impl<
     /// Counting is constant time and does not capture an instruction snapshot.
     pub fn instruction_count(&self) -> IrResult<usize> {
         Ok(self.live_data()?.instructions.borrow().len())
+    }
+
+    pub(super) fn stored_instruction_count(&self) -> usize {
+        self.data().instructions.borrow().len()
     }
 
     /// Whether this live block currently has no instructions.
@@ -2206,8 +2234,8 @@ mod tests {
             block.split_at_in(&mut other.layout_token(), &ret.as_view(), "new", None),
             Err(IrError::ForeignLayoutToken)
         ));
-        assert_eq!(module.instruction_count(), 1);
-        assert_eq!(other.instruction_count(), 0);
+        assert_eq!(module.instruction_count()?, 1);
+        assert_eq!(other.instruction_count()?, 0);
         owned.verify()?;
         other.verify()?;
         Ok(())

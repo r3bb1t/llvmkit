@@ -198,6 +198,21 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
         ))
     }
 
+    /// Read the stored list after the enclosing operation admitted the body.
+    #[inline]
+    pub(crate) fn stored_instructions(&self) -> BlockInstructionViews<'ctx, B> {
+        self.instruction_views(self.as_basic_block().instruction_ids())
+    }
+
+    fn instruction_views(&self, ids: Vec<ValueSlot>) -> BlockInstructionViews<'ctx, B> {
+        BlockInstructionViews {
+            ids: ids.into_iter(),
+            module: self.module,
+        }
+    }
+}
+
+impl<'ctx, B: ModuleBrand> BasicBlockView<'ctx, B> {
     /// Number of instructions in this live block. See
     /// [`BasicBlock::instruction_count`] for admission errors.
     #[inline]
@@ -211,19 +226,6 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     #[inline]
     pub fn instructions(&self) -> IrResult<BlockInstructionViews<'ctx, B>> {
         Ok(self.instruction_views(self.as_basic_block().admitted_instruction_ids()?))
-    }
-
-    /// Read the stored list after the enclosing operation admitted the body.
-    #[inline]
-    pub(crate) fn stored_instructions(&self) -> BlockInstructionViews<'ctx, B> {
-        self.instruction_views(self.as_basic_block().instruction_ids())
-    }
-
-    fn instruction_views(&self, ids: Vec<ValueSlot>) -> BlockInstructionViews<'ctx, B> {
-        BlockInstructionViews {
-            ids: ids.into_iter(),
-            module: self.module,
-        }
     }
 
     /// Instructions in program order, each already paired with this block as a
@@ -246,7 +248,7 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
         impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, ReadOnly>>
         + DoubleEndedIterator
         + FusedIterator
-        + use<'ctx, B, Scope>,
+        + use<'ctx, B>,
     > {
         self.as_basic_block().placed_instructions()
     }
@@ -266,8 +268,45 @@ impl<'ctx, B: ModuleBrand, Scope> BasicBlockView<'ctx, B, Scope> {
     }
 }
 
-/// Historical instruction membership in program order, captured by
-/// [`BasicBlockView::instructions`].
+impl<'ctx, 'module, 'function, B: ModuleBrand>
+    BasicBlockView<'ctx, B, crate::InFunction<'module, 'function>>
+{
+    /// Capture the read-only instruction views in program order during
+    /// this handler's admitted function read.
+    pub fn instructions(&self) -> BlockInstructionViews<'ctx, B> {
+        self.stored_instructions()
+    }
+
+    /// Number of instructions in this admitted block.
+    #[inline]
+    pub fn instruction_count(&self) -> usize {
+        self.as_basic_block().stored_instruction_count()
+    }
+
+    /// Whether this admitted block has no instructions.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.instruction_count() == 0
+    }
+
+    /// Instruction views paired with their placement in this admitted block.
+    pub fn placed_instructions(
+        &self,
+    ) -> impl ExactSizeIterator<Item = PlacedInstruction<'ctx, B, ReadOnly>>
+    + DoubleEndedIterator
+    + FusedIterator
+    + use<'ctx, 'module, 'function, B> {
+        self.as_basic_block().stored_placed_instructions()
+    }
+
+    /// The first legal insertion anchor in this admitted block, if present.
+    pub fn first_insertion_anchor(&self) -> Option<PlacedInstruction<'ctx, B, ReadOnly>> {
+        self.as_basic_block().stored_first_insertion_anchor()
+    }
+}
+
+/// Historical instruction membership in program order, captured during a
+/// block observation.
 #[derive(Branded)]
 #[branded(Debug)]
 pub struct BlockInstructionViews<'ctx, B: ModuleBrand> {
@@ -315,8 +354,7 @@ impl<'ctx, 'module, 'function, B: ModuleBrand> IntoIterator
 
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        // The handler owns an admitted read for this function invocation.
-        self.stored_instructions()
+        self.instructions()
     }
 }
 
@@ -1047,7 +1085,7 @@ where
             return Err(InstructionCloneError::MetadataRequiresRemapping.into());
         }
         let function = self.function.as_function();
-        let dominance = DominatorTree::new(function);
+        let dominance = DominatorTree::from_admitted(function);
         for index in 0..source.operand_count() {
             let operand = source
                 .operand(index)
@@ -1148,7 +1186,7 @@ where
         let function = self.function.as_function();
         let owner = function.slot_trusting_same_module();
         replacement.require_operand_owner(owner)?;
-        if !DominatorTree::new(function).dominates_use(replacement, current) {
+        if !DominatorTree::from_admitted(function).dominates_use(replacement, current) {
             return Err(OperandEditError::NotDominating.into());
         }
         let context = self.module_mut().core_ref().context();
@@ -1249,7 +1287,7 @@ where
             });
         }
         check_incoming_availability(
-            &DominatorTree::new(function),
+            &DominatorTree::from_admitted(function),
             owner,
             replacement,
             predecessor_slot,
@@ -2214,7 +2252,7 @@ where
                     if instruction.parent_slot().is_none() {
                         return Err(IrError::InstructionHasNoParent);
                     }
-                    if !DominatorTree::new(function)
+                    if !DominatorTree::from_admitted(function)
                         .dominates_instruction(&instruction, &terminator)
                     {
                         return Err(CfgEditError::ReplacementConditionNotDominating.into());
@@ -2444,7 +2482,7 @@ where
         let fresh = match working.apply_updates(updates, function) {
             RepairOutcome::Repaired => working,
             RepairOutcome::PreferRecompute => {
-                <A::Result as CfgIncremental<'ctx, B>>::recompute(function)
+                <A::Result as CfgIncremental<'ctx, B>>::recompute(function)?
             }
         };
         self.repaired.push(Box::new(fresh));
@@ -2898,7 +2936,7 @@ where
             {
                 dominance_target = invoke.normal_dest.get();
             }
-            let dominators = DominatorTree::new(function);
+            let dominators = DominatorTree::from_admitted(function);
             let owner = function.slot_trusting_same_module();
             for &value in phi_values {
                 check_incoming_availability(&dominators, owner, value, from_id, dominance_target)?;

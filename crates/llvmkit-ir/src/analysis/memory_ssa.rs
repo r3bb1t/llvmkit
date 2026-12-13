@@ -789,7 +789,7 @@ mod tests {
         let module = module.verify()?;
         let read = module.verified_read();
         let function = function.as_function().as_dyn();
-        let dominators = DominatorTree::new(module.resolve(function)?);
+        let dominators = DominatorTree::new(module.resolve(function)?)?;
         let alias = AAResults::with_basic_aa(&read, function)?;
         let mut graph = MemorySsa::build(&alias, &dominators)?;
         graph.verify(&alias, &dominators)?;

@@ -322,6 +322,9 @@ impl DemandedBits {
         let mut queued = HashSet::new();
         let analysed = function.as_function();
         let anchor = analysed.as_erased();
+        anchor
+            .module
+            .require_live(anchor.slot_trusting_same_module())?;
 
         for block in analysed.basic_blocks() {
             for inst in block.stored_instructions() {

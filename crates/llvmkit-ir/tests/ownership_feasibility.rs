@@ -361,6 +361,11 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
         memory: MemorySsaRead<'_, DynBrand, InFunction<'module, 'function>>,
     ) -> IrResult<()> {
         let entry = dominators.reachable_blocks().next().expect("definition");
+        let views: llvmkit_ir::BlockInstructionViews<'_, DynBrand> = entry.instructions();
+        assert_eq!(views.len(), entry.instruction_count());
+        assert_eq!(entry.placed_instructions().len(), views.len());
+        assert!(!entry.is_empty());
+        assert!(entry.first_insertion_anchor().is_some());
         assert!(memory.accesses(entry).is_some());
         memory.verify()
     }

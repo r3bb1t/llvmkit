@@ -106,28 +106,28 @@ fn exhausted_module_identity_never_reissues_a_tag() {
     struct Unclaimed;
     impl ModuleBrand for Unclaimed {}
 
-    let next = AtomicU64::new(u64::MAX - 1);
-    let (mut guard, id) = BrandGuard::<Claimed>::claim(&next).expect("available brand");
+    let issued = AtomicU64::new(u64::MAX - 2);
+    let (mut guard, id) = BrandGuard::<Claimed>::claim(&issued).expect("available brand");
     assert_eq!(id.as_u64(), u64::MAX - 1);
     assert!(matches!(
-        BrandGuard::<Claimed>::claim(&next),
+        BrandGuard::<Claimed>::claim(&issued),
         Err(BrandError::InUse { .. })
     ));
     guard.retire_on_drop = true;
     drop(guard);
     assert!(matches!(
-        BrandGuard::<Claimed>::claim(&next),
+        BrandGuard::<Claimed>::claim(&issued),
         Err(BrandError::Retired { .. })
     ));
 
     assert_eq!(
-        ModuleId::fresh(&next).expect("last identity").as_u64(),
+        ModuleId::fresh(&issued).expect("last identity").as_u64(),
         u64::MAX
     );
-    assert_eq!(ModuleId::fresh(&next), Err(ModuleIdExhausted));
-    assert_eq!(ModuleId::fresh(&next), Err(ModuleIdExhausted));
+    assert_eq!(ModuleId::fresh(&issued), Err(ModuleIdExhausted));
+    assert_eq!(ModuleId::fresh(&issued), Err(ModuleIdExhausted));
     assert!(matches!(
-        BrandGuard::<Unclaimed>::claim(&next),
+        BrandGuard::<Unclaimed>::claim(&issued),
         Err(BrandError::IdentityExhausted(ModuleIdExhausted))
     ));
     assert!(!lock_brands().contains_key(&core::any::TypeId::of::<Unclaimed>()));

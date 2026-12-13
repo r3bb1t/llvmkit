@@ -88,6 +88,7 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         .as_view()
         .entry_block()
         .expect("entry before emission");
+    assert_eq!(ir.instruction_count()?, 0);
     assert_eq!(entry.instruction_count()?, 0);
     assert!(entry.is_empty()?);
     assert!(block_view.is_empty()?);
@@ -96,6 +97,7 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;
         let first = position.int_add(input, 1i32, "first")?;
+        assert_eq!(ir.instruction_count()?, 1);
         assert_eq!(position.positioned_block().instruction_count()?, 1);
         assert_eq!(block_view.instruction_count()?, 1);
         INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
@@ -104,6 +106,10 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         }));
         assert!(interrupted.is_err());
         assert!(INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none()));
+        assert!(matches!(
+            ir.instruction_count(),
+            Err(IrError::MutationInterrupted)
+        ));
         assert!(matches!(
             position.positioned_block().instruction_count(),
             Err(IrError::MutationInterrupted)
@@ -292,5 +298,49 @@ fn caught_unwind_during_constant_input_refuses_reverse_edges() -> IrResult<()> {
             Err(IrError::MutationInterrupted)
         ));
     }
+    Ok(())
+}
+
+/// llvmkit-specific. LLVM DominatorTree::recalculate and
+/// AssumptionCache::scanFunction assume a readable function body. A
+/// partial instruction publication invalidates new analyses even when
+/// the caller catches its unwind and still holds the writer.
+#[test]
+fn interrupted_body_refuses_fresh_analysis_snapshots() -> IrResult<()> {
+    use crate::{AssumptionCache, DominatorTree};
+
+    let mut module = crate::Module::dynamic("interrupted-analyses")?;
+    let id = module.id();
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = ir.resolve(function)?.as_function().as_dyn();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let observed_entry = function.entry_block().expect("attached entry");
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let mut historical = DominatorTree::new(function)?;
+    assert!(historical.is_reachable_from_entry(observed_entry.id()));
+    AssumptionCache::new(function.into())?;
+
+    catch_partial_insertion(id, || builder.alloca(ir.i32_type(), "partial"));
+    assert!(matches!(
+        DominatorTree::new(function),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        historical.recalculate(function),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(historical.is_reachable_from_entry(observed_entry.id()));
+    assert!(matches!(
+        AssumptionCache::new(function.into()),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        observed_entry.instructions(),
+        Err(IrError::MutationInterrupted)
+    ));
     Ok(())
 }

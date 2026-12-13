@@ -1670,7 +1670,7 @@ fn mid_reshape_verifies_dominance_before_invoking_repair() -> IrResult<()> {
             RepairOutcome::Repaired
         }
 
-        fn recompute<'v>(_: FunctionView<'v, DynBrand>) -> Self
+        fn recompute<'v>(_: FunctionView<'v, DynBrand>) -> IrResult<Self>
         where
             'ctx: 'v,
         {

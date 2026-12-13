@@ -158,7 +158,7 @@ fn indirect_call_checks_the_marker_before_emission() -> IrResult<()> {
     let builder = llvmkit_ir::IrBuilder::at_end(&mut key, entry)?;
     let result = builder.indirect_call::<fn() -> InconsistentReturn, _, _, _>(ptr, (), "result");
     assert!(matches!(result, Err(IrError::ReturnTypeMismatch { .. })));
-    assert_eq!(ir.instruction_count(), 0);
+    assert_eq!(ir.instruction_count()?, 0);
     builder.ret_void()?;
     module.verify()?;
     Ok(())

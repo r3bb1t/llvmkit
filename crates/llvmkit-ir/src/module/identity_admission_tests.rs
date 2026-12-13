@@ -37,7 +37,7 @@ fn interrupted_globals_refuse_new_snapshots_and_preserve_old_membership() -> IrR
 
 /// llvmkit-specific. Module::getNamedMetadata and Module::getModuleFlag in
 /// llvm/lib/IR/Module.cpp consult mutable tables. A snapshot of old flags
-/// survives interruption, but a new lookup must not issue an identity.
+/// survives interruption. New lookups and counts require a coherent table.
 #[test]
 fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
     let mut module = Module::dynamic("metadata")?;
@@ -49,6 +49,15 @@ fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
         ModuleFlagKey::DwarfVersion,
         value,
     )?;
+    let numbered_count = ir.metadata_count()?;
+    assert!(numbered_count > 0);
+    assert_eq!(ir.named_metadata_count()?, 1);
+    let module = module.verify()?;
+    assert_eq!(module.metadata_count(), numbered_count);
+    assert_eq!(module.named_metadata_count(), 1);
+    let mut module = module.unverify();
+    let layout = module.layout_token();
+    let ir = layout.module();
     let name = NamedMetadataName::ModuleFlags;
     let flags = ir.named_metadata(&name).expect("flags");
     let old = ir.module_flags();
@@ -60,6 +69,14 @@ fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
     }
     assert_eq!(old.map(|entry| entry.value).collect::<Vec<_>>(), [value]);
+    assert!(matches!(
+        ir.metadata_count(),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.named_metadata_count(),
+        Err(IrError::MutationInterrupted)
+    ));
     assert!(ir.metadata_get(value).is_none());
     assert!(ir.named_metadata(&name).is_none());
     assert!(ir.as_view().named_metadata(&name).is_none());
@@ -258,9 +275,9 @@ fn only_live_instructions_can_narrow_for_edits() -> IrResult<()> {
     let opcode = view.opcode();
     let block = function.as_function().entry_block().expect("definition");
     let before = block.instructions()?;
-    assert_eq!(ir.instruction_count(), 2);
+    assert_eq!(ir.instruction_count()?, 2);
     let detached = dead.detach_from_parent(&mut key)?;
-    assert_eq!(ir.instruction_count(), 1);
+    assert_eq!(ir.instruction_count()?, 1);
     assert_eq!(before.count(), 2);
     assert!(view.placed().is_none());
     assert!(view.as_non_terminator().is_some());

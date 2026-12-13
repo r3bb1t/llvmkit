@@ -22,7 +22,7 @@ use super::pass_context::{BasicBlockView, FunctionView};
 use super::r#use::Use;
 use super::value::{IsValue, SealedValueSlot, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::BlockId;
-use crate::CrateOnly;
+use crate::{CrateOnly, IrResult};
 
 /// Analysis marker for caching a [`DominatorTree`] in the new-pass-manager
 /// substrate. Its invalidation rule is wired in `analysis.rs`: preserved by
@@ -185,20 +185,32 @@ impl DominatorTree {
         self.instruction_position(slot)
     }
 
-    /// Recompute dominance for `function` — a function of either capability:
-    /// the tree only reads it.
+    /// Capture current dominance for a live function of either capability.
+    ///
+    /// An owner with an interrupted publication cannot issue a fresh tree.
     pub fn new<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        function: FunctionValue<'ctx, Dyn, B, C>,
+    ) -> IrResult<Self> {
+        function.slot_in(function.module.id())?;
+        Ok(Self::from_admitted(function))
+    }
+
+    /// The enclosing verifier, edit or operand admission has checked that
+    /// the function belongs to a coherent owner.
+    pub(super) fn from_admitted<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         function: FunctionValue<'ctx, Dyn, B, C>,
     ) -> Self {
         compute(function)
     }
 
-    /// Recalculate this tree for a function. Mirrors LLVM's `recalculate`.
+    /// Recalculate this tree for a live function. On refusal the previous
+    /// historical snapshot remains intact. Mirrors LLVM's `recalculate`.
     pub fn recalculate<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &mut self,
         function: FunctionValue<'ctx, Dyn, B, C>,
-    ) {
-        *self = compute(function);
+    ) -> IrResult<()> {
+        *self = Self::new(function)?;
+        Ok(())
     }
 
     /// Whether `block` is statically reachable from the entry block.

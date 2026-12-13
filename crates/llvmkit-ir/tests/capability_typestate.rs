@@ -968,7 +968,7 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
         .try_position_at_end(dead)?
         .ret(x)?;
 
-    let mutable_tree = DominatorTree::new(m.resolve(f)?);
+    let mutable_tree = DominatorTree::new(m.resolve(f)?)?;
     // A CFG snapshot borrows its module, so read the `Mutable` one out before
     // verification consumes the module.
     let mutable_cfg = FunctionCfg::new(m.resolve(f)?);
@@ -986,9 +986,9 @@ fn the_function_analyses_read_a_function_of_either_capability() -> Result<(), Ir
     let m = module.verify()?;
     let function = m.resolve(f)?;
     assert_eq!(capability(function), TypeId::of::<ReadOnly>());
-    let read_only_tree = DominatorTree::new(function);
-    let mut recalculated = DominatorTree::new(function);
-    recalculated.recalculate(function);
+    let read_only_tree = DominatorTree::new(function)?;
+    let mut recalculated = DominatorTree::new(function)?;
+    recalculated.recalculate(function)?;
     let read_only_cfg = FunctionCfg::new(function);
 
     assert_eq!(read_only_cfg.function(), f);
@@ -1144,7 +1144,7 @@ fn the_value_tracking_analyses_read_values_of_either_capability() -> Result<(), 
             Self: 'ctx,
         {
             let function = cx.function();
-            let assumptions = AssumptionCache::new(function);
+            let assumptions = AssumptionCache::new(function)?;
             let data_layout = function.module().data_layout();
             let query = ValueTrackingQuery::new(&data_layout).with_assumptions(&assumptions);
             for block in function.basic_blocks() {

@@ -53,7 +53,7 @@ fn reachable_and_unreachable_block_dominance() -> Result<(), IrError> {
         .position_at_end(dead)?
         .ret(x)?;
 
-    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
     assert!(dt.is_reachable_from_entry(entry_label));
     assert!(dt.is_reachable_from_entry(then_label));
     assert!(dt.is_reachable_from_entry(else_label));
@@ -106,7 +106,7 @@ fn same_block_instruction_order_and_unreachable_use_semantics() -> Result<(), Ir
     let y2i = inst(m.resolve(y2)?.as_erased())?;
     let z1i = inst(m.resolve(z1)?.as_erased())?;
     let z2i = inst(m.resolve(z2)?.as_erased())?;
-    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
 
     assert!(!dt.dominates_instruction(&y1i, &y1i));
     assert!(dt.dominates_instruction(&y1i, &y2i));
@@ -171,7 +171,7 @@ fn phi_operands_are_dominated_on_incoming_edges() -> Result<(), IrError> {
     let y_use = inst(params[0])?
         .operand_use(0)
         .expect("phi has first incoming use");
-    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
 
     assert!(!dt.dominates_instruction(&yi, &phii));
     assert!(dt.dominates_use(m.resolve(y)?.as_erased(), y_use));
@@ -223,7 +223,7 @@ fn invoke_result_dominates_normal_destination_but_not_unwind() -> Result<(), IrE
     let invoke_inst = invoke.as_view();
     let normal_use_inst = inst(m.resolve(normal_use)?.as_erased())?;
     let unwind_use_inst = inst(m.resolve(unwind_use)?.as_erased())?;
-    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
 
     assert!(dt.dominates_instruction(&invoke_inst, &normal_use_inst));
     assert!(!dt.dominates_instruction(&invoke_inst, &unwind_use_inst));
@@ -273,7 +273,7 @@ fn duplicate_edges_do_not_dominate_successor() -> Result<(), IrError> {
 
     let cfg = FunctionCfg::new(m.resolve(f)?.as_dyn());
     let edge: BasicBlockEdge<_> = cfg.edges().next().expect("conditional branch has an edge");
-    let dt = DominatorTree::new(m.resolve(f)?.as_dyn());
+    let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
 
     assert!(!dt.dominates_edge(edge, join_label));
     Ok(())

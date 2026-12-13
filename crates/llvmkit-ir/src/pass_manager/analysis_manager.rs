@@ -575,7 +575,7 @@ pub enum RepairOutcome {
 /// and trusts the author to keep them complete and ordered; here the edits are
 /// framework-recorded and the analysis only ever *reacts* to them.
 ///
-/// [`Sized`] because [`Self::recompute`] returns `Self`: this is only ever
+/// [`Sized`] because [`Self::recompute`] returns an owned result: this is only ever
 /// implemented on concrete analysis-result types.
 pub trait CfgIncremental<'ctx, B: ModuleBrand>: Sized {
     /// Fold the recorded `updates` (in the order they were performed over
@@ -596,7 +596,7 @@ pub trait CfgIncremental<'ctx, B: ModuleBrand>: Sized {
     /// [`RepairOutcome::PreferRecompute`], so a mid-pass read of a CFG analysis
     /// after a reshape edit still yields a *correct* result rather than a stale
     /// cached one. Must equal a fresh construction of the analysis.
-    fn recompute<'v>(function: FunctionView<'v, B>) -> Self
+    fn recompute<'v>(function: FunctionView<'v, B>) -> IrResult<Self>
     where
         'ctx: 'v;
 }
@@ -1903,7 +1903,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DominatorTreeAna
     where
         'ctx: 'v,
     {
-        Ok(DominatorTree::new(function.as_function()))
+        DominatorTree::new(function.as_function())
     }
 }
 
@@ -1931,6 +1931,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisResult<'ctx, B> for DominatorT
         if checker.preserved_set::<CfgAnalyses>() {
             // Block dominance survives a body edit. Unlike LLVM's pointer
             // queries, this tree also snapshots instruction and phi operands.
+            function.as_function().slot_in(function.module().id())?;
             self.refresh_instruction_maps(function);
             return Ok(false);
         }
@@ -1960,12 +1961,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> CfgIncremental<'ctx, B> for DominatorTree {
     where
         'ctx: 'v,
     {
-        *self = DominatorTree::new(function.as_function());
-        RepairOutcome::Repaired
+        match self.recalculate(function.as_function()) {
+            Ok(()) => RepairOutcome::Repaired,
+            Err(_) => RepairOutcome::PreferRecompute,
+        }
     }
 
     #[inline]
-    fn recompute<'v>(function: FunctionView<'v, B>) -> Self
+    fn recompute<'v>(function: FunctionView<'v, B>) -> IrResult<Self>
     where
         'ctx: 'v,
     {
@@ -2435,7 +2438,7 @@ mod tests {
         let function: FunctionView<'_, _> = m.resolve(f)?.into();
 
         // Cache a dom tree before the edit: `entry` dominates `next`.
-        let mut dt = DominatorTree::new(m.resolve(f)?);
+        let mut dt = DominatorTree::new(m.resolve(f)?)?;
         assert!(dt.is_reachable_from_entry(next_label));
 
         // Edit the CFG: split the entry at its terminator. The `br next` (and
@@ -2461,7 +2464,7 @@ mod tests {
             dt.apply_updates(&updates, function),
             RepairOutcome::Repaired
         );
-        let fresh = DominatorTree::new(m.resolve(f)?);
+        let fresh = DominatorTree::new(m.resolve(f)?)?;
         assert_eq!(
             dt.dominates_block(new_label, next_label),
             fresh.dominates_block(new_label, next_label)

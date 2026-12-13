@@ -331,14 +331,14 @@ mod emission_tests {
         let behavior = ir.i32_type().const_int(ModuleFlagBehavior::Error.raw());
         let mut other = Module::dynamic("other")?;
         let foreign = other.layout_token().metadata_string("foreign")?;
-        let count = ir.metadata_count();
+        let count = ir.metadata_count()?;
         let revision = core.edit_revision.get();
         assert!(matches!(
             layout.set_module_flag(ModuleFlagBehavior::Error, "Key", foreign),
             Err(IrError::ForeignMetadataId)
         ));
         assert_eq!(core.edit_revision.get(), revision);
-        assert_eq!(ir.metadata_count(), count);
+        assert_eq!(ir.metadata_count()?, count);
         assert!(ir.named_metadata(&NamedMetadataName::ModuleFlags).is_none());
         assert!(!behavior.as_erased().has_uses());
         core.edit_revision.set(u64::MAX - 1);
@@ -346,12 +346,12 @@ mod emission_tests {
         assert_eq!(core.edit_revision.get(), u64::MAX);
         assert!(behavior.as_erased().has_one_use());
         let before = ir.to_string();
-        let count = ir.metadata_count();
+        let count = ir.metadata_count()?;
         assert!(matches!(
             layout.add_module_flag(ModuleFlagBehavior::Error, "Other", value),
             Err(IrError::EditRevisionExhausted)
         ));
-        assert_eq!(ir.metadata_count(), count);
+        assert_eq!(ir.metadata_count()?, count);
         assert_eq!(ir.to_string(), before);
         assert!(behavior.as_erased().has_one_use());
         core.require_coherent()
@@ -2157,20 +2157,23 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModuleId(NonZeroU64);
 
-static NEXT_MODULE_ID: AtomicU64 = AtomicU64::new(1);
+static LAST_MODULE_ID: AtomicU64 = AtomicU64::new(0);
 
 impl ModuleId {
-    /// Zero is the exhausted state. Only the thread that advances the
-    /// counter owns the previous tag. Relaxed ordering suffices because
-    /// allocation publishes no other data.
-    fn fresh(next: &AtomicU64) -> Result<Self, ModuleIdExhausted> {
-        let mut raw = next.load(Ordering::Relaxed);
+    /// Reserve the successor of the last issued identity. The count starts
+    /// at zero and the checked addition refuses once every tag is issued.
+    /// Relaxed ordering suffices because allocation publishes no other data.
+    fn fresh(issued: &AtomicU64) -> Result<Self, ModuleIdExhausted> {
+        let mut last = issued.load(Ordering::Relaxed);
         loop {
-            let id = NonZeroU64::new(raw).ok_or(ModuleIdExhausted)?;
-            let successor = raw.checked_add(1).unwrap_or(0);
-            match next.compare_exchange_weak(raw, successor, Ordering::Relaxed, Ordering::Relaxed) {
+            let id = last
+                .checked_add(1)
+                .and_then(NonZeroU64::new)
+                .ok_or(ModuleIdExhausted)?;
+            match issued.compare_exchange_weak(last, id.get(), Ordering::Relaxed, Ordering::Relaxed)
+            {
                 Ok(_) => return Ok(Self(id)),
-                Err(current) => raw = current,
+                Err(current) => last = current,
             }
         }
     }
@@ -2374,7 +2377,7 @@ impl<B> BrandGuard<B> {
     /// No user code runs inside the section: `B` is only ever fed to
     /// [`TypeId::of`] and [`core::any::type_name`], both of which are compiler
     /// intrinsics, and both are evaluated *before* the lock is taken.
-    fn claim(next: &AtomicU64) -> Result<(Self, ModuleId), BrandError>
+    fn claim(issued: &AtomicU64) -> Result<(Self, ModuleId), BrandError>
     where
         B: ModuleBrand,
     {
@@ -2386,7 +2389,7 @@ impl<B> BrandGuard<B> {
                 BrandState::Retired => Err(BrandError::Retired { brand: name }),
             },
             Entry::Vacant(slot) => {
-                let id = ModuleId::fresh(next)?;
+                let id = ModuleId::fresh(issued)?;
                 slot.insert(BrandState::InUse);
                 let guard = Self {
                     brand,
@@ -5663,6 +5666,21 @@ impl<'ctx> ModuleCore {
             .map(move |id| FunctionValue::from_parts_unchecked(id, ModuleRef::new(self)))
     }
 
+    /// Count linked instructions directly. No consumer callbacks run during
+    /// the count, so the function and block lists need no snapshots.
+    fn stored_instruction_count(&self) -> usize {
+        let module = ModuleRef::<StoredBrand, ReadOnly>::new(self);
+        self.functions
+            .borrow()
+            .iter()
+            .map(|&slot| {
+                let function =
+                    FunctionValue::<Dyn, StoredBrand, ReadOnly>::from_parts_unchecked(slot, module);
+                super::basic_block::count_instructions(function)
+            })
+            .sum()
+    }
+
     // ---- Verification (Phase F) ----
 
     /// Iterate the module's globals in declaration order. Mirrors
@@ -6171,9 +6189,8 @@ impl<'ctx> ModuleCore {
             .map(MetadataKind::from_stored)
     }
 
-    /// Number of numbered metadata nodes. `MDString`s are uniqued metadata
-    /// operands, but LLVM does not assign them standalone `!N` slots.
-    pub fn metadata_count(&self) -> usize {
+    /// LLVM does not assign standalone `!N` slots to MDString operands.
+    fn stored_metadata_count(&self) -> usize {
         self.metadata
             .borrow()
             .nodes()
@@ -6210,8 +6227,7 @@ impl<'ctx> ModuleCore {
         Some(NamedMetadataNode::from_stored(node))
     }
 
-    /// Number of named metadata nodes.
-    pub fn named_metadata_count(&self) -> usize {
+    fn stored_named_metadata_count(&self) -> usize {
         self.named_metadata.borrow().len()
     }
 
@@ -6543,7 +6559,7 @@ impl Module<DynBrand, Unverified> {
         N: Into<String>,
     {
         let name: String = name.into();
-        let (mut registration, id) = BrandGuard::<B>::claim(&NEXT_MODULE_ID)?;
+        let (mut registration, id) = BrandGuard::<B>::claim(&LAST_MODULE_ID)?;
         let core = Box::new(ModuleCore::new(name, id));
         registration.retire_on_drop = retire_on_drop;
         Ok(Module {
@@ -6578,7 +6594,7 @@ impl Module<DynBrand, Unverified> {
         N: Into<String>,
     {
         let name: String = name.into();
-        let id = ModuleId::fresh(&NEXT_MODULE_ID)?;
+        let id = ModuleId::fresh(&LAST_MODULE_ID)?;
         Ok(Module {
             core: Box::new(ModuleCore::new(name, id)),
             registration: None,
@@ -6674,56 +6690,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, S> Module<B, S> {
     #[inline]
     pub fn module_asm(&self) -> String {
         self.core().module_asm()
-    }
-
-    /// Total number of instructions across every block of every function
-    /// in this module. Mirrors the C++ idiom
-    /// `for (F : M) for (BB : F) count += BB.size()` — LLVM has no
-    /// `Module::getInstructionCount()`, but its size-driven heuristics
-    /// (`InlineCost`, `-instcount`) compute exactly this.
-    ///
-    /// The reason it is on the module rather than left to the caller: a
-    /// transform driven to a fixpoint terminates on "the module stopped
-    /// changing size", and spelling that by hand means threading a
-    /// nested walk through code whose subject is the transform, not the
-    /// arithmetic. Declarations contribute nothing (they have no
-    /// blocks).
-    ///
-    /// ```
-    /// use llvmkit_ir::{Dyn, IrBuilder, IntValue, Linkage, Module};
-    ///
-    /// # fn main() -> Result<(), llvmkit_ir::IrError> {
-    /// let mut module = Module::dynamic("count")?;
-    /// let mut key = module.layout_token();
-    /// let m = key.module();
-    /// assert_eq!(m.instruction_count(), 0);
-    ///
-    /// let i32_ty = m.i32_type();
-    /// let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
-    /// let f = key.globals().add_function_dyn("f", fn_ty, Linkage::External)?;
-    /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    ///
-    /// let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
-    /// let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
-    /// let sum = b.int_add(n, 1_i32, "sum")?;
-    /// b.ret(m.resolve(sum)?)?;
-    /// assert_eq!(m.instruction_count(), 2);
-    /// # Ok(()) }
-    /// ```
-    pub fn instruction_count(&'ctx self) -> usize {
-        // No consumer callbacks can run during this read. Only the
-        // public iterators need to own snapshots across possible edits.
-        let core = self.core();
-        let module = ModuleRef::<B, ReadOnly>::new(core);
-        core.functions
-            .borrow()
-            .iter()
-            .map(|&slot| {
-                let function =
-                    FunctionValue::<Dyn, B, ReadOnly>::from_parts_unchecked(slot, module);
-                super::basic_block::count_instructions(function)
-            })
-            .sum()
     }
 
     /// Look up a function by name with this module token's brand,
@@ -7589,8 +7555,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.core().metadata_get(id)
     }
 
-    pub fn metadata_count(&'ctx self) -> usize {
-        self.core().metadata_count()
+    /// Number of numbered metadata nodes. Unnumbered string operands are excluded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::MutationInterrupted`] after an incomplete publication.
+    pub fn metadata_count(&self) -> IrResult<usize> {
+        let core = self.core();
+        core.require_coherent()?;
+        Ok(core.stored_metadata_count())
     }
 
     /// Look up a named node, as in `Module::getNamedMetadata`. An absent
@@ -7606,8 +7579,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
         self.core().named_metadata_get(id)
     }
 
-    pub fn named_metadata_count(&'ctx self) -> usize {
-        self.core().named_metadata_count()
+    /// Number of named metadata nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::MutationInterrupted`] after an incomplete publication.
+    pub fn named_metadata_count(&self) -> IrResult<usize> {
+        let core = self.core();
+        core.require_coherent()?;
+        Ok(core.stored_named_metadata_count())
     }
 
     // ---- Module flags ----
@@ -7730,6 +7710,21 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
 }
 
 impl<B: ModuleBrand> Module<B, Verified> {
+    /// Total number of instructions linked into the verified module's functions.
+    pub fn instruction_count(&self) -> usize {
+        self.core().stored_instruction_count()
+    }
+
+    /// Number of numbered metadata nodes. Unnumbered string operands are excluded.
+    pub fn metadata_count(&self) -> usize {
+        self.core().stored_metadata_count()
+    }
+
+    /// Number of named metadata nodes.
+    pub fn named_metadata_count(&self) -> usize {
+        self.core().stored_named_metadata_count()
+    }
+
     /// Snapshot the verified module's numbered attribute groups in numerical order.
     pub fn attribute_groups(
         &self,
@@ -7785,6 +7780,41 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<B: ModuleBrand> Module<B, Unverified> {
+    /// Count all linked instructions in this module's functions, following
+    /// `Module::getInstructionCount` in `llvm/lib/IR/Module.cpp`.
+    /// Declarations contribute zero. The count takes no instruction snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IrError::MutationInterrupted`] after an incomplete publication.
+    ///
+    /// ```
+    /// use llvmkit_ir::{Dyn, IrBuilder, IntValue, Linkage, Module};
+    ///
+    /// # fn main() -> Result<(), llvmkit_ir::IrError> {
+    /// let mut module = Module::dynamic("count")?;
+    /// let mut key = module.layout_token();
+    /// let m = key.module();
+    /// assert_eq!(m.instruction_count()?, 0);
+    ///
+    /// let i32_ty = m.i32_type();
+    /// let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
+    /// let f = key.globals().add_function_dyn("f", fn_ty, Linkage::External)?;
+    /// let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    ///
+    /// let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
+    /// let n: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
+    /// let sum = b.int_add(n, 1_i32, "sum")?;
+    /// b.ret(m.resolve(sum)?)?;
+    /// assert_eq!(m.instruction_count()?, 2);
+    /// # Ok(()) }
+    /// ```
+    pub fn instruction_count(&self) -> IrResult<usize> {
+        let core = self.core();
+        core.require_coherent()?;
+        Ok(core.stored_instruction_count())
+    }
+
     /// Snapshot the numbered groups in numerical order. Earlier snapshots
     /// retain their contents if a subsequent publication is interrupted.
     ///

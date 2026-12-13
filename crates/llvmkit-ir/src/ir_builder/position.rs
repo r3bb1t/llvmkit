@@ -354,7 +354,7 @@ where
         }) {
             return Availability::Unknown;
         }
-        if DominatorTree::new(function).dominates_instruction_block(&definition, target) {
+        if DominatorTree::from_admitted(function).dominates_instruction_block(&definition, target) {
             Availability::Available
         } else {
             Availability::Unavailable

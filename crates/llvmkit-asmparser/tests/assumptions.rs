@@ -94,6 +94,7 @@ fn dominator_tree(module: &Module<DynBrand, Unverified>) -> DominatorTree {
             .resolve(defined_function(module).id())
             .expect("live ID"),
     )
+    .expect("coherent fixture function")
 }
 
 /// The defined function's parameter at `index`.
@@ -376,7 +377,7 @@ define i32 @assume_add(i32 %a, i32 %b) {
 ",
     );
     let data_layout = module.data_layout();
-    let cache = AssumptionCache::new(defined_function(&module));
+    let cache = AssumptionCache::new(defined_function(&module)).expect("coherent fixture function");
     let context = instruction(&module, "t3");
 
     let without = compute_known_bits(
@@ -432,7 +433,7 @@ define i32 @late_assume(i32 %a, i32 %b) {{
     // The intervening call returns, so control reaches the assume.
     let module = parse(&source("willreturn nounwind"));
     let data_layout = module.data_layout();
-    let cache = AssumptionCache::new(defined_function(&module));
+    let cache = AssumptionCache::new(defined_function(&module)).expect("coherent fixture function");
     let context = instruction(&module, "t3");
     assert!(is_valid_assume_for_context(
         &assume(&module, 0),
@@ -453,7 +454,7 @@ define i32 @late_assume(i32 %a, i32 %b) {{
     // guaranteed to be reached and teaches nothing.
     let module = parse(&source(""));
     let data_layout = module.data_layout();
-    let cache = AssumptionCache::new(defined_function(&module));
+    let cache = AssumptionCache::new(defined_function(&module)).expect("coherent fixture function");
     let context = instruction(&module, "t3");
     assert!(!is_valid_assume_for_context(
         &assume(&module, 0),
@@ -500,7 +501,7 @@ else:
 ",
     );
     let data_layout = module.data_layout();
-    let cache = AssumptionCache::new(defined_function(&module));
+    let cache = AssumptionCache::new(defined_function(&module)).expect("coherent fixture function");
     let dominator_tree = dominator_tree(&module);
     let context = instruction(&module, "t3");
     let known = compute_known_bits(
@@ -678,7 +679,7 @@ define i32 @assume_add(i32 %a, i32 %b) {
     assert_eq!(affected, vec!["last_two_digits", "t1", "t2"]);
 
     // The cache reaches the same set: each affected value names the assume.
-    let cache = AssumptionCache::new(defined_function(&module));
+    let cache = AssumptionCache::new(defined_function(&module)).expect("coherent fixture function");
     for name in ["t1", "last_two_digits", "t2"] {
         assert_eq!(
             cache.assumptions_for(named(&module, name)).len(),

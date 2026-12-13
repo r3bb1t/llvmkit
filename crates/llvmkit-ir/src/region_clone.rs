@@ -148,7 +148,8 @@ impl<'m, B: ModuleBrand> ValidatedRegion<'m, B> {
         condition.require_operand_owner(function.slot_trusting_same_module())?;
         if let Ok(definition) = InstructionView::try_from(condition)
             && (definition.parent_slot().is_none()
-                || !DominatorTree::new(function).dominates_instruction(&definition, &branch))
+                || !DominatorTree::from_admitted(function)
+                    .dominates_instruction(&definition, &branch))
         {
             return Err(RegionCloneError::ConditionNotDominating.into());
         }

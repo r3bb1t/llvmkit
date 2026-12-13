@@ -29,8 +29,10 @@ fn parse_snippet(src: &str) -> (ModuleStats, String) {
         .parse_module()
         .expect("parse succeeded");
     let stats = ModuleStats {
-        metadata_count: module.metadata_count(),
-        named_metadata_count: module.named_metadata_count(),
+        metadata_count: module.metadata_count().expect("coherent parsed metadata"),
+        named_metadata_count: module
+            .named_metadata_count()
+            .expect("coherent parsed metadata"),
     };
     let text = format!("{module}");
     (stats, text)

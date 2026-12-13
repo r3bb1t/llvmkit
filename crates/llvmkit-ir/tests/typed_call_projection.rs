@@ -52,7 +52,7 @@ fn typed_call_checks_open_lifts_against_the_callee() -> IrResult<()> {
         b.varargs_call(variadic, (Lift(i64_v),), Vec::<Value<'_, _>>::new(), ""),
         Err(IrError::CallArgumentTypeMismatch { index: 0, .. })
     ));
-    assert_eq!(ir.instruction_count(), 0);
+    assert_eq!(ir.instruction_count()?, 0);
     b.call(callee, (Lift(i32_v),), "")?;
     b.ret_void()?;
     module.verify()?;
@@ -108,7 +108,7 @@ fn explicit_call_site_type_respects_retained_evidence() -> IrResult<()> {
         ),
         Err(IrError::ReturnTypeMismatch { .. })
     ));
-    assert_eq!(ir.instruction_count(), 0);
+    assert_eq!(ir.instruction_count()?, 0);
     IrBuilder::at_end(&mut key, erased_block)?.invoke_dyn_with_config(
         callee.as_function().as_dyn(),
         Vec::<Value<'_, _>>::new(),
@@ -116,7 +116,7 @@ fn explicit_call_site_type_respects_retained_evidence() -> IrResult<()> {
         &unwind,
         config(),
     )?;
-    assert_eq!(ir.instruction_count(), 1);
+    assert_eq!(ir.instruction_count()?, 1);
     assert!(ir.to_string().contains("invoke i64 @callee("));
     Ok(())
 }

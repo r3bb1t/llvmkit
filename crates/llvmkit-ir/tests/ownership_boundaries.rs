@@ -252,12 +252,12 @@ fn erased_and_detached_identities() -> IrResult<()> {
         arguments: vec![param.as_erased().id()],
     };
     let node = key.metadata_node(original)?;
-    let count = ir.metadata_count();
+    let count = ir.metadata_count()?;
     assert!(matches!(
         key.metadata_node(MetadataKind::Constant(erased)),
         Err(IrError::ErasedValueId)
     ));
-    assert_eq!(ir.metadata_count(), count);
+    assert_eq!(ir.metadata_count()?, count);
     assert!(matches!(
         key.metadata_set(
             node,

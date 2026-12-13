@@ -511,7 +511,7 @@ fn indirect_call_checks_capacity_after_name_conversion() -> IrResult<()> {
         builder.indirect_call::<fn() -> Leaf, _, _, _>(callee, (), name),
         Err(IrError::EditRevisionExhausted)
     ));
-    assert_eq!(ir.instruction_count(), 1);
+    assert_eq!(ir.instruction_count()?, 1);
     assert!(ir.named_struct("Leaf").is_none());
     assert!(!callee.as_erased().has_uses());
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
