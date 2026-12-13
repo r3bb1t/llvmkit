@@ -984,6 +984,41 @@ transform output examples passed on tree
 mutation and SSA tests passed after two test-only assertion changes on
 tree `60e2e471dfb9aed6f88cc529e1a0424834bbee2d`.
 
+### Paired comparison after the forwarding anchor change
+
+The [640 runtime pairs](ownership-implementation/m5-4ca31ee2/summary.csv)
+compare tree `8a66a650b72784a7340b59a7ff006a7bf6296518` with M4 on CPU 4.
+Tree `60e2e471dfb9aed6f88cc529e1a0424834bbee2d` changes two test assertions
+only. Commit `4ca31ee2482c588e902702a5e80d8b5485ad3d91` also records the
+verification notes. All LLVM output and use-list digests matched. Every
+runtime upper bound was below 1.05. Warm MemorySSA repeat reached 0.4121,
+original acquisition 0.9118, isolated acquisition 0.9405 and lift drive
+1.0171. The highest upper bound was 1.0338 for the original clone loop.
+Callgrind counted 185,935,408 instructions in 50,000 original baseline
+acquisitions and 168,276,950 in the candidate. The original and isolated
+candidate binaries simulated 104,727 and 104,513 indirect misses.
+
+The [paired compiler runs](ownership-implementation/m5-4ca31ee2/compiler-summary.csv)
+give a median of 0.8635 and upper bound of 0.8870 for the complete linking
+build. Metadata-only compilation measured 1.1063 with an upper bound of
+1.1410. Median times were 116.9 ms and 126.1 ms. The two compiler modes
+measure different work and retain their own results.
+
+Six query profiles measured `typeck_root` at 28.49 and 33.29 ms of median
+self time, `type_op_prove_predicate` at 4.50 and 7.68 ms, and `mir_borrowck`
+at 15.91 and 18.47 ms. Predicate queries grew from 1,164 to 1,301. These
+are instrumented query times. An expensive new query normalizes
+`Try::Output` for checked entry-block observation. Another involves the
+owned module projection in `PassExecution::OutModule`. The entry-block
+check remains necessary for an ordinary retained function view.
+
+The [metadata controls](ownership-implementation/m5-4ca31ee2/compiler-component-summary.csv)
+use 24 pairs each and the same release libraries and compiler flags. The
+minimal consumer's upper bound was 1.0020. Consumers of the existing
+Record, spill, clone and lift examples reached 1.0580, 1.0848, 1.0821 and
+1.0558. These controls localize the additional work across typed examples.
+Retain the full-harness metadata flag alongside them.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

@@ -1,0 +1,3 @@
+series,case,pairs,base_ms,head_ms,base_p05,base_p95,head_p05,head_p95,median_ratio,upper_95,base_calls,base_peak_bytes,base_rss_kib,head_calls,head_peak_bytes,head_rss_kib,flags
+compiler,metadata,20,116.91968400,126.07038450,108.53851400,200.05168915,120.65083655,146.07197570,1.10631025,1.14101253,,,,,,,upper>1.05
+compiler,link,20,10676.98782600,9152.28721750,10124.15853605,11342.27232055,8690.96706965,9615.62719920,0.86348415,0.88704342,,,,,,,
