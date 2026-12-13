@@ -503,6 +503,65 @@ membership and allocation costs without changing the consumer workload.
 Instruction counts include warmup and teardown and are separate from
 the paired wall times.
 
+### M5 compound CFG publication and edit premises
+
+At `59d8a3aaeb2184ca68c7edb602c2b8c82ced0e6c`, CFG plans and region
+cloning stage adjacency changes privately until the dependent PHI and
+retirement writes finish. Interruption preserves earlier completed edits.
+`CfgEditPlan::depending_on` and `with_analysis` retain explicit premises.
+Check freshness before applying even empty plans. A recursive metadata
+operand change followed by restoration still expires a retained target.
+Fresh name, named type, COMDAT and metadata lookups check coherence.
+Ordinary folding declines pending inputs and reports retired identities.
+
+Seven regressions failed on tree
+`fac5e370d7456eae3ba8e20196494b62e2d53816`. Tree
+`302c86e0a7eccab2220cc60ed4483f819ae83907` passed 559 tests and strict
+Clippy. Run the workspace all-features test command with `--lib` and
+one `--test` each for `ordinary_forward_folding`, `cfg_edit_plan`,
+`checked_phi_edges`, `checked_region_clone`, `checked_phi_replacement`,
+`checked_instruction_clone` and `upstream_registry_drift`. The commit
+also updates the pass guide and checklist. Strict rustdoc and 61
+doctests passed on its tree, with eight ignored.
+
+### M5 aggregate projection and hot reads
+
+At `1a166c946a6aa2bc07b68ebf35ac9388d48ab7f5`, aggregate projection
+refuses interrupted owners and retired elements. A pending forward
+reference remains observable. Folding uses the internal projection
+after resolving the owner. Instruction counts read linked lengths
+under a local borrow. Analysis prefetch probes the coherent current
+cache before attempting registration. No analysis loan survives mutation.
+
+Both aggregate regressions failed on tree
+`fffa0069724a343ba0562b24c6d54b5a39ea900c`. Tree
+`ea7632c6bd82c6aeb07b3cca253a0b1d30590f5d` passed 1,013 focused tests
+(workspace libraries and 33 integration targets) and strict Clippy.
+
+The [640 pairs](ownership-implementation/m5-counts/pairs.csv),
+[summary](ownership-implementation/m5-counts/summary.csv),
+[digests](ownership-implementation/m5-counts/digests.csv) and
+[inputs](ownership-implementation/m5-counts/inputs.sha256) use the
+preceding protocol with identical input hashes and the same M4 binaries.
+LLVM checks and matched output comparisons passed. The checked and
+protected helpers contain 13 and six integer comparisons in the
+candidate, respectively, versus 11 and six at M4.
+
+| Workload | Pairs | Median ratio | Upper 95% | Allocation delta |
+| --- | ---: | ---: | ---: | ---: |
+| Lifting repeat | 48 | 1.0748 | 1.0832 | −73,841 |
+| Clone repeat | 48 | 1.0274 | 1.0327 | −5,511 |
+| Warm MemorySSA repeat | 64 | 1.1668 | 1.1692 | −211 |
+
+Lift-drive (upper 1.1755) and clone-before (1.0678) remain flagged.
+The same Callgrind command counted 19,583,790 versus 22,932,548
+instructions. The candidate eliminates repeated snapshot allocation
+during counting. Membership and predecessor admission remain visible.
+The original warm run (upper 1.1884) and repeat both regress despite
+lookup controls below 1.05. Neither the controls nor a previous
+favorable run resolve that result. Keep all runs and investigate the
+complete workload again before exit.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -577,7 +636,7 @@ target.
 | --- | --- |
 | Owner and storage | Recheck storage and the restricted write paths from the public owner through each internal writer. |
 | Persistent identities | Review retained block snapshots, teardown, type changes, indirect lookups and graph rewrites. |
-| Publication | Exercise reverse-use counts for parallel incoming edges, audit remaining compound paths and verify interruption recovery under nested edits. |
+| Publication | Retain the parallel PHI multiplicity tests, audit remaining compound paths and verify interruption recovery under nested edits. |
 | Targets | Audit the remaining writable payload and placement paths. Keep target premises separate from coalesced analysis invalidation. Exercise dependent edits through CFG and SSA updates. |
 | Performance | Attribute any upper bound over 1.05 and measure compile-time impact under controlled conditions. Repeat with the complete migration before exit. |
 
