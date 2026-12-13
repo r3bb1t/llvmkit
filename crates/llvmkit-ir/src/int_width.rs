@@ -34,7 +34,7 @@
 use core::fmt;
 
 use super::capability::Capability;
-use super::constant::Constant;
+use super::constant::IntoConstantValue;
 use super::constants::ConstantIntValue;
 use super::module::{ModuleBrand, ModuleRef};
 use super::r#type::sealed;
@@ -213,13 +213,11 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, Source: Capability> IntoConstantI
         self,
         ty: IntType<'ctx, W, B, C>,
     ) -> IrResult<ConstantIntValue<'ctx, W, B, C>> {
-        let value = self.as_erased().admitted_at(ty.module)?;
+        let constant = self.into_constant(ty.module)?;
         if W::static_bits().is_none() {
-            ty.as_type().require_match(value.ty())?;
+            ty.as_type().require_match(constant.ty())?;
         }
-        Ok(ConstantIntValue::from_parts_typed(Constant::from_parts(
-            value,
-        )))
+        Ok(ConstantIntValue::from_parts_typed(constant))
     }
 }
 
