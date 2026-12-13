@@ -1,10 +1,10 @@
 //! llvmkit typestate compile-fail (Doctrine D1).
 //!
 //! Upstream `StructType::setBody` (`lib/IR/Type.cpp`) asserts at
-//! runtime that the body has not already been set. llvmkit pulls the
-//! check forward: `set_struct_body` consumes the
-//! `StructType<Opaque>` handle, so a second call requires another
-//! `StructType<Opaque>` -- which the type system does not provide.
+//! runtime that the body has not already been set. The typed writer
+//! produces `BodySet` and rejects it as another definition input.
+//! Retained declarations are checked at the writer.
+//! See the runtime admission test for repeated writes.
 
 use llvmkit_ir::Module;
 

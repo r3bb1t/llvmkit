@@ -25,11 +25,11 @@ fn set_module_flag() -> Result<(), IrError> {
     let key = ModuleFlagKey::from("Key");
     let val1 = layout.metadata_string("Val1")?;
     let val2 = layout.metadata_string("Val2")?;
-    assert_eq!(m.module_flag(&key), None);
+    assert_eq!(m.module_flag(&key)?, None);
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
-    assert_eq!(m.module_flag(&key), Some(val1));
+    assert_eq!(m.module_flag(&key)?, Some(val1));
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
-    assert_eq!(m.module_flag(&key), Some(val2));
+    assert_eq!(m.module_flag(&key)?, Some(val2));
     Ok(())
 }
 
@@ -53,14 +53,14 @@ fn set_module_flag_int() -> Result<(), IrError> {
             .to_const_int()?
             .try_zext_u64()
     };
-    assert_eq!(m.module_flag(&key), None);
+    assert_eq!(m.module_flag(&key)?, None);
     let val1 = layout.metadata_constant(m.i32_type().const_int(1_u32))?;
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val1)?;
-    let a1 = m.module_flag(&key).and_then(extract);
+    let a1 = m.module_flag(&key)?.and_then(extract);
     assert_eq!(a1, Some(1));
     let val2 = layout.metadata_constant(m.i32_type().const_int(2_u32))?;
     layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), val2)?;
-    let a2 = m.module_flag(&key).and_then(extract);
+    let a2 = m.module_flag(&key)?.and_then(extract);
     assert_eq!(a2, Some(2));
     Ok(())
 }
@@ -79,7 +79,7 @@ fn set_module_flag_two_mod() -> Result<(), IrError> {
     let mb = mb_layout.module();
     let key = ModuleFlagKey::from("Key");
     let extract = |m: &llvmkit_ir::Module<llvmkit_ir::DynBrand>| -> Option<u64> {
-        let id = m.module_flag(&key)?;
+        let id = m.module_flag(&key).expect("coherent module")?;
         let Some(MetadataKind::Constant(value_id)) = m.metadata_get(id) else {
             return None;
         };
@@ -90,13 +90,13 @@ fn set_module_flag_two_mod() -> Result<(), IrError> {
     };
 
     // Set a flag to MA
-    assert_eq!(ma.module_flag(&key), None);
+    assert_eq!(ma.module_flag(&key)?, None);
     let a_val1 = ma_layout.metadata_constant(ma.i32_type().const_int(1_u32))?;
     ma_layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), a_val1)?;
     assert_eq!(extract(ma), Some(1));
 
     // Set a flag to MB
-    assert_eq!(mb.module_flag(&key), None);
+    assert_eq!(mb.module_flag(&key)?, None);
     let b_val1 = mb_layout.metadata_constant(mb.i32_type().const_int(1_u32))?;
     mb_layout.set_module_flag(ModuleFlagBehavior::Error, key.clone(), b_val1)?;
     assert_eq!(extract(mb), Some(1));
@@ -314,7 +314,7 @@ fn module_flags_decodes_entries_and_skips_malformed() -> Result<(), IrError> {
     let flags_node = layout.get_or_insert_named_metadata("llvm.module.flags")?;
     layout.named_metadata_add_operand(flags_node, malformed)?;
 
-    let entries: Vec<_> = m.module_flags().collect();
+    let entries: Vec<_> = m.module_flags()?.collect();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].behavior, ModuleFlagBehavior::Error);
     assert_eq!(entries[0].key, ModuleFlagKey::WcharSize);
@@ -342,7 +342,7 @@ fn add_appends_but_set_replaces_in_place() -> Result<(), IrError> {
     layout.add_module_flag(ModuleFlagBehavior::Warning, "second", b)?;
     // Replace the *first* flag: position preserved, no duplicate added.
     layout.set_module_flag(ModuleFlagBehavior::Warning, "first", c)?;
-    let entries: Vec<_> = m.module_flags().collect();
+    let entries: Vec<_> = m.module_flags()?.collect();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].key, ModuleFlagKey::Custom("first".to_owned()));
     assert_eq!(entries[0].value, c);
@@ -352,7 +352,7 @@ fn add_appends_but_set_replaces_in_place() -> Result<(), IrError> {
     // which `module_flag` — a first-match walk like `getModuleFlag` —
     // does not observe.
     layout.add_module_flag(ModuleFlagBehavior::Warning, "second", a)?;
-    assert_eq!(m.module_flags().count(), 3);
-    assert_eq!(m.module_flag(&ModuleFlagKey::from("second")), Some(b));
+    assert_eq!(m.module_flags()?.count(), 3);
+    assert_eq!(m.module_flag(&ModuleFlagKey::from("second"))?, Some(b));
     Ok(())
 }

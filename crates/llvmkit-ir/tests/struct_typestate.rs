@@ -1,11 +1,8 @@
 //! StructType body-state typestate coverage (session T4).
 //!
-//! Doctrine D1: an opaque named struct typed as `StructType<Opaque>`
-//! consumes its handle on `set_struct_body` and produces a
-//! `StructType<BodySet>` -- a second `set_struct_body` call is
-//! impossible because there is no second `Opaque` handle. The
-//! companion trybuild fixture in `tests/compile_fail/`
-//! (`set_struct_body_twice.rs`) locks the compile-fail story.
+//! A declaration can be copied. The writer checks whether a body has
+//! since been published. The typed result carries `BodySet`, which
+//! cannot be passed to the declaration-only setter without explicit erasure.
 
 use llvmkit_ir::{IrError, VectorType, lanes, module_new};
 
@@ -61,10 +58,12 @@ fn double_set_body_runtime_path_rejects() -> Result<(), IrError> {
         m_key
             .types()
             .set_struct_body(opaque, [i32_ty.as_type(), i32_ty.as_type()], false)?;
-    // The typed `Opaque` handle has been consumed. Attempting another
-    // `opaque_struct(name)` for the same name surfaces the runtime
-    // `StructBodyAlreadySet` (since the second declaration pulls an
-    // already-set named struct).
+    assert!(!opaque.is_opaque());
+    assert!(matches!(
+        m_key.types().set_struct_body(opaque, [i32_ty], false),
+        Err(IrError::StructBodyAlreadySet { .. })
+    ));
+    // Requesting a new opaque declaration for this name also observes the body.
     let err = m_key.types().opaque_struct("Once").unwrap_err();
     assert!(matches!(err, IrError::StructBodyAlreadySet { .. }));
     Ok(())

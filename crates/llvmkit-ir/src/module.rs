@@ -435,7 +435,7 @@ mod emission_tests {
         core.edit_revision.set(u64::MAX - 1);
         assert!(crate::auto_upgrade::upgrade_module_flags(&mut layout)?);
         assert_eq!(core.edit_revision.get(), u64::MAX);
-        let behaviors: Vec<_> = ir.module_flags().map(|flag| flag.behavior).collect();
+        let behaviors: Vec<_> = ir.module_flags()?.map(|flag| flag.behavior).collect();
         assert_eq!(behaviors, [ModuleFlagBehavior::Min; 2]);
         assert!(!crate::auto_upgrade::upgrade_module_flags(&mut layout)?);
         core.require_coherent()
@@ -1512,7 +1512,7 @@ mod emission_tests {
             Err(IrError::EditRevisionExhausted)
         ));
         assert!(ir.comdat("refused").is_none());
-        assert_eq!(ir.as_view().comdats().len(), 2);
+        assert_eq!(ir.as_view().comdats()?.len(), 2);
         core.require_coherent()
     }
 
@@ -4393,14 +4393,16 @@ impl<'ctx, B: ModuleBrand + 'ctx> ModuleView<'ctx, B> {
         Ok(self.core.iter_ifuncs::<B>().map(GlobalIfuncView::new))
     }
 
-    /// Snapshot COMDATs in insertion order. An interrupted table yields
-    /// an empty snapshot.
+    /// Snapshot this module's COMDATs in insertion order. Refuses an
+    /// interrupted owner before capturing fresh membership.
     #[inline]
     pub fn comdats(
         self,
-    ) -> impl ExactSizeIterator<Item = ComdatView<'ctx, B>> + DoubleEndedIterator + FusedIterator + 'ctx
-    {
-        self.core.iter_comdats::<B>().map(ComdatView::new)
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = ComdatView<'ctx, B>> + DoubleEndedIterator + FusedIterator + 'ctx,
+    > {
+        self.core.require_coherent()?;
+        Ok(self.core.stored_comdats::<B>().map(ComdatView::new))
     }
 }
 
@@ -6295,6 +6297,20 @@ impl<'ctx> ModuleCore {
             .is_some_and(|(_, value)| !value.is_zero())
     }
 
+    fn module_flag<B: ModuleBrand>(&self, key: &ModuleFlagKey) -> Option<MetadataId<B>> {
+        self.module_flag_value(key.key())
+            .map(MetadataId::from_stored)
+    }
+
+    fn module_flags<B: ModuleBrand>(
+        &self,
+    ) -> impl ExactSizeIterator<Item = ModuleFlagEntry<B>> + DoubleEndedIterator + FusedIterator + use<B>
+    {
+        self.module_flags_stored()
+            .into_iter()
+            .map(ModuleFlagEntry::from_stored)
+    }
+
     /// Decode every well-formed flag tuple. Mirrors
     /// `Module::getModuleFlagsMetadata(SmallVectorImpl<ModuleFlagEntry>&)`
     /// (`lib/IR/Module.cpp`).
@@ -6434,17 +6450,13 @@ impl<'ctx> ModuleCore {
     /// Iterate comdat refs in insertion order. Mirrors
     /// `Module::getComdatSymbolTable` (insertion-order traversal).
     /// The module's COMDATs in insertion order, at [`ReadOnly`].
-    pub fn iter_comdats<B: ModuleBrand + 'ctx>(
+    fn stored_comdats<B: ModuleBrand + 'ctx>(
         &'ctx self,
     ) -> impl ExactSizeIterator<Item = ComdatRef<'ctx, B, ReadOnly>>
     + DoubleEndedIterator
     + FusedIterator
     + 'ctx {
-        let count = if self.require_coherent().is_ok() {
-            self.comdats.count()
-        } else {
-            0
-        };
+        let count = self.comdats.count();
         (0..count).map(move |i| ComdatRef {
             module: ModuleRef::new(self),
             id: ComdatId(i),
@@ -7598,38 +7610,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Module<B, Unverified> {
     // contract are untouched. The typed vocabulary lives in
     // [`crate::module_flags`].
 
-    /// The value operand of the flag named `key`, or [`None`] on an
-    /// interrupted table or absent key. Mirrors `Module::getModuleFlag`
-    /// (`lib/IR/Module.cpp`). Resolve the returned id with
-    /// [`metadata_get`](Self::metadata_get).
-    pub fn module_flag(&'ctx self, key: &ModuleFlagKey) -> Option<MetadataId<B>> {
-        self.core().require_coherent().ok()?;
-        self.core()
-            .module_flag_value(key.key())
-            .map(MetadataId::from_stored)
-    }
-
-    /// Every well-formed module flag, in `llvm.module.flags` operand order.
-    /// Mirrors `Module::getModuleFlagsMetadata` (`lib/IR/Module.cpp`);
-    /// like upstream's read path, malformed tuples are skipped silently —
-    /// rejecting them is [`verify`](Self::verify)'s job.
-    ///
-    /// The flags live behind a `RefCell`, so the iterator walks a snapshot
-    /// taken at call time. An interrupted table yields an empty snapshot.
-    pub fn module_flags(
-        &'ctx self,
-    ) -> impl ExactSizeIterator<Item = ModuleFlagEntry<B>>
-    + DoubleEndedIterator
-    + core::iter::FusedIterator
-    + use<B> {
-        let flags = if self.core().require_coherent().is_ok() {
-            self.core().module_flags_stored()
-        } else {
-            Vec::new()
-        };
-        flags.into_iter().map(ModuleFlagEntry::from_stored)
-    }
-
     /// Crate-internal: the operand ids of a metadata tuple, with
     /// [`MetadataKind::Ref`] links followed. `None` when the node is not a
     /// tuple — the `dyn_cast<MDNode>` shape.
@@ -7725,6 +7705,19 @@ impl<B: ModuleBrand> Module<B, Verified> {
         self.core().stored_named_metadata_count()
     }
 
+    /// Value of a flag in the verified module, if present.
+    pub fn module_flag(&self, key: &ModuleFlagKey) -> Option<MetadataId<B>> {
+        self.core().module_flag(key)
+    }
+
+    /// The verified module's flags in metadata order.
+    pub fn module_flags(
+        &self,
+    ) -> impl ExactSizeIterator<Item = ModuleFlagEntry<B>> + DoubleEndedIterator + FusedIterator + use<B>
+    {
+        self.core().module_flags()
+    }
+
     /// Snapshot the verified module's numbered attribute groups in numerical order.
     pub fn attribute_groups(
         &self,
@@ -7813,6 +7806,23 @@ impl<B: ModuleBrand> Module<B, Unverified> {
         let core = self.core();
         core.require_coherent()?;
         Ok(core.stored_instruction_count())
+    }
+
+    /// Value of a flag, if present. Refuses an interrupted owner.
+    pub fn module_flag(&self, key: &ModuleFlagKey) -> IrResult<Option<MetadataId<B>>> {
+        self.core().require_coherent()?;
+        Ok(self.core().module_flag(key))
+    }
+
+    /// Snapshot well-formed flags in metadata order. An interrupted owner
+    /// refuses the capture, and verification checks malformed tuples.
+    pub fn module_flags(
+        &self,
+    ) -> IrResult<
+        impl ExactSizeIterator<Item = ModuleFlagEntry<B>> + DoubleEndedIterator + FusedIterator + use<B>,
+    > {
+        self.core().require_coherent()?;
+        Ok(self.core().module_flags())
     }
 
     /// Snapshot the numbered groups in numerical order. Earlier snapshots

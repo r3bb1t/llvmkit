@@ -101,7 +101,7 @@ fn apply_debugify<B: ModuleBrand>(editor: &mut ModuleEditor<'_, B>) -> IrResult<
         editor.named_metadata_add_operand(counts, tuple)?;
     }
     let version = ModuleFlagKey::from("Debug Info Version");
-    if module.module_flag(&version).is_none() {
+    if module.module_flag(&version)?.is_none() {
         let value = editor.metadata_constant(module.i32_type().const_int(3_u32))?;
         editor.add_module_flag(ModuleFlagBehavior::Warning, version, value)?;
     }

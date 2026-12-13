@@ -1419,7 +1419,7 @@ pub enum IrError {
         got: AddressSpace,
     },
 
-    /// `set_struct_body_dyn` called twice on the same named struct.
+    /// A named struct declaration already has its fixed body.
     #[error("named struct {name:?} already has a body")]
     StructBodyAlreadySet {
         /// Name of the named struct that already has a body.

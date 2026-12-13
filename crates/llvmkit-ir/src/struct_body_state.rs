@@ -1,12 +1,12 @@
 //! Body-state typestate for [`crate::StructType`] (Doctrine D1 --
 //! make invalid states unrepresentable).
 //!
-//! LLVM's `StructType::setBody` (`lib/IR/Type.cpp`) asserts at runtime
-//! that the named struct has not already received a body. llvmkit's
-//! [`crate::TypeWriter::set_struct_body`] consumes a `StructType<Opaque>`
-//! and produces a `StructType<BodySet>`; calling `set_struct_body`
-//! twice is a compile error because the second call cannot acquire
-//! another `StructType<Opaque>` for the same id.
+//! LLVM's `StructType::setBody` (`lib/IR/Type.cpp`) requires an
+//! identified struct without a body. `Opaque` identifies a declaration
+//! observed before its body was set. A retained declaration may later
+//! observe a definition. The writer checks for a body before publishing.
+//! The returned `BodySet` view establishes that the fields are fixed and
+//! cannot be passed to the typed writer a second time.
 //!
 //! [`StructBodyDyn`] is the runtime-checked default used by parsed
 //! modules and existing single-shot constructors that leave the
@@ -20,8 +20,8 @@ use crate::value::sealed;
 /// new states.
 pub trait StructBodyState: sealed::Sealed + 'static {}
 
-/// Marker: the named struct has been declared but no field list has
-/// been set yet.
+/// Marker: this named struct was obtained while its body was absent.
+/// Check the live body before publishing a definition.
 #[derive(Debug, Clone, Copy)]
 pub struct Opaque;
 

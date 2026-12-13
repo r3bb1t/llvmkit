@@ -60,11 +60,11 @@ fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
     let ir = layout.module();
     let name = NamedMetadataName::ModuleFlags;
     let flags = ir.named_metadata(&name).expect("flags");
-    let old = ir.module_flags();
+    let old = ir.module_flags()?;
     assert_eq!(ir.as_view().named_metadata(&name), Some(flags));
     assert!(ir.named_metadata_get(flags).is_some());
     assert!(ir.metadata_get(value).is_some());
-    assert_eq!(ir.module_flag(&ModuleFlagKey::DwarfVersion), Some(value));
+    assert_eq!(ir.module_flag(&ModuleFlagKey::DwarfVersion)?, Some(value));
     {
         let _unfinished = ir.core_ref().begin_semantic_edit()?;
     }
@@ -81,8 +81,14 @@ fn interrupted_metadata_refuses_new_ids_and_flag_snapshots() -> IrResult<()> {
     assert!(ir.named_metadata(&name).is_none());
     assert!(ir.as_view().named_metadata(&name).is_none());
     assert!(ir.named_metadata_get(flags).is_none());
-    assert!(ir.module_flag(&ModuleFlagKey::DwarfVersion).is_none());
-    assert_eq!(ir.module_flags().len(), 0);
+    assert!(matches!(
+        ir.module_flag(&ModuleFlagKey::DwarfVersion),
+        Err(IrError::MutationInterrupted)
+    ));
+    assert!(matches!(
+        ir.module_flags(),
+        Err(IrError::MutationInterrupted)
+    ));
     Ok(())
 }
 
@@ -99,7 +105,7 @@ fn interrupted_type_and_comdat_indexes_refuse_new_lookups() -> IrResult<()> {
     let id = layout.globals().add_global("item", 1_i32)?;
     layout.globals().edit_global(id)?.set_comdat(group)?;
     let item = ir.resolve(id)?;
-    let old = ir.as_view().comdats();
+    let old = ir.as_view().comdats()?;
     assert_eq!(ir.named_struct("T"), Some(ty));
     assert!(ir.as_view().named_struct("T").is_some());
     assert_eq!(ir.comdat("group"), Some(group));
@@ -112,7 +118,10 @@ fn interrupted_type_and_comdat_indexes_refuse_new_lookups() -> IrResult<()> {
     assert!(ir.as_view().named_struct("T").is_none());
     assert!(ir.comdat("group").is_none());
     assert!(item.comdat().is_none());
-    assert_eq!(ir.as_view().comdats().len(), 0);
+    assert!(matches!(
+        ir.as_view().comdats(),
+        Err(IrError::MutationInterrupted)
+    ));
     assert!(matches!(
         layout.globals().get_or_insert_comdat("group"),
         Err(IrError::MutationInterrupted)

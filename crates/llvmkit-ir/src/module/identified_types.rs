@@ -84,7 +84,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
         Ok(StructType::new(id, self.module.capability_ref()))
     }
 
-    /// Obtain the declaration only if its body is still absent.
+    /// Obtain an identified struct whose body is absent at this call.
+    /// Defining it later checks whether the body has since been supplied.
     pub fn opaque_struct(&mut self, name: &str) -> IrResult<StructType<'ctx, Opaque, B>> {
         let found = self.get_or_insert_named_struct(name)?;
         if !found.is_opaque() {
@@ -144,15 +145,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
     {
         // Boundary: the caller's struct and element types, admitted against
         // this module before the struct is read or its body set.
-        let owner = self.module.id();
-        let st_id = st.slot_in(owner)?;
-        let elems = struct_element_slots(owner, elements)?;
-        let body = StructBody {
-            elements: elems,
-            packed,
-        };
+        let st_id = st.slot_in(self.module.id())?;
+        self.define_body(st_id, elements, packed)
+    }
+
+    /// The struct slot is from this writer's owner. Collect the caller's
+    /// elements before preflighting the current body and publishing.
+    fn define_body<I, T>(&mut self, structure: TypeSlot, elements: I, packed: bool) -> IrResult<()>
+    where
+        I: IntoIterator<Item = T>,
+        T: IrType<'ctx, B>,
+    {
+        let elements = struct_element_slots(self.module.id(), elements)?;
         let owner = self.authority.core();
-        let body = owner.context().prepare_struct_body(st_id, body)?;
+        let body = owner
+            .context()
+            .prepare_struct_body(structure, StructBody { elements, packed })?;
         let edit = self.authority.begin_semantic_edit()?;
         body.publish(&edit);
         edit.complete();
@@ -233,20 +241,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> TypeWriter<'_, 'ctx, B> {
         // this module before the body is set; the struct is re-minted at this
         // module's reference, so the body-set handle is `Mutable` whatever
         // capability the opaque one was given at.
-        let owner = self.module.id();
         let opaque = opaque.admitted_at(self.module.capability_ref())?;
-        // Internal: admitted on the line above.
-        let opaque_id = opaque.slot_trusting_same_module();
-        let elems = struct_element_slots(owner, elements)?;
-        let body = StructBody {
-            elements: elems,
-            packed,
-        };
-        let owner = self.authority.core();
-        let body = owner.context().prepare_struct_body(opaque_id, body)?;
-        let edit = self.authority.begin_semantic_edit()?;
-        body.publish(&edit);
-        edit.complete();
+        self.define_body(opaque.slot_trusting_same_module(), elements, packed)?;
         Ok(opaque.retag::<BodySet>())
     }
 

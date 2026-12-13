@@ -456,12 +456,12 @@ impl<'ctx, B: ModuleBrand, C: Capability> TryFrom<Type<'ctx, B, C>>
 /// Literal or identified struct. Mirrors `StructType` in
 /// `llvm/include/llvm/IR/DerivedTypes.h`.
 ///
-/// The `B: StructBodyState` parameter (default
-/// [`crate::StructBodyDyn`]) tracks whether the struct's body has
-/// been set. [`crate::TypeWriter::opaque_struct`] yields a
-/// `StructType<'ctx, Opaque>`; [`crate::TypeWriter::set_struct_body`]
-/// consumes the opaque handle and produces a `StructType<'ctx,
-/// BodySet>`. The runtime-checked default keeps existing parsed-IR /
+/// The `Body` parameter (default [`crate::StructBodyDyn`]) records the
+/// body information carried by this view. [`crate::TypeWriter::opaque_struct`] yields a
+/// `StructType<'ctx, Opaque>` when the body is absent.
+/// [`crate::TypeWriter::set_struct_body`] admits the current body again
+/// and produces a `StructType<'ctx, BodySet>` on success. Other copies of
+/// the declaration may survive it. The runtime-checked default keeps parsed-IR /
 /// literal-struct call sites working without churn.
 pub struct StructType<'ctx, Body: StructBodyState, B: ModuleBrand, C: Capability = Mutable> {
     id: TypeSlot,
