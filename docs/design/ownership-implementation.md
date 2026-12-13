@@ -895,6 +895,49 @@ and 156,402 in the isolated-control binary. This supports investigating
 code generation and redundant admission in the real acquire path. M5
 remains open on acquisition and downstream compilation costs.
 
+At `75b43e5155b9cd52ecde01243e558dd74f25a455`, the verifier has one
+non-generic entry into the core traversal. It does not expose a handle
+or change the module's runtime tag. The inspection adapter uses the
+driver's verification after before-pass callbacks, and AA keeps the
+admitted function view. The checked public AA constructors still
+admit external IDs. The 908 focused tests, strict Clippy and formatting
+passed. The release Record, LLVM verification and use-list order matched.
+
+In the [640-pair repeat](ownership-implementation/m5-75b43e51/summary.csv)
+the warm MemorySSA repeat reached an upper bound of 0.3768 and lift
+drive reached 1.0025. The original acquisition median was 1.0031 with
+an upper bound of 1.0178. The isolated control reached 1.0383 with an
+upper bound of 1.0727. The result in the original workload and the
+flagged control are separate evidence. Callgrind counted 185,935,309
+and 178,822,297 instructions across 50,000 original acquisitions. It
+simulated 155,262 indirect misses in the candidate's original program
+and 254,332 in its isolated control. The isolated change moves the
+lookup into a function the acquire case does not call. The simulation
+shows code layout sensitivity. It does not measure the host predictor.
+
+The [20-pair compiler comparison](ownership-implementation/m5-75b43e51/compiler-summary.csv)
+measured a median link-build ratio of 0.8785 and an upper bound of
+0.9051. The downstream LLVM IR had 138,680 instruction and continuation
+lines, compared with 165,083 in M4 and 186,282 in the previous
+candidate. Metadata compilation still measured 1.0956 with an upper
+bound of 1.1145. Six instrumented metadata pairs used Rust 1.96.0's
+self-profiler and measureme 12.0.3. Median self times grew from 16.11
+to 20.38 ms in `mir_borrowck` and 7.36 to 10.66 ms in
+`metadata_decode_entry_module_children`. The median count of
+`type_op_prove_predicate` queries grew from 1,164 to 1,315. The profiler
+adds its own costs. These query diagnostics supplement the paired run.
+M5 remains open while the flagged results and remaining observation
+boundaries are addressed.
+
+The next cache change reuses `FunctionAnalysisList::collect` for the
+three MemorySSA dependencies. One revision sample and coherence check
+cover the tuple while the function and manager are borrowed for reading.
+Each entry must still match that revision. The passive single-entry lookup
+still avoids fencing a miss. Read handlers retain their driver's check
+before prefetch and the AA query's check after provider invocations.
+848 focused cases, strict workspace Clippy and formatting passed on the
+source in tree `dc8f1b999d51c8b85ba9071469b731e5a003fd5e`.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

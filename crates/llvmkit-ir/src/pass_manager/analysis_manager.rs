@@ -798,6 +798,14 @@ struct CachedFunctionResult<'ctx, B: ModuleBrand + 'ctx> {
     ops: FunctionOps<'ctx, B>,
 }
 
+impl<B: ModuleBrand> CachedFunctionResult<'_, B> {
+    fn value_at<R: 'static>(&self, revision: AnalysisRevision) -> Option<&R> {
+        (self.revision == revision)
+            .then(|| self.result.downcast_ref::<R>())
+            .flatten()
+    }
+}
+
 struct CachedModuleResult<'ctx, B: ModuleBrand + 'ctx> {
     revision: AnalysisRevision,
     result: Box<dyn Any>,
@@ -1256,25 +1264,10 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysisManager<'ctx, B> {
         'ctx: 'v,
         'v: 'r,
     {
-        self.cached_result_by_type::<A, A::Result>(function)
-    }
-
-    pub(crate) fn cached_result_by_type<'r, 'v, A, R>(
-        &'r self,
-        function: FunctionView<'v, B>,
-    ) -> Option<&'r R>
-    where
-        A: 'static,
-        R: 'static,
-        'ctx: 'v,
-        'v: 'r,
-    {
         function.module().core_ref().require_coherent().ok()?;
         self.results
-            .get(&function_key::<A, B>(function))
-            .filter(|entry| entry.revision == function.module().analysis_revision())?
-            .result
-            .downcast_ref::<R>()
+            .get(&function_key::<A, B>(function))?
+            .value_at(function.module().analysis_revision())
     }
 
     /// Drop every cached result for `function` that `pa` does not preserve,
@@ -2141,10 +2134,17 @@ macro_rules! impl_function_analysis_list {
             ) -> IrResult<Self::ResultRefs<'r>>
             where
                 'ctx: 'v,
-        'v: 'r,
+                'v: 'r,
             {
+                // The tuple borrows one manager and one function. No edit or
+                // provider invocation can intervene between these cache reads.
+                let module = function.module();
+                module.core_ref().require_coherent()?;
+                let revision = module.analysis_revision();
                 Ok(($(
-                    fam.cached_result_by_type::<$member, <$member as FunctionAnalysis<'ctx, B>>::Result>(function)
+                    fam.results
+                        .get(&function_key::<$member, B>(function))
+                        .and_then(|entry| entry.value_at::<$member::Result>(revision))
                         .ok_or(IrError::AnalysisNotCached {
                             name: type_name::<$member>(),
                         })?,

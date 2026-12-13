@@ -15,7 +15,8 @@ use crate::pass_context::{
     ModuleEditor,
 };
 use crate::pass_manager::analysis_manager::{
-    FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager, PrefetchableAnalysis,
+    FunctionAnalysisList, FunctionAnalysisManager, ModuleAnalysis, ModuleAnalysisManager,
+    PrefetchableAnalysis,
 };
 use crate::pass_manager::{FunctionPass, ManagedPassToken, ModulePass};
 use crate::passes::pass_pipeline::{
@@ -92,6 +93,7 @@ mod sealed {
 pub trait FunctionInput<B: ModuleBrand>: sealed::Input {
     type Read<'read, 'module, 'function>;
 
+    /// Prepare an input after the read driver has verified the current IR.
     fn prefetch<'ctx>(
         _: CrateOnly,
         fam: &mut FunctionAnalysisManager<'ctx, B>,
@@ -170,7 +172,6 @@ impl<B: ModuleBrand> FunctionInput<B> for AAResults<'static, B> {
         fam: &mut FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
-        function.module().verify_for_pass()?;
         fam.prefetch_result::<AAManager>(function)
     }
 
@@ -202,7 +203,6 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
         manager: &mut FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
-        function.module().verify_for_pass()?;
         manager.prefetch_result::<MemorySsaAnalysis>(function)
     }
 
@@ -210,25 +210,18 @@ impl<B: ModuleBrand> FunctionInput<B> for MemorySsaRead<'static, B> {
         token: CrateOnly,
         manager: &'read FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'read, B>,
-        scope: InFunction<'module, 'function>,
+        _: InFunction<'module, 'function>,
     ) -> IrResult<Self::Read<'read, 'module, 'function>>
     where
         'ctx: 'read,
     {
-        let graph = manager
-            .cached_result_view::<MemorySsaAnalysis>(function)
-            .ok_or(IrError::AnalysisNotCached {
-                name: type_name::<MemorySsaAnalysis>(),
-            })?;
-        let alias = AAResults::extract(token, manager, function, scope)?;
-        let dominators = manager
-            .cached_result_view::<DominatorTreeAnalysis>(function)
-            .ok_or(IrError::AnalysisNotCached {
-                name: type_name::<DominatorTreeAnalysis>(),
-            })?;
+        let (graph, configuration, dominators) =
+            <(MemorySsaAnalysis, AAManager, DominatorTreeAnalysis)>::collect(
+                token, manager, function,
+            )?;
         Ok(MemorySsaRead {
             graph,
-            alias,
+            alias: configuration.for_function(function)?,
             dominators,
             scope: PhantomData,
         })
@@ -245,7 +238,6 @@ impl<B: ModuleBrand> FunctionInput<B> for ForwardIdfCalculator<'static, B> {
         manager: &mut FunctionAnalysisManager<'ctx, B>,
         function: FunctionView<'_, B>,
     ) -> IrResult<()> {
-        function.module().verify_for_pass()?;
         Dominators::<B>::prefetch(token, manager, function)
     }
 
